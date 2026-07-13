@@ -1,0 +1,748 @@
+use crate::commands::attachments::{
+    persist_attachment, persist_attachment_from_path, resolve_attachment,
+};
+use crate::commands::objects::{fetch_one, insert_object, now_ms, row_to_object, COLS};
+use crate::commands::tags::with_tags;
+use crate::models::{
+    Canvas, CanvasBox, CanvasObject, Collection, CollectionSummary, FolderOverview, NewObject,
+    ObjectWithTags, TagCount,
+};
+use crate::vault::AppState;
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
+use std::path::PathBuf;
+use tauri::State;
+use uuid::Uuid;
+
+// Backfill grid geometry (D2).
+const GRID_COLS: i64 = 6;
+const CELL_W: f64 = 340.0;
+const CELL_H: f64 = 220.0;
+const GRID_X0: f64 = 100.0;
+const GRID_Y0: f64 = 100.0;
+
+/// Idempotent: ensure an `inbox` canvas exists and every canvas-less Object is laid
+/// out on it in a grid (D2). Returns the inbox id.
+pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT id FROM canvases WHERE kind = 'inbox' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    let inbox_id = match existing {
+        Some(id) => id,
+        None => {
+            let id = Uuid::now_v7().to_string();
+            conn.execute(
+                "INSERT INTO canvases (id, kind, name, created_at) VALUES (?1, 'inbox', 'Inbox', ?2)",
+                params![id, now_ms()],
+            )?;
+            id
+        }
+    };
+
+    // Backfill only rows still NULL — naturally one-shot.
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM objects WHERE canvas_id IS NULL AND deleted_at IS NULL ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (i, id) in ids.iter().enumerate() {
+        let col = (i as i64) % GRID_COLS;
+        let row = (i as i64) / GRID_COLS;
+        let x = GRID_X0 + col as f64 * CELL_W;
+        let y = GRID_Y0 + row as f64 * CELL_H;
+        conn.execute(
+            "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
+            params![inbox_id, x, y, id],
+        )?;
+    }
+
+    Ok(inbox_id)
+}
+
+fn row_to_canvas(row: &Row) -> rusqlite::Result<Canvas> {
+    Ok(Canvas {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        name: row.get(2)?,
+        scene_json: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
+    let x: Option<f64> = row.get(4)?;
+    let y: Option<f64> = row.get(5)?;
+    let w: Option<f64> = row.get(6)?;
+    let h: Option<f64> = row.get(7)?;
+    let canvas_box = match (x, y, w, h) {
+        (Some(x), Some(y), Some(w), Some(h)) => Some(CanvasBox { x, y, w, h }),
+        _ => None,
+    };
+    Ok(Collection {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        created_by: row.get(2)?,
+        created_at: row.get(3)?,
+        canvas_box,
+    })
+}
+
+macro_rules! conn {
+    ($state:expr, $c:ident => $body:block) => {{
+        let guard = $state.db.lock().unwrap();
+        let $c = guard.as_ref().ok_or("vault not initialized")?;
+        $body
+    }};
+}
+
+#[tauri::command]
+pub fn get_inbox(state: State<AppState>) -> Result<Canvas, String> {
+    conn!(state, c => {
+        let id = ensure_inbox(c).map_err(|e| e.to_string())?;
+        c.query_row(
+            "SELECT id, kind, name, scene_json, created_at FROM canvases WHERE id = ?1",
+            [&id],
+            row_to_canvas,
+        )
+        .map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn list_canvas_objects(
+    state: State<AppState>,
+    canvas_id: String,
+) -> Result<Vec<CanvasObject>, String> {
+    let vault = state
+        .vault
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let c = guard.as_ref().ok_or("vault not initialized")?;
+
+    let sql = format!(
+        "SELECT {COLS}, (SELECT file_path FROM attachments a WHERE a.object_id = objects.id \
+         ORDER BY a.created_at LIMIT 1) AS attachment_path \
+         FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL"
+    );
+    let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([&canvas_id], |row| {
+            let rel: Option<String> = row.get(17)?;
+            Ok((row_to_object(row)?, rel))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        let (object, rel) = r.map_err(|e| e.to_string())?;
+        out.push(CanvasObject {
+            object,
+            attachment_path: rel.map(|s| resolve_attachment(&vault, &s)),
+        });
+    }
+    Ok(out)
+}
+
+/// v0.10 D11: shared by the desktop IPC command and `GET /collections`.
+pub(crate) fn list_collections_core(conn: &Connection) -> Result<Vec<Collection>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
+             canvas_box_w, canvas_box_h FROM collections",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], row_to_collection)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_collections(state: State<AppState>) -> Result<Vec<Collection>, String> {
+    conn!(state, c => { list_collections_core(c) })
+}
+
+/// Position-only fast path: does NOT bump `modified_at` (§5.3 — spatial rearrangement
+/// is not a content edit; must not spam the sync cursor or re-trigger embed jobs).
+#[tauri::command]
+pub fn update_object_position(
+    state: State<AppState>,
+    id: String,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    conn!(state, c => {
+        c.execute(
+            "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+            params![x, y, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn save_canvas_scene(
+    state: State<AppState>,
+    canvas_id: String,
+    scene_json: String,
+) -> Result<(), String> {
+    conn!(state, c => {
+        c.execute(
+            "UPDATE canvases SET scene_json = ?1 WHERE id = ?2",
+            params![scene_json, canvas_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn create_collection(
+    state: State<AppState>,
+    name: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<Collection, String> {
+    conn!(state, c => {
+        let id = Uuid::now_v7().to_string();
+        c.execute(
+            "INSERT INTO collections (id, name, created_by, created_at, \
+             canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+             VALUES (?1, ?2, 'user', ?3, ?4, ?5, ?6, ?7)",
+            params![id, name, now_ms(), x, y, w, h],
+        )
+        .map_err(|e| e.to_string())?;
+        c.query_row(
+            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
+             canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+            [&id],
+            row_to_collection,
+        )
+        .map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn update_collection_bounds(
+    state: State<AppState>,
+    id: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    conn!(state, c => {
+        c.execute(
+            "UPDATE collections SET canvas_box_x = ?1, canvas_box_y = ?2, \
+             canvas_box_w = ?3, canvas_box_h = ?4 WHERE id = ?5",
+            params![x, y, w, h, id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Result<(), String> {
+    conn!(state, c => {
+        c.execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+/// The single write path for canvas membership: set (or clear) the Primary Collection
+/// and ALWAYS pin (ADR-0002 / D7 — manual intent opts out of future Sync, even when
+/// dragged out of a box).
+pub(crate) fn assign_to_collection_core(
+    conn: &Connection,
+    object_id: &str,
+    collection_id: Option<&str>,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE objects SET primary_collection_id = ?1, pinned = 1 WHERE id = ?2",
+        params![collection_id, object_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn assign_to_collection(
+    state: State<AppState>,
+    object_id: String,
+    collection_id: Option<String>,
+) -> Result<(), String> {
+    conn!(state, c => { assign_to_collection_core(c, &object_id, collection_id.as_deref()) })
+}
+
+/// Atomic canvas capture: create an Object at a canvas position, optionally with an
+/// attachment file (image/pdf drop). Returns the card-ready CanvasObject.
+#[tauri::command]
+pub fn create_canvas_object(
+    state: State<AppState>,
+    input: NewObject,
+    bytes: Option<Vec<u8>>,
+    mime: Option<String>,
+) -> Result<CanvasObject, String> {
+    let vault = state
+        .vault
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let c = guard.as_ref().ok_or("vault not initialized")?;
+
+    let id = insert_object(c, &input).map_err(|e| e.to_string())?;
+
+    let attachment_path = match (bytes, mime) {
+        (Some(b), Some(m)) => Some(persist_attachment(c, &vault, &id, &b, &m)?.file_path),
+        _ => None,
+    };
+
+    let object = fetch_one(c, &id)?;
+    Ok(CanvasObject {
+        object,
+        attachment_path,
+    })
+}
+
+/// Map a file extension to (Object type, mime) for canvas import. Only image/pdf
+/// are accepted; anything else is skipped.
+fn classify(ext: &str) -> Option<(&'static str, &'static str)> {
+    match ext {
+        "png" => Some(("image", "image/png")),
+        "jpg" | "jpeg" => Some(("image", "image/jpeg")),
+        "gif" => Some(("image", "image/gif")),
+        "webp" => Some(("image", "image/webp")),
+        "bmp" => Some(("image", "image/bmp")),
+        "svg" => Some(("image", "image/svg+xml")),
+        "avif" => Some(("image", "image/avif")),
+        "pdf" => Some(("pdf", "application/pdf")),
+        _ => None,
+    }
+}
+
+/// v0.8 D1: the Folder tree in one round trip — every Collection with its member
+/// count and tag histogram (subfolders), plus the *Unfiled* pseudo-folder's count.
+/// User-created Collections sort before sync-created ones (§3: "user-created first"),
+/// alphabetically within each group.
+pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<FolderOverview, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
+             canvas_box_w, canvas_box_h FROM collections \
+             ORDER BY (created_by != 'user'), name",
+        )
+        .map_err(|e| e.to_string())?;
+    let colls: Vec<Collection> = stmt
+        .query_map([], row_to_collection)
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+
+    let mut out = Vec::with_capacity(colls.len());
+    for collection in colls {
+        let member_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL",
+                [&collection.id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let mut tag_stmt = conn
+            .prepare(
+                "SELECT t.id, t.name, COUNT(*) FROM object_tags ot \
+                 JOIN tags t ON t.id = ot.tag_id \
+                 JOIN objects o ON o.id = ot.object_id \
+                 WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+                 GROUP BY t.id, t.name ORDER BY t.name",
+            )
+            .map_err(|e| e.to_string())?;
+        let tags = tag_stmt
+            .query_map([&collection.id], |r| {
+                Ok(TagCount { id: r.get(0)?, name: r.get(1)?, count: r.get(2)? })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        out.push(CollectionSummary { collection, member_count, tags });
+    }
+
+    let unfiled_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id IS NULL AND deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(FolderOverview { collections: out, unfiled_count })
+}
+
+#[tauri::command]
+pub fn list_collections_with_counts(state: State<AppState>) -> Result<FolderOverview, String> {
+    conn!(state, c => { list_collections_with_counts_core(c) })
+}
+
+/// v0.8 D1: the folder content query — a Collection's members (`collection_id = None`
+/// means *Unfiled*), optionally filtered to one tag subfolder. Always live, never cached
+/// server-side (D7 — this must never be able to disagree with the Canvas).
+#[tauri::command]
+pub fn list_collection_members(
+    state: State<AppState>,
+    collection_id: Option<String>,
+    tag_id: Option<String>,
+) -> Result<Vec<ObjectWithTags>, String> {
+    conn!(state, c => {
+        let sql = format!(
+            "SELECT {COLS} FROM objects o WHERE o.deleted_at IS NULL \
+             AND ((:collection_id IS NULL AND o.primary_collection_id IS NULL) \
+                  OR o.primary_collection_id = :collection_id) \
+             AND (:tag_id IS NULL OR EXISTS ( \
+                    SELECT 1 FROM object_tags ot WHERE ot.object_id = o.id AND ot.tag_id = :tag_id)) \
+             ORDER BY o.modified_at DESC"
+        );
+        let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(
+                named_params! { ":collection_id": collection_id, ":tag_id": tag_id },
+                row_to_object,
+            )
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        with_tags(c, rows).map_err(|e| e.to_string())
+    })
+}
+
+/// v0.8 D4: union two Collections — repoint members' `primary_collection_id` from the
+/// loser to the survivor, then drop the loser row (which also drops its canvas box).
+/// Members' `pinned` state is untouched — merging is a rename-plus-union, not a
+/// re-classification.
+pub(crate) fn merge_collections_core(conn: &Connection, loser_id: &str, survivor_id: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE objects SET primary_collection_id = ?1 WHERE primary_collection_id = ?2",
+        params![survivor_id, loser_id],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM collections WHERE id = ?1", [loser_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn merge_collections(state: State<AppState>, loser_id: String, survivor_id: String) -> Result<(), String> {
+    conn!(state, c => { merge_collections_core(c, &loser_id, &survivor_id) })
+}
+
+/// v0.8 D3: delete a Collection. `unpin_members` ON (default) clears both
+/// `primary_collection_id` and `pinned` so the next Sync re-files them; OFF clears
+/// only the membership, leaving members pinned-loose (Sync will never touch them).
+pub(crate) fn delete_collection_core(conn: &Connection, id: &str, unpin_members: bool) -> Result<(), String> {
+    if unpin_members {
+        conn.execute(
+            "UPDATE objects SET primary_collection_id = NULL, pinned = 0 WHERE primary_collection_id = ?1",
+            [id],
+        )
+    } else {
+        conn.execute(
+            "UPDATE objects SET primary_collection_id = NULL WHERE primary_collection_id = ?1",
+            [id],
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM collections WHERE id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_collection(state: State<AppState>, id: String, unpin_members: bool) -> Result<(), String> {
+    conn!(state, c => { delete_collection_core(c, &id, unpin_members) })
+}
+
+/// v0.8 §5.4 / §8 item 3: Folder-view "Move to…" has no drag gesture to derive a
+/// canvas position from (unlike a Board drag, which calls `update_object_position`
+/// itself). Grid-packs the Object into its new Collection's box so a Canvas visit
+/// afterward shows it inside the box, without touching `assign_to_collection` (D2's
+/// single write path for membership stays exactly as the v0.3 Board drag left it).
+/// A no-op if the Collection has no box yet, or `collection_id` is None (Unfiled).
+#[tauri::command]
+pub fn place_object_in_box(
+    state: State<AppState>,
+    object_id: String,
+    collection_id: Option<String>,
+) -> Result<(), String> {
+    conn!(state, c => {
+        let Some(collection_id) = collection_id else { return Ok(()) };
+        let bounds: Option<(f64, f64, f64, f64)> = c
+            .query_row(
+                "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+                [&collection_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<f64>>(0)?,
+                        r.get::<_, Option<f64>>(1)?,
+                        r.get::<_, Option<f64>>(2)?,
+                        r.get::<_, Option<f64>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|(x, y, w, h)| match (x, y, w, h) {
+                (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
+                _ => None,
+            });
+        let Some((bx, by, bw, _bh)) = bounds else { return Ok(()) };
+
+        let member_count: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND id != ?2",
+                params![collection_id, object_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let cols = ((bw - 2.0 * 20.0) / CELL_W).floor().max(1.0) as i64;
+        let col = member_count % cols;
+        let row = member_count / cols;
+        let x = bx + 20.0 + (col as f64) * CELL_W;
+        let y = by + 50.0 + (row as f64) * CELL_H;
+        c.execute(
+            "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+            params![x, y, object_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+/// Native drag-drop / file-picker import: copy each file into the Vault (disk-to-disk,
+/// no bytes through IPC) and create one Object per accepted file. Positions cascade
+/// from (base_x, base_y). Non-image/pdf files are skipped.
+#[tauri::command]
+pub fn import_files_to_vault(
+    state: State<AppState>,
+    paths: Vec<String>,
+    canvas_id: String,
+    base_x: f64,
+    base_y: f64,
+) -> Result<Vec<CanvasObject>, String> {
+    let vault = state
+        .vault
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let c = guard.as_ref().ok_or("vault not initialized")?;
+
+    let mut out = Vec::new();
+    let mut i = 0.0;
+    for p in paths {
+        let src = PathBuf::from(&p);
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let Some((type_, mime)) = classify(&ext) else {
+            continue;
+        };
+        let title = src.file_name().and_then(|f| f.to_str()).map(str::to_string);
+        let input = NewObject {
+            r#type: type_.to_string(),
+            title,
+            content: None,
+            source: "inbox".to_string(),
+            canvas_id: Some(canvas_id.clone()),
+            canvas_x: Some(base_x + i * 28.0),
+            canvas_y: Some(base_y + i * 28.0),
+        };
+        let id = insert_object(c, &input).map_err(|e| e.to_string())?;
+        let att = persist_attachment_from_path(c, &vault, &id, &src, mime)?;
+        let object = fetch_one(c, &id)?;
+        out.push(CanvasObject {
+            object,
+            attachment_path: Some(att.file_path),
+        });
+        i += 1.0;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{make_object, TestVault};
+
+    #[test]
+    fn v0_3_ensure_inbox_idempotent() {
+        let v = TestVault::new();
+        let id1 = ensure_inbox(&v.conn).unwrap();
+        let id2 = ensure_inbox(&v.conn).unwrap();
+        assert_eq!(id1, id2);
+        let count: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM canvases WHERE kind = 'inbox'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn v0_3_ensure_inbox_backfills_canvasless_objects() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "loose");
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let obj = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(obj.canvas_id.as_deref(), Some(inbox.as_str()));
+        assert!(obj.canvas_x.is_some() && obj.canvas_y.is_some());
+    }
+
+    #[test]
+    fn v0_3_assign_to_collection_sets_primary_and_pins() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "note", "A");
+        let coll_id = Uuid::now_v7().to_string();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, 'Box', 'user', 0)",
+                [&coll_id],
+            )
+            .unwrap();
+
+        assign_to_collection_core(&v.conn, &object_id, Some(&coll_id)).unwrap();
+
+        let obj = fetch_one(&v.conn, &object_id).unwrap();
+        assert_eq!(obj.primary_collection_id.as_deref(), Some(coll_id.as_str()));
+        assert!(obj.pinned, "ADR-0002/D7: manual assignment always pins");
+    }
+
+    #[test]
+    fn v0_3_assign_to_collection_none_clears_membership_but_still_pins() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "note", "A");
+        assign_to_collection_core(&v.conn, &object_id, None).unwrap();
+
+        let obj = fetch_one(&v.conn, &object_id).unwrap();
+        assert_eq!(obj.primary_collection_id, None);
+        assert!(obj.pinned, "dragging out of a box is still manual intent — pins (D7)");
+    }
+
+    #[test]
+    fn v0_3_classify_extension_gate() {
+        assert_eq!(classify("png"), Some(("image", "image/png")));
+        assert_eq!(classify("pdf"), Some(("pdf", "application/pdf")));
+        assert_eq!(classify("docx"), None, "non-image/pdf extensions are skipped");
+    }
+
+    #[test]
+    fn v0_3_create_canvas_object_persists_position() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let id = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "note".to_string(),
+                title: Some("dropped".to_string()),
+                content: None,
+                source: "inbox".to_string(),
+                canvas_id: Some(inbox.clone()),
+                canvas_x: Some(123.5),
+                canvas_y: Some(456.5),
+            },
+        )
+        .unwrap();
+        let obj = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(obj.canvas_id.as_deref(), Some(inbox.as_str()));
+        assert_eq!(obj.canvas_x, Some(123.5));
+        assert_eq!(obj.canvas_y, Some(456.5));
+    }
+
+    #[test]
+    fn v0_8_folder_counts_match_membership() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Box', 'user', 0)", [])
+            .unwrap();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id IN (?1, ?2)", [&a, &b]).unwrap();
+
+        let overview = list_collections_with_counts_core(&v.conn).unwrap();
+        let summary = overview.collections.iter().find(|c| c.collection.id == "c1").unwrap();
+        assert_eq!(summary.member_count, 2);
+    }
+
+    #[test]
+    fn v0_8_merge_collections_moves_members_and_deletes_loser() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('loser', 'A', 'user', 0)", [])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('survivor', 'B', 'user', 0)", [])
+            .unwrap();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("UPDATE objects SET primary_collection_id = 'loser' WHERE id = ?1", [&obj]).unwrap();
+
+        merge_collections_core(&v.conn, "loser", "survivor").unwrap();
+
+        let coll = fetch_one(&v.conn, &obj).unwrap().primary_collection_id;
+        assert_eq!(coll.as_deref(), Some("survivor"));
+        let loser_gone: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM collections WHERE id = 'loser'", [], |r| r.get(0)).unwrap();
+        assert_eq!(loser_gone, 0);
+    }
+
+    #[test]
+    fn v0_8_delete_collection_unpin_true_clears_membership_and_pin() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'A', 'user', 0)", [])
+            .unwrap();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = 'c1', pinned = 1 WHERE id = ?1", [&obj])
+            .unwrap();
+
+        delete_collection_core(&v.conn, "c1", true).unwrap();
+
+        let after = fetch_one(&v.conn, &obj).unwrap();
+        assert_eq!(after.primary_collection_id, None);
+        assert!(!after.pinned, "unpin_members=true should clear the Sync pin too");
+    }
+
+    #[test]
+    fn v0_8_delete_collection_unpin_false_leaves_members_pinned_loose() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'A', 'user', 0)", [])
+            .unwrap();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = 'c1', pinned = 1 WHERE id = ?1", [&obj])
+            .unwrap();
+
+        delete_collection_core(&v.conn, "c1", false).unwrap();
+
+        let after = fetch_one(&v.conn, &obj).unwrap();
+        assert_eq!(after.primary_collection_id, None);
+        assert!(after.pinned, "unpin_members=false should leave the member pinned-loose (Sync never touches it)");
+    }
+}

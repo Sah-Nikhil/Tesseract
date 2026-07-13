@@ -1,0 +1,290 @@
+use crate::commands::objects::{row_to_object, COLS};
+use crate::models::{ObjectWithTags, Tag, TagCount, TesseractObject};
+use crate::vault::AppState;
+use rusqlite::{params, Connection, OptionalExtension};
+use tauri::State;
+use uuid::Uuid;
+
+macro_rules! conn {
+    ($state:expr, $c:ident => $body:block) => {{
+        let guard = $state.db.lock().unwrap();
+        let $c = guard.as_ref().ok_or("vault not initialized")?;
+        $body
+    }};
+}
+
+fn normalize(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+pub(crate) fn tags_for_object(conn: &Connection, object_id: &str) -> rusqlite::Result<Vec<Tag>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.name FROM tags t \
+         JOIN object_tags ot ON ot.tag_id = t.id \
+         WHERE ot.object_id = ?1 ORDER BY t.name",
+    )?;
+    let rows = stmt.query_map([object_id], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)? }))?;
+    rows.collect()
+}
+
+/// v0.8 §5.2/5.3: bundle each Object with its tags in one round trip, for the
+/// Folder/Tag content lists that render tag chips per row.
+pub(crate) fn with_tags(conn: &Connection, objects: Vec<TesseractObject>) -> rusqlite::Result<Vec<ObjectWithTags>> {
+    objects
+        .into_iter()
+        .map(|object| {
+            let tags = tags_for_object(conn, &object.id)?;
+            Ok(ObjectWithTags { object, tags })
+        })
+        .collect()
+}
+
+/// v0.11 D11 amendment: shared by the desktop IPC command and `GET /tags` (added
+/// past v0.10's original contract — see KNOWN_ISSUES.md §v0.10/§v0.11).
+pub(crate) fn list_tags_core(conn: &Connection) -> Result<Vec<Tag>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name FROM tags ORDER BY name")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)? }))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_tags(state: State<AppState>) -> Result<Vec<Tag>, String> {
+    conn!(state, c => { list_tags_core(c) })
+}
+
+#[tauri::command]
+pub fn list_object_tags(state: State<AppState>, object_id: String) -> Result<Vec<Tag>, String> {
+    conn!(state, c => { tags_for_object(c, &object_id).map_err(|e| e.to_string()) })
+}
+
+/// v0.8 §5.2: the Tag browser — every tag with its live usage count.
+#[tauri::command]
+pub fn list_tags_with_counts(state: State<AppState>) -> Result<Vec<TagCount>, String> {
+    conn!(state, c => {
+        let mut stmt = c
+            .prepare(
+                "SELECT t.id, t.name, COUNT(o.id) FROM tags t \
+                 LEFT JOIN object_tags ot ON ot.tag_id = t.id \
+                 LEFT JOIN objects o ON o.id = ot.object_id AND o.deleted_at IS NULL \
+                 GROUP BY t.id, t.name ORDER BY t.name",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok(TagCount { id: r.get(0)?, name: r.get(1)?, count: r.get(2)? }))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+    })
+}
+
+/// v0.8 §5.2: a tag's member list, with tag chips per row.
+#[tauri::command]
+pub fn list_tag_members(state: State<AppState>, tag_id: String) -> Result<Vec<ObjectWithTags>, String> {
+    conn!(state, c => {
+        let sql = format!(
+            "SELECT {COLS} FROM objects o \
+             JOIN object_tags ot ON ot.object_id = o.id \
+             WHERE ot.tag_id = ?1 AND o.deleted_at IS NULL \
+             ORDER BY o.modified_at DESC"
+        );
+        let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([&tag_id], row_to_object)
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        with_tags(c, rows).map_err(|e| e.to_string())
+    })
+}
+
+/// v0.8 D5: identity-preserving rename (same normalization as creation). Colliding
+/// with an existing tag name routes to the D8 merge helper instead of erroring —
+/// renaming *to* a name that already exists is a merge, not a name clash.
+pub(crate) fn rename_tag_core(conn: &Connection, id: &str, name: &str) -> Result<Tag, String> {
+    let normalized = normalize(name);
+    if normalized.is_empty() {
+        return Err("tag name cannot be empty".to_string());
+    }
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tags WHERE name = ?1 AND id != ?2",
+            params![normalized, id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(survivor) = existing {
+        crate::insights::actions::merge_tags(conn, id, &survivor).map_err(|e| e.to_string())?;
+        return Ok(Tag { id: survivor, name: normalized });
+    }
+    conn.execute("UPDATE tags SET name = ?1 WHERE id = ?2", params![normalized, id])
+        .map_err(|e| e.to_string())?;
+    // D5: name is the embedded text — drop the stale vector so the next Sync's
+    // tag-suggestion pass (which only embeds tags missing one) regenerates it.
+    conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(Tag { id: id.to_string(), name: normalized })
+}
+
+#[tauri::command]
+pub fn rename_tag(state: State<AppState>, id: String, name: String) -> Result<Tag, String> {
+    conn!(state, c => { rename_tag_core(c, &id, &name) })
+}
+
+/// v0.8 §5.3: manual multi-select merge — the exact D8 helper approving a v0.7
+/// `tag_duplicate` Insight uses, reused verbatim (plan §8 item 6).
+#[tauri::command]
+pub fn merge_tags(state: State<AppState>, loser_id: String, survivor_id: String) -> Result<(), String> {
+    conn!(state, c => {
+        crate::insights::actions::merge_tags(c, &loser_id, &survivor_id).map_err(|e| e.to_string())
+    })
+}
+
+/// v0.8 §5.3: vocabulary-wide delete — removes the label from every Object. Deliberately
+/// does NOT pin (this isn't a per-object classification edit, D6 only covers those) —
+/// flagged in the plan as worth revisiting if it surprises in use.
+pub(crate) fn delete_tag_core(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM object_tags WHERE tag_id = ?1", [id]).map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [id]).map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM tags WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_tag(state: State<AppState>, id: String) -> Result<(), String> {
+    conn!(state, c => { delete_tag_core(c, &id) })
+}
+
+/// D6: manually adding a tag is a manual edit → `pinned = 1` (CONTEXT.md/ADR-0002).
+pub(crate) fn add_tag_core(conn: &Connection, object_id: &str, name: &str) -> Result<Tag, String> {
+    let normalized = normalize(name);
+    if normalized.is_empty() {
+        return Err("tag name cannot be empty".to_string());
+    }
+    let existing: Option<String> = conn
+        .query_row("SELECT id FROM tags WHERE name = ?1", [&normalized], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let tag_id = match existing {
+        Some(id) => id,
+        None => {
+            let id = Uuid::now_v7().to_string();
+            conn.execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![id, normalized])
+                .map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    conn.execute(
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+        params![object_id, tag_id],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", params![object_id])
+        .map_err(|e| e.to_string())?;
+    Ok(Tag { id: tag_id, name: normalized })
+}
+
+#[tauri::command]
+pub fn add_tag(state: State<AppState>, object_id: String, name: String) -> Result<Tag, String> {
+    conn!(state, c => { add_tag_core(c, &object_id, &name) })
+}
+
+/// D6: removal is also a manual edit → `pinned = 1` too.
+pub(crate) fn remove_tag_core(conn: &Connection, object_id: &str, tag_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+        params![object_id, tag_id],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", params![object_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_tag(state: State<AppState>, object_id: String, tag_id: String) -> Result<(), String> {
+    conn!(state, c => { remove_tag_core(c, &object_id, &tag_id) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{make_object, TestVault};
+
+    /// v0.11 D11: `list_tags_core` backs both the desktop IPC command and
+    /// `GET /tags` — the whole vocabulary, alphabetical.
+    #[test]
+    fn v0_11_list_tags_core_returns_vocabulary_alphabetically() {
+        let v = TestVault::new();
+        assert_eq!(list_tags_core(&v.conn).unwrap().len(), 0, "empty vault has no tags");
+
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'mclaren')", []).unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t2', 'ferrari')", []).unwrap();
+
+        let tags = list_tags_core(&v.conn).unwrap();
+        let names: Vec<&str> = tags.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["ferrari", "mclaren"], "ordered by name, not insertion");
+    }
+
+    #[test]
+    fn v0_8_add_tag_normalizes_and_pins() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        let tag = add_tag_core(&v.conn, &obj, "  Formula 1  ").unwrap();
+        assert_eq!(tag.name, "formula 1".trim().to_lowercase());
+
+        let after = crate::commands::objects::fetch_one(&v.conn, &obj).unwrap();
+        assert!(after.pinned, "D6: manually adding a tag pins the object");
+    }
+
+    #[test]
+    fn v0_8_rename_tag_collision_merges() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t2', 'f1')", []).unwrap();
+        v.conn.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&obj]).unwrap();
+
+        let result = rename_tag_core(&v.conn, "t1", "f1").unwrap();
+        assert_eq!(result.id, "t2", "renaming into an existing name should route to merge, survivor wins");
+
+        let t1_gone: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = 't1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(t1_gone, 0);
+    }
+
+    #[test]
+    fn v0_8_rename_tag_drops_stale_embedding() {
+        let v = TestVault::new();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        v.conn
+            .execute("INSERT INTO tag_embeddings (tag_id, embedding) VALUES ('t1', ?1)", [
+                serde_json::to_string(&vec![0.0f32; 768]).unwrap(),
+            ])
+            .unwrap();
+
+        rename_tag_core(&v.conn, "t1", "mclaren").unwrap();
+
+        let count: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = 't1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0, "D5: renaming should drop the stale vector so the next Sync regenerates it");
+    }
+
+    #[test]
+    fn v0_8_delete_tag_removes_memberships_without_pinning() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        v.conn.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&obj]).unwrap();
+
+        delete_tag_core(&v.conn, "t1").unwrap();
+
+        let membership: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM object_tags WHERE tag_id = 't1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(membership, 0);
+        let after = crate::commands::objects::fetch_one(&v.conn, &obj).unwrap();
+        assert!(!after.pinned, "vocabulary-wide delete deliberately does not pin (v0.8 §5.3)");
+    }
+}

@@ -1,0 +1,361 @@
+// The ONLY file that calls `invoke`. One typed wrapper per Tauri command.
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ApproveInsightOptions,
+  Attachment,
+  Canvas,
+  CanvasObject,
+  Collection,
+  FilterSpec,
+  FolderOverview,
+  Insight,
+  NewObject,
+  ObjectPatch,
+  ObjectWithTags,
+  Relationship,
+  RelationshipList,
+  RelationshipType,
+  RelationshipOrigin,
+  SearchResults,
+  Tag,
+  TagCount,
+  TesseractObject,
+} from "@tesseract/shared";
+
+export const vaultStatus = () => invoke<boolean>("vault_status");
+
+export const chooseVault = (path: string | null) =>
+  invoke<string>("choose_vault", { path });
+
+export const createObject = (input: NewObject) =>
+  invoke<TesseractObject>("create_object", { input });
+
+export const getObject = (id: string) =>
+  invoke<TesseractObject>("get_object", { id });
+
+export const listObjects = (objectType?: string) =>
+  invoke<TesseractObject[]>("list_objects", { objectType: objectType ?? null });
+
+export const updateObject = (id: string, patch: ObjectPatch) =>
+  invoke<TesseractObject>("update_object", { id, patch });
+
+// v0.8.5: soft delete (moves to Trash, 15-day window) — same command, same
+// signature, since v0.1; only the server-side behavior changed (ADR-0014 D1/D2).
+export const deleteObject = (id: string) =>
+  invoke<void>("delete_object", { id });
+
+export const saveAttachment = (
+  objectId: string,
+  bytes: number[],
+  mime: string,
+) => invoke<Attachment>("save_attachment", { objectId, bytes, mime });
+
+// --- Canvas (v0.3) ---
+
+export const getInbox = () => invoke<Canvas>("get_inbox");
+
+export const listCanvasObjects = (canvasId: string) =>
+  invoke<CanvasObject[]>("list_canvas_objects", { canvasId });
+
+export const listCollections = () =>
+  invoke<Collection[]>("list_collections");
+
+export const updateObjectPosition = (id: string, x: number, y: number) =>
+  invoke<void>("update_object_position", { id, x, y });
+
+export const saveCanvasScene = (canvasId: string, sceneJson: string) =>
+  invoke<void>("save_canvas_scene", { canvasId, sceneJson });
+
+export const createCollection = (
+  name: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) => invoke<Collection>("create_collection", { name, x, y, w, h });
+
+export const updateCollectionBounds = (
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) => invoke<void>("update_collection_bounds", { id, x, y, w, h });
+
+export const renameCollection = (id: string, name: string) =>
+  invoke<void>("rename_collection", { id, name });
+
+export const assignToCollection = (
+  objectId: string,
+  collectionId: string | null,
+) => invoke<void>("assign_to_collection", { objectId, collectionId });
+
+export const createCanvasObject = (
+  input: NewObject,
+  bytes: number[] | null,
+  mime: string | null,
+) => invoke<CanvasObject>("create_canvas_object", { input, bytes, mime });
+
+// Native import: Rust copies files from disk into the Vault (no IPC bytes).
+export const importFilesToVault = (
+  paths: string[],
+  canvasId: string,
+  baseX: number,
+  baseY: number,
+) =>
+  invoke<CanvasObject[]>("import_files_to_vault", {
+    paths,
+    canvasId,
+    baseX,
+    baseY,
+  });
+
+// --- Sync (v0.4) ---
+
+export interface SyncSummary {
+  embedded: number;
+  filed: number;
+  newClusters: number;
+  loose: number;
+  pinnedUntouched: number;
+  named: number;              // v0.5: clusters given real names
+  tagged: number;             // v0.5: objects that gained tags
+  generativeSkipped: boolean; // v0.5: generative model not installed
+  collectionsCleaned: number; // v0.8 D6: empty sync-created Collections swept
+}
+
+export interface ModelStatus {
+  llamaServerInstalled: boolean;
+  textModelInstalled: boolean;
+  textModelDir: string;
+  serverDir: string;
+  serverFilename: string;
+}
+
+export const runSync = () => invoke<SyncSummary>("run_sync");
+
+export const setPinned = (id: string, pinned: boolean) =>
+  invoke<void>("set_pinned", { id, pinned });
+
+export const modelStatus = () => invoke<ModelStatus>("model_status");
+
+// --- Model manager (v0.5) ---
+
+export interface SlotModelInfo {
+  id: string;
+  label: string;
+  sizeMb: number;
+  installed: boolean;
+}
+
+export interface SlotInfo {
+  slot: string; // "text" | "generative" | "captioning" | "image" (v0.7.5)
+  dir: string;
+  models: SlotModelInfo[];
+}
+
+export interface DownloadProgress {
+  slot: string;
+  modelId: string;
+  file: string;
+  downloaded: number;
+  total: number;
+  done: boolean;
+  error: string | null;
+}
+
+export const listSlots = () => invoke<SlotInfo[]>("list_slots");
+
+export const downloadModel = (slot: string, modelId: string) =>
+  invoke<void>("download_model", { slot, modelId });
+
+export const deleteModel = (slot: string, modelId: string) =>
+  invoke<void>("delete_model", { slot, modelId });
+
+export const pendingJobsCount = () => invoke<number>("pending_jobs_count");
+
+// --- Relationships & tags (v0.6) ---
+
+export const createRelationship = (
+  from: string,
+  to: string,
+  type: RelationshipType,
+  origin: RelationshipOrigin,
+) => invoke<Relationship>("create_relationship", { from, to, type, origin });
+
+export const deleteRelationship = (id: string) =>
+  invoke<void>("delete_relationship", { id });
+
+export const updateRelationshipType = (id: string, type: RelationshipType) =>
+  invoke<void>("update_relationship_type", { id, type });
+
+export const listRelationships = (objectId: string) =>
+  invoke<RelationshipList>("list_relationships", { objectId });
+
+// D2: diffs the note's current wikilink targets against its manual_wikilink edges.
+export const reconcileWikilinks = (noteId: string, targetIds: string[]) =>
+  invoke<void>("reconcile_wikilinks", { noteId, targetIds });
+
+export const listTags = () => invoke<Tag[]>("list_tags");
+
+export const listObjectTags = (objectId: string) =>
+  invoke<Tag[]>("list_object_tags", { objectId });
+
+export const addTag = (objectId: string, name: string) =>
+  invoke<Tag>("add_tag", { objectId, name });
+
+export const removeTag = (objectId: string, tagId: string) =>
+  invoke<void>("remove_tag", { objectId, tagId });
+
+// --- Insights (v0.7) ---
+
+export const listInsights = () => invoke<Insight[]>("list_insights");
+
+export const pendingInsightsCount = () =>
+  invoke<number>("pending_insights_count");
+
+export const approveInsight = (id: string, options: ApproveInsightOptions) =>
+  invoke<void>("approve_insight", { id, options });
+
+export const dismissInsight = (id: string) =>
+  invoke<void>("dismiss_insight", { id });
+
+// --- Filing System (v0.8) ---
+
+export const listCollectionsWithCounts = () =>
+  invoke<FolderOverview>("list_collections_with_counts");
+
+export const listCollectionMembers = (
+  collectionId: string | null,
+  tagId: string | null,
+) => invoke<ObjectWithTags[]>("list_collection_members", { collectionId, tagId });
+
+// D2: same write path as a Canvas drag (assign_to_collection); place_object_in_box
+// is a position nicety since Folder view has no drag gesture to derive one from.
+export const mergeCollections = (loserId: string, survivorId: string) =>
+  invoke<void>("merge_collections", { loserId, survivorId });
+
+export const deleteCollection = (id: string, unpinMembers: boolean) =>
+  invoke<void>("delete_collection", { id, unpinMembers });
+
+export const placeObjectInBox = (objectId: string, collectionId: string | null) =>
+  invoke<void>("place_object_in_box", { objectId, collectionId });
+
+export const listTagsWithCounts = () => invoke<TagCount[]>("list_tags_with_counts");
+
+export const listTagMembers = (tagId: string) =>
+  invoke<ObjectWithTags[]>("list_tag_members", { tagId });
+
+export const renameTag = (id: string, name: string) =>
+  invoke<Tag>("rename_tag", { id, name });
+
+export const mergeTags = (loserId: string, survivorId: string) =>
+  invoke<void>("merge_tags", { loserId, survivorId });
+
+export const deleteTag = (id: string) => invoke<void>("delete_tag", { id });
+
+// --- Trash (v0.8.5) ---
+
+export const listTrash = () => invoke<TesseractObject[]>("list_trash");
+
+export const restoreObject = (id: string) => invoke<TesseractObject>("restore_object", { id });
+
+// D7: immediate purge, bypasses the 15-day window — the caller must confirm strongly.
+export const purgeObjectNow = (id: string) => invoke<void>("purge_object_now", { id });
+
+// --- Search & Timeline (v0.9) ---
+
+// D10: fast keyword-only lookup for the live Spotlight-style dropdown.
+export const quickSearch = (query: string, limit: number) =>
+  invoke<TesseractObject[]>("quick_search", { query, limit });
+
+// D3/D10: full hybrid (FTS5 + vector RRF) search for the Search screen's board.
+export const runSearch = (query: string, filter: FilterSpec, limit: number) =>
+  invoke<SearchResults>("run_search", { query, filter, limit });
+
+export const listTimeline = (filter: FilterSpec, before: number | null, limit: number) =>
+  invoke<TesseractObject[]>("list_timeline", { filter, before, limit });
+
+export const addSearchHistory = (query: string) => invoke<void>("add_search_history", { query });
+
+export const listSearchHistory = () => invoke<string[]>("list_search_history");
+
+// --- Desktop backend/infra (v0.10) ---
+
+export interface VaultConfig {
+  vaultPath: string;
+  vaultId: string | null;
+  serverEnabled: boolean;
+  serverPort: number;
+  apiToken: string | null;
+  backupRetention: number;
+  theme: "dark" | "light" | "system";
+}
+
+export interface SettingsPatch {
+  serverEnabled?: boolean;
+  serverPort?: number;
+  backupRetention?: number;
+  theme?: "dark" | "light" | "system";
+}
+
+export const getSettings = () => invoke<VaultConfig>("get_settings");
+
+export const updateSettings = (patch: SettingsPatch) =>
+  invoke<VaultConfig>("update_settings", { patch });
+
+// D3: one scan bootstraps auth (token) + both transports (Tailscale/LAN addresses)
+// + a Vault-identity sanity check (vaultId). Addresses are re-detected server-side
+// on every call, not cached.
+export interface PairingInfo {
+  tsAddr: string | null;
+  lanAddr: string | null;
+  port: number;
+  token: string;
+  vaultId: string;
+  qrSvg: string; // SVG XML, embed directly — no client-side QR library needed
+}
+
+export const pairingInfo = () => invoke<PairingInfo>("pairing_info");
+
+// D2: rotation is revocation — invalidates whatever phone was paired before.
+export const rotateToken = () => invoke<string>("rotate_token");
+
+// D10: removable volumes currently connected — the drive picker's source list.
+export interface DriveInfo {
+  mountPoint: string;
+  name: string;
+  totalSpace: number;
+  availableSpace: number;
+}
+
+export const listRemovableDrives = () => invoke<DriveInfo[]>("list_removable_drives");
+
+export interface SnapshotInfo {
+  name: string;
+  path: string;
+  sizeBytes: number;
+}
+
+export const listSnapshots = (targetDrive: string) =>
+  invoke<SnapshotInfo[]>("list_snapshots", { targetDrive });
+
+export interface BackupSummary {
+  path: string;
+  attachmentsCopied: number;
+  pruned: number;
+}
+
+export const backupNow = (targetDrive: string) =>
+  invoke<BackupSummary>("backup_now", { targetDrive });
+
+// D6b: queue inspector — counts by job type/status.
+export interface QueueRow {
+  jobType: string;
+  status: string;
+  count: number;
+}
+
+export const queueSummary = () => invoke<QueueRow[]>("queue_summary");
+
+export const retryFailedJobs = () => invoke<number>("retry_failed_jobs");

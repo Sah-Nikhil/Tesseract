@@ -1,0 +1,61 @@
+//! v0.5 generative layer: slot registry, prompts, chat runtime, downloads.
+
+pub mod chat;
+pub mod download;
+pub mod prompts;
+pub mod slots;
+
+use crate::models_host::llama_server_path;
+use chat::LlamaChat;
+use slots::{ModelSpec, Slot};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+pub const GENERATIVE_PORT: u16 = 51738;
+pub const CAPTIONING_PORT: u16 = 51739;
+
+pub fn slot_dir(app: &AppHandle, slot: Slot) -> Result<PathBuf, String> {
+    let d = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models")
+        .join(slot.dir_name());
+    Ok(d)
+}
+
+/// First registry model whose files are all present in the slot dir (default first,
+/// so the default wins when both a default and a fallback are downloaded).
+pub fn installed_model(app: &AppHandle, slot: Slot) -> Option<&'static ModelSpec> {
+    let dir = slot_dir(app, slot).ok()?;
+    slots::models_for(slot)
+        .iter()
+        .find(|m| m.files.iter().all(|f| dir.join(f.filename).exists()))
+}
+
+/// Build the generative-slot chat host, if the binary + model are installed.
+pub fn make_generative(app: &AppHandle) -> Option<LlamaChat> {
+    let bin = llama_server_path(app)?;
+    let dir = slot_dir(app, Slot::Generative).ok()?;
+    let spec = installed_model(app, Slot::Generative)?;
+    Some(LlamaChat::new(
+        bin,
+        dir.join(spec.files[0].filename),
+        None,
+        GENERATIVE_PORT,
+    ))
+}
+
+/// Build the captioning-slot host (model + mmproj), if installed.
+pub fn make_captioner(app: &AppHandle) -> Option<LlamaChat> {
+    let bin = llama_server_path(app)?;
+    let dir = slot_dir(app, Slot::Captioning).ok()?;
+    let spec = installed_model(app, Slot::Captioning)?;
+    let mmproj = spec.files.get(1).map(|f| dir.join(f.filename));
+    Some(LlamaChat::new(
+        bin,
+        dir.join(spec.files[0].filename),
+        mmproj,
+        CAPTIONING_PORT,
+    ))
+}

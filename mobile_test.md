@@ -1,0 +1,97 @@
+# Tesseract Mobile — Verification Checklist
+
+What to click through and check on the Android app, phase by phase. For install/run/test *commands*, see [`run.md`](./run.md) — this doc is checklist-only.
+
+**Current state:** **v0.12 — Voice Memo pipeline end-to-end**, built against the desktop's v0.10 API (plus v0.12's small `POST /objects` amendment — see `IMPLEMENTATION_PLAN.md`). Code-complete and unit-tested at its pure-logic seams.
+
+> ⚠️ **Standing disclaimer:** everything compiles/typechecks/passes its unit tests, but **hardware-unverified** — no Android device or emulator was attached while building either v0.11 or v0.12 (see `KNOWN_ISSUES.md` §v0.11/§v0.12). Treat every unchecked box below as genuinely unverified until you check it yourself on a real device.
+
+**Needs a paired, running desktop first** — `run.md` §2/§3 to get it running, `user_test.md` §v0.10 to enable + verify Phone sync.
+
+---
+
+## Pairing (once)
+
+- [ ] First launch → straight to a QR scan screen (`PairingGate` — pairing is the only gate, no sign-in).
+- [ ] Camera permission prompt → allow.
+- [ ] Desktop: Settings → Phone sync enabled, QR on screen → **scan it** → "Checking connection…" → lands on the Stream tab.
+- [ ] Force-quit and reopen → straight to the Stream tab (already paired), not back to the QR screen.
+
+---
+
+## Capture Stream (default tab)
+
+- [ ] **Text capture**: type → send → bubble appears immediately (local DB write, doesn't wait on the network).
+- [ ] **Photo capture**: 📷 (camera) or 🖼️ (gallery) → thumbnail bubble appears.
+- [ ] **Voice memo** — see §Voice Memo pipeline below for the full test; the short version: 🎙️ → record → ⏹️ stop → bubble moves through *Transcribing…* → *Drafting title & tags…* → transcript + draft title/tag chips, if both models are installed. Otherwise shows "Tap to set up transcription".
+- [ ] **Offline capture**: Airplane Mode on → repeat the three captures above → bubbles still appear instantly (ADR-0009 — capture never blocks on connectivity). Turn connectivity back on.
+- [ ] **Sync propagation**: wait a few seconds (or background/foreground the app) → desktop Inbox shows the new cards in a grid position; a text note's title/content matches what you typed.
+- [ ] **Reply bubble**: desktop **⟳ Sync** (generative model installed) on a phone capture → next phone sync cycle shows a reply bubble with its AI title and/or "Filed".
+
+---
+
+## Notes tab
+
+- [ ] **List** shows every `note`-type Object, matching desktop's Notes list.
+- [ ] **New note + edit**: **+ New** → editor → type, apply bold/list formatting → back out → list preview updates.
+- [ ] **Round-trip fidelity** (the real risk item): on desktop, create a note with a checklist, a table, and a `[[wikilink]]` → sync to phone → open in mobile Notes.
+  - Contains a table/wikilink → **read-only view** with a banner, not the editor; content still displays, nothing crashes.
+  - Checklist/heading/list/bold-only → full editor, editable; a later desktop sync shows the mobile edit intact.
+- [ ] **Never a data-loss case**: whichever path above, re-opening the same note on desktop afterward shows nothing missing/garbled — report immediately if this fails.
+
+---
+
+## Browse tab
+
+- [ ] **Folders**: desktop Collections appear with live member counts + an "Unfiled" row; tap → members list.
+- [ ] **Tags**: vocabulary list appears (names only — tapping doesn't drill into members yet, known v0.11 gap).
+
+## Timeline tab
+
+- [ ] Bucketed Today/Yesterday/This Week/month/year in **local time** — a capture a minute after midnight lands in Today.
+
+## Search tab
+
+- [ ] A word from a desktop-created note's body surfaces it (local FTS5, keyword-only — no semantic ranking on mobile).
+
+## Trash / tombstone propagation
+
+- [ ] Desktop soft-delete of an already-synced note → next phone sync → disappears from Stream/Notes/Browse/Timeline/Search.
+- [ ] **Purge test** (desktop backdate trick, `user_test.md` §v0.8.5, or wait 15 days): once desktop hard-deletes + tombstones, the next phone sync hard-deletes the local row too, and any cached photo/audio file is also gone.
+
+---
+
+## Voice Memo pipeline (v0.12 — the feature that started this project)
+
+Full script: `docs/plans/v0.12-voice-memo-pipeline.md` §8; this is the condensed version.
+
+- [ ] **Model setup**: Settings (gear, or tap-through from a "Tap to set up transcription" bubble) → download Whisper (~570MB) and Qwen3-1.7B (~1.8GB). Progress shown; Wi-Fi-only is ON by default (cellular shows an error + "Download anyway" override); force-kill mid-download and reopen → resumes, doesn't restart.
+- [ ] **The headline test**: record a ~1-minute memo about one distinct topic → bubble moves *Transcribing…* → transcript snippet with a sensible **draft title and 0-4 tags**, zero taps.
+- [ ] **End-to-end filing**: let the phone sync. Desktop: memo appears on Inbox; `ai_title`/`ai_summary` may improve (8B re-running); **⟳ Sync** → draft tags *replaced* by grounded ones (no near-duplicate), files into the right Collection. Next phone pull → draft dot gone, **"Filed to X" reply bubble** appears.
+- [ ] **Airplane-mode recording**: full local pipeline (transcribe + mold) completes offline; sync later delivers everything.
+- [ ] **Kill mid-transcription**: force-quit during "Transcribing…" → reopen → resumes and completes, doesn't restart from scratch.
+- [ ] **Delete-then-retry**: delete the Whisper model → record → saves normally, bubble offers setup (not stuck spinning) → re-download → retry completes.
+- [ ] **Silence/noise guard**: ~10s near-silence → low-confidence/empty transcript with no garbage title, or the retry affordance after 3 auto-retries — never a nonsense title/tags from hallucinated content.
+- [ ] **Manual tag edit pins before sync**: edit tags on the phone before the next sync → object pins (ADR-0002), desktop's refinement pass leaves them alone.
+- [ ] **Long memo** (10+ min): eventually completes, UI stays responsive meanwhile (foreground/serial queue by design — not fast, just legible).
+
+---
+
+## Automated test coverage (context for the checklist above)
+
+Mobile *is* unit-tested, but only at its pure-logic seams — `flattenTiptap`, `wrapPlainText`, `unsupportedContentReasons`, `bucketTimeline`, `uuidv7`'s byte layout, plus v0.12's `parseStage`/`nextStageOnFailure` (the pipeline's retry state machine) and `parseMold` (the mold-output JSON repair) — 39 tests, phase-tagged `v0_11 ...`/`v0_12 ...`. The DB layer (`op-sqlite`), API client, sync engine, and any module with a top-level native import (`transcription.ts`, `molding.ts`) are deliberately **not** unit-tested (native-bound, heavy mocking for shallow payoff) — that's what every checklist item above is for. Run them with `bun run test:mobile` (see `run.md` §4). Desktop's matching v0.12 changes (`upsert_object_core`'s mobile-draft guard, `enqueue_enrichment`'s mobile_draft re-run, `normalize_tag`) have their own tests: `cargo test --lib v0_12`.
+
+## Troubleshooting
+
+See [`run.md` §6](./run.md#6-troubleshooting) for command-level issues (`expo run:android` can't find a device, prebuild/build slowness, etc.). Mobile-specific behavior:
+
+| Symptom | Cause / fix |
+|---|---|
+| Photo/voice bubble stuck without ever reaching desktop | Sync only runs on foreground/interval + after each capture — background then foreground the app to force a cycle. `needs_push` stays set and retries; not silent data loss, just not surfaced prominently yet. |
+| A note opens read-only unexpectedly | Expected if it contains a table or wikilink (Notes tab checklist above) — not a bug. |
+
+---
+
+## What's NOT in v0.12 (don't test for these)
+
+Any Canvas/spatial view on mobile, tag *membership* browsing (vocabulary list only, KNOWN_ISSUES §v0.11), relationship/backlink editing (read-only, not wired into any screen's UI yet), an Insights feed on mobile (API exists, deferred), background/scheduled sync (foreground + interval only — v0.12's pipeline queue rides the same two triggers, app-foreground and after-recording, not a background service), iOS (far-future, ADR-0011), per-node table/wikilink editing (whole-note read-only fallback instead), desktop-side voice recording/transcription (no desktop recording flow exists at all), speaker diarization/translation/audio editing, voice *commands* (ADR-0007 — no special chat interactions).

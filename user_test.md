@@ -1,0 +1,257 @@
+# Tesseract — Desktop Verification Checklist
+
+What to click through and check on the **desktop** app, phase by phase. For install/run/test *commands*, see [`run.md`](./run.md) — this doc is checklist-only. For the **mobile** app, see [`mobile_test.md`](./mobile_test.md) (needs a paired, running desktop — v0.10/§v0.10 below — to be useful at all).
+
+**Current state:** desktop's last full UI phase is **v0.10** (on top of v0.9 Search & Timeline, v0.8 Filing System, v0.8.5 Trash, v0.7/v0.7.5 Insights + SigLIP2). **v0.12 added small, no-new-UI backend changes** (§v0.12) in support of the mobile voice-memo pipeline. Canvas connector arrows are still **deferred**, not built (§v0.6).
+
+> ⚠️ **Standing disclaimer, applies to every checklist below:** everything compiles and typechecks clean, and has unit-test coverage where noted, but **nothing has been clicked through by me** — no GPU, no downloaded models, no way to drive an actual window from this build environment. Treat every unchecked box as genuinely unverified until you check it yourself. Phase sections below only call out *additional*, phase-specific unverified risk (a particular guessed constant, a platform quirk) — the general "never seen a GUI" caveat is this one banner, not repeated per phase.
+
+---
+
+## v0.1/v0.2 — First run & Note editor
+
+- [ ] **Vault picker.** First launch shows "Welcome to Tesseract" → **Use default** (or **Choose Vault folder…**).
+- [ ] **Vault created** at `C:\Users\<you>\TesseractVault\`, containing `tesseract.db` and `attachments\`.
+- [ ] **Title auto-derives.** **+ New** (`Ctrl+N`), type a first line → after ~1s the sidebar title updates to it (no separate title field, Apple-Notes-style).
+- [ ] **Formatting toolbar** — bold/italic/underline/strike, H1/H2/H3, bullet/numbered/checklist lists, blockquote, code block — each applies and survives relaunch.
+- [ ] **Checklist**: 3 items, nest one (Tab), tick one → relaunch → states intact.
+- [ ] **Table**: insert (⊞, 3×3), +Row/+Col/−Row/−Col → persists.
+- [ ] **Paste image** into a note → renders inline instantly; a file appears in `attachments\`, an `attachments` DB row exists, but **no new `objects` row** (ADR-0001 — inline images aren't independent Objects). Drag-drop works too.
+- [ ] **Image persists** after relaunch.
+- [ ] **Pin to top** (hover a row → Pin) → jumps to Pinned section, survives relaunch. DB: `list_pinned=1`, `pinned` **still 0** — this pin never touches Sync classification.
+- [ ] **Typing test**: ~30s continuous typing, autosave firing — no cursor jumps, no lost characters.
+- [ ] **Undo/redo** (`Ctrl+Z`/`Ctrl+Y`) across formatting and image insertion.
+- [ ] **Search**: 30+ notes → sidebar search filters by title/snippet, scrolling stays smooth.
+- [ ] **Delete**: hover → Delete → confirm → gone from list + DB, stays gone after relaunch (even if it had an image — the file is deliberately left on disk this phase).
+
+Autosave fires 600ms after you stop typing, flushed on note-switch/blur/quit — no save button. Killing the app *inside* that 600ms window can lose the last few keystrokes; nothing older is at risk.
+
+---
+
+## v0.3 — Inbox bulletin board + Drawings
+
+The app opens on the **Inbox**: a custom pan/zoom DOM board (not Excalidraw — that was a v0.3-era redesign, see "Known deviations"). Left rail: 🗂️ Inbox / 📝 Notes.
+
+- [ ] **Backfill + pan/zoom.** Existing notes appear as cards; drag empty space to pan, wheel to zoom toward cursor.
+- [ ] **New note** (＋ Note) → card appears, opens in editor, edits reflect back on the card.
+- [ ] **Images render inline** — drag a file from Explorer or paste a screenshot → real picture as a card (new `objects` row + `attachments` row). Pasting *inside* a note still makes no `objects` row.
+- [ ] **PDF / bookmark** (＋ PDF drag-in, ＋ Bookmark URL prompt or bare-URL paste) → correct card type.
+- [ ] **Open a card**: double-click or right-click menu → note→editor, image→lightbox, PDF→OS viewer, bookmark→browser, drawing→drawing editor.
+- [ ] **Boxes + pinning**: ▢ Box → name it → drag a card's center into it → toast "Moved · pinned", DB `primary_collection_id` set + `pinned=1`. Drag back out → `primary_collection_id=NULL`, `pinned` **still 1**. Moving a box never re-files its cards.
+- [ ] **Drawings** (＋ Drawing, the only place Excalidraw runs): full editor, sketch → back to Inbox → live thumbnail, reopens editable, autosaves.
+- [ ] **Persistence**: relaunch → all cards/positions/boxes/drawings reproduce.
+- [ ] **Delete**: right-click → Delete → confirm → gone from DB.
+
+**Known deviations:**
+- The Inbox is a custom DOM board, not Excalidraw (ADR-0010) — Excalidraw now lives only in the Drawing editor.
+- Drag-drop/＋Image/＋PDF copy files disk-to-disk in Rust (not through the JS bridge); paste still ships bytes. Attachment paths are Vault-relative (ADR-0009 portability).
+- Box **resize** isn't wired (fixed size, movable only).
+- Drawings fetch fonts from a CDN at runtime — first open wants network.
+
+---
+
+## v0.4 — Sync
+
+**Setup:** `llama-server` binary + EmbeddingGemma model — see [`run.md` §3](./run.md#3-ai-model-setup-desktop--one-time-needed-for-syncgenerativecaptioningimage-embedding). Settings (⚙️) should show ✓ under "Text embedding" before testing.
+
+Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust snippets) plus 3 you manually drag into a box named "Keep" (pinned):
+
+- [ ] New note → within ~20s a background drain embeds it; GPU process spins up briefly, idles after 60s.
+- [ ] **⟳ Sync** → summary toast (`N embedded · M filed · K new · … · P pinned untouched`); ~3 new "Cluster N" boxes appear with topically-correct cards.
+- [ ] The 3 "Keep" objects and their box didn't move (`pinned=1` in DB).
+- [ ] Off-topic strays stay loose, not force-filed.
+- [ ] Re-sync with no changes → ~0 moved (stability).
+- [ ] Edit a note to a new topic → Sync re-files it (unpinned = Sync-owned). Drag a card into a different box → now `pinned=1`; further edits don't move it. Right-click **Un-pin** → Sync re-files it again.
+- [ ] Quit the app → no `llama-server.exe` left in Task Manager.
+- [ ] Delete an object → its `object_embeddings_text` rows are gone.
+
+Placeholder names ("Cluster 1"…) only appear without the generative model (v0.5) installed.
+
+**Unverified beyond the standing disclaimer:** the embed→cluster→Sync path has never actually run — expect to tune `sync/config.rs`'s assign threshold, DBSCAN eps, and the EmbeddingGemma prompt prefix together based on what you see.
+
+---
+
+## v0.5 — Generative layer
+
+**Setup:** Settings (⚙️) is a model manager — download Generative (Qwen3-8B) and Captioning (SmolVLM2) there; see `run.md` §3. Downloads resume if interrupted. A queue counter shows pending enrichment jobs (first launch queues the whole existing corpus).
+
+- [ ] **Titles/summaries**: let the queue drain → every Object gets `ai_title`+`ai_summary` in the DB; your own note titles are never overwritten.
+- [ ] **Captions**: an image Object's `content` fills with a description + legible text, gains a text embedding → clusters with related text in Sync.
+- [ ] **Note-embedded images** (ADR-0001): `attachments.extracted_text` fills, still no image Object row.
+- [ ] **PDFs**: `content` holds real extracted text, titles/summaries reflect it (not the filename).
+- [ ] **Sync tail**: toast ends "… · N named · M tagged" — real cluster names, ≤5 sensible tags per object, an F1-ish note reuses `f1` rather than inventing `formula-one`, pinned objects' tags untouched.
+- [ ] **Graceful degradation**: delete the generative model → Sync still clusters, toast says "AI naming/tags skipped (model not installed)".
+- [ ] **Idle check**: with the app idle, `ai_title`/`ai_summary`/captions may change — `object_tags`/`collections`/`primary_collection_id` never do outside a user action or Sync (mutation boundary).
+
+**Unverified beyond the standing disclaimer:** JSON-constrained output and the captioning endpoint are the two riskiest untested pieces here.
+
+---
+
+## v0.6 — Relationships & Knowledge Graph
+
+No new setup. Two of three planned linking mechanisms shipped (wikilinks, picker) — canvas connector arrows were deferred (see below).
+
+- [ ] **Wikilink**: type `[[` in a note → filtered popup (arrows to move, Enter to insert, Escape to cancel) → DB `relationships` row (`relatedTo`, `manual_wikilink`).
+- [ ] **Wikilink chip**: click → note opens in editor, non-note opens Inspector; renaming the target updates the chip's text on next render (re-resolved, not frozen).
+- [ ] **Delete a wikilink**: remove the chip, wait for autosave → its `relationships` row is gone.
+- [ ] **Inspector** (Notes header button, or Board right-click → Inspector): type/dates, Pin/Un-pin, Tags, Relationships (outgoing) + Backlinks (incoming), Link to….
+- [ ] **Picker link**: Link to… → search → pick type/target → row under Relationships, shows under the target's Backlinks. DB `origin='manual_picker'`.
+- [ ] **Dedupe**: link the same A→B pair + type via both wikilink and picker → only one DB row (`UNIQUE(from,to,type)`).
+- [ ] **Retype**: change a relationship's type dropdown → persists after relaunch.
+- [ ] **Tags pin**: Inspector → add a tag → chip appears, `pinned` flips to 1 (check DB, or that Sync stops re-filing it). Remove a tag → same pin side-effect.
+- [ ] **Cross-type link**: note ↔ image/PDF, not just note-to-note.
+
+**Known deviations:**
+- **Canvas connector arrows are deferred, not built** — the plan assumed the v0.3 Excalidraw-as-Inbox bridge, which v0.3's own redesign removed (no arrow-drawing primitive on the custom board). See ADR-0005 "Revision (v0.6)".
+- **No dedicated search command** — the `[[` popup and picker filter client-side over the already-fetched Object list; fine at single-Vault scale, real search is v0.9.
+
+---
+
+## v0.7 / v0.7.5 — Insights + image embeddings
+
+**Setup:** optional SigLIP2 download (Settings → Image embedding, ~186MB) for the image↔image half of duplicate detection — text-space detection needs nothing new. Runs in-process (ONNX Runtime), no subprocess/port.
+
+Seed first: a verbatim-duplicated note, two ~80%-overlapping notes, ~6 notes sharing a Collection/≥2 tags on one topic (relationship-suggestion needs this corroborating structure, not just similarity), near-duplicate tags (`f1`/`formula-one`, `recipes`/`recipies`), and two similar screenshots (needs SigLIP2). Then **⟳ Sync** or relaunch (scan runs opportunistically, ~12h cadence).
+
+- [ ] **Badge, no toast** — 💡 Insights nav item gets a pending-count badge, no popup (background advisor, not a notifier).
+- [ ] **Feed contents**: verbatim pair (~99%), near-pair, a relationship suggestion **with evidence chips**, both tag-duplicate pairs, and (if SigLIP2 installed) the screenshot pair.
+- [ ] **Nothing mutates on its own** — before touching any card, `relationships`/`object_tags`/`tags`/`objects` match exactly what you seeded.
+- [ ] **Dismiss is durable**: dismiss the near-pair → gone, doesn't reappear after re-Sync/relaunch.
+- [ ] **Duplicate → Link**: verbatim pair → "Link as duplicates" → `duplicateOf` relationship in both Inspectors.
+- [ ] **Duplicate → Merge**: a different pair → pick survivor → confirm → loser gone (hard-deleted, dialog warns), tags/relationships/attachments moved to survivor.
+- [ ] **Relationship → Link**: approve the suggestion (adjust type if wanted) → real relationship appears.
+- [ ] **Tag merge**: approve the tag-duplicate → objects retagged, losing tag gone.
+- [ ] **Re-scan doesn't re-suggest**: after approving/merging everything, Sync again → none of it reappears.
+- [ ] **Cross-surface touchpoint**: an object still in a pending insight shows a "💡 Suggestions available" button in its Inspector → jumps to the filtered feed.
+
+**Unverified beyond the standing disclaimer:** threshold feel (`insights/config.rs`'s D4-D6 constants are starting points); if the screenshot pair never surfaces despite SigLIP2 being installed, the ONNX export's output-tensor name is a guess (`pooler_output`, falls back to the model's last output) — report whether embeddings wrote at all vs. wrote with wrong similarity.
+
+---
+
+## v0.8 — Filing System (Folder & Tag views)
+
+No migration, no model. 📁 Folders is a second rendering of the same Collections already visible as Board boxes — one table, one write path, can't disagree.
+
+- [ ] **Folder tree**: *Unfiled* at top, then user boxes, then Sync clusters (👤 vs 🤖 badge), live member counts; a folder with tagged members shows tag subfolders.
+- [ ] **Live agreement**: move a card on the Board → already reflected in Folders with no refresh (and vice versa).
+- [ ] **Move via Folders**: drag onto a tree folder (or "Move to…") → toast "Moved · pinned", and the Board shows it physically repositioned inside the box on next visit.
+- [ ] **Tag browser**: every tag + usage count, sortable; click → member list.
+- [ ] **Tag rename/merge/delete**: rename-to-existing merges instead of erroring; multi-select **Merge…** picks a survivor; delete shows affected-object count and does **not** re-pin them (vocabulary-wide edit, not per-object).
+- [ ] **Collection rename/merge/delete**: rename via prompt; merge unites members + deletes loser's box, pins untouched; delete offers "let Sync re-file members" (checked = unpins too).
+- [ ] **Empty-cluster cleanup**: a Sync-created box hitting zero members gets swept ("N empty collection cleaned up" in the toast) — a **user**-created empty box never auto-deletes.
+
+**Unverified beyond the standing disclaimer:** native HTML5 drag-and-drop (not the Board's custom pointer-drag) and the merge/delete dialogs specifically.
+
+---
+
+## v0.8.5 — Trash
+
+No migration, no model. Every "Delete" in the app now soft-deletes.
+
+- [ ] **Soft delete**: gone from note list/Board/Folders/Tag counts/search immediately; DB `deleted_at` set, row still exists.
+- [ ] **Trash view** (🗑️ at the bottom of the rail): shows "N days remaining."
+- [ ] **Restore**: back everywhere, same box/tags/pin state — true undo, not a re-creation.
+- [ ] **Delete now**: strong confirm → gone for real (no `objects` row, new `object_tombstones` row with `purged_at`, attachment file removed from disk if any).
+- [ ] **15-day purge** (force it: `UPDATE objects SET deleted_at = deleted_at - 16*24*60*60*1000 WHERE id='<id>';` then relaunch) → purged on startup, tombstone written, same as above.
+- [ ] **Merge-loser → Trash, not oblivion**: approving a v0.7 duplicate merge leaves the loser restorable in Trash.
+- [ ] **Sync/Insights ignore trashed items** entirely.
+
+**Unverified beyond the standing disclaimer:** the Trash screen itself has never been clicked through, though the two riskiest pieces of *logic* underneath it (FTS index maintenance, purge job's transaction/tombstone-writing) are covered by real `cargo test` runs, not just compile checks.
+
+---
+
+## v0.9 — Search & Timeline
+
+**Setup:** none beyond v0.4's embedding model — without it, Search runs keyword-only (small amber hint says so).
+
+- [ ] **`Ctrl+K` popup** (or 🔍 rail icon) → focused Spotlight-style box.
+- [ ] **Live dropdown**: a few letters of an existing title → ranked list (≤6) within ~150ms, instant even on first use (keyword-only, no model spawn).
+- [ ] **Dropdown click**: Note/Drawing opens directly; anything else jumps to the full Search screen pre-filled with that object's title as the query.
+- [ ] **Enter** → full Search screen, hybrid search runs.
+- [ ] **Board view**: dashed frame, ranked grid (`#1`, `#2`…, top 50); drag repositions within the board only (nothing persisted — intentionally ephemeral); right-click removes from view (curation only, doesn't touch the object).
+- [ ] **Filters**: Type/Tag/Collection/date chips (same set Timeline uses) narrow and re-run the search.
+- [ ] **List toggle**: fuller ranked list (≤300) with checkboxes, rows beyond top-50 unchecked by default.
+- [ ] **File as Collection**: with results checked → name prompt → a real Collection appears on the Inbox immediately, members pinned, open to future Sync growth like any Collection.
+- [ ] **Search History**: recent distinct queries clickable to re-run; resubmitting the same query back-to-back doesn't duplicate the entry.
+- [ ] **Semantic check** (embedding model installed): a topically-related but non-literal phrase still surfaces, ranked below exact keyword hits.
+- [ ] **Timeline** (🕒 rail icon): Today/Yesterday/This Week/month/year buckets in **local time** — something created a minute after midnight lands in Today.
+- [ ] Same filters narrow Timeline; **Load more** paginates (not true infinite scroll).
+- [ ] **Exit criterion check**: Timeline (Type=Note + date≥2024) and Search ("F1" + same filters) surface the same underlying notes, just ranked vs. bucketed.
+
+**Known deviations:**
+- No `saved_search` canvas/`query_json` — "saving" files results into a real Collection instead (ADR-0006 "Revision"), simpler and reuses v0.8 code.
+- No pan/zoom camera on the Search board — bounded ≤50-card grid, not an open canvas.
+- Timeline's "infinite scroll" is a Load More button.
+
+**Unverified beyond the standing disclaimer:** FTS5's insert/update/delete triggers and the RRF fusion/query-sanitization math *are* covered by real `cargo test` runs (a step up from every phase before it) — but search relevance *feel*, and the `QUERY_PREFIX` embedding-prefix guess (unverified against EmbeddingGemma's model card, same caveat as `DOC_PREFIX` since v0.4), are not.
+
+---
+
+## v0.10 — Desktop backend/infra
+
+No migration, no model. No phone existed yet when this shipped — the phone is v0.11, this is the plumbing plus a `localhost` API surface.
+
+**Setup:** Settings → **Phone sync** → enable → note the port (default `7414`), QR code, both addresses (Tailscale + LAN). First enable may trigger a Windows Firewall prompt — allow it. Get the token from `%APPDATA%\com.v3sper.tesseract\config.json`'s `apiToken` field.
+
+- [ ] **API smoke test** (`run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
+- [ ] **Firewall self-test**: `http://localhost:7414/health` in a browser shows a 401 JSON body (confirms the port is listening).
+- [ ] **QR renders** as a real scannable code with a Tailscale address (`100.x.x.x`, if running) and a LAN address (`192.168.x.x`/`10.x.x.x`) — a missing Tailscale install should show its "(not detected)" placeholder, not an error.
+- [ ] **Re-pair**: token changes in `config.json`; the smoke-test script with the *old* token now 401s.
+- [ ] **Port change**: Apply → server restarts on the new port, old port stops answering.
+- [ ] **Backup detection**: plug in a USB drive → within ~5s it's pickable in Settings (no auto-start).
+- [ ] **Back up now**: `TesseractBackups\<yyyy-MM-dd-HHmm>\` appears with `tesseract.db` (row counts should match), a full `attachments\` copy, `config.json` with **`apiToken` redacted to `null`**, and `RESTORE.md`.
+- [ ] **Retention**: "Keep last" = 2, back up 3× → oldest snapshot pruned each time.
+- [ ] **Job queue inspector**: Settings → table of job types/statuses/counts; **Retry failed jobs** flips `failed`→`pending`.
+
+**Unverified beyond the standing disclaimer:** whether the Tailscale/LAN addresses are genuinely reachable from a second device, and whether `dns-sd -B _tesseract._tcp` (or an mDNS browser app) actually sees the advertisement — needs a second device to check at all.
+
+---
+
+## v0.12 — Voice Memo pipeline (desktop-side changes only)
+
+No new UI, no migration. Almost all of v0.12 is on the phone (`mobile_test.md`'s Voice Memo pipeline section) — this covers the three small desktop changes that make the round trip land correctly. All three already have unit coverage (`cargo test --lib v0_12`, 5 tests: the upsert guard, the draft-tag apply, `enqueue_enrichment`'s rerun/skip, `normalize_tag`); this is the live-corpus version of the same checks.
+
+**Setup:** none beyond v0.4/v0.5's models — a mobile-drafted voice memo goes through the exact same `title_summary` job and `suggest_tags_pass` step as any other Object.
+
+Needs a paired phone that's recorded at least one voice memo (`mobile_test.md`'s Voice Memo pipeline section):
+
+- [ ] **Draft arrives**: after the phone's first sync push, the memo shows on the Inbox with whatever draft title/tags the phone's on-device Qwen3 produced — don't wait for a Sync click.
+- [ ] **Re-enrichment fires despite an existing title**: `ai_title`/`ai_summary` update again once the queue drains (the 8B model re-running) — the one case where a non-null `ai_title` still gets a fresh `title_summary` job.
+- [ ] **Tag replacement, not merge**: after **⟳ Sync**, the memo's tags are *replaced* by grounded picks (an F1 memo lands on the existing `f1` tag, no near-duplicate) — check `object_tags` before/after if you want to confirm it's a real replace.
+- [ ] **State flips to `'desktop'`** only after that Sync pass — `SELECT ai_enriched_by FROM objects WHERE id='<id>'` reads `mobile_draft` right after the push, `desktop` only after Sync.
+- [ ] **A stale re-push can't undo it**: if the phone re-sends the same memo later, its already-`desktop`-refined fields/tags are unaffected.
+- [ ] **Manual tag edit still pins normally**: edit tags on the memo before the next Sync pass → pins (ADR-0002), Sync's replacement step leaves it alone from then on.
+
+**Unverified beyond the standing disclaimer:** the entire phone→desktop round trip above — no Android device was attached while building v0.11/v0.12 (see `KNOWN_ISSUES.md` §v0.11/§v0.12).
+
+---
+
+## Inspect the database (optional, deeper check)
+
+Open `TesseractVault\tesseract.db` in any SQLite tool (e.g. [DB Browser for SQLite](https://sqlitebrowser.org/)):
+
+```sql
+PRAGMA user_version;                 -- expect 2 (0001_init + 0002_search)
+SELECT vec_version();                -- expect a version string (sqlite-vec loaded — app-only, see note below)
+SELECT id, type, title, list_pinned, pinned, primary_collection_id, canvas_x, canvas_y, created_at FROM objects;
+SELECT id, object_id, file_path, mime_type FROM attachments;                    -- inline note images (v0.2)
+SELECT id, name, created_by, canvas_box_x, canvas_box_y FROM collections;        -- boxes (v0.3) + sync clusters (v0.4) + filed searches (v0.9)
+SELECT object_id FROM object_embeddings_text;                                    -- text embeddings (v0.4)
+SELECT id, object_id, job_type, status, attempts FROM sync_jobs;                 -- job queue (v0.4, extended through v0.9)
+SELECT id, from_object_id, to_object_id, type, origin FROM relationships;        -- v0.6
+SELECT t.name, o.title FROM tags t JOIN object_tags ot ON ot.tag_id=t.id JOIN objects o ON o.id=ot.object_id;  -- v0.6
+SELECT id, kind, status, dedupe_key, created_at FROM insights;                   -- v0.7
+SELECT id, title, deleted_at FROM objects WHERE deleted_at IS NOT NULL;          -- Trash (v0.8.5)
+SELECT object_id, purged_at FROM object_tombstones;                              -- hard-purged, cross-device-ready (v0.8.5)
+SELECT query, created_at FROM search_history ORDER BY created_at DESC;           -- recent searches (v0.9)
+SELECT rowid FROM fts_objects WHERE fts_objects MATCH 'your-search-term';        -- raw FTS5 hit-test (v0.9)
+SELECT id, ai_enriched_by, draft_tags FROM objects WHERE type='voice_memo';       -- v0.12 (draft_tags is mobile-only, won't be here on the desktop side — check the phone's local DB for that column)
+```
+
+> `sqlite-vec` is a loadable extension — `vec_version()` only resolves inside the running app (which loads it automatically), not a bare `sqlite3` CLI session unless you load the extension yourself.
+
+---
+
+## What's NOT built on the desktop (don't test for these)
+
+Canvas connector arrows (deferred, §v0.6), `collection_suggestion` insights (kind exists, detector deferred), image↔image duplicate detection without SigLIP2 installed (§v0.7), auto-approve thresholds (none, on purpose — ADR-0003), a Graph visualization view, `mentions` auto-detection, Native Windows OCR (conditional, see v1.0's plan), Collection box resize, Trash for Collections/Tags, tombstone garbage collection (ADR-0014), true viewport-triggered infinite scroll on Timeline, scheduled/automatic backups (manual-on-detect only, ADR-0009), restoring from a backup (v1.0 — this phase only writes `RESTORE.md`), and any desktop-side voice recording/transcription slot (v0.12's transcription is 100% on-device on the phone; the desktop Settings "transcription" placeholder stays unbuilt unless desktop audio import ever appears). No schema migration since v0.9 (`PRAGMA user_version` still **2**) — v0.10's phone-sync state and v0.12's amendments both live in existing columns/`config.json`.

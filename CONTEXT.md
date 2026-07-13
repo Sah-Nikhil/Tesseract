@@ -1,0 +1,97 @@
+# Tesseract
+
+A personal knowledge system unifying note-taking, an infinite canvas, a bulletin board, a filing system, and a knowledge graph into a single "digital brain." Distributed as a product usable by many people, but each person's data and experience is entirely their own — there is no shared/collaborative workspace.
+
+## Language
+
+**Object**:
+A first-class item in the Vault's knowledge graph — has tags, backlinks, relationships, an AI summary, an AI-generated title, created/modified dates, source, and attachments. Only things placed directly on a **Canvas** (including a **Note** itself) are Objects.
+_Avoid_: Note, item, entity (when a more specific type applies)
+
+**Relationship**:
+A typed edge between two Objects in the knowledge graph. Types: `relatedTo` (default), `partOf`, `blocks`, `duplicateOf`, `mentions`. Created via three mechanisms — a wikilink typed in a Note, a connector arrow drawn on a Canvas, or an explicit "link to..." picker — all producing the same edge type. AI-inferred Relationships always land as an **Insight** requiring approval before becoming real; manually created Relationships are confirmed immediately.
+_Avoid_: Link, connection, backlink (backlink is the reverse-direction view of a Relationship, not a distinct concept)
+
+**Object Type**:
+One of a fixed, code-defined set (Note, Voice Memo, PDF, Image, Video, Bookmark, Website, Canvas Drawing, Task, Project, Contact, Idea, Code Snippet, Research Paper). Not user-extensible. Every Object Type shares the common base schema (Tags, backlinks, AI summary, AI-generated title, created/modified dates, source, attachments, relationships); a few types add their own type-specific fields (e.g. Task: status + due date; Contact: email/phone/handle; Project: a curated list of member Objects).
+
+**Note**:
+An Object type: a rich-text document in the Apple Notes mold. Content embedded inside a Note's body (inline images, drawings, tables) is part of the Note's content, not an independent Object.
+_Avoid_: Document, page
+
+**Canvas**:
+A freeform, infinite spatial surface (Excalidraw-*like* — it resembles an infinite canvas with pan/zoom and free placement, but is a bulletin board for Objects, **not** a drawing tool). Every item placed directly on a Canvas — including a Note, image, drawing, or bookmark — is a first-class Object in its own right, independently tagged and movable by Sync. Actual sketching (shapes, freehand, text) is not done *on* the Canvas; it happens inside a **Canvas Drawing** Object, which is the one place the Excalidraw editor is used (ADR-0010 refinement).
+
+**Inbox**:
+The default Canvas that all newly captured or created content lands on before Sync organizes it. The user is never asked where to save something first.
+
+**Tag**:
+An atomic label attached to an Object. Multi-valued — an Object can carry many Tags at once.
+_Avoid_: Category, label (when a more specific term applies)
+
+**Collection**:
+A named grouping of Objects, usually defined by one or more shared Tags — sometimes AI-inferred (e.g. "Formula 1"), sometimes user-defined. The single underlying concept behind what the user casually calls "categories," "folders," and "collections."
+_Avoid_: Category, folder (these are views of a Collection, not separate concepts)
+
+**Primary Collection**:
+The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement, chosen by Sync as the strongest match.
+
+**Pinning**:
+Once a user manually places an Object in a Canvas box or manually edits its Tags, that Object's classification is pinned — Sync will never silently re-categorize it again. Sync only acts on Objects still in an AI-classified (unpinned) state.
+_Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the first sync reaches desktop) do **not** pin the Object — molding is part of *creating* the Object's first state, not a *user* re-editing an already-settled one. The moment a person actually touches its Tags, the normal rule above applies immediately.
+
+**Sync**:
+The explicit, user-triggered process that re-scans the Inbox and Canvas, assigns Primary Collections to unpinned Objects, draws/labels Canvas boxes, and creates new Collections when it notices a cluster. The only process that mutates an Object's Primary Collection or Tags.
+_Avoid_: Organize, categorize (as a name for the process — use Sync)
+
+**Insights** (aka Nudges):
+A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "this voice memo belongs to Startup X"). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
+_Avoid_: Suggestions (fine as a description, but "Insights" is the product name)
+
+**Capture Stream**:
+Mobile's chat-styled rendering of the Inbox capture flow — a text/voice input bar plus a permanent scrollback of bubbles. Not a separate data concept: each bubble is a live view into a real Object, filtered to Objects created via this surface (so rendering fidelity is guaranteed — it never has to display a desktop-pasted PDF or Canvas drawing). An AI reply bubble following a capture is the same Sync outcome or Insight suggestion surfaced elsewhere in the app, not a special chat-only interaction. Functionally: Timeline, filtered to stream-of-origin, bubble-rendered, with an input bar attached.
+_Avoid_: Chat, Inbox chat, messages (the bubbles are Objects, not messages)
+
+**Timeline**:
+A top-level browsing view, peer to Folder view, Tag view, and Canvas view, grouping Objects into date buckets (Today, Yesterday, This Week, then by year). Supports the same Tag/Collection/Object-Type filters as the rest of the Vault, so it can be narrowed (e.g. "F1 notes since 2024"). A time-bounded Search query is a shortcut into this same filtered Timeline, not a separate mechanism.
+
+**Search Results Canvas**:
+An ephemeral Canvas populated by a Search query — the real Objects matching the query (top 50, ranked), rendered on a distinct, dashed-bordered surface, fully interactive: open any Object, remove individual results from view (curation — affects only this ephemeral view, never the Object itself), or switch to a plain ranked List to reach matches beyond the top 50 and hand-pick additional ones in. Always disappears when the user navigates away or runs a new search — it has no saved form of its own (see **File as Collection**). Never part of the Sync-managed Canvas or Collection system while in this state.
+_Avoid_: Saved Search (there is no persisted form of the results canvas itself — see File as Collection and Search History for what "saving" actually means here)
+
+**File as Collection** (search action):
+The save action on a Search Results Canvas: creates a real, `user`-created **Collection** (with a Canvas box) and places every currently-included result into it via the same manual-placement mechanism a Canvas-box drag already uses (**Pinned**, ADR-0002) — not a new mechanism, not a special Collection variant. Once filed, it behaves exactly like any other Collection: visible on the Inbox board immediately, and open to gaining *new* members through later **Sync** passes (an unrelated future Object can still match its centroid), even though the originally-filed members are individually pinned in place.
+
+**Search History**:
+A lightweight, timestamped log of past Search query strings (not results, not layout) — lets the user revisit or re-run a query, the way a browser's search history works. Independent of whether any given search was ever filed as a Collection.
+
+**Vault**:
+The complete, isolated data space belonging to one user — all their Objects, tags, folders, and the knowledge graph between them. No cross-Vault access or collaboration exists.
+_Avoid_: Workspace, team, account (account is the auth/identity concept; Vault is the data concept)
+
+## Relationships
+
+- A **Vault** belongs to exactly one user, and a user has exactly one **Vault**
+- A **Vault** contains many **Objects**, including one or more **Canvases**
+- The **Inbox** is the default **Canvas** every new capture lands on
+- A **Note** is itself an **Object**, but content embedded within a **Note**'s body is not independently an **Object**
+- An **Object** may belong to many **Collections** (via shared **Tags**), but has exactly one **Primary Collection** for Canvas placement
+- A **Folder** (filing-system view) and a bordered Canvas box are both renderings of a **Collection**, not separate concepts
+- A **Pinned** **Object**'s **Primary Collection** and **Tags** are excluded from future **Sync** re-categorization
+- **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
+- A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Pinned members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it
+- The **Capture Stream** (mobile) is a bubble-rendered, origin-filtered view of the same **Objects** shown elsewhere — Search and **Timeline** remain separate, non-chat surfaces on mobile
+
+## Example dialogue
+
+> **Dev:** "So when we say 'multi-user,' does that mean people share a Vault, like a Notion team workspace?"
+> **Domain expert:** "No — every person gets their own private Vault. Nobody ever sees inside someone else's. It's a single-player tool that happens to be distributed to many single players."
+> **Dev:** "And can one person have more than one Vault — say, personal vs. work?"
+> **Domain expert:** "No, one Vault per person. Compartmentalization happens through tags and Collections, not separate Vaults."
+> **Dev:** "If I paste a photo into a Note, is that photo its own Object?"
+> **Domain expert:** "No. It's locked to that Note, like in Apple Notes — no independent tags or graph relationships. But it should still be OCR'd/captioned so the Note it lives in is searchable by its contents. If I drag that same photo onto the Canvas instead, now it's its own Object."
+
+## Flagged ambiguities
+
+- None currently — all resolved above.
+</content>

@@ -1,0 +1,253 @@
+use crate::commands::objects::now_ms;
+use crate::models::Attachment;
+use crate::vault::AppState;
+use rusqlite::{params, Connection};
+use std::fs;
+use std::path::Path;
+use tauri::State;
+use uuid::Uuid;
+
+fn ext_for_mime(mime: &str) -> &str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "image/avif" => "avif",
+        "application/pdf" => "pdf",
+        // fall back to the subtype (e.g. "image/tiff" -> "tiff")
+        _ => mime.rsplit('/').next().unwrap_or("bin"),
+    }
+}
+
+/// Resolve a stored (Vault-relative) attachment path to an absolute path for the
+/// frontend. Old rows stored absolute paths still work: `join(absolute)` returns
+/// the absolute unchanged, so no migration is needed.
+pub(crate) fn resolve_attachment(vault: &Path, stored: &str) -> String {
+    vault.join(stored).to_string_lossy().to_string()
+}
+
+fn insert_attachment(
+    conn: &Connection,
+    id: &str,
+    object_id: &str,
+    rel: &str,
+    mime: &str,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, object_id, rel, mime, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Write bytes to `attachments/<uuid>.<ext>`; store the path **relative to the Vault
+/// root** (ADR-0009 backup portability), return the absolute path for immediate UI use.
+pub(crate) fn persist_attachment(
+    conn: &Connection,
+    vault: &Path,
+    object_id: &str,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<Attachment, String> {
+    let id = Uuid::now_v7().to_string();
+    let rel = format!("attachments/{id}.{}", ext_for_mime(mime));
+    let abs = vault.join(&rel);
+
+    fs::write(&abs, bytes).map_err(|e| e.to_string())?;
+    let now = now_ms();
+    insert_attachment(conn, &id, object_id, &rel, mime, now)?;
+
+    Ok(Attachment {
+        id,
+        object_id: object_id.to_string(),
+        file_path: abs.to_string_lossy().to_string(),
+        mime_type: Some(mime.to_string()),
+        extracted_text: None,
+        created_at: now,
+    })
+}
+
+/// Copy an existing file on disk into the Vault (native drag-drop / file-picker
+/// import) — disk-to-disk, no bytes through IPC. Preserves the source extension.
+pub(crate) fn persist_attachment_from_path(
+    conn: &Connection,
+    vault: &Path,
+    object_id: &str,
+    src: &Path,
+    mime: &str,
+) -> Result<Attachment, String> {
+    let id = Uuid::now_v7().to_string();
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| ext_for_mime(mime).to_string());
+    let rel = format!("attachments/{id}.{ext}");
+    let abs = vault.join(&rel);
+
+    fs::copy(src, &abs).map_err(|e| e.to_string())?;
+    let now = now_ms();
+    insert_attachment(conn, &id, object_id, &rel, mime, now)?;
+
+    Ok(Attachment {
+        id,
+        object_id: object_id.to_string(),
+        file_path: abs.to_string_lossy().to_string(),
+        mime_type: Some(mime.to_string()),
+        extracted_text: None,
+        created_at: now,
+    })
+}
+
+/// v0.10 D-attachments: `GET /objects/:id/attachments` — metadata only, resolved to
+/// absolute paths the same way every other attachment-serving path in this codebase
+/// does (`resolve_attachment`).
+pub(crate) fn list_for_object_core(
+    conn: &Connection,
+    vault: &Path,
+    object_id: &str,
+) -> Result<Vec<Attachment>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, object_id, file_path, mime_type, extracted_text, created_at \
+             FROM attachments WHERE object_id = ?1 ORDER BY created_at",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([object_id], |r| {
+            Ok(Attachment {
+                id: r.get(0)?,
+                object_id: r.get(1)?,
+                file_path: r.get(2)?,
+                mime_type: r.get(3)?,
+                extracted_text: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|mut a| {
+            a.file_path = resolve_attachment(vault, &a.file_path);
+            a
+        })
+        .collect())
+}
+
+/// v0.10 D-attachments: `GET /attachments/:id` — row lookup backing the streamed
+/// download handler (which reads the resolved path itself).
+pub(crate) fn get_by_id_core(conn: &Connection, vault: &Path, id: &str) -> Result<Attachment, String> {
+    conn.query_row(
+        "SELECT id, object_id, file_path, mime_type, extracted_text, created_at FROM attachments WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Attachment {
+                id: r.get(0)?,
+                object_id: r.get(1)?,
+                file_path: r.get(2)?,
+                mime_type: r.get(3)?,
+                extracted_text: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        },
+    )
+    .map(|mut a| {
+        a.file_path = resolve_attachment(vault, &a.file_path);
+        a
+    })
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => "not found".to_string(),
+        _ => e.to_string(),
+    })
+}
+
+/// v0.10 D-attachments: `PUT /attachments/:id` — the phone pushes a captured photo/
+/// audio file with a client-generated UUIDv7 id (mirrors `POST /objects`'s upsert-by-id
+/// idempotency: a retried identical PUT overwrites the same file/row, not a duplicate).
+pub(crate) fn put_with_id_core(
+    conn: &Connection,
+    vault: &Path,
+    id: &str,
+    object_id: &str,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<Attachment, String> {
+    let rel = format!("attachments/{id}.{}", ext_for_mime(mime));
+    let abs = vault.join(&rel);
+    fs::write(&abs, bytes).map_err(|e| e.to_string())?;
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
+         ON CONFLICT(id) DO UPDATE SET file_path = excluded.file_path, mime_type = excluded.mime_type",
+        params![id, object_id, rel, mime, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Attachment {
+        id: id.to_string(),
+        object_id: object_id.to_string(),
+        file_path: abs.to_string_lossy().to_string(),
+        mime_type: Some(mime.to_string()),
+        extracted_text: None,
+        created_at: now,
+    })
+}
+
+/// Persist a pasted image as a Vault attachment inside a Note (ADR-0001): a file +
+/// `attachments` row, never an Object. Paste has no source path, so it ships bytes.
+#[tauri::command]
+pub fn save_attachment(
+    state: State<AppState>,
+    object_id: String,
+    bytes: Vec<u8>,
+    mime: String,
+) -> Result<Attachment, String> {
+    let vault = state
+        .vault
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    persist_attachment(conn, &vault, &object_id, &bytes, &mime)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{make_object, TestVault};
+
+    #[test]
+    fn v0_2_ext_for_mime_mapping() {
+        assert_eq!(ext_for_mime("image/png"), "png");
+        assert_eq!(ext_for_mime("image/jpeg"), "jpg");
+        assert_eq!(ext_for_mime("application/pdf"), "pdf");
+        assert_eq!(ext_for_mime("image/tiff"), "tiff", "unknown mimes fall back to the subtype");
+    }
+
+    #[test]
+    fn v0_2_persist_attachment_writes_file_and_row() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "note", "with image");
+        let att = persist_attachment(&v.conn, v.vault_path(), &object_id, b"fake png bytes", "image/png").unwrap();
+
+        assert!(att.file_path.ends_with(".png"));
+        assert_eq!(std::fs::read(&att.file_path).unwrap(), b"fake png bytes");
+
+        let row_count: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM attachments WHERE object_id = ?1", [&object_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row_count, 1);
+    }
+}

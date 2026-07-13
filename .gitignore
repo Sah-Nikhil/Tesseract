@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+apps/*/dist/
+
+# Rust
+target/
+apps/*/src-tauri/target/
+
+# Bundled llama-server binary + DLLs (fetched, not committed) — keep the README
+apps/desktop/src-tauri/resources/bin/*
+!apps/desktop/src-tauri/resources/bin/README.md
+
+# Local models (hand-placed in app-data, never in repo)
+models/
+
+# OS / editor
+.DS_Store
+Thumbs.db

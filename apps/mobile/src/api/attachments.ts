@@ -1,0 +1,75 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import type { DB } from '@op-engineering/op-sqlite';
+
+import { api } from './client';
+import { listAttachmentsForObject } from '../db/queries';
+
+const ATTACHMENTS_DIR = new Directory(Paths.document, 'attachments');
+
+function extFromMime(mime: string | null): string {
+  if (!mime) return 'bin';
+  const sub = mime.split('/')[1] ?? 'bin';
+  return sub === 'jpeg' ? 'jpg' : sub;
+}
+
+/**
+ * D4/§5.7: lazy download — call this the first time a view needs to render an
+ * attachment. Ensures local metadata rows exist for the object (fetching them
+ * from `GET /objects/:id/attachments` if this is the first time this object's
+ * attachments have been seen), then downloads any not-yet-downloaded file.
+ * Returns the local file URI for the object's primary (first) attachment, or
+ * `null` if it has none / the download hasn't completed yet.
+ */
+export async function ensureAttachmentDownloaded(db: DB, objectId: string): Promise<string | null> {
+  let rows = await listAttachmentsForObject(db, objectId);
+
+  if (rows.length === 0) {
+    // First time this object's attachments have been seen locally — pull metadata.
+    try {
+      const remote = await api.listAttachments(objectId);
+      if (remote.length === 0) return null;
+      await db.transaction(async (tx) => {
+        for (const a of remote) {
+          await tx.execute(
+            'INSERT OR IGNORE INTO attachments (id, object_id, file_path, mime_type, extracted_text, created_at, downloaded) ' +
+              'VALUES (?, ?, ?, ?, ?, ?, 0)',
+            [a.id, a.objectId, a.filePath, a.mimeType, a.extractedText, a.createdAt],
+          );
+        }
+      });
+      rows = await listAttachmentsForObject(db, objectId);
+    } catch {
+      return null; // desktop unreachable — try again next render
+    }
+  }
+
+  const primary = rows[0];
+  if (!primary) return null;
+  if (primary.downloaded && primary.localPath) return primary.localPath;
+
+  try {
+    ATTACHMENTS_DIR.create({ idempotent: true, intermediates: true });
+    const bytes = await api.getAttachment(primary.id);
+    const dest = new File(ATTACHMENTS_DIR, `${primary.id}.${extFromMime(primary.mimeType)}`);
+    dest.write(new Uint8Array(bytes));
+    await db.execute('UPDATE attachments SET local_path = ?, downloaded = 1 WHERE id = ?', [dest.uri, primary.id]);
+    return dest.uri;
+  } catch {
+    return null; // try again next render
+  }
+}
+
+/** D4 step 2: a tombstone/hard-delete pull removes cached files too, not just rows. */
+export async function deleteCachedAttachmentFiles(db: DB, objectId: string): Promise<void> {
+  const rows = await listAttachmentsForObject(db, objectId);
+  for (const a of rows) {
+    if (a.localPath) {
+      try {
+        new File(a.localPath).delete();
+      } catch {
+        // best-effort — a missing file is not an error
+      }
+    }
+  }
+}
+

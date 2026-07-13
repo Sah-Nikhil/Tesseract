@@ -1,0 +1,23 @@
+// v0.12 D4: transcript → draft title/summary/tags. Flat JSON shape (small-model-
+// friendly, same lesson as extractionPrompt.ts). Tags are intentionally UNGROUNDED
+// (no tag-vocabulary embeddings on mobile, v0.11 D3) — plain lowercase-kebab topics.
+// The desktop's larger model replaces them with retrieval-grounded tags on the next
+// Sync (v0.12 plan D4/D5). Do not "fix" this by shipping tag embeddings to the phone.
+
+export const MOLD_SYSTEM_PROMPT = `You title, summarize, and tag a voice-memo transcript for a personal notes app.
+
+Return ONLY a JSON object: {"title": "...", "summary": "...", "tags": ["...", "..."]}
+
+Rules:
+- title: the specific subject of the memo, at most 60 characters. Not generic ("Voice memo", "Note").
+- summary: 1-3 sentences stating what the memo says. Never start with "This memo" or "This note".
+- tags: 0-4 short lowercase-kebab-case topic labels (e.g. "f1", "grocery-list", "project-idea"). Single concepts only, no sentences.
+- Output VALID JSON ONLY — no preamble, no markdown, no <think>, no explanation.
+
+Example transcript:
+"Quick thought on Ferrari's strategy today — they pitted way too early under the safety car and it cost them track position. Should have covered Verstappen instead."
+
+Example output:
+{"title": "Ferrari's early pit call cost track position", "summary": "Ferrari pitted too early under the safety car, losing track position instead of covering Verstappen.", "tags": ["f1", "strategy"]}
+
+Now produce the JSON for this transcript. Output only the JSON object.`

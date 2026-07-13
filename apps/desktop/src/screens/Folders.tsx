@@ -1,0 +1,637 @@
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Folder as FolderIcon,
+  Inbox as InboxIcon,
+  Pencil,
+  Pin,
+  Tag as TagIcon,
+  User as UserIcon,
+  X,
+} from "lucide-react";
+import type {
+  CollectionSummary,
+  ObjectWithTags,
+  TagCount,
+  TesseractObject,
+} from "@tesseract/shared";
+import * as api from "../lib/api";
+import {
+  invalidateObjectViews,
+  useDeleteCollection,
+  useDeleteTag,
+  useFolderOverview,
+  useCollectionMembers,
+  useMergeCollections,
+  useMergeTagsManual,
+  useMoveToCollection,
+  useRenameTag,
+  useTagMembers,
+  useTagsWithCounts,
+} from "../lib/queries";
+import { summarize } from "../lib/tiptap";
+import Inspector from "../components/Inspector";
+import TypeIcon from "../components/TypeIcon";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+import "../board.css"; // reuse .ctx-menu styling scope (Board still uses it)
+import "../folders.css";
+
+// v0.8 D2: rows carry their object id via this custom MIME so a folder/Unfiled row
+// can accept the drop; native file drags never carry it, so nothing else matches.
+const DND_MIME = "application/x-tesseract-object-id";
+
+function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function titleFor(o: TesseractObject): string {
+  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
+  return o.title || o.aiTitle || o.type.replace("_", " ");
+}
+function snippetFor(o: TesseractObject): string {
+  if (o.type === "note") return summarize(o.content).snippet;
+  return o.aiSummary ?? "";
+}
+
+type Selection =
+  | { kind: "unfiled" }
+  | { kind: "collection"; id: string }
+  | { kind: "tagInCollection"; collectionId: string; tagId: string }
+  | { kind: "tag"; tagId: string };
+
+type MergeCollDialog = { loser: CollectionSummary } | null;
+type DeleteCollDialog = { collection: CollectionSummary } | null;
+type TagMergeDialog = { tagIds: string[] } | null;
+
+function ContentRow({
+  object,
+  overview,
+  onOpen,
+  onMove,
+}: {
+  object: ObjectWithTags;
+  overview: { collections: CollectionSummary[]; unfiledCount: number } | undefined;
+  onOpen: () => void;
+  onMove: (collectionId: string | null) => void;
+}) {
+  const snippet = snippetFor(object);
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          className="content-row"
+          draggable
+          onDragStart={(e) => e.dataTransfer.setData(DND_MIME, object.id)}
+          onClick={onOpen}
+          title="Drag to a folder, or right-click to move"
+        >
+          <span className="content-row-glyph">
+            <TypeIcon type={object.type} />
+          </span>
+          <div className="content-row-body">
+            <div className="content-row-title" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              {object.pinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {titleFor(object)}
+              </span>
+            </div>
+            <div className="content-row-meta">
+              <span>{fmtDate(object.modifiedAt)}</span>
+              {snippet && <span>· {snippet}</span>}
+              {object.tags.map((t) => (
+                <span key={t.id} className="tag-chip">
+                  {t.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent style={{ maxHeight: 280, overflowY: "auto" }}>
+        <ContextMenuItem onSelect={() => onMove(null)}>
+          <InboxIcon size={14} /> Unfiled
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        {(overview?.collections ?? []).map((c) => (
+          <ContextMenuItem key={c.id} onSelect={() => onMove(c.id)}>
+            {c.createdBy === "user" ? <UserIcon size={14} /> : <Bot size={14} />} {c.name}
+          </ContextMenuItem>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+// The Folder tree + Tag browser (v0.8): a second rendering of the same Collections
+// (CONTEXT.md). D7: purely a live query over `collections`/`objects`/`tags` — no
+// folder-state tables, so it structurally cannot disagree with the Canvas.
+export default function Folders({
+  onOpenNote,
+  onOpenDrawing,
+}: {
+  onOpenNote: (id: string) => void;
+  onOpenDrawing: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<"folders" | "tags">("folders");
+  const [selection, setSelection] = useState<Selection>({ kind: "unfiled" });
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [inspectorId, setInspectorId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"
+  const [dragOverUnfiled, setDragOverUnfiled] = useState(false);
+
+  const [mergeCollDialog, setMergeCollDialog] = useState<MergeCollDialog>(null);
+  const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
+  const [deleteCollDialog, setDeleteCollDialog] = useState<DeleteCollDialog>(null);
+  const [unpinOnDelete, setUnpinOnDelete] = useState(true);
+
+  const [tagSort, setTagSort] = useState<"name" | "count">("name");
+  const [tagSelectMode, setTagSelectMode] = useState(false);
+  const [tagSelected, setTagSelected] = useState<Set<string>>(new Set());
+  const [tagMergeDialog, setTagMergeDialog] = useState<TagMergeDialog>(null);
+  const [tagMergeSurvivor, setTagMergeSurvivor] = useState<string>("");
+
+  const overviewQ = useFolderOverview();
+  const tagsQ = useTagsWithCounts();
+  const overview = overviewQ.data;
+  const allTags = tagsQ.data ?? [];
+
+  const collSel =
+    selection.kind === "unfiled"
+      ? { collectionId: null as string | null, tagId: null as string | null }
+      : selection.kind === "collection"
+        ? { collectionId: selection.id, tagId: null }
+        : selection.kind === "tagInCollection"
+          ? { collectionId: selection.collectionId, tagId: selection.tagId }
+          : null;
+  const collMembersQ = useCollectionMembers(
+    collSel?.collectionId ?? null,
+    collSel?.tagId ?? null,
+    collSel != null,
+  );
+  const tagMembersQ = useTagMembers(selection.kind === "tag" ? selection.tagId : null);
+  const contentQ = selection.kind === "tag" ? tagMembersQ : collMembersQ;
+  const content = contentQ.data ?? [];
+
+  const moveTo = useMoveToCollection();
+  const mergeColl = useMergeCollections();
+  const deleteColl = useDeleteCollection();
+  const renameTagM = useRenameTag();
+  const mergeTagsM = useMergeTagsManual();
+  const deleteTagM = useDeleteTag();
+
+  const showToast = (msg: string) => toast(msg);
+
+  const toggleExpand = (id: string) =>
+    setExpanded((prev) => {
+      const s = new Set(prev);
+      s.has(id) ? s.delete(id) : s.add(id);
+      return s;
+    });
+
+  const openObject = (o: TesseractObject) => {
+    if (o.type === "note") onOpenNote(o.id);
+    else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+    else setInspectorId(o.id);
+  };
+
+  const move = (objectId: string, collectionId: string | null) =>
+    moveTo.mutate(
+      { objectId, collectionId },
+      { onSuccess: () => showToast(collectionId ? "Moved · pinned" : "Moved to Unfiled · pinned") },
+    );
+
+  // --- Folder tree drag/drop targets ---
+  const dropOnCollection = (e: React.DragEvent, collectionId: string | null) => {
+    e.preventDefault();
+    setDragOverId(null);
+    setDragOverUnfiled(false);
+    const objectId = e.dataTransfer.getData(DND_MIME);
+    if (objectId) move(objectId, collectionId);
+  };
+
+  const contentHeaderLabel = (): { title: string; count: number; badge: string | null } => {
+    if (selection.kind === "unfiled") return { title: "Unfiled", count: overview?.unfiledCount ?? 0, badge: null };
+    if (selection.kind === "collection") {
+      const c = overview?.collections.find((c) => c.id === selection.id);
+      return { title: c?.name ?? "…", count: c?.memberCount ?? 0, badge: c ? (c.createdBy === "user" ? "user" : "sync") : null };
+    }
+    if (selection.kind === "tagInCollection") {
+      const c = overview?.collections.find((c) => c.id === selection.collectionId);
+      const t = c?.tags.find((t) => t.id === selection.tagId);
+      return { title: `${c?.name ?? "…"} / ${t?.name ?? "…"}`, count: t?.count ?? 0, badge: null };
+    }
+    const t = allTags.find((t) => t.id === selection.tagId);
+    return { title: `#${t?.name ?? "…"}`, count: t?.count ?? 0, badge: null };
+  };
+  const header = contentHeaderLabel();
+
+  const renameCollection = async (c: CollectionSummary) => {
+    const name = window.prompt("Rename folder:", c.name);
+    if (!name || !name.trim() || name === c.name) return;
+    await api.renameCollection(c.id, name.trim());
+    invalidateObjectViews(qc);
+    showToast("Renamed");
+  };
+
+  const startMerge = (c: CollectionSummary) => {
+    setMergeCollDialog({ loser: c });
+    const other = (overview?.collections ?? []).find((o) => o.id !== c.id);
+    setMergeSurvivorId(other?.id ?? "");
+  };
+  const confirmMerge = () => {
+    if (!mergeCollDialog || !mergeSurvivorId) return;
+    mergeColl.mutate(
+      { loserId: mergeCollDialog.loser.id, survivorId: mergeSurvivorId },
+      {
+        onSuccess: () => {
+          if (selection.kind === "collection" && selection.id === mergeCollDialog.loser.id)
+            setSelection({ kind: "collection", id: mergeSurvivorId });
+          showToast("Merged");
+          setMergeCollDialog(null);
+        },
+      },
+    );
+  };
+
+  const startDelete = (c: CollectionSummary) => {
+    setDeleteCollDialog({ collection: c });
+    setUnpinOnDelete(true);
+  };
+  const confirmDelete = () => {
+    if (!deleteCollDialog) return;
+    deleteColl.mutate(
+      { id: deleteCollDialog.collection.id, unpinMembers: unpinOnDelete },
+      {
+        onSuccess: () => {
+          if (selection.kind === "collection" && selection.id === deleteCollDialog.collection.id)
+            setSelection({ kind: "unfiled" });
+          showToast("Deleted");
+          setDeleteCollDialog(null);
+        },
+      },
+    );
+  };
+
+  // --- Tag view actions ---
+  const sortedTags = useMemo(() => {
+    const t = [...allTags];
+    t.sort((a, b) => (tagSort === "name" ? a.name.localeCompare(b.name) : b.count - a.count));
+    return t;
+  }, [allTags, tagSort]);
+
+  const toggleTagSelected = (id: string) =>
+    setTagSelected((prev) => {
+      const s = new Set(prev);
+      s.has(id) ? s.delete(id) : s.add(id);
+      return s;
+    });
+
+  const renameTag = async (t: TagCount) => {
+    const name = window.prompt("Rename tag:", t.name);
+    if (!name || !name.trim() || name === t.name) return;
+    const result = await renameTagM.mutateAsync({ id: t.id, name: name.trim() });
+    showToast(result.id === t.id ? "Tag renamed" : `Merged into existing tag "${result.name}"`);
+  };
+
+  const deleteTag = (t: TagCount) => {
+    if (!window.confirm(`Delete tag "${t.name}"? Removes it from ${t.count} object(s).`)) return;
+    deleteTagM.mutate(t.id, { onSuccess: () => showToast("Tag deleted") });
+    if (selection.kind === "tag" && selection.tagId === t.id) setSelection({ kind: "unfiled" });
+  };
+
+  const openTagMerge = () => {
+    const ids = [...tagSelected];
+    if (ids.length < 2) return;
+    setTagMergeDialog({ tagIds: ids });
+    setTagMergeSurvivor(ids[0]);
+  };
+  const confirmTagMerge = async () => {
+    if (!tagMergeDialog) return;
+    const losers = tagMergeDialog.tagIds.filter((id) => id !== tagMergeSurvivor);
+    for (const loserId of losers) {
+      await mergeTagsM.mutateAsync({ loserId, survivorId: tagMergeSurvivor });
+    }
+    showToast(`Merged ${losers.length + 1} tags`);
+    setTagMergeDialog(null);
+    setTagSelected(new Set());
+    setTagSelectMode(false);
+  };
+
+  return (
+    <div className="folders-screen">
+      <aside className="folders-sidebar">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as "folders" | "tags")} className="px-2 pt-2">
+          <TabsList className="w-full">
+            <TabsTrigger value="folders">
+              <FolderIcon size={14} /> Folders
+            </TabsTrigger>
+            <TabsTrigger value="tags">
+              <TagIcon size={14} /> Tags
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        {tab === "folders" ? (
+          <div className="folders-tree">
+            <div
+              className={
+                "folder-row" +
+                (selection.kind === "unfiled" ? " selected" : "") +
+                (dragOverUnfiled ? " drag-over" : "")
+              }
+              onClick={() => setSelection({ kind: "unfiled" })}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverUnfiled(true);
+              }}
+              onDragLeave={() => setDragOverUnfiled(false)}
+              onDrop={(e) => dropOnCollection(e, null)}
+            >
+              <span className="folder-chevron" />
+              <span className="folder-glyph">
+                <InboxIcon size={14} strokeWidth={1.75} />
+              </span>
+              <span className="folder-name">Unfiled</span>
+              <span className="folder-count">{overview?.unfiledCount ?? 0}</span>
+            </div>
+
+            {(overview?.collections ?? []).map((c) => (
+              <div key={c.id}>
+                <ContextMenu>
+                  <ContextMenuTrigger asChild>
+                    <div
+                      className={
+                        "folder-row" +
+                        (selection.kind === "collection" && selection.id === c.id ? " selected" : "") +
+                        (dragOverId === c.id ? " drag-over" : "")
+                      }
+                      onClick={() => setSelection({ kind: "collection", id: c.id })}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverId(c.id);
+                      }}
+                      onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
+                      onDrop={(e) => dropOnCollection(e, c.id)}
+                    >
+                      <button
+                        className="folder-chevron"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleExpand(c.id);
+                        }}
+                      >
+                        {c.tags.length > 0 ? (
+                          expanded.has(c.id) ? <ChevronDown size={12} /> : <ChevronRight size={12} />
+                        ) : null}
+                      </button>
+                      <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
+                        {c.createdBy === "user" ? (
+                          <UserIcon size={14} strokeWidth={1.75} />
+                        ) : (
+                          <Bot size={14} strokeWidth={1.75} />
+                        )}
+                      </span>
+                      <span className="folder-name">{c.name}</span>
+                      <span className="folder-count">{c.memberCount}</span>
+                    </div>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem onSelect={() => void renameCollection(c)}>Rename</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => startMerge(c)}>Merge into…</ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem variant="destructive" onSelect={() => startDelete(c)}>
+                      Delete
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+                {expanded.has(c.id) &&
+                  c.tags.map((t) => (
+                    <div
+                      key={t.id}
+                      className={
+                        "folder-row subfolder" +
+                        (selection.kind === "tagInCollection" &&
+                        selection.collectionId === c.id &&
+                        selection.tagId === t.id
+                          ? " selected"
+                          : "")
+                      }
+                      onClick={() => setSelection({ kind: "tagInCollection", collectionId: c.id, tagId: t.id })}
+                    >
+                      <span className="folder-glyph">#</span>
+                      <span className="folder-name">{t.name}</span>
+                      <span className="folder-count">{t.count}</span>
+                    </div>
+                  ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "6px 10px", fontSize: 12 }}>
+              <span style={{ color: "var(--muted-foreground)" }}>Sort:</span>
+              <button onClick={() => setTagSort("name")} style={{ fontWeight: tagSort === "name" ? 700 : 400 }}>
+                Name
+              </button>
+              <button onClick={() => setTagSort("count")} style={{ fontWeight: tagSort === "count" ? 700 : 400 }}>
+                Count
+              </button>
+              <span style={{ flex: 1 }} />
+              <button
+                onClick={() => {
+                  setTagSelectMode((m) => !m);
+                  setTagSelected(new Set());
+                }}
+              >
+                {tagSelectMode ? "Done" : "Select"}
+              </button>
+            </div>
+            {tagSelectMode && tagSelected.size >= 2 && (
+              <div style={{ padding: "0 10px 6px" }}>
+                <button onClick={openTagMerge}>Merge ({tagSelected.size})…</button>
+              </div>
+            )}
+            <div className="tag-list">
+              {sortedTags.map((t) => (
+                <div
+                  key={t.id}
+                  className={"tag-row" + (selection.kind === "tag" && selection.tagId === t.id ? " selected" : "")}
+                  onClick={() =>
+                    tagSelectMode ? toggleTagSelected(t.id) : setSelection({ kind: "tag", tagId: t.id })
+                  }
+                >
+                  {tagSelectMode && (
+                    <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
+                  )}
+                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    #{t.name}
+                  </span>
+                  <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
+                  {!tagSelectMode && (
+                    <span style={{ display: "flex", gap: 2 }}>
+                      <button
+                        title="Rename"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void renameTag(t);
+                        }}
+                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                      <button
+                        title="Delete"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteTag(t);
+                        }}
+                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              ))}
+              {sortedTags.length === 0 && (
+                <div style={{ padding: 10, color: "var(--muted-foreground)", fontSize: 12 }}>No tags yet.</div>
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+
+      <div className="folders-content">
+        <div className="folders-content-header">
+          <strong style={{ fontSize: 14 }}>{header.title}</strong>
+          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>{header.count} object(s)</span>
+          {header.badge && <span className="section-label">{header.badge}</span>}
+        </div>
+        <div className="folders-content-list">
+          {content.length === 0 && (
+            <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+          )}
+          {content.map((o) => (
+            <ContentRow
+              key={o.id}
+              object={o}
+              overview={overview}
+              onOpen={() => openObject(o)}
+              onMove={(collectionId) => move(o.id, collectionId)}
+            />
+          ))}
+        </div>
+      </div>
+
+      {inspectorId && (
+        <Inspector objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
+      )}
+
+      {/* Merge Collection dialog */}
+      <Dialog open={!!mergeCollDialog} onOpenChange={(o) => !o && setMergeCollDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Merge "{mergeCollDialog?.loser.name}" into…</DialogTitle>
+            <DialogDescription>
+              Members move to the survivor; "{mergeCollDialog?.loser.name}" is deleted. Pins are untouched.
+            </DialogDescription>
+          </DialogHeader>
+          <select value={mergeSurvivorId} onChange={(e) => setMergeSurvivorId(e.target.value)} style={{ width: "100%" }}>
+            {(overview?.collections ?? [])
+              .filter((c) => c.id !== mergeCollDialog?.loser.id)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMergeCollDialog(null)}>
+              Cancel
+            </Button>
+            <Button onClick={confirmMerge} disabled={!mergeSurvivorId}>
+              Merge
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Collection dialog */}
+      <Dialog open={!!deleteCollDialog} onOpenChange={(o) => !o && setDeleteCollDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete "{deleteCollDialog?.collection.name}"?</DialogTitle>
+            <DialogDescription>
+              {deleteCollDialog?.collection.memberCount} object(s) become Unfiled. The folder/box itself is removed.
+            </DialogDescription>
+          </DialogHeader>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+            <input type="checkbox" checked={unpinOnDelete} onChange={(e) => setUnpinOnDelete(e.target.checked)} />
+            Let Sync re-file the members
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteCollDialog(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={confirmDelete}>
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Tag merge survivor picker */}
+      <Dialog open={!!tagMergeDialog} onOpenChange={(o) => !o && setTagMergeDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Keep which tag name?</DialogTitle>
+          </DialogHeader>
+          <div>
+            {(tagMergeDialog?.tagIds ?? []).map((id) => {
+              const t = allTags.find((t) => t.id === id);
+              return (
+                <label key={id} style={{ display: "block", fontSize: 13, marginBottom: 4 }}>
+                  <input
+                    type="radio"
+                    checked={tagMergeSurvivor === id}
+                    onChange={() => setTagMergeSurvivor(id)}
+                  />{" "}
+                  {t?.name ?? id}{" "}
+                  <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>({t?.count ?? 0} uses)</span>
+                </label>
+              );
+            })}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTagMergeDialog(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void confirmTagMerge()}>Merge</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

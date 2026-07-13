@@ -1,0 +1,272 @@
+use serde::{Deserialize, Serialize};
+
+/// Mirrors `@tesseract/shared` `TesseractObject`. snake_case in Rust/SQL,
+/// camelCase over IPC (D8).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TesseractObject {
+    pub id: String,
+    pub r#type: String,
+    pub title: Option<String>,
+    pub ai_title: Option<String>,
+    pub ai_summary: Option<String>,
+    pub content: Option<String>,
+    pub source: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub primary_collection_id: Option<String>,
+    pub pinned: bool,
+    pub list_pinned: bool,
+    pub canvas_id: Option<String>,
+    pub canvas_x: Option<f64>,
+    pub canvas_y: Option<f64>,
+    pub deleted_at: Option<i64>,
+    pub ai_enriched_by: Option<String>,
+}
+
+/// Input for `create_object`. The Rust core owns id/timestamps/defaults (D5).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewObject {
+    pub r#type: String,
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub source: String,
+    #[serde(default)]
+    pub canvas_id: Option<String>, // v0.3: placement when captured on a Canvas
+    #[serde(default)]
+    pub canvas_x: Option<f64>,
+    #[serde(default)]
+    pub canvas_y: Option<f64>,
+}
+
+/// Partial update for `update_object`, shared verbatim by the v0.10 `PATCH
+/// /objects/:id` HTTP handler (D8/D11) — a missing field is left unchanged either
+/// way. `pinned`/`deleted` are additions beyond the original v0.2 IPC shape: the
+/// HTTP side needs them (a phone toggling Sync-pin or soft-deleting an Object rides
+/// this same field-update path, ADR-0014), and adding them here as `#[serde(default)]`
+/// options is backward compatible with the desktop UI, which simply never sends them.
+/// `deleted` is a bool, not a raw timestamp — the server always stamps `now_ms()` on
+/// delete/restore itself rather than trusting a client-supplied instant (matches D7's
+/// "don't trust client clocks for the sync cursor" reasoning).
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectPatch {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub list_pinned: Option<bool>, // v0.2: pin-to-top of note list (D1) — not the Sync pin
+    #[serde(default)]
+    pub pinned: Option<bool>, // v0.10: Sync-classification pin (ADR-0002), phone-writable
+    #[serde(default)]
+    pub deleted: Option<bool>, // v0.10: true = soft-delete now, false = restore (ADR-0014)
+}
+
+/// Input for `POST /objects` (v0.10 D8): the phone pushes a fully-formed,
+/// client-generated-UUIDv7 Object (e.g. a Capture Stream entry). Upserted by id —
+/// a retried identical POST is a no-op, not a duplicate.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingObject {
+    pub id: String,
+    pub r#type: String,
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub source: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    #[serde(default)]
+    pub canvas_id: Option<String>,
+    #[serde(default)]
+    pub canvas_x: Option<f64>,
+    #[serde(default)]
+    pub canvas_y: Option<f64>,
+    // v0.12 D4-D6: the phone's on-device draft (see `@tesseract/shared`'s
+    // `IncomingObject` comment for the pinning/precedence rules). All optional —
+    // a plain text/photo capture never sets these.
+    #[serde(default)]
+    pub ai_title: Option<String>,
+    #[serde(default)]
+    pub ai_summary: Option<String>,
+    #[serde(default)]
+    pub ai_enriched_by: Option<String>,
+    #[serde(default)]
+    pub draft_tags: Option<Vec<String>>,
+}
+
+/// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —
+/// the hard-deletes a phone must also apply so a purged Object doesn't resurrect.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tombstone {
+    pub object_id: String,
+    pub purged_at: i64,
+}
+
+/// Mirrors `@tesseract/shared` `Attachment` (v0.2, ADR-0001). An inline Note image
+/// is an attachment file + row, never an Object.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub object_id: String,
+    pub file_path: String,
+    pub mime_type: Option<String>,
+    pub extracted_text: Option<String>,
+    pub created_at: i64,
+}
+
+/// Mirrors `@tesseract/shared` `Canvas` (v0.3).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Canvas {
+    pub id: String,
+    pub kind: String,
+    pub name: Option<String>,
+    pub scene_json: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CanvasBox {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Mirrors `@tesseract/shared` `Collection` (v0.3).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    pub created_by: String,
+    pub created_at: i64,
+    pub canvas_box: Option<CanvasBox>,
+}
+
+/// An Object rendered on a Canvas: the row + its primary attachment path (v0.3).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasObject {
+    #[serde(flatten)]
+    pub object: TesseractObject,
+    pub attachment_path: Option<String>,
+}
+
+/// A minimal summary of a relationship's peer Object (title/ai_title/type), joined
+/// in so the Inspector doesn't need a second round trip per row (v0.6).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelationshipPeer {
+    pub id: String,
+    pub title: Option<String>,
+    pub ai_title: Option<String>,
+    pub r#type: String,
+}
+
+/// Mirrors `@tesseract/shared` `Relationship` (v0.6, ADR-0005): a typed edge, one of
+/// three manual creation mechanisms (wikilink / picker this phase; canvas arrows
+/// deferred, see ADR-0005 "Revision (v0.6)").
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Relationship {
+    pub id: String,
+    pub from_object_id: String,
+    pub to_object_id: String,
+    pub r#type: String,
+    pub origin: String,
+    pub created_at: i64,
+    pub peer: RelationshipPeer,
+}
+
+/// Outgoing + incoming edges for an Object's Inspector (v0.6). The Backlinks panel
+/// required by ROADMAP v0.6 is `incoming` — no separate backlinks-only surface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelationshipList {
+    pub outgoing: Vec<Relationship>,
+    pub incoming: Vec<Relationship>,
+}
+
+/// Mirrors `@tesseract/shared` `Tag` (v0.6 adds manual CRUD; the row existed since
+/// v0.1, written only by Sync's tag-suggestion pass until now).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+}
+
+/// v0.8: a tag + its usage count — global (Tag browser) or scoped to one Collection
+/// (a folder's tag-subfolder histogram, D1).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCount {
+    pub id: String,
+    pub name: String,
+    pub count: i64,
+}
+
+/// v0.8 D1: a Collection plus its member count and tag histogram, shaped for the
+/// Folder tree — one row per Collection, its tags become subfolders.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionSummary {
+    #[serde(flatten)]
+    pub collection: Collection,
+    pub member_count: i64,
+    pub tags: Vec<TagCount>,
+}
+
+/// v0.8: the whole Folder tree in one round trip — Collections plus the *Unfiled*
+/// pseudo-folder's count (`primary_collection_id IS NULL`, D1).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderOverview {
+    pub collections: Vec<CollectionSummary>,
+    pub unfiled_count: i64,
+}
+
+/// v0.8: an Object plus its tags, for folder/tag content lists that show tag chips
+/// per row without an extra round trip per card.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectWithTags {
+    #[serde(flatten)]
+    pub object: TesseractObject,
+    pub tags: Vec<Tag>,
+}
+
+/// Mirrors `@tesseract/shared` `Insight` (v0.7, ADR-0003). `payload` is opaque JSON
+/// here — the frontend discriminates on `kind` (see `docs/plans/v0.7-insights.md` D4-D6
+/// for each kind's shape). Detectors are the only writer (`insights/scan.rs`); approve/
+/// dismiss (`insights/actions.rs`) are the only code that flips `status`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Insight {
+    pub id: String,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub dedupe_key: String,
+    pub status: String,
+    pub created_at: i64,
+}
+
+/// Input for `approve_insight`. Which fields matter depends on the insight's kind:
+/// `duplicate` reads `action` ('link' | 'merge') + `survivor_id` (merge only);
+/// `relationship_suggestion` reads `type` (defaults to the payload's `suggestedType`);
+/// `tag_duplicate` reads `survivor_id` (defaults to the payload's `defaultSurvivorId`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApproveOptions {
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub survivor_id: Option<String>,
+    #[serde(default)]
+    pub r#type: Option<String>,
+}

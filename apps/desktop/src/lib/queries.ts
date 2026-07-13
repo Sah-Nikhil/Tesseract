@@ -1,0 +1,431 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import type {
+  ApproveInsightOptions,
+  FilterSpec,
+  Insight,
+  NewObject,
+  ObjectPatch,
+  RelationshipType,
+  RelationshipOrigin,
+} from "@tesseract/shared";
+import * as api from "./api";
+
+// Every surface that renders Objects (Notes list, note editor, Inbox board, box
+// membership, v0.8 Folder/Tag views) must refetch after any object-touching
+// mutation, no matter which screen fired it. Broad invalidation is fine at this
+// scale — no normalized cache. `["collections", "withCounts"]` / `["tags",
+// "withCounts"]` are covered for free by the plain `["collections"]`/`["tags"]`
+// invalidations below (TanStack Query prefix-matches query keys).
+export const invalidateObjectViews = (qc: QueryClient) => {
+  void qc.invalidateQueries({ queryKey: ["objects"] });
+  void qc.invalidateQueries({ queryKey: ["object"] });
+  void qc.invalidateQueries({ queryKey: ["canvasObjects"] });
+  void qc.invalidateQueries({ queryKey: ["collections"] });
+  void qc.invalidateQueries({ queryKey: ["tags"] });
+  void qc.invalidateQueries({ queryKey: ["collectionMembers"] });
+  void qc.invalidateQueries({ queryKey: ["tagMembers"] });
+  void qc.invalidateQueries({ queryKey: ["trash"] }); // v0.8.5: delete/restore/merge all touch it
+};
+
+export const useVaultStatus = () =>
+  useQuery({ queryKey: ["vault"], queryFn: api.vaultStatus });
+
+// --- Inbox board (v0.3) ---
+export const useInbox = () =>
+  useQuery({ queryKey: ["inbox"], queryFn: api.getInbox });
+
+export const useCanvasObjects = (canvasId: string | undefined) =>
+  useQuery({
+    queryKey: ["canvasObjects", canvasId ?? null],
+    queryFn: () => api.listCanvasObjects(canvasId as string),
+    enabled: !!canvasId,
+  });
+
+export const useCollections = () =>
+  useQuery({ queryKey: ["collections"], queryFn: api.listCollections });
+
+export const useObjects = (objectType?: string) =>
+  useQuery({
+    queryKey: ["objects", objectType ?? null],
+    queryFn: () => api.listObjects(objectType),
+  });
+
+export const useObject = (id: string | null) =>
+  useQuery({
+    queryKey: ["object", id],
+    queryFn: () => api.getObject(id as string),
+    enabled: id != null,
+  });
+
+export const useChooseVault = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string | null) => api.chooseVault(path),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["vault"] }),
+  });
+};
+
+export const useCreateObject = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NewObject) => api.createObject(input),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useUpdateObject = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: ObjectPatch }) =>
+      api.updateObject(id, patch),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useDeleteObject = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteObject(id),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+// --- Relationships & tags (v0.6) ---
+
+const invalidateRelationships = (qc: QueryClient, objectId: string) => {
+  void qc.invalidateQueries({ queryKey: ["relationships", objectId] });
+};
+
+export const useRelationships = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["relationships", objectId],
+    queryFn: () => api.listRelationships(objectId as string),
+    enabled: objectId != null,
+  });
+
+export const useCreateRelationship = (objectId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      from,
+      to,
+      type,
+      origin,
+    }: {
+      from: string;
+      to: string;
+      type: RelationshipType;
+      origin: RelationshipOrigin;
+    }) => api.createRelationship(from, to, type, origin),
+    onSuccess: () => invalidateRelationships(qc, objectId),
+  });
+};
+
+export const useDeleteRelationship = (objectId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteRelationship(id),
+    onSuccess: () => invalidateRelationships(qc, objectId),
+  });
+};
+
+export const useUpdateRelationshipType = (objectId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, type }: { id: string; type: RelationshipType }) =>
+      api.updateRelationshipType(id, type),
+    onSuccess: () => invalidateRelationships(qc, objectId),
+  });
+};
+
+export const useObjectTags = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["objectTags", objectId],
+    queryFn: () => api.listObjectTags(objectId as string),
+    enabled: objectId != null,
+  });
+
+export const useAllTags = () =>
+  useQuery({ queryKey: ["tags"], queryFn: api.listTags });
+
+export const useAddTag = (objectId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.addTag(objectId, name),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["objectTags", objectId] });
+      void qc.invalidateQueries({ queryKey: ["tags"] });
+      invalidateObjectViews(qc); // pinned flips (D6)
+    },
+  });
+};
+
+export const useRemoveTag = (objectId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tagId: string) => api.removeTag(objectId, tagId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["objectTags", objectId] });
+      invalidateObjectViews(qc); // pinned flips (D6)
+    },
+  });
+};
+
+// --- Insights (v0.7) ---
+
+// Approving/dismissing can touch objects/relationships/tags depending on the
+// insight's kind, so invalidate broadly alongside the insights list itself.
+const invalidateAfterInsightAction = (qc: QueryClient) => {
+  void qc.invalidateQueries({ queryKey: ["insights"] });
+  void qc.invalidateQueries({ queryKey: ["relationships"] });
+  void qc.invalidateQueries({ queryKey: ["objectTags"] });
+  void qc.invalidateQueries({ queryKey: ["tags"] });
+  invalidateObjectViews(qc);
+};
+
+export const useInsights = () =>
+  useQuery({ queryKey: ["insights"], queryFn: api.listInsights });
+
+export const usePendingInsightsCount = () =>
+  useQuery({
+    queryKey: ["insightsCount"],
+    queryFn: api.pendingInsightsCount,
+    refetchInterval: 30_000, // badge (D9) — cheap poll, no toast/push infra this phase
+  });
+
+// §5.3: approving/dismissing removes the card optimistically; errors restore it.
+const optimisticallyRemove = async (qc: QueryClient, id: string) => {
+  await qc.cancelQueries({ queryKey: ["insights"] });
+  const prev = qc.getQueryData<Insight[]>(["insights"]);
+  qc.setQueryData<Insight[]>(["insights"], (old) => old?.filter((i) => i.id !== id));
+  return { prev };
+};
+
+const restoreOnError = (qc: QueryClient, ctx: { prev?: Insight[] } | undefined) => {
+  if (ctx?.prev) qc.setQueryData(["insights"], ctx.prev);
+};
+
+export const useApproveInsight = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, options }: { id: string; options: ApproveInsightOptions }) =>
+      api.approveInsight(id, options),
+    onMutate: ({ id }) => optimisticallyRemove(qc, id),
+    onError: (_err, _vars, ctx) => restoreOnError(qc, ctx),
+    onSuccess: () => {
+      invalidateAfterInsightAction(qc);
+      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+    },
+  });
+};
+
+// v0.7 §5.4 cross-surface touchpoint: does this Object appear in any pending
+// insight? Client-side filter over the (small-Vault-scale) pending list, same
+// philosophy as `lib/search.ts`'s client-side title search.
+export const useObjectHasPendingInsight = (objectId: string | null): boolean => {
+  const insightsQ = useInsights();
+  if (!objectId) return false;
+  return (insightsQ.data ?? []).some((i) => {
+    if (i.kind === "duplicate") {
+      return (i.payload as { objectIds: string[] }).objectIds.includes(objectId);
+    }
+    if (i.kind === "relationship_suggestion") {
+      const p = i.payload as { from: string; to: string };
+      return p.from === objectId || p.to === objectId;
+    }
+    return false;
+  });
+};
+
+export const useDismissInsight = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.dismissInsight(id),
+    onMutate: (id) => optimisticallyRemove(qc, id),
+    onError: (_err, _vars, ctx) => restoreOnError(qc, ctx),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["insights"] });
+      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+    },
+  });
+};
+
+// --- Filing System (v0.8) ---
+
+export const useFolderOverview = () =>
+  useQuery({ queryKey: ["collections", "withCounts"], queryFn: api.listCollectionsWithCounts });
+
+export const useCollectionMembers = (
+  collectionId: string | null,
+  tagId: string | null,
+  enabled = true,
+) =>
+  useQuery({
+    queryKey: ["collectionMembers", collectionId, tagId],
+    queryFn: () => api.listCollectionMembers(collectionId, tagId),
+    enabled,
+  });
+
+export const useTagsWithCounts = () =>
+  useQuery({ queryKey: ["tags", "withCounts"], queryFn: api.listTagsWithCounts });
+
+export const useTagMembers = (tagId: string | null) =>
+  useQuery({
+    queryKey: ["tagMembers", tagId],
+    queryFn: () => api.listTagMembers(tagId as string),
+    enabled: tagId != null,
+  });
+
+// D2: Folder-view "Move to…" is the same write path as a Canvas drag
+// (assign_to_collection) plus a position nicety (place_object_in_box) — there's no
+// drag gesture here to derive a canvas position from.
+export const useMoveToCollection = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      objectId,
+      collectionId,
+    }: {
+      objectId: string;
+      collectionId: string | null;
+    }) => {
+      await api.assignToCollection(objectId, collectionId);
+      await api.placeObjectInBox(objectId, collectionId);
+    },
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useMergeCollections = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ loserId, survivorId }: { loserId: string; survivorId: string }) =>
+      api.mergeCollections(loserId, survivorId),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useDeleteCollection = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, unpinMembers }: { id: string; unpinMembers: boolean }) =>
+      api.deleteCollection(id, unpinMembers),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useRenameTag = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.renameTag(id, name),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useMergeTagsManual = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ loserId, survivorId }: { loserId: string; survivorId: string }) =>
+      api.mergeTags(loserId, survivorId),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const useDeleteTag = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteTag(id),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+// --- Trash (v0.8.5) ---
+
+export const useTrash = () => useQuery({ queryKey: ["trash"], queryFn: api.listTrash });
+
+export const useRestoreObject = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.restoreObject(id),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+export const usePurgeObjectNow = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.purgeObjectNow(id),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+// --- Search & Timeline (v0.9) ---
+
+// D10: caller is expected to debounce the query text before it lands here.
+export const useQuickSearch = (query: string, limit = 6) =>
+  useQuery({
+    queryKey: ["quickSearch", query, limit],
+    queryFn: () => api.quickSearch(query, limit),
+    enabled: query.trim().length > 0,
+  });
+
+// Explicitly triggered (Enter), not tied to render — a mutation, not a live query.
+export const useRunSearch = () =>
+  useMutation({
+    mutationFn: ({ query, filter, limit }: { query: string; filter: FilterSpec; limit: number }) =>
+      api.runSearch(query, filter, limit),
+  });
+
+export const useTimeline = (filter: FilterSpec, before: number | null, limit: number) =>
+  useQuery({
+    queryKey: ["timeline", filter, before, limit],
+    queryFn: () => api.listTimeline(filter, before, limit),
+  });
+
+export const useSearchHistory = () =>
+  useQuery({ queryKey: ["searchHistory"], queryFn: api.listSearchHistory });
+
+export const useAddSearchHistory = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (query: string) => api.addSearchHistory(query),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["searchHistory"] }),
+  });
+};
+
+// D8 "File as Collection": create the Collection, then place every result via the
+// exact same two calls v0.8's Folder-view "Move to…" already makes (assign +
+// grid-pack) — no new backend command, just looping existing ones.
+export const useFileAsCollection = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      name,
+      objectIds,
+      x,
+      y,
+      w,
+      h,
+    }: {
+      name: string;
+      objectIds: string[];
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }) => {
+      const collection = await api.createCollection(name, x, y, w, h);
+      for (const objectId of objectIds) {
+        await api.assignToCollection(objectId, collection.id);
+        await api.placeObjectInBox(objectId, collection.id);
+      }
+      return collection;
+    },
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};

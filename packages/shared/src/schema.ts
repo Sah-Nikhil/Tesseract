@@ -1,0 +1,202 @@
+// Mirrors the canonical SQLite schema in IMPLEMENTATION_PLAN.md 1:1.
+// This is what both apps import, and what the sync API (v0.10+) speaks in.
+
+export type ObjectType =
+  | 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark'
+  | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact'
+  | 'idea' | 'code_snippet' | 'research_paper';
+
+export type ObjectSource = 'inbox' | 'note_editor' | 'capture_stream' | 'import';
+
+export interface TesseractObject {
+  id: string;
+  type: ObjectType;
+  title: string | null;
+  aiTitle: string | null;
+  aiSummary: string | null;
+  content: string | null;
+  source: ObjectSource;
+  createdAt: number;
+  modifiedAt: number;
+  primaryCollectionId: string | null;
+  pinned: boolean;        // Sync-classification pin (ADR-0002)
+  listPinned: boolean;    // UI pin-to-top in the note list (v0.2) — unrelated to Sync
+  canvasId: string | null;
+  canvasX: number | null;
+  canvasY: number | null;
+  deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
+  aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
+}
+
+// Input for create_object. The Rust core owns id/timestamps/defaults.
+// v0.3: optional canvas placement for objects captured directly on a Canvas.
+export type NewObject = Pick<TesseractObject, 'type' | 'title' | 'content' | 'source'> & {
+  canvasId?: string | null;
+  canvasX?: number | null;
+  canvasY?: number | null;
+};
+
+// Partial update for update_object. A missing field is left unchanged.
+export interface ObjectPatch {
+  title?: string | null;
+  content?: string | null;
+  listPinned?: boolean;   // v0.2: pin-to-top of the note list (NOT the Sync pin)
+}
+
+export interface Attachment {
+  id: string;
+  objectId: string;
+  filePath: string;           // stored Vault-relative in the DB (v0.3, ADR-0009); the API resolves it to an absolute path for the desktop UI
+  mimeType: string | null;
+  extractedText: string | null;   // OCR/caption text (v0.5, ADR-0001)
+  createdAt: number;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  createdBy: 'user' | 'sync';
+  createdAt: number;
+  canvasBox: { x: number; y: number; w: number; h: number } | null;
+}
+
+// v0.9 D7/D8 revision: 'search_results'/'saved_search' never became real rows —
+// the search board is client-only and "saving" files into a real Collection
+// instead (CONTEXT.md "File as Collection"). 'inbox' is the only kind now.
+export interface Canvas {
+  id: string;
+  kind: 'inbox';
+  name: string | null;
+  sceneJson: string | null;   // native (non-Object) Excalidraw elements + appState (v0.3, D4)
+  createdAt: number;
+}
+
+// An Object as rendered on a Canvas: the row plus its primary attachment file
+// path (for image/pdf cards), if any. (v0.3)
+export interface CanvasObject extends TesseractObject {
+  attachmentPath: string | null;
+}
+
+export type RelationshipType = 'relatedTo' | 'partOf' | 'blocks' | 'duplicateOf' | 'mentions';
+export type RelationshipOrigin = 'manual_wikilink' | 'manual_canvas_arrow' | 'manual_picker' | 'ai_insight';
+
+// Peer Object summary joined onto a Relationship row so the Inspector doesn't need
+// a second round trip per row (v0.6).
+export interface RelationshipPeer {
+  id: string;
+  title: string | null;
+  aiTitle: string | null;
+  type: ObjectType;
+}
+
+export interface Relationship {
+  id: string;
+  fromObjectId: string;
+  toObjectId: string;
+  type: RelationshipType;
+  origin: RelationshipOrigin;
+  createdAt: number;
+  peer: RelationshipPeer;
+}
+
+// Outgoing + incoming edges for an Object's Inspector (v0.6). `incoming` is the
+// Backlinks panel required by ROADMAP v0.6 — no separate backlinks-only surface.
+export interface RelationshipList {
+  outgoing: Relationship[];
+  incoming: Relationship[];
+}
+
+// v0.6 adds manual CRUD; the row existed since v0.1, written only by Sync's
+// tag-suggestion pass until now.
+export interface Tag {
+  id: string;
+  name: string;
+}
+
+// v0.8: a tag + usage count — global (Tag browser) or scoped to one Collection
+// (a folder's tag-subfolder histogram, D1).
+export interface TagCount {
+  id: string;
+  name: string;
+  count: number;
+}
+
+// v0.8 D1: a Collection plus its member count and tag histogram — one row per
+// Folder-tree entry, its tags become subfolders.
+export interface CollectionSummary extends Collection {
+  memberCount: number;
+  tags: TagCount[];
+}
+
+// v0.8: the whole Folder tree in one round trip.
+export interface FolderOverview {
+  collections: CollectionSummary[];
+  unfiledCount: number;
+}
+
+// v0.8: an Object plus its tags, for folder/tag content lists that render tag
+// chips per row without a round trip per card.
+export interface ObjectWithTags extends TesseractObject {
+  tags: Tag[];
+}
+
+export type InsightKind = 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate';
+
+// Payload shapes per kind (v0.7 D4-D6). `collection_suggestion` never fires this
+// phase (detector deferred, see docs/plans/v0.7-insights.md scope) so it has none.
+export interface DuplicatePayload {
+  objectIds: [string, string];
+  similarity: number;
+  space: 'text' | 'image';
+}
+
+export interface RelationshipSuggestionPayload {
+  from: string;
+  to: string;
+  suggestedType: RelationshipType;
+  similarity: number;
+  evidence: string[];
+}
+
+export interface TagDuplicatePayload {
+  tagIds: [string, string];
+  counts: Record<string, number>;
+  defaultSurvivorId: string;
+}
+
+export interface Insight {
+  id: string;
+  kind: InsightKind;
+  payload: unknown;   // discriminate on `kind`, then narrow to the payload types above
+  dedupeKey: string;  // v0.7: canonical suggestion identity — dismissed keys are never re-suggested
+  status: 'pending' | 'approved' | 'dismissed';
+  createdAt: number;
+}
+
+// Input for `approve_insight`. Which fields matter depends on the insight's kind —
+// see docs/plans/v0.7-insights.md §5.2.
+export interface ApproveInsightOptions {
+  action?: 'link' | 'merge';       // duplicate
+  survivorId?: string;             // duplicate (merge) + tag_duplicate
+  type?: RelationshipType;         // relationship_suggestion override
+}
+
+export interface Tombstone {
+  objectId: string;
+  purgedAt: number;
+}
+
+// v0.9: the shared FilterSpec engine (D4) — Tag/Collection/Type lists are
+// OR-within their own list; a date range is inclusive on both ends when present.
+export interface FilterSpec {
+  tags?: string[];
+  collections?: string[];
+  types?: ObjectType[];
+  dateFrom?: number | null;
+  dateTo?: number | null;
+}
+
+export interface SearchResults {
+  results: TesseractObject[];
+  vectorUsed: boolean; // false = keyword-only mode (embedding slot not installed)
+}

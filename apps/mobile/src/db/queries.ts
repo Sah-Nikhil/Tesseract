@@ -1,0 +1,481 @@
+import type { Attachment, Collection, ObjectSource, ObjectType, Tag, TesseractObject } from '@tesseract/shared';
+import type { DB, Scalar } from '@op-engineering/op-sqlite';
+
+import { flattenTiptap } from './flatten';
+import { nowMs } from './index';
+
+const OBJECT_COLS =
+  'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
+  'primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at, ' +
+  'ai_enriched_by, needs_push, pending_pipeline, draft_tags';
+
+// Same list, `o.`-qualified — needed when joining against `fts_objects`, which
+// shares column names (title/ai_title/ai_summary/content_text) with `objects`.
+const OBJECT_COLS_QUALIFIED = OBJECT_COLS.split(', ')
+  .map((c) => `o.${c}`)
+  .join(', ');
+
+function rowToObject(
+  row: Record<string, Scalar>,
+): TesseractObject & { needsPush: boolean; pendingPipeline: string | null; draftTags: string[] | null } {
+  return {
+    id: row.id as string,
+    type: row.type as ObjectType,
+    title: (row.title as string) ?? null,
+    aiTitle: (row.ai_title as string) ?? null,
+    aiSummary: (row.ai_summary as string) ?? null,
+    content: (row.content as string) ?? null,
+    source: row.source as ObjectSource,
+    createdAt: row.created_at as number,
+    modifiedAt: row.modified_at as number,
+    primaryCollectionId: (row.primary_collection_id as string) ?? null,
+    pinned: !!row.pinned,
+    listPinned: !!row.list_pinned,
+    canvasId: (row.canvas_id as string) ?? null,
+    canvasX: (row.canvas_x as number) ?? null,
+    canvasY: (row.canvas_y as number) ?? null,
+    deletedAt: (row.deleted_at as number) ?? null,
+    aiEnrichedBy: (row.ai_enriched_by as 'mobile_draft' | 'desktop' | null) ?? null,
+    needsPush: !!row.needs_push,
+    // v0.12: local-only pipeline/draft state (§migrations.ts's Migration 3 note) —
+    // never part of the cross-platform TesseractObject shape, same bolt-on pattern
+    // as `needsPush` above.
+    pendingPipeline: (row.pending_pipeline as string) ?? null,
+    draftTags: row.draft_tags ? (JSON.parse(row.draft_tags as string) as string[]) : null,
+  };
+}
+
+/** D6: Capture Stream — everything captured through this surface, newest first.
+ * Return type includes v0.12's `pendingPipeline`/`draftTags` bolt-ons — CaptureBubble
+ * reads both to render the transcribe→mold→filed lifecycle (D7). */
+export async function listCaptureStream(
+  db: DB,
+  limit = 200,
+): Promise<Array<TesseractObject & { pendingPipeline: string | null; draftTags: string[] | null }>> {
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS} FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
+      'ORDER BY created_at DESC LIMIT ?',
+    [limit],
+  );
+  return r.rows.map(rowToObject);
+}
+
+export async function getObject(db: DB, id: string): Promise<TesseractObject | null> {
+  const r = await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE id = ?`, [id]);
+  return r.rows[0] ? rowToObject(r.rows[0]) : null;
+}
+
+export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): Promise<TesseractObject[]> {
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS} FROM objects WHERE type = ? AND deleted_at IS NULL ` +
+      'ORDER BY list_pinned DESC, modified_at DESC LIMIT ?',
+    [type, limit],
+  );
+  return r.rows.map(rowToObject);
+}
+
+/** Rows with local edits not yet pushed (D4's push half reads this). Return type
+ * includes `draftTags` — the push loop (api/sync.ts) reads it for a mobile_draft row. */
+export async function listPendingPush(
+  db: DB,
+): Promise<Array<TesseractObject & { draftTags: string[] | null }>> {
+  const r = await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE needs_push = 1`);
+  return r.rows.map(rowToObject);
+}
+
+/**
+ * A capture made on the phone (D6/D7) — text note, photo, or voice memo. Client
+ * generates the UUIDv7 id (crypto.randomUUID via expo-crypto's polyfill isn't
+ * UUIDv7, so the caller passes one in — see lib/uuid.ts). Sets `needs_push=1`;
+ * the sync engine's push half does the actual `POST /objects`.
+ */
+export async function createCapture(
+  db: DB,
+  input: {
+    id: string;
+    type: ObjectType;
+    title: string | null;
+    content: string | null;
+    // v0.12 §5.2: a voice memo's raw WAV (transcription input, transient) plus the
+    // stage that immediately queues it for the pipeline runner. Both optional —
+    // note/image captures never set them.
+    wavPath?: string;
+    pendingPipeline?: string;
+  },
+): Promise<void> {
+  const now = nowMs();
+  const contentText = flattenTiptap(input.content);
+  await db.execute(
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+    [
+      input.id,
+      input.type,
+      input.title,
+      input.content,
+      'capture_stream',
+      now,
+      now,
+      contentText,
+      input.wavPath ?? null,
+      input.pendingPipeline ?? null,
+    ],
+  );
+}
+
+/** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
+export async function patchLocalObject(
+  db: DB,
+  id: string,
+  patch: { title?: string | null; content?: string | null },
+): Promise<void> {
+  const now = nowMs();
+  if (patch.title !== undefined) {
+    await db.execute('UPDATE objects SET title = ? WHERE id = ?', [patch.title, id]);
+  }
+  if (patch.content !== undefined) {
+    const contentText = flattenTiptap(patch.content);
+    await db.execute('UPDATE objects SET content = ?, content_text = ? WHERE id = ?', [
+      patch.content,
+      contentText,
+      id,
+    ]);
+  }
+  await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [now, id]);
+}
+
+/**
+ * D4 pull half: upsert a row pulled from `GET /objects`. Rows with local unpushed
+ * edits (`needs_push=1`) are skipped — the local edit wins until it's pushed
+ * (push-first ordering in the sync engine makes this rare, D4).
+ */
+export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<void> {
+  const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
+  if (existing.rows[0] && existing.rows[0].needs_push === 1) {
+    return;
+  }
+  const contentText = flattenTiptap(obj.content);
+  // Explicit column list rather than interpolating OBJECT_COLS (which also carries
+  // v0.12's local-only pending_pipeline/draft_tags) — a server pull must never
+  // touch mobile-local pipeline state, so those two columns are deliberately absent
+  // from both the INSERT and the ON CONFLICT UPDATE below (left as whatever they
+  // already are locally; default NULL on a genuinely first-seen row).
+  await db.execute(
+    `INSERT INTO objects (
+        id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
+        primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
+        ai_enriched_by, needs_push, content_text
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+      'ON CONFLICT(id) DO UPDATE SET ' +
+      'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
+      'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
+      'modified_at=excluded.modified_at, primary_collection_id=excluded.primary_collection_id, ' +
+      'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
+      'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
+      'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text',
+    [
+      obj.id,
+      obj.type,
+      obj.title,
+      obj.aiTitle,
+      obj.aiSummary,
+      obj.content,
+      obj.source,
+      obj.createdAt,
+      obj.modifiedAt,
+      obj.primaryCollectionId,
+      obj.pinned ? 1 : 0,
+      obj.listPinned ? 1 : 0,
+      obj.canvasId,
+      obj.canvasX,
+      obj.canvasY,
+      obj.deletedAt,
+      obj.aiEnrichedBy,
+      0,
+      contentText,
+    ],
+  );
+}
+
+/** v0.12 §5.2: rows with a pipeline stage still pending (transcribe/mold), oldest
+ * first — the queue processes one memo at a time (D3's serial discipline). Excludes
+ * the terminal `:failed` marker (D8) — those wait for an explicit manual retry
+ * (`retryPipelineStage`) rather than being picked up by the automatic scan. */
+export async function listPendingPipeline(
+  db: DB,
+): Promise<Array<{ id: string; stage: string; wavPath: string | null }>> {
+  const r = await db.execute(
+    `SELECT id, pending_pipeline, wav_path FROM objects WHERE pending_pipeline IS NOT NULL ` +
+      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ORDER BY created_at ASC`,
+  );
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    stage: row.pending_pipeline as string,
+    wavPath: (row.wav_path as string) ?? null,
+  }));
+}
+
+/** Set (or clear, with `null`) the local pipeline stage marker directly (D8's
+ * failure-bookkeeping — see `nextStageOnFailure`/`retryPipelineStage` for the two
+ * writers that actually compute the string that goes here). */
+export async function setPipelineStage(db: DB, id: string, stage: string | null): Promise<void> {
+  await db.execute('UPDATE objects SET pending_pipeline = ? WHERE id = ?', [stage, id]);
+}
+
+/** D3 step 1 (transcribe): write the transcript (already Tiptap-wrapped by the
+ * caller, matching v0.11's plain-text capture shim), clear the transient
+ * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'. */
+export async function applyTranscript(db: DB, id: string, contentJson: string): Promise<void> {
+  const contentText = flattenTiptap(contentJson);
+  await db.execute(
+    `UPDATE objects SET content = ?, content_text = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1 ` +
+      'WHERE id = ?',
+    [contentJson, contentText, id],
+  );
+}
+
+/** D3 step 2 (mold, D4): draft title/summary/tags, `ai_enriched_by='mobile_draft'`,
+ * clears the pipeline stage — the object is now a filed-pending-sync draft. */
+export async function applyMoldResult(
+  db: DB,
+  id: string,
+  result: { title: string; summary: string; tags: string[] },
+): Promise<void> {
+  await db.execute(
+    `UPDATE objects SET ai_title = ?, ai_summary = ?, draft_tags = ?, ai_enriched_by = 'mobile_draft', ` +
+      `pending_pipeline = NULL, needs_push = 1 WHERE id = ?`,
+    [result.title, result.summary, JSON.stringify(result.tags), id],
+  );
+}
+
+/** D8: the bubble's manual "retry" tap after the auto-retry cap — resets to the
+ * bare step name (attempt 0), re-entering the automatic queue on the next run. */
+export async function retryPipelineStage(db: DB, id: string): Promise<void> {
+  const r = await db.execute('SELECT pending_pipeline FROM objects WHERE id = ?', [id]);
+  const raw = r.rows[0]?.pending_pipeline as string | undefined;
+  if (!raw) return;
+  const step = raw.split(':')[0];
+  await db.execute('UPDATE objects SET pending_pipeline = ? WHERE id = ?', [step, id]);
+}
+
+/** The flattened transcript for the mold step to read (already written by
+ * `applyTranscript` above — this just reads it back without re-parsing the Tiptap
+ * JSON a second time). */
+export async function getContentText(db: DB, id: string): Promise<string> {
+  const r = await db.execute('SELECT content_text FROM objects WHERE id = ?', [id]);
+  return (r.rows[0]?.content_text as string) ?? '';
+}
+
+/** After a successful `POST`/`PATCH`, clear the push flag for that row. */
+export async function clearNeedsPush(db: DB, id: string): Promise<void> {
+  await db.execute('UPDATE objects SET needs_push = 0 WHERE id = ?', [id]);
+}
+
+/** D4 step 2: a tombstone pull hard-deletes the local row (idempotent — an
+ * already-gone id is a no-op, `DELETE` affecting 0 rows is not an error). */
+export async function hardDeleteObject(db: DB, id: string): Promise<void> {
+  await db.execute('DELETE FROM objects WHERE id = ?', [id]);
+}
+
+// --- Collections (Browse tab) ---
+
+function rowToCollection(row: Record<string, Scalar>): Collection {
+  const x = row.canvas_box_x as number | null;
+  const y = row.canvas_box_y as number | null;
+  const w = row.canvas_box_w as number | null;
+  const h = row.canvas_box_h as number | null;
+  return {
+    id: row.id as string,
+    name: row.name as string,
+    createdBy: row.created_by as 'user' | 'sync',
+    createdAt: row.created_at as number,
+    canvasBox: x != null && y != null && w != null && h != null ? { x, y, w, h } : null,
+  };
+}
+
+export async function listCollections(db: DB): Promise<Collection[]> {
+  const r = await db.execute('SELECT * FROM collections ORDER BY name');
+  return r.rows.map(rowToCollection);
+}
+
+/** D4: collections are pulled wholesale each sync cycle (small table, no cursor). */
+export async function replaceCollections(db: DB, collections: Collection[]): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.execute('DELETE FROM collections');
+    for (const c of collections) {
+      await tx.execute(
+        'INSERT INTO collections (id, name, created_by, created_at, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          c.id,
+          c.name,
+          c.createdBy,
+          c.createdAt,
+          c.canvasBox?.x ?? null,
+          c.canvasBox?.y ?? null,
+          c.canvasBox?.w ?? null,
+          c.canvasBox?.h ?? null,
+        ],
+      );
+    }
+  });
+}
+
+// --- Attachments (D7 upload path; D4/§5.7 covers the lazy-download half) ---
+
+function rowToAttachment(row: Record<string, Scalar>): Attachment & { localPath: string | null; downloaded: boolean } {
+  return {
+    id: row.id as string,
+    objectId: row.object_id as string,
+    filePath: row.file_path as string,
+    mimeType: (row.mime_type as string) ?? null,
+    extractedText: (row.extracted_text as string) ?? null,
+    createdAt: row.created_at as number,
+    localPath: (row.local_path as string) ?? null,
+    downloaded: !!row.downloaded,
+  };
+}
+
+/** D7: a phone-captured photo/voice-memo file, already on local disk — needs_push=1
+ * so the sync engine's push loop uploads it via `PUT /attachments/:id`. */
+export async function createLocalAttachment(
+  db: DB,
+  input: { id: string; objectId: string; localPath: string; mimeType: string },
+): Promise<void> {
+  await db.execute(
+    'INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, needs_push, local_path, downloaded) ' +
+      'VALUES (?, ?, ?, ?, ?, 1, ?, 1)',
+    [input.id, input.objectId, input.localPath, input.mimeType, nowMs(), input.localPath],
+  );
+}
+
+export async function listPendingAttachmentPush(db: DB) {
+  const r = await db.execute('SELECT * FROM attachments WHERE needs_push = 1');
+  return r.rows.map(rowToAttachment);
+}
+
+export async function clearAttachmentNeedsPush(db: DB, id: string, serverPath: string): Promise<void> {
+  await db.execute('UPDATE attachments SET needs_push = 0, file_path = ? WHERE id = ?', [serverPath, id]);
+}
+
+export async function listAttachmentsForObject(db: DB, objectId: string) {
+  const r = await db.execute('SELECT * FROM attachments WHERE object_id = ? ORDER BY created_at', [objectId]);
+  return r.rows.map(rowToAttachment);
+}
+
+/** Batch lookup for bubble rendering — one query for a whole visible page rather
+ * than one per bubble. Local-only (downloaded/just-captured) images resolve; a
+ * server-only path (not yet downloaded) resolves to `null`, D4/§5.7's placeholder. */
+export async function listPrimaryAttachmentPaths(db: DB, objectIds: string[]): Promise<Record<string, string | null>> {
+  if (objectIds.length === 0) return {};
+  const placeholders = objectIds.map(() => '?').join(',');
+  const r = await db.execute(
+    `SELECT object_id, local_path, downloaded, MIN(created_at) FROM attachments ` +
+      `WHERE object_id IN (${placeholders}) GROUP BY object_id`,
+    objectIds,
+  );
+  const out: Record<string, string | null> = {};
+  for (const row of r.rows) {
+    out[row.object_id as string] = row.downloaded ? (row.local_path as string) : null;
+  }
+  return out;
+}
+
+// --- Tags (D11: vocabulary only — no bulk membership sync this phase, see
+// KNOWN_ISSUES.md §v0.11; Browse's Tag view is read-only vocabulary, membership is
+// fetched per-object on demand via `GET /objects/:id/tags`) ---
+
+export async function listTags(db: DB): Promise<Tag[]> {
+  const r = await db.execute('SELECT id, name FROM tags ORDER BY name');
+  return r.rows.map((row) => ({ id: row.id as string, name: row.name as string }));
+}
+
+export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.execute('DELETE FROM tags');
+    for (const t of tags) {
+      await tx.execute('INSERT INTO tags (id, name) VALUES (?, ?)', [t.id, t.name]);
+    }
+  });
+}
+
+// --- Collections with member counts (Browse's Folder view, D1-of-v0.8 ported) ---
+
+export interface CollectionWithCount extends Collection {
+  memberCount: number;
+}
+
+export async function listCollectionsWithCounts(db: DB): Promise<CollectionWithCount[]> {
+  const r = await db.execute(
+    `SELECT c.*, (SELECT COUNT(*) FROM objects o WHERE o.primary_collection_id = c.id AND o.deleted_at IS NULL) as member_count ` +
+      'FROM collections c ORDER BY (c.created_by != \'user\'), c.name',
+  );
+  return r.rows.map((row) => ({ ...rowToCollection(row), memberCount: row.member_count as number }));
+}
+
+export async function unfiledCount(db: DB): Promise<number> {
+  const r = await db.execute(
+    'SELECT COUNT(*) as n FROM objects WHERE primary_collection_id IS NULL AND deleted_at IS NULL',
+  );
+  return (r.rows[0]?.n as number) ?? 0;
+}
+
+// --- Settings preferences (v0.12 D2) — reuses sync_meta, the same small durable
+// KV table api/sync.ts already uses for the pull cursor; one boolean doesn't
+// warrant a dedicated settings table. ---
+
+const WIFI_ONLY_KEY = 'tesseract.wifiOnlyDownloads';
+
+/** D2: Wi-Fi-only model downloads, ON by default (mobile data is more often
+ * metered) — absent key means default-on, not default-off. */
+export async function getWifiOnlyPref(db: DB): Promise<boolean> {
+  const r = await db.execute('SELECT value FROM sync_meta WHERE key = ?', [WIFI_ONLY_KEY]);
+  const raw = r.rows[0]?.value;
+  return raw === undefined ? true : raw === '1';
+}
+
+export async function setWifiOnlyPref(db: DB, value: boolean): Promise<void> {
+  await db.execute(
+    'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [WIFI_ONLY_KEY, value ? '1' : '0'],
+  );
+}
+
+// --- Timeline (D5/§5.5, ported from desktop's v0.9 bucket logic) ---
+
+export async function listTimeline(db: DB, before: number | null, limit = 100): Promise<TesseractObject[]> {
+  const r = before === null
+    ? await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?`, [limit])
+    : await db.execute(
+        `SELECT ${OBJECT_COLS} FROM objects WHERE deleted_at IS NULL AND created_at < ? ORDER BY created_at DESC LIMIT ?`,
+        [before, limit],
+      );
+  return r.rows.map(rowToObject);
+}
+
+// --- Search (D10: local FTS5, keyword-only) ---
+
+export async function searchObjects(db: DB, query: string, limit = 100): Promise<TesseractObject[]> {
+  const sanitized = query
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => `"${tok.replace(/"/g, '""')}"`)
+    .join(' ');
+  if (!sanitized) return [];
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS_QUALIFIED} FROM fts_objects f JOIN objects o ON o.rowid = f.rowid ` +
+      'WHERE fts_objects MATCH ? AND o.deleted_at IS NULL ORDER BY bm25(fts_objects) LIMIT ?',
+    [sanitized, limit],
+  );
+  return r.rows.map(rowToObject);
+}
+
+export async function listCollectionMembers(db: DB, collectionId: string | null): Promise<TesseractObject[]> {
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS} FROM objects WHERE deleted_at IS NULL AND ` +
+      (collectionId === null ? 'primary_collection_id IS NULL' : 'primary_collection_id = ?') +
+      ' ORDER BY modified_at DESC',
+    collectionId === null ? [] : [collectionId],
+  );
+  return r.rows.map(rowToObject);
+}

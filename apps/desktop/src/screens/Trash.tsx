@@ -1,0 +1,174 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { Trash2 } from "lucide-react";
+import type { TesseractObject } from "@tesseract/shared";
+import { usePurgeObjectNow, useRestoreObject, useTrash } from "../lib/queries";
+import { summarize } from "../lib/tiptap";
+import TypeIcon from "../components/TypeIcon";
+
+const TRASH_RETENTION_DAYS = 15; // D1 — mirrors trash::TRASH_RETENTION_DAYS
+const DAY_MS = 86_400_000;
+
+function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function titleFor(o: TesseractObject): string {
+  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
+  return o.title || o.aiTitle || o.type.replace("_", " ");
+}
+function snippetFor(o: TesseractObject): string {
+  if (o.type === "note") return summarize(o.content).snippet;
+  return o.aiSummary ?? "";
+}
+
+// §8 item 5: boundary is on *elapsed* time — 14.9 days elapsed (0.1 days left)
+// reads as "Purges tomorrow", not a fractional/negative count.
+function daysRemainingLabel(deletedAt: number): string {
+  const elapsedMs = Date.now() - deletedAt;
+  const remainingDays = (TRASH_RETENTION_DAYS * DAY_MS - elapsedMs) / DAY_MS;
+  if (remainingDays <= 1) return "Purges tomorrow";
+  return `${Math.ceil(remainingDays)} days remaining`;
+}
+
+// The Trash view (v0.8.5, ADR-0014): deleted Objects, restore, or purge now (D7).
+// Read-only — no editing here, restore to edit (§5.2).
+export default function Trash() {
+  const trashQ = useTrash();
+  const restore = useRestoreObject();
+  const purgeNow = usePurgeObjectNow();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const items = trashQ.data ?? [];
+  const selected = items.find((o) => o.id === selectedId) ?? null;
+
+  const doRestore = (o: TesseractObject) =>
+    restore.mutate(o.id, {
+      onSuccess: () => {
+        toast("Restored");
+        if (selectedId === o.id) setSelectedId(null);
+      },
+    });
+
+  const doPurge = (o: TesseractObject) => {
+    if (!window.confirm(`Permanently delete "${titleFor(o)}"? This cannot be undone.`)) return;
+    purgeNow.mutate(o.id, {
+      onSuccess: () => {
+        toast("Permanently deleted");
+        if (selectedId === o.id) setSelectedId(null);
+      },
+    });
+  };
+
+  return (
+    <div style={{ display: "flex", height: "100vh" }}>
+      <aside
+        style={{
+          width: 340,
+          flexShrink: 0,
+          borderRight: "1px solid var(--border)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <div style={{ padding: "14px 16px 10px" }}>
+          <h2 style={{ fontSize: 16, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+            <Trash2 size={16} strokeWidth={1.75} /> Trash
+          </h2>
+          <p style={{ fontSize: 11, color: "var(--muted-foreground)", margin: "4px 0 0" }}>
+            Deleted items stay here for {TRASH_RETENTION_DAYS} days.
+          </p>
+        </div>
+        <div style={{ flex: 1, overflowY: "auto" }}>
+          {items.length === 0 && (
+            <p style={{ padding: "8px 16px", color: "var(--muted-foreground)", fontSize: 13 }}>Trash is empty.</p>
+          )}
+          {items.map((o) => (
+            <div
+              key={o.id}
+              onClick={() => setSelectedId(o.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 12px",
+                cursor: "pointer",
+                background: selectedId === o.id ? "var(--accent-subtle)" : "transparent",
+              }}
+            >
+              <TypeIcon type={o.type} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 13,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {titleFor(o)}
+                </div>
+                <div style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
+                  Deleted {fmtDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                <button
+                  title="Restore"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    doRestore(o);
+                  }}
+                  style={{ fontSize: 11 }}
+                >
+                  Restore
+                </button>
+                <button
+                  title="Delete now"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    doPurge(o);
+                  }}
+                  style={{ fontSize: 11, color: "var(--destructive)" }}
+                >
+                  Delete now
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
+        {selected ? (
+          <div style={{ maxWidth: 640 }}>
+            <div style={{ fontSize: 18, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+              <TypeIcon type={selected.type} size={18} color="var(--foreground)" /> {titleFor(selected)}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "6px 0 16px" }}>
+              {selected.type.replace("_", " ")} · Created {fmtDate(selected.createdAt)} · Deleted{" "}
+              {fmtDate(selected.deletedAt ?? 0)} · {daysRemainingLabel(selected.deletedAt ?? 0)}
+            </div>
+            {snippetFor(selected) && (
+              <p style={{ whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.5 }}>{snippetFor(selected)}</p>
+            )}
+            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+              <button onClick={() => doRestore(selected)}>Restore</button>
+              <button onClick={() => doPurge(selected)} style={{ color: "var(--destructive)" }}>
+                Delete now
+              </button>
+            </div>
+            <p style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 16 }}>
+              Read-only preview — restore to edit.
+            </p>
+          </div>
+        ) : (
+          <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Select an item to preview.</div>
+        )}
+      </main>
+    </div>
+  );
+}

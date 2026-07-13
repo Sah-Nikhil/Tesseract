@@ -1,0 +1,881 @@
+//! The Sync pass (v0.4). Button-triggered (ADR-0003), embeddings + classical ML
+//! only (ADR-0008). Assign unpinned Objects to existing Collection centroids, then
+//! discover new clusters (DBSCAN) among the leftovers; pinned Objects never move
+//! (ADR-0002). No generative naming — clusters get placeholder names (v0.5 renames).
+
+pub mod config;
+
+use crate::commands::canvas::ensure_inbox;
+use crate::commands::objects::now_ms;
+use crate::vault::AppState;
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSummary {
+    pub embedded: usize,
+    pub filed: usize,
+    pub new_clusters: usize,
+    pub loose: usize,
+    pub pinned_untouched: usize,
+    /// v0.5 generative tail (0 + skipped=true when the model isn't installed).
+    pub named: usize,
+    pub tagged: usize,
+    pub generative_skipped: bool,
+    /// v0.8 D6: empty `created_by='sync'` Collections deleted this pass (never a
+    /// `created_by='user'` one — that's a deliberate placeholder, not scaffolding).
+    pub collections_cleaned: usize,
+}
+
+struct Obj {
+    id: String,
+    pinned: bool,
+    coll: Option<String>,
+    vec: Vec<f32>,
+}
+
+fn normalize(v: &mut [f32]) {
+    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-8 {
+        for x in v.iter_mut() {
+            *x /= norm;
+        }
+    }
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// DBSCAN on **normalized** vectors; distance = 1 - cosine similarity.
+/// Returns per-point labels: cluster index ≥ 0, or -1 for noise.
+fn dbscan(points: &[Vec<f32>], eps: f32, min_pts: usize) -> Vec<i32> {
+    let n = points.len();
+    let mut labels = vec![-2i32; n]; // -2 undefined
+    let neighbors = |i: usize| -> Vec<usize> {
+        (0..n)
+            .filter(|&j| j != i && (1.0 - dot(&points[i], &points[j])) <= eps)
+            .collect()
+    };
+    let mut cluster = 0i32;
+    for i in 0..n {
+        if labels[i] != -2 {
+            continue;
+        }
+        let nbrs = neighbors(i);
+        if nbrs.len() + 1 < min_pts {
+            labels[i] = -1;
+            continue;
+        }
+        labels[i] = cluster;
+        let mut seeds = nbrs;
+        let mut k = 0;
+        while k < seeds.len() {
+            let q = seeds[k];
+            k += 1;
+            if labels[q] == -1 {
+                labels[q] = cluster;
+            }
+            if labels[q] != -2 {
+                continue;
+            }
+            labels[q] = cluster;
+            let qn = neighbors(q);
+            if qn.len() + 1 >= min_pts {
+                for x in qn {
+                    if !seeds.contains(&x) {
+                        seeds.push(x);
+                    }
+                }
+            }
+        }
+        cluster += 1;
+    }
+    labels
+}
+
+#[tauri::command]
+pub async fn run_sync(app: AppHandle) -> Result<SyncSummary, String> {
+    let state = app.state::<AppState>();
+    if state.sync_running.swap(true, Ordering::SeqCst) {
+        return Err("sync already running".into());
+    }
+    let r = do_sync(&app).await;
+    app.state::<AppState>()
+        .sync_running
+        .store(false, Ordering::SeqCst);
+    r
+}
+
+async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
+    // 1. Drain pending jobs first (embeddings + enrichment; graceful if no models).
+    let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
+
+    // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
+    // Scoped so the lock drops before the async generative tail.
+    let (filed, new_clusters, loose, pinned_untouched, new_collection_ids, collections_cleaned) = {
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    let inbox = ensure_inbox(conn).map_err(|e| e.to_string())?;
+
+    // Load text-embedded Inbox objects.
+    let mut objs: Vec<Obj> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT o.id, o.pinned, o.primary_collection_id, vec_to_json(e.embedding) \
+                 FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
+                 WHERE o.deleted_at IS NULL AND o.canvas_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([&inbox], |r| {
+                let id: String = r.get(0)?;
+                let pinned: i64 = r.get(1)?;
+                let coll: Option<String> = r.get(2)?;
+                let json: String = r.get(3)?;
+                Ok((id, pinned != 0, coll, json))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, pinned, coll, json) = row.map_err(|e| e.to_string())?;
+            let mut vec: Vec<f32> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            normalize(&mut vec);
+            out.push(Obj {
+                id,
+                pinned,
+                coll,
+                vec,
+            });
+        }
+        out
+    };
+
+    let pinned_untouched = objs.iter().filter(|o| o.pinned).count();
+
+    // Centroids of existing Collections (include pinned members — ground truth).
+    let mut centroids: HashMap<String, Vec<f32>> = HashMap::new();
+    {
+        let mut sums: HashMap<String, (Vec<f32>, usize)> = HashMap::new();
+        for o in &objs {
+            if let Some(c) = &o.coll {
+                let e = sums
+                    .entry(c.clone())
+                    .or_insert_with(|| (vec![0.0; o.vec.len()], 0));
+                for (a, b) in e.0.iter_mut().zip(&o.vec) {
+                    *a += *b;
+                }
+                e.1 += 1;
+            }
+        }
+        for (c, (mut mean, n)) in sums {
+            if n > 0 {
+                for x in mean.iter_mut() {
+                    *x /= n as f32;
+                }
+                normalize(&mut mean);
+                centroids.insert(c, mean);
+            }
+        }
+    }
+
+    // Assignment: recompute every UNPINNED object against centroids.
+    let mut assigned: HashMap<String, Option<String>> = HashMap::new();
+    let mut unassigned_idx: Vec<usize> = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        if o.pinned {
+            continue;
+        }
+        let mut best: Option<(&String, f32)> = None;
+        for (c, cen) in &centroids {
+            let sim = dot(&o.vec, cen);
+            if best.map_or(true, |(_, bs)| sim > bs) {
+                best = Some((c, sim));
+            }
+        }
+        match best {
+            Some((c, sim)) if sim >= config::ASSIGN_THRESHOLD => {
+                assigned.insert(o.id.clone(), Some(c.clone()));
+            }
+            _ => {
+                assigned.insert(o.id.clone(), None);
+                unassigned_idx.push(i);
+            }
+        }
+    }
+
+    // Discovery: DBSCAN over unassigned vectors → new Collections.
+    let mut new_clusters = 0usize;
+    let mut new_collection_ids: Vec<String> = Vec::new();
+    if !unassigned_idx.is_empty() {
+        let pts: Vec<Vec<f32>> = unassigned_idx.iter().map(|&i| objs[i].vec.clone()).collect();
+        let labels = dbscan(&pts, config::DBSCAN_EPS, config::MIN_CLUSTER_SIZE);
+
+        // Group by label, keep clusters ≥ MIN_CLUSTER_SIZE.
+        let mut groups: HashMap<i32, Vec<usize>> = HashMap::new();
+        for (k, &lbl) in labels.iter().enumerate() {
+            if lbl >= 0 {
+                groups.entry(lbl).or_default().push(unassigned_idx[k]);
+            }
+        }
+        let existing_sync: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM collections WHERE created_by='sync'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let mut next = existing_sync + 1;
+        for (_, members) in groups {
+            if members.len() < config::MIN_CLUSTER_SIZE {
+                continue;
+            }
+            let cid = Uuid::now_v7().to_string();
+            conn.execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'sync', ?3)",
+                params![cid, format!("Cluster {next}"), now_ms()],
+            )
+            .map_err(|e| e.to_string())?;
+            next += 1;
+            new_clusters += 1;
+            new_collection_ids.push(cid.clone());
+            for &i in &members {
+                assigned.insert(objs[i].id.clone(), Some(cid.clone()));
+            }
+        }
+    }
+
+    // Apply assignments (Sync writes primary_collection_id but NOT pinned).
+    let mut filed = 0usize;
+    let mut loose = 0usize;
+    for o in &objs {
+        if o.pinned {
+            continue;
+        }
+        let target = assigned.get(&o.id).cloned().flatten();
+        match &target {
+            Some(_) => filed += 1,
+            None => loose += 1,
+        }
+        conn.execute(
+            "UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2",
+            params![target, o.id],
+        )
+        .map_err(|e| e.to_string())?;
+        // reflect in the in-memory copy for materialization
+    }
+    for o in objs.iter_mut() {
+        if !o.pinned {
+            o.coll = assigned.get(&o.id).cloned().flatten();
+        }
+    }
+
+    materialize(conn, &inbox, &objs).map_err(|e| e.to_string())?;
+
+    // 8. v0.8 D6: sweep empty sync-created Collections (never a user-created one —
+    // that's a deliberate placeholder, not scaffolding). Reserved step 7 in the plan;
+    // numbered 8 here since embeddings-drain is step 1.
+    let collections_cleaned = {
+        let loser_ids: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT c.id FROM collections c WHERE c.created_by = 'sync' \
+                     AND NOT EXISTS ( \
+                        SELECT 1 FROM objects o \
+                        WHERE o.primary_collection_id = c.id AND o.deleted_at IS NULL)",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
+        };
+        for id in &loser_ids {
+            conn.execute("DELETE FROM collections WHERE id = ?1", [id])
+                .map_err(|e| e.to_string())?;
+        }
+        loser_ids.len()
+    };
+
+    (filed, new_clusters, loose, pinned_untouched, new_collection_ids, collections_cleaned)
+    }; // DB lock drops here
+
+    // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
+    // (D2). Skips gracefully when the generative model isn't installed (§5.5).
+    let (named, tagged, generative_skipped) = generative_tail(app, &new_collection_ids).await;
+
+    // 10. v0.7 D1: queue an Insights scan — Sync just changed the landscape. Drained
+    // by the periodic background loop (or the next Sync's own embeddings drain).
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        if let Some(conn) = guard.as_ref() {
+            let _ = crate::insights::enqueue_scan(conn);
+        }
+    }
+
+    Ok(SyncSummary {
+        embedded,
+        filed,
+        new_clusters,
+        loose,
+        pinned_untouched,
+        named,
+        tagged,
+        generative_skipped,
+        collections_cleaned,
+    })
+}
+
+/// v0.5 §5.5: cluster naming + tag suggestion, run only as Sync steps (D2).
+/// Returns (named, tagged, skipped). Never blocks clustering — any failure or a
+/// missing model degrades to the v0.4 behavior.
+async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usize, usize, bool) {
+    let state = app.state::<AppState>();
+    {
+        let mut g = state.generative.lock().await;
+        if g.is_none() {
+            *g = crate::ai::make_generative(app);
+        }
+        if g.is_none() {
+            return (0, 0, true); // generative model not installed — skip, don't block
+        }
+    }
+    crate::jobs::make_room_for(app, "generative").await;
+
+    let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
+    let tagged = suggest_tags_pass(app).await.unwrap_or(0);
+    (named, tagged, false)
+}
+
+async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, String> {
+    let state = app.state::<AppState>();
+    let mut named = 0usize;
+
+    for cid in ids {
+        // Gather samples + existing names under the lock, then release for the call.
+        let (samples, existing): (Vec<String>, Vec<String>) = {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT COALESCE(NULLIF(title,''), NULLIF(ai_title,''), substr(COALESCE(content,''),1,100)) \
+                     FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let samples = stmt
+                .query_map(params![cid, config::NAME_SAMPLE_MEMBERS as i64], |r| {
+                    r.get::<_, String>(0)
+                })
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .filter(|s| !s.trim().is_empty())
+                .collect();
+            let mut stmt2 = conn
+                .prepare("SELECT name FROM collections WHERE id != ?1")
+                .map_err(|e| e.to_string())?;
+            let existing = stmt2
+                .query_map([cid], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect();
+            (samples, existing)
+        };
+        if samples.is_empty() {
+            continue;
+        }
+
+        let user = format!(
+            "Existing collection names (do not duplicate): {}\nGroup members:\n{}",
+            existing.join(", "),
+            samples
+                .iter()
+                .map(|s| format!("- {s}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let result = {
+            let g = state.generative.lock().await;
+            let chat = match g.as_ref() {
+                Some(c) => c,
+                None => return Ok(named),
+            };
+            chat.complete_json(
+                crate::ai::prompts::NAME_CLUSTER_SYSTEM,
+                &user,
+                crate::ai::prompts::NAME_CLUSTER_SCHEMA,
+            )
+            .await
+        };
+        let Ok(v) = result else { continue };
+        let Some(mut name) = v.get("name").and_then(|n| n.as_str()).map(str::to_string) else {
+            continue;
+        };
+        name = name.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        // Collision → suffix rather than re-prompt (plan §5.3).
+        if existing.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
+            name = format!("{name} (2)");
+        }
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if conn
+            .execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, cid])
+            .is_ok()
+        {
+            named += 1;
+        }
+    }
+    Ok(named)
+}
+
+struct TagCandidate {
+    id: String,
+    text: String,
+    vec: Vec<f32>,
+    /// v0.12 D5: still-unpinned mobile-drafted object — its (ungrounded) draft tags
+    /// get replaced, not merged, and it flips to `ai_enriched_by='desktop'` once this
+    /// pass has applied grounded ones.
+    mobile_draft: bool,
+}
+
+async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
+    let state = app.state::<AppState>();
+
+    // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary.
+    let (candidates, mut tags): (Vec<TagCandidate>, Vec<(String, String, Option<Vec<f32>>)>) = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT o.id, \
+                 COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
+                 COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
+                 vec_to_json(e.embedding), \
+                 o.ai_enriched_by \
+                 FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
+                 WHERE o.deleted_at IS NULL AND o.pinned = 0 \
+                 AND (o.ai_enriched_by = 'mobile_draft' \
+                      OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?1) \
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let candidates = stmt
+            .query_map(
+                params![config::TAG_SPARSE_THRESHOLD, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
+                |r| {
+                    let id: String = r.get(0)?;
+                    let title: String = r.get(1)?;
+                    let body: String = r.get(2)?;
+                    let vec_json: String = r.get(3)?;
+                    let ai_enriched_by: Option<String> = r.get(4)?;
+                    Ok((id, format!("{title}\n{body}"), vec_json, ai_enriched_by))
+                },
+            )
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .filter_map(|(id, text, vj, ai_enriched_by)| {
+                let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
+                normalize(&mut v);
+                let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
+                Some(TagCandidate { id, text, vec: v, mobile_draft })
+            })
+            .collect();
+
+        let mut stmt2 = conn
+            .prepare(
+                "SELECT t.id, t.name, (SELECT vec_to_json(te.embedding) FROM tag_embeddings te \
+                 WHERE te.tag_id = t.id) FROM tags t",
+            )
+            .map_err(|e| e.to_string())?;
+        let tags = stmt2
+            .query_map([], |r| {
+                let id: String = r.get(0)?;
+                let name: String = r.get(1)?;
+                let vj: Option<String> = r.get(2)?;
+                Ok((id, name, vj))
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .map(|(id, name, vj)| {
+                let v = vj.and_then(|j| serde_json::from_str::<Vec<f32>>(&j).ok()).map(|mut v| {
+                    normalize(&mut v);
+                    v
+                });
+                (id, name, v)
+            })
+            .collect();
+        (candidates, tags)
+    };
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    // Embed any tags missing embeddings (D7 grounding needs the whole vocabulary).
+    embed_missing_tags(app, &mut tags).await;
+
+    let mut tagged = 0usize;
+    for cand in &candidates {
+        // Top-K nearest existing tags by cosine (brute force, D5-of-v0.4 spirit).
+        let mut scored: Vec<(&str, f32)> = tags
+            .iter()
+            .filter_map(|(_, name, v)| v.as_ref().map(|v| (name.as_str(), dot(&cand.vec, v))))
+            .collect();
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let nearest: Vec<&str> = scored.iter().take(config::TAG_TOP_K).map(|(n, _)| *n).collect();
+
+        let user = format!(
+            "Existing tags nearest to this note: [{}]\n\nNote:\n{}",
+            nearest.join(", "),
+            cand.text.chars().take(2000).collect::<String>()
+        );
+        let result = {
+            let g = state.generative.lock().await;
+            let chat = match g.as_ref() {
+                Some(c) => c,
+                None => return Ok(tagged),
+            };
+            chat.complete_json(
+                crate::ai::prompts::SUGGEST_TAGS_SYSTEM,
+                &user,
+                crate::ai::prompts::SUGGEST_TAGS_SCHEMA,
+            )
+            .await
+        };
+        let Ok(v) = result else { continue };
+
+        // v0.12 D5: replace, not merge — the on-device draft tags are ungrounded by
+        // design (D4, no tag-vocabulary embeddings on mobile), so keeping them
+        // alongside the desktop's retrieval-grounded picks would preserve exactly the
+        // near-duplicate vocabulary grounding exists to prevent.
+        if cand.mobile_draft {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            let _ = conn.execute("DELETE FROM object_tags WHERE object_id = ?1", params![cand.id]);
+        }
+
+        let existing_out: Vec<String> = v
+            .get("existing")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let new_out: Vec<String> = v
+            .get("new")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let mut applied = 0usize;
+        for name in existing_out.iter().take(5) {
+            // Verified against the tags table (case-insensitive), D7 second defense.
+            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    params![cand.id, tid],
+                );
+                applied += 1;
+            }
+        }
+        for raw in new_out.iter().take(2) {
+            if applied >= 5 {
+                break;
+            }
+            let name = normalize_tag(raw);
+            if name.is_empty() {
+                continue;
+            }
+            // Near-duplicate guard: exact/case-insensitive match ⇒ reuse existing.
+            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    params![cand.id, tid],
+                );
+                applied += 1;
+                continue;
+            }
+            let tid = Uuid::now_v7().to_string();
+            if conn
+                .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
+                .is_ok()
+            {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    params![cand.id, tid],
+                );
+                tags.push((tid, name, None)); // embedded on the next pass
+                applied += 1;
+            }
+        }
+        if applied > 0 {
+            tagged += 1;
+        }
+        // v0.12 D5: this pass has now given the object grounded tags (or, if the LLM
+        // returned none, deliberately left it tag-less rather than reusing the ungrounded
+        // draft) — either way the two-pass refinement is complete.
+        if cand.mobile_draft {
+            let _ = conn.execute(
+                "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
+                params![cand.id],
+            );
+        }
+    }
+
+    // Embed the tags created this pass so the next Sync grounds against them.
+    embed_missing_tags(app, &mut tags).await;
+
+    Ok(tagged)
+}
+
+/// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
+async fn embed_missing_tags(app: &AppHandle, tags: &mut [(String, String, Option<Vec<f32>>)]) {
+    let missing: Vec<(usize, String)> = tags
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, v))| v.is_none())
+        .map(|(i, (_, n, _))| (i, n.clone()))
+        .collect();
+    if missing.is_empty() || !crate::jobs::ensure_embedder(app).await {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let names: Vec<String> = missing.iter().map(|(_, n)| n.clone()).collect();
+    let vectors = {
+        let g = state.embedder.lock().await;
+        match g.as_ref() {
+            Some(emb) => emb.embed(&names).await.ok(),
+            None => None,
+        }
+    };
+    let Some(vectors) = vectors else { return };
+    let guard = state.db.lock().unwrap();
+    let Some(conn) = guard.as_ref() else { return };
+    for ((idx, _), vec) in missing.iter().zip(vectors.iter()) {
+        let tag_id = tags[*idx].0.clone();
+        if let Ok(json) = serde_json::to_string(vec) {
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO tag_embeddings(tag_id, embedding) VALUES (?1, ?2)",
+                params![tag_id, json],
+            );
+        }
+        let mut v = vec.clone();
+        normalize(&mut v);
+        tags[*idx].2 = Some(v);
+    }
+}
+
+/// lowercase-kebab normalization for new tags (D7 second defense). `pub(crate)`
+/// since v0.12's `upsert_object_core` reuses it for mobile draft tags (D4).
+pub(crate) fn normalize_tag(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Place Sync-created boxes in free space and grid unpinned members into their box.
+/// Existing (user or prior) box bounds are never moved (ADR-0002 / D10).
+fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result<()> {
+    // Members per collection (post-assignment).
+    let mut members: HashMap<String, Vec<&Obj>> = HashMap::new();
+    for o in objs {
+        if let Some(c) = &o.coll {
+            members.entry(c.clone()).or_default().push(o);
+        }
+    }
+
+    // Existing box bounds.
+    let mut boxes: HashMap<String, (f64, f64, f64, f64)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<f64>>(1)?,
+                r.get::<_, Option<f64>>(2)?,
+                r.get::<_, Option<f64>>(3)?,
+                r.get::<_, Option<f64>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, x, y, w, h) = row?;
+            if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
+                boxes.insert(id, (x, y, w, h));
+            }
+        }
+    }
+
+    // Layout cursor for NEW boxes: below existing content.
+    let content_bottom: f64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(canvas_y), 0) FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL",
+            [inbox],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0);
+    let cols = 4usize;
+    let mut cursor_x = 100.0f64;
+    let mut cursor_y = content_bottom + config::CELL_H + 120.0;
+    let header = 40.0;
+
+    for (cid, mut mem) in members {
+        if mem.is_empty() {
+            continue;
+        }
+        // Stable order.
+        mem.sort_by(|a, b| a.id.cmp(&b.id));
+        let rows_n = mem.len().div_ceil(cols);
+        let bw = cols as f64 * config::CELL_W + 2.0 * config::BOX_PAD;
+        let bh = rows_n as f64 * config::CELL_H + header + 2.0 * config::BOX_PAD;
+
+        // Reuse an existing box; else allocate one and persist bounds.
+        let (bx, by) = if let Some((x, y, _, _)) = boxes.get(&cid) {
+            (*x, *y)
+        } else {
+            if cursor_x + bw > 100.0 + 3.0 * (bw + config::BOX_PAD) {
+                cursor_x = 100.0;
+                cursor_y += bh + config::BOX_PAD + 60.0;
+            }
+            let (x, y) = (cursor_x, cursor_y);
+            cursor_x += bw + config::BOX_PAD + 40.0;
+            conn.execute(
+                "UPDATE collections SET canvas_box_x=?1, canvas_box_y=?2, canvas_box_w=?3, canvas_box_h=?4 WHERE id=?5",
+                params![x, y, bw, bh, cid],
+            )?;
+            (x, y)
+        };
+
+        // Grid only the UNPINNED members (pinned keep their position, D10).
+        let mut slot = 0usize;
+        for o in mem {
+            if o.pinned {
+                continue;
+            }
+            let col = slot % cols;
+            let row = slot / cols;
+            let x = bx + config::BOX_PAD + col as f64 * config::CELL_W;
+            let y = by + header + config::BOX_PAD + row as f64 * config::CELL_H;
+            conn.execute(
+                "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+                params![x, y, o.id],
+            )?;
+            slot += 1;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{make_object, TestVault};
+
+    #[test]
+    fn v0_12_normalize_tag_lowercases_and_kebabs() {
+        assert_eq!(normalize_tag("F1"), "f1");
+        assert_eq!(normalize_tag("Grocery List"), "grocery-list");
+        assert_eq!(normalize_tag("  Project Idea!! "), "project-idea");
+        assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
+    }
+
+    #[test]
+    fn v0_4_normalize_produces_unit_vectors() {
+        let mut v = vec![3.0f32, 4.0];
+        normalize(&mut v);
+        let mag: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((mag - 1.0).abs() < 1e-5);
+        assert!((v[0] - 0.6).abs() < 1e-5);
+        assert!((v[1] - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn v0_4_dot_is_cosine_on_normalized() {
+        let mut a = vec![1.0f32, 0.0];
+        let mut b = vec![1.0f32, 0.0];
+        normalize(&mut a);
+        normalize(&mut b);
+        assert!((dot(&a, &b) - 1.0).abs() < 1e-6, "identical unit vectors have cosine similarity 1");
+
+        let mut c = vec![0.0f32, 1.0];
+        normalize(&mut c);
+        assert!(dot(&a, &c).abs() < 1e-6, "orthogonal unit vectors have cosine similarity 0");
+    }
+
+    #[test]
+    fn v0_4_dbscan_separates_clusters_and_noise() {
+        // Two tight 3-point clusters near opposite directions, plus one isolated
+        // point — MIN_CLUSTER_SIZE=3, DBSCAN_EPS=0.35 (cosine distance).
+        let mut points = vec![
+            vec![1.0f32, 0.0],
+            vec![0.98f32, 0.02],
+            vec![0.99f32, -0.01],
+            vec![-1.0f32, 0.0],
+            vec![-0.98f32, 0.02],
+            vec![-0.99f32, -0.01],
+            vec![0.0f32, 1.0], // noise: cosine distance ~1 from both clusters
+        ];
+        for p in points.iter_mut() {
+            normalize(p);
+        }
+        let labels = dbscan(&points, config::DBSCAN_EPS, config::MIN_CLUSTER_SIZE);
+
+        assert_eq!(labels[0], labels[1]);
+        assert_eq!(labels[1], labels[2]);
+        assert_eq!(labels[3], labels[4]);
+        assert_eq!(labels[4], labels[5]);
+        assert_ne!(labels[0], labels[3], "the two clusters should get distinct labels");
+        assert_eq!(labels[6], -1, "an isolated point should be labeled noise");
+    }
+
+    #[test]
+    fn v0_4_materialize_lays_out_new_members() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let id = make_object(&v.conn, "note", "A");
+        let coll_id = Uuid::now_v7().to_string();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, 'Cluster 1', 'sync', 0)",
+                [&coll_id],
+            )
+            .unwrap();
+
+        let objs = vec![Obj { id: id.clone(), pinned: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] }];
+        materialize(&v.conn, &inbox, &objs).unwrap();
+
+        let (x, y, w, h): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = v
+            .conn
+            .query_row(
+                "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+                [&coll_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert!(x.is_some() && y.is_some() && w.is_some() && h.is_some(), "a new box's bounds should be persisted");
+
+        let obj = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
+        assert!(obj.canvas_x.is_some() && obj.canvas_y.is_some(), "the member should be gridded into its box");
+    }
+
+    #[test]
+    fn v0_5_normalize_tag_lowercase_kebab() {
+        assert_eq!(normalize_tag("Formula 1"), "formula-1");
+        assert_eq!(normalize_tag("  Ferrari!!  "), "ferrari");
+        assert_eq!(normalize_tag("already-kebab"), "already-kebab");
+        assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
+    }
+}

@@ -1,0 +1,201 @@
+# Tesseract Build Plan
+
+A phased, dependency-ordered roadmap. Each phase ends with something you can actually open and use — no phase should leave you with only half-wired plumbing. Check items off as you go; this file is the tracker.
+
+Reference: domain terms are defined in [`CONTEXT.md`](./CONTEXT.md); architectural decisions are in [`docs/adr/`](./docs/adr/); detailed per-version build plans live in [`docs/plans/`](./docs/plans/), one per version, v0.1 through v1.0.
+
+v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; see CLAUDE.md § Testing) covering their non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
+
+---
+
+## v0.1 — Foundations
+
+**Goal:** empty scaffolds that can create and read one Object, on desktop only.
+
+- [x] Tauri + React/TypeScript project scaffold
+- [x] SQLite schema: base Object table (tags, backlinks placeholder, AI summary, AI title, created/modified, source, attachments, relationships placeholder) + per-type extension tables (Task, Contact, Project) per ADR-0004
+- [x] `sqlite-vec` extension wired in (unused until v0.4, but schema should account for embedding columns now)
+- [x] Rust core: basic Tauri commands for Object CRUD against local SQLite
+- [x] Minimal UI: a blank screen that can create a plain-text Note Object and list existing Objects
+
+**Exit criteria:** you can create, view, and delete a Note-type Object, persisted in local SQLite, from the desktop app.
+
+---
+
+## v0.2 — Note-taking (Apple Notes replica, desktop)
+
+**Goal:** the note editor is genuinely usable day-to-day, standalone, before Canvas or AI exist.
+
+- [x] Rich text editor (block-based: formatting, checklists, tables, inline images/attachments as inert Note content per ADR-0001 — not independent Objects)
+- [x] Note list/folder navigation (flat for now — real Folder view comes in v0.8)
+- [x] Pin/unpin, delete, basic note metadata (created/modified shown in UI)
+- [x] Inline image paste → stored as Note content, OCR/caption deferred to v0.5 (content indexed later, not blocking now)
+
+**Exit criteria:** you'd actually use this instead of Apple Notes for daily note-taking on desktop.
+
+---
+
+## v0.3 — Infinite Canvas + Inbox
+
+**Goal:** capture anything spatially; Sync doesn't exist yet, so organization is manual.
+
+- [x] Embed/fork Excalidraw into the Tauri shell
+- [x] Canvas Objects: place Notes, Images, PDFs, Bookmarks, Drawings directly on a Canvas as first-class Objects (ADR-0001)
+- [x] Inbox = the default Canvas every new capture lands on
+- [x] Manual bordered-box + label creation on Canvas (this becomes a manually-defined Collection, per `CONTEXT.md` — Sync will later automate this, not replace it)
+- [x] Manual Object → box assignment (drag into a box sets Primary Collection; dragging pins it, ADR-0002)
+
+**Exit criteria:** you can dump things into the Inbox and manually arrange them into labeled boxes; manual placement already behaves like it will after Sync exists (pinned, sticky).
+
+---
+
+## v0.4 — Sync: the algorithmic core
+
+**Goal:** the Sync button works, using only embeddings + classical ML — no generative model yet (ADR-0008).
+
+- [x] Stand up EmbeddingGemma via local inference (bundled `llama-server --embedding` subprocess) for text embeddings — SigLIP2/image slot built in v0.7.5 (deferred through v0.5/v0.7 per D4, see KNOWN_ISSUES)
+- [x] Store embeddings via `sqlite-vec`
+- [x] Clustering pass: assign unpinned Objects to existing Collections by centroid similarity; discover new clusters via density-based clustering (hand-rolled DBSCAN) over unassigned Objects
+- [x] Sync button: runs the above, draws/updates Canvas boxes for the result
+- [x] Respect Pinning (ADR-0002) — pinned Objects are never touched by Sync
+
+**Exit criteria:** clicking Sync organizes a messy Inbox into labeled boxes by similarity alone (labels can be placeholder/generic — naming clusters is v0.5). Pinned items never move.
+
+---
+
+## v0.5 — Generative AI layer
+
+**Goal:** the results of Sync actually read as intelligent, not just clustered.
+
+- [x] Stand up Qwen3 (bigger desktop variant) via `llama-server` subprocess (ADR-0008, ADR-0010) — Qwen3-8B Q4_K_M, JSON-schema-constrained outputs
+- [x] Cluster naming: newly-discovered clusters get a real label ("Formula 1") instead of a placeholder
+- [x] AI-generated titles + summaries for Objects lacking one
+- [x] Tag suggestion, grounded by retrieval over the existing tag vocabulary (avoid near-duplicate tags)
+- [x] Image captioning via Moondream2/SmolVLM2; document LFM2/alternate models as swappable fallbacks per the model-slot design (ADR-0008) — SmolVLM2 default + Moondream2 fallback in the slot registry
+- [ ] Two-tier text extraction: native OCR first, small-VLM fallback for handwriting/complex layouts — **partial: VLM tier only** (caption prompt extracts legible text); native `Windows.Media.Ocr` tier-1 deferred, **conditionally revisited in v1.0 §5.4** (built only if the VLM path proves too slow at real scale — see `docs/plans/v1.0-polish.md`). Mobile ML Kit unchanged (v0.11+).
+- [x] Settings screen: per-model-slot download button (embedding/generative/captioning/transcription) — manual, not automatic, since these are multi-GB files (transcription shown as disabled placeholder)
+
+**Exit criteria:** Sync produces real Collection names and every Object gets a sensible AI title/summary/tags without manual input.
+
+---
+
+## v0.6 — Relationships & Knowledge Graph
+
+**Goal:** objects can be explicitly linked, per ADR-0005 (two mechanisms this phase; connector arrows deferred, see ADR-0005 "Revision (v0.6)").
+
+- [x] Wikilink syntax inside Notes → typed `relatedTo` edge + auto backlink
+- [ ] ~~Connector arrows drawn on Canvas → same edge type~~ — **deferred**, see ADR-0005 "Revision (v0.6)" and `docs/plans/v0.6-relationships.md`
+- [x] Explicit "link to..." picker → same edge type
+- [x] Typed relationships: `relatedTo`, `partOf`, `blocks`, `duplicateOf`, `mentions`
+- [x] Backlinks panel/view on an Object's detail view
+
+**Exit criteria:** both linking mechanisms built this phase produce the same underlying graph edge, and backlinks show up automatically on the linked-to Object.
+
+---
+
+## v0.7 — Insights
+
+**Goal:** the "continuously improving" layer, fully separate from Sync's mutation path (ADR-0003).
+
+- [x] Background job: duplicate/near-duplicate detection via embedding similarity (`duplicateOf` candidates) — text space; image space now live too (SigLIP2 shipped in v0.7.5, see KNOWN_ISSUES)
+- [x] Background job: relationship suggestions via embedding proximity + graph co-occurrence
+- [x] Background job: tag-duplicate detection (near-duplicate tag names/embeddings)
+- [x] Insight feed UI with approve/dismiss actions — approving creates the real Relationship, merges tags, or merges/tags Objects; dismissing discards
+- [x] Guarantee: Insights never mutates an Object directly, only via explicit user approval
+
+**Exit criteria:** you get real "you already have six notes about McLaren" / "these two are duplicates" suggestions, and nothing changes until you approve one.
+
+---
+
+## v0.8 — Filing System (Folder/Tag view)
+
+**Goal:** the Obsidian-like navigation view, as a second rendering of the same Collections.
+
+- [x] Folder/subfolder tree view, generated from Collections (not a separate hierarchy — `CONTEXT.md`)
+- [x] Tag browser/filter
+- [x] Confirm Canvas box, Folder view, and Tag view all reflect the same underlying Collection membership live (edit in one, see it in the other)
+- [x] Tag maintenance: rename, and merge (manual multi-select, or approving a tag-duplicate Insight from v0.7)
+- [x] Collection maintenance: merge, delete — with auto-cleanup of empty AI-created Collections only (never auto-delete a user-created one)
+
+**Exit criteria:** Folder view and Canvas view never disagree about where something lives.
+
+---
+
+## v0.8.5 — Trash
+
+**Goal:** deletion is recoverable, per ADR-0014.
+
+- [x] Delete action is soft: sets a deletion marker, excluded from every normal view (Canvas/Folder/Timeline/Search)
+- [x] Trash view: shows deleted Objects with days remaining before permanent removal (15-day window)
+- [x] Restore action: plain undo, syncs like any other edit
+- [x] Opportunistic purge job (same cadence as Sync jobs): hard-deletes Objects past the 15-day window, removes attachment files from disk, writes a tombstone
+- [ ] Mobile sync pulls tombstones alongside changed Objects, so a purged Object doesn't silently reappear — **not yet buildable**: no mobile app or sync API exist until v0.10/v0.11; this phase delivers the desktop-side tombstone rows only (see KNOWN_ISSUES)
+
+**Exit criteria:** deleting something is never a moment of panic — you have 15 days to change your mind, and a device that was offline during a purge doesn't resurrect the deleted Object.
+
+---
+
+## v0.9 — Search & Timeline
+
+**Goal:** the unified search surface (ADR-0006) and the peer Timeline view.
+
+- [x] Hybrid search: vector similarity (via existing embeddings) + keyword (BM25), no generative synthesis (per your call — results only, no AI summary)
+- [x] Timeline view: Today/Yesterday/This Week/year-buckets, combinable with Tag/Collection/Object-Type filters
+- [x] Time-bounded Search queries reuse Timeline's filter engine
+- [x] Search Results board: dashed-border, ephemeral, interactive; **revised 2026-07-10** — "File as Collection" replaces "save as Saved Search": results are pinned into a real, Sync-eligible Collection instead of a second persistence mechanism (ADR-0006 "Revision", grilled against the user's actual desired UX)
+
+**Exit criteria:** "F1 notes since 2024" works as both a Timeline filter and a Search query, and produces a genuinely disposable results view unless explicitly filed into a Collection.
+
+---
+
+## v0.10 — Desktop backend/infra
+
+**Goal:** the plumbing that lets a phone eventually talk to this Vault (ADR-0009).
+
+- [x] Local REST/JSON API surface on the Rust core (the contract mobile will call)
+- [x] Job-queue table in SQLite: pending embedding/classification/molding jobs, drained opportunistically whenever the app is running (not a rigid cron) — the table has run since v0.4 (flagged there); this phase added the `GET /health` `pendingJobs` count + a Settings queue-inspector row (D6)
+- [x] External SSD connect-detection + manual backup-trigger button
+- [x] Tailscale integration as primary transport; direct LAN discovery as fallback when both devices share trusted WiFi
+
+**Exit criteria:** the desktop app exposes everything a mobile client will need, and backup is one click away whenever the external drive is plugged in.
+
+---
+
+## v0.11 — Mobile: Capture Stream & core views
+
+**Goal:** a working Android app, reusing Diktafone's proven on-device model integration (ADR-0011).
+
+- [x] Expo project scaffold with custom dev client (reuse `llama.rn`, `whisper.rn`, `@siteed/audio-studio` from Diktafone; drop Convex/Clerk — local SQLite instead)
+- [x] Local SQLite store (`op-sqlite`) mirroring the desktop schema
+- [x] Sync client: calls the v0.10 API over Tailscale/LAN
+- [x] Capture Stream: input bar (text + voice) + permanent scrollback, bubble-rendered Objects filtered to stream-of-origin (ADR "Capture Stream is a view, not a model")
+- [x] Mobile Note editor, Folder/Tag view, Timeline view, and a separate (non-chat) Search screen — Tag view is vocabulary-only this phase, see KNOWN_ISSUES §v0.11
+
+**Exit criteria:** you can capture a note or photo on the phone, see it in the Capture Stream, and have it show up on desktop after the next sync.
+
+---
+
+## v0.12 — Voice Memo pipeline end-to-end
+
+**Goal:** the specific mobile feature that started this whole project.
+
+- [x] Recording flow via `@siteed/audio-studio` (already built in v0.11; v0.12 wires its `wavPath` through to the pipeline)
+- [x] On-device transcription via `whisper.rn` (large-v3-turbo, quantized)
+- [x] Transcript molded into a structured Voice Memo Object (title, summary, tags) — on-device via `llama.rn`/Qwen3-1.7B for an immediate draft, refined by the bigger desktop Qwen3 on next Sync
+- [x] Voice Memo appears in Capture Stream with an AI reply bubble showing its filed state
+
+**Exit criteria:** recording a voice memo on your phone produces a usable, titled, tagged, filed Object with no manual steps. **Code complete, hardware-unverified** — no Android device attached in this environment (same standing caveat as v0.11); see KNOWN_ISSUES.md §v0.12 and `docs/plans/v0.12-voice-memo-pipeline.md` §8 for the verification script to run on-device.
+
+---
+
+## v1.0 — Polish & stabilization
+
+**Goal:** daily-driver quality.
+
+- [ ] Swap-test the documented fallback models (Moondream2/LFM2/etc.) against the defaults; confirm the model-slot abstraction actually makes swapping painless
+- [ ] Performance pass given the 16GB RAM constraint — confirm batch jobs load/unload models rather than staying resident
+- [ ] Backup/restore drill: actually restore from the external SSD once, end to end
+- [ ] Revisit anything marked "flag" above (e.g. desktop OCR story)
+- [ ] iOS feasibility re-check (still far-future, per ADR-0011 — not scoped for v1.0)
+
+**Exit criteria:** this is your actual daily note-taking, canvas, and voice-memo tool — no more parallel use of Apple Notes/Obsidian/Excalidraw needed.

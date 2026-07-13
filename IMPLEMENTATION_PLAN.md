@@ -1,0 +1,513 @@
+# Tesseract Implementation Plan
+
+This document is the "how" companion to [`ROADMAP.md`](./ROADMAP.md) (the "what, in what order") and [`CONTEXT.md`](./CONTEXT.md) + [`docs/adr/`](./docs/adr/) (the "why"). It exists to be handed to a coding agent phase-by-phase — read the referenced ROADMAP section for the checklist, this document for the concrete shape of the code, and CONTEXT.md/ADRs for intent when something is ambiguous.
+
+**Rule for whoever (human or AI) picks this up:** don't re-derive decisions already made. If CONTEXT.md defines a term or an ADR settles a tradeoff, treat it as fixed. If you hit a genuine gap this document doesn't cover, that's worth flagging back to the user rather than silently improvising — several ADRs exist specifically because a naive default would have been wrong here.
+
+---
+
+## Project structure
+
+A single monorepo, Bun workspaces (no need for Nx/Turborepo at this scale — one human, two apps, some shared types; Bun matches what Diktafone already uses successfully, including under Expo/Metro, so `apps/mobile` doesn't need a package-manager migration when it's forked):
+
+```
+tesseract/
+├── apps/
+│   ├── desktop/              # Tauri + React/TypeScript
+│   │   ├── src/               # React UI
+│   │   ├── src-tauri/         # Rust core (ADR-0010)
+│   │   └── ...
+│   └── mobile/                # Expo/React Native (ADR-0011)
+│       ├── src/
+│       └── ...
+├── packages/
+│   └── shared/                 # TypeScript types + API contract shared by both apps
+│       └── src/
+│           ├── schema.ts        # mirrors the SQLite DDL below
+│           └── api.ts           # request/response types for the sync API (v0.10+)
+├── CONTEXT.md
+├── docs/adr/
+├── ROADMAP.md
+└── IMPLEMENTATION_PLAN.md
+```
+
+`apps/mobile` starts as a copy/fork of the Diktafone project structure (ADR-0011) with Convex/Clerk stripped out and replaced with local SQLite + the sync API client from `packages/shared`.
+
+---
+
+## Core schema (SQLite)
+
+This is canonical from v0.1 onward — every later phase adds behavior on top of it, not new tables that contradict it. IDs are UUIDv7 (sortable by creation time, useful for the Timeline view in v0.9).
+
+```sql
+-- One row per Object, regardless of Object Type (ADR-0004)
+CREATE TABLE objects (
+  id                    TEXT PRIMARY KEY,
+  type                  TEXT NOT NULL CHECK (type IN (
+                          'note','voice_memo','pdf','image','video','bookmark',
+                          'website','canvas_drawing','task','project','contact',
+                          'idea','code_snippet','research_paper'
+                        )),
+  title                 TEXT,               -- user-set title, if any
+  ai_title              TEXT,               -- AI-generated (v0.5+)
+  ai_summary            TEXT,               -- AI-generated (v0.5+)
+  content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc. Voice Memo: transcript. Bookmark/Website: fetched text. etc.
+  source                TEXT NOT NULL,      -- 'inbox' | 'note_editor' | 'capture_stream' | 'import'
+  created_at            INTEGER NOT NULL,   -- unix ms
+  modified_at           INTEGER NOT NULL,
+  primary_collection_id TEXT REFERENCES collections(id),  -- ADR-0002
+  pinned                INTEGER NOT NULL DEFAULT 0,        -- ADR-0002: manual edits set this to 1
+  list_pinned           INTEGER NOT NULL DEFAULT 0,        -- v0.2 "pin note to top of list" (Apple Notes-style UI affordance) — deliberately a separate column from `pinned`, which is the Sync-classification pin (ADR-0002); overloading one column would make a list-pin silently freeze Sync classification
+  canvas_id             TEXT REFERENCES canvases(id),      -- NULL if this Object never sits on a Canvas directly (e.g. content embedded inside a Note body, per ADR-0001)
+  canvas_x              REAL,
+  canvas_y              REAL,
+  deleted_at            INTEGER,                           -- NULL = active. Set = in Trash (ADR-0014). Excluded from all normal queries; a plain field update, so it rides existing last-write-wins sync for free.
+  embedded_hash         TEXT,                              -- v0.4: hash of the last-embedded text input; enqueue-on-save skips when unchanged (prevents autosave re-embed storms)
+  embedded_hash_image   TEXT,                              -- v0.4: ditto for the image-embedding slot
+  content_text          TEXT,                              -- v0.9: plain-text flattening of `content` (Tiptap JSON → text), maintained by the same code path that builds embedding input; what FTS5 indexes
+  ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop'))  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
+);
+
+CREATE INDEX idx_objects_type ON objects(type);
+CREATE INDEX idx_objects_created_at ON objects(created_at);   -- Timeline (v0.9)
+CREATE INDEX idx_objects_modified_at ON objects(modified_at); -- note-list ordering (v0.2) + sync pull cursor (GET /objects?since=, v0.10)
+CREATE INDEX idx_objects_collection ON objects(primary_collection_id);
+
+-- Per-type schema extensions (ADR-0004) — only for types that need extra fields
+CREATE TABLE object_ext_task (
+  object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+  status     TEXT NOT NULL CHECK (status IN ('todo','in_progress','done')),
+  due_date   INTEGER
+);
+
+CREATE TABLE object_ext_contact (
+  object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+  email      TEXT,
+  phone      TEXT,
+  handle     TEXT
+);
+
+-- Project's "member objects" are expressed via relationships(type='partOf'), not a column here.
+
+CREATE TABLE attachments (
+  id             TEXT PRIMARY KEY,
+  object_id      TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  file_path      TEXT NOT NULL,      -- v0.3: stored RELATIVE to the Vault root (e.g. 'attachments/<uuid>.<ext>') for backup/restore portability (ADR-0009); resolved to an absolute path only at the API boundary for the UI. Legacy absolute values still resolve, since join(absolute)=absolute.
+  mime_type      TEXT,
+  extracted_text TEXT,               -- OCR/caption output for inline Note images (v0.5, ADR-0001): concatenated into the parent Note's search/embedding input; the image never becomes an independent Object
+  created_at     INTEGER NOT NULL
+);
+
+CREATE TABLE tags (
+  id   TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE object_tags (
+  object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (object_id, tag_id)
+);
+
+-- A Collection is the one concept behind "categories"/"folders"/"canvas boxes" (CONTEXT.md)
+CREATE TABLE collections (
+  id               TEXT PRIMARY KEY,
+  name             TEXT NOT NULL,
+  created_by       TEXT NOT NULL CHECK (created_by IN ('user','sync')),
+  created_at       INTEGER NOT NULL,
+  canvas_box_x     REAL,      -- bordered-box position on the Canvas, if rendered there
+  canvas_box_y     REAL,
+  canvas_box_w     REAL,
+  canvas_box_h     REAL
+);
+
+-- Canvas kinds: 'inbox' is the one persistent, Sync-managed Canvas — everything lands here AND Sync draws/labels
+-- boxes directly on this same surface, in place. There is no separate "main" canvas (an earlier draft of this
+-- schema invented one without a real decision behind it — corrected). v0.9 D7/D8 revision (grilled 2026-07-10,
+-- see docs/plans/v0.9-search-timeline.md and ADR-0006 "Revision"): 'search_results'/'saved_search' never became
+-- real rows. The Search Results board is rendered entirely client-side from a fresh query each time (nothing to
+-- persist — it was never required to survive a reload); "saving" a search files its results into a real,
+-- Sync-eligible Collection (CONTEXT.md "File as Collection") via the existing assign_to_collection/
+-- place_object_in_box commands, not a canvas-kind flip. 'inbox' is the only value ever written.
+CREATE TABLE canvases (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('inbox')),
+  name       TEXT,
+  scene_json TEXT,               -- v0.3: native Excalidraw elements (freehand strokes etc. with no objectId) + appState. Object cards are NOT stored here — they're rebuilt from `objects` rows on load; this blob is only the non-Object scene content.
+  created_at INTEGER NOT NULL
+);
+
+-- Shipped in 0001 (seeded ahead of need) but genuinely unused as of v0.9 — the search-results board turned out
+-- to need no persisted positions at all (see the canvases.kind note above). Left in place rather than removed;
+-- harmless, documented dead schema.
+CREATE TABLE search_canvas_members (
+  canvas_id  TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+  object_id  TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  canvas_x   REAL,
+  canvas_y   REAL,
+  PRIMARY KEY (canvas_id, object_id)
+);
+
+-- v0.9: keyword half of hybrid search (ADR-0006 surface, no generative synthesis). External-content FTS5 over
+-- objects, kept in sync by AFTER INSERT/UPDATE/DELETE triggers (db/migrations/0002_search.sql); indexes title,
+-- ai_title, ai_summary, content_text.
+CREATE VIRTUAL TABLE fts_objects USING fts5(
+  title, ai_title, ai_summary, content_text,
+  content='objects', content_rowid='rowid',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+-- v0.9: past Search query strings only (CONTEXT.md "Search History") — not results, not layout. Independent of
+-- whether a given search was ever filed as a Collection. Capped small (trimmed to the most recent 20 on insert).
+CREATE TABLE search_history (
+  id         TEXT PRIMARY KEY,
+  query      TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- Typed edges (ADR-0005)
+CREATE TABLE relationships (
+  id             TEXT PRIMARY KEY,
+  from_object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  to_object_id   TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  type           TEXT NOT NULL CHECK (type IN ('relatedTo','partOf','blocks','duplicateOf','mentions')),
+  origin         TEXT NOT NULL CHECK (origin IN ('manual_wikilink','manual_canvas_arrow','manual_picker','ai_insight')),
+  created_at     INTEGER NOT NULL
+);
+
+CREATE INDEX idx_relationships_from ON relationships(from_object_id);
+CREATE INDEX idx_relationships_to ON relationships(to_object_id);   -- backlinks query
+-- v0.6: the same edge created twice (e.g. wikilink + canvas arrow between the same pair) collapses to one row (INSERT OR IGNORE)
+CREATE UNIQUE INDEX idx_relationships_unique ON relationships(from_object_id, to_object_id, type);
+
+-- Insights never mutate Objects directly (ADR-0003) — they sit here until approved/dismissed
+CREATE TABLE insights (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate')),
+  payload    TEXT NOT NULL,     -- JSON: subject object id(s) or tag ids + suggested action, shape depends on kind
+  dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag.
+  status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
+  created_at INTEGER NOT NULL
+);
+
+-- Embeddings via sqlite-vec (ADR-0008, ADR-0012). Two tables, not one: EmbeddingGemma (text) and SigLIP2
+-- (image) produce vectors in unrelated spaces — cosine similarity across them is meaningless, so they must
+-- never share a table or be compared against the same Collection centroid. In v0.4, text Objects cluster in
+-- text space and image Objects cluster only among themselves in image space; in v0.5, captions give every
+-- image Object a text embedding too, unifying clustering in text space (image space then serves image-image
+-- duplicate detection and visual similarity).
+CREATE VIRTUAL TABLE object_embeddings_text USING vec0(
+  object_id TEXT PRIMARY KEY,
+  embedding FLOAT[768]        -- EmbeddingGemma output dim (use Matryoshka truncation if perf demands it later)
+);
+
+CREATE VIRTUAL TABLE object_embeddings_image USING vec0(
+  object_id TEXT PRIMARY KEY,
+  embedding FLOAT[768]        -- SigLIP2 base checkpoint output dim; fixed by the chosen checkpoint (a swap to so400m/1152d is a migration)
+);
+
+-- Opportunistic job queue (v0.10, ADR-0009) — drained whenever the desktop app is running, not on a rigid cron.
+-- The Trash purge (ADR-0014) is a job_type here too, same opportunistic cadence as everything else.
+CREATE TABLE sync_jobs (
+  id         TEXT PRIMARY KEY,
+  object_id  TEXT REFERENCES objects(id) ON DELETE CASCADE,
+  job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash')),
+  status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
+  attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
+  created_at INTEGER NOT NULL
+);
+
+-- v0.4: at most one pending job per (object, type) — repeated saves replace rather than stack
+CREATE UNIQUE INDEX idx_sync_jobs_dedup ON sync_jobs(object_id, job_type) WHERE status = 'pending';
+
+-- v0.5: tag-vocabulary embeddings (text space) for retrieval-grounded tag suggestion — avoids near-duplicate tags (`f1` vs `formula-one`)
+CREATE VIRTUAL TABLE tag_embeddings USING vec0(
+  tag_id    TEXT PRIMARY KEY,
+  embedding FLOAT[768]
+);
+
+-- Written only when an Object is hard-deleted (Trash purge, 15 days after soft-delete). Lets the other
+-- device know to remove its local copy instead of silently resurrecting it on next pull (ADR-0014).
+CREATE TABLE object_tombstones (
+  object_id  TEXT PRIMARY KEY,
+  purged_at  INTEGER NOT NULL
+);
+```
+
+**Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose.
+
+**Canvas ↔ Object bridge:** Excalidraw elements support an extensible `customData` field. Every Excalidraw element that represents a first-class Object stores `{ objectId }` in `customData`, so the Canvas renderer is a view over `objects` rows (filtered by `canvas_id`), not a second source of truth. Canvas position (`canvas_x`/`canvas_y`) is persisted on the `objects` row itself, not only inside Excalidraw's own scene JSON, so Sync (which runs outside the canvas UI) can update placement directly.
+
+---
+
+## Shared TypeScript types (`packages/shared/src/schema.ts`)
+
+Mirror the SQL schema 1:1 — this is what both apps import, and what the sync API (v0.10+) speaks in.
+
+```typescript
+export type ObjectType =
+  | 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark'
+  | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact'
+  | 'idea' | 'code_snippet' | 'research_paper';
+
+export interface TesseractObject {
+  id: string;
+  type: ObjectType;
+  title: string | null;
+  aiTitle: string | null;
+  aiSummary: string | null;
+  content: string | null;
+  source: 'inbox' | 'note_editor' | 'capture_stream' | 'import';
+  createdAt: number;
+  modifiedAt: number;
+  primaryCollectionId: string | null;
+  pinned: boolean;        // Sync-classification pin (ADR-0002)
+  listPinned: boolean;    // UI pin-to-top in the note list (v0.2) — unrelated to Sync
+  canvasId: string | null;
+  canvasX: number | null;
+  canvasY: number | null;
+  deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
+  aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
+}
+
+export interface Attachment {
+  id: string;
+  objectId: string;
+  filePath: string;           // desktop: stored Vault-RELATIVE in the DB (v0.3, ADR-0009 portability), but the API resolves it to an absolute path for the UI; mobile keeps its own local cache path
+  mimeType: string | null;
+  extractedText: string | null;   // OCR/caption text (v0.5, ADR-0001)
+  createdAt: number;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  createdBy: 'user' | 'sync';
+  createdAt: number;
+  canvasBox: { x: number; y: number; w: number; h: number } | null;
+}
+
+export type RelationshipType = 'relatedTo' | 'partOf' | 'blocks' | 'duplicateOf' | 'mentions';
+export type RelationshipOrigin = 'manual_wikilink' | 'manual_canvas_arrow' | 'manual_picker' | 'ai_insight';
+
+export interface Relationship {
+  id: string;
+  fromObjectId: string;
+  toObjectId: string;
+  type: RelationshipType;
+  origin: RelationshipOrigin;
+  createdAt: number;
+}
+
+export interface Insight {
+  id: string;
+  kind: 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate';
+  payload: unknown;   // discriminate on `kind` at call sites
+  dedupeKey: string;  // v0.7: canonical suggestion identity — dismissed keys are never re-suggested
+  status: 'pending' | 'approved' | 'dismissed';
+  createdAt: number;
+}
+
+export interface Tombstone {
+  objectId: string;
+  purgedAt: number;
+}
+```
+
+---
+
+## Sync API contract (`packages/shared/src/api.ts`, implemented v0.10, consumed v0.11)
+
+Plain REST/JSON over Tailscale-or-LAN (ADR-0009) — deliberately boring, since the two ends (Rust/Tauri, TS/Expo) don't share a language, so there's no benefit to anything fancier than HTTP+JSON. **Implemented as of v0.10** (`apps/desktop/src-tauri/src/server/handlers.rs`, mirrored in `packages/shared/src/api.ts`); the shapes below are the real ones, amended past the original sketch during implementation (see `docs/plans/v0.10-desktop-backend.md`'s "Revision" note for why).
+
+```
+GET  /objects?since={ms}&limit={n}     -> ObjectsPage { objects: TesseractObject[], serverTime, nextCursor }
+                                            Pull cursor is `modified_at > since`, INCLUDING soft-deleted rows
+                                            (ADR-0014). Paginate on `nextCursor` while non-null; once null, the
+                                            client's next `since` is `serverTime` — never a client-computed
+                                            timestamp, to avoid clock-skew corrupting the cursor.
+POST /objects                          <- IncomingObject (id/type/title/content/source/createdAt/modifiedAt/
+                                            canvasId/X/Y) -> TesseractObject
+                                            Upsert by client-generated UUIDv7 id — a retried identical POST is a
+                                            no-op, not a duplicate (`modifiedAt >=` guard).
+                                            v0.12 D4-D6 amendment: also carries optional aiTitle/aiSummary/
+                                            aiEnrichedBy/draftTags — the phone's on-device voice-memo draft,
+                                            riding this same upsert rather than a separate endpoint. `draftTags`
+                                            applies additively (find-or-create by normalized name) and never
+                                            pins the object — molding is capture-time initialization, not a Sync
+                                            re-categorization (D6) — so it deliberately bypasses the pinning
+                                            `POST /objects/:id/tags` below. The server ignores all four fields
+                                            once the row is already `aiEnrichedBy: 'desktop'` (a stale/retried
+                                            push must never downgrade a desktop-refined Object). See
+                                            KNOWN_ISSUES.md §v0.12 — the original v0.12 plan assumed these fields
+                                            already existed on this endpoint; they didn't, and neither did any
+                                            mechanism for tags to cross the wire at all.
+PATCH /objects/:id                     <- PatchRequest { title?, content?, listPinned?, pinned?, deleted?,
+                                            modifiedAt } -> TesseractObject | 409 { error } with the current row
+                                            Only these five fields are phone-writable this phase (not
+                                            primaryCollectionId/canvasId/X/Y — Canvas placement stays a
+                                            desktop-only concept through v0.11). `deleted` is a bool, not a raw
+                                            timestamp: the server always stamps its own clock on delete/restore.
+                                            `modifiedAt` is the row version the client last saw — stale (server
+                                            row now newer) gets a 409 + the current row instead of applying (LWW).
+GET  /collections                      -> Collection[]
+GET  /insights?status=pending          -> Insight[]
+POST /insights/:id/approve             <- ApproveInsightOptions (JSON body required, `{}` if no options apply)
+POST /insights/:id/dismiss
+GET  /tombstones?since={ms}            -> Tombstone[]              (ADR-0014 — hard-deletes the other device must also apply)
+GET  /objects/:id/attachments          -> Attachment[]             (metadata only)
+GET  /attachments/:id                  -> binary stream            (mobile downloads lazily, on view — attachments can be large; genuinely streamed server-side, not buffered)
+PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Attachment
+                                            id is client-generated UUIDv7; objectId as a query param (not a JSON
+                                            body, since the body is the raw file). Upload is buffered server-side
+                                            (capped ~200MB via DefaultBodyLimit), not streamed to disk — flagged
+                                            as a revisit if real usage ever pushes near that cap.
+POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
+GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs }
+                                            `pendingJobs` lets the mobile client show sync-queue depth; deciding
+                                            Tailscale-vs-LAN transport by calling this over each address in turn
+                                            is the mobile client's job (v0.11) — v0.10 only exposes both
+                                            addresses via the pairing payload below, it doesn't race them itself.
+
+-- v0.11 D11 amendment: NOT in the original v0.10 sketch above — added while
+-- building the mobile client once it became clear the object detail sheet needs
+-- tag read+write and read-only backlinks, and there was no way to reach either
+-- over HTTP (desktop's own UI has had both since v0.6/v0.8, only via Tauri IPC).
+-- See KNOWN_ISSUES.md §v0.10/§v0.11.
+GET  /tags                             -> Tag[]                     (the whole vocabulary; no bulk object↔tag membership endpoint exists — see KNOWN_ISSUES §v0.11)
+GET  /objects/:id/tags                 -> Tag[]                     (one object's current tags)
+POST /objects/:id/tags                 <- { name: string }  -> Tag   (pins the object, ADR-0002 — same rule as the desktop IPC `add_tag`)
+DELETE /objects/:id/tags/:tagId        -> 200                        (pins the object, ADR-0002 — same rule as the desktop IPC `remove_tag`)
+GET  /objects/:id/relationships        -> RelationshipList           (read-only on mobile in v0.11 — no relationship editing, D11)
+```
+
+Auth: every request carries a bearer token (`Authorization: Bearer <token>`), generated once by the desktop and handed to the phone via a QR-pairing screen. The QR encodes `{ tsAddr, lanAddr, port, token, vaultId }` — `vaultId` was added past the original sketch (a UUIDv7 minted at Vault creation) so the phone can detect "this is a different Vault than I paired with." Tailscale already encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate — `/health` included, no unauthenticated route exists (an open health probe would leak Vault existence). Rotating the token ("Re-pair" in Settings) is the only revocation mechanism — no token DB, no expiry.
+
+Conflict handling: last-write-wins per Object field, since this is single-writer-at-a-time in practice (CONTEXT.md — one Vault, one user); no CRDT merge engine. If this assumption ever breaks in practice (you genuinely edit the same Object offline on both devices between syncs), revisit — don't build CRDT machinery preemptively.
+
+## Vault config (`config.json`, v0.10 addition)
+
+Not part of the SQLite schema — a small JSON file alongside the Vault, holding device-pairing state (never synced to the phone, never versioned with the DB). Added in v0.10 without touching the canonical DDL above:
+
+```typescript
+interface VaultConfig {
+  vaultPath: string;
+  vaultId: string | null;        // UUIDv7, minted at Vault creation, backfilled for pre-v0.10 configs
+  serverEnabled: boolean;        // default false — "Phone sync" toggle in Settings
+  serverPort: number;            // default 7414
+  apiToken: string | null;       // 32 random bytes, hex; None until first enabled
+  backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
+}
+```
+
+`apiToken` is redacted (set to `null`) whenever this file is copied into a backup snapshot (`backup::backup_now`) — a stale token in a long-lived backup folder shouldn't stay valid indefinitely; restoring from a snapshot requires a fresh Re-pair.
+
+---
+
+## Phase-by-phase notes
+
+Each entry below assumes the ROADMAP.md checklist for that version is open alongside it.
+
+### v0.1 — Foundations
+- Create the monorepo structure above. `bun init` at root, `workspaces` field in the root `package.json` covering `apps/*` and `packages/shared`.
+- `apps/desktop`: scaffold via `npm create tauri-app@latest`, React + TypeScript template.
+- First launch asks for a Vault folder (defaulting to something like `C:\Users\<user>\TesseractVault`) and creates `tesseract.db` + `attachments/` inside it — a visible, single copyable directory, which is what makes the backup-to-external-SSD story (ADR-0009, v0.10) trivial. Downloaded model files do **not** live in the Vault (they're multi-GB and re-downloadable) — they go to app-data.
+- Wire `rusqlite` in `src-tauri`, run the DDL above via a tiny `PRAGMA user_version`-based runner over numbered embedded `.sql` files. (Deliberate upgrade from an earlier "single .sql, no migrations" stance: v0.2/v0.4/v0.5 already have known schema additions, and a ~20-line version-check loop is not a framework.)
+- Load the `sqlite-vec` extension at connection time (it's a loadable extension, not a separate service).
+- Tauri commands: `create_object`, `get_object`, `list_objects`, `delete_object` — thin wrappers around SQL, no business logic yet.
+- Minimal React screen: a text input + "create note" button + a list rendering `title`/`created_at`.
+
+### v0.2 — Note-taking
+- Integrate Tiptap with extensions: `StarterKit`, `TaskList`/`TaskItem` (checklists), `Table`, `Image`.
+- Note content saves to `objects.content` as Tiptap's JSON (`editor.getJSON()`), debounced autosave on change — updates `modified_at`.
+- Pasted images: store the file via `attachments` (linked to the Note's `object_id`), render inline via Tiptap's `Image` node — do **not** create a row in `objects` for it (ADR-0001).
+- Folder navigation at this stage can be a flat list grouped by nothing in particular — real Folder view is v0.8; don't over-build this screen twice.
+
+### v0.3 — Canvas + Inbox
+- `npm install @excalidraw/excalidraw`, mount it in a dedicated route/screen.
+- On app first-run, create one `canvases` row with `kind = 'inbox'` — this is the permanent default landing Canvas (ADR-0001).
+- Every capture path (new Note, pasted image, dropped PDF) that doesn't explicitly target another Canvas sets `canvas_id` to the Inbox's id.
+- Manual box creation: draw a rectangle in Excalidraw, prompt for a name, create a `collections` row with `created_by = 'user'` and the box's bounds in `canvas_box_*`.
+- Dragging an Object into a box: update `primary_collection_id` and set `pinned = 1` (ADR-0002 — manual placement is sticky from day one, even before Sync exists to respect it).
+
+### v0.4 — Sync (algorithmic core)
+- Stand up EmbeddingGemma behind a local inference process (subprocess, per ADR-0008/0010) that the Rust core calls over local HTTP or stdin/stdout — pick whichever the chosen runtime (e.g. llama.cpp's embedding server mode) supports.
+- On object creation/edit, enqueue an `embed_text` (or `embed_image`) `sync_jobs` row.
+- A background Rust task drains `sync_jobs` opportunistically (app-running-triggered, per ADR-0009 — no cron). Note: this means the job-queue infrastructure ROADMAP lists under v0.10 actually goes live here in minimal form; v0.10 only generalizes it (more job types, API exposure), it doesn't introduce it.
+- Image embeddings (SigLIP2) live in a separate vector space from text embeddings (see the two vec0 tables above): image Objects are assigned/clustered only among themselves in v0.4, never against text centroids. Unification happens in v0.5 when captions give image Objects a text embedding.
+- Sync algorithm (triggered by the Sync button, calls into the same Rust core):
+  1. For each unpinned Object with an embedding: compute cosine similarity to each existing Collection's centroid (mean of its members' embeddings).
+  2. Assign to the best-matching Collection above a similarity threshold; below threshold, mark as "unassigned" for clustering.
+  3. Run density-based clustering (e.g. HDBSCAN via a Rust crate, or a hand-rolled DBSCAN if a maintained crate isn't available) over unassigned embeddings to discover new clusters.
+  4. New clusters become `collections` rows with `created_by = 'sync'` and a placeholder name (real naming is v0.5).
+  5. Update each affected Object's `primary_collection_id`; update/redraw the corresponding Canvas box bounds.
+
+### v0.5 — Generative layer
+- Stand up Qwen3-8B (Q4_K_M GGUF — ~5GB, fits the RTX 4060's 8GB VRAM fully on-GPU) via `llama-server` subprocess; loaded per batch and unloaded after, never held resident (ADR-0009/0010).
+- Cluster naming job: sample N Objects from a newly-discovered cluster, prompt Qwen3 for a short label, update `collections.name`.
+- Title/summary job: prompt Qwen3 with an Object's `content`, write `ai_title`/`ai_summary`.
+- Tag suggestion: retrieve the current `tags` table as candidate context in the prompt, ask Qwen3 to pick existing tags and/or propose new ones sparingly — write results to `object_tags`.
+- Image captioning: SmolVLM2 as the default captioning slot, Moondream2 as the documented swap-ready fallback (ADR-0008), via subprocess, same job-queue pattern as above (`caption` job type). A caption written to an image Object's `content` triggers an `embed_text` job — this is the moment image Objects join the unified text embedding space (closing v0.4's two-space split).
+- OCR: `Windows.Media.Ocr` via `windows-rs` first; if confidence is low or the image is flagged as likely handwritten, re-run through the captioning VLM with an OCR-style prompt.
+- Settings screen, model management section: one download button per model slot (embedding/generative/captioning/transcription), not automatic — these are multi-GB files (ADR-0008's swappable-slot design applies here directly: swapping a fallback model in later is the same download-button flow, not a code change). Mirror this screen in the mobile app (v0.11) with a Wi-Fi-only-by-default toggle, since mobile data is more often metered.
+
+### v0.6 — Relationships
+- Wikilink parsing: a Tiptap extension (or a regex pass on save) detecting `[[Object Title]]` and resolving to an `object_id`, writing a `relationships` row with `origin = 'manual_wikilink'`.
+- Canvas connector arrows: Excalidraw's native arrow elements already support binding to two elements — on binding, if both ends have `customData.objectId`, write a `relationships` row with `origin = 'manual_canvas_arrow'`.
+- "Link to..." picker: a search-and-select modal, writes the same table with `origin = 'manual_picker'`.
+- Backlinks panel: `SELECT * FROM relationships WHERE to_object_id = ?`, rendered on the Object detail view.
+
+### v0.7 — Insights
+- Duplicate detection job: nearest-neighbor search in `object_embeddings` for each Object, flag pairs above a high similarity threshold, write an `insights` row (`kind = 'duplicate'`).
+- Relationship suggestion job: similar, lower threshold, `kind = 'relationship_suggestion'`.
+- Tag-duplicate detection job: compare tag name strings/embeddings for near-duplicates (`f1` vs `formula-one`), write `kind = 'tag_duplicate'` with both tag ids in the payload.
+- Insight feed screen: list `insights WHERE status = 'pending'`, approve → apply the payload's action (e.g. insert the suggested `relationships` row with `origin = 'ai_insight'`, or run the tag-merge SQL below) and set `status = 'approved'`; dismiss → `status = 'dismissed'`, no other effect.
+
+### v0.8 — Filing System
+- Folder tree: derive from `collections`, not a new hierarchy — a "folder" is a Collection, a "subfolder" is a Collection whose objects are a subset filtered by an additional Tag.
+- Tag browser: straightforward `tags` + `object_tags` join, with counts.
+- Verify: editing an Object's Collection from the Folder view updates the same `primary_collection_id` column the Canvas reads — there must be exactly one write path here, not two views each with their own update logic.
+- Rename tag: plain `UPDATE tags SET name = ?`, identity is by id so nothing else needs to change.
+- Merge tags (manual multi-select action, or approving a `tag_duplicate` Insight from v0.7): repoint `object_tags` rows from the losing tag id to the surviving one, then delete the losing tag row.
+- Merge/delete Collection: repoint `objects.primary_collection_id` from losing to surviving Collection (or to `NULL` on delete, which re-queues those Objects for the next Sync pass), then delete the losing Collection row.
+- End-of-Sync cleanup: delete any `collections` row with zero member Objects **and** `created_by = 'sync'`. Never auto-delete a `created_by = 'user'` Collection just because it's temporarily empty — that's a deliberate placeholder, not scaffolding.
+
+### v0.8.5 — Trash
+- Delete action sets `objects.deleted_at = now()` instead of removing the row; excluded from every normal query (Canvas, Folder, Timeline, Search) via `WHERE deleted_at IS NULL`.
+- Trash view: `WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`, showing days remaining (`15 - days_since(deleted_at)`).
+- Restore: `deleted_at = NULL` — a plain field update, syncs the same way any other edit does.
+- Purge job (`purge_trash`, opportunistic cadence like every other `sync_jobs` entry, ADR-0009): for rows past 15 days, hard-delete (cascades handle tags/relationships/embeddings; `sqlite-vec`'s virtual table needs an explicit delete alongside the cascade, since vec0 tables don't support foreign keys), remove attachment files from disk, and write one row to `object_tombstones`.
+- Sync: the mobile pull also fetches `/tombstones?since=...` and hard-deletes matching local rows — otherwise a purged Object silently reappears on the next `/objects` pull.
+
+### v0.9 — Search & Timeline
+- Hybrid search: SQLite FTS5 (keyword) + `object_embeddings` vector similarity, merged/re-ranked via reciprocal rank fusion (k=60) — no generative synthesis step, per your call.
+- Timeline view: bucket boundaries (Today/Yesterday/This Week/month/year) computed **client-side** from a flat, `created_at`-ordered query — a deliberate deviation from "computed in the query layer": "Today" is a local-timezone concept SQLite's UTC-only date functions get wrong near midnight; combinable with the same Tag/Collection/Type/date FilterSpec used elsewhere.
+- Search Results board: **revised 2026-07-10** (grilled against ADR-0006, see that ADR's "Revision" and `docs/plans/v0.9-search-timeline.md`) — no `canvases` row at all. Rendered entirely client-side from a fresh search call; positions are React state, gone on navigation, nothing to persist. "Saving" a search files its current results into a real, `user`-created Collection via the existing `assign_to_collection`/`place_object_in_box` commands (same as a Folder-view "Move to…") — pinned, and open to future Sync-driven growth like any other Collection, **not** disconnected from Sync as the original ADR-0006 design had it.
+
+### v0.10 — Desktop backend/infra
+- API contract above implemented as an `axum` HTTP server inside the Tauri Rust core (`server/`), bound to `0.0.0.0:{port}` (not localhost-only — Tailscale and LAN both need to reach it), gated by the bearer token, running only while "Phone sync" is enabled in Settings.
+- Pairing (`pairing.rs`): token generation/rotation, a QR pane rendered server-side (`qrcode` crate → SVG, no client-side QR library), Tailscale address via the `tailscale` CLI with an interface-scan (CGNAT range) fallback, mDNS advertisement (`mdns-sd`, `_tesseract._tcp.local`) as the LAN-discovery fallback for when a stored address goes stale.
+- External SSD detection: polled every 5s via `sysinfo::Disks` (not a mount/unmount event API — simpler, and 5s latency is fine for a "want to back up?" banner) rather than triggering automatically; "Back up now" runs an online-consistent `rusqlite::backup` snapshot + attachments copy + redacted `config.json`, prunes beyond the configurable retention count.
+- Tailscale-vs-LAN address *racing* (trying both, picking whichever answers) is NOT built here — v0.10 only detects and exposes both addresses via the pairing payload; the mobile client (v0.11) is what actually calls `/health` over each to decide which transport to use.
+- Job-queue table (`sync_jobs`) has run since v0.4 — this phase didn't introduce it, only added `pendingJobs` to `GET /health` and a Settings queue-inspector (counts by type/status, retry-failed button).
+
+### v0.11 — Mobile app
+- `apps/mobile` forked from Diktafone (`C:\Programming\SELF\01MonoRepos\diktafone`), keeping only the build/native plumbing (native model-integration deps + config plugins for `llama.rn`/`whisper.rn`/`@siteed/audio-studio`, the `patchedDependencies` patch, `scripts/install-llama-artifacts.mjs`, NativeWind/`react-native-css` theming, `useMemoRecorder`) — every screen was written fresh against Tesseract's schema, since Diktafone's own screens (people/memos/contacts) don't map onto Objects/Collections. `convex`, `@clerk/expo`, and every Convex-coupled file (`ConvexClientProvider`, `src/edits/`, `src/ai/draft.ts`/`pipeline.ts`) were dropped, not ported — v0.11 has no accounts (device pairing is the gate, not identity).
+- Local DB (`src/db/`): `@op-engineering/op-sqlite`, migrations as TS statement arrays (not `.sql` files — Metro doesn't bundle arbitrary file assets, and splitting a multi-statement script on `;` breaks `CREATE TRIGGER ... BEGIN...END` bodies). Same DDL as desktop minus `object_embeddings_*`/`tag_embeddings` (vec0) and minus `canvases`/`search_canvas_members` (no Canvas UI on mobile, and no `/canvases` endpoint exists to populate one — `objects.canvas_id/x/y` are plain FK-less passthrough columns). Plus D3's `needs_push` (objects/attachments), `local_path`/`downloaded` (attachments), and a locally-computed `content_text` (desktop's own `content_text` is DB-internal, never exposed over the API — mobile flattens `content` itself, `src/db/flatten.ts`, mirroring `flatten_tiptap`). `PRAGMA foreign_keys = ON` must be set explicitly per connection (SQLite defaults it off) or the schema's `ON DELETE CASCADE`s silently don't fire.
+- API client (`src/api/client.ts`) + sync engine (`src/api/sync.ts`): D4's push-before-pull-cursor-commit ordering exactly, `needs_push` as the local-wins guard, a 409 takes the server row. D5 transport selection tries `tsAddr` → `lanAddr` → `react-native-zeroconf` rediscovery by `vaultId`, caching whichever answered for the session.
+- Mobile Note editing uses `@10play/tentap-editor` — checked its bundled bridges directly (no Table, no way to register the custom `wikilink` node from v0.6). A note containing either opens fully read-only with a banner (`src/lib/tiptap-mobile-compat.ts`) rather than attempting per-node splicing — see KNOWN_ISSUES §v0.11 for why the coarser fallback was chosen.
+- Capture Stream (`src/app/(tabs)/index.tsx`): inverted `FlatList` over local `source='capture_stream'` rows; bubbles render by `type`; "reply" bubbles are just the same row's `aiTitle`/`primaryCollectionId` once a later sync pulls them in, not stored messages (ADR-0007).
+- Browse tab: Folder view is fully live (Collections sync via the existing `/collections` endpoint); Tag view is vocabulary-only (`GET /tags`) — no bulk tag↔object membership endpoint exists, flagged for v0.12+ in KNOWN_ISSUES rather than adding a third new endpoint without checking in.
+- Attachments: upload (capture → `needs_push` → `PUT /attachments/:id` in the sync engine's push loop) and lazy download (`src/api/attachments.ts`'s `ensureAttachmentDownloaded` — fetches `GET /objects/:id/attachments` metadata on first render, then the bytes, then caches to `FileSystem.documentDirectory/attachments/`) are both built; a tombstone pull deletes the cached file too, not just the row.
+
+### v0.12 — Voice Memo pipeline
+- Recording via `@siteed/audio-studio` (already proven in Diktafone).
+- On stop, run `whisper.rn` transcription locally, create an `objects` row (`type = 'voice_memo'`, `source = 'capture_stream'`, `content = transcript`).
+- Immediately run a local `llama.rn` (Qwen3-1.7B) pass for a draft title/summary/tags so the Capture Stream bubble shows *something* right away; mark it for re-processing by the bigger desktop Qwen3 on next sync (overwrite draft fields if the desktop pass produces a better result — desktop pass wins on conflict, since it runs a larger model).
+- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`).
+- Desktop side (`apps/desktop/src-tauri`): `IncomingObject` gained `ai_title`/`ai_summary`/`ai_enriched_by`/`draft_tags` (see the `POST /objects` amendment above); `jobs::enqueue_enrichment` re-enqueues `title_summary` for a still-`mobile_draft` object even though it already has an `ai_title`; `sync::suggest_tags_pass` treats `ai_enriched_by='mobile_draft'` as always a tagging candidate (bypassing the sparse-tag-count gate), replaces (not merges) its tags, then flips it to `'desktop'`.
+
+### v1.0 — Polish
+- Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.
+- Confirm models are loaded per-batch-job and unloaded after, not held resident, per the RAM-budget reasoning in ADR-0009/0010.
+- Actually perform one full backup → wipe local data → restore drill before trusting the backup path.

@@ -1,0 +1,146 @@
+.ProseMirror {
+  outline: none;
+  min-height: 300px;
+  line-height: 1.55;
+  font-size: 15px;
+}
+
+.ProseMirror > * + * {
+  margin-top: 0.6em;
+}
+
+.ProseMirror h1 {
+  font-size: 1.7em;
+  font-weight: 700;
+}
+.ProseMirror h2 {
+  font-size: 1.4em;
+  font-weight: 700;
+}
+.ProseMirror h3 {
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.ProseMirror ul,
+.ProseMirror ol {
+  padding-left: 1.4em;
+}
+
+.ProseMirror blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 0.8em;
+  color: var(--muted-foreground);
+}
+
+.ProseMirror pre {
+  background: var(--code-bg);
+  color: var(--code-text);
+  padding: 0.75em 1em;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.ProseMirror code {
+  /* translucent grey — works on both themes */
+  background: rgba(135, 131, 120, 0.15);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.ProseMirror pre code {
+  background: none;
+  padding: 0;
+}
+
+.ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+/* Task list */
+.ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+.ProseMirror ul[data-type="taskList"] li > label {
+  margin-top: 0.2em;
+}
+.ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1;
+}
+
+/* Tables */
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  overflow: hidden;
+}
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  vertical-align: top;
+}
+.ProseMirror th {
+  background: var(--secondary);
+  font-weight: 600;
+}
+
+/* Placeholder */
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  height: 0;
+}
+
+.tt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  z-index: 1;
+}
+.tt-toolbar button {
+  border: 1px solid transparent;
+  background: none;
+  padding: 4px 8px;
+  border-radius: calc(var(--radius) - 6px);
+  cursor: pointer;
+  font-size: 13px;
+  min-width: 30px;
+  color: var(--foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tt-toolbar button:hover {
+  background: var(--secondary);
+}
+.tt-toolbar button.active {
+  background: var(--accent-subtle);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.tt-toolbar .sep {
+  width: 1px;
+  background: var(--border);
+  margin: 2px 4px;
+}

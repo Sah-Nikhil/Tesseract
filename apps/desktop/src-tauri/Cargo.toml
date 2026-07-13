@@ -1,0 +1,67 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+sqlite-vec = "0.1"
+uuid = { version = "1", features = ["v7", "serde"] }
+thiserror = "2"
+# v0.4 Sync: text embeddings via a bundled llama-server subprocess (HTTP), content
+# hashing for embed-staleness, async process/timer management.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["process", "time", "sync", "rt", "rt-multi-thread", "macros", "io-util", "net", "fs"] }
+# v0.5 generative layer: streamed model downloads, image base64 for VLM captioning,
+# PDF text-layer extraction (pure Rust — deviation from pdfium-render, see plan D12
+# note in KNOWN_ISSUES).
+futures-util = "0.3"
+base64 = "0.22"
+pdf-extract = "0.7"
+# v0.7 Insights: normalized Levenshtein for tag-duplicate name matching (D6).
+strsim = "0.11"
+# v0.4/v0.7.5 SigLIP2 image embeddings (v0.4 D2): in-process ONNX Runtime, no
+# subprocess. `download-binaries`+`copy-dylibs` (both default) fetch/link the
+# onnxruntime dylib at build time — no manual fetch script needed, unlike
+# llama-server. `directml` adds the Windows GPU EP; CPU is ort's automatic
+# fallback if DirectML init fails (no RTX-specific code needed).
+ort = { version = "2.0.0-rc.12", features = ["directml"] }
+ndarray = "0.17"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# v0.10 Desktop backend/infra (ADR-0009): local HTTP API surface for the future
+# mobile client. axum inside the existing Tauri/tokio runtime (D1).
+axum = "0.7"
+# Streamed attachment downloads (GET /attachments/:id) — wraps a tokio::fs::File in
+# an axum response body without buffering the whole file in memory.
+tokio-util = { version = "0.7", features = ["io"] }
+# D5: LAN-discovery fallback advertisement.
+mdns-sd = "0.11"
+# D3: pairing-screen QR (renders to SVG, no extra feature needed).
+qrcode = "0.14"
+# D4: interface enumeration for the Tailscale-CGNAT and LAN-address fallbacks.
+if-addrs = "0.13"
+# D10: cross-platform removable-drive polling (avoids raw GetLogicalDrives FFI).
+sysinfo = "0.32"
+# D2: pairing-token generation (32 random bytes).
+rand = "0.8"
+

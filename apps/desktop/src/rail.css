@@ -1,0 +1,34 @@
+.rail {
+  width: 68px;
+  flex-shrink: 0;
+  background: var(--background);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+}
+.rail button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 0;
+  margin: 0 6px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--muted-foreground);
+}
+.rail button span {
+  font-size: 10px;
+}
+.rail button:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.rail button.active {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}

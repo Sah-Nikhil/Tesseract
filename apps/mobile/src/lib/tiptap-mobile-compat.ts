@@ -1,0 +1,64 @@
+// v0.11 D2/§5.6 — tentap parity check, done before the rest of the Notes tab per
+// the plan's own risk-ordering. `@10play/tentap-editor@0.7.4`'s bundled bridges
+// (checked directly in node_modules, not assumed): StarterKit, bold, italic,
+// strike, underline, history, heading, bulletList, orderedList, listItem,
+// blockquote, code, tasklist, link, color, highlight, image, br, dropcursor,
+// placeholder. There is NO Table bridge and NO way to register Tesseract's custom
+// `wikilink` node type (v0.6) — both are genuine gaps, not an oversight.
+//
+// Resolution (deliberately coarser than the plan's "per-node placeholder" idea):
+// rather than splice individual unsupported nodes in place — which risks silently
+// mangling a document if tentap's unknown-node handling turns out to error/drop on
+// a real device I can't test against here — a note containing ANY unsupported node
+// type opens fully read-only, with a banner naming what's missing. This guarantees
+// "never silently dropped, never corrupted" at the cost of losing partial-edit
+// granularity; flagged as a possible follow-up once this can be device-verified.
+const SUPPORTED_NODE_TYPES = new Set([
+  'doc',
+  'paragraph',
+  'text',
+  'heading',
+  'bulletList',
+  'orderedList',
+  'listItem',
+  'taskList',
+  'taskItem',
+  'blockquote',
+  'codeBlock',
+  'image',
+  'hardBreak',
+]);
+
+const UNSUPPORTED_LABELS: Record<string, string> = {
+  table: 'tables',
+  tableRow: 'tables',
+  tableCell: 'tables',
+  tableHeader: 'tables',
+  wikilink: 'wikilinks',
+};
+
+function walk(node: unknown, found: Set<string>): void {
+  if (!node || typeof node !== 'object') return;
+  const obj = node as { type?: unknown; content?: unknown };
+  if (typeof obj.type === 'string' && !SUPPORTED_NODE_TYPES.has(obj.type)) {
+    found.add(UNSUPPORTED_LABELS[obj.type] ?? obj.type);
+  }
+  if (Array.isArray(obj.content)) {
+    for (const child of obj.content) walk(child, found);
+  }
+}
+
+/** Returns the set of human-readable reasons this note can't be edited on mobile
+ * (empty = fully editable). `content` is a raw Tiptap JSON string or `null`. */
+export function unsupportedContentReasons(content: string | null): string[] {
+  if (!content) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return []; // not JSON (plain text) — nothing tentap-specific to worry about
+  }
+  const found = new Set<string>();
+  walk(parsed, found);
+  return Array.from(found);
+}

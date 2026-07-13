@@ -1,0 +1,286 @@
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
+use uuid::Uuid;
+
+/// One user, one writer (ADR-0012): a single connection behind a Mutex (D4).
+/// The DB is `None` until a Vault is chosen on first run.
+pub struct AppState {
+    pub db: Mutex<Option<Connection>>,
+    pub vault: Mutex<Option<PathBuf>>,
+    /// v0.4: lazily-created text embedder (llama-server subprocess owner).
+    pub embedder: tokio::sync::Mutex<Option<crate::models_host::TextEmbedder>>,
+    /// v0.5: generative (Qwen3) and captioning (SmolVLM2) chat hosts.
+    pub generative: tokio::sync::Mutex<Option<crate::ai::chat::LlamaChat>>,
+    pub captioner: tokio::sync::Mutex<Option<crate::ai::chat::LlamaChat>>,
+    /// v0.4 D2 / v0.7.5: in-process SigLIP2 vision encoder (no subprocess).
+    pub image_embedder: tokio::sync::Mutex<Option<crate::models_host::ImageEmbedder>>,
+    pub sync_running: std::sync::atomic::AtomicBool,
+    pub draining: std::sync::atomic::AtomicBool,
+    /// v0.10 D1: the running axum server task, if "Phone sync" is enabled — aborted
+    /// by the Settings toggle / app shutdown.
+    pub server_handle: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// v0.10 D5: the mDNS advertisement handle, torn down alongside the server.
+    pub mdns_daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
+    /// v0.10 D10: removable-drive mount points seen on the last poll — diffed each
+    /// tick so `backup::poll_removable_drives` only fires the banner event on a
+    /// genuinely *new* connection, not every 5s while one stays plugged in.
+    pub known_removable: Mutex<std::collections::HashSet<String>>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            db: Mutex::new(None),
+            vault: Mutex::new(None),
+            embedder: tokio::sync::Mutex::new(None),
+            generative: tokio::sync::Mutex::new(None),
+            captioner: tokio::sync::Mutex::new(None),
+            image_embedder: tokio::sync::Mutex::new(None),
+            sync_running: std::sync::atomic::AtomicBool::new(false),
+            draining: std::sync::atomic::AtomicBool::new(false),
+            server_handle: Mutex::new(None),
+            mdns_daemon: Mutex::new(None),
+            known_removable: Mutex::new(std::collections::HashSet::new()),
+        }
+    }
+}
+
+/// v0.10: Settings persisted alongside the Vault path. `vault_id`/`api_token` are
+/// generated lazily (see `backfill_vault_id`/`pairing::rotate_token`) rather than
+/// at struct-construction time, so old configs upgrade in place (D-none, just a
+/// plain additive field set — see the plan's §6 "Config additions").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultConfig {
+    pub vault_path: String,
+    /// UUIDv7, minted on first Vault creation or backfilled on load (D3 QR payload
+    /// identity check).
+    #[serde(default)]
+    pub vault_id: Option<String>,
+    /// D1: server only runs while this is true; off by default (zero exposure
+    /// before the feature is used).
+    #[serde(default)]
+    pub server_enabled: bool,
+    /// D1: fixed default, Settings-editable — QR payload stability.
+    #[serde(default = "default_server_port")]
+    pub server_port: u16,
+    /// D2: 32 random bytes, hex-encoded. `None` until "Phone sync" is enabled once.
+    #[serde(default)]
+    pub api_token: Option<String>,
+    /// D9: user-configurable snapshot retention count, default 3, min 1.
+    #[serde(default = "default_backup_retention")]
+    pub backup_retention: u32,
+    /// UI theme preference: "dark" | "light" | "system". Additive like every
+    /// other field — configs written before the UI overhaul deserialize to
+    /// "system".
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_server_port() -> u16 {
+    crate::server::DEFAULT_PORT
+}
+
+fn default_backup_retention() -> u32 {
+    3
+}
+
+fn default_theme() -> String {
+    "system".into()
+}
+
+fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("config.json"))
+}
+
+/// Read the persisted config. `None` if it doesn't exist yet or fails to parse
+/// (first run — `choose_vault` writes the first real one).
+pub fn read_config(app: &AppHandle) -> Option<VaultConfig> {
+    let path = config_path(app).ok()?;
+    let text = fs::read_to_string(&path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn write_config(app: &AppHandle, cfg: &VaultConfig) -> Result<(), String> {
+    write_config_to(&config_path(app)?, cfg)
+}
+
+/// v0.10 D9: used by `backup::backup_now` to write a redacted `config.json` into a
+/// snapshot folder — the same serialization, an explicit path instead of the app's
+/// own config location.
+pub fn write_config_to(path: &Path, cfg: &VaultConfig) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())
+}
+
+/// D3: backfill `vault_id` for configs written before v0.10 (idempotent, same
+/// one-shot-backfill pattern as `commands::canvas::ensure_inbox`). Returns the id.
+pub fn ensure_vault_id(app: &AppHandle) -> Result<String, String> {
+    let mut cfg = read_config(app).ok_or("vault not initialized")?;
+    if let Some(id) = &cfg.vault_id {
+        return Ok(id.clone());
+    }
+    let id = Uuid::now_v7().to_string();
+    cfg.vault_id = Some(id.clone());
+    write_config(app, &cfg)?;
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn get_settings(app: AppHandle) -> Result<VaultConfig, String> {
+    read_config(&app).ok_or_else(|| "vault not initialized".to_string())
+}
+
+/// Partial update for the Settings screen (server toggle/port, backup retention).
+/// `api_token`/`vault_id` are never set through this path — they have their own
+/// dedicated mutation (`pairing::rotate_token`, `ensure_vault_id`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(default)]
+    pub server_enabled: Option<bool>,
+    #[serde(default)]
+    pub server_port: Option<u16>,
+    #[serde(default)]
+    pub backup_retention: Option<u32>,
+    #[serde(default)]
+    pub theme: Option<String>,
+}
+
+#[tauri::command]
+pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<VaultConfig, String> {
+    let mut cfg = read_config(&app).ok_or("vault not initialized")?;
+    let was_enabled = cfg.server_enabled;
+    if let Some(v) = patch.server_enabled {
+        cfg.server_enabled = v;
+    }
+    if let Some(v) = patch.server_port {
+        cfg.server_port = v;
+    }
+    if let Some(v) = patch.backup_retention {
+        cfg.backup_retention = v.max(1); // D9: min 1
+    }
+    if let Some(v) = patch.theme {
+        cfg.theme = v;
+    }
+    write_config(&app, &cfg)?;
+
+    // D1: toggling (or port-changing while on) drives the server lifecycle.
+    if cfg.server_enabled && (!was_enabled || patch.server_port.is_some()) {
+        crate::server::stop(&app).await;
+        crate::server::start(&app).await?;
+    } else if !cfg.server_enabled && was_enabled {
+        crate::server::stop(&app).await;
+    }
+    Ok(cfg)
+}
+
+fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), String> {
+    let conn = crate::db::open(&dir.join("tesseract.db")).map_err(|e| e.to_string())?;
+    // Bootstrap the Inbox canvas + backfill canvas-less Objects (v0.3, D2). Idempotent.
+    crate::commands::canvas::ensure_inbox(&conn).map_err(|e| e.to_string())?;
+    // v0.5 §5.7: enqueue enrichment for the existing corpus (idempotent — jobs are
+    // condition-guarded and deduped; drained opportunistically in the background).
+    crate::jobs::enqueue_backlog(&conn).map_err(|e| e.to_string())?;
+    // v0.7 D1: app-start trigger — enqueue an Insights scan if the last one is stale.
+    let _ = crate::insights::maybe_enqueue_on_start(&conn);
+    // v0.8.5 D6: ditto for the Trash purge.
+    let _ = crate::trash::maybe_enqueue_on_start(&conn);
+    *state.db.lock().unwrap() = Some(conn);
+    *state.vault.lock().unwrap() = Some(dir.to_path_buf());
+    // Let the asset protocol serve inline Note images from this Vault (v0.2, D5).
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(dir.join("attachments"), true);
+    Ok(())
+}
+
+/// Startup: if a saved config points at a valid Vault directory, open it.
+/// Otherwise leave state uninitialized — the frontend shows the first-run screen.
+pub fn init_from_config(app: &AppHandle, state: &AppState) {
+    let Some(cfg) = read_config(app) else { return };
+    let dir = PathBuf::from(&cfg.vault_path);
+    if !dir.is_dir() {
+        return;
+    }
+    if open_vault(app, state, &dir).is_err() {
+        return;
+    }
+    // D3 backfill for pre-v0.10 configs; D1: resume the server if it was left on.
+    let _ = ensure_vault_id(app);
+    if cfg.server_enabled {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::server::start(&handle).await;
+        });
+    }
+}
+
+#[tauri::command]
+pub fn vault_status(state: State<AppState>) -> bool {
+    state.db.lock().unwrap().is_some()
+}
+
+/// First-run setup. `path` is a user-picked directory (via the dialog plugin) or
+/// `None` for the default `%USERPROFILE%\TesseractVault`. Creates the Vault folder
+/// + `attachments/`, opens the DB, and persists the config. (D2)
+#[tauri::command]
+pub fn choose_vault(
+    app: AppHandle,
+    state: State<AppState>,
+    path: Option<String>,
+) -> Result<String, String> {
+    let dir: PathBuf = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let home = app.path().home_dir().map_err(|e| e.to_string())?;
+            home.join("TesseractVault")
+        }
+    };
+
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir.join("attachments")).map_err(|e| e.to_string())?;
+
+    open_vault(&app, &state, &dir)?;
+
+    let cfg = VaultConfig {
+        vault_path: dir.to_string_lossy().to_string(),
+        vault_id: Some(Uuid::now_v7().to_string()),
+        server_enabled: false,
+        server_port: default_server_port(),
+        api_token: None,
+        backup_retention: default_backup_retention(),
+    };
+    write_config(&app, &cfg)?;
+
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UI overhaul (post-v0.12): configs written before the `theme` field
+    /// existed must deserialize with the "system" default.
+    #[test]
+    fn ui_theme_defaults_to_system_on_old_config() {
+        let old = r#"{"vaultPath":"C:\vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.theme, "system");
+    }
+
+    #[test]
+    fn ui_theme_roundtrips_through_settings_patch() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(patch.theme.as_deref(), Some("dark"));
+        // and absent stays None (other fields untouched)
+        let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(empty.theme.is_none());
+    }
+}

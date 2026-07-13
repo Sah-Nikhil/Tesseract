@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tesseract</title>
+    <script>
+      // Theme bootstrap — runs before the bundle so there's no light-flash on
+      // cold start. localStorage mirrors the per-vault config.json `theme`
+      // (source of truth); see src/lib/theme.ts.
+      (function () {
+        var p = localStorage.getItem("tesseract-theme") || "system";
+        if (
+          p === "dark" ||
+          (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+        ) {
+          document.documentElement.classList.add("dark");
+        }
+      })();
+    </script>
+    <style>
+      /* covers the ms before global.css parses */
+      html.dark {
+        background: #0d0d0d;
+        color: #ededed;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

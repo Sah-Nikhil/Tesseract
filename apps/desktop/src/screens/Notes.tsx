@@ -1,0 +1,301 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pin, Plus } from "lucide-react";
+import type { TesseractObject } from "@tesseract/shared";
+import {
+  useCreateObject,
+  useDeleteObject,
+  useInbox,
+  useObjects,
+  useUpdateObject,
+} from "../lib/queries";
+import { EMPTY_DOC, summarize } from "../lib/tiptap";
+import NoteEditor from "../components/NoteEditor";
+import Inspector from "../components/Inspector";
+
+function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function NoteRow({
+  note,
+  selected,
+  onSelect,
+  onPin,
+  onDelete,
+}: {
+  note: TesseractObject;
+  selected: boolean;
+  onSelect: () => void;
+  onPin: () => void;
+  onDelete: () => void;
+}) {
+  const { title, snippet } = summarize(note.content);
+  return (
+    <div
+      onClick={onSelect}
+      style={{
+        padding: "8px 10px",
+        borderRadius: 8,
+        cursor: "pointer",
+        background: selected ? "var(--accent-subtle)" : "transparent",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+        <strong
+          style={{
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+          }}
+        >
+          {note.listPinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
+        </strong>
+        <span
+          className="row-actions"
+          style={{ display: "flex", gap: 4, flexShrink: 0 }}
+        >
+          <button
+            title={note.listPinned ? "Unpin from top" : "Pin to top"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPin();
+            }}
+          >
+            {note.listPinned ? "Unpin" : "Pin"}
+          </button>
+          <button
+            title="Move to Trash"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+          >
+            Trash
+          </button>
+        </span>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
+        {fmtDate(note.modifiedAt)}
+        {snippet ? ` · ${snippet}` : ""}
+      </div>
+    </div>
+  );
+}
+
+export default function Notes({
+  openNoteId,
+  onOpenInsights,
+}: {
+  openNoteId?: string | null;
+  onOpenInsights?: (id: string) => void;
+}) {
+  const notes = useObjects("note");
+  const inbox = useInbox();
+  const createObject = useCreateObject();
+  const deleteObject = useDeleteObject();
+  const updateObject = useUpdateObject();
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [inspectorId, setInspectorId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  // Wikilink click (§5.2 D1): a note navigates the editor; any other type opens
+  // the Inspector on it without leaving the current note.
+  const navigateFromWikilink = useCallback((object: TesseractObject) => {
+    if (object.type === "note") setSelectedId(object.id);
+    setInspectorId(object.id);
+    setInspectorOpen(true);
+  }, []);
+
+  // Inspector relationship-row click: same rule, driven by the peer summary alone.
+  const navigateFromInspector = useCallback((peer: { id: string; type: string }) => {
+    if (peer.type === "note") setSelectedId(peer.id);
+    setInspectorId(peer.id);
+  }, []);
+
+  // When navigated here from a Canvas card, select that note (v0.3).
+  useEffect(() => {
+    if (openNoteId) setSelectedId(openNoteId);
+  }, [openNoteId]);
+
+  const newNote = () =>
+    // Every capture lands on the Inbox (CONTEXT.md) — place the card immediately
+    // rather than waiting for the next launch's backfill. Small random offset so
+    // repeated notes don't stack pixel-perfectly.
+    createObject.mutate(
+      {
+        type: "note",
+        title: null,
+        content: JSON.stringify(EMPTY_DOC),
+        source: "note_editor",
+        canvasId: inbox.data?.id ?? null,
+        canvasX: 100 + Math.random() * 120,
+        canvasY: 100 + Math.random() * 120,
+      },
+      { onSuccess: (o) => setSelectedId(o.id) },
+    );
+
+  // Ctrl+N → new note
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        newNote();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const all = notes.data ?? [];
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((n) => {
+      const { title, snippet } = summarize(n.content);
+      return (title + " " + snippet).toLowerCase().includes(q);
+    });
+  }, [all, query]);
+
+  const pinned = filtered.filter((n) => n.listPinned);
+  const rest = filtered.filter((n) => !n.listPinned);
+
+  const selected = all.find((n) => n.id === selectedId) ?? null;
+
+  const remove = (n: TesseractObject) => {
+    // v0.8.5: recoverable for 15 days (ADR-0014) — no more "can't be undone" tone.
+    if (!window.confirm(`Move "${summarize(n.content).title || "New note"}" to Trash?`))
+      return;
+    deleteObject.mutate(n.id);
+    if (selectedId === n.id) setSelectedId(null);
+  };
+
+  const togglePin = (n: TesseractObject) =>
+    updateObject.mutate({ id: n.id, patch: { listPinned: !n.listPinned } });
+
+  const section = (label: string, rows: TesseractObject[]) =>
+    rows.length > 0 && (
+      <div>
+        <div className="section-label" style={{ padding: "8px 10px 2px" }}>
+          {label}
+        </div>
+        {rows.map((n) => (
+          <NoteRow
+            key={n.id}
+            note={n}
+            selected={n.id === selectedId}
+            onSelect={() => {
+              setSelectedId(n.id);
+              setInspectorId(n.id);
+            }}
+            onPin={() => togglePin(n)}
+            onDelete={() => remove(n)}
+          />
+        ))}
+      </div>
+    );
+
+  return (
+    <div style={{ display: "flex", height: "100vh" }}>
+      {/* Sidebar */}
+      <aside
+        style={{
+          width: 300,
+          flexShrink: 0,
+          borderRight: "1px solid var(--border)",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <div style={{ padding: 10, display: "flex", gap: 6 }}>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search notes…"
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button
+            onClick={newNote}
+            title="New note (Ctrl+N)"
+            style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
+          >
+            <Plus size={13} /> New
+          </button>
+        </div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          {filtered.length === 0 && (
+            <p style={{ padding: 10, color: "var(--muted-foreground)" }}>No notes.</p>
+          )}
+          {section("Pinned", pinned)}
+          {section(pinned.length ? "Notes" : "", rest)}
+        </div>
+      </aside>
+
+      {/* Editor pane */}
+      <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        {selected ? (
+          <>
+            <header
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "8px 16px",
+                borderBottom: "1px solid var(--border)",
+                fontSize: 12,
+                color: "var(--muted-foreground)",
+              }}
+            >
+              <span>
+                Created {fmtDate(selected.createdAt)} · Modified{" "}
+                {fmtDate(selected.modifiedAt)}
+              </span>
+              <span style={{ display: "flex", gap: 6 }}>
+                <button
+                  onClick={() => {
+                    setInspectorId((id) => id ?? selected.id);
+                    setInspectorOpen((o) => !o);
+                  }}
+                >
+                  {inspectorOpen ? "Hide Inspector" : "Inspector"}
+                </button>
+                <button title="Move to Trash" onClick={() => remove(selected)}>Trash</button>
+              </span>
+            </header>
+            <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px" }}>
+              <NoteEditor
+                key={selected.id}
+                note={selected}
+                onNavigateToObject={navigateFromWikilink}
+              />
+            </div>
+          </>
+        ) : (
+          <div style={{ margin: "auto", color: "var(--muted-foreground)" }}>
+            Select or create a note.
+          </div>
+        )}
+      </main>
+
+      {inspectorOpen && inspectorId && (
+        <Inspector
+          objectId={inspectorId}
+          onClose={() => setInspectorOpen(false)}
+          onNavigate={navigateFromInspector}
+          onOpenInsights={onOpenInsights}
+        />
+      )}
+    </div>
+  );
+}

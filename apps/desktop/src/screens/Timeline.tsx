@@ -1,0 +1,127 @@
+import { useMemo, useState } from "react";
+import type { FilterSpec, TesseractObject } from "@tesseract/shared";
+import { useTimeline } from "../lib/queries";
+import { summarize } from "../lib/tiptap";
+import FilterBar from "../components/FilterBar";
+import TypeIcon from "../components/TypeIcon";
+
+const PAGE_SIZE = 60;
+
+function titleFor(o: TesseractObject): string {
+  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
+  return o.title || o.aiTitle || o.type.replace("_", " ");
+}
+
+function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function startOfDay(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+function startOfWeek(d: Date): number {
+  const s = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  s.setDate(s.getDate() - s.getDay());
+  return s.getTime();
+}
+
+// D5: Today / Yesterday / This Week / month (current year) / year — computed
+// client-side in the viewer's local timezone (see the plan's §5.3 note: SQLite's
+// date functions are UTC-only, which gets "Today"/"Yesterday" wrong near midnight).
+function bucketLabel(ts: number, now: Date): string {
+  const today = startOfDay(now);
+  const day = startOfDay(new Date(ts));
+  const diffDays = Math.round((today - day) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (ts >= startOfWeek(now)) return "This Week";
+  const d = new Date(ts);
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { month: "long" });
+  return String(d.getFullYear());
+}
+
+function Row({ o, onOpen }: { o: TesseractObject; onOpen: () => void }) {
+  return (
+    <div
+      onClick={onOpen}
+      style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 8, cursor: "pointer" }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+    >
+      <TypeIcon type={o.type} size={15} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {titleFor(o)}
+        </div>
+        <div style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
+          {fmtDate(o.createdAt)} · {o.type.replace("_", " ")}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Timeline (v0.9 D5): peer to Board/Notes/Folders — date-bucketed browsing,
+// filterable by the same Tag/Collection/Type/date chips Search uses (D4/D6).
+export default function Timeline({
+  onOpenNote,
+  onOpenDrawing,
+}: {
+  onOpenNote: (id: string) => void;
+  onOpenDrawing: (id: string) => void;
+}) {
+  const [filter, setFilter] = useState<FilterSpec>({});
+  const [pages, setPages] = useState(1);
+  const timelineQ = useTimeline(filter, null, PAGE_SIZE * pages);
+  const items = timelineQ.data ?? [];
+
+  const openObject = (o: TesseractObject) => {
+    if (o.type === "note") onOpenNote(o.id);
+    else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+  };
+
+  const now = useMemo(() => new Date(), []);
+  const buckets = useMemo(() => {
+    const order: string[] = [];
+    const groups = new Map<string, TesseractObject[]>();
+    for (const o of items) {
+      const label = bucketLabel(o.createdAt, now);
+      if (!groups.has(label)) {
+        groups.set(label, []);
+        order.push(label);
+      }
+      groups.get(label)!.push(o);
+    }
+    return order.map((label) => ({ label, items: groups.get(label)! }));
+  }, [items, now]);
+
+  return (
+    <div style={{ height: "100vh", overflowY: "auto", padding: 24 }}>
+      <div style={{ maxWidth: 720, margin: "0 auto" }}>
+        <h2 style={{ fontSize: 18, marginBottom: 12 }}>Timeline</h2>
+        <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
+
+        <div style={{ marginTop: 16 }}>
+          {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</p>}
+          {buckets.map((b) => (
+            <div key={b.label} style={{ marginBottom: 18 }}>
+              <div className="section-label" style={{ marginBottom: 4 }}>
+                {b.label}
+              </div>
+              {b.items.map((o) => (
+                <Row key={o.id} o={o} onOpen={() => openObject(o)} />
+              ))}
+            </div>
+          ))}
+        </div>
+
+        {items.length >= PAGE_SIZE * pages && (
+          <button onClick={() => setPages((p) => p + 1)} style={{ marginTop: 8 }}>
+            Load more
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

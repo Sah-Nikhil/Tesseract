@@ -1,0 +1,46 @@
+import '@/global.css';
+
+import { useEffect } from 'react';
+import { AppState } from 'react-native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { useColorScheme } from 'react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Stack } from 'expo-router';
+
+import { ThemePreferenceProvider } from '@/lib/theme-preference';
+import { PairingGate } from '@/components/pairing-gate';
+import { runPipelineQueue } from '@/ai/pipeline';
+
+// v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
+// not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
+// phone has a stored `{tsAddr, lanAddr, port, token, vaultId}` (v0.10 D3 payload).
+const queryClient = new QueryClient();
+
+// v0.12 D3: app-foreground is one of the pipeline queue's two trigger points (the
+// other is right after a recording, wired in the Capture Stream screen itself) —
+// this is what resumes an interrupted transcribe/mold after a relaunch.
+function usePipelineForegroundTrigger() {
+  useEffect(() => {
+    void runPipelineQueue();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void runPipelineQueue();
+    });
+    return () => sub.remove();
+  }, []);
+}
+
+export default function RootLayout() {
+  const colorScheme = useColorScheme();
+  usePipelineForegroundTrigger();
+  return (
+    <ThemePreferenceProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+          <PairingGate>
+            <Stack screenOptions={{ headerShown: false }} />
+          </PairingGate>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ThemePreferenceProvider>
+  );
+}

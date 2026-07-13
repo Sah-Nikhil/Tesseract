@@ -1,0 +1,341 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { ArrowLeft, ArrowRight, Lightbulb, Pin, X } from "lucide-react";
+import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
+import {
+  useAddTag,
+  useCreateRelationship,
+  useDeleteRelationship,
+  useObject,
+  useObjectHasPendingInsight,
+  useObjectTags,
+  useObjects,
+  useRelationships,
+  useRemoveTag,
+  useUpdateRelationshipType,
+} from "../lib/queries";
+import { setPinned as apiSetPinned } from "../lib/api";
+import { objectLabel, searchObjects } from "../lib/search";
+
+const RELATIONSHIP_TYPES: RelationshipType[] = [
+  "relatedTo",
+  "partOf",
+  "blocks",
+  "duplicateOf",
+  "mentions",
+];
+
+function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+
+function RelRow({
+  rel,
+  direction,
+  onNavigate,
+  onDelete,
+  onRetype,
+}: {
+  rel: Relationship;
+  direction: "out" | "in";
+  onNavigate: (peer: { id: string; type: string }) => void;
+  onDelete: () => void;
+  onRetype: (type: RelationshipType) => void;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "4px 0",
+        fontSize: 13,
+      }}
+    >
+      <span
+        title={direction === "out" ? "Outgoing" : "Incoming (backlink)"}
+        style={{ display: "inline-flex", color: "var(--muted-foreground)" }}
+      >
+        {direction === "out" ? <ArrowRight size={13} /> : <ArrowLeft size={13} />}
+      </span>
+      <select
+        value={rel.type}
+        onChange={(e) => onRetype(e.target.value as RelationshipType)}
+        style={{ fontSize: 11 }}
+      >
+        {RELATIONSHIP_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+      <span
+        onClick={() => onNavigate({ id: rel.peer.id, type: rel.peer.type })}
+        style={{ flex: 1, cursor: "pointer", textDecoration: "underline", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+      >
+        {rel.peer.title ?? rel.peer.aiTitle ?? "Untitled"}
+      </span>
+      <button
+        onClick={onDelete}
+        title="Remove relationship"
+        style={{ fontSize: 11, display: "inline-flex", alignItems: "center" }}
+      >
+        <X size={11} />
+      </button>
+    </div>
+  );
+}
+
+// Right-side panel: metadata, tags, relationships/backlinks, "Link to..." (v0.6 §5.4).
+// The "Backlinks panel" required by ROADMAP is the `incoming` section here.
+export default function Inspector({
+  objectId,
+  onClose,
+  onNavigate,
+  onOpenInsights,
+}: {
+  objectId: string;
+  onClose: () => void;
+  onNavigate: (peer: { id: string; type: string }) => void;
+  onOpenInsights?: (objectId: string) => void;
+}) {
+  const objectQ = useObject(objectId);
+  const relQ = useRelationships(objectId);
+  const tagsQ = useObjectTags(objectId);
+  const allObjectsQ = useObjects();
+  const hasPendingInsight = useObjectHasPendingInsight(objectId);
+
+  const createRel = useCreateRelationship(objectId);
+  const deleteRel = useDeleteRelationship(objectId);
+  const updateRelType = useUpdateRelationshipType(objectId);
+  const addTag = useAddTag(objectId);
+  const removeTag = useRemoveTag(objectId);
+
+  const [tagInput, setTagInput] = useState("");
+  const [linking, setLinking] = useState(false);
+  const [linkQuery, setLinkQuery] = useState("");
+  const [linkType, setLinkType] = useState<RelationshipType>("relatedTo");
+
+  const object = objectQ.data;
+
+  const showToast = (msg: string) => toast(msg);
+
+  if (!object) {
+    return (
+      <aside style={inspectorStyle}>
+        <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Loading…</div>
+      </aside>
+    );
+  }
+
+  const togglePin = () =>
+    void apiSetPinned(object.id, !object.pinned).then(() => objectQ.refetch());
+
+  const handleAddTag = () => {
+    const name = tagInput.trim();
+    if (!name) return;
+    addTag.mutate(name, { onSuccess: () => showToast("Tag added · pinned") });
+    setTagInput("");
+  };
+
+  const linkResults: TesseractObject[] = linking
+    ? searchObjects(allObjectsQ.data ?? [], linkQuery, { excludeId: object.id, limit: 8 })
+    : [];
+
+  return (
+    <aside style={inspectorStyle}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <strong className="section-label">Inspector</strong>
+        <button onClick={onClose} title="Close" style={{ display: "inline-flex", alignItems: "center" }}>
+          <X size={13} />
+        </button>
+      </div>
+
+      <div>
+        <div
+          style={{
+            fontSize: 15,
+            fontWeight: 600,
+            wordBreak: "break-word",
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+          }}
+        >
+          {object.pinned && <Pin size={13} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+          <span>{object.title ?? object.aiTitle ?? "Untitled"}</span>
+        </div>
+        <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
+          {object.type} · Created {fmtDate(object.createdAt)} · Modified {fmtDate(object.modifiedAt)}
+        </div>
+        <button onClick={togglePin} style={{ marginTop: 8 }}>
+          {object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
+        </button>
+        {hasPendingInsight && onOpenInsights && (
+          <button
+            onClick={() => onOpenInsights(object.id)}
+            style={{
+              marginTop: 8,
+              marginLeft: 8,
+              color: "var(--accent-text)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            <Lightbulb size={13} /> Suggestions available
+          </button>
+        )}
+      </div>
+
+      <div>
+        <div className="section-label" style={{ marginBottom: 6 }}>Tags</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
+          {(tagsQ.data ?? []).map((t) => (
+            <span
+              key={t.id}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                background: "var(--secondary)",
+                border: "1px solid var(--border)",
+                borderRadius: 999,
+                padding: "2px 8px",
+                fontSize: 12,
+              }}
+            >
+              {t.name}
+              <button
+                onClick={() =>
+                  removeTag.mutate(t.id, { onSuccess: () => showToast("Tag removed · pinned") })
+                }
+                title="Remove tag"
+                style={{ fontSize: 10, lineHeight: 1, display: "inline-flex", alignItems: "center" }}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+          {(tagsQ.data ?? []).length === 0 && (
+            <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>No tags.</span>
+          )}
+        </div>
+        <div style={{ display: "flex", gap: 4 }}>
+          <input
+            value={tagInput}
+            onChange={(e) => setTagInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
+            placeholder="Add tag…"
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button onClick={handleAddTag}>Add</button>
+        </div>
+      </div>
+
+      <div>
+        <div className="section-label" style={{ marginBottom: 6 }}>Relationships</div>
+        {(relQ.data?.outgoing ?? []).map((r) => (
+          <RelRow
+            key={r.id}
+            rel={r}
+            direction="out"
+            onNavigate={onNavigate}
+            onDelete={() => deleteRel.mutate(r.id)}
+            onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
+          />
+        ))}
+        {(relQ.data?.outgoing.length ?? 0) === 0 && (
+          <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>None.</div>
+        )}
+
+        <div className="section-label" style={{ marginTop: 12, marginBottom: 6 }}>Backlinks</div>
+        {(relQ.data?.incoming ?? []).map((r) => (
+          <RelRow
+            key={r.id}
+            rel={r}
+            direction="in"
+            onNavigate={onNavigate}
+            onDelete={() => deleteRel.mutate(r.id)}
+            onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
+          />
+        ))}
+        {(relQ.data?.incoming.length ?? 0) === 0 && (
+          <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>None.</div>
+        )}
+      </div>
+
+      <div>
+        {!linking ? (
+          <button onClick={() => setLinking(true)}>Link to…</button>
+        ) : (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 8 }}>
+            <input
+              autoFocus
+              value={linkQuery}
+              onChange={(e) => setLinkQuery(e.target.value)}
+              placeholder="Search objects…"
+              style={{ width: "100%", marginBottom: 6, boxSizing: "border-box" }}
+            />
+            <select
+              value={linkType}
+              onChange={(e) => setLinkType(e.target.value as RelationshipType)}
+              style={{ marginBottom: 6, width: "100%" }}
+            >
+              {RELATIONSHIP_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <div style={{ maxHeight: 160, overflowY: "auto" }}>
+              {linkResults.map((o) => (
+                <div
+                  key={o.id}
+                  onClick={() => {
+                    createRel.mutate({
+                      from: object.id,
+                      to: o.id,
+                      type: linkType,
+                      origin: "manual_picker",
+                    });
+                    setLinking(false);
+                    setLinkQuery("");
+                  }}
+                  style={{ padding: "4px 6px", cursor: "pointer", fontSize: 13 }}
+                >
+                  {objectLabel(o)}{" "}
+                  <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>{o.type}</span>
+                </div>
+              ))}
+              {linkResults.length === 0 && (
+                <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>No matches.</div>
+              )}
+            </div>
+            <button onClick={() => setLinking(false)} style={{ marginTop: 6 }}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+const inspectorStyle: React.CSSProperties = {
+  width: 320,
+  flexShrink: 0,
+  borderLeft: "1px solid var(--border)",
+  padding: 16,
+  overflowY: "auto",
+  display: "flex",
+  flexDirection: "column",
+  gap: 16,
+  height: "100vh",
+  boxSizing: "border-box",
+};

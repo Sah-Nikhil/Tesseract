@@ -1,0 +1,718 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { exportToSvg } from "@excalidraw/excalidraw";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Pin, Plus, RefreshCw, Square } from "lucide-react";
+import type { CanvasObject } from "@tesseract/shared";
+import * as api from "../lib/api";
+import {
+  invalidateObjectViews,
+  useCanvasObjects,
+  useCollections,
+  useInbox,
+} from "../lib/queries";
+import { summarize, EMPTY_DOC } from "../lib/tiptap";
+import Inspector from "../components/Inspector";
+import TypeIcon from "../components/TypeIcon";
+import "../board.css";
+
+const CARD_W = 240;
+const BOX_W = 480;
+const BOX_H = 360;
+
+
+function fileName(p: string | null): string {
+  return p ? (p.split(/[\\/]/).pop() ?? "") : "";
+}
+function titleFor(o: CanvasObject): string {
+  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
+  return o.title || o.aiTitle || fileName(o.attachmentPath) || o.type.replace("_", " ");
+}
+function snippetFor(o: CanvasObject): string {
+  return o.type === "note" ? summarize(o.content).snippet : "";
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A drawing card preview, rendered from the Object's stored Excalidraw scene via
+// Excalidraw's own `exportToSvg` (ADR-0010 refinement — the one place we reuse it here).
+function DrawingThumb({ content }: { content: string | null }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      let els: any[] = [];
+      try {
+        els = content ? JSON.parse(content) : [];
+      } catch {
+        els = [];
+      }
+      if (!Array.isArray(els) || els.length === 0) {
+        setSrc(null);
+        return;
+      }
+      try {
+        const svg = await exportToSvg({
+          elements: els,
+          // exportBackground:false ⇒ transparent SVG; viewBackgroundColor is inert here
+          appState: { exportBackground: false, viewBackgroundColor: "#ffffff" } as any,
+          files: {},
+        });
+        const str = new XMLSerializer().serializeToString(svg);
+        if (alive) setSrc("data:image/svg+xml;utf8," + encodeURIComponent(str));
+      } catch {
+        if (alive) setSrc(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [content]);
+  return src ? <img src={src} alt="" /> : <span style={{ fontSize: 28 }}>✏️</span>;
+}
+
+type Pos = { x: number; y: number };
+type Box = { x: number; y: number; w: number; h: number };
+type Menu = { x: number; y: number; object: CanvasObject };
+type Drag =
+  | { kind: "pan"; sx: number; sy: number; vx: number; vy: number }
+  | {
+      kind: "card" | "box";
+      id: string;
+      el: HTMLElement | null;
+      sx: number;
+      sy: number;
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      moved: boolean;
+    }
+  | null;
+
+export default function Board({
+  onOpenNote,
+  onOpenDrawing,
+  onOpenInsights,
+}: {
+  onOpenNote: (id: string) => void;
+  onOpenDrawing: (id: string) => void;
+  onOpenInsights?: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const inbox = useInbox();
+  const inboxId = inbox.data?.id;
+  const objectsQ = useCanvasObjects(inboxId);
+  const collectionsQ = useCollections();
+  const objects = objectsQ.data ?? [];
+  const collections = collectionsQ.data ?? [];
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef({ x: 0, y: 0, zoom: 1 });
+  const dragRef = useRef<Drag>(null);
+
+  const [positions, setPositions] = useState<Map<string, Pos>>(new Map());
+  const [boxPos, setBoxPos] = useState<Map<string, Box>>(new Map());
+  const [member, setMember] = useState<Map<string, string | null>>(new Map());
+  const [panning, setPanning] = useState(false);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [inspectorId, setInspectorId] = useState<string | null>(null);
+
+  // v0.6: Inspector peer navigation — a note opens in the Notes editor; anything
+  // else just re-targets the Inspector (it doesn't need a card on this canvas).
+  const navigateFromInspector = useCallback(
+    (peer: { id: string; type: string }) => {
+      if (peer.type === "note") onOpenNote(peer.id);
+      else setInspectorId(peer.id);
+    },
+    [onOpenNote],
+  );
+
+  const boxPosRef = useRef(boxPos);
+  boxPosRef.current = boxPos;
+  const memberRef = useRef(member);
+  memberRef.current = member;
+
+  const showToast = useCallback((msg: string) => {
+    toast(msg);
+  }, []);
+
+  // Seed local positions/membership from the DB (merge new ids, never clobber).
+  useEffect(() => {
+    setPositions((prev) => {
+      const m = new Map(prev);
+      for (const o of objects)
+        if (!m.has(o.id)) m.set(o.id, { x: o.canvasX ?? 100, y: o.canvasY ?? 100 });
+      return m;
+    });
+    setMember((prev) => {
+      const m = new Map(prev);
+      for (const o of objects) if (!m.has(o.id)) m.set(o.id, o.primaryCollectionId);
+      return m;
+    });
+  }, [objects]);
+
+  useEffect(() => {
+    setBoxPos((prev) => {
+      const m = new Map(prev);
+      for (const c of collections)
+        if (c.canvasBox && !m.has(c.id))
+          m.set(c.id, { x: c.canvasBox.x, y: c.canvasBox.y, w: c.canvasBox.w, h: c.canvasBox.h });
+      return m;
+    });
+  }, [collections]);
+
+  const applyTransform = () => {
+    const v = viewRef.current;
+    if (worldRef.current)
+      worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
+  };
+  useEffect(applyTransform, []);
+
+  const clientToWorld = (cx: number, cy: number): Pos => {
+    const r = containerRef.current?.getBoundingClientRect();
+    const v = viewRef.current;
+    return {
+      x: (cx - (r?.left ?? 0) - v.x) / v.zoom,
+      y: (cy - (r?.top ?? 0) - v.y) / v.zoom,
+    };
+  };
+  const worldCenter = (): Pos => {
+    const r = containerRef.current?.getBoundingClientRect();
+    return clientToWorld(
+      (r?.left ?? 0) + (r?.width ?? 800) / 2,
+      (r?.top ?? 0) + (r?.height ?? 600) / 2,
+    );
+  };
+
+  const refresh = () => invalidateObjectViews(qc);
+
+  // Native wheel listener (passive:false) for zoom-to-cursor.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const cx = e.clientX - r.left;
+      const cy = e.clientY - r.top;
+      const v = viewRef.current;
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const nz = Math.min(3, Math.max(0.2, v.zoom * factor));
+      const wx = (cx - v.x) / v.zoom;
+      const wy = (cy - v.y) / v.zoom;
+      viewRef.current = { x: cx - wx * nz, y: cy - wy * nz, zoom: nz };
+      applyTransform();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const openObject = useCallback(
+    async (o: CanvasObject) => {
+      if (o.type === "note") onOpenNote(o.id);
+      else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+      else if (o.type === "bookmark" && o.content) await openUrl(o.content);
+      else if (o.type === "image" && o.attachmentPath)
+        setPreview(convertFileSrc(o.attachmentPath));
+      else if (o.attachmentPath) await openPath(o.attachmentPath);
+    },
+    [onOpenNote, onOpenDrawing],
+  );
+
+  const deleteObject = useCallback(
+    async (o: CanvasObject) => {
+      // v0.8.5: recoverable for 15 days (ADR-0014) — Trash, not gone.
+      if (!window.confirm(`Move "${titleFor(o)}" to Trash?`)) return;
+      await api.deleteObject(o.id);
+      refresh();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Global drag move/up handling (pan + card/box drag).
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (d.kind === "pan") {
+        viewRef.current = {
+          ...viewRef.current,
+          x: d.vx + (e.clientX - d.sx),
+          y: d.vy + (e.clientY - d.sy),
+        };
+        applyTransform();
+        return;
+      }
+      const zoom = viewRef.current.zoom;
+      d.lastX = d.startX + (e.clientX - d.sx) / zoom;
+      d.lastY = d.startY + (e.clientY - d.sy) / zoom;
+      if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.moved = true;
+      if (d.el) {
+        d.el.style.left = d.lastX + "px";
+        d.el.style.top = d.lastY + "px";
+      }
+    };
+    const onUp = async () => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      if (!d) return;
+      if (d.kind === "pan") {
+        setPanning(false);
+        return;
+      }
+      if (!d.moved) return;
+      const { id, lastX: x, lastY: y } = d;
+      if (d.kind === "card") {
+        setPositions((prev) => new Map(prev).set(id, { x, y }));
+        await api.updateObjectPosition(id, x, y);
+        const w = d.el?.offsetWidth ?? CARD_W;
+        const h = d.el?.offsetHeight ?? 120;
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+        const found = [...boxPosRef.current.entries()].find(
+          ([, b]) => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h,
+        );
+        const newColl = found ? found[0] : null;
+        if (memberRef.current.get(id) !== newColl) {
+          await api.assignToCollection(id, newColl);
+          setMember((prev) => new Map(prev).set(id, newColl));
+          showToast(newColl ? "Moved · pinned" : "Removed from box · still pinned");
+        }
+      } else {
+        const b = boxPosRef.current.get(id);
+        if (b) {
+          const nb = { ...b, x, y };
+          setBoxPos((prev) => new Map(prev).set(id, nb));
+          await api.updateCollectionBounds(id, x, y, b.w, b.h);
+        }
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [showToast]);
+
+  const startPan = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    dragRef.current = {
+      kind: "pan",
+      sx: e.clientX,
+      sy: e.clientY,
+      vx: viewRef.current.x,
+      vy: viewRef.current.y,
+    };
+    setPanning(true);
+  };
+
+  const startCardDrag = (e: React.PointerEvent, o: CanvasObject) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const start = positions.get(o.id) ?? { x: o.canvasX ?? 100, y: o.canvasY ?? 100 };
+    dragRef.current = {
+      kind: "card",
+      id: o.id,
+      el: e.currentTarget as HTMLElement,
+      sx: e.clientX,
+      sy: e.clientY,
+      startX: start.x,
+      startY: start.y,
+      lastX: start.x,
+      lastY: start.y,
+      moved: false,
+    };
+  };
+
+  const startBoxDrag = (e: React.PointerEvent, id: string) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const b = boxPos.get(id);
+    if (!b) return;
+    dragRef.current = {
+      kind: "box",
+      id,
+      el: e.currentTarget as HTMLElement,
+      sx: e.clientX,
+      sy: e.clientY,
+      startX: b.x,
+      startY: b.y,
+      lastX: b.x,
+      lastY: b.y,
+      moved: false,
+    };
+  };
+
+  // --- create actions ---
+  const newNote = async () => {
+    const c = worldCenter();
+    const o = await api.createObject({
+      type: "note",
+      title: null,
+      content: JSON.stringify(EMPTY_DOC),
+      source: "inbox",
+      canvasId: inboxId,
+      canvasX: c.x,
+      canvasY: c.y,
+    });
+    refresh();
+    onOpenNote(o.id);
+  };
+  const newDrawing = async () => {
+    const c = worldCenter();
+    const o = await api.createObject({
+      type: "canvas_drawing",
+      title: "Drawing",
+      content: "[]",
+      source: "inbox",
+      canvasId: inboxId,
+      canvasX: c.x,
+      canvasY: c.y,
+    });
+    refresh();
+    onOpenDrawing(o.id);
+  };
+  // File picker → native path → Rust copies into the Vault (no IPC bytes).
+  const addFilePicker = async (kind: "image" | "pdf") => {
+    const selected = await openDialog({
+      multiple: false,
+      filters:
+        kind === "image"
+          ? [
+              {
+                name: "Images",
+                extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"],
+              },
+            ]
+          : [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (!selected || typeof selected !== "string" || !inboxId) return;
+    const c = worldCenter();
+    await api.importFilesToVault([selected], inboxId, c.x, c.y);
+    refresh();
+  };
+  const addBookmark = async () => {
+    const url = window.prompt("Bookmark URL:");
+    if (!url) return;
+    const c = worldCenter();
+    await api.createObject({
+      type: "bookmark",
+      title: null,
+      content: url,
+      source: "inbox",
+      canvasId: inboxId,
+      canvasX: c.x,
+      canvasY: c.y,
+    });
+    refresh();
+  };
+  const newBox = async () => {
+    const name = window.prompt("Box (Collection) name:");
+    if (!name) return;
+    const c = worldCenter();
+    await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
+    refresh();
+  };
+
+  const doSync = async () => {
+    setSyncing(true);
+    try {
+      const s = await api.runSync();
+      const gen = s.generativeSkipped
+        ? " · AI naming/tags skipped (model not installed)"
+        : ` · ${s.named} named · ${s.tagged} tagged`;
+      const cleaned = s.collectionsCleaned > 0 ? ` · ${s.collectionsCleaned} empty collection cleaned up` : "";
+      showToast(
+        `${s.embedded} embedded · ${s.filed} filed · ${s.newClusters} new · ${s.loose} loose · ${s.pinnedUntouched} pinned untouched${gen}${cleaned}`,
+      );
+      refresh();
+    } catch (e) {
+      showToast(`Sync failed: ${String(e)}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const togglePin = async (o: CanvasObject) => {
+    await api.setPinned(o.id, !o.pinned);
+    refresh();
+  };
+
+  // --- native drag-drop (Tauri intercepts OS file drops) ---
+  // Must listen on the WebviewWindow, not the Webview: config-created windows emit
+  // drag-drop events targeted at kind 'WebviewWindow', and Webview.listen filters on
+  // kind 'Webview' — the kinds don't match, so a Webview listener never fires (this
+  // was the v0.3/v0.4 "drop does nothing" bug).
+  const inboxIdRef = useRef<string | undefined>(undefined);
+  inboxIdRef.current = inboxId;
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    getCurrentWebviewWindow()
+      .onDragDropEvent((event) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const p = event.payload as any;
+        console.warn("[tesseract] drag-drop event:", p?.type, p?.paths ?? "");
+        if (p.type !== "drop") return;
+        const inbox = inboxIdRef.current;
+        const paths: string[] = p.paths ?? [];
+        if (paths.length === 0 || !inbox) return;
+        // position is PhysicalPosition (physical px, window-relative); ÷ dpr gives
+        // CSS px == client coords, which clientToWorld maps into board space.
+        const dpr = window.devicePixelRatio || 1;
+        const w = clientToWorld((p.position?.x ?? 0) / dpr, (p.position?.y ?? 0) / dpr);
+        void api
+          .importFilesToVault(paths, inbox, w.x, w.y)
+          .then(refresh)
+          .catch((e) => showToast(`Import failed: ${String(e)}`));
+      })
+      .then((f) => {
+        if (disposed) f();
+        else {
+          unlisten = f;
+          console.warn("[tesseract] drag-drop listener registered");
+        }
+      })
+      .catch((e) => console.error("[tesseract] drag-drop listener registration failed:", e));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      if (!inboxId) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.type.startsWith("image/")) {
+          const file = it.getAsFile();
+          if (!file) continue;
+          e.preventDefault();
+          const c = worldCenter();
+          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+          await api.createCanvasObject(
+            {
+              type: "image",
+              title: null,
+              content: null,
+              source: "inbox",
+              canvasId: inboxId,
+              canvasX: c.x,
+              canvasY: c.y,
+            },
+            bytes,
+            file.type,
+          );
+          refresh();
+          return;
+        }
+      }
+      const text = e.clipboardData?.getData("text/plain").trim() ?? "";
+      if (/^https?:\/\/\S+$/.test(text)) {
+        e.preventDefault();
+        const c = worldCenter();
+        await api.createObject({
+          type: "bookmark",
+          title: null,
+          content: text,
+          source: "inbox",
+          canvasId: inboxId,
+          canvasX: c.x,
+          canvasY: c.y,
+        });
+        refresh();
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxId]);
+
+  // Close menu on outside interaction.
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [menu]);
+
+  return (
+    <div style={{ display: "flex", height: "100vh" }}>
+    <div
+      ref={containerRef}
+      className={"board" + (panning ? " panning" : "")}
+      style={{ flex: 1, minWidth: 0 }}
+      onPointerDown={startPan}
+    >
+      <div className="board-toolbar" onPointerDown={(e) => e.stopPropagation()}>
+        <button onClick={newNote}><Plus size={13} /> Note</button>
+        <button onClick={() => addFilePicker("image")}><Plus size={13} /> Image</button>
+        <button onClick={() => addFilePicker("pdf")}><Plus size={13} /> PDF</button>
+        <button onClick={addBookmark}><Plus size={13} /> Bookmark</button>
+        <button onClick={newDrawing}><Plus size={13} /> Drawing</button>
+        <button onClick={newBox}><Square size={13} /> Box</button>
+        <span className="tb-sep" />
+        <button onClick={doSync} disabled={syncing}>
+          <RefreshCw size={13} className={syncing ? "animate-spin" : undefined} />
+          {syncing ? "Syncing…" : "Sync"}
+        </button>
+      </div>
+
+
+      <div ref={worldRef} className="board-world">
+        {/* Boxes (behind cards) */}
+        {collections.map((c) => {
+          const b = boxPos.get(c.id) ??
+            (c.canvasBox
+              ? { x: c.canvasBox.x, y: c.canvasBox.y, w: c.canvasBox.w, h: c.canvasBox.h }
+              : null);
+          if (!b) return null;
+          return (
+            <div
+              key={c.id}
+              className="board-box"
+              style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
+              onPointerDown={(e) => startBoxDrag(e, c.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const name = window.prompt("Rename box:", c.name);
+                if (name && name.trim() && name !== c.name)
+                  void api.renameCollection(c.id, name.trim()).then(refresh);
+              }}
+            >
+              <span className="box-label">{c.name}</span>
+            </div>
+          );
+        })}
+
+        {/* Object cards */}
+        {objects.map((o) => {
+          const p = positions.get(o.id) ?? { x: o.canvasX ?? 100, y: o.canvasY ?? 100 };
+          return (
+            <div
+              key={o.id}
+              className="board-card"
+              style={{ left: p.x, top: p.y }}
+              onPointerDown={(e) => startCardDrag(e, o)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                void openObject(o);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenu({ x: e.clientX, y: e.clientY, object: o });
+              }}
+            >
+              {o.type === "image" && o.attachmentPath ? (
+                <img
+                  className="card-image"
+                  src={convertFileSrc(o.attachmentPath)}
+                  draggable={false}
+                  alt=""
+                />
+              ) : o.type === "canvas_drawing" ? (
+                <div className="card-drawing">
+                  <DrawingThumb content={o.content} />
+                </div>
+              ) : (
+                <div className="card-body">
+                  <div className="card-title">{titleFor(o)}</div>
+                  {snippetFor(o) && <div className="card-snippet">{snippetFor(o)}</div>}
+                </div>
+              )}
+              <div className="card-kind">
+                {o.pinned && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+                <TypeIcon type={o.type} size={12} /> {o.type.replace("_", " ")}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {menu && (
+        <div
+          className="ctx-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            onClick={() => {
+              void openObject(menu.object);
+              setMenu(null);
+            }}
+          >
+            {menu.object.type === "note"
+              ? "Open in editor"
+              : menu.object.type === "canvas_drawing"
+                ? "Open drawing"
+                : menu.object.type === "image"
+                  ? "Preview"
+                  : "Open"}
+          </button>
+          <button
+            onClick={() => {
+              void togglePin(menu.object);
+              setMenu(null);
+            }}
+          >
+            {menu.object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
+          </button>
+          <button
+            onClick={() => {
+              setInspectorId(menu.object.id);
+              setMenu(null);
+            }}
+          >
+            Inspector
+          </button>
+          <button
+            className="danger"
+            onClick={() => {
+              void deleteObject(menu.object);
+              setMenu(null);
+            }}
+          >
+            Move to Trash
+          </button>
+        </div>
+      )}
+
+      {preview && (
+        <div className="board-lightbox" onClick={() => setPreview(null)}>
+          <img src={preview} alt="" />
+        </div>
+      )}
+    </div>
+
+    {inspectorId && (
+      <Inspector
+        objectId={inspectorId}
+        onClose={() => setInspectorId(null)}
+        onNavigate={navigateFromInspector}
+        onOpenInsights={onOpenInsights}
+      />
+    )}
+    </div>
+  );
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
