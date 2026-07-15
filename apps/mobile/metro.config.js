@@ -10,6 +10,14 @@ const config = getDefaultConfig(__dirname);
 // compiled into a React component — we render the file directly.
 config.resolver.assetExts.push("svg");
 
+// whisper.rn -> safe-buffer -> require('buffer'). RN/Metro has no builtin
+// `buffer`; the polyfill lives in node_modules. Under bun's isolated .bun store
+// the nested safe-buffer can't walk up to a hoisted `buffer`, so pin it here.
+config.resolver.extraNodeModules = {
+  ...config.resolver.extraNodeModules,
+  buffer: require.resolve("buffer/"),
+};
+
 module.exports = withNativewind(config, {
   // inline variables break PlatformColor in CSS variables
   inlineVariables: false,

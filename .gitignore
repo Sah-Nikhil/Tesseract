@@ -16,6 +16,9 @@ apps/desktop/src-tauri/resources/bin/*
 # Local models (hand-placed in app-data, never in repo)
 models/
 
+# Expo local state (machine-specific device history + dev server settings)
+apps/mobile/.expo/
+
 # OS / editor
 .DS_Store
 Thumbs.db
