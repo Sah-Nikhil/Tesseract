@@ -1,8 +1,8 @@
 [package]
 name = "desktop"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+version = "0.12.0"
+description = "Tesseract - local-first knowledge canvas (desktop)"
+authors = ["Nikhil Sah <sah.nikhil11@gmail.com>"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -36,6 +36,9 @@ tokio = { version = "1", features = ["process", "time", "sync", "rt", "rt-multi-
 # PDF text-layer extraction (pure Rust — deviation from pdfium-render, see plan D12
 # note in KNOWN_ISSUES).
 futures-util = "0.3"
+# Runtime llama-server fetch (Settings "Download all") extracts the llama.cpp
+# release .zip in-app — the build-time scripts/fetch-llama-server.ps1 equivalent.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 base64 = "0.22"
 pdf-extract = "0.7"
 # v0.7 Insights: normalized Levenshtein for tag-duplicate name matching (D6).

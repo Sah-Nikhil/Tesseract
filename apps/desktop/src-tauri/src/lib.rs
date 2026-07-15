@@ -125,6 +125,7 @@ pub fn run() {
             sync::run_sync,
             commands::system::list_slots,
             ai::download::download_model,
+            ai::download::download_llama_server,
             ai::download::delete_model,
             jobs::pending_jobs_count,
             commands::relationships::create_relationship,

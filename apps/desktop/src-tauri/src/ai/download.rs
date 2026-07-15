@@ -116,6 +116,113 @@ pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> R
     Ok(())
 }
 
+/// Fetch the llama.cpp llama-server binary at runtime — the in-app equivalent of
+/// `scripts/fetch-llama-server.ps1`, so a fresh install can get every AI slot
+/// running from the Settings "Download all" button without touching PowerShell.
+/// Downloads the latest release's Windows Vulkan build, extracts llama-server.exe
+/// + its DLLs into {app_data}/bin. Emits progress on the same channel models use,
+/// keyed slot="server", modelId="llama-server".
+#[tauri::command]
+pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
+    const SLOT: &str = "server";
+    const MODEL_ID: &str = "llama-server";
+    let emit_err = |app: &AppHandle, file: &str, msg: String| {
+        emit(app, DownloadProgress {
+            slot: SLOT.into(), model_id: MODEL_ID.into(), file: file.into(),
+            downloaded: 0, total: 0, done: false, error: Some(msg),
+        });
+    };
+
+    // Already present (bundled or previously downloaded) — nothing to do.
+    if crate::models_host::llama_server_path(&app).is_some() {
+        emit(&app, DownloadProgress {
+            slot: SLOT.into(), model_id: MODEL_ID.into(), file: "llama-server".into(),
+            downloaded: 1, total: 1, done: true, error: None,
+        });
+        return Ok(());
+    }
+
+    let dest = crate::models_host::llama_server_runtime_dir(&app)
+        .ok_or("could not resolve app data dir")?;
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+
+    let client = reqwest::Client::new();
+
+    // GitHub API requires a User-Agent; pick the Windows Vulkan build (works on the
+    // RTX 4060 without the CUDA toolkit — same default the fetch script uses).
+    let rel: serde_json::Value = client
+        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
+        .header("User-Agent", "tesseract-fetch")
+        .send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?
+        .json().await.map_err(|e| e.to_string())?;
+
+    let asset = rel["assets"].as_array()
+        .and_then(|assets| assets.iter().find(|a| {
+            a["name"].as_str().map(|n| n.contains("bin-win-vulkan-x64")).unwrap_or(false)
+        }))
+        .ok_or("no 'bin-win-vulkan-x64' asset in the latest llama.cpp release")?;
+    let asset_name = asset["name"].as_str().unwrap_or("llama.cpp.zip").to_string();
+    let url = asset["browser_download_url"].as_str()
+        .ok_or("release asset has no download URL")?.to_string();
+
+    // Stream the zip to a temp file (zip extraction needs Read+Seek).
+    let zip_path = std::env::temp_dir().join(&asset_name);
+    let resp = client.get(&url).header("User-Agent", "tesseract-fetch")
+        .send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        let msg = format!("llama-server download failed: HTTP {}", resp.status());
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut downloaded = 0u64;
+    let mut file = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed().as_millis() > 250 {
+            last_emit = std::time::Instant::now();
+            emit(&app, DownloadProgress {
+                slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name.clone(),
+                downloaded, total, done: false, error: None,
+            });
+        }
+    }
+    drop(file);
+
+    // Extract llama-server.exe + every DLL (flattened) into the runtime bin dir.
+    let reader = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
+    let mut extracted = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if !entry.is_file() { continue; }
+        let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
+        let keep = name.eq_ignore_ascii_case(crate::sync::config::LLAMA_SERVER_BIN)
+            || name.to_ascii_lowercase().ends_with(".dll");
+        if !keep { continue; }
+        let mut out = std::fs::File::create(dest.join(&name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        extracted += 1;
+    }
+    std::fs::remove_file(&zip_path).ok();
+
+    if crate::models_host::llama_server_path(&app).is_none() {
+        let msg = format!("extracted {extracted} file(s) but llama-server binary not among them");
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
+    emit(&app, DownloadProgress {
+        slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name,
+        downloaded: total.max(1), total: total.max(1), done: true, error: None,
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
     let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;

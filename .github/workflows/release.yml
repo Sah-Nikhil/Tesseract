@@ -1,0 +1,101 @@
+name: release
+
+# Dormant until this repo is pushed to GitHub and the 4 secrets below are set —
+# see git-release.md for the one-time setup and how to cut a release.
+#
+# Secrets required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD (the same release keystore used for
+# local builds — see git-release.md).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Verify tag matches repo version
+        run: |
+          V=$(bun -e "console.log(require('./apps/desktop/package.json').version)")
+          if [ "v$V" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match apps/desktop/package.json version v$V"
+            exit 1
+          fi
+      - run: bun run typecheck
+      - run: bun --cwd apps/desktop test
+      - run: cd apps/mobile && bunx jest --silent
+
+  build-desktop:
+    name: Build Windows installer
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: bun install --frozen-lockfile
+      - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: bun --cwd=apps/desktop run tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-nsis
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+
+  build-mobile:
+    name: Build Android release APK
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # postinstall extracts llama.rn's .so libs — linux-safe (win32-only tar
+      # workaround is platform-gated).
+      - run: bun install --frozen-lockfile
+      - name: Materialize release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > apps/mobile/android/app/tesseract-release.keystore
+          cat > apps/mobile/android/keystore.properties <<EOF
+          storeFile=tesseract-release.keystore
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+      # Windows-pushed repos can lose the executable bit on gradlew.
+      - run: chmod +x apps/mobile/android/gradlew
+      - run: cd apps/mobile/android && ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+
+  publish:
+    needs: [build-desktop, build-mobile]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

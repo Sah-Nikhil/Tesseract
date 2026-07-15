@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pin, Plus } from "lucide-react";
+import { PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { TesseractObject } from "@tesseract/shared";
 import {
   useCreateObject,
@@ -60,26 +61,32 @@ function NoteRow({
         </strong>
         <span
           className="row-actions"
-          style={{ display: "flex", gap: 4, flexShrink: 0 }}
+          style={{ display: "flex", gap: 2, flexShrink: 0 }}
         >
-          <button
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="text-muted-foreground"
             title={note.listPinned ? "Unpin from top" : "Pin to top"}
             onClick={(e) => {
               e.stopPropagation();
               onPin();
             }}
           >
-            {note.listPinned ? "Unpin" : "Pin"}
-          </button>
-          <button
+            {note.listPinned ? <PinOff /> : <Pin />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-destructive"
             title="Move to Trash"
             onClick={(e) => {
               e.stopPropagation();
               onDelete();
             }}
           >
-            Trash
-          </button>
+            <Trash2 />
+          </Button>
         </span>
       </div>
       <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
@@ -225,13 +232,9 @@ export default function Notes({
             placeholder="Search notes…"
             style={{ flex: 1, minWidth: 0 }}
           />
-          <button
-            onClick={newNote}
-            title="New note (Ctrl+N)"
-            style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
-          >
-            <Plus size={13} /> New
-          </button>
+          <Button variant="outline" size="sm" onClick={newNote} title="New note (Ctrl+N)">
+            <Plus /> New
+          </Button>
         </div>
         <div style={{ overflowY: "auto", flex: 1 }}>
           {filtered.length === 0 && (
@@ -261,16 +264,29 @@ export default function Notes({
                 Created {fmtDate(selected.createdAt)} · Modified{" "}
                 {fmtDate(selected.modifiedAt)}
               </span>
-              <span style={{ display: "flex", gap: 6 }}>
-                <button
+              <span style={{ display: "flex", gap: 2 }}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title={inspectorOpen ? "Hide Inspector" : "Show Inspector"}
+                  aria-pressed={inspectorOpen}
+                  style={inspectorOpen ? { color: "var(--accent-text)", background: "var(--accent-subtle)" } : { color: "var(--muted-foreground)" }}
                   onClick={() => {
                     setInspectorId((id) => id ?? selected.id);
                     setInspectorOpen((o) => !o);
                   }}
                 >
-                  {inspectorOpen ? "Hide Inspector" : "Inspector"}
-                </button>
-                <button title="Move to Trash" onClick={() => remove(selected)}>Trash</button>
+                  <PanelRight />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-destructive"
+                  title="Move to Trash"
+                  onClick={() => remove(selected)}
+                >
+                  <Trash2 />
+                </Button>
               </span>
             </header>
             <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px" }}>

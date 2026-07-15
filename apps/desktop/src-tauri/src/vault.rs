@@ -256,6 +256,7 @@ pub fn choose_vault(
         server_port: default_server_port(),
         api_token: None,
         backup_retention: default_backup_retention(),
+        theme: default_theme(),
     };
     write_config(&app, &cfg)?;
 
@@ -270,7 +271,7 @@ mod tests {
     /// existed must deserialize with the "system" default.
     #[test]
     fn ui_theme_defaults_to_system_on_old_config() {
-        let old = r#"{"vaultPath":"C:\vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
         let cfg: VaultConfig = serde_json::from_str(old).unwrap();
         assert_eq!(cfg.theme, "system");
     }

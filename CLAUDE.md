@@ -25,6 +25,14 @@ The four document layers, and how they relate:
 - **New version plans follow the existing template** in `docs/plans/`. Batch genuinely user-level decisions into a single AskUserQuestion with a "(Recommended)" first option.
 - **Update ROADMAP.md checkboxes** when phase items are completed.
 
+## Desktop UI conventions (post-v0.12 UI overhaul)
+
+- **Theming:** all colors come from CSS custom properties in `apps/desktop/src/styles/global.css` (shadcn variable scheme + Tesseract extras like `--accent-subtle`, `--warn`, `--board-dot`). Dark/light is a `.dark` class on `<html>`, controlled by `src/lib/theme.ts` (config.json `theme` field is source of truth; localStorage `tesseract-theme` is the boot mirror read by index.html's no-flash script). Never hardcode a hex color in a component — use `var(--token)`.
+- **Components:** interactive primitives are shadcn/ui (vendored in `src/components/ui/`, Tailwind v4 via `@tailwindcss/vite`) — Dialog, ContextMenu, DropdownMenu, Command, Sonner (`toast()` from `"sonner"`, one `<Toaster>` in App.tsx), Tabs, Switch, ToggleGroup, Button. Icons are `lucide-react` only (no emoji); Object-type icons go through `src/components/TypeIcon.tsx` — never re-create a per-screen glyph map.
+- **Tailwind scope is deliberately partial:** `editor.css` (ProseMirror-generated DOM) and `board.css` (canvas-positioned cards/boxes) stay plain CSS on tokens; screen-level layout inline styles are fine and stay. Don't "finish" a Tailwind migration mechanically — see KNOWN_ISSUES.md § "UI overhaul".
+- **Fonts:** Geist Sans/Mono, bundled woff2 in `src/assets/fonts/` (`--font-ui`/`--font-mono`) — no CDN fonts anywhere (local-only rule).
+- `src/components/ui/sonner.tsx` is edited to use `useResolvedTheme()` instead of `next-themes` — re-apply if a future `shadcn add sonner` overwrites it.
+
 ## Testing
 
 - **`bun run test`** runs everything (`cargo test --lib` in `apps/desktop/src-tauri` + `bun test` in `apps/desktop` + `jest` in `apps/mobile`) and appends any failures to repo-root `Errors_Test.md` for later triage. Bare `bun test`/`cargo test`/`jest` bypass the error log — use `bun run test` as the entry point. `bun run test:rust` / `bun run test:ts` / `bun run test:mobile` run one suite alone.

@@ -255,3 +255,25 @@ SELECT id, ai_enriched_by, draft_tags FROM objects WHERE type='voice_memo';     
 ## What's NOT built on the desktop (don't test for these)
 
 Canvas connector arrows (deferred, §v0.6), `collection_suggestion` insights (kind exists, detector deferred), image↔image duplicate detection without SigLIP2 installed (§v0.7), auto-approve thresholds (none, on purpose — ADR-0003), a Graph visualization view, `mentions` auto-detection, Native Windows OCR (conditional, see v1.0's plan), Collection box resize, Trash for Collections/Tags, tombstone garbage collection (ADR-0014), true viewport-triggered infinite scroll on Timeline, scheduled/automatic backups (manual-on-detect only, ADR-0009), restoring from a backup (v1.0 — this phase only writes `RESTORE.md`), and any desktop-side voice recording/transcription slot (v0.12's transcription is 100% on-device on the phone; the desktop Settings "transcription" placeholder stays unbuilt unless desktop audio import ever appears). No schema migration since v0.9 (`PRAGMA user_version` still **2**) — v0.10's phone-sync state and v0.12's amendments both live in existing columns/`config.json`.
+
+---
+
+## UI overhaul (post-v0.12) — theme, shadcn primitives, fonts, icons
+
+Run everything below **twice — once in Dark, once in Light** (Settings → Appearance), plus the System checks at the end. This is the full manual pass for the visual overhaul (KNOWN_ISSUES.md § "UI overhaul"); nothing here was clickable in the environment it was built in.
+
+1. **Cold start / no flash:** quit fully, set Windows to dark mode, relaunch — the window must come up dark immediately (no white flash before the UI paints). Repeat with Windows in light mode.
+2. **Appearance toggle:** Settings → Appearance — Dark / Light / System pills apply instantly, persist across an app restart (stored in `config.json`, mirrored to localStorage).
+3. **System mode follows the OS live:** with System selected, flip Windows dark↔light in Windows Settings — the app should switch within a second, no restart.
+4. **Fonts:** UI text renders in Geist (compare a capital G against Segoe UI if unsure); code blocks in the note editor use Geist Mono. No network requests for fonts (works offline).
+5. **Rail:** lucide icons (no emoji anywhere in the app), active route shows a rounded violet-tinted pill, Insights badge is violet with a readable count.
+6. **Board:** dot grid + cards + dashed boxes legible in both themes; box label small-caps and masking the dashed border; toolbar buttons have icons; Sync spinner animates while syncing; right-click menu (still the custom one) themed; toasts appear bottom-center (Sonner); lightbox still black.
+7. **Drawing thumbnails on the Board in dark mode:** check contrast — dark ink on the dark card is a known watch item; note how bad it actually is.
+8. **Notes:** selected row violet-tinted, pinned rows show a pin icon, editor toolbar is all icons with violet active states, code block/table/blockquote/placeholder all legible, wikilink chips violet (struck-through + muted when target is trashed), `[[` suggestion popup themed.
+9. **Ctrl+K:** now a shadcn Command palette — first item is "Search for …" (Enter submits full search), arrow keys walk quick results, Esc closes.
+10. **Search:** history dropdown (clock icons), filter dropdowns are Radix menus with checkboxes that stay open while multi-selecting, Board/List toggle shows violet active state, dashed results area themed, File-as-Collection is a proper Dialog.
+11. **Folders & Tags:** sidebar tabs are shadcn Tabs; right-click a collection row → Radix context menu (Rename/Merge/Delete, Delete in red); right-click a content row → move menu; drag-over ring is violet; all three dialogs (merge/delete/tag-merge) render as centered shadcn Dialogs.
+12. **Timeline / Insights / Trash:** hover states, small-caps bucket labels, cards rounded with hairline borders, destructive buttons red in both themes.
+13. **Settings:** Appearance section first; Phone sync toggle is now a Switch; model-slot cards rounded; "Ready ✓" uses a check icon; pairing info block in Geist Mono.
+14. **DrawingEditor:** Excalidraw's own UI flips dark/light with the app theme (the `theme` prop is wired); back button has an arrow icon.
+15. **Toasts everywhere:** every action that used to show a bottom toast (move/pin/restore/merge/rename/delete/file-as-collection/import errors) now shows a Sonner toast — confirm at least one per screen, including from the DrawingEditor if reachable.

@@ -1,7 +1,26 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Moon, Sun, Monitor, TriangleAlert, Check } from "lucide-react";
+import {
+  Moon,
+  Sun,
+  Monitor,
+  TriangleAlert,
+  Check,
+  RefreshCw,
+  Trash2,
+  HardDrive,
+  QrCode,
+  Palette,
+  Boxes,
+  Smartphone,
+  Archive,
+  ListChecks,
+  Download,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Switch } from "@/components/ui/switch";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
@@ -18,16 +37,54 @@ const SLOT_LABEL: Record<string, string> = {
 // Shared card chrome (t3-style rounded surface, hairline border).
 const cardStyle: CSSProperties = {
   border: "1px solid var(--border)",
-  borderRadius: 14,
-  padding: "12px 16px",
+  borderRadius: 12,
+  padding: "14px 16px",
   background: "var(--card)",
 };
 
-const h2Style: CSSProperties = { fontSize: 15, margin: "24px 0 4px" };
-const descStyle: CSSProperties = { color: "var(--muted-foreground)", fontSize: 13 };
-
 function fmtMb(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
+}
+
+// Each settings area is now its own page. This is the page heading — title +
+// one-line explanation — sitting above that page's controls.
+function PageHeader({ title, description }: { title: string; description?: ReactNode }) {
+  return (
+    <header style={{ marginBottom: 24 }}>
+      <h1 style={{ fontSize: 20, fontWeight: 600, margin: 0 }}>{title}</h1>
+      {description && (
+        <p style={{ color: "var(--muted-foreground)", fontSize: 13, lineHeight: 1.55, margin: "6px 0 0", maxWidth: 620 }}>
+          {description}
+        </p>
+      )}
+    </header>
+  );
+}
+
+// Thin determinate progress bar on tokens (no shadcn primitive for this yet).
+function ProgressBar({ pct }: { pct: number | null }) {
+  return (
+    <div
+      style={{
+        height: 6,
+        borderRadius: 999,
+        background: "var(--secondary)",
+        overflow: "hidden",
+      }}
+    >
+      <div
+        // Indeterminate (unknown total): animate-pulse so it reads as "working".
+        className={pct == null ? "animate-pulse" : undefined}
+        style={{
+          height: "100%",
+          width: pct == null ? "35%" : `${pct}%`,
+          borderRadius: 999,
+          background: "var(--accent-text, var(--primary))",
+          transition: "width 200ms ease",
+        }}
+      />
+    </div>
+  );
 }
 
 function ModelRow({
@@ -70,36 +127,57 @@ function ModelRow({
   };
 
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        padding: "6px 0",
-        fontSize: 13,
-      }}
-    >
-      <span style={{ flex: 1 }}>
-        {model.label}
-        <span style={{ color: "var(--muted-foreground)" }}> · {fmtMb(model.sizeMb)}</span>
-        {err && <div style={{ color: "var(--destructive)", fontSize: 12 }}>{err}</div>}
-      </span>
-      {model.installed ? (
-        <>
-          <span style={{ color: "var(--success)", display: "inline-flex", alignItems: "center", gap: 4 }}>
-            Ready <Check size={13} />
-          </span>
-          <button onClick={remove}>Delete</button>
-        </>
-      ) : downloading ? (
-        <span style={{ color: "var(--muted-foreground)" }}>
-          Downloading{pct != null ? ` ${pct}%` : "…"}
-          <span> ({progress?.file})</span>
+    <div style={{ padding: "8px 0", fontSize: 13, borderTop: "1px solid var(--border)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          {model.label}
+          <span style={{ color: "var(--muted-foreground)" }}> · {fmtMb(model.sizeMb)}</span>
+          {err && <div style={{ color: "var(--destructive)", fontSize: 12 }}>{err}</div>}
         </span>
-      ) : (
-        <button onClick={download} disabled={busy}>
-          {busy ? "Starting…" : "Download"}
-        </button>
+        {model.installed ? (
+          <>
+            <span style={{ color: "var(--success)", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+              <Check size={13} /> Installed
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground hover:text-destructive"
+              title={`Delete ${model.label}`}
+              onClick={() => void remove()}
+            >
+              <Trash2 />
+            </Button>
+          </>
+        ) : downloading ? (
+          <span style={{ color: "var(--muted-foreground)", fontSize: 12, whiteSpace: "nowrap" }}>
+            {pct != null ? `${pct}%` : "…"}
+          </span>
+        ) : (
+          <Button variant="outline" size="xs" onClick={() => void download()} disabled={busy}>
+            {busy ? "Starting…" : "Download"}
+          </Button>
+        )}
+      </div>
+      {downloading && (
+        <div style={{ marginTop: 8 }}>
+          <ProgressBar pct={pct} />
+          <div
+            style={{
+              fontSize: 11,
+              color: "var(--muted-foreground)",
+              marginTop: 4,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {progress?.file}
+            {progress && progress.total > 0
+              ? ` — ${fmtMb(Math.round(progress.downloaded / (1024 * 1024)))} / ${fmtMb(Math.round(progress.total / (1024 * 1024)))}`
+              : ""}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -119,9 +197,11 @@ function AppearanceSection() {
   };
 
   return (
-    <section>
-      <h2 style={h2Style}>Appearance</h2>
-      <p style={descStyle}>System follows the Windows light/dark setting.</p>
+    <>
+      <PageHeader
+        title="Appearance"
+        description="Theme for the whole app. System follows the Windows light/dark setting."
+      />
       <ToggleGroup
         type="single"
         variant="outline"
@@ -140,7 +220,176 @@ function AppearanceSection() {
           <Monitor size={14} /> System
         </ToggleGroupItem>
       </ToggleGroup>
-    </section>
+    </>
+  );
+}
+
+function ModelsSection() {
+  const qc = useQueryClient();
+  const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
+  const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
+  const jobs = useQuery({
+    queryKey: ["pendingJobs"],
+    queryFn: api.pendingJobsCount,
+    refetchInterval: 3000,
+  });
+  const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  useEffect(() => {
+    const un = listen<DownloadProgress>("model-download-progress", (e) => {
+      setProgress((prev) => ({
+        ...prev,
+        [`${e.payload.slot}:${e.payload.modelId}`]: e.payload,
+      }));
+      if (e.payload.done) qc.invalidateQueries({ queryKey: ["slots"] });
+    });
+    return () => {
+      void un.then((f) => f());
+    };
+  }, [qc]);
+
+  const refetchSlots = () => qc.invalidateQueries({ queryKey: ["slots"] });
+
+  // "Default" = the first model listed per slot (registry lists defaults first,
+  // and installed_model() resolves in that order). Excludes fallbacks like
+  // Moondream2. Bulk button scopes to the ones not already installed.
+  const missingDefaults =
+    slots.data?.flatMap((s) => (s.models[0] && !s.models[0].installed ? [{ slot: s.slot, model: s.models[0] }] : [])) ?? [];
+  const missingSizeMb = missingDefaults.reduce((n, d) => n + d.model.sizeMb, 0);
+  const serverMissing = !!status.data && !status.data.llamaServerInstalled;
+  const serverProgress = progress["server:llama-server"] ?? null;
+  const nothingToGet = missingDefaults.length === 0 && !serverMissing;
+
+  const downloadAllDefaults = async () => {
+    setBulkBusy(true);
+    // The llama-server binary underpins every slot — fetch it first so the models
+    // have something to run on.
+    if (serverMissing) {
+      try {
+        await api.downloadLlamaServer();
+        await qc.invalidateQueries({ queryKey: ["modelStatus"] });
+      } catch (e) {
+        toast.error(`llama-server failed: ${String(e)}`);
+      }
+    }
+    // Sequential, not parallel — multi-GB files back-to-back saturate bandwidth
+    // and disk far less painfully than four at once.
+    for (const d of missingDefaults) {
+      try {
+        await api.downloadModel(d.slot, d.model.id);
+      } catch (e) {
+        toast.error(`${d.model.label} failed: ${String(e)}`);
+      }
+    }
+    setBulkBusy(false);
+    refetchSlots();
+    toast.success("Default models downloaded.");
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="AI models"
+        description="All AI runs locally. Models are multi-GB files — downloads are manual, per-slot, and land in the app's data folder, never inside your Vault."
+      />
+
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
+        <Button
+          size="sm"
+          onClick={() => void downloadAllDefaults()}
+          disabled={bulkBusy || nothingToGet}
+        >
+          <Download />
+          {bulkBusy
+            ? "Downloading defaults…"
+            : nothingToGet
+              ? "All defaults installed"
+              : `Download all defaults (${missingDefaults.length}${serverMissing ? " + server" : ""} · ${fmtMb(missingSizeMb)})`}
+        </Button>
+        {!nothingToGet && !bulkBusy && (
+          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+            One default model per slot{serverMissing ? " plus the llama-server runtime" : ""} — fallbacks excluded.
+          </span>
+        )}
+      </div>
+
+      {typeof jobs.data === "number" && jobs.data > 0 && (
+        <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", margin: "0 0 12px" }}>
+          <strong style={{ color: "var(--foreground)" }}>
+            {jobs.data} enrichment job{jobs.data === 1 ? "" : "s"} pending
+          </strong>{" "}
+          — processed in the background while the app runs.
+        </p>
+      )}
+
+      {serverMissing && (
+        <div
+          style={{
+            ...cardStyle,
+            background: "var(--danger-subtle)",
+            borderColor: "var(--destructive)",
+            marginBottom: 12,
+            fontSize: 13,
+          }}
+        >
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <TriangleAlert size={15} style={{ flexShrink: 0, color: "var(--destructive)", marginTop: 1 }} />
+            <span>
+              <code>{status.data?.serverFilename}</code> not found — all slots need it.{" "}
+              {serverProgress && !serverProgress.done
+                ? "Fetching it now…"
+                : "Use “Download all defaults” above to fetch it automatically (or run "}
+              {!(serverProgress && !serverProgress.done) && (
+                <>
+                  <code>pwsh scripts/fetch-llama-server.ps1</code>).
+                </>
+              )}
+            </span>
+          </div>
+          {serverProgress && !serverProgress.done && (
+            <div style={{ marginTop: 10 }}>
+              <ProgressBar
+                pct={serverProgress.total > 0 ? Math.min(100, Math.round((serverProgress.downloaded / serverProgress.total) * 100)) : null}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {slots.data?.map((s) => (
+          <div key={s.slot} style={cardStyle}>
+            <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>
+              {SLOT_LABEL[s.slot] ?? s.slot}
+            </h3>
+            {s.models.map((m) => (
+              <ModelRow
+                key={m.id}
+                slot={s.slot}
+                model={m}
+                progress={progress[`${s.slot}:${m.id}`] ?? null}
+                onChanged={refetchSlots}
+              />
+            ))}
+          </div>
+        ))}
+
+        {/* Transcription runs on the phone (whisper.rn), not the desktop — the
+            desktop only receives finished transcripts, so there's nothing to
+            download here. Informational card, not a disabled/"coming soon" one. */}
+        <div style={cardStyle}>
+          <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 6px", display: "flex", alignItems: "center", gap: 6 }}>
+            <Smartphone size={14} /> Transcription (Whisper) — runs on your phone
+          </h3>
+          <div style={{ fontSize: 13, color: "var(--muted-foreground)", lineHeight: 1.55 }}>
+            Voice memos are transcribed on-device by the mobile app (Whisper large-v3-turbo) as part
+            of the voice-memo pipeline. The desktop receives finished transcripts over Phone sync, so
+            there is no transcription model to download here — manage it from the phone app instead.
+          </div>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -188,14 +437,12 @@ function PhoneSyncSection() {
   const cfg = settings.data;
 
   return (
-    <section>
-      <h2 style={h2Style}>Phone sync</h2>
-      <p style={descStyle}>
-        Lets a phone (v0.11+) pull changes from this Vault over Tailscale, or the local
-        network as a fallback. Off by default — no exposure until you turn it on.
-      </p>
-
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 12 }}>
+    <>
+      <PageHeader
+        title="Phone sync"
+        description="Lets a phone (v0.11+) pull changes from this Vault over Tailscale, or the local network as a fallback. Off by default — no exposure until you turn it on."
+      />
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
         <Switch
           checked={!!cfg?.serverEnabled}
           disabled={busy || !cfg}
@@ -205,44 +452,67 @@ function PhoneSyncSection() {
       </label>
 
       {cfg?.serverEnabled && (
-        <div style={cardStyle}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 13 }}>
-            <span>Port</span>
-            <input
+        <div style={{ ...cardStyle, marginTop: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 13 }}>
+            <span style={{ color: "var(--muted-foreground)" }}>Port</span>
+            <Input
               type="number"
               placeholder={String(cfg.serverPort)}
               value={portDraft}
               onChange={(e) => setPortDraft(e.target.value)}
-              style={{ width: 90 }}
+              className="h-8 w-24"
             />
-            <button onClick={applyPort} disabled={busy || !portDraft}>Apply</button>
+            <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
+              Apply
+            </Button>
           </div>
 
           {pairing.data && (
-            <div style={{ display: "flex", gap: 16, alignItems: "flex-start", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
               <div
-                style={{ width: 200, height: 200, flexShrink: 0 }}
+                style={{
+                  width: 180,
+                  height: 180,
+                  flexShrink: 0,
+                  borderRadius: 8,
+                  overflow: "hidden",
+                  border: "1px solid var(--border)",
+                }}
                 dangerouslySetInnerHTML={{ __html: pairing.data.qrSvg }}
               />
-              <div style={{ fontSize: 12, fontFamily: "var(--font-mono)", lineHeight: 1.6, minWidth: 220 }}>
-                <div>Tailscale: {pairing.data.tsAddr ?? "(not detected — is Tailscale running?)"}</div>
-                <div>LAN: {pairing.data.lanAddr ?? "(not detected)"}</div>
-                <div>Port: {pairing.data.port}</div>
-                <div>Vault: {pairing.data.vaultId}</div>
-                <div style={{ marginTop: 8, color: "var(--muted-foreground)" }}>
-                  Scan from the phone app's pairing screen. If Windows prompts for
-                  Firewall access when you enable this, allow it — otherwise the
-                  local-network fallback won't reach the app.
+              <div style={{ fontSize: 12, lineHeight: 1.7, minWidth: 220, flex: 1 }}>
+                <div style={{ fontFamily: "var(--font-mono)" }}>
+                  <div>
+                    <span style={{ color: "var(--muted-foreground)" }}>Tailscale </span>
+                    {pairing.data.tsAddr ?? "(not detected — is Tailscale running?)"}
+                  </div>
+                  <div>
+                    <span style={{ color: "var(--muted-foreground)" }}>LAN </span>
+                    {pairing.data.lanAddr ?? "(not detected)"}
+                  </div>
+                  <div>
+                    <span style={{ color: "var(--muted-foreground)" }}>Port </span>
+                    {pairing.data.port}
+                  </div>
+                  <div>
+                    <span style={{ color: "var(--muted-foreground)" }}>Vault </span>
+                    {pairing.data.vaultId}
+                  </div>
                 </div>
-                <button onClick={() => void rePair()} style={{ marginTop: 8 }}>
-                  Re-pair (rotates the token)
-                </button>
+                <p style={{ margin: "10px 0 0", color: "var(--muted-foreground)" }}>
+                  Scan from the phone app's pairing screen. If Windows prompts for Firewall access
+                  when you enable this, allow it — otherwise the local-network fallback won't reach
+                  the app.
+                </p>
+                <Button variant="outline" size="sm" onClick={() => void rePair()} className="mt-3">
+                  <QrCode /> Re-pair (rotates the token)
+                </Button>
               </div>
             </div>
           )}
         </div>
       )}
-    </section>
+    </>
   );
 }
 
@@ -294,45 +564,49 @@ function BackupSection() {
   };
 
   return (
-    <section>
-      <h2 style={h2Style}>Backup</h2>
-      <p style={descStyle}>
-        Manual, one-click, offered whenever an external drive is plugged in — never
-        automatic. Snapshots are timestamped folders you can copy anywhere.
-      </p>
-
+    <>
+      <PageHeader
+        title="Backup"
+        description="Manual, one-click, offered whenever an external drive is plugged in — never automatic. Snapshots are timestamped folders you can copy anywhere."
+      />
       {!drives.data?.length ? (
-        <p style={{ fontSize: 13, color: "var(--muted-foreground)" }}>No removable drive detected.</p>
+        <p style={{ fontSize: 13, color: "var(--muted-foreground)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+          <HardDrive size={14} /> No removable drive detected.
+        </p>
       ) : (
         <div style={cardStyle}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 13 }}>
-            <span>Drive</span>
-            <select value={drive} onChange={(e) => setSelectedDrive(e.target.value)}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <span style={{ color: "var(--muted-foreground)" }}>Drive</span>
+            <select
+              value={drive}
+              onChange={(e) => setSelectedDrive(e.target.value)}
+              className="h-8 rounded-md border bg-background px-2 text-sm"
+            >
               {drives.data.map((d) => (
                 <option key={d.mountPoint} value={d.mountPoint}>
                   {d.name || d.mountPoint} ({d.mountPoint})
                 </option>
               ))}
             </select>
-            <button onClick={() => void runBackup()} disabled={busy}>
+            <Button variant="outline" size="sm" onClick={() => void runBackup()} disabled={busy}>
               {busy ? "Backing up…" : "Back up now"}
-            </button>
+            </Button>
           </div>
-          {result && <div style={{ fontSize: 12, marginBottom: 8 }}>{result}</div>}
+          {result && <div style={{ fontSize: 12, marginTop: 10, color: "var(--muted-foreground)" }}>{result}</div>}
 
           {!!snapshots.data?.length && (
-            <table style={{ fontSize: 12, width: "100%", borderCollapse: "collapse" }}>
+            <table className="mt-3 w-full border-collapse text-xs">
               <thead>
-                <tr style={{ textAlign: "left", color: "var(--muted-foreground)" }}>
-                  <th>Snapshot</th>
-                  <th>Size</th>
+                <tr className="text-left text-muted-foreground">
+                  <th className="pb-1 font-medium">Snapshot</th>
+                  <th className="pb-1 font-medium">Size</th>
                 </tr>
               </thead>
               <tbody>
                 {snapshots.data.map((s) => (
-                  <tr key={s.path}>
-                    <td>{s.name}</td>
-                    <td>{fmtMb(s.sizeBytes / (1024 * 1024))}</td>
+                  <tr key={s.path} className="border-t">
+                    <td className="py-1.5">{s.name}</td>
+                    <td className="py-1.5">{fmtMb(s.sizeBytes / (1024 * 1024))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -341,19 +615,21 @@ function BackupSection() {
         </div>
       )}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 13 }}>
-        <span>Keep last</span>
-        <input
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 13 }}>
+        <span style={{ color: "var(--muted-foreground)" }}>Keep last</span>
+        <Input
           type="number"
           placeholder={String(settings.data?.backupRetention ?? 3)}
           value={retentionDraft}
           onChange={(e) => setRetentionDraft(e.target.value)}
-          style={{ width: 60 }}
+          className="h-8 w-16"
         />
-        <span>snapshots</span>
-        <button onClick={() => void applyRetention()} disabled={!retentionDraft}>Apply</button>
+        <span style={{ color: "var(--muted-foreground)" }}>snapshots</span>
+        <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
+          Apply
+        </Button>
       </div>
-    </section>
+    </>
   );
 }
 
@@ -375,120 +651,129 @@ function QueueInspectorSection() {
   const hasFailed = summary.data?.some((r) => r.status === "failed" && r.count > 0);
 
   return (
-    <section>
-      <h2 style={h2Style}>Job queue</h2>
+    <>
+      <PageHeader
+        title="Job queue"
+        description="Background enrichment work (embeddings, titles, captions) queued for this Vault."
+      />
       {!summary.data?.length ? (
-        <p style={{ fontSize: 13, color: "var(--muted-foreground)" }}>Nothing queued.</p>
+        <p style={{ fontSize: 13, color: "var(--muted-foreground)", margin: 0 }}>Nothing queued.</p>
       ) : (
-        <table style={{ fontSize: 12, width: "100%", borderCollapse: "collapse", marginBottom: 8 }}>
-          <thead>
-            <tr style={{ textAlign: "left", color: "var(--muted-foreground)" }}>
-              <th>Job type</th>
-              <th>Status</th>
-              <th>Count</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.data.map((r) => (
-              <tr key={`${r.jobType}:${r.status}`}>
-                <td>{r.jobType}</td>
-                <td>{r.status}</td>
-                <td>{r.count}</td>
+        <div style={cardStyle}>
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th className="pb-1 font-medium">Job type</th>
+                <th className="pb-1 font-medium">Status</th>
+                <th className="pb-1 font-medium">Count</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {summary.data.map((r) => (
+                <tr key={`${r.jobType}:${r.status}`} className="border-t">
+                  <td className="py-1.5">{r.jobType}</td>
+                  <td className="py-1.5">{r.status}</td>
+                  <td className="py-1.5">{r.count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {hasFailed && (
+            <Button variant="outline" size="sm" onClick={() => void retry()} disabled={busy} className="mt-3">
+              <RefreshCw /> {busy ? "Retrying…" : "Retry failed jobs"}
+            </Button>
+          )}
+        </div>
       )}
-      {hasFailed && (
-        <button onClick={() => void retry()} disabled={busy}>
-          {busy ? "Retrying…" : "Retry failed jobs"}
-        </button>
-      )}
-    </section>
+    </>
   );
 }
 
+// --- Settings shell: left nav rail + a routed content pane ------------------
+
+type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue";
+
+const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
+  { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
+  { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
+  { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },
+  { id: "backup", label: "Backup", icon: Archive, render: () => <BackupSection /> },
+  { id: "queue", label: "Job queue", icon: ListChecks, render: () => <QueueInspectorSection /> },
+];
+
 export default function Settings() {
-  const qc = useQueryClient();
-  const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
-  const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
-  const jobs = useQuery({
-    queryKey: ["pendingJobs"],
-    queryFn: api.pendingJobsCount,
-    refetchInterval: 3000,
-  });
-  const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
-
-  useEffect(() => {
-    const un = listen<DownloadProgress>("model-download-progress", (e) => {
-      setProgress((prev) => ({
-        ...prev,
-        [`${e.payload.slot}:${e.payload.modelId}`]: e.payload,
-      }));
-      if (e.payload.done) qc.invalidateQueries({ queryKey: ["slots"] });
-    });
-    return () => {
-      void un.then((f) => f());
-    };
-  }, [qc]);
-
-  const refetchSlots = () => qc.invalidateQueries({ queryKey: ["slots"] });
+  const [page, setPage] = useState<SettingsPage>("appearance");
+  const active = NAV.find((n) => n.id === page) ?? NAV[0];
 
   return (
-    <main style={{ maxWidth: 720, margin: "0 auto", padding: 24, overflowY: "auto", height: "100vh", boxSizing: "border-box" }}>
-      <h1>Settings</h1>
+    <div style={{ display: "flex", height: "100vh", minWidth: 0 }}>
+      {/* Settings-local sidebar — distinct from the app's icon rail. */}
+      <nav
+        style={{
+          width: 220,
+          flexShrink: 0,
+          borderRight: "1px solid var(--border)",
+          padding: "20px 12px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 2,
+          overflowY: "auto",
+        }}
+      >
+        <h2
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            color: "var(--muted-foreground)",
+            margin: "0 8px 10px",
+          }}
+        >
+          Settings
+        </h2>
+        {NAV.map((n) => {
+          const Icon = n.icon;
+          const isActive = n.id === page;
+          return (
+            <button
+              key={n.id}
+              onClick={() => setPage(n.id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                width: "100%",
+                textAlign: "left",
+                padding: "8px 10px",
+                borderRadius: "calc(var(--radius) - 2px)",
+                border: "none",
+                cursor: "pointer",
+                fontSize: 13.5,
+                fontWeight: isActive ? 600 : 500,
+                background: isActive ? "var(--accent-subtle)" : "transparent",
+                color: isActive ? "var(--accent-text)" : "var(--foreground)",
+              }}
+              onMouseEnter={(e) => {
+                if (!isActive) e.currentTarget.style.background = "var(--secondary)";
+              }}
+              onMouseLeave={(e) => {
+                if (!isActive) e.currentTarget.style.background = "transparent";
+              }}
+            >
+              <Icon size={16} strokeWidth={1.9} />
+              {n.label}
+            </button>
+          );
+        })}
+      </nav>
 
-      <AppearanceSection />
-
-      <section>
-        <h2 style={h2Style}>Model slots</h2>
-        <p style={descStyle}>
-          All AI runs locally. Models are multi-GB files — downloads are manual,
-          per-slot, and land in the app's data folder (never inside your Vault).
-          {typeof jobs.data === "number" && jobs.data > 0 && (
-            <>
-              {" "}
-              <strong>{jobs.data} enrichment job{jobs.data === 1 ? "" : "s"} pending</strong>{" "}
-              (processed in the background while the app runs).
-            </>
-          )}
-        </p>
-
-        {status.data && !status.data.llamaServerInstalled && (
-          <p style={{ color: "var(--destructive)", fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
-            <TriangleAlert size={14} style={{ flexShrink: 0 }} />
-            <span>
-              Bundled <code>{status.data.serverFilename}</code> not found — run{" "}
-              <code>pwsh scripts/fetch-llama-server.ps1</code> first (all slots need it).
-            </span>
-          </p>
-        )}
-
-        {slots.data?.map((s) => (
-          <div key={s.slot} style={{ ...cardStyle, marginBottom: 12 }}>
-            <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>{SLOT_LABEL[s.slot] ?? s.slot}</h3>
-            {s.models.map((m) => (
-              <ModelRow
-                key={m.id}
-                slot={s.slot}
-                model={m}
-                progress={progress[`${s.slot}:${m.id}`] ?? null}
-                onChanged={refetchSlots}
-              />
-            ))}
-            <div style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 6 }}>{s.dir}</div>
-          </div>
-        ))}
-
-        <div style={{ ...cardStyle, opacity: 0.5 }}>
-          <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Transcription (Whisper)</h3>
-          <div style={{ fontSize: 13 }}>Coming in v0.12 with the mobile voice-memo pipeline.</div>
-        </div>
-      </section>
-
-      <PhoneSyncSection />
-      <BackupSection />
-      <QueueInspectorSection />
-    </main>
+      {/* Content pane owns its own scroll so the sidebar stays fixed. */}
+      <div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
+        <main style={{ padding: "32px 48px 64px", maxWidth: 860, boxSizing: "border-box" }}>
+          {active.render()}
+        </main>
+      </div>
+    </div>
   );
 }

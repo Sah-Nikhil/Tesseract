@@ -19,3 +19,9 @@ models/
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Release artifacts + Android signing secrets (see git-release.md)
+releases/
+*.keystore
+!apps/mobile/android/app/debug.keystore
+keystore.properties

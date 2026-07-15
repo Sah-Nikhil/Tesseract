@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Trash2, Undo2 } from "lucide-react";
 import type { TesseractObject } from "@tesseract/shared";
-import { usePurgeObjectNow, useRestoreObject, useTrash } from "../lib/queries";
+import { Button } from "@/components/ui/button";
+import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } from "../lib/queries";
+import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
 import TypeIcon from "../components/TypeIcon";
 
@@ -35,10 +38,12 @@ function daysRemainingLabel(deletedAt: number): string {
 // The Trash view (v0.8.5, ADR-0014): deleted Objects, restore, or purge now (D7).
 // Read-only — no editing here, restore to edit (§5.2).
 export default function Trash() {
+  const qc = useQueryClient();
   const trashQ = useTrash();
   const restore = useRestoreObject();
   const purgeNow = usePurgeObjectNow();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [emptying, setEmptying] = useState(false);
 
   const items = trashQ.data ?? [];
   const selected = items.find((o) => o.id === selectedId) ?? null;
@@ -61,6 +66,26 @@ export default function Trash() {
     });
   };
 
+  const emptyTrash = async () => {
+    if (
+      !window.confirm(
+        `Permanently delete all ${items.length} item${items.length === 1 ? "" : "s"} in Trash? This cannot be undone.`,
+      )
+    )
+      return;
+    setEmptying(true);
+    try {
+      await Promise.all(items.map((o) => api.purgeObjectNow(o.id)));
+      toast("Trash emptied");
+      setSelectedId(null);
+    } catch (e) {
+      toast(`Empty Trash failed: ${String(e)}`);
+    } finally {
+      setEmptying(false);
+      invalidateObjectViews(qc);
+    }
+  };
+
   return (
     <div style={{ display: "flex", height: "100vh" }}>
       <aside
@@ -74,9 +99,23 @@ export default function Trash() {
         }}
       >
         <div style={{ padding: "14px 16px 10px" }}>
-          <h2 style={{ fontSize: 16, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
-            <Trash2 size={16} strokeWidth={1.75} /> Trash
-          </h2>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <h2 style={{ fontSize: 16, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+              <Trash2 size={16} strokeWidth={1.75} /> Trash
+            </h2>
+            {items.length > 0 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-destructive hover:text-destructive"
+                title="Permanently delete everything in Trash"
+                disabled={emptying}
+                onClick={() => void emptyTrash()}
+              >
+                {emptying ? "Emptying…" : "Empty Trash"}
+              </Button>
+            )}
+          </div>
           <p style={{ fontSize: 11, color: "var(--muted-foreground)", margin: "4px 0 0" }}>
             Deleted items stay here for {TRASH_RETENTION_DAYS} days.
           </p>
@@ -115,27 +154,31 @@ export default function Trash() {
                   Deleted {fmtDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
-                <button
+              <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground"
                   title="Restore"
                   onClick={(e) => {
                     e.stopPropagation();
                     doRestore(o);
                   }}
-                  style={{ fontSize: 11 }}
                 >
-                  Restore
-                </button>
-                <button
-                  title="Delete now"
+                  <Undo2 />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground hover:text-destructive"
+                  title="Delete permanently now"
                   onClick={(e) => {
                     e.stopPropagation();
                     doPurge(o);
                   }}
-                  style={{ fontSize: 11, color: "var(--destructive)" }}
                 >
-                  Delete now
-                </button>
+                  <Trash2 />
+                </Button>
               </div>
             </div>
           ))}
@@ -156,10 +199,17 @@ export default function Trash() {
               <p style={{ whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.5 }}>{snippetFor(selected)}</p>
             )}
             <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-              <button onClick={() => doRestore(selected)}>Restore</button>
-              <button onClick={() => doPurge(selected)} style={{ color: "var(--destructive)" }}>
-                Delete now
-              </button>
+              <Button variant="outline" size="sm" onClick={() => doRestore(selected)}>
+                <Undo2 /> Restore
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => doPurge(selected)}
+              >
+                <Trash2 /> Delete now
+              </Button>
             </div>
             <p style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 16 }}>
               Read-only preview — restore to edit.

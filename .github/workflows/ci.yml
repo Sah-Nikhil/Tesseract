@@ -1,0 +1,40 @@
+name: CI
+
+# Dormant until this repo is pushed to GitHub — see git-release.md. Runs the same
+# checks as the pre-release gate, on every push/PR against main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ts:
+    name: Typecheck + TS tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # Raw test commands, not `bun run test` — that wrapper appends failures to
+      # Errors_Test.md for local triage, which isn't the right shape for CI logs.
+      - run: bun --cwd apps/desktop test
+      - run: cd apps/mobile && bunx jest --silent
+
+  rust:
+    name: cargo test (Windows — ort's directml feature doesn't build on Linux)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      # First uncached run is slow (~15+ min) — the `ort` crate fetches onnxruntime
+      # binaries at build time.
+      - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -188,6 +188,10 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 ---
 
+> **UI overhaul (post-v0.12, interstitial — same pattern as v0.7.5):** full desktop visual overhaul landed ahead of v1.0's polish phase — theme token layer + Dark/Light/System toggle (config.json `theme`), shadcn/ui + Tailwind v4 primitives, bundled Geist fonts, lucide icons replacing all emoji. Code complete + tests green, GUI-unverified — see KNOWN_ISSUES.md § "UI overhaul" and `user_test.md`'s matching section.
+
+> **Release tooling (post-v0.12, interstitial):** repo-wide version unified (`scripts/bump-version.ts`, one `vX.Y.Z` tag releases both apps), local build scripts (`bun run release`) produce a Windows NSIS installer + signed Android release APK, and `.github/workflows/ci.yml`/`release.yml` are written (dormant until the repo is pushed to GitHub). See `docs/adr/0015-release-and-distribution.md` and `git-release.md`. v1.0 §5.5's packaged-build verification checklist remains the acceptance gate — this only lands the tooling to produce those builds.
+
 ## v1.0 — Polish & stabilization
 
 **Goal:** daily-driver quality.

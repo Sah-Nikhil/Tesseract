@@ -10,9 +10,19 @@ use tauri::{AppHandle, Manager};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
-/// Resolve the bundled llama-server binary (resources/bin/…), with a dev fallback.
+/// Runtime-downloaded llama-server location ({app_data}/bin) — where the Settings
+/// "Download all" button places the binary it fetches (vs. the build-time bundle).
+pub fn llama_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_data_dir().ok()?.join("bin"))
+}
+
+/// Resolve the llama-server binary, preferring a runtime download in {app_data}/bin,
+/// then the bundled copy (resources/bin/…), with a dev fallback.
 pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(rt) = llama_server_runtime_dir(app) {
+        candidates.push(rt.join(config::LLAMA_SERVER_BIN));
+    }
     if let Ok(res) = app.path().resource_dir() {
         candidates.push(res.join("bin").join(config::LLAMA_SERVER_BIN));
     }

@@ -169,6 +169,11 @@ export const listSlots = () => invoke<SlotInfo[]>("list_slots");
 export const downloadModel = (slot: string, modelId: string) =>
   invoke<void>("download_model", { slot, modelId });
 
+// Fetches the llama-server binary at runtime (latest llama.cpp Windows Vulkan
+// build) into {app_data}/bin — the in-app equivalent of fetch-llama-server.ps1.
+// Progress arrives on "model-download-progress" keyed slot="server".
+export const downloadLlamaServer = () => invoke<void>("download_llama_server");
+
 export const deleteModel = (slot: string, modelId: string) =>
   invoke<void>("delete_model", { slot, modelId });
 
