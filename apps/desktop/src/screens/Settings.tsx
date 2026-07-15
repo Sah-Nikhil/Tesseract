@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Moon,
@@ -17,6 +18,9 @@ import {
   Archive,
   ListChecks,
   Download,
+  ShieldCheck,
+  ExternalLink,
+  ChevronDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -393,6 +397,118 @@ function ModelsSection() {
   );
 }
 
+// Tailscale is the primary sync transport (ADR-0009), but the app only *detects* it —
+// it can't install or sign you in (that needs your Tailscale account + an admin install).
+// This walkthrough spells out that manual, one-time prerequisite and reflects the live
+// detection state (tsAddr) so a connected user sees "done" instead of a to-do list.
+function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
+  const connected = !!tsAddr;
+  const [open, setOpen] = useState(!connected); // collapsed once it's working
+
+  const steps: { title: string; body: string; action?: { label: string; url: string } }[] = [
+    {
+      title: "Install Tailscale on this laptop",
+      body: "It's a free personal VPN. Installing and signing in gives this laptop a stable 100.x address your phone can reach from any network.",
+      action: { label: "Download for Windows", url: "https://tailscale.com/download/windows" },
+    },
+    {
+      title: "Install it on your phone — same account",
+      body: "Sign in with the SAME Tailscale account you used on the laptop. Both devices must be on one tailnet, or they can't see each other.",
+      action: { label: "Get the mobile app", url: "https://tailscale.com/download" },
+    },
+    {
+      title: "That's it",
+      body: "Once both are signed in, this pane shows the laptop's Tailscale address and your phone can sync from anywhere — no firewall changes needed.",
+    },
+  ];
+
+  return (
+    <div style={{ ...cardStyle, marginBottom: 14, padding: 0, overflow: "hidden" }}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          width: "100%",
+          padding: "12px 14px",
+          border: "none",
+          background: "transparent",
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
+        <ShieldCheck size={16} style={{ flexShrink: 0, color: connected ? "var(--success)" : "var(--muted-foreground)" }} />
+        <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
+          Tailscale <span style={{ fontWeight: 400, color: "var(--muted-foreground)" }}>— sync away from home</span>
+        </span>
+        <span
+          style={{
+            fontSize: 11.5,
+            fontFamily: "var(--font-mono)",
+            padding: "2px 8px",
+            borderRadius: 999,
+            background: "var(--secondary)",
+            color: connected ? "var(--success)" : "var(--warn)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {connected ? `Connected · ${tsAddr}` : "Not detected"}
+        </span>
+        <ChevronDown
+          size={16}
+          style={{ color: "var(--muted-foreground)", transition: "transform 150ms", transform: open ? "rotate(180deg)" : "none" }}
+        />
+      </button>
+
+      {open && (
+        <div style={{ padding: "0 14px 14px", borderTop: "1px solid var(--border)" }}>
+          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.55, margin: "12px 0 14px" }}>
+            The app can't set Tailscale up for you — it needs your Tailscale login. It's a one-time,
+            two-device setup. On the same WiFi as the laptop, sync also works without it (local-network fallback).
+          </p>
+          <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+            {steps.map((s, i) => {
+              // First two steps are the install/sign-in actions; a detected address proves
+              // both were done, so tick them once connected.
+              const doneStep = connected && i < 2;
+              return (
+                <li key={i} style={{ display: "flex", gap: 10 }}>
+                  <span
+                    style={{
+                      flexShrink: 0,
+                      width: 22,
+                      height: 22,
+                      borderRadius: 999,
+                      display: "grid",
+                      placeItems: "center",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      background: "var(--secondary)",
+                      color: doneStep ? "var(--success)" : "var(--foreground)",
+                    }}
+                  >
+                    {doneStep ? <Check size={13} /> : i + 1}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>{s.title}</div>
+                    <div style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.5, margin: "2px 0 0" }}>{s.body}</div>
+                    {s.action && (
+                      <Button variant="outline" size="xs" className="mt-2" onClick={() => void openUrl(s.action!.url)}>
+                        {s.action.label} <ExternalLink />
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PhoneSyncSection() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
@@ -467,6 +583,8 @@ function PhoneSyncSection() {
             </Button>
           </div>
 
+          <TailscaleWalkthrough tsAddr={pairing.data?.tsAddr ?? null} />
+
           {pairing.data && (
             <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
               <div
@@ -478,7 +596,12 @@ function PhoneSyncSection() {
                   overflow: "hidden",
                   border: "1px solid var(--border)",
                 }}
-                dangerouslySetInnerHTML={{ __html: pairing.data.qrSvg }}
+                // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
+                // to fill this 180px box — CSS width beats the width="240" attribute,
+                // and the SVG's viewBox keeps it square + crisp instead of clipping.
+                dangerouslySetInnerHTML={{
+                  __html: pairing.data.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
+                }}
               />
               <div style={{ fontSize: 12, lineHeight: 1.7, minWidth: 220, flex: 1 }}>
                 <div style={{ fontFamily: "var(--font-mono)" }}>

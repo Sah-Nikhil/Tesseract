@@ -60,6 +60,13 @@ bunx expo run:android                    # builds + installs + launches on your 
 
 First build compiles the whole native project (several minutes — Gradle + native model libraries); later builds are fast. If `expo run:android` can't find a device, run `adb devices` first. Metro (the JS bundler) stays running in this terminal and hot-reloads on save.
 
+### Phone sync — Tailscale prerequisite (optional, for syncing away from home)
+
+The app **does not and cannot install Tailscale for you** — that needs your own Tailscale login (browser auth) and an admin install, so it's a manual, one-time step. Tesseract only *detects* an already-running Tailscale (ADR-0009).
+
+- **Install Tailscale on both the laptop and the phone, signed into the SAME account** (one tailnet) — https://tailscale.com/download. Then desktop Settings → Phone sync shows the laptop's `100.x` address and the phone can sync from any network. The in-app Phone-sync pane has a step-by-step walkthrough that mirrors this.
+- **Skip it if you only sync at home:** when phone and laptop are on the same WiFi, sync falls back to the local network automatically — but Windows Firewall must allow inbound on the sync port (7414 by default); allow the prompt the first time you enable Phone sync.
+
 ---
 
 ## 3. AI model setup (desktop — one-time, needed for Sync/generative/captioning/image-embedding)
@@ -139,4 +146,5 @@ bun run dev   # vault picker returns
 | First `cargo build`/`cargo check` is slow or fails to fetch something | The `ort` crate's build script downloads a prebuilt ONNX Runtime (+ DirectML) binary from Microsoft on first build — needs network access once, then it's cached. Check for a proxy/firewall blocking it if it fails outright. |
 | Dragging files onto the desktop Inbox shows a 🚫 cursor, nothing happens | You're running from an **Administrator** terminal — Windows UIPI blocks drag-drop from non-elevated Explorer into an elevated process. Run `bun run dev` from a normal terminal; nothing here needs admin. |
 | `expo run:android` can't find a device | `adb devices` first — must show `device` (accept the USB debugging prompt on the phone) not `unauthorized`/empty. |
-| Mobile QR scan says "couldn't reach the desktop" | Desktop's Settings → Phone sync must be enabled; same Tailscale/LAN/Firewall caveats as the desktop API setup above. Try the LAN address specifically if Tailscale isn't running on the phone. |
+| Mobile QR scan says "couldn't reach the desktop" | Desktop's Settings → Phone sync must be enabled; see the **Phone sync — Tailscale prerequisite** note in §2. Same-WiFi = allow inbound port 7414 in Windows Firewall; away from home = Tailscale must be installed + signed into the same account on both devices. |
+| Phone sync pane shows Tailscale "Not detected" | Expected if Tailscale isn't installed/running — the app can't set it up (needs your login). Follow the in-pane walkthrough (or §2). Sync still works on the same WiFi via the LAN fallback without it. |
