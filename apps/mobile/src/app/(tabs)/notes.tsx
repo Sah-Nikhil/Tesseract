@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
+import { TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import { createCapture, listObjectsByType } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
@@ -52,12 +53,14 @@ export default function NotesScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row items-center justify-between px-4 py-3 border-b border-border">
-        <Text className="text-foreground text-lg font-semibold">Notes</Text>
-        <Pressable onPress={() => void createNote()} className="px-3 py-1.5 bg-primary rounded-full">
-          <Text className="text-primary-foreground font-medium">+ New</Text>
-        </Pressable>
-      </View>
+      <TabHeader
+        title="Notes"
+        right={
+          <Pressable onPress={() => void createNote()} className="px-3 py-1.5 bg-primary rounded-full">
+            <Text className="text-primary-foreground font-medium">+ New</Text>
+          </Pressable>
+        }
+      />
       <FlatList
         data={notes}
         keyExtractor={(n) => n.id}

@@ -1,8 +1,9 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import type { TesseractObject } from '@tesseract/shared';
 
-import { View, Text, Pressable } from '@/tw';
+import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
 import { parseStage } from '@/ai/pipelineStage';
@@ -18,6 +19,17 @@ function bubbleText(object: TesseractObject): string {
   if (object.title) return object.title;
   const flat = flattenTiptap(object.content);
   return flat || '(empty)';
+}
+
+/** "🎙️ Voice memo" header row, now an icon + label (matches the bubble's text color). */
+function VoiceMemoLabel() {
+  const color = useCSSVariable('--foreground');
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <Ionicons name="mic" size={16} color={color} />
+      <Text className="text-foreground">Voice memo</Text>
+    </View>
+  );
 }
 
 // v0.12 D7: every state here is derived straight from the Object row — recording
@@ -44,7 +56,7 @@ function VoiceMemoBubble({
     if (failed) {
       return (
         <Pressable onPress={() => onRetryPipeline?.(object.id)} accessibilityLabel="Retry">
-          <Text className="text-foreground">🎙️ Voice memo</Text>
+          <VoiceMemoLabel />
           <Text className="text-destructive text-xs mt-1">
             {step === 'transcribe' ? 'Transcription' : 'Drafting'} failed — Tap to retry
           </Text>
@@ -56,7 +68,7 @@ function VoiceMemoBubble({
     if (!modelReady) {
       return (
         <Pressable onPress={() => router.push('/settings')} accessibilityLabel="Set up transcription">
-          <Text className="text-foreground">🎙️ Voice memo</Text>
+          <VoiceMemoLabel />
           <Text className="text-muted-foreground text-xs mt-1">Tap to set up transcription</Text>
         </Pressable>
       );
@@ -64,7 +76,7 @@ function VoiceMemoBubble({
 
     return (
       <View>
-        <Text className="text-foreground">🎙️ Voice memo</Text>
+        <VoiceMemoLabel />
         <Text className="text-muted-foreground text-xs mt-1">
           {step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
         </Text>
@@ -75,7 +87,7 @@ function VoiceMemoBubble({
   // No pipeline in flight: either done (mobile_draft/desktop) or never started.
   return (
     <View>
-      <Text className="text-foreground">🎙️ Voice memo</Text>
+      <VoiceMemoLabel />
       <Text className="text-muted-foreground text-xs mt-1">
         {object.content ? flattenTiptap(object.content) : 'Transcription pending…'}
       </Text>

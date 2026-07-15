@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { FlatList } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import type { TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
+import { ICON_MUTED } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import {
   type CollectionWithCount,
@@ -19,9 +22,14 @@ type Mode = 'folders' | 'tags';
 function FolderRow({ collection, onPress }: { collection: CollectionWithCount; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} className="flex-row items-center justify-between px-4 py-3 border-b border-border">
-      <Text className="text-foreground">
-        {collection.createdBy === 'user' ? '👤' : '🤖'} {collection.name}
-      </Text>
+      <View className="flex-row items-center gap-2">
+        <Ionicons
+          name={collection.createdBy === 'user' ? 'person-outline' : 'sparkles-outline'}
+          size={16}
+          color={ICON_MUTED}
+        />
+        <Text className="text-foreground">{collection.name}</Text>
+      </View>
       <Text className="text-muted-foreground text-sm">{collection.memberCount}</Text>
     </Pressable>
   );
@@ -57,6 +65,7 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
 // yet (see KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go until a
 // later phase adds it.
 export default function BrowseScreen() {
+  const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
 
@@ -93,9 +102,17 @@ export default function BrowseScreen() {
   if (openCollection) {
     return (
       <View className="flex-1 bg-background">
-        <View className="flex-row items-center px-4 py-3 border-b border-border">
-          <Pressable onPress={() => setOpenCollection(null)} className="pr-3">
-            <Text className="text-primary">‹ Back</Text>
+        <View
+          className="flex-row items-center px-4 pb-3 border-b border-border"
+          style={{ paddingTop: insets.top + 12 }}
+        >
+          <Pressable
+            onPress={() => setOpenCollection(null)}
+            className="flex-row items-center pr-3"
+            accessibilityLabel="Back"
+          >
+            <Ionicons name="chevron-back" size={20} color={ICON_MUTED} />
+            <Text className="text-primary">Back</Text>
           </Pressable>
           <Text className="text-foreground font-semibold">{openCollection.name}</Text>
         </View>
@@ -106,7 +123,7 @@ export default function BrowseScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row px-4 pt-3 pb-2 gap-2">
+      <View className="flex-row px-4 pb-2 gap-2" style={{ paddingTop: insets.top + 12 }}>
         <Pressable
           onPress={() => setMode('folders')}
           className={`px-3 py-1.5 rounded-full ${mode === 'folders' ? 'bg-primary' : 'bg-muted'}`}
@@ -140,8 +157,9 @@ export default function BrowseScreen() {
           data={tags}
           keyExtractor={(t) => t.id}
           renderItem={({ item }) => (
-            <View className="px-4 py-3 border-b border-border">
-              <Text className="text-foreground">🏷️ {item.name}</Text>
+            <View className="flex-row items-center gap-2 px-4 py-3 border-b border-border">
+              <Ionicons name="pricetag-outline" size={16} color={ICON_MUTED} />
+              <Text className="text-foreground">{item.name}</Text>
             </View>
           )}
           ListEmptyComponent={

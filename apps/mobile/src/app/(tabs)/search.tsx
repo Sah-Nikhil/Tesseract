@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FlatList } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 
 import { View, Text, TextInput, Pressable } from '@/tw';
@@ -12,6 +13,7 @@ import { searchObjects } from '@/db/queries';
 // is a desktop surface, deliberately not ported).
 export default function SearchScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
 
   const { data: results = [] } = useQuery({
@@ -25,7 +27,7 @@ export default function SearchScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="px-4 py-3 border-b border-border">
+      <View className="px-4 pb-3 border-b border-border" style={{ paddingTop: insets.top + 12 }}>
         <TextInput
           value={query}
           onChangeText={setQuery}

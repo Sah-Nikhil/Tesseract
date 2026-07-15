@@ -1,8 +1,10 @@
 import { useCallback } from 'react';
 import { FlatList } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { View, Text } from '@/tw';
+import { IconButton, TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import { createCapture, createLocalAttachment, listCaptureStream, retryPipelineStage } from '@/db/queries';
 import { ensureAttachmentDownloaded } from '@/api/attachments';
@@ -21,6 +23,7 @@ const STREAM_QUERY_KEY = ['captureStream'];
 // the actual work, this screen just wires capture → local write → background push.
 export default function StreamScreen() {
   const qc = useQueryClient();
+  const router = useRouter();
 
   const { data: objects = [] } = useQuery({
     queryKey: STREAM_QUERY_KEY,
@@ -119,6 +122,16 @@ export default function StreamScreen() {
 
   return (
     <View className="flex-1 bg-background">
+      <TabHeader
+        title="Stream"
+        right={
+          <IconButton
+            icon="settings-outline"
+            onPress={() => router.push('/settings')}
+            accessibilityLabel="Settings"
+          />
+        }
+      />
       <FlatList<StreamObject>
         data={[...objects].reverse()}
         keyExtractor={(o) => o.id}

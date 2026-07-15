@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons'
 import type React from 'react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useColorScheme } from '@/hooks/use-color-scheme'
 import { Pressable, Text, View } from '@/tw'
 
@@ -70,6 +71,30 @@ export function Avatar({
       >
         {initial(name)}
       </Text>
+    </View>
+  )
+}
+
+/** Tab-screen top bar. Pads the status bar / notch via the top safe-area inset so
+ *  the header never clips under the phone's status bar (headerShown is false on the
+ *  tab navigator, so each screen owns its own top padding). `right` holds actions. */
+export function TabHeader({
+  title,
+  right,
+  className,
+}: {
+  title: string
+  right?: React.ReactNode
+  className?: string
+}) {
+  const insets = useSafeAreaInsets()
+  return (
+    <View
+      className={`flex-row items-center justify-between px-4 pb-3 border-b border-border ${className ?? ''}`}
+      style={{ paddingTop: insets.top + 12 }}
+    >
+      <Text className="text-foreground text-lg font-semibold">{title}</Text>
+      {right ? <View className="flex-row items-center gap-1">{right}</View> : null}
     </View>
   )
 }

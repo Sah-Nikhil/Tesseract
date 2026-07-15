@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 
-import { View, Text, TextInput, Pressable } from '@/tw';
+import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 
 export interface InputBarHandlers {
@@ -18,6 +19,9 @@ export interface InputBarHandlers {
 export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: InputBarHandlers) {
   const [text, setText] = useState('');
   const recorder = useMemoRecorder();
+  const iconColor = useCSSVariable('--muted-foreground');
+  const primaryColor = useCSSVariable('--primary');
+  const dangerColor = useCSSVariable('--destructive');
 
   const send = () => {
     const trimmed = text.trim();
@@ -54,10 +58,10 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   return (
     <View className="flex-row items-end gap-2 px-3 py-2 border-t border-border bg-background">
       <Pressable onPress={() => void pickFromCamera()} className="p-2" accessibilityLabel="Take photo">
-        <Text className="text-xl">📷</Text>
+        <Ionicons name="camera-outline" size={24} color={iconColor} />
       </Pressable>
       <Pressable onPress={() => void pickFromLibrary()} className="p-2" accessibilityLabel="Choose photo">
-        <Text className="text-xl">🖼️</Text>
+        <Ionicons name="image-outline" size={24} color={iconColor} />
       </Pressable>
       <TextInput
         value={text}
@@ -68,11 +72,15 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
       />
       {text.trim() ? (
         <Pressable onPress={send} className="p-2" accessibilityLabel="Send">
-          <Text className="text-xl">➤</Text>
+          <Ionicons name="arrow-up-circle" size={28} color={primaryColor} />
         </Pressable>
       ) : (
         <Pressable onPress={() => void toggleRecording()} className="p-2" accessibilityLabel="Record voice memo">
-          <Text className="text-xl">{recorder.isRecording ? '⏹️' : '🎙️'}</Text>
+          <Ionicons
+            name={recorder.isRecording ? 'stop-circle' : 'mic'}
+            size={28}
+            color={recorder.isRecording ? dangerColor : primaryColor}
+          />
         </Pressable>
       )}
       {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}

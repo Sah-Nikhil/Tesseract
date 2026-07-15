@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 
 import { View, Text, Pressable } from '@/tw';
+import { TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
@@ -23,9 +24,7 @@ export default function TimelineScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="px-4 py-3 border-b border-border">
-        <Text className="text-foreground text-lg font-semibold">Timeline</Text>
-      </View>
+      <TabHeader title="Timeline" />
       <SectionList
         sections={sections}
         keyExtractor={(item) => item.id}
