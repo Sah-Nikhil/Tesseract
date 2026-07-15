@@ -397,6 +397,7 @@ interface VaultConfig {
   serverPort: number;            // default 7414
   apiToken: string | null;       // 32 random bytes, hex; None until first enabled
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
+  theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
 }
 ```
 
