@@ -57,6 +57,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Android native builds (NDK + llama.rn/whisper.rn .so libs) exhaust the
+      # ~14GB free on ubuntu-latest. Drop unused preinstalled toolchains first.
+      - name: Free up runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-java@v4
         with:
