@@ -14,6 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execSync } from "node:child_process";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SCRIPT_DIR, "..");
@@ -92,12 +93,14 @@ rows.push({
 
 rows.push({
   file: "apps/desktop/src-tauri/Cargo.lock",
+  // Cargo.lock is CRLF on Windows; capture the newline so we match \r\n or \n
+  // and write back the same terminator instead of forcing a bare \n.
   old: replaceOnce(
     "apps/desktop/src-tauri/Cargo.lock",
-    /name = "desktop"\nversion = "[^"]+"/,
-    `name = "desktop"\nversion = "${newVersion}"`,
+    /name = "desktop"(\r?\n)version = "[^"]+"/,
+    `name = "desktop"$1version = "${newVersion}"`,
   ),
-  next: `name = "desktop"\nversion = "${newVersion}"`,
+  next: `name = "desktop"\\nversion = "${newVersion}"`,
 });
 
 rows.push({
@@ -128,3 +131,35 @@ console.log(`Bumped to ${newVersion} (versionCode ${newVersionCode}):\n`);
 for (const r of rows) {
   console.log(`  ${r.file}\n    ${r.old}  ->  ${r.next}`);
 }
+
+// Print the exact git commands to finish the release. CI (release.yml) triggers
+// on the pushed tag, so this is the whole manual path: commit -> push -> tag -> push.
+const tag = `v${newVersion}`;
+
+let branch = "main";
+let tagExists = false;
+try {
+  branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: ROOT }).toString().trim() || "main";
+  // rev-parse succeeds (exit 0) only if the tag already exists locally.
+  execSync(`git rev-parse -q --verify refs/tags/${tag}`, { cwd: ROOT, stdio: "ignore" });
+  tagExists = true;
+} catch {
+  // not a git repo, or (for the tag check) the tag doesn't exist yet — the common case.
+}
+
+console.log(`\nNext — run these git commands:\n`);
+console.log(`  git add -A`);
+console.log(`  git commit -m "Release ${tag}"`);
+console.log(`  git push origin ${branch}`);
+if (tagExists) {
+  console.log(`  git tag -f -a ${tag} -m "Release ${tag}"   # tag already exists — moving it`);
+  console.log(`  git push origin ${tag} --force`);
+  console.log(
+    `\n  NOTE: ${tag} already exists. Force-moving it re-triggers CI; if a GitHub Release`,
+  );
+  console.log(`  for ${tag} was already created, delete that release first so CI can recreate it.`);
+} else {
+  console.log(`  git tag -a ${tag} -m "Release ${tag}"`);
+  console.log(`  git push origin ${tag}`);
+}
+console.log(`\nPushing the tag is what kicks off .github/workflows/release.yml.`);
