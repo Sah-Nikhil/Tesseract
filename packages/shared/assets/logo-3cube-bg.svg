@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-200 -200 400 400">
+  <defs>
+    <linearGradient id="tesseractMetal3" x1="-160" y1="-180" x2="160" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbfbfc"/>
+      <stop offset="0.35" stop-color="#d7dade"/>
+      <stop offset="0.65" stop-color="#a8adb4"/>
+      <stop offset="1" stop-color="#83898f"/>
+    </linearGradient>
+  </defs>
+  <rect x="-200" y="-200" width="400" height="400" fill="#7C9082"/>
+  <g transform="scale(0.72)">
+    <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <path d="M-148.49,-85.73 L-83.16,-48.01 M0,-171.46 L0,-96.02 M148.49,-85.73 L83.16,-48.01 M148.49,85.73 L83.16,48.01 M0,171.46 L0,96.02 M-148.49,85.73 L-83.16,48.01 M-148.49,-85.73 L0,-96.02 M0,-171.46 L-83.16,-48.01 M0,-171.46 L83.16,-48.01 M148.49,-85.73 L0,-96.02 M148.49,-85.73 L83.16,48.01 M148.49,85.73 L83.16,-48.01 M148.49,85.73 L0,96.02 M0,171.46 L83.16,48.01 M0,171.46 L-83.16,48.01 M-148.49,85.73 L0,96.02 M-148.49,85.73 L-83.16,-48.01 M-148.49,-85.73 L-83.16,48.01 M0,-96.02 L0,-46.3 M0,96.02 L0,46.3 M83.16,48.01 L40.09,23.15 M-83.16,48.01 L-40.09,23.15"/>
+    </g>
+    <g fill="none" stroke="#4b544e" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73"/>
+    </g>
+    <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73"/>
+    </g>
+    <g fill="none" stroke="#4b544e" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02"/>
+    </g>
+    <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02"/>
+    </g>
+    <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-40.09,-23.15 L0,-46.3 M0,-46.3 L40.09,-23.15 M40.09,-23.15 L40.09,23.15 M40.09,23.15 L0,46.3 M0,46.3 L-40.09,23.15 M-40.09,23.15 L-40.09,-23.15 M0,0 L-40.09,-23.15 M0,0 L40.09,-23.15 M0,0 L0,46.3"/>
+    </g>
+  </g>
+</svg>
