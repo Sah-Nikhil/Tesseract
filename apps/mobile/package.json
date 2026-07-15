@@ -4,7 +4,7 @@
   "version": "0.13.0",
   "private": true,
   "dependencies": {
-    "@10play/tentap-editor": "^0.7.0",
+    "@10play/tentap-editor": "^1.0.1",
     "@expo/vector-icons": "^15.0.2",
     "@op-engineering/op-sqlite": "^11.4.4",
     "@react-native-async-storage/async-storage": "2.2.0",

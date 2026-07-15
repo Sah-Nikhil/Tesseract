@@ -6,6 +6,13 @@
 // placeholder. There is NO Table bridge and NO way to register Tesseract's custom
 // `wikilink` node type (v0.6) — both are genuine gaps, not an oversight.
 //
+// Update (v0.1.0): tentap upgraded 0.7.4 -> 1.0.1 (tiptap v2 -> v3) to fix an RN
+// 0.85 native build failure. The bridge inventory above was audited against 0.7.4
+// and has NOT been re-checked against 1.0.1 — the Table/wikilink gaps and the
+// read-only fallback are assumed to still hold but need device verification.
+// SUPPORTED_NODE_TYPES stays deliberately conservative (unknown type -> read-only),
+// so a stale list can only ever over-restrict, never silently corrupt a document.
+//
 // Resolution (deliberately coarser than the plan's "per-node placeholder" idea):
 // rather than splice individual unsupported nodes in place — which risks silently
 // mangling a document if tentap's unknown-node handling turns out to error/drop on
