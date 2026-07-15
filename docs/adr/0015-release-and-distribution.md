@@ -4,6 +4,12 @@ Tesseract ships two apps (desktop Tauri installer, Android APK) from one monorep
 
 Local release scripts (`scripts/release-desktop.ts`, `release-android.ts`, `release-all.ts`, invoked via `bun run release*`) are the primary path today — this repo has no GitHub remote yet. `.github/workflows/ci.yml` and `release.yml` are written and committed but dormant: they activate the moment the repo is pushed to GitHub and the 4 Android signing secrets are set. See `git-release.md` for the full step-by-step for both paths.
 
+## Revision (2026-07-15, first real release): CI is now the primary path for Android
+
+The "local scripts first, GitHub dormant" framing above is superseded. The repo is now on GitHub, `ci.yml`/`release.yml` are live, and the 4 signing secrets are set. Concretely, for the **Android APK, GitHub Actions (Linux) is now the only working path** — the local `assembleRelease` on Windows hits two platform walls that don't exist on Linux and aren't worth fixing locally: CMake's 250-char object-path limit under bun's `.bun` store (a deep repo root overflows it), and a `lightningcss` native-binary failure parsing `global.css`. Both are diagnosed in `KNOWN_ISSUES.md` § v0.1.0. **Desktop still builds locally** on Windows (`bun run release:desktop`) and is the documented fallback for a desktop-only cut. The canonical release is now: `bun run bump` → commit → push a `v*` tag → `release.yml` builds both and publishes, gated so nothing publishes unless *both* builds pass.
+
+Two operational refinements landed with this (see `git-release.md` "Gotchas"): `build-mobile` frees ~20 GB of unused runner toolchains and builds **arm64-v8a only** (`reactNativeArchitectures` in `android/gradle.properties`), because full multi-ABI native builds exhaust the runner's disk; and the versionCode monotonicity guard had to be temporarily overridden for the deliberate 0.13.0 → 0.1.0 renumber (safe only because nothing had shipped). The EAS-deferred rationale below still holds; `apps/mobile/eas.json` exists but is a stub, not a working profile.
+
 ## Considered Options
 
 - Separate versions per app (`desktop-v*`, `mobile-v*` tags) — rejected: more ceremony for a solo dev, no independent-release requirement exists yet.

@@ -68,6 +68,25 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # Caches ~/.gradle (deps + wrapper) and the Gradle build cache across runs,
+      # so Kotlin/Java + RN codegen tasks are restored instead of recompiled.
+      - uses: gradle/actions/setup-gradle@v4
+      # bun global install cache: speeds `bun install` by reusing downloaded
+      # packages. (Not node_modules itself — workspace layout makes a partial
+      # node_modules restore under --frozen-lockfile risky.)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # CMake/NDK native intermediates (llama.rn/whisper.rn). Not covered by the
+      # Gradle build cache; caching .cxx lets incremental CMake skip recompiling
+      # the .so objects. Clear this cache if a native lib ever builds wrong.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            apps/mobile/android/app/.cxx
+            apps/mobile/android/app/build/intermediates/cxx
+          key: android-cxx-${{ runner.os }}-${{ hashFiles('apps/mobile/android/app/build.gradle', 'bun.lock') }}
       # postinstall extracts llama.rn's .so libs — linux-safe (win32-only tar
       # workaround is platform-gated).
       - run: bun install --frozen-lockfile
@@ -87,7 +106,7 @@ jobs:
           EOF
       # Windows-pushed repos can lose the executable bit on gradlew.
       - run: chmod +x apps/mobile/android/gradlew
-      - run: cd apps/mobile/android && ./gradlew assembleRelease
+      - run: cd apps/mobile/android && ./gradlew assembleRelease --build-cache
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk

@@ -1,105 +1,141 @@
 # Releasing Tesseract
 
-One version, one tag, both apps. Desktop = Windows NSIS installer. Mobile = signed
-Android release APK (sideload). See `docs/adr/0015-release-and-distribution.md`
-for why the pipeline is shaped this way.
+One version, one git tag, both apps. Desktop = Windows NSIS installer, built on
+Windows. Mobile = signed Android release APK (sideload), built on **Linux via
+GitHub Actions** — not locally on Windows (see "Why Android builds on CI"). See
+`docs/adr/0015-release-and-distribution.md` for why the pipeline is shaped this way,
+and `KNOWN_ISSUES.md` § v0.1.0 for the full diagnosis behind the notes below.
 
-## One-time setup
+## The pipeline in one picture
 
-### 1. Generate the Android release keystore (once, ever)
+`bun run bump <ver>` → commit → push a `v<ver>` tag → `.github/workflows/release.yml`
+runs on the tag:
 
+- **preflight** (ubuntu): typecheck + full test suite, and asserts the tag matches
+  `apps/desktop/package.json`'s version.
+- **build-desktop** (windows): Tauri NSIS installer.
+- **build-mobile** (ubuntu): `assembleRelease` → signed APK.
+- **publish**: a GitHub Release with both artifacts + auto-generated notes — **only if
+  BOTH builds succeed.** A red mobile build blocks the whole release, desktop included
+  (self-protecting: a broken APK can't ship a half-release).
+
+So the normal release is just **bump → commit → tag → push**. CI does the rest.
+
+## Why Android builds on CI, not locally on Windows
+
+A full `assembleRelease` on Windows hits two platform walls that simply don't exist on
+Linux, so the Android APK is a CI artifact, not a local one:
+
+- **CMake path length** — bun's `.bun/<pkg>@<ver>+<hash>/node_modules/...` layout plus a
+  deep repo root pushes native object-file paths past CMake's 250-char limit, ending in
+  `ninja: error: manifest 'build.ninja' still dirty`. If you *must* build Android locally
+  on Windows, shorten the path with `subst`: `subst T: C:\Programming\SELF\01MonoRepos`
+  then `cd T:\tesseract` and build from there (map the **parent**, not the repo root —
+  bun's shell can't run from a bare drive root; unmap later with `subst T: /D`).
+- **lightningcss** — `react-native-css` → `lightningcss` fails to parse the (perfectly
+  valid) Tailwind-v4 `apps/mobile/src/global.css` under bun's store on Windows
+  (`failed to deserialize; expected an object-like struct named Specifier`). It's a
+  Windows native-binary issue with no local fix; it does not occur on Linux.
+
+Desktop builds fine locally on Windows — only Android is CI-bound.
+
+## One-time setup (already done — kept here for reference / disaster recovery)
+
+### Android release keystore — DONE
+Generated and wired: `apps/mobile/android/app/tesseract-release.keystore` +
+`apps/mobile/android/keystore.properties` (gitignored, holds the store/key passwords
+that `build.gradle` reads to sign release builds).
+
+**Back both the keystore file and its passwords up in a password manager.** Neither is
+in git. A lost signing key means you can never ship an update to anyone who installed a
+prior APK — they'd have to uninstall and reinstall. It's the one unrecoverable asset here.
+
+To regenerate from scratch (only if truly lost — this invalidates every prior install):
 ```
 cd apps/mobile/android/app
 keytool -genkeypair -v -storetype JKS -keystore tesseract-release.keystore \
   -alias tesseract -keyalg RSA -keysize 2048 -validity 10000
 ```
-
-Then create `apps/mobile/android/keystore.properties` (gitignored, sits next to
-`app/`, not inside it):
-
+then recreate `apps/mobile/android/keystore.properties` (sits next to `app/`, not inside):
 ```properties
 storeFile=tesseract-release.keystore
 storePassword=<the password you set above>
 keyAlias=tesseract
 keyPassword=<the key password you set above>
 ```
+If `keystore.properties` is missing, `assembleRelease` still runs but debug-signs (loud
+Gradle warning; `release-android.ts` refuses to copy the result unless you pass
+`--allow-debug-signing`).
 
-**Back this keystore up somewhere durable (password manager, encrypted drive).**
-Losing it means you can no longer sign updates for anyone who already installed
-an APK built with it — they'd need to uninstall and reinstall from scratch.
+### GitHub Actions secrets — DONE
+`release.yml`'s build-mobile job materializes the keystore from 4 repo secrets
+(Settings → Secrets and variables → Actions). Re-add only if the repo is recreated:
+- `ANDROID_KEYSTORE_BASE64` — the keystore file, base64-encoded:
+  ```powershell
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("apps\mobile\android\app\tesseract-release.keystore")) | Set-Clipboard
+  ```
+- `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` (`tesseract`) / `ANDROID_KEY_PASSWORD`
+  — the same values as in `keystore.properties`.
 
-If `keystore.properties` is missing, `assembleRelease` still runs but signs with
-the debug keystore (a loud Gradle warning, and `release-android.ts` refuses to
-copy the result to `releases/` unless you pass `--allow-debug-signing`).
+## Cutting a release
 
-## Cutting a release locally (no GitHub needed)
-
+```powershell
+bun run bump 0.2.0                          # syncs version across all 6 files + versionCode
+git add -A && git commit -m "Release v0.2.0"
+git push origin main
+git tag v0.2.0 && git push origin v0.2.0    # the TAG push is what triggers release.yml
 ```
-bun run bump 0.13.0        # syncs the version across all 6 files + versionCode
-git add -A && git commit -m "Release v0.13.0"
-bun run release             # preflight (typecheck + full test suite) + both builds
+Watch the Actions run. When both builds pass, a GitHub Release appears with the installer
++ APK. Then work the smoke checklist (mirrors `docs/plans/v1.0-polish.md` §5.5) before
+calling it good: install the installer, sideload the APK, exercise pairing / sync /
+models / voice memo.
+
+**Re-running a failed release:** if a build fails, fix it, commit, then move the tag onto
+the new commit — `git tag -d v0.2.0; git push origin :refs/tags/v0.2.0; git tag v0.2.0;
+git push origin v0.2.0`. (Safe while the release hasn't published — publish only fires when
+both builds pass.)
+
+### Desktop-only cut (no CI needed)
+Desktop builds locally, so to ship just the installer:
+```powershell
+bun run release:desktop                                  # preflight + Tauri build → releases/v<ver>/
+gh release create v0.2.0 releases\v0.2.0\*.exe --generate-notes
 ```
+`bun run release` (both apps) and `release:android` also exist, but `release:android` only
+works on Linux or via the `subst` workaround above. All accept `--skip-preflight` (skip the
+typecheck+test gate); `release:android` also takes `--allow-debug-signing`.
 
-Artifacts land in `releases/v0.13.0/`:
-- `Tesseract_0.13.0_x64-setup.exe`
-- `Tesseract_0.13.0_android.apk`
+## Gotchas (learned the hard way — see KNOWN_ISSUES.md § v0.1.0)
 
-Run each app's build alone with `bun run release:desktop` / `bun run release:android`
-(each accepts `--skip-preflight` to skip the typecheck+test gate, e.g. when you
-just ran it via the other script; android also accepts `--allow-debug-signing`).
+- **versionCode only ever goes up.** `bump` derives the Android versionCode from semver
+  (`0.2.0` → `2000`) and *refuses* to bump to a value ≤ the current one — Android won't
+  install an APK whose versionCode is lower than what's already installed. To deliberately
+  renumber downward (only safe if nothing has shipped yet), temporarily set the current
+  `versionCode` in `apps/mobile/android/app/build.gradle` below your target, then run `bump`.
+- **Native modules must match React Native.** `@10play/tentap-editor` 0.7.4 wouldn't compile
+  against RN 0.85 (the RN that Expo 56 pins) — its ViewManager Kotlin called removed APIs.
+  Fixed by bumping tentap to 1.0.1. When RN moves, expect to bump native modules (tentap,
+  reanimated, worklets, op-sqlite, …) with it.
+- **CI disk + ABIs.** Android native builds (NDK + `llama.rn`/`whisper.rn` `.so` libs) exhaust
+  the runner's ~14 GB, so build-mobile frees ~20 GB of unused toolchains first and builds
+  **arm64-v8a only** (`reactNativeArchitectures` in `apps/mobile/android/gradle.properties`).
+  arm64-v8a covers every modern phone; add `armeabi-v7a` back only if you need 32-bit devices.
+  Nobody sideloads x86.
+- **gradlew exec bit.** Pushing from Windows can drop gradlew's `+x` bit; `release.yml` chmods
+  it defensively, but if a fresh clone can't run it:
+  `git update-index --chmod=+x apps/mobile/android/gradlew`.
 
-After the artifacts are built, work through the smoke checklist printed at the
-end of `bun run release` (mirrors `docs/plans/v1.0-polish.md` §5.5) before
-calling a release good — install the installer, sideload the APK, exercise
-pairing/sync/models/voice memo.
-
-## Going GitHub
-
-1. Create a **private** GitHub repo (no need to make it public — release binaries
-   are attached to Releases either way).
-2. `git remote add origin <url>` then `git push -u origin main`.
-3. Gradle's executable bit can get lost when a repo is pushed from Windows:
-   ```
-   git update-index --chmod=+x apps/mobile/android/gradlew
-   git commit -m "Restore gradlew executable bit"
-   git push
-   ```
-   (`release.yml` also `chmod +x`s it defensively, but this avoids relying on that.)
-4. Add 4 repo secrets (Settings → Secrets and variables → Actions):
-   - `ANDROID_KEYSTORE_BASE64` — the keystore file, base64-encoded:
-     ```powershell
-     [Convert]::ToBase64String([IO.File]::ReadAllBytes("apps/mobile/android/app/tesseract-release.keystore")) | Set-Clipboard
-     ```
-     (paste from clipboard into the GitHub secret value)
-   - `ANDROID_KEYSTORE_PASSWORD` — same as `storePassword` in `keystore.properties`
-   - `ANDROID_KEY_ALIAS` — `tesseract`
-   - `ANDROID_KEY_PASSWORD` — same as `keyPassword` in `keystore.properties`
-5. Cut a release:
-   ```
-   git tag v0.13.0
-   git push origin v0.13.0
-   ```
-   `.github/workflows/release.yml` builds both artifacts and publishes a GitHub
-   Release with auto-generated notes.
-6. If Actions fails or you'd rather not wait, fall back to the local build +
-   manual upload:
-   ```
-   bun run release
-   gh release create v0.13.0 releases/v0.13.0/* --generate-notes
-   ```
-
-`.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` once
-the repo is on GitHub — no secrets required for that one.
+`.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` — no secrets
+required for that one.
 
 ## Future: EAS and auto-update (not set up yet)
 
-- **EAS build**: you already have an Expo account. Migration is additive —
-  `eas credentials` can import the same `tesseract-release.keystore` so existing
-  installs keep updating under the same signing identity, then add `eas.json`
-  with a `production` profile. No `build.gradle` changes needed; the local
-  `keystore.properties` path and EAS's credential store are independent.
+- **EAS build**: you already have an Expo account. Migration is additive — `eas credentials`
+  can import the same `tesseract-release.keystore` so existing installs keep updating under
+  the same signing identity, then add an `eas.json` `production` profile. No `build.gradle`
+  changes needed; the local `keystore.properties` path and EAS's credential store are
+  independent. (`apps/mobile/eas.json` is currently a stub, not a working profile.)
 - **Tauri auto-updater**: needs a signing keypair (`tauri signer generate`), a
-  `plugins.updater` block in `tauri.conf.json` (endpoints + pubkey), and a
-  `latest.json` manifest published alongside each release (GitHub Releases can
-  host this directly). Until then, users re-download the installer manually from
-  the Releases page.
+  `plugins.updater` block in `tauri.conf.json` (endpoints + pubkey), and a `latest.json`
+  manifest published alongside each release (GitHub Releases can host it). Until then, users
+  re-download the installer manually from the Releases page.
