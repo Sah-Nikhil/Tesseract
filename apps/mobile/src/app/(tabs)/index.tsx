@@ -133,7 +133,11 @@ export default function StreamScreen() {
         }
       />
       <FlatList<StreamObject>
-        data={[...objects].reverse()}
+        // listCaptureStream returns newest-first (created_at DESC); an inverted list
+        // renders data[0] at the bottom, so passing it straight through puts the
+        // newest bubble at the bottom and older ones above — chat/inbox order. (An
+        // extra .reverse() here was flipping it, stacking newest on top of older.)
+        data={objects}
         keyExtractor={(o) => o.id}
         inverted
         contentContainerStyle={{ padding: 12 }}
