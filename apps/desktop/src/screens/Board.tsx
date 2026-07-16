@@ -16,8 +16,9 @@ import {
   useInbox,
 } from "../lib/queries";
 import { summarize, EMPTY_DOC } from "../lib/tiptap";
-import Inspector from "../components/Inspector";
+import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
+import TextPromptDialog from "../components/TextPromptDialog";
 import "../board.css";
 
 const CARD_W = 240;
@@ -125,6 +126,9 @@ export default function Board({
   const [preview, setPreview] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
+  const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
+  const [newBoxDialogOpen, setNewBoxDialogOpen] = useState(false);
+  const [renameBoxDialog, setRenameBoxDialog] = useState<{ id: string; name: string } | null>(null);
 
   // v0.6: Inspector peer navigation — a note opens in the Notes editor; anything
   // else just re-targets the Inspector (it doesn't need a card on this canvas).
@@ -402,9 +406,8 @@ export default function Board({
     await api.importFilesToVault([selected], inboxId, c.x, c.y);
     refresh();
   };
-  const addBookmark = async () => {
-    const url = window.prompt("Bookmark URL:");
-    if (!url) return;
+  const addBookmark = () => setBookmarkDialogOpen(true);
+  const confirmAddBookmark = async (url: string) => {
     const c = worldCenter();
     await api.createObject({
       type: "bookmark",
@@ -417,9 +420,8 @@ export default function Board({
     });
     refresh();
   };
-  const newBox = async () => {
-    const name = window.prompt("Box (Collection) name:");
-    if (!name) return;
+  const newBox = () => setNewBoxDialogOpen(true);
+  const confirmNewBox = async (name: string) => {
     const c = worldCenter();
     await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
     refresh();
@@ -594,9 +596,7 @@ export default function Board({
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                const name = window.prompt("Rename box:", c.name);
-                if (name && name.trim() && name !== c.name)
-                  void api.renameCollection(c.id, name.trim()).then(refresh);
+                setRenameBoxDialog({ id: c.id, name: c.name });
               }}
             >
               <span className="box-label">{c.name}</span>
@@ -704,14 +704,44 @@ export default function Board({
       )}
     </div>
 
-    {inspectorId && (
-      <Inspector
-        objectId={inspectorId}
-        onClose={() => setInspectorId(null)}
-        onNavigate={navigateFromInspector}
-        onOpenInsights={onOpenInsights}
-      />
-    )}
+    <AnimatedInspector
+      open={inspectorId !== null}
+      objectId={inspectorId}
+      onClose={() => setInspectorId(null)}
+      onNavigate={navigateFromInspector}
+      onOpenInsights={onOpenInsights}
+    />
+
+    <TextPromptDialog
+      open={newBoxDialogOpen}
+      onOpenChange={setNewBoxDialogOpen}
+      title="New box"
+      description="Boxes group objects on the canvas — like a folder you can see."
+      label="Box name"
+      placeholder="e.g. Recipes"
+      confirmLabel="Create"
+      onConfirm={confirmNewBox}
+    />
+    <TextPromptDialog
+      open={!!renameBoxDialog}
+      onOpenChange={(o) => !o && setRenameBoxDialog(null)}
+      title="Rename box"
+      initialValue={renameBoxDialog?.name ?? ""}
+      confirmLabel="Rename"
+      onConfirm={(name) => {
+        if (renameBoxDialog && name !== renameBoxDialog.name)
+          void api.renameCollection(renameBoxDialog.id, name).then(refresh);
+      }}
+    />
+    <TextPromptDialog
+      open={bookmarkDialogOpen}
+      onOpenChange={setBookmarkDialogOpen}
+      title="Add bookmark"
+      label="URL"
+      placeholder="https://…"
+      confirmLabel="Add"
+      onConfirm={(url) => void confirmAddBookmark(url)}
+    />
     </div>
   );
 }

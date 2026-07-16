@@ -10,7 +10,7 @@ import {
   useSearchHistory,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
-import Inspector from "../components/Inspector";
+import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
 import {
@@ -362,9 +362,7 @@ export default function Search({
         )}
       </div>
 
-      {inspectorId && (
-        <Inspector objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
-      )}
+      <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
 
 
       <Dialog open={saveDialog} onOpenChange={setSaveDialog}>

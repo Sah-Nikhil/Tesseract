@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Lightbulb, Pin, X } from "lucide-react";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
@@ -91,6 +91,54 @@ function RelRow({
   );
 }
 
+// Presence wrapper: hosts pass `open` instead of conditionally mounting, so the
+// panel survives long enough to play its slide-out. It also remembers the last
+// objectId, so the content stays put during the exit even after the host has
+// already cleared its selection (the `setInspectorId(null)` screens).
+export function AnimatedInspector({
+  open,
+  objectId,
+  onClose,
+  onNavigate,
+  onOpenInsights,
+}: {
+  open: boolean;
+  objectId: string | null;
+  onClose: () => void;
+  onNavigate: (peer: { id: string; type: string }) => void;
+  onOpenInsights?: (objectId: string) => void;
+}) {
+  const [mounted, setMounted] = useState(open);
+  const lastId = useRef<string | null>(objectId);
+  if (objectId) lastId.current = objectId;
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    // onAnimationEnd normally unmounts at ~200ms; this is the fallback for when the
+    // exit animation never fires (e.g. prefers-reduced-motion) so it can't get stuck.
+    const t = setTimeout(() => setMounted(false), 400);
+    return () => clearTimeout(t);
+  }, [open]);
+
+  if (!mounted) return null;
+  const id = objectId ?? lastId.current;
+  if (!id) return null;
+
+  return (
+    <Inspector
+      objectId={id}
+      state={open ? "open" : "closed"}
+      onExited={() => setMounted(false)}
+      onClose={onClose}
+      onNavigate={onNavigate}
+      onOpenInsights={onOpenInsights}
+    />
+  );
+}
+
 // Right-side panel: metadata, tags, relationships/backlinks, "Link to..." (v0.6 §5.4).
 // The "Backlinks panel" required by ROADMAP is the `incoming` section here.
 export default function Inspector({
@@ -98,11 +146,17 @@ export default function Inspector({
   onClose,
   onNavigate,
   onOpenInsights,
+  state = "open",
+  onExited,
 }: {
   objectId: string;
   onClose: () => void;
   onNavigate: (peer: { id: string; type: string }) => void;
   onOpenInsights?: (objectId: string) => void;
+  // Driven by <AnimatedInspector>: "closed" plays the slide-out, and onAnimationEnd
+  // then fires onExited so the wrapper can unmount it once the exit finishes.
+  state?: "open" | "closed";
+  onExited?: () => void;
 }) {
   const objectQ = useObject(objectId);
   const relQ = useRelationships(objectId);
@@ -125,9 +179,14 @@ export default function Inspector({
 
   const showToast = (msg: string) => toast(msg);
 
+  // Only the aside's own exit animation (not a bubbled child animation) unmounts it.
+  const handleAnimEnd = (e: React.AnimationEvent<HTMLElement>) => {
+    if (e.target === e.currentTarget && state === "closed") onExited?.();
+  };
+
   if (!object) {
     return (
-      <aside style={inspectorStyle}>
+      <aside className={inspectorAnim} data-state={state} onAnimationEnd={handleAnimEnd} style={inspectorStyle}>
         <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Loading…</div>
       </aside>
     );
@@ -148,7 +207,7 @@ export default function Inspector({
     : [];
 
   return (
-    <aside style={inspectorStyle}>
+    <aside className={inspectorAnim} data-state={state} onAnimationEnd={handleAnimEnd} style={inspectorStyle}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <strong className="section-label">Inspector</strong>
         <button onClick={onClose} title="Close" style={{ display: "inline-flex", alignItems: "center" }}>
@@ -326,6 +385,15 @@ export default function Inspector({
     </aside>
   );
 }
+
+// Panel kept inline (no portal); tw-animate-css slides + fades it in from the right
+// edge on open and back out on close — the Sheet-style entrance/exit the user asked
+// for, without the modal overlay/backdrop a real Sheet would impose on all 6 hosts.
+// The off-screen overshoot is masked by App.tsx's root overflow:hidden.
+const inspectorAnim =
+  "duration-200 ease-out " +
+  "data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-right-4 " +
+  "data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:slide-out-to-right-4";
 
 const inspectorStyle: React.CSSProperties = {
   width: 320,

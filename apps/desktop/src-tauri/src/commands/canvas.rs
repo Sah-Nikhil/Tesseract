@@ -551,11 +551,28 @@ pub fn import_files_to_vault(
         .ok_or("vault not initialized")?;
     let guard = state.db.lock().unwrap();
     let c = guard.as_ref().ok_or("vault not initialized")?;
+    import_files_core(c, &vault, paths, &canvas_id, base_x, base_y)
+}
+
+/// Testable core: for each accepted file, insert an Object and copy its bytes into the
+/// Vault **atomically**. The insert + attachment copy run in one transaction so a copy
+/// failure (e.g. an unreadable source, a missing `attachments/` dir) rolls back the
+/// whole batch instead of leaving a "ghost" Object — a row that shows a title in the
+/// Inbox/Folders but has no attachment to open. That corruption was the drag-drop bug.
+pub(crate) fn import_files_core(
+    conn: &Connection,
+    vault: &std::path::Path,
+    paths: Vec<String>,
+    canvas_id: &str,
+    base_x: f64,
+    base_y: f64,
+) -> Result<Vec<CanvasObject>, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
     let mut out = Vec::new();
     let mut i = 0.0;
-    for p in paths {
-        let src = PathBuf::from(&p);
+    for p in &paths {
+        let src = PathBuf::from(p);
         let ext = src
             .extension()
             .and_then(|e| e.to_str())
@@ -570,19 +587,22 @@ pub fn import_files_to_vault(
             title,
             content: None,
             source: "inbox".to_string(),
-            canvas_id: Some(canvas_id.clone()),
+            canvas_id: Some(canvas_id.to_string()),
             canvas_x: Some(base_x + i * 28.0),
             canvas_y: Some(base_y + i * 28.0),
         };
-        let id = insert_object(c, &input).map_err(|e| e.to_string())?;
-        let att = persist_attachment_from_path(c, &vault, &id, &src, mime)?;
-        let object = fetch_one(c, &id)?;
+        let id = insert_object(&tx, &input).map_err(|e| e.to_string())?;
+        // Name the failing file in the error — makes a bad import diagnosable from the toast.
+        let att = persist_attachment_from_path(&tx, vault, &id, &src, mime)
+            .map_err(|e| format!("{}: {e}", src.display()))?;
+        let object = fetch_one(&tx, &id)?;
         out.push(CanvasObject {
             object,
             attachment_path: Some(att.file_path),
         });
         i += 1.0;
     }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -649,6 +669,64 @@ mod tests {
         assert_eq!(classify("png"), Some(("image", "image/png")));
         assert_eq!(classify("pdf"), Some(("pdf", "application/pdf")));
         assert_eq!(classify("docx"), None, "non-image/pdf extensions are skipped");
+    }
+
+    #[test]
+    fn v0_3_import_files_happy_path_creates_object_and_copies_file() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let src = v.vault_path().join("src.png");
+        std::fs::write(&src, b"pngbytes").unwrap();
+
+        let out = import_files_core(
+            &v.conn,
+            v.vault_path(),
+            vec![src.to_string_lossy().to_string()],
+            &inbox,
+            0.0,
+            0.0,
+        )
+        .unwrap();
+
+        assert_eq!(out.len(), 1);
+        let att = out[0].attachment_path.as_ref().unwrap();
+        assert!(std::path::Path::new(att).exists(), "attachment file copied into Vault");
+        let objects: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM objects WHERE deleted_at IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(objects, 1);
+    }
+
+    #[test]
+    fn v0_3_import_files_copy_failure_leaves_no_ghost_object() {
+        // Regression: an unreadable/missing source used to commit the Object row before
+        // the copy failed, leaving a title-only "ghost" that couldn't be opened. The
+        // batch is now transactional — a copy failure must roll back the Object too.
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let missing = v.vault_path().join("does_not_exist.png");
+
+        let res = import_files_core(
+            &v.conn,
+            v.vault_path(),
+            vec![missing.to_string_lossy().to_string()],
+            &inbox,
+            0.0,
+            0.0,
+        );
+
+        assert!(res.is_err(), "import of an unreadable file must fail");
+        let objects: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM objects WHERE deleted_at IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(objects, 0, "no ghost Object left behind on copy failure");
+        let atts: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(atts, 0);
     }
 
     #[test]

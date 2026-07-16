@@ -1,12 +1,22 @@
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { CalendarIcon, Check, ChevronsUpDown, X } from "lucide-react";
+import type { DateRange } from "react-day-picker";
+import { format } from "date-fns";
 import type { FilterSpec, ObjectType } from "@tesseract/shared";
 import { useAllTags, useFolderOverview } from "../lib/queries";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 
 const OBJECT_TYPES: ObjectType[] = [
   "note", "voice_memo", "pdf", "image", "video", "bookmark", "website",
@@ -17,7 +27,9 @@ function toggle<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
-function ChipPicker<T extends string>({
+/** Searchable multi-select (Popover + cmdk Command). Trigger shows the label and,
+ *  once anything's picked, a count badge — replacing v0.9's bare `Type (2)` text. */
+function MultiSelect<T extends string>({
   label,
   options,
   labelOf,
@@ -30,32 +42,115 @@ function ChipPicker<T extends string>({
   selected: T[];
   onChange: (next: T[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          role="combobox"
+          aria-expanded={open}
+          className="h-8 gap-1.5 border-dashed font-normal"
+        >
           {label}
-          {selected.length > 0 ? ` (${selected.length})` : ""}
-          <ChevronDown size={11} style={{ color: "var(--muted-foreground)" }} />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" style={{ maxHeight: 280, overflowY: "auto" }}>
-        {options.length === 0 && (
-          <div style={{ fontSize: 12, color: "var(--muted-foreground)", padding: "4px 8px" }}>None yet.</div>
-        )}
-        {options.map((o) => (
-          <DropdownMenuCheckboxItem
-            key={o}
-            checked={selected.includes(o)}
-            onCheckedChange={() => onChange(toggle(selected, o))}
-            // keep the menu open while multi-selecting
-            onSelect={(e) => e.preventDefault()}
-          >
-            {labelOf(o)}
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {selected.length > 0 && (
+            <Badge
+              variant="secondary"
+              className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+            >
+              {selected.length}
+            </Badge>
+          )}
+          <ChevronsUpDown className="ml-0.5 size-3.5 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-56 p-0">
+        <Command>
+          <CommandInput placeholder={`Filter ${label.toLowerCase()}…`} className="h-9" />
+          <CommandList>
+            <CommandEmpty>None found.</CommandEmpty>
+            <CommandGroup>
+              {options.map((o) => {
+                const isSelected = selected.includes(o);
+                return (
+                  <CommandItem
+                    key={o}
+                    value={labelOf(o)}
+                    onSelect={() => onChange(toggle(selected, o))}
+                  >
+                    <div
+                      className={cn(
+                        "flex size-4 items-center justify-center rounded-[4px] border",
+                        isSelected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input [&_svg]:invisible",
+                      )}
+                    >
+                      <Check className="size-3" />
+                    </div>
+                    <span>{labelOf(o)}</span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Date-range picker: one Popover holding a two-month range Calendar, replacing the
+ *  pair of native `input[type=date]` boxes. Writes epoch-ms into the FilterSpec. */
+function DateRangeFilter({
+  from,
+  to,
+  onChange,
+}: {
+  from: number | null;
+  to: number | null;
+  onChange: (from: number | null, to: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const range: DateRange | undefined = from ? { from: new Date(from), to: to ? new Date(to) : undefined } : undefined;
+
+  const label = from
+    ? to
+      ? `${format(new Date(from), "MMM d")} – ${format(new Date(to), "MMM d")}`
+      : format(new Date(from), "MMM d, yyyy")
+    : "Date range";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(
+            "h-8 gap-1.5 border-dashed font-normal",
+            !from && "text-muted-foreground",
+          )}
+        >
+          <CalendarIcon className="size-3.5 opacity-70" />
+          {label}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-0">
+        <Calendar
+          mode="range"
+          numberOfMonths={2}
+          defaultMonth={range?.from}
+          selected={range}
+          onSelect={(r) =>
+            onChange(
+              r?.from ? r.from.getTime() : null,
+              r?.to ? r.to.getTime() : null,
+            )
+          }
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -73,54 +168,47 @@ export default function FilterBar({
   const tags = tagsQ.data ?? [];
   const collections = foldersQ.data?.collections ?? [];
 
-  const fromStr = value.dateFrom ? new Date(value.dateFrom).toISOString().slice(0, 10) : "";
-  const toStr = value.dateTo ? new Date(value.dateTo).toISOString().slice(0, 10) : "";
-
   const active = (value.types?.length ?? 0) + (value.tags?.length ?? 0) + (value.collections?.length ?? 0)
     + (value.dateFrom ? 1 : 0) + (value.dateTo ? 1 : 0);
 
   return (
-    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-      <ChipPicker
+    <div className="flex flex-wrap items-center gap-2">
+      <MultiSelect
         label="Type"
         options={OBJECT_TYPES}
-        labelOf={(t) => t.replace("_", " ")}
+        labelOf={(t) => t.replace(/_/g, " ")}
         selected={value.types ?? []}
         onChange={(types) => onChange({ ...value, types })}
       />
-      <ChipPicker
+      <MultiSelect
         label="Tag"
         options={tags.map((t) => t.id)}
         labelOf={(id) => tags.find((t) => t.id === id)?.name ?? id}
         selected={value.tags ?? []}
         onChange={(next) => onChange({ ...value, tags: next })}
       />
-      <ChipPicker
+      <MultiSelect
         label="Collection"
         options={collections.map((c) => c.id)}
         labelOf={(id) => collections.find((c) => c.id === id)?.name ?? id}
         selected={value.collections ?? []}
         onChange={(next) => onChange({ ...value, collections: next })}
       />
-      <input
-        type="date"
-        value={fromStr}
-        title="From"
-        onChange={(e) => onChange({ ...value, dateFrom: e.target.value ? new Date(e.target.value).getTime() : null })}
-        style={{ fontSize: 12 }}
-      />
-      <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>–</span>
-      <input
-        type="date"
-        value={toStr}
-        title="To"
-        onChange={(e) => onChange({ ...value, dateTo: e.target.value ? new Date(e.target.value).getTime() : null })}
-        style={{ fontSize: 12 }}
+      <DateRangeFilter
+        from={value.dateFrom ?? null}
+        to={value.dateTo ?? null}
+        onChange={(dateFrom, dateTo) => onChange({ ...value, dateFrom, dateTo })}
       />
       {active > 0 && (
-        <button onClick={() => onChange({})} style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
-          Clear filters
-        </button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 px-2 text-muted-foreground"
+          onClick={() => onChange({})}
+        >
+          Clear
+          <X className="size-3.5" />
+        </Button>
       )}
     </div>
   );

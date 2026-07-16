@@ -34,7 +34,7 @@ import {
   useTagsWithCounts,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
-import Inspector from "../components/Inspector";
+import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import {
   ContextMenu,
@@ -51,8 +51,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import TextPromptDialog from "../components/TextPromptDialog";
 import "../board.css"; // reuse .ctx-menu styling scope (Board still uses it)
 import "../folders.css";
 
@@ -172,6 +183,10 @@ export default function Folders({
   const [tagMergeDialog, setTagMergeDialog] = useState<TagMergeDialog>(null);
   const [tagMergeSurvivor, setTagMergeSurvivor] = useState<string>("");
 
+  const [renameCollDialog, setRenameCollDialog] = useState<CollectionSummary | null>(null);
+  const [renameTagDialog, setRenameTagDialog] = useState<TagCount | null>(null);
+  const [deleteTagDialog, setDeleteTagDialog] = useState<TagCount | null>(null);
+
   const overviewQ = useFolderOverview();
   const tagsQ = useTagsWithCounts();
   const overview = overviewQ.data;
@@ -247,10 +262,10 @@ export default function Folders({
   };
   const header = contentHeaderLabel();
 
-  const renameCollection = async (c: CollectionSummary) => {
-    const name = window.prompt("Rename folder:", c.name);
-    if (!name || !name.trim() || name === c.name) return;
-    await api.renameCollection(c.id, name.trim());
+  const renameCollection = (c: CollectionSummary) => setRenameCollDialog(c);
+  const confirmRenameCollection = async (name: string) => {
+    if (!renameCollDialog || name === renameCollDialog.name) return;
+    await api.renameCollection(renameCollDialog.id, name);
     invalidateObjectViews(qc);
     showToast("Renamed");
   };
@@ -308,17 +323,20 @@ export default function Folders({
       return s;
     });
 
-  const renameTag = async (t: TagCount) => {
-    const name = window.prompt("Rename tag:", t.name);
-    if (!name || !name.trim() || name === t.name) return;
-    const result = await renameTagM.mutateAsync({ id: t.id, name: name.trim() });
-    showToast(result.id === t.id ? "Tag renamed" : `Merged into existing tag "${result.name}"`);
+  const renameTag = (t: TagCount) => setRenameTagDialog(t);
+  const confirmRenameTag = async (name: string) => {
+    if (!renameTagDialog || name === renameTagDialog.name) return;
+    const result = await renameTagM.mutateAsync({ id: renameTagDialog.id, name });
+    showToast(result.id === renameTagDialog.id ? "Tag renamed" : `Merged into existing tag "${result.name}"`);
   };
 
-  const deleteTag = (t: TagCount) => {
-    if (!window.confirm(`Delete tag "${t.name}"? Removes it from ${t.count} object(s).`)) return;
+  const deleteTag = (t: TagCount) => setDeleteTagDialog(t);
+  const confirmDeleteTag = () => {
+    if (!deleteTagDialog) return;
+    const t = deleteTagDialog;
     deleteTagM.mutate(t.id, { onSuccess: () => showToast("Tag deleted") });
     if (selection.kind === "tag" && selection.tagId === t.id) setSelection({ kind: "unfiled" });
+    setDeleteTagDialog(null);
   };
 
   const openTagMerge = () => {
@@ -545,9 +563,7 @@ export default function Folders({
         </div>
       </div>
 
-      {inspectorId && (
-        <Inspector objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
-      )}
+      <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
 
       {/* Merge Collection dialog */}
       <Dialog open={!!mergeCollDialog} onOpenChange={(o) => !o && setMergeCollDialog(null)}>
@@ -632,6 +648,43 @@ export default function Folders({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <TextPromptDialog
+        open={!!renameCollDialog}
+        onOpenChange={(o) => !o && setRenameCollDialog(null)}
+        title="Rename folder"
+        initialValue={renameCollDialog?.name ?? ""}
+        confirmLabel="Rename"
+        onConfirm={(name) => void confirmRenameCollection(name)}
+      />
+      <TextPromptDialog
+        open={!!renameTagDialog}
+        onOpenChange={(o) => !o && setRenameTagDialog(null)}
+        title="Rename tag"
+        initialValue={renameTagDialog?.name ?? ""}
+        confirmLabel="Rename"
+        onConfirm={(name) => void confirmRenameTag(name)}
+      />
+
+      <AlertDialog open={!!deleteTagDialog} onOpenChange={(o) => !o && setDeleteTagDialog(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete tag "{deleteTagDialog?.name}"?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes it from {deleteTagDialog?.count} object(s). This can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40"
+              onClick={confirmDeleteTag}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

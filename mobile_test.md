@@ -49,6 +49,7 @@ What to click through and check on the Android app, phase by phase. For install/
 ## Timeline tab
 
 - [ ] Bucketed Today/Yesterday/This Week/month/year in **local time** — a capture a minute after midnight lands in Today.
+- [ ] **Vertical timeline UI**: continuous spine down the left, one tinted type-icon node per entry (note/voice memo/image/etc. each get their own icon + earthy tint), floating card with serif title, a body/AI-summary snippet line, and a `TYPE · time` meta row. Sticky serif date headers carry a per-bucket count badge. Rows fade/slide in on load (staggered). Empty vault shows the clock empty-state, not bare text. Tapping a **note** still opens it; other types are non-navigable for now.
 
 ## Search tab
 

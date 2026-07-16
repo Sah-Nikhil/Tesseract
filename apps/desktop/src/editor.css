@@ -109,8 +109,11 @@
 .tt-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 6px 0;
+  align-items: center;
+  gap: 4px;
+  /* Room for the shadcn ToggleGroup focus ring (3px): a flush 0-padding edge
+     clipped the first button's ring/corner when the bar stuck to the scroll top. */
+  padding: 8px 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 12px;
   position: sticky;
@@ -118,28 +121,10 @@
   background: var(--card);
   z-index: 1;
 }
-.tt-toolbar button {
-  border: 1px solid transparent;
-  background: none;
-  padding: 4px 8px;
-  border-radius: calc(var(--radius) - 6px);
-  cursor: pointer;
-  font-size: 13px;
-  min-width: 30px;
-  color: var(--foreground);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.tt-toolbar button:hover {
-  background: var(--secondary);
-}
-.tt-toolbar button.active {
-  background: var(--accent-subtle);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
-}
+/* Button styling now comes from shadcn ToggleGroup / Button (see Toolbar.tsx);
+   the old `.tt-toolbar button` overrides were removed so they don't win over it. */
 .tt-toolbar .sep {
+  align-self: stretch;
   width: 1px;
   background: var(--border);
   margin: 2px 4px;

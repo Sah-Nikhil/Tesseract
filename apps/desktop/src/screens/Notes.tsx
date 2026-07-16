@@ -11,7 +11,7 @@ import {
 } from "../lib/queries";
 import { EMPTY_DOC, summarize } from "../lib/tiptap";
 import NoteEditor from "../components/NoteEditor";
-import Inspector from "../components/Inspector";
+import { AnimatedInspector } from "../components/Inspector";
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -289,7 +289,11 @@ export default function Notes({
                 </Button>
               </span>
             </header>
-            <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px" }}>
+            {/* overflow-x hidden (not the default that `overflowY:auto` promotes to
+                `auto`): a wide note otherwise gave the pane horizontal scroll, and the
+                vertically-sticky toolbar drifted left + clipped its first button when
+                scrolled right. Wide code/tables scroll inside their own boxes. */}
+            <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "16px 24px" }}>
               <NoteEditor
                 key={selected.id}
                 note={selected}
@@ -304,14 +308,14 @@ export default function Notes({
         )}
       </main>
 
-      {inspectorOpen && inspectorId && (
-        <Inspector
-          objectId={inspectorId}
-          onClose={() => setInspectorOpen(false)}
-          onNavigate={navigateFromInspector}
-          onOpenInsights={onOpenInsights}
-        />
-      )}
+      <AnimatedInspector
+        open={inspectorOpen && inspectorId !== null}
+        objectId={inspectorId}
+        onClose={() => setInspectorOpen(false)}
+        onNavigate={navigateFromInspector}
+        onOpenInsights={onOpenInsights}
+      />
+
     </div>
   );
 }

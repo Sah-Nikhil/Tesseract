@@ -16,7 +16,7 @@ import {
 } from "../lib/queries";
 import { objectLabel } from "../lib/search";
 import { summarize } from "../lib/tiptap";
-import Inspector from "../components/Inspector";
+import { AnimatedInspector } from "../components/Inspector";
 
 const RELATIONSHIP_TYPES: RelationshipType[] = [
   "relatedTo",
@@ -312,13 +312,12 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
           )}
         </div>
       </div>
-      {inspectorId && (
-        <Inspector
-          objectId={inspectorId}
-          onClose={() => setInspectorId(null)}
-          onNavigate={(peer) => setInspectorId(peer.id)}
-        />
-      )}
+      <AnimatedInspector
+        open={inspectorId !== null}
+        objectId={inspectorId}
+        onClose={() => setInspectorId(null)}
+        onNavigate={(peer) => setInspectorId(peer.id)}
+      />
     </div>
   );
 }

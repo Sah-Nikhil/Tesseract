@@ -223,6 +223,7 @@ Not a numbered ROADMAP phase (same interstitial pattern as v0.7.5). Full desktop
 | ~~Hard-delete data loss (no undo)~~ | ✅ fixed (v0.8.5 — soft delete + Trash view restore/purge-now) |
 | ~~Merge-loser was a hard delete~~ | ✅ fixed (v0.8.5 D8 — merge-loser now trashes, restorable) |
 | ~~Native drag-drop not firing~~ | ✅ fixed + verified (root cause: Windows UIPI blocks drag-drop into an elevated process — run dev unelevated) |
+| ~~Drag-drop import leaves a "ghost" Object (title shows in Inbox/Folders, can't open; "Import failed" toast)~~ | ✅ fixed (`import_files_core` now wraps insert+copy in a transaction so a copy failure rolls back the Object instead of orphaning it; `persist_attachment*` + `open_vault` self-heal a missing `attachments/` dir — the likely copy-failure cause). Regression-tested; production repro not yet re-confirmed on device. |
 | ~~Notes-screen note not on Inbox until restart~~ | ✅ fixed (create passes inbox canvasId) |
 | ~~Cross-screen cache staleness~~ | ✅ fixed (central invalidateObjectViews) |
 | Editor-render + save + board GUI verification | **none — needs your manual confirmation** |

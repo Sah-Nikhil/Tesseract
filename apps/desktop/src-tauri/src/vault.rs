@@ -182,6 +182,10 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
 }
 
 fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), String> {
+    // Self-heal: only first-run choose_vault created `attachments/`. A vault opened from
+    // a saved config (or made by an older build / by hand) may lack it, which would make
+    // every file import fail on a missing directory. Ensure it exists on every open.
+    let _ = fs::create_dir_all(dir.join("attachments"));
     let conn = crate::db::open(&dir.join("tesseract.db")).map_err(|e| e.to_string())?;
     // Bootstrap the Inbox canvas + backfill canvas-less Objects (v0.3, D2). Idempotent.
     crate::commands::canvas::ensure_inbox(&conn).map_err(|e| e.to_string())?;

@@ -107,7 +107,12 @@ export default function App() {
     );
 
   return (
-    <div style={{ display: "flex", height: "100vh" }}>
+    // overflow:hidden — the app shell is a fixed 100vh viewport (screens own their
+    // internal scroll). It also masks the Inspector's slide-in-from-right: without it
+    // the panel's brief 16px overshoot past the right edge spawned a transient
+    // horizontal scrollbar, whose appear/disappear shifted the whole layout (the
+    // "bounce"). Clipped here, the panel just emerges cleanly from the edge.
+    <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
       <nav className="rail">
         <button
           className={route === "board" ? "active" : ""}

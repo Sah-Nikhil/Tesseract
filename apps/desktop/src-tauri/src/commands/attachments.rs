@@ -59,6 +59,9 @@ pub(crate) fn persist_attachment(
     let rel = format!("attachments/{id}.{}", ext_for_mime(mime));
     let abs = vault.join(&rel);
 
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     fs::write(&abs, bytes).map_err(|e| e.to_string())?;
     let now = now_ms();
     insert_attachment(conn, &id, object_id, &rel, mime, now)?;
@@ -92,6 +95,9 @@ pub(crate) fn persist_attachment_from_path(
     let rel = format!("attachments/{id}.{ext}");
     let abs = vault.join(&rel);
 
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     fs::copy(src, &abs).map_err(|e| e.to_string())?;
     let now = now_ms();
     insert_attachment(conn, &id, object_id, &rel, mime, now)?;
