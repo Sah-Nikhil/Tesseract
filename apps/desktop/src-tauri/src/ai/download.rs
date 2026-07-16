@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{Seek, Write};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +23,31 @@ pub struct DownloadProgress {
 
 fn emit(app: &AppHandle, p: DownloadProgress) {
     let _ = app.emit("model-download-progress", p);
+}
+
+/// Check-and-clear this download's abort flag. `cancel_download` sets it; the
+/// streaming loop drains it every chunk so a stale abort from an earlier run
+/// can't cancel a fresh re-download of the same model. Returns true if the user
+/// asked to abort since the last check.
+fn take_cancel(app: &AppHandle, key: &str) -> bool {
+    app.state::<crate::vault::AppState>()
+        .cancel_downloads
+        .lock()
+        .unwrap()
+        .remove(key)
+}
+
+/// User pressed Abort on a downloading model (or the llama-server binary). Sets a
+/// flag the in-flight `download_model` / `download_llama_server` loop reads on its
+/// next chunk — it then discards the partial file and returns an "aborted" error.
+/// No-op if nothing is currently downloading that key.
+#[tauri::command]
+pub fn cancel_download(app: AppHandle, slot: String, model_id: String) {
+    app.state::<crate::vault::AppState>()
+        .cancel_downloads
+        .lock()
+        .unwrap()
+        .insert(format!("{slot}:{model_id}"));
 }
 
 /// Download every file of a registry model into its slot dir. Long-running command;
@@ -44,6 +69,11 @@ pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> R
             free / 1_048_576
         ));
     }
+
+    // Clear any abort flag left over from a previous (aborted) attempt so it can't
+    // cancel this fresh download before it starts.
+    let cancel_key = format!("{slot}:{model_id}");
+    take_cancel(&app, &cancel_key);
 
     let client = reqwest::Client::new();
     for f in spec.files {
@@ -87,6 +117,16 @@ pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> R
         let mut stream = resp.bytes_stream();
         let mut last_emit = std::time::Instant::now();
         while let Some(chunk) = stream.next().await {
+            if take_cancel(&app, &cancel_key) {
+                drop(file);
+                std::fs::remove_file(&part_path).ok(); // discard the partial
+                let msg = format!("download of {} aborted", f.filename);
+                emit(&app, DownloadProgress {
+                    slot: slot.clone(), model_id: model_id.clone(), file: f.filename.into(),
+                    downloaded, total, done: false, error: Some(msg.clone()),
+                });
+                return Err(msg);
+            }
             let chunk = chunk.map_err(|e| e.to_string())?;
             file.write_all(&chunk).map_err(|e| e.to_string())?;
             downloaded += chunk.len() as u64;
@@ -146,6 +186,10 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
         .ok_or("could not resolve app data dir")?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
 
+    // Clear a stale abort flag from a previous attempt (see download_model).
+    let cancel_key = format!("{SLOT}:{MODEL_ID}");
+    take_cancel(&app, &cancel_key);
+
     let client = reqwest::Client::new();
 
     // GitHub API requires a User-Agent; pick the Windows Vulkan build (works on the
@@ -181,6 +225,13 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
     let mut stream = resp.bytes_stream();
     let mut last_emit = std::time::Instant::now();
     while let Some(chunk) = stream.next().await {
+        if take_cancel(&app, &cancel_key) {
+            drop(file);
+            std::fs::remove_file(&zip_path).ok(); // discard the partial
+            let msg = "llama-server download aborted".to_string();
+            emit_err(&app, &asset_name, msg.clone());
+            return Err(msg);
+        }
         let chunk = chunk.map_err(|e| e.to_string())?;
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         downloaded += chunk.len() as u64;

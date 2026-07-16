@@ -62,11 +62,30 @@ export function modelFileSize(descriptor: ModelDescriptor): number {
 // In-flight downloads, keyed by model. Dedupes concurrent ensureModel calls (e.g.
 // a manual install from Settings while the capture pipeline lazily downloads the
 // same file) onto a single download task, and fans progress out to every caller.
-const downloads = new Map<ModelKey, { promise: Promise<string>; listeners: Set<ProgressListener> }>()
+// The AbortController drives cancellation — its signal is handed to the native
+// download task, so aborting it stops the transfer and rejects downloadAsync().
+const downloads = new Map<
+  ModelKey,
+  { promise: Promise<string>; listeners: Set<ProgressListener>; controller: AbortController }
+>()
 
 /** Whether a download is currently running for this model. */
 export function isModelDownloading(key: ModelKey): boolean {
   return downloads.has(key)
+}
+
+/** True if an error is an AbortError from a user-triggered cancel. */
+export function isAbortError(e: unknown): boolean {
+  return e instanceof Error && e.name === 'AbortError'
+}
+
+/**
+ * Abort an in-flight download. The native task stops and its promise rejects with
+ * an AbortError; downloadModel's catch discards the partial file. No-op if nothing
+ * is downloading for this model.
+ */
+export function abortDownload(key: ModelKey): void {
+  downloads.get(key)?.controller.abort()
 }
 
 /**
@@ -92,16 +111,18 @@ export async function ensureModel(
 
   const listeners = new Set<ProgressListener>()
   if (onProgress) listeners.add(onProgress)
-  const promise = downloadModel(descriptor, (p) => {
+  const controller = new AbortController()
+  const promise = downloadModel(descriptor, controller.signal, (p) => {
     for (const l of listeners) l(p)
   }).finally(() => downloads.delete(descriptor.key))
-  downloads.set(descriptor.key, { promise, listeners })
+  downloads.set(descriptor.key, { promise, listeners, controller })
   return promise
 }
 
 /** The actual one-shot download. Always preceded by the ensureModel dedupe guard. */
 async function downloadModel(
   descriptor: ModelDescriptor,
+  signal: AbortSignal,
   onProgress: ProgressListener,
 ): Promise<string> {
   MODELS_DIR.create({ idempotent: true, intermediates: true })
@@ -113,6 +134,7 @@ async function downloadModel(
   }
 
   const task = File.createDownloadTask(descriptor.url, dest, {
+    signal,
     onProgress: ({ bytesWritten, totalBytes }) => {
       const total = totalBytes && totalBytes > 0 ? totalBytes : descriptor.approxBytes
       onProgress({
@@ -124,7 +146,16 @@ async function downloadModel(
     },
   })
 
-  const file = await task.downloadAsync()
+  let file: File | null
+  try {
+    file = await task.downloadAsync()
+  } catch (e) {
+    // On abort (or any transport failure) the native task may leave a partial file
+    // behind — discard it so a later retry starts clean, then rethrow so callers
+    // can distinguish an AbortError from a real failure.
+    if (dest.exists) dest.delete()
+    throw e
+  }
   if (!file || !file.exists || file.size === 0) {
     throw new Error(`Download produced no file for ${descriptor.fileName}`)
   }

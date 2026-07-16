@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   ExternalLink,
   ChevronDown,
+  CircleStop,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -104,6 +105,9 @@ function ModelRow({
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Set the instant Abort is pressed so download()'s catch treats the resulting
+  // rejection as a deliberate cancel (no error banner) rather than a failure.
+  const abortedRef = useRef(false);
 
   const downloading = busy && progress && !progress.done;
   const pct =
@@ -114,14 +118,22 @@ function ModelRow({
   const download = async () => {
     setBusy(true);
     setErr(null);
+    abortedRef.current = false;
     try {
       await api.downloadModel(slot, model.id);
     } catch (e) {
-      setErr(String(e));
+      if (abortedRef.current) setErr(null);
+      else setErr(String(e));
     } finally {
+      abortedRef.current = false;
       setBusy(false);
       onChanged();
     }
+  };
+
+  const abort = async () => {
+    abortedRef.current = true;
+    await api.cancelDownload(slot, model.id);
   };
 
   const remove = async () => {
@@ -154,8 +166,19 @@ function ModelRow({
             </Button>
           </>
         ) : downloading ? (
-          <span style={{ color: "var(--muted-foreground)", fontSize: 12, whiteSpace: "nowrap" }}>
-            {pct != null ? `${pct}%` : "…"}
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ color: "var(--muted-foreground)", fontSize: 12, whiteSpace: "nowrap" }}>
+              {pct != null ? `${pct}%` : "…"}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground hover:text-destructive"
+              title={`Abort download of ${model.label}`}
+              onClick={() => void abort()}
+            >
+              <CircleStop />
+            </Button>
           </span>
         ) : (
           <Button variant="outline" size="xs" onClick={() => void download()} disabled={busy}>
@@ -356,6 +379,14 @@ function ModelsSection() {
               <ProgressBar
                 pct={serverProgress.total > 0 ? Math.min(100, Math.round((serverProgress.downloaded / serverProgress.total) * 100)) : null}
               />
+              <Button
+                variant="ghost"
+                size="xs"
+                className="mt-2 text-muted-foreground hover:text-destructive"
+                onClick={() => void api.cancelDownload("server", "llama-server")}
+              >
+                <CircleStop /> Abort
+              </Button>
             </div>
           )}
         </div>

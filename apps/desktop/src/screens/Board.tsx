@@ -477,7 +477,20 @@ export default function Board({
         void api
           .importFilesToVault(paths, inbox, w.x, w.y)
           .then(refresh)
-          .catch((e) => showToast(`Import failed: ${String(e)}`));
+          .catch((e) => {
+            const msg = `Import failed: ${String(e)}`;
+            console.error("[tesseract]", msg, paths);
+            // Sticky + copyable, unlike showToast: an import failure carries the OS error
+            // string that says *why* the copy failed, and a 4s auto-dismissing toast threw
+            // it away before it could be read or reported.
+            toast.error(msg, {
+              duration: Infinity,
+              action: {
+                label: "Copy",
+                onClick: () => void navigator.clipboard.writeText(msg),
+              },
+            });
+          });
       })
       .then((f) => {
         if (disposed) f();

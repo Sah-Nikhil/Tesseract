@@ -4,6 +4,8 @@ import {
   ensureModel,
   isModelDownloaded,
   isModelDownloading,
+  isAbortError,
+  abortDownload,
   modelFileSize,
   deleteModel,
   MODELS,
@@ -124,11 +126,18 @@ export function useModels() {
           sizeBytes: modelFileSize(descriptor),
         })
       } catch (e) {
-        patch(key, { downloading: false, error: message(e) })
+        // A user-triggered abort isn't a failure — reset the row, no error banner.
+        if (isAbortError(e)) patch(key, { downloading: false, fraction: 0, error: null })
+        else patch(key, { downloading: false, error: message(e) })
       }
     },
     [patch, wifiOnly],
   )
+
+  /** Abort an in-flight download; install()'s catch resets the row on rejection. */
+  const abort = useCallback((key: UiModelKey) => {
+    abortDownload(key)
+  }, [])
 
   const remove = useCallback(
     (key: UiModelKey) => {
@@ -139,5 +148,5 @@ export function useModels() {
   )
 
   const models = UI_MODELS.map((d) => statuses[d.key])
-  return { models, install, remove, refresh, wifiOnly, setWifiOnly }
+  return { models, install, abort, remove, refresh, wifiOnly, setWifiOnly }
 }

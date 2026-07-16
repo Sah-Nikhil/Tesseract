@@ -177,6 +177,12 @@ export const downloadLlamaServer = () => invoke<void>("download_llama_server");
 export const deleteModel = (slot: string, modelId: string) =>
   invoke<void>("delete_model", { slot, modelId });
 
+// Abort an in-flight download (a model, or the llama-server binary keyed
+// slot="server", modelId="llama-server"). Rust stops at the next chunk, discards
+// the partial file, and the download_* promise rejects with an "aborted" error.
+export const cancelDownload = (slot: string, modelId: string) =>
+  invoke<void>("cancel_download", { slot, modelId });
+
 export const pendingJobsCount = () => invoke<number>("pending_jobs_count");
 
 // --- Relationships & tags (v0.6) ---

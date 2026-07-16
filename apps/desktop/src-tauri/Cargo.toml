@@ -29,7 +29,7 @@ uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 # v0.4 Sync: text embeddings via a bundled llama-server subprocess (HTTP), content
 # hashing for embed-staleness, async process/timer management.
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["process", "time", "sync", "rt", "rt-multi-thread", "macros", "io-util", "net", "fs"] }
 # v0.5 generative layer: streamed model downloads, image base64 for VLM captioning,

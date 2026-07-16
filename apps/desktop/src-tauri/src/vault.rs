@@ -29,6 +29,11 @@ pub struct AppState {
     /// tick so `backup::poll_removable_drives` only fires the banner event on a
     /// genuinely *new* connection, not every 5s while one stays plugged in.
     pub known_removable: Mutex<std::collections::HashSet<String>>,
+    /// Model downloads the user has asked to abort, keyed "{slot}:{model_id}"
+    /// (e.g. "text:embeddinggemma-300m-q8", "server:llama-server"). Set by
+    /// `cancel_download`; the streaming download loop drains its own key each
+    /// chunk and bails, so the flag never lingers into a later re-download.
+    pub cancel_downloads: Mutex<std::collections::HashSet<String>>,
 }
 
 impl AppState {
@@ -45,6 +50,7 @@ impl AppState {
             server_handle: Mutex::new(None),
             mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),
+            cancel_downloads: Mutex::new(std::collections::HashSet::new()),
         }
     }
 }

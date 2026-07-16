@@ -127,6 +127,7 @@ pub fn run() {
             ai::download::download_model,
             ai::download::download_llama_server,
             ai::download::delete_model,
+            ai::download::cancel_download,
             jobs::pending_jobs_count,
             commands::relationships::create_relationship,
             commands::relationships::delete_relationship,

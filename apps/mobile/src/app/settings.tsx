@@ -19,10 +19,12 @@ function formatBytes(bytes: number): string {
 function ModelRow({
   status,
   onInstall,
+  onAbort,
   onRemove,
 }: {
   status: ModelStatus;
   onInstall: (allowCellular?: boolean) => void;
+  onAbort: () => void;
   onRemove: () => void;
 }) {
   const label = status.descriptor.key === 'whisperTurbo' ? 'Whisper (transcription)' : 'Qwen3-1.7B (drafting)';
@@ -48,6 +50,11 @@ function ModelRow({
             <Text className="text-foreground text-sm">Download anyway</Text>
           </Pressable>
         )}
+        {status.downloading && (
+          <Pressable onPress={onAbort} className="bg-muted rounded-full px-3 py-1.5">
+            <Text className="text-foreground text-sm">Abort</Text>
+          </Pressable>
+        )}
         {status.downloaded && (
           <Pressable onPress={onRemove} className="bg-muted rounded-full px-3 py-1.5">
             <Text className="text-foreground text-sm">Delete</Text>
@@ -61,7 +68,7 @@ function ModelRow({
 export default function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { models, install, remove, wifiOnly, setWifiOnly } = useModels();
+  const { models, install, abort, remove, wifiOnly, setWifiOnly } = useModels();
 
   return (
     <ScrollView className="flex-1 bg-background">
@@ -85,6 +92,7 @@ export default function SettingsScreen() {
             key={status.descriptor.key}
             status={status}
             onInstall={(allowCellular) => install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular)}
+            onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
             onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
           />
         ))}
