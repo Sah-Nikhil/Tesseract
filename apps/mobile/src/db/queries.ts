@@ -1,12 +1,4 @@
-import type {
-  Attachment,
-  Collection,
-  ContentFormat,
-  ObjectSource,
-  ObjectType,
-  Tag,
-  TesseractObject,
-} from '@tesseract/shared';
+import type { Attachment, Collection, ObjectSource, ObjectType, Tag, TesseractObject } from '@tesseract/shared';
 import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
