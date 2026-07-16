@@ -228,6 +228,17 @@ pub fn save_attachment(
     persist_attachment(conn, &vault, &object_id, &bytes, &mime)
 }
 
+/// v0.13: desktop IPC wrapper around the v0.10 HTTP-only `list_for_object_core` —
+/// the markdown codec (`src/lib/markdown.ts`) needs an object's attachments to
+/// resolve `tsr-att:` image URIs when loading a markdown note.
+#[tauri::command]
+pub fn list_attachments(state: State<AppState>, object_id: String) -> Result<Vec<Attachment>, String> {
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    list_for_object_core(conn, &vault, &object_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

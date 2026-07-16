@@ -11,13 +11,21 @@ import { unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
 
-function ReadOnlyNote({ content, reasons }: { content: string | null; reasons: string[] }) {
+function ReadOnlyNote({
+  content,
+  reasons,
+  bannerText,
+}: {
+  content: string | null;
+  reasons: string[];
+  bannerText?: string;
+}) {
   return (
     <View className="flex-1">
       <View className="bg-muted px-4 py-2">
         <Text className="text-muted-foreground text-xs">
-          This note has {reasons.join(' and ')} — not yet editable on mobile (v0.11). Open it on desktop to edit;
-          nothing here will be changed or lost.
+          {bannerText ??
+            `This note has ${reasons.join(' and ')} — not yet editable on mobile (v0.11). Open it on desktop to edit; nothing here will be changed or lost.`}
         </Text>
       </View>
       <ScrollView className="flex-1 px-4 py-3">
@@ -79,7 +87,14 @@ export default function NoteDetailScreen() {
     );
   }
 
-  const reasons = unsupportedContentReasons(note.content);
+  // v0.13, ADR-0016: a markdown-format note's `content` is raw markdown, not
+  // Tiptap JSON — `unsupportedContentReasons` would wrongly read it as "nothing
+  // tentap-specific to worry about" (it treats any non-JSON string as plain text,
+  // the voice-memo/bookmark case) and hand the raw string to tentap as editable
+  // content, corrupting it. Gate on contentFormat first; no markdown editing on
+  // mobile this phase (D-user-3 scope cut) — desktop owns the codec.
+  const isMarkdown = note.contentFormat === 'markdown';
+  const reasons = isMarkdown ? ['markdown formatting'] : unsupportedContentReasons(note.content);
   const title = titleDraft ?? note.title ?? note.aiTitle ?? '';
 
   const onTitleBlur = async () => {
@@ -107,7 +122,11 @@ export default function NoteDetailScreen() {
         />
       </View>
       {reasons.length > 0 ? (
-        <ReadOnlyNote content={note.content} reasons={reasons} />
+        <ReadOnlyNote
+          content={note.content}
+          reasons={reasons}
+          bannerText={isMarkdown ? 'Markdown note — edit on desktop.' : undefined}
+        />
       ) : (
         <EditableNote id={note.id} content={note.content} />
       )}

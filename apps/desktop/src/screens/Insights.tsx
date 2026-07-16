@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type {
   DuplicatePayload,
+  ImportPlacementPayload,
   Insight,
   RelationshipSuggestionPayload,
   RelationshipType,
@@ -35,7 +36,7 @@ function fmtDate(ts: number): string {
 }
 
 function snippetOf(o: TesseractObject): string {
-  return o.aiSummary ?? summarize(o.content).snippet;
+  return o.aiSummary ?? summarize(o.content, o.contentFormat).snippet;
 }
 
 const cardStyle: React.CSSProperties = {
@@ -50,6 +51,7 @@ const kindLabel: Record<string, string> = {
   duplicate: "Possible duplicate",
   relationship_suggestion: "Related notes",
   tag_duplicate: "Duplicate tags",
+  import_placement: "Imported placement",
 };
 
 const previewBox: React.CSSProperties = {
@@ -260,6 +262,47 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
   );
 }
 
+// v0.13 D8: one card per imported folder-Collection per import batch (not per
+// note — a 1000-note vault mustn't create 1000 cards). Custom Approve/Dismiss
+// labels for this kind only, so it's a standalone card rather than a CardShell
+// variant (CardShell's Dismiss button text is fixed across every other kind).
+function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavigate: (id: string) => void }) {
+  const payload = insight.payload as ImportPlacementPayload;
+  const approve = useApproveInsight();
+  const dismiss = useDismissInsight();
+  const previewIds = payload.objectIds.slice(0, 3);
+  const remaining = payload.objectIds.length - previewIds.length;
+
+  return (
+    <div style={cardStyle}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span className="section-label">{kindLabel.import_placement}</span>
+      </div>
+      <div style={{ fontSize: 13, marginBottom: 6 }}>
+        <strong>{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
+        <strong>{payload.collectionName}</strong>
+      </div>
+      {previewIds.length > 0 && (
+        <ul style={{ margin: "0 0 8px", paddingLeft: 18, fontSize: 12, color: "var(--muted-foreground)" }}>
+          {previewIds.map((id) => (
+            <li key={id} style={{ cursor: "pointer" }} onClick={() => onNavigate(id)}>
+              <ObjectRadioLabel id={id} />
+            </li>
+          ))}
+          {remaining > 0 && <li>and {remaining} more…</li>}
+        </ul>
+      )}
+      <div style={{ display: "flex", gap: 6 }}>
+        <button onClick={() => approve.mutate({ id: insight.id, options: {} })}>Keep placement (pin)</button>
+        <button onClick={() => dismiss.mutate(insight.id)}>Let Sync decide</button>
+      </div>
+      {approve.isError && (
+        <div style={{ color: "var(--destructive)", fontSize: 12, marginTop: 6 }}>Couldn't apply — try again.</div>
+      )}
+    </div>
+  );
+}
+
 // Top-level Insights feed (v0.7 §5.3). Suggest-only: nothing here mutates an Object
 // or tag except through an explicit approve action (ADR-0003, D2). Owns its own
 // Inspector instance (same self-contained pattern as Board.tsx) so a card's preview
@@ -275,6 +318,9 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
     if (insight.kind === "relationship_suggestion") {
       const p = insight.payload as RelationshipSuggestionPayload;
       return p.from === objectId || p.to === objectId;
+    }
+    if (insight.kind === "import_placement") {
+      return (insight.payload as ImportPlacementPayload).objectIds.includes(objectId);
     }
     return false;
   };
@@ -305,6 +351,8 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
                   return <RelationshipCard key={insight.id} insight={insight} onNavigate={setInspectorId} />;
                 case "tag_duplicate":
                   return <TagDuplicateCard key={insight.id} insight={insight} />;
+                case "import_placement":
+                  return <ImportPlacementCard key={insight.id} insight={insight} onNavigate={setInspectorId} />;
                 default:
                   return null; // collection_suggestion never fires this phase (out of scope)
               }

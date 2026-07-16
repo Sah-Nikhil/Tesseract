@@ -13,7 +13,9 @@ macro_rules! conn {
     }};
 }
 
-fn normalize(name: &str) -> String {
+/// v0.13: `pub(crate)` so the Obsidian importer (`obsidian::mod`) can apply the
+/// exact same tag-name normalization for its direct (non-pinning) tag writes (D13).
+pub(crate) fn normalize(name: &str) -> String {
     name.trim().to_lowercase()
 }
 

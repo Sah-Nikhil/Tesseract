@@ -20,6 +20,9 @@ pub struct AppState {
     pub image_embedder: tokio::sync::Mutex<Option<crate::models_host::ImageEmbedder>>,
     pub sync_running: std::sync::atomic::AtomicBool,
     pub draining: std::sync::atomic::AtomicBool,
+    /// v0.13: guards `import_obsidian_vault` (mirrors `sync_running`'s swap-and-check)
+    /// so a second import can't start mid-transaction.
+    pub import_running: std::sync::atomic::AtomicBool,
     /// v0.10 D1: the running axum server task, if "Phone sync" is enabled — aborted
     /// by the Settings toggle / app shutdown.
     pub server_handle: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
@@ -47,6 +50,7 @@ impl AppState {
             image_embedder: tokio::sync::Mutex::new(None),
             sync_running: std::sync::atomic::AtomicBool::new(false),
             draining: std::sync::atomic::AtomicBool::new(false),
+            import_running: std::sync::atomic::AtomicBool::new(false),
             server_handle: Mutex::new(None),
             mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),

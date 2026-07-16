@@ -58,6 +58,13 @@ export default function App() {
     setRoute("insights");
   };
 
+  // v0.13 D9: the sync-gate dialog's "Review now" and the import summary dialog's
+  // "Review placements" both jump to an unfiltered Insights feed.
+  const openInsights = () => {
+    setInsightsFilterId(null);
+    setRoute("insights");
+  };
+
   const openFromNote = (id: string) => {
     setOpenNoteId(id);
     setRoute("notes");
@@ -204,9 +211,14 @@ export default function App() {
       </nav>
       <div style={{ flex: 1, minWidth: 0 }}>
         {route === "board" ? (
-          <Board onOpenNote={openFromNote} onOpenDrawing={openFromDrawing} onOpenInsights={openInsightsFor} />
+          <Board
+            onOpenNote={openFromNote}
+            onOpenDrawing={openFromDrawing}
+            onOpenInsights={openInsightsFor}
+            onNavigateToInsights={openInsights}
+          />
         ) : route === "settings" ? (
-          <Settings />
+          <Settings onNavigateToInsights={openInsights} />
         ) : route === "insights" ? (
           <Insights filterObjectId={insightsFilterId} />
         ) : route === "trash" ? (

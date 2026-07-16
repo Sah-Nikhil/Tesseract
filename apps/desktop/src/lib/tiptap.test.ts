@@ -71,4 +71,15 @@ describe("tiptap", () => {
   test("v0_6 wikilinkTargets: doc with no wikilinks returns empty array", () => {
     expect(wikilinkTargets(parseContent("plain"))).toEqual([]);
   });
+
+  test("v0_13 summarize: markdown format strips syntax instead of treating the raw string as one text block", () => {
+    const { title, snippet } = summarize("# Ferrari strategy\n\nEarly **pit stop** notes", "markdown");
+    expect(title).toBe("Ferrari strategy");
+    expect(snippet).toBe("Early pit stop notes");
+  });
+
+  test("v0_13 summarize: default contentFormat stays 'tiptap' (existing callers unaffected)", () => {
+    const raw = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] });
+    expect(summarize(raw)).toEqual({ title: "hi", snippet: "" });
+  });
 });

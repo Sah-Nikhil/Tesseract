@@ -20,6 +20,7 @@ function obj(id: string, createdAt: number): TesseractObject {
     canvasY: null,
     deletedAt: null,
     aiEnrichedBy: null,
+    contentFormat: 'tiptap',
   };
 }
 

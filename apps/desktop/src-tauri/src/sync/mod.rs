@@ -99,12 +99,50 @@ fn dbscan(points: &[Vec<f32>], eps: f32, min_pts: usize) -> Vec<i32> {
     labels
 }
 
+/// v0.13 D9: pending Obsidian-import placements the user hasn't reviewed in Insights
+/// yet. Non-zero blocks Sync (below) unless overridden — Sync would otherwise file
+/// freshly-imported notes into clusters before the user ever saw where they landed.
+pub(crate) fn unreviewed_import_count(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM insights WHERE kind = 'import_placement' AND status = 'pending'",
+        [],
+        |r| r.get(0),
+    )
+}
+
+/// v0.13 D9: the gate itself, factored out of `run_sync` so it's unit-testable
+/// without an `AppHandle` (this file has no AppHandle test harness — see
+/// `test_support.rs`'s doc comment). `run_sync` calls this immediately after it wins
+/// the `sync_running` guard, before any model loading / clustering / embedding work.
+pub(crate) fn check_unreviewed_imports(conn: &Connection, allow: Option<bool>) -> Result<(), String> {
+    let n = unreviewed_import_count(conn).map_err(|e| e.to_string())?;
+    if n > 0 && allow != Some(true) {
+        return Err(format!("UNREVIEWED_IMPORTS:{n}"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn run_sync(app: AppHandle) -> Result<SyncSummary, String> {
+pub async fn run_sync(app: AppHandle, allow_unreviewed_imports: Option<bool>) -> Result<SyncSummary, String> {
     let state = app.state::<AppState>();
     if state.sync_running.swap(true, Ordering::SeqCst) {
         return Err("sync already running".into());
     }
+
+    // D9 gate: cheap pre-check, before any model loading / clustering / embedding
+    // work — must run before `do_sync` is even called, not inside it.
+    let gate: Result<(), String> = {
+        let guard = state.db.lock().unwrap();
+        match guard.as_ref() {
+            Some(conn) => check_unreviewed_imports(conn, allow_unreviewed_imports),
+            None => Err("vault not initialized".to_string()),
+        }
+    };
+    if let Err(e) = gate {
+        state.sync_running.store(false, Ordering::SeqCst);
+        return Err(e);
+    }
+
     let r = do_sync(&app).await;
     app.state::<AppState>()
         .sync_running
@@ -877,5 +915,89 @@ mod tests {
         assert_eq!(normalize_tag("  Ferrari!!  "), "ferrari");
         assert_eq!(normalize_tag("already-kebab"), "already-kebab");
         assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
+    }
+
+    fn insert_import_placement(conn: &Connection, id: &str, status: &str, object_ids: &[String]) {
+        let payload = serde_json::json!({
+            "batchId": "batch1",
+            "collectionId": "col1",
+            "collectionName": "Projects/Work",
+            "objectIds": object_ids,
+        });
+        conn.execute(
+            "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+             VALUES (?1, 'import_placement', ?2, ?3, ?4, 0)",
+            params![id, payload.to_string(), format!("dk-{id}"), status],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn v0_13_unreviewed_import_count_zero_when_none_pending() {
+        let v = TestVault::new();
+        assert_eq!(unreviewed_import_count(&v.conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn v0_13_unreviewed_import_count_reflects_pending_only() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let c = make_object(&v.conn, "note", "C");
+        insert_import_placement(&v.conn, "ins-pending-1", "pending", &[a.clone()]);
+        insert_import_placement(&v.conn, "ins-pending-2", "pending", &[b.clone()]);
+        insert_import_placement(&v.conn, "ins-dismissed", "dismissed", &[c.clone()]);
+        // A non-import_placement pending insight must not be counted.
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+                 VALUES ('ins-dup', 'duplicate', '{\"objectIds\":[]}', 'dk-dup', 'pending', 0)",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(unreviewed_import_count(&v.conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn v0_13_unreviewed_import_count_excludes_approved() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        insert_import_placement(&v.conn, "ins-approved", "approved", &[a]);
+        assert_eq!(unreviewed_import_count(&v.conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn v0_13_gate_blocks_sync_when_unreviewed_imports_pending() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        insert_import_placement(&v.conn, "ins-pending", "pending", &[a]);
+
+        let err_none = check_unreviewed_imports(&v.conn, None).unwrap_err();
+        assert_eq!(err_none, "UNREVIEWED_IMPORTS:1");
+
+        let err_false = check_unreviewed_imports(&v.conn, Some(false)).unwrap_err();
+        assert_eq!(err_false, "UNREVIEWED_IMPORTS:1");
+    }
+
+    #[test]
+    fn v0_13_gate_allows_sync_when_override_passed() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        insert_import_placement(&v.conn, "ins-pending", "pending", &[a]);
+
+        assert!(check_unreviewed_imports(&v.conn, Some(true)).is_ok());
+    }
+
+    #[test]
+    fn v0_13_gate_clears_after_import_placement_reviewed() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        insert_import_placement(&v.conn, "ins-pending", "pending", &[a]);
+        assert!(check_unreviewed_imports(&v.conn, None).is_err());
+
+        crate::insights::actions::dismiss_core(&v.conn, "ins-pending").unwrap();
+
+        assert!(check_unreviewed_imports(&v.conn, None).is_ok(), "gate must clear once the insight is reviewed");
     }
 }

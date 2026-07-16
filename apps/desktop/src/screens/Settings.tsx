@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Moon,
@@ -22,15 +23,25 @@ import {
   ExternalLink,
   ChevronDown,
   CircleStop,
+  FolderInput,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
+import type { ImportProgress, ImportSummary } from "@tesseract/shared";
 
 const SLOT_LABEL: Record<string, string> = {
   text: "Text embedding",
@@ -843,20 +854,126 @@ function QueueInspectorSection() {
   );
 }
 
+// --- Obsidian import (v0.13 D7/D10) ------------------------------------------
+
+const IMPORT_PHASE_LABEL: Record<ImportProgress["phase"], string> = {
+  scanning: "Scanning vault…",
+  notes: "Importing notes…",
+  links: "Resolving links…",
+  attachments: "Copying attachments…",
+  done: "Done",
+};
+
+function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const un = listen<ImportProgress>("obsidian-import-progress", (e) => setProgress(e.payload));
+    return () => {
+      void un.then((f) => f());
+    };
+  }, []);
+
+  const pickAndImport = async () => {
+    const selected = await openDialog({ directory: true, multiple: false });
+    if (!selected || typeof selected !== "string") return;
+    setBusy(true);
+    setProgress(null);
+    try {
+      const result = await api.importObsidianVault(selected);
+      setSummary(result);
+    } catch (e) {
+      toast.error(`Import failed: ${String(e)}`);
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const pct =
+    progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
+
+  return (
+    <>
+      <PageHeader
+        title="Import"
+        description="Bring an existing Obsidian vault in — notes, folders (as Collections), tags, wikilinks, and image embeds. Your original vault is never modified; imported notes land unpinned for review in Insights."
+      />
+      <div style={cardStyle}>
+        <Button size="sm" onClick={() => void pickAndImport()} disabled={busy}>
+          <FolderInput /> {busy ? "Importing…" : "Import Obsidian Vault…"}
+        </Button>
+
+        {busy && (
+          <div style={{ marginTop: 12 }}>
+            <ProgressBar pct={pct} />
+            <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 6 }}>
+              {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
+              {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
+              {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <Dialog open={summary !== null} onOpenChange={(o) => !o && setSummary(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Import complete</DialogTitle>
+            <DialogDescription>
+              {summary && (
+                <>
+                  {summary.notesImported} note{summary.notesImported === 1 ? "" : "s"} imported into{" "}
+                  {summary.collectionsCreated} collection{summary.collectionsCreated === 1 ? "" : "s"}.{" "}
+                  {summary.tagsApplied} tag{summary.tagsApplied === 1 ? "" : "s"} applied,{" "}
+                  {summary.attachmentsCopied} attachment{summary.attachmentsCopied === 1 ? "" : "s"} copied,{" "}
+                  {summary.linksResolved} link{summary.linksResolved === 1 ? "" : "s"} resolved
+                  {summary.linksUnresolved > 0 ? ` (${summary.linksUnresolved} unresolved)` : ""}
+                  {summary.filesSkipped > 0 ? `, ${summary.filesSkipped} file(s) skipped` : ""}.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSummary(null)}>
+              Close
+            </Button>
+            <Button
+              onClick={() => {
+                setSummary(null);
+                onNavigateToInsights?.();
+              }}
+            >
+              Review placements in Insights
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 // --- Settings shell: left nav rail + a routed content pane ------------------
 
-type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue";
+type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue" | "import";
 
-const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
-  { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
-  { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
-  { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },
-  { id: "backup", label: "Backup", icon: Archive, render: () => <BackupSection /> },
-  { id: "queue", label: "Job queue", icon: ListChecks, render: () => <QueueInspectorSection /> },
-];
-
-export default function Settings() {
+export default function Settings({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
   const [page, setPage] = useState<SettingsPage>("appearance");
+  const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
+    { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
+    { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
+    { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },
+    { id: "backup", label: "Backup", icon: Archive, render: () => <BackupSection /> },
+    { id: "queue", label: "Job queue", icon: ListChecks, render: () => <QueueInspectorSection /> },
+    {
+      id: "import",
+      label: "Import",
+      icon: FolderInput,
+      render: () => <ImportSection onNavigateToInsights={onNavigateToInsights} />,
+    },
+  ];
   const active = NAV.find((n) => n.id === page) ?? NAV[0];
 
   return (

@@ -8,6 +8,7 @@ import type {
   Collection,
   FilterSpec,
   FolderOverview,
+  ImportSummary,
   Insight,
   NewObject,
   ObjectPatch,
@@ -49,6 +50,11 @@ export const saveAttachment = (
   bytes: number[],
   mime: string,
 ) => invoke<Attachment>("save_attachment", { objectId, bytes, mime });
+
+// v0.13 D12: attachments for a note's markdown codec (tsr-att: resolution) and any
+// other attachment-listing surface — wraps the Rust `list_for_object_core`.
+export const listAttachments = (objectId: string) =>
+  invoke<Attachment[]>("list_attachments", { objectId });
 
 // --- Canvas (v0.3) ---
 
@@ -132,7 +138,11 @@ export interface ModelStatus {
   serverFilename: string;
 }
 
-export const runSync = () => invoke<SyncSummary>("run_sync");
+// v0.13 D9: rejects with the exact string "UNREVIEWED_IMPORTS:<n>" when pending
+// `import_placement` insights exist and the flag isn't passed — Board.tsx's sync
+// gate dialog parses that string out of the rejection.
+export const runSync = (allowUnreviewedImports?: boolean) =>
+  invoke<SyncSummary>("run_sync", { allowUnreviewedImports });
 
 export const setPinned = (id: string, pinned: boolean) =>
   invoke<void>("set_pinned", { id, pinned });
@@ -370,3 +380,10 @@ export interface QueueRow {
 export const queueSummary = () => invoke<QueueRow[]>("queue_summary");
 
 export const retryFailedJobs = () => invoke<number>("retry_failed_jobs");
+
+// --- Obsidian import (v0.13) ---
+
+// Async, may take a while for a large vault; emits "obsidian-import-progress"
+// (ImportProgress payloads) throughout — Settings.tsx listens for those separately.
+export const importObsidianVault = (vaultPath: string) =>
+  invoke<ImportSummary>("import_obsidian_vault", { vaultPath });

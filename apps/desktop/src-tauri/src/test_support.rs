@@ -50,6 +50,7 @@ pub(crate) fn make_object(conn: &Connection, r#type: &str, title: &str) -> Strin
             canvas_id: None,
             canvas_x: None,
             canvas_y: None,
+            content_format: None,
         },
     )
     .unwrap()
@@ -67,6 +68,32 @@ pub(crate) fn make_note(conn: &Connection, title: &str, content: &str) -> String
             canvas_id: None,
             canvas_x: None,
             canvas_y: None,
+            content_format: None,
+        },
+    )
+    .unwrap()
+}
+
+/// v0.13: insert a `note` Object with an explicit `content_format` ('tiptap' |
+/// 'markdown') and `source` (import tests need `source: "import"`).
+pub(crate) fn make_note_with_format(
+    conn: &Connection,
+    title: &str,
+    content: &str,
+    content_format: &str,
+    source: &str,
+) -> String {
+    insert_object(
+        conn,
+        &NewObject {
+            r#type: "note".to_string(),
+            title: Some(title.to_string()),
+            content: Some(content.to_string()),
+            source: source.to_string(),
+            canvas_id: None,
+            canvas_x: None,
+            canvas_y: None,
+            content_format: Some(content_format.to_string()),
         },
     )
     .unwrap()

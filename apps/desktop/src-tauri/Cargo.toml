@@ -67,4 +67,6 @@ if-addrs = "0.13"
 sysinfo = "0.32"
 # D2: pairing-token generation (32 random bytes).
 rand = "0.8"
+# v0.13 Obsidian import: recursive vault directory walk (skip .obsidian/.trash/dotfiles).
+walkdir = "2"
 

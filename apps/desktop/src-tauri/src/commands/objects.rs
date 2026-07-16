@@ -7,7 +7,7 @@ use uuid::Uuid;
 /// Column list, in the exact order `row_to_object` reads. Every query reuses this.
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
-    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by";
+    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format";
 
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -35,6 +35,7 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         canvas_y: row.get(14)?,
         deleted_at: row.get(15)?,
         ai_enriched_by: row.get(16)?,
+        content_format: row.get(17)?,
     })
 }
 
@@ -55,9 +56,10 @@ pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, 
 pub(crate) fn insert_object(conn: &Connection, input: &NewObject) -> rusqlite::Result<String> {
     let id = Uuid::now_v7().to_string();
     let now = now_ms();
+    let content_format = input.content_format.as_deref().unwrap_or("tiptap");
     conn.execute(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
-         canvas_id, canvas_x, canvas_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+         canvas_id, canvas_x, canvas_y, content_format) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
         params![
             id,
             input.r#type,
@@ -67,7 +69,8 @@ pub(crate) fn insert_object(conn: &Connection, input: &NewObject) -> rusqlite::R
             now,
             input.canvas_id,
             input.canvas_x,
-            input.canvas_y
+            input.canvas_y,
+            content_format
         ],
     )?;
     crate::jobs::enqueue_embed(conn, &id)?; // v0.4: queue text embedding
@@ -204,10 +207,11 @@ pub(crate) fn upsert_object_core(
     conn: &Connection,
     input: &IncomingObject,
 ) -> Result<TesseractObject, String> {
+    let content_format = input.content_format.as_deref().unwrap_or("tiptap");
     conn.execute(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
-         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
          ON CONFLICT(id) DO UPDATE SET \
          type = excluded.type, title = excluded.title, content = excluded.content, \
          source = excluded.source, modified_at = excluded.modified_at, \
@@ -235,6 +239,7 @@ pub(crate) fn upsert_object_core(
             input.ai_title,
             input.ai_summary,
             input.ai_enriched_by,
+            content_format,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -345,6 +350,7 @@ mod tests {
                 canvas_id: None,
                 canvas_x: None,
                 canvas_y: None,
+                content_format: None,
             },
         )
         .unwrap();
@@ -353,6 +359,42 @@ mod tests {
         assert_eq!(obj.title.as_deref(), Some("Ferrari strategy"));
         assert_eq!(obj.content.as_deref(), Some("early pit stop"));
         assert_eq!(obj.source, "inbox");
+    }
+
+    #[test]
+    fn v0_13_content_format_defaults_and_roundtrips() {
+        let v = TestVault::new();
+        let default_id = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "note".to_string(),
+                title: Some("Tiptap note".to_string()),
+                content: Some("{}".to_string()),
+                source: "note_editor".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(fetch_one(&v.conn, &default_id).unwrap().content_format, "tiptap");
+
+        let md_id = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "note".to_string(),
+                title: Some("Markdown note".to_string()),
+                content: Some("# Hello".to_string()),
+                source: "note_editor".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: Some("markdown".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(fetch_one(&v.conn, &md_id).unwrap().content_format, "markdown");
     }
 
     #[test]
@@ -368,6 +410,7 @@ mod tests {
                 canvas_id: None,
                 canvas_x: None,
                 canvas_y: None,
+                content_format: None,
             },
         );
         assert!(result.is_err(), "ADR-0004's fixed type CHECK should reject unknown types");

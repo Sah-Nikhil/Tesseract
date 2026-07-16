@@ -590,6 +590,7 @@ pub(crate) fn import_files_core(
             canvas_id: Some(canvas_id.to_string()),
             canvas_x: Some(base_x + i * 28.0),
             canvas_y: Some(base_y + i * 28.0),
+            content_format: None,
         };
         let id = insert_object(&tx, &input).map_err(|e| e.to_string())?;
         // Name the failing file in the error — makes a bad import diagnosable from the toast.
@@ -743,6 +744,7 @@ mod tests {
                 canvas_id: Some(inbox.clone()),
                 canvas_x: Some(123.5),
                 canvas_y: Some(456.5),
+                content_format: None,
             },
         )
         .unwrap();

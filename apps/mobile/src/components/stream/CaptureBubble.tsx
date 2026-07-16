@@ -32,6 +32,19 @@ function VoiceMemoLabel() {
   );
 }
 
+/** Same idiom as VoiceMemoLabel above — a note bubble otherwise looks identical to
+ * a plain chat message (default case just prints text), so it needs its own marker
+ * too. Icon matches the Notes tab's own icon (_layout.tsx's 'document-text'). */
+function NoteLabel() {
+  const color = useCSSVariable('--foreground');
+  return (
+    <View className="flex-row items-center gap-1.5 mb-1">
+      <Ionicons name="document-text" size={14} color={color} />
+      <Text className="text-foreground text-xs font-medium">Note</Text>
+    </View>
+  );
+}
+
 // v0.12 D7: every state here is derived straight from the Object row — recording
 // (local UI, before the row even exists) → transcribing (stage='transcribe') →
 // drafted (stage='mold', then cleared + mobile_draft) → filed (post-sync,
@@ -129,6 +142,13 @@ function BubbleContent({
       );
     case 'voice_memo':
       return <VoiceMemoBubble object={object} onRetryPipeline={onRetryPipeline} />;
+    case 'note':
+      return (
+        <View>
+          <NoteLabel />
+          <Text className="text-foreground">{bubbleText(object)}</Text>
+        </View>
+      );
     case 'bookmark':
     case 'website':
       return (

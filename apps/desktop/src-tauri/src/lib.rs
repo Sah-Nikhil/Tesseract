@@ -6,6 +6,7 @@ mod insights;
 mod jobs;
 mod models;
 mod models_host;
+mod obsidian;
 mod pairing;
 mod search;
 mod server;
@@ -104,6 +105,7 @@ pub fn run() {
             commands::objects::update_object,
             commands::objects::delete_object,
             commands::attachments::save_attachment,
+            commands::attachments::list_attachments,
             commands::canvas::get_inbox,
             commands::canvas::list_canvas_objects,
             commands::canvas::list_collections,
@@ -164,6 +166,7 @@ pub fn run() {
             backup::list_removable_drives,
             commands::system::queue_summary,
             commands::system::retry_failed_jobs,
+            obsidian::import_obsidian_vault,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { TesseractObject } from "@tesseract/shared";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { ContentFormat, TesseractObject } from "@tesseract/shared";
 import {
   useCreateObject,
   useDeleteObject,
@@ -34,7 +40,7 @@ function NoteRow({
   onPin: () => void;
   onDelete: () => void;
 }) {
-  const { title, snippet } = summarize(note.content);
+  const { title, snippet } = summarize(note.content, note.contentFormat);
   return (
     <div
       onClick={onSelect}
@@ -134,24 +140,28 @@ export default function Notes({
     if (openNoteId) setSelectedId(openNoteId);
   }, [openNoteId]);
 
-  const newNote = () =>
-    // Every capture lands on the Inbox (CONTEXT.md) — place the card immediately
-    // rather than waiting for the next launch's backfill. Small random offset so
-    // repeated notes don't stack pixel-perfectly.
+  // v0.13 D-user-3: format chosen at creation — plain "New note" (unchanged
+  // default, Ctrl+N) stays a tiptap-format note with no contentFormat field
+  // (server defaults it to 'tiptap'); "New Markdown note" starts as an empty
+  // markdown string. Every capture lands on the Inbox (CONTEXT.md) — place the
+  // card immediately rather than waiting for the next launch's backfill. Small
+  // random offset so repeated notes don't stack pixel-perfectly.
+  const newNote = (format: ContentFormat = "tiptap") =>
     createObject.mutate(
       {
         type: "note",
         title: null,
-        content: JSON.stringify(EMPTY_DOC),
+        content: format === "markdown" ? "" : JSON.stringify(EMPTY_DOC),
         source: "note_editor",
         canvasId: inbox.data?.id ?? null,
         canvasX: 100 + Math.random() * 120,
         canvasY: 100 + Math.random() * 120,
+        ...(format === "markdown" ? { contentFormat: format } : {}),
       },
       { onSuccess: (o) => setSelectedId(o.id) },
     );
 
-  // Ctrl+N → new note
+  // Ctrl+N → new (tiptap) note
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
@@ -169,7 +179,7 @@ export default function Notes({
     const q = query.trim().toLowerCase();
     if (!q) return all;
     return all.filter((n) => {
-      const { title, snippet } = summarize(n.content);
+      const { title, snippet } = summarize(n.content, n.contentFormat);
       return (title + " " + snippet).toLowerCase().includes(q);
     });
   }, [all, query]);
@@ -181,7 +191,7 @@ export default function Notes({
 
   const remove = (n: TesseractObject) => {
     // v0.8.5: recoverable for 15 days (ADR-0014) — no more "can't be undone" tone.
-    if (!window.confirm(`Move "${summarize(n.content).title || "New note"}" to Trash?`))
+    if (!window.confirm(`Move "${summarize(n.content, n.contentFormat).title || "New note"}" to Trash?`))
       return;
     deleteObject.mutate(n.id);
     if (selectedId === n.id) setSelectedId(null);
@@ -232,9 +242,32 @@ export default function Notes({
             placeholder="Search notes…"
             style={{ flex: 1, minWidth: 0 }}
           />
-          <Button variant="outline" size="sm" onClick={newNote} title="New note (Ctrl+N)">
-            <Plus /> New
-          </Button>
+          <div style={{ display: "flex" }}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-r-none border-r-0"
+              onClick={() => newNote()}
+              title="New note (Ctrl+N)"
+            >
+              <Plus /> New
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon-sm" className="rounded-l-none" title="New note options">
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => newNote()}>
+                  <Plus /> New note
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => newNote("markdown")}>
+                  <FileText /> New Markdown note
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
         <div style={{ overflowY: "auto", flex: 1 }}>
           {filtered.length === 0 && (

@@ -101,6 +101,7 @@ pub(crate) fn approve_core(
         "duplicate" => apply_duplicate(&tx, &payload, options)?,
         "relationship_suggestion" => apply_relationship_suggestion(&tx, &payload, options)?,
         "tag_duplicate" => apply_tag_duplicate(&tx, &payload, options)?,
+        "import_placement" => apply_import_placement(&tx, &payload)?,
         other => return Err(format!("unsupported insight kind: {other}")),
     }
     tx.execute("UPDATE insights SET status = 'approved' WHERE id = ?1", [id])
@@ -168,6 +169,23 @@ fn apply_tag_duplicate(tx: &Transaction, payload: &serde_json::Value, options: &
     }
     let loser = if survivor == a { b } else { a };
     merge_tags(tx, &loser, &survivor).map_err(|e| e.to_string())
+}
+
+/// D8: fully payload-driven, no `ApproveOptions` input — "keep placement" just pins
+/// every Object the import batch placed into this Collection. No array-bind in
+/// rusqlite (SQLite has none either); a plain loop of individual UPDATEs matches this
+/// codebase's simple-over-clever SQL style (`commands::objects.rs`).
+fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Result<(), String> {
+    let ids = payload
+        .get("objectIds")
+        .and_then(|v| v.as_array())
+        .ok_or("malformed insight payload")?;
+    for id in ids {
+        let id = id.as_str().ok_or("malformed insight payload")?;
+        tx.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [id])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Same dedupe semantics as `commands::relationships::create_relationship` (D5's
@@ -343,5 +361,68 @@ mod tests {
         let b_deleted_at: Option<i64> =
             v.conn.query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&b], |r| r.get(0)).unwrap();
         assert!(b_deleted_at.is_some(), "approving a duplicate merge (default action) should soft-delete the loser");
+    }
+
+    fn pinned(conn: &Connection, id: &str) -> i64 {
+        conn.query_row("SELECT pinned FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn v0_13_approve_import_placement_pins_only_listed_objects() {
+        let mut v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let c = make_object(&v.conn, "note", "C"); // not in this batch
+        let payload = serde_json::json!({
+            "batchId": "batch1",
+            "collectionId": "col1",
+            "collectionName": "Projects/Work",
+            "objectIds": [a, b],
+        });
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+                 VALUES ('ins-import', 'import_placement', ?1, 'dk-import', 'pending', 0)",
+                [payload.to_string()],
+            )
+            .unwrap();
+
+        let options = ApproveOptions { action: None, survivor_id: None, r#type: None };
+        approve_core(&mut v.conn, "ins-import", &options).unwrap();
+
+        let status: String =
+            v.conn.query_row("SELECT status FROM insights WHERE id = 'ins-import'", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "approved");
+        assert_eq!(pinned(&v.conn, &a), 1, "objectIds member must be pinned");
+        assert_eq!(pinned(&v.conn, &b), 1, "objectIds member must be pinned");
+        assert_eq!(pinned(&v.conn, &c), 0, "object outside the batch must stay unpinned");
+    }
+
+    #[test]
+    fn v0_13_dismiss_import_placement_leaves_objects_unpinned() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let payload = serde_json::json!({
+            "batchId": "batch2",
+            "collectionId": "col2",
+            "collectionName": "Projects/Other",
+            "objectIds": [a, b],
+        });
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+                 VALUES ('ins-import-2', 'import_placement', ?1, 'dk-import-2', 'pending', 0)",
+                [payload.to_string()],
+            )
+            .unwrap();
+
+        dismiss_core(&v.conn, "ins-import-2").unwrap();
+
+        let status: String =
+            v.conn.query_row("SELECT status FROM insights WHERE id = 'ins-import-2'", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "dismissed");
+        assert_eq!(pinned(&v.conn, &a), 0, "dismiss must not pin — left unpinned, counts as reviewed (D8)");
+        assert_eq!(pinned(&v.conn, &b), 0);
     }
 }

@@ -22,6 +22,9 @@ pub struct TesseractObject {
     pub canvas_y: Option<f64>,
     pub deleted_at: Option<i64>,
     pub ai_enriched_by: Option<String>,
+    /// v0.13, ADR-0016: 'tiptap' (default) | 'markdown'. Fixed at creation — never
+    /// patched (see `ObjectPatch`, which deliberately omits it).
+    pub content_format: String,
 }
 
 /// Input for `create_object`. The Rust core owns id/timestamps/defaults (D5).
@@ -38,6 +41,10 @@ pub struct NewObject {
     pub canvas_x: Option<f64>,
     #[serde(default)]
     pub canvas_y: Option<f64>,
+    /// v0.13: per-note format chosen at creation (D-user-3). Missing/omitted ⇒
+    /// 'tiptap' — every pre-v0.13 caller (mobile, HTTP) keeps working unchanged.
+    #[serde(default)]
+    pub content_format: Option<String>,
 }
 
 /// Partial update for `update_object`, shared verbatim by the v0.10 `PATCH
@@ -94,6 +101,10 @@ pub struct IncomingObject {
     pub ai_enriched_by: Option<String>,
     #[serde(default)]
     pub draft_tags: Option<Vec<String>>,
+    /// v0.13: mirrors `NewObject.content_format` — absent ⇒ 'tiptap' (mobile never
+    /// creates markdown notes this phase, D-user-3's mobile scope).
+    #[serde(default)]
+    pub content_format: Option<String>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

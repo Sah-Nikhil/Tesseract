@@ -7,10 +7,11 @@ import TaskItem from "@tiptap/extension-task-item";
 import { Table, TableRow, TableCell, TableHeader } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
-import type { TesseractObject } from "@tesseract/shared";
+import type { ObjectPatch, TesseractObject } from "@tesseract/shared";
 import { reconcileWikilinks, saveAttachment } from "../lib/api";
-import { useObjects, useUpdateObject } from "../lib/queries";
-import { deriveTitle, parseContent, wikilinkTargets } from "../lib/tiptap";
+import { useAttachments, useObjects, useUpdateObject } from "../lib/queries";
+import { deriveTitle, parseContent, wikilinkTargets, EMPTY_DOC } from "../lib/tiptap";
+import { docToMarkdown, markdownToDoc } from "../lib/markdown";
 import { Wikilink } from "../editor/wikilink";
 import Toolbar from "./Toolbar";
 import "../editor.css";
@@ -38,6 +39,7 @@ export default function NoteEditor({
   const updateObject = useUpdateObject();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const isMarkdown = note.contentFormat === "markdown";
 
   // v0.6: wikilink search is over all Object types (D1/§5.2), kept live via a ref
   // so the `[[` suggestion always reads current data without recreating the editor.
@@ -46,6 +48,11 @@ export default function NoteEditor({
   useEffect(() => {
     objectsRef.current = allObjects ?? [];
   }, [allObjects]);
+
+  // v0.13 D12/§5: markdown notes' load path needs this note's attachments (for
+  // the `[[tsr-att://id]]` -> displayable src resolver) before the raw markdown
+  // can be turned into a doc — only fetched for markdown notes.
+  const attachmentsQ = useAttachments(isMarkdown ? note.id : null);
 
   // Debounced autosave (600ms) + explicit flush (D3). Refs so the editor config
   // closure stays stable across renders.
@@ -59,11 +66,18 @@ export default function NoteEditor({
     (editor: Editor) => {
       const json = editor.getJSON();
       setSaveState("saving");
+      // v0.13: the persisted string differs by format; the in-memory doc used for
+      // wikilink reconciliation (and, unless this is an import, title deriving)
+      // is identical either way — both formats are edited as Tiptap JSON.
+      const content = note.contentFormat === "markdown" ? docToMarkdown(json) : JSON.stringify(json);
+      const patch: ObjectPatch = { content };
+      // D11: an imported note's title is the filename stem — don't let the first
+      // edit clobber it with the body's first line.
+      if (note.source !== "import") {
+        patch.title = deriveTitle(json);
+      }
       updateObject.mutate(
-        {
-          id: note.id,
-          patch: { content: JSON.stringify(json), title: deriveTitle(json) },
-        },
+        { id: note.id, patch },
         {
           onSuccess: () => {
             setSaveState("saved");
@@ -80,7 +94,7 @@ export default function NoteEditor({
         },
       );
     },
-    [note.id, updateObject],
+    [note.id, note.contentFormat, note.source, updateObject],
   );
 
   const flush = useCallback(() => {
@@ -110,7 +124,12 @@ export default function NoteEditor({
           onNavigate: (object) => onNavigateToObject?.(object),
         }),
       ],
-      content: parseContent(note.content),
+      // Markdown notes start empty and are filled in by the load effect below
+      // once their attachments have loaded (the resolver needs them to turn
+      // `tsr-att://id` references into displayable src's) — setting the raw
+      // markdown string here would hit the v0.1 plain-text shim and flash the
+      // literal syntax on screen.
+      content: isMarkdown ? EMPTY_DOC : parseContent(note.content),
       onUpdate: ({ editor }) => {
         window.clearTimeout(timer.current);
         pending.current = () => save(editor);
@@ -167,6 +186,27 @@ export default function NoteEditor({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  // v0.13 §5: markdown-format load — waits for this note's attachments, then
+  // swaps the editor's placeholder-empty content for the real parsed doc. Gated
+  // by `loadedNoteId` so a background attachments refetch (window refocus etc.)
+  // never re-runs setContent and stomps an in-progress edit/undo history.
+  const loadedNoteId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isMarkdown || !editor) return;
+    if (loadedNoteId.current === note.id) return;
+    if (attachmentsQ.isLoading) return;
+    const attachments = attachmentsQ.data ?? [];
+    const resolveAttachment = (attachmentId: string): string | null => {
+      const att = attachments.find((a) => a.id === attachmentId);
+      return att ? convertFileSrc(att.filePath) : null;
+    };
+    // emitUpdate:false — this is a load, not a user edit; without it `onUpdate`
+    // fires and schedules a spurious autosave (which would also run `deriveTitle`
+    // on a non-import note and clobber its title 600ms after simply opening it).
+    editor.commands.setContent(markdownToDoc(note.content ?? "", resolveAttachment), { emitUpdate: false });
+    loadedNoteId.current = note.id;
+  }, [isMarkdown, editor, attachmentsQ.isLoading, attachmentsQ.data, note.id, note.content]);
 
   // Flush pending save on note switch (unmount), window blur, and app quit (D3).
   useEffect(() => {

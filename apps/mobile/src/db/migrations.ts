@@ -155,8 +155,17 @@ const MIGRATION_3: string[] = [
   `CREATE INDEX idx_objects_pending_pipeline ON objects(pending_pipeline) WHERE pending_pipeline IS NOT NULL`,
 ];
 
+// --- Migration 4 (v0.13, ADR-0016): mirrors desktop's 0003_markdown.sql column
+// addition. Same default/CHECK as desktop's schema — a 'markdown' note (created on
+// desktop or imported from Obsidian) pulled to the phone renders read-only with a
+// banner (note/[id].tsx), same fallback mechanism as an unsupported-node tiptap doc.
+const MIGRATION_4: string[] = [
+  `ALTER TABLE objects ADD COLUMN content_format TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown'))`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
   [3, MIGRATION_3],
+  [4, MIGRATION_4],
 ];

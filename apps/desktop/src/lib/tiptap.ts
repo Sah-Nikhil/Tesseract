@@ -1,4 +1,7 @@
-// Tiptap doc helpers. `objects.content` holds a Tiptap JSON doc (v0.2+).
+// Tiptap doc helpers. `objects.content` holds a Tiptap JSON doc (v0.2+ notes) or,
+// for v0.13 `contentFormat: 'markdown'` notes, a raw markdown string.
+
+import type { ContentFormat } from "@tesseract/shared";
 
 export type TiptapNode = {
   type?: string;
@@ -49,9 +52,36 @@ export function deriveTitle(doc: TiptapNode): string {
   return (blocks(doc)[0] ?? "").slice(0, 80);
 }
 
+// v0.13: a light syntax strip for markdown-format notes' sidebar/snippet text —
+// not a real parser (that's markdown.ts's job for the editor round-trip), just
+// enough to keep `#`/`**`/`[[tsr:...]]`/etc out of list rows and search snippets.
+function stripMarkdownLine(line: string): string {
+  return line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s?/, "")
+    .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/^```.*$/, "")
+    .replace(/\[\[tsr:[^|\]]+\|([^\]]*)\]\]/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_~`]/g, "")
+    .trim();
+}
+
+function markdownBlocks(raw: string): string[] {
+  return raw
+    .split(/\n+/)
+    .map(stripMarkdownLine)
+    .filter(Boolean);
+}
+
 /** Sidebar row text: title + one-line snippet of the body after it. */
-export function summarize(raw: string | null): { title: string; snippet: string } {
-  const b = blocks(parseContent(raw));
+export function summarize(
+  raw: string | null,
+  contentFormat: ContentFormat = "tiptap",
+): { title: string; snippet: string } {
+  const b = contentFormat === "markdown" ? markdownBlocks(raw ?? "") : blocks(parseContent(raw));
   return {
     title: (b[0] ?? "").slice(0, 80),
     snippet: b.slice(1).join("  ").slice(0, 120),

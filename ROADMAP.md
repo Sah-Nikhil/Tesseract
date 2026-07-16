@@ -192,6 +192,22 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 > **Release tooling (post-v0.12, interstitial):** repo-wide version unified (`scripts/bump-version.ts`, one `vX.Y.Z` tag releases both apps), local build scripts (`bun run release`) produce a Windows NSIS installer + signed Android release APK, and `.github/workflows/ci.yml`/`release.yml` are written (dormant until the repo is pushed to GitHub). See `docs/adr/0015-release-and-distribution.md` and `git-release.md`. v1.0 §5.5's packaged-build verification checklist remains the acceptance gate — this only lands the tooling to produce those builds.
 
+## v0.13 — Markdown Notes & Obsidian Import
+
+**Goal:** Notes can be stored and edited as markdown, and a real Obsidian vault can be imported wholesale — folders, tags, wikilinks, and images intact — without the user manually rebuilding it.
+
+- [ ] `content_format` column (ADR-0016): per-Note choice of `'tiptap'` | `'markdown'`, fixed at creation
+- [ ] Markdown Notes edit through the existing Tiptap editor via a load/save codec (Obsidian-style live preview) — not a separate plain-text editor
+- [ ] Note creation UX offers tiptap vs markdown; existing Notes unaffected
+- [ ] `import_obsidian_vault`: one-time bulk import of an external Obsidian vault — folders → flat path-named Collections, `tags:`/inline `#tags`, `[[wikilinks]]`, image embeds → attachments — as a single transaction with progress reporting
+- [ ] Imported Notes land unpinned; `import_placement` Insight (one per imported Collection per batch) drives review — approve pins, dismiss leaves unpinned but reviewed
+- [ ] Sync blocks with an explicit warning while `import_placement` Insights are pending; declining cancels the Sync run
+- [ ] Mobile shows a read-only banner for markdown Notes (no markdown editor there this phase)
+
+**Exit criteria:** you can import a real Obsidian vault and every note opens formatted and editable, with tags/folders/links/images intact; running Sync while placements are unreviewed warns you first instead of silently reorganizing imported content.
+
+---
+
 ## v1.0 — Polish & stabilization
 
 **Goal:** daily-driver quality.

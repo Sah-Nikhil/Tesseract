@@ -44,24 +44,183 @@ pub fn flatten_tiptap(content: &str) -> String {
     }
 }
 
+/// Single left-to-right pass replacing `[[tsr:<uuid>|<label>]]` and `![label](url)`/
+/// `[label](url)` (covers both the ordinary case and this module's own
+/// `![<label>](tsr-att://<uuid>)` embed micro-syntax — same paren shape, same fix)
+/// with just the label. Manual scan, not a regex crate (this codebase hand-rolls its
+/// markdown parsing throughout `obsidian::parse` rather than take a regex dependency).
+fn strip_links_and_wikilinks(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < input.len() {
+        if input[i..].starts_with("[[tsr:") {
+            if let Some(rel_close) = input[i..].find("]]") {
+                let inner = &input[i + 2..i + rel_close]; // "tsr:<id>|<label>"
+                if let Some(pipe) = inner.find('|') {
+                    out.push_str(&inner[pipe + 1..]);
+                    i += rel_close + 2;
+                    continue;
+                }
+            }
+        }
+        let bang = input[i..].starts_with('!');
+        let bracket_start = if bang { i + 1 } else { i };
+        if input.as_bytes().get(bracket_start) == Some(&b'[') {
+            if let Some(rel_close) = input[bracket_start..].find(']') {
+                let close = bracket_start + rel_close;
+                if input.as_bytes().get(close + 1) == Some(&b'(') {
+                    if let Some(rel_paren_close) = input[close + 1..].find(')') {
+                        let paren_close = close + 1 + rel_paren_close;
+                        out.push_str(&input[bracket_start + 1..close]);
+                        i = paren_close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Drop paired inline single-backtick spans (`` `code` `` → `code`), keeping the
+/// text between the backticks. Fenced ` ``` ` blocks are handled line-by-line in
+/// `flatten_markdown` itself, not here.
+fn strip_inline_code(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open) = rest.find('`') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        match after_open.find('`') {
+            Some(close) => {
+                out.push_str(&after_open[..close]);
+                rest = &after_open[close + 1..];
+            }
+            None => {
+                // Unmatched backtick — no closing mark, keep the rest verbatim.
+                out.push('`');
+                rest = after_open;
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_hr_line(trimmed: &str) -> bool {
+    if trimmed.len() < 3 {
+        return false;
+    }
+    let first = trimmed.chars().next().unwrap();
+    if first != '-' && first != '*' && first != '_' {
+        return false;
+    }
+    trimmed.chars().all(|c| c == first || c == ' ')
+}
+
+/// Flatten a raw markdown body to plain text (v0.13 D-plan Step 4). Line/string-based,
+/// not a full parser — lossy is fine, this only feeds FTS5 + embeddings (same
+/// philosophy as `flatten_tiptap`'s JSON-parse-or-fallback above). Strips common md
+/// syntax while keeping human-readable text, plus this module's own `tsr:`/`tsr-att:`
+/// micro-syntax written by `obsidian::parse::rewrite_body`.
+pub fn flatten_markdown(content: &str) -> String {
+    let s = strip_links_and_wikilinks(content);
+    let s = strip_inline_code(&s);
+
+    let mut out_lines = Vec::new();
+    for line in s.lines() {
+        let indent_len = line.len() - line.trim_start().len();
+        let trimmed_start = &line[indent_len..];
+
+        // Fenced code delimiter (up to 3 leading spaces, like CommonMark) — drop the
+        // marker line itself, keep the code content lines (they pass through below).
+        if indent_len <= 3 && trimmed_start.starts_with("```") {
+            continue;
+        }
+        // Horizontal rule: a line of only `-`/`*`/`_` (and spaces), length >= 3.
+        if indent_len <= 3 && is_hr_line(trimmed_start.trim_end()) {
+            continue;
+        }
+
+        let mut l = trimmed_start;
+        // Heading markers: up to 3 leading spaces then 1-6 `#` then a space.
+        if indent_len <= 3 {
+            let hashes = l.chars().take_while(|&c| c == '#').count();
+            if (1..=6).contains(&hashes) && l[hashes..].starts_with(' ') {
+                l = l[hashes..].trim_start();
+                out_lines.push(format!("{}{}", &line[..indent_len], l));
+                continue;
+            }
+        }
+        // Blockquote marker.
+        if let Some(rest) = l.strip_prefix("> ").or_else(|| l.strip_prefix('>')) {
+            out_lines.push(format!("{}{}", &line[..indent_len], rest));
+            continue;
+        }
+        // Bullet list marker: `-`/`*`/`+` + space.
+        if let Some(rest) = l
+            .strip_prefix("- ")
+            .or_else(|| l.strip_prefix("* "))
+            .or_else(|| l.strip_prefix("+ "))
+        {
+            out_lines.push(format!("{}{}", &line[..indent_len], rest));
+            continue;
+        }
+        // Ordered list marker: digits + `.` + space.
+        let digits = l.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            let after_digits = &l[digits..];
+            if let Some(rest) = after_digits.strip_prefix(". ") {
+                out_lines.push(format!("{}{}", &line[..indent_len], rest));
+                continue;
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+    let mut joined = out_lines.join("\n");
+
+    // Bold/italic/strike marker characters — keep inner text. Order matters: longer
+    // markers first so `**bold**` doesn't get eaten by the single-`*` pass.
+    for pat in ["***", "___", "**", "__", "~~", "*", "_"] {
+        joined = joined.replace(pat, "");
+    }
+
+    joined.trim().to_string()
+}
+
 /// Build the text-embedding input for an Object (D12 + v0.5: a Note's input now
 /// includes its attachments' extracted_text, per ADR-0001 — inline images make the
 /// parent Note findable). None ⇒ nothing to embed in the text slot.
 pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<String>> {
-    let row: Option<(String, Option<String>, Option<String>)> = conn
+    let row: Option<(String, Option<String>, Option<String>, String)> = conn
         .query_row(
-            "SELECT type, title, content FROM objects WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT type, title, content, content_format FROM objects WHERE id = ?1 AND deleted_at IS NULL",
             [object_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((type_, title, content)) = row else {
+    let Some((type_, title, content, content_format)) = row else {
         return Ok(None);
     };
     let t = title.as_deref().unwrap_or("").trim().to_string();
     let s = match type_.as_str() {
         "note" | "idea" | "task" | "project" | "code_snippet" | "research_paper" => {
-            let body = content.as_deref().map(flatten_tiptap).unwrap_or_default();
+            // Branch on stored format, not type (D-plan Step 4) — correctness, even
+            // though only `note` can currently be `markdown` (D-user-3 scope).
+            let body = content
+                .as_deref()
+                .map(|c| {
+                    if content_format == "markdown" {
+                        flatten_markdown(c)
+                    } else {
+                        flatten_tiptap(c)
+                    }
+                })
+                .unwrap_or_default();
             let mut stmt = conn.prepare(
                 "SELECT extracted_text FROM attachments WHERE object_id = ?1 AND extracted_text IS NOT NULL",
             )?;
@@ -889,5 +1048,63 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 0, "an already desktop-enriched object should not be re-enqueued");
+    }
+
+    #[test]
+    fn v0_13_flatten_markdown_strips_syntax_keeps_words() {
+        let md = "# Heading One\n\n**bold** and *italic* and __also bold__ and _also italic_ and ~~gone~~.\n\n\
+                   - bullet one\n1. ordered one\n\n> quoted line\n\n```\ncode line\n```\n\n\
+                   inline `snippet` here.\n\n[[tsr:obj-1|Known Note]] and ![pic](tsr-att://att-1).\n\n---\n";
+        let flat = flatten_markdown(md);
+
+        for leftover in ["#", "**", "__", "~~", "```", "> ", "- bullet", "1. ordered"] {
+            assert!(!flat.contains(leftover), "leftover markdown syntax `{leftover}` in: {flat}");
+        }
+        for word in [
+            "Heading One",
+            "bold",
+            "italic",
+            "also bold",
+            "also italic",
+            "gone",
+            "bullet one",
+            "ordered one",
+            "quoted line",
+            "code line",
+            "snippet",
+            "Known Note",
+            "pic",
+        ] {
+            assert!(flat.contains(word), "expected word `{word}` to survive flattening: {flat}");
+        }
+        assert!(!flat.contains("tsr:"), "tsr: micro-syntax must be fully stripped: {flat}");
+        assert!(!flat.contains("tsr-att://"), "tsr-att micro-syntax must be fully stripped: {flat}");
+    }
+
+    #[test]
+    fn v0_13_embed_input_for_branches_on_content_format() {
+        use crate::test_support::make_note_with_format;
+
+        let v = TestVault::new();
+        let md_body = "# Title\n\nSome **bold** markdown body with a [[tsr:obj-1|Link]].";
+        let md_id = make_note_with_format(&v.conn, "MD Note", md_body, "markdown", "import");
+        let md_input = embed_input_for(&v.conn, &md_id).unwrap().unwrap();
+        assert!(md_input.contains("Some"));
+        assert!(md_input.contains("bold"));
+        assert!(md_input.contains("Link"));
+        assert!(!md_input.contains('#'), "markdown note must go through flatten_markdown, not flatten_tiptap: {md_input}");
+        assert!(!md_input.contains("**"));
+
+        let tiptap_body = serde_json::json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "plain tiptap body"}]}
+            ]
+        })
+        .to_string();
+        let tiptap_id = make_note_with_format(&v.conn, "TT Note", &tiptap_body, "tiptap", "user");
+        let tiptap_input = embed_input_for(&v.conn, &tiptap_id).unwrap().unwrap();
+        assert!(tiptap_input.contains("plain tiptap body"));
+        assert!(!tiptap_input.contains("\"type\""), "tiptap note must go through flatten_tiptap, not raw JSON: {tiptap_input}");
     }
 }

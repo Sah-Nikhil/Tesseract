@@ -265,7 +265,10 @@ pub(crate) async fn put_attachment(
 pub(crate) async fn run_sync(
     State(app): State<AppHandle>,
 ) -> Result<Json<crate::sync::SyncSummary>, ApiError> {
-    crate::sync::run_sync(app).await.map(Json).map_err(ApiError::from)
+    // v0.13 D9: HTTP-triggered sync bypasses the unreviewed-import gate outright — a
+    // phone hitting this endpoint has no UI to show the "review now / sync anyway"
+    // dialog Board.tsx shows the desktop caller. No settings flag scoped for this yet.
+    crate::sync::run_sync(app, Some(true)).await.map(Json).map_err(ApiError::from)
 }
 
 // --- Tags / relationships (v0.11 D11 amendment — see KNOWN_ISSUES.md §v0.10/§v0.11:

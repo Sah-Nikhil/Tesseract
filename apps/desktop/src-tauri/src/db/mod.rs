@@ -16,9 +16,10 @@ fn register_sqlite_vec() {
 
 const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_search.sql");
+const MIGRATION_0003: &str = include_str!("migrations/0003_markdown.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_0001), (2, MIGRATION_0002)];
+const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_0001), (2, MIGRATION_0002), (3, MIGRATION_0003)];
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -62,7 +63,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 2);
+        assert_eq!(uv, 3);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -109,6 +110,43 @@ mod tests {
 
         conn.execute("DELETE FROM objects WHERE id = 'o1'", []).unwrap();
         assert_eq!(hit("mclaren"), 0, "delete trigger must remove the row from the index");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v0.13: `content_format` defaults `'tiptap'` for pre-existing insert paths, and
+    /// the rebuilt `insights` table both accepts `'import_placement'` and preserves
+    /// rows that existed under the old (narrower) CHECK.
+    #[test]
+    fn v0_13_content_format_default_and_insights_rebuild() {
+        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir.join("test.db")).unwrap();
+
+        conn.execute(
+            "INSERT INTO objects (id, type, source, created_at, modified_at) \
+             VALUES ('o1', 'note', 'inbox', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let fmt: String =
+            conn.query_row("SELECT content_format FROM objects WHERE id = 'o1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(fmt, "tiptap");
+
+        conn.execute(
+            "INSERT INTO insights (id, kind, payload, dedupe_key, created_at) \
+             VALUES ('i1', 'duplicate', '{}', 'dk1', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO insights (id, kind, payload, dedupe_key, created_at) \
+             VALUES ('i2', 'import_placement', '{}', 'dk2', 0)",
+            [],
+        )
+        .unwrap();
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM insights", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2, "pre-existing kind still inserts and the new kind is accepted");
 
         std::fs::remove_dir_all(&dir).ok();
     }

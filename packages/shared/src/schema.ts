@@ -8,6 +8,12 @@ export type ObjectType =
 
 export type ObjectSource = 'inbox' | 'note_editor' | 'capture_stream' | 'import';
 
+// v0.13, ADR-0016: per-note stored content format. 'tiptap' (default) = ProseMirror
+// JSON; 'markdown' = raw markdown text, edited live through the same TipTap editor
+// via a load/save codec (src/lib/markdown.ts). Fixed at creation — ObjectPatch
+// deliberately has no way to change it.
+export type ContentFormat = 'tiptap' | 'markdown';
+
 export interface TesseractObject {
   id: string;
   type: ObjectType;
@@ -26,14 +32,18 @@ export interface TesseractObject {
   canvasY: number | null;
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
+  contentFormat: ContentFormat;   // v0.13, ADR-0016
 }
 
 // Input for create_object. The Rust core owns id/timestamps/defaults.
 // v0.3: optional canvas placement for objects captured directly on a Canvas.
+// v0.13: contentFormat is optional — omitted ⇒ 'tiptap' (every pre-v0.13 caller
+// keeps working unchanged).
 export type NewObject = Pick<TesseractObject, 'type' | 'title' | 'content' | 'source'> & {
   canvasId?: string | null;
   canvasX?: number | null;
   canvasY?: number | null;
+  contentFormat?: ContentFormat;
 };
 
 // Partial update for update_object. A missing field is left unchanged.
@@ -140,7 +150,9 @@ export interface ObjectWithTags extends TesseractObject {
   tags: Tag[];
 }
 
-export type InsightKind = 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate';
+export type InsightKind =
+  | 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate'
+  | 'import_placement';
 
 // Payload shapes per kind (v0.7 D4-D6). `collection_suggestion` never fires this
 // phase (detector deferred, see docs/plans/v0.7-insights.md scope) so it has none.
@@ -162,6 +174,17 @@ export interface TagDuplicatePayload {
   tagIds: [string, string];
   counts: Record<string, number>;
   defaultSurvivorId: string;
+}
+
+// v0.13 D8: one per imported folder-Collection per import batch (not per note —
+// a 1000-note vault must not create 1000 insight cards). Approve pins every listed
+// object (ADR-0002-consistent "manual placement confirmed"); dismiss leaves them
+// unpinned but still counts as reviewed for the Sync gate (D9).
+export interface ImportPlacementPayload {
+  batchId: string;
+  collectionId: string;
+  collectionName: string;
+  objectIds: string[];
 }
 
 export interface Insight {
@@ -199,4 +222,25 @@ export interface FilterSpec {
 export interface SearchResults {
   results: TesseractObject[];
   vectorUsed: boolean; // false = keyword-only mode (embedding slot not installed)
+}
+
+// v0.13: emitted as the "obsidian-import-progress" Tauri event, throttled ~250ms.
+export interface ImportProgress {
+  phase: 'scanning' | 'notes' | 'links' | 'attachments' | 'done';
+  done: number;
+  total: number;
+  currentFile: string | null;
+}
+
+// v0.13: `import_obsidian_vault`'s return value, and the Settings summary dialog's
+// data shape.
+export interface ImportSummary {
+  batchId: string;
+  notesImported: number;
+  collectionsCreated: number;
+  tagsApplied: number;
+  attachmentsCopied: number;
+  linksResolved: number;
+  linksUnresolved: number;
+  filesSkipped: number;
 }

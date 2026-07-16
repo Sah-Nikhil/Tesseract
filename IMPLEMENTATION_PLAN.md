@@ -51,7 +51,7 @@ CREATE TABLE objects (
   title                 TEXT,               -- user-set title, if any
   ai_title              TEXT,               -- AI-generated (v0.5+)
   ai_summary            TEXT,               -- AI-generated (v0.5+)
-  content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc. Voice Memo: transcript. Bookmark/Website: fetched text. etc.
+  content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc, or raw markdown text if content_format='markdown' (v0.13, ADR-0016). Voice Memo: transcript. Bookmark/Website: fetched text. etc.
   source                TEXT NOT NULL,      -- 'inbox' | 'note_editor' | 'capture_stream' | 'import'
   created_at            INTEGER NOT NULL,   -- unix ms
   modified_at           INTEGER NOT NULL,
@@ -65,7 +65,8 @@ CREATE TABLE objects (
   embedded_hash         TEXT,                              -- v0.4: hash of the last-embedded text input; enqueue-on-save skips when unchanged (prevents autosave re-embed storms)
   embedded_hash_image   TEXT,                              -- v0.4: ditto for the image-embedding slot
   content_text          TEXT,                              -- v0.9: plain-text flattening of `content` (Tiptap JSON → text), maintained by the same code path that builds embedding input; what FTS5 indexes
-  ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop'))  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
+  ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop')),  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
+  content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')) -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
 );
 
 CREATE INDEX idx_objects_type ON objects(type);
@@ -183,7 +184,7 @@ CREATE UNIQUE INDEX idx_relationships_unique ON relationships(from_object_id, to
 -- Insights never mutate Objects directly (ADR-0003) — they sit here until approved/dismissed
 CREATE TABLE insights (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate')),
+  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate','import_placement')),  -- v0.13: 'import_placement' = Obsidian Import's per-Collection review Insight (ADR-0016)
   payload    TEXT NOT NULL,     -- JSON: subject object id(s) or tag ids + suggested action, shape depends on kind
   dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag.
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
@@ -234,7 +235,7 @@ CREATE TABLE object_tombstones (
 );
 ```
 
-**Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose.
+**Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose. **v0.13 amendment (ADR-0016):** `content_format` makes this a per-Note choice rather than an absolute rule — a `'markdown'` Note stores raw markdown text in `content` instead of Tiptap JSON, but is still edited through this same Tiptap editor via a load/save codec, not a separate plain-text editor.
 
 **Canvas ↔ Object bridge:** Excalidraw elements support an extensible `customData` field. Every Excalidraw element that represents a first-class Object stores `{ objectId }` in `customData`, so the Canvas renderer is a view over `objects` rows (filtered by `canvas_id`), not a second source of truth. Canvas position (`canvas_x`/`canvas_y`) is persisted on the `objects` row itself, not only inside Excalidraw's own scene JSON, so Sync (which runs outside the canvas UI) can update placement directly.
 
@@ -249,6 +250,8 @@ export type ObjectType =
   | 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark'
   | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact'
   | 'idea' | 'code_snippet' | 'research_paper';
+
+export type ContentFormat = 'tiptap' | 'markdown';  // v0.13, ADR-0016: fixed per-Note at creation
 
 export interface TesseractObject {
   id: string;
@@ -268,6 +271,7 @@ export interface TesseractObject {
   canvasY: number | null;
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
+  contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
 }
 
 export interface Attachment {
@@ -301,8 +305,8 @@ export interface Relationship {
 
 export interface Insight {
   id: string;
-  kind: 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate';
-  payload: unknown;   // discriminate on `kind` at call sites
+  kind: 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate' | 'import_placement';
+  payload: unknown;   // discriminate on `kind` at call sites — 'import_placement' carries ImportPlacementPayload (v0.13)
   dedupeKey: string;  // v0.7: canonical suggestion identity — dismissed keys are never re-suggested
   status: 'pending' | 'approved' | 'dismissed';
   createdAt: number;
@@ -507,6 +511,13 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Immediately run a local `llama.rn` (Qwen3-1.7B) pass for a draft title/summary/tags so the Capture Stream bubble shows *something* right away; mark it for re-processing by the bigger desktop Qwen3 on next sync (overwrite draft fields if the desktop pass produces a better result — desktop pass wins on conflict, since it runs a larger model).
 - Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`).
 - Desktop side (`apps/desktop/src-tauri`): `IncomingObject` gained `ai_title`/`ai_summary`/`ai_enriched_by`/`draft_tags` (see the `POST /objects` amendment above); `jobs::enqueue_enrichment` re-enqueues `title_summary` for a still-`mobile_draft` object even though it already has an `ai_title`; `sync::suggest_tags_pass` treats `ai_enriched_by='mobile_draft'` as always a tagging candidate (bypassing the sparse-tag-count gate), replaces (not merges) its tags, then flips it to `'desktop'`.
+
+### v0.13 — Markdown Notes & Obsidian Import
+- Schema: `content_format` column (`0003_markdown.sql`, ADR-0016) + `insights` table rebuild adding `'import_placement'` to its `kind` CHECK (SQLite can't `ALTER` a CHECK constraint).
+- New Tauri commands: `import_obsidian_vault` (one-transaction bulk import — see `docs/plans/v0.13-markdown-obsidian.md` §5.7 for the pass-1/pass-2 breakdown) and `list_attachments` (wraps the existing `list_for_object_core`, exposed for the markdown codec's image resolution; distinct from the existing HTTP `GET /objects/:id/attachments`, which already served the same data to mobile since v0.10).
+- `src/lib/markdown.ts`: the `markdownToDoc`/`docToMarkdown` codec (`@tiptap/markdown`-based) that lets a `content_format='markdown'` Note load and save through the same Tiptap editor as a `'tiptap'` Note.
+- Sync gains an unreviewed-imports gate: `run_sync(app, allow_unreviewed_imports)` returns `UNREVIEWED_IMPORTS:<n>` unless pending `import_placement` Insights are cleared or the flag is explicitly passed — surfaced as a warning dialog at the one `runSync` call site (`Board.tsx`).
+- Mobile: `content_format` mirrored in `apps/mobile/src/db/migrations`; markdown Notes render read-only with a fallback banner (no mobile markdown editor this phase).
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.

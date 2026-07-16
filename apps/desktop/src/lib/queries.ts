@@ -62,6 +62,15 @@ export const useObject = (id: string | null) =>
     enabled: id != null,
   });
 
+// v0.13 D12: a note's attachments, for the markdown codec's `resolveAttachment`
+// map (NoteEditor.tsx builds `{id: convertFileSrc(filePath)}` from this).
+export const useAttachments = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["attachments", objectId],
+    queryFn: () => api.listAttachments(objectId as string),
+    enabled: objectId != null,
+  });
+
 export const useChooseVault = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -237,6 +246,9 @@ export const useObjectHasPendingInsight = (objectId: string | null): boolean => 
     if (i.kind === "relationship_suggestion") {
       const p = i.payload as { from: string; to: string };
       return p.from === objectId || p.to === objectId;
+    }
+    if (i.kind === "import_placement") {
+      return (i.payload as { objectIds: string[] }).objectIds.includes(objectId);
     }
     return false;
   });

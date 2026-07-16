@@ -19,6 +19,10 @@ One of a fixed, code-defined set (Note, Voice Memo, PDF, Image, Video, Bookmark,
 An Object type: a rich-text document in the Apple Notes mold. Content embedded inside a Note's body (inline images, drawings, tables) is part of the Note's content, not an independent Object.
 _Avoid_: Document, page
 
+**Content Format** (v0.13):
+A per-Note choice of how that Note's body is stored and edited — Tiptap-JSON (default) or markdown. Both are edited through the same rich-text editor; the difference is purely storage and load/save mechanics, chosen once at creation and never changed afterward. Doesn't change what a Note *is*, only how its content is encoded (ADR-0016).
+_Avoid_: File type, format (too generic — this is specifically the stored-content mechanic, not a document's export type)
+
 **Canvas**:
 A freeform, infinite spatial surface (Excalidraw-*like* — it resembles an infinite canvas with pan/zoom and free placement, but is a bulletin board for Objects, **not** a drawing tool). Every item placed directly on a Canvas — including a Note, image, drawing, or bookmark — is a first-class Object in its own right, independently tagged and movable by Sync. Actual sketching (shapes, freehand, text) is not done *on* the Canvas; it happens inside a **Canvas Drawing** Object, which is the one place the Excalidraw editor is used (ADR-0010 refinement).
 
@@ -47,6 +51,13 @@ _Avoid_: Organize, categorize (as a name for the process — use Sync)
 **Insights** (aka Nudges):
 A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "this voice memo belongs to Startup X"). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
 _Avoid_: Suggestions (fine as a description, but "Insights" is the product name)
+
+**Obsidian Import** (v0.13):
+A one-time bulk copy of an external Obsidian vault's notes, tags, folders, wikilinks, and image embeds into the current Vault as new Objects. Not a live sync and not two-way — the source vault is read once and left untouched; running it again against the same vault creates duplicates rather than reconciling.
+_Avoid_: Sync, import sync (this has nothing to do with the mobile/desktop **Sync** mechanism — the shared word is coincidental)
+
+**Import Review** (v0.13):
+The Insights-tab step where a user confirms — or defers to a later **Sync** pass to re-decide — the folder→Collection placement an **Obsidian Import** proposed for a batch of newly-imported Notes. Surfaced as one `import_placement` Insight per imported Collection per import batch, following the normal approve/dismiss Insight mechanism (ADR-0003): approving pins the batch's Notes in place, dismissing leaves them unpinned but marks the batch reviewed.
 
 **Capture Stream**:
 Mobile's chat-styled rendering of the Inbox capture flow — a text/voice input bar plus a permanent scrollback of bubbles. Not a separate data concept: each bubble is a live view into a real Object, filtered to Objects created via this surface (so rendering fidelity is guaranteed — it never has to display a desktop-pasted PDF or Canvas drawing). An AI reply bubble following a capture is the same Sync outcome or Insight suggestion surfaced elsewhere in the app, not a special chat-only interaction. Functionally: Timeline, filtered to stream-of-origin, bubble-rendered, with an input bar attached.

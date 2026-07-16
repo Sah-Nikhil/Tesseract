@@ -1,4 +1,12 @@
-import type { Attachment, Collection, ObjectSource, ObjectType, Tag, TesseractObject } from '@tesseract/shared';
+import type {
+  Attachment,
+  Collection,
+  ContentFormat,
+  ObjectSource,
+  ObjectType,
+  Tag,
+  TesseractObject,
+} from '@tesseract/shared';
 import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
@@ -7,7 +15,7 @@ import { nowMs } from './index';
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
   'primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at, ' +
-  'ai_enriched_by, needs_push, pending_pipeline, draft_tags';
+  'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format';
 
 // Same list, `o.`-qualified — needed when joining against `fts_objects`, which
 // shares column names (title/ai_title/ai_summary/content_text) with `objects`.
@@ -36,6 +44,9 @@ function rowToObject(
     canvasY: (row.canvas_y as number) ?? null,
     deletedAt: (row.deleted_at as number) ?? null,
     aiEnrichedBy: (row.ai_enriched_by as 'mobile_draft' | 'desktop' | null) ?? null,
+    // v0.13, ADR-0016: defaults 'tiptap' at the column level, so pre-migration rows
+    // (and any row written before a server pull ever set it) still resolve sanely.
+    contentFormat: (row.content_format as 'tiptap' | 'markdown' | null) ?? 'tiptap',
     needsPush: !!row.needs_push,
     // v0.12: local-only pipeline/draft state (§migrations.ts's Migration 3 note) —
     // never part of the cross-platform TesseractObject shape, same bolt-on pattern
@@ -164,15 +175,16 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
-        ai_enriched_by, needs_push, content_text
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        ai_enriched_by, needs_push, content_text, content_format
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
       'modified_at=excluded.modified_at, primary_collection_id=excluded.primary_collection_id, ' +
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
       'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
-      'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text',
+      'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
+      'content_format=excluded.content_format',
     [
       obj.id,
       obj.type,
@@ -193,6 +205,7 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
       obj.aiEnrichedBy,
       0,
       contentText,
+      obj.contentFormat,
     ],
   );
 }

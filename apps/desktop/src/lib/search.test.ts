@@ -20,6 +20,7 @@ function obj(partial: Partial<TesseractObject> & { id: string }): TesseractObjec
     canvasY: null,
     deletedAt: null,
     aiEnrichedBy: null,
+    contentFormat: "tiptap",
     ...partial,
   };
 }

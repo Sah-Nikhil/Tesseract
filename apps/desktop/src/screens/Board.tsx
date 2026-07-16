@@ -19,7 +19,22 @@ import { summarize, EMPTY_DOC } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import TextPromptDialog from "../components/TextPromptDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import "../board.css";
+
+// v0.13 D9: `run_sync`'s typed rejection string for pending import-placement
+// review — parsed here rather than adding a dedicated error type, since the
+// Rust side deliberately keeps it a plain string (see docs/plans/v0.13's D9).
+const UNREVIEWED_IMPORTS_RE = /^UNREVIEWED_IMPORTS:(\d+)$/;
 
 const CARD_W = 240;
 const BOX_W = 480;
@@ -30,12 +45,12 @@ function fileName(p: string | null): string {
   return p ? (p.split(/[\\/]/).pop() ?? "") : "";
 }
 function titleFor(o: CanvasObject): string {
-  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
   return o.title || o.aiTitle || fileName(o.attachmentPath) || o.type.replace("_", " ");
 }
 function snippetFor(o: CanvasObject): string {
-  return o.type === "note" ? summarize(o.content).snippet : "";
+  return o.type === "note" ? summarize(o.content, o.contentFormat).snippet : "";
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -100,10 +115,12 @@ export default function Board({
   onOpenNote,
   onOpenDrawing,
   onOpenInsights,
+  onNavigateToInsights,
 }: {
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
   onOpenInsights?: (id: string) => void;
+  onNavigateToInsights?: () => void;
 }) {
   const qc = useQueryClient();
   const inbox = useInbox();
@@ -129,6 +146,9 @@ export default function Board({
   const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
   const [newBoxDialogOpen, setNewBoxDialogOpen] = useState(false);
   const [renameBoxDialog, setRenameBoxDialog] = useState<{ id: string; name: string } | null>(null);
+  // v0.13 D9: count parsed from run_sync's UNREVIEWED_IMPORTS:<n> rejection —
+  // non-null while the gate dialog is open.
+  const [unreviewedImports, setUnreviewedImports] = useState<number | null>(null);
 
   // v0.6: Inspector peer navigation — a note opens in the Notes editor; anything
   // else just re-targets the Inspector (it doesn't need a card on this canvas).
@@ -427,10 +447,10 @@ export default function Board({
     refresh();
   };
 
-  const doSync = async () => {
+  const doSync = async (allowUnreviewedImports?: boolean) => {
     setSyncing(true);
     try {
-      const s = await api.runSync();
+      const s = await api.runSync(allowUnreviewedImports);
       const gen = s.generativeSkipped
         ? " · AI naming/tags skipped (model not installed)"
         : ` · ${s.named} named · ${s.tagged} tagged`;
@@ -440,7 +460,14 @@ export default function Board({
       );
       refresh();
     } catch (e) {
-      showToast(`Sync failed: ${String(e)}`);
+      // v0.13 D9: pending import-placement insights block Sync until reviewed or
+      // explicitly overridden — every other error keeps the existing toast path.
+      const match = UNREVIEWED_IMPORTS_RE.exec(String(e));
+      if (match) {
+        setUnreviewedImports(Number(match[1]));
+      } else {
+        showToast(`Sync failed: ${String(e)}`);
+      }
     } finally {
       setSyncing(false);
     }
@@ -585,7 +612,7 @@ export default function Board({
         <button onClick={newDrawing}><Plus size={13} /> Drawing</button>
         <button onClick={newBox}><Square size={13} /> Box</button>
         <span className="tb-sep" />
-        <button onClick={doSync} disabled={syncing}>
+        <button onClick={() => void doSync()} disabled={syncing}>
           <RefreshCw size={13} className={syncing ? "animate-spin" : undefined} />
           {syncing ? "Syncing…" : "Sync"}
         </button>
@@ -755,6 +782,38 @@ export default function Board({
       confirmLabel="Add"
       onConfirm={(url) => void confirmAddBookmark(url)}
     />
+
+    {/* v0.13 D9: Sync gate — pending import-placement insights block Sync until
+        reviewed (in Insights) or explicitly overridden here. */}
+    <AlertDialog open={unreviewedImports !== null} onOpenChange={(o) => !o && setUnreviewedImports(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Unreviewed import placements</AlertDialogTitle>
+          <AlertDialogDescription>
+            {unreviewedImports} imported folder{unreviewedImports === 1 ? "" : "s"} {unreviewedImports === 1 ? "is" : "are"}{" "}
+            still unpinned and waiting for review in Insights. Sync may re-file them elsewhere before you get to look.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel
+            onClick={() => {
+              setUnreviewedImports(null);
+              onNavigateToInsights?.();
+            }}
+          >
+            Review now
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              setUnreviewedImports(null);
+              void doSync(true);
+            }}
+          >
+            Sync anyway
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     </div>
   );
 }
