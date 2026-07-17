@@ -11,6 +11,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: config.slug ?? 'tesseract-mobile',
   plugins: [
     ...(config.plugins ?? []),
+    // Allow cleartext HTTP so the sync client can reach the desktop over LAN/Tailscale
+    // (http://, no TLS — ADR-0011 local-only, single-user). Debug manifests already
+    // set this; release/main did not, so release builds silently failed every sync
+    // push. Placed here (not the generated manifest) so `prebuild --clean` can't drop it.
+    ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
     // On-device LLM/embeddings runtime (Qwen3 + EmbeddingGemma, v0.12).
     'llama.rn',
     // On-device recording (v0.11 D7 — voice memo capture; transcription is v0.12).
