@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import { Switch } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Constants from 'expo-constants';
 
 import { View, Text, Pressable, ScrollView } from '@/tw';
 import { useIconMuted } from '@/components/ui/primitives';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
+import { checkForUpdatesManual } from '@/lib/updates';
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
@@ -107,7 +110,40 @@ export default function SettingsScreen() {
           </View>
           <Switch value={wifiOnly} onValueChange={(v) => void setWifiOnly(v)} />
         </View>
+
+        <Text className="text-foreground font-semibold mt-6 mb-1">About</Text>
+        <UpdatesRow />
       </View>
     </ScrollView>
+  );
+}
+
+// ADR-0018: manual update check — GitHub release (new APK) first, then OTA patch.
+function UpdatesRow() {
+  const [checking, setChecking] = useState(false);
+  const version = Constants.expoConfig?.version ?? '0.0.0';
+  return (
+    <View className="flex-row items-center justify-between py-4">
+      <View className="flex-1 pr-3">
+        <Text className="text-foreground font-medium">Tesseract v{version}</Text>
+        <Text className="text-muted-foreground text-xs mt-0.5">
+          Updates install over the current app — no need to reinstall for most releases.
+        </Text>
+      </View>
+      <Pressable
+        disabled={checking}
+        onPress={async () => {
+          setChecking(true);
+          try {
+            await checkForUpdatesManual();
+          } finally {
+            setChecking(false);
+          }
+        }}
+        className="bg-muted rounded-full px-3 py-1.5"
+      >
+        <Text className="text-foreground text-sm">{checking ? 'Checking…' : 'Check for updates'}</Text>
+      </Pressable>
+    </View>
   );
 }

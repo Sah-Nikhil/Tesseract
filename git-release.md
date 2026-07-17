@@ -128,14 +128,51 @@ typecheck+test gate); `release:android` also takes `--allow-debug-signing`.
 `.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` — no secrets
 required for that one.
 
-## Future: EAS and auto-update (not set up yet)
+## Auto-update (ADR-0018 — wired; needs 3 secrets before first use)
 
-- **EAS build**: you already have an Expo account. Migration is additive — `eas credentials`
-  can import the same `tesseract-release.keystore` so existing installs keep updating under
-  the same signing identity, then add an `eas.json` `production` profile. No `build.gradle`
-  changes needed; the local `keystore.properties` path and EAS's credential store are
-  independent. (`apps/mobile/eas.json` is currently a stub, not a working profile.)
-- **Tauri auto-updater**: needs a signing keypair (`tauri signer generate`), a
-  `plugins.updater` block in `tauri.conf.json` (endpoints + pubkey), and a `latest.json`
-  manifest published alongside each release (GitHub Releases can host it). Until then, users
-  re-download the installer manually from the Releases page.
+Both apps now self-update from the GitHub Release the pipeline already produces —
+see [`docs/adr/0018-auto-update.md`](docs/adr/0018-auto-update.md) and
+[`docs/plans/auto-update.md`](docs/plans/auto-update.md). Three secrets must be set
+in the repo (Settings → Secrets and variables → Actions) before the update paths work:
+
+### Desktop updater signing — `TAURI_SIGNING_PRIVATE_KEY` + `..._PASSWORD`
+The keypair is generated; the **pubkey is committed** in `tauri.conf.json`. The
+private key + password are what CI uses to sign each installer so the app can
+verify it. **Back both up in the password manager** — this is a *second*
+unrecoverable asset alongside the Android keystore (lose it and desktop installs
+can't verify updates until manually replaced with a new-pubkey build).
+
+- `TAURI_SIGNING_PRIVATE_KEY` — the full contents of the generated private key file.
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the password set when generating it.
+
+To regenerate from scratch (invalidates auto-update for every prior desktop install —
+they'd need a manual reinstall of a build carrying the new pubkey):
+```powershell
+cd apps/desktop
+bun run tauri signer generate -w tesseract-updater.key -p <password>
+# put the printed pubkey into tauri.conf.json > plugins.updater.pubkey,
+# then set the two secrets above from the .key file + password. Do NOT commit the .key.
+```
+
+The **desktop build hard-fails without these two** (it can't sign). `build-desktop`
+passes them into `tauri build`; `createUpdaterArtifacts` emits the `.sig`; the
+`publish` job assembles `latest.json` (the manifest the app polls at
+`releases/latest/download/latest.json`).
+
+### Mobile OTA — `EXPO_TOKEN` + one-time channel link
+JS-only changes ship over-the-air via EAS Update (`u.expo.dev`), so most releases
+don't need an APK reinstall. Native changes (llama.rn/whisper.rn) bump the
+`fingerprint` runtimeVersion automatically and are offered as a new APK instead.
+
+- `EXPO_TOKEN` — an Expo account access token (expo.dev → Account → Access tokens).
+- One-time channel setup (needs the token / an `eas login`):
+  ```
+  cd apps/mobile
+  bunx eas-cli@latest update:configure           # reconcile native config if needed
+  bunx eas-cli@latest channel:create production   # channel 'production' → branch 'production'
+  ```
+
+The OTA publish job (`publish-ota`) runs *after* the GitHub Release publishes and is
+**`continue-on-error`** — until `EXPO_TOKEN` + the channel exist it simply skips, and
+the core release (installer + APK) still ships. The mobile OTA native binding is
+**verified on the first real CI release + a device** — see `KNOWN_ISSUES.md`.

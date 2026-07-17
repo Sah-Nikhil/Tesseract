@@ -26,9 +26,18 @@
       }
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/Sah-Nikhil/tesseract/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1MkREODg2RjA5ODQ0QjYKUldTMlJKandodGd0TmJTRGwxTnk3dE5SenFFdGpvRGtUWkNIa3lHTUp2dWlVM09uVmVyL2JwTVcK"
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "resources": ["resources/bin/*"],
     "icon": [
       "icons/32x32.png",

@@ -14,6 +14,7 @@ import type { TesseractObject } from "@tesseract/shared";
 import { useVaultStatus, usePendingInsightsCount } from "./lib/queries";
 import { getSettings } from "./lib/api";
 import { applyThemePref, getThemePref } from "./lib/theme";
+import { checkForUpdatesOnLaunch } from "./lib/updater";
 import FirstRun from "./screens/FirstRun";
 import Notes from "./screens/Notes";
 import Board from "./screens/Board";
@@ -51,6 +52,12 @@ export default function App() {
   useEffect(() => {
     if (configTheme && configTheme !== getThemePref()) applyThemePref(configTheme);
   }, [configTheme]);
+
+  // ADR-0018: silent auto-update check once on launch — surfaces a prompt only
+  // if a signed newer release exists on GitHub. No-op in dev (no updater config).
+  useEffect(() => {
+    void checkForUpdatesOnLaunch();
+  }, []);
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => {

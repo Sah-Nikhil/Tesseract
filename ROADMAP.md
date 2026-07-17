@@ -192,6 +192,8 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 > **Release tooling (post-v0.12, interstitial):** repo-wide version unified (`scripts/bump-version.ts`, one `vX.Y.Z` tag releases both apps), local build scripts (`bun run release`) produce a Windows NSIS installer + signed Android release APK, and `.github/workflows/ci.yml`/`release.yml` are written (dormant until the repo is pushed to GitHub). See `docs/adr/0015-release-and-distribution.md` and `git-release.md`. v1.0 §5.5's packaged-build verification checklist remains the acceptance gate — this only lands the tooling to produce those builds.
 
+> **Auto-update (post-release, interstitial):** both apps now self-update from the GitHub Release instead of a manual uninstall/reinstall — desktop via the Tauri updater plugin (signed `latest.json`), mobile via EAS Update OTA for JS changes + a GitHub-API APK check for native changes, plus a manual "Check for updates" in both Settings screens. Code complete + typecheck/tests green; the mobile OTA/APK path is CI/device-verified only, so the **next release cut is its acceptance gate**. See `docs/adr/0018-auto-update.md`, `docs/plans/auto-update.md`, and KNOWN_ISSUES.md § "Auto-update". Needs 3 GitHub secrets set first (`git-release.md`).
+
 ## v0.13 — Markdown Notes & Obsidian Import
 
 **Goal:** Notes can be stored and edited as markdown, and a real Obsidian vault can be imported wholesale — folders, tags, wikilinks, and images intact — without the user manually rebuilding it.

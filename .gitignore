@@ -28,3 +28,9 @@ releases/
 *.keystore
 !apps/mobile/android/app/debug.keystore
 keystore.properties
+
+# Desktop updater signing key (ADR-0018) — the PRIVATE key only; the pubkey is
+# committed in tauri.conf.json. Never commit these.
+.updater-key
+*.updater-key
+tesseract-updater.key*

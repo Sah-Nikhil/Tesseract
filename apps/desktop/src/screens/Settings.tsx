@@ -24,6 +24,7 @@ import {
   ChevronDown,
   CircleStop,
   FolderInput,
+  Info,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
+import { checkForUpdatesManual } from "../lib/updater";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -955,9 +958,44 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
   );
 }
 
+// --- About / Updates (ADR-0018) ---------------------------------------------
+
+function AboutSection() {
+  const [version, setVersion] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    void getVersion().then(setVersion);
+  }, []);
+
+  return (
+    <div>
+      <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>About</h3>
+      <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", margin: "0 0 16px" }}>
+        Tesseract{version ? ` v${version}` : ""} · desktop. Updates install in place — no
+        need to uninstall the old version.
+      </p>
+      <Button
+        variant="outline"
+        disabled={checking}
+        onClick={async () => {
+          setChecking(true);
+          try {
+            await checkForUpdatesManual();
+          } finally {
+            setChecking(false);
+          }
+        }}
+      >
+        <Download size={15} />
+        {checking ? "Checking…" : "Check for updates"}
+      </Button>
+    </div>
+  );
+}
+
 // --- Settings shell: left nav rail + a routed content pane ------------------
 
-type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue" | "import";
+type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue" | "import" | "about";
 
 export default function Settings({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
   const [page, setPage] = useState<SettingsPage>("appearance");
@@ -973,6 +1011,7 @@ export default function Settings({ onNavigateToInsights }: { onNavigateToInsight
       icon: FolderInput,
       render: () => <ImportSection onNavigateToInsights={onNavigateToInsights} />,
     },
+    { id: "about", label: "About", icon: Info, render: () => <AboutSection /> },
   ];
   const active = NAV.find((n) => n.id === page) ?? NAV[0];
 

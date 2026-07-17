@@ -11,6 +11,7 @@ import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-c
 import { ThemePreferenceProvider } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { checkOtaSilently } from '@/lib/updates';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
 // not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
@@ -33,6 +34,10 @@ function usePipelineForegroundTrigger() {
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   usePipelineForegroundTrigger();
+  // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
+  useEffect(() => {
+    void checkOtaSilently();
+  }, []);
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ThemePreferenceProvider>

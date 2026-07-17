@@ -23,9 +23,16 @@ use vault::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    // Auto-update (ADR-0018) is desktop-only — the updater/process plugins don't
+    // build for mobile targets, so gate them behind cfg(desktop).
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    builder
         .manage(AppState::new())
         .setup(|app| {
             // v0.7.5 (v0.4 D2): register DirectML for the in-process SigLIP2 session;

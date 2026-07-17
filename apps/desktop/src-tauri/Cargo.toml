@@ -69,4 +69,9 @@ sysinfo = "0.32"
 rand = "0.8"
 # v0.13 Obsidian import: recursive vault directory walk (skip .obsidian/.trash/dotfiles).
 walkdir = "2"
+# Auto-update (ADR-0018): self-update from the GitHub Release's latest.json,
+# signature-verified against the updater pubkey in tauri.conf.json. The process
+# plugin provides relaunch() after the NSIS installer runs.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 

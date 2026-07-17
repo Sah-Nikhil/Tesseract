@@ -45,11 +45,19 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: bun install --frozen-lockfile
       - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+      # ADR-0018: the signing key + password sign the NSIS installer so the
+      # auto-updater can verify it against the pubkey in tauri.conf.json.
+      # createUpdaterArtifacts (tauri.conf.json) makes this emit the `.sig` too.
       - run: bun --cwd=apps/desktop run tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-nsis
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
 
   build-mobile:
     name: Build Android release APK
@@ -120,7 +128,46 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      # ADR-0018: build the Tauri updater manifest the desktop app polls at
+      # releases/latest/download/latest.json. tauri build emits the installer +
+      # its detached `.sig`, but not this manifest — assemble it from the sig and
+      # the (stable, versioned) GitHub asset URL.
+      - name: Generate updater latest.json
+        run: |
+          SIG=$(cat dist/*-setup.exe.sig)
+          EXE=$(basename $(ls dist/*-setup.exe))
+          VERSION=${GITHUB_REF_NAME#v}
+          cat > dist/latest.json <<EOF
+          {
+            "version": "$VERSION",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "windows-x86_64": {
+                "signature": "$SIG",
+                "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${EXE}"
+              }
+            }
+          }
+          EOF
+          cat dist/latest.json
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: true
+
+  # ADR-0018: publish the JS bundle as an EAS Update so existing installs on the
+  # SAME native runtime get the change without reinstalling the APK. Runs only
+  # after the GitHub Release publishes (both builds passed). Non-fatal — the core
+  # release is already out; a missing EXPO_TOKEN or channel just skips OTA.
+  publish-ota:
+    needs: publish
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Publish OTA update (EAS Update)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: cd apps/mobile && bunx eas-cli@latest update --branch production --message "${GITHUB_REF_NAME}" --non-interactive
