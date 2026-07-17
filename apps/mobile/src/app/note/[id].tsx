@@ -1,15 +1,48 @@
 import { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RichText, TenTapStartKit, useEditorBridge } from '@10play/tentap-editor';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
+import type { Palette } from '@tesseract/shared';
 
 import { View, Text, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
 import { getObject, patchLocalObject } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
-import { unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
+import { useIconMuted } from '@/components/ui/primitives';
+import { useTokens } from '@/hooks/use-tokens';
+import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
+
+// The editor body is a WebView, so it is NOT reachable by Tailwind classes or the
+// app's CSS tokens — tentap styles it with injected CSS, and its stock
+// `darkEditorTheme` hardcodes #1C1C1E, which is not our palette. Inject the shared
+// tokens instead so the editor matches the app (and desktop) in both themes.
+function editorCss(t: Palette): string {
+  return `
+  * {
+    background-color: ${t.background};
+    color: ${t.foreground};
+  }
+  blockquote {
+    border-left: 3px solid ${t.border};
+    padding-left: 1rem;
+  }
+  code {
+    background-color: ${t['code-bg']};
+    color: ${t['code-text']};
+  }
+  a {
+    color: ${t['accent-text']};
+  }
+  .highlight-background {
+    background-color: ${t['accent-subtle']};
+  }
+`;
+}
 
 function ReadOnlyNote({
   content,
@@ -37,10 +70,25 @@ function ReadOnlyNote({
 
 function EditableNote({ id, content }: { id: string; content: string | null }) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tokens = useTokens();
+  const insets = useSafeAreaInsets();
 
   const editor = useEditorBridge({
-    bridgeExtensions: TenTapStartKit,
-    initialContent: content ?? '',
+    // A configured CoreBridge appended after the kit overrides the kit's own —
+    // this is tentap's documented way to restyle the WebView's contents.
+    bridgeExtensions: [...TenTapStartKit, CoreBridge.configureCSS(editorCss(tokens))],
+    initialContent: parseInitialContent(content),
+    theme: {
+      webview: { backgroundColor: tokens.background },
+      webviewContainer: { backgroundColor: tokens.background },
+      toolbar: {
+        toolbarBody: { backgroundColor: tokens.card, borderTopColor: tokens.border, borderBottomColor: tokens.border },
+        icon: { tintColor: tokens.foreground },
+        iconActive: { tintColor: tokens.primary },
+        iconDisabled: { tintColor: tokens['muted-foreground'] },
+        iconWrapperActive: { backgroundColor: tokens.accent },
+      },
+    },
     autofocus: false,
     // tentap fires this per-keystroke; debounce to match desktop's autosave
     // cadence (v0.2) rather than writing SQLite on every character.
@@ -62,13 +110,29 @@ function EditableNote({ id, content }: { id: string; content: string | null }) {
     };
   }, []);
 
-  return <RichText editor={editor} />;
+  return (
+    <>
+      <RichText editor={editor} />
+      {/* tentap's Toolbar hides itself unless the keyboard is up AND the editor is
+          focused, so it costs nothing when reading. It must sit outside RichText
+          (which is a WebView) and ride the keyboard. */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={insets.bottom}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+      >
+        <Toolbar editor={editor} />
+      </KeyboardAvoidingView>
+    </>
+  );
 }
 
 export default function NoteDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
+  const insets = useSafeAreaInsets();
+  const iconMuted = useIconMuted();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
 
   const { data: note } = useQuery({
@@ -107,9 +171,14 @@ export default function NoteDetailScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row items-center px-4 py-2 border-b border-border">
-        <Pressable onPress={() => router.back()} className="pr-3 py-1">
-          <Text className="text-primary">‹ Back</Text>
+      {/* Root Stack is headerShown:false, so every screen owns its own top inset —
+          same `insets.top + 12` header as settings.tsx / search.tsx / browse.tsx. */}
+      <View
+        className="flex-row items-center px-4 pb-3 border-b border-border"
+        style={{ paddingTop: insets.top + 12 }}
+      >
+        <Pressable onPress={() => router.back()} className="mr-3" accessibilityLabel="Back" hitSlop={10}>
+          <Ionicons name="arrow-back" size={22} color={iconMuted} />
         </Pressable>
       </View>
       <View className="px-4 pt-3 pb-1">

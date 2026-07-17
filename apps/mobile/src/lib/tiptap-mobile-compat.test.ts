@@ -1,4 +1,4 @@
-import { unsupportedContentReasons } from './tiptap-mobile-compat';
+import { parseInitialContent, unsupportedContentReasons } from './tiptap-mobile-compat';
 
 describe('v0_11 unsupportedContentReasons', () => {
   it('returns no reasons for a doc made only of tentap-supported nodes', () => {
@@ -51,5 +51,31 @@ describe('v0_11 unsupportedContentReasons', () => {
 
   it('returns no reasons for non-JSON content (plain text bodies)', () => {
     expect(unsupportedContentReasons('a voice memo transcript')).toEqual([]);
+  });
+});
+
+describe('v0_13 parseInitialContent', () => {
+  it('parses a stored Tiptap JSON string into an object, so tentap loads it as a doc', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi' }] }] };
+    expect(parseInitialContent(JSON.stringify(doc))).toEqual(doc);
+  });
+
+  it('never returns the JSON string itself (a string would be parsed as HTML and shown literally)', () => {
+    const stored = JSON.stringify({ type: 'doc', content: [] });
+    expect(typeof parseInitialContent(stored)).toBe('object');
+  });
+
+  it('passes non-JSON plain text through unchanged (transcripts, bookmark bodies)', () => {
+    expect(parseInitialContent('a voice memo transcript')).toBe('a voice memo transcript');
+  });
+
+  it('passes a JSON scalar through as text rather than handing tentap a non-doc', () => {
+    expect(parseInitialContent('42')).toBe('42');
+    expect(parseInitialContent('null')).toBe('null');
+  });
+
+  it('returns empty string for null/empty content', () => {
+    expect(parseInitialContent(null)).toBe('');
+    expect(parseInitialContent('')).toBe('');
   });
 });

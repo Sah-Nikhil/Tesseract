@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
-import { ICON_MUTED } from '@/components/ui/primitives';
+import { useIconMuted } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import {
   type CollectionWithCount,
@@ -20,13 +20,14 @@ import {
 type Mode = 'folders' | 'tags';
 
 function FolderRow({ collection, onPress }: { collection: CollectionWithCount; onPress: () => void }) {
+  const iconMuted = useIconMuted();
   return (
     <Pressable onPress={onPress} className="flex-row items-center justify-between px-4 py-3 border-b border-border">
       <View className="flex-row items-center gap-2">
         <Ionicons
           name={collection.createdBy === 'user' ? 'person-outline' : 'sparkles-outline'}
           size={16}
-          color={ICON_MUTED}
+          color={iconMuted}
         />
         <Text className="text-foreground">{collection.name}</Text>
       </View>
@@ -66,6 +67,9 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
 // later phase adds it.
 export default function BrowseScreen() {
   const insets = useSafeAreaInsets();
+  // Hoisted: one of the two uses below is inside a FlatList renderItem callback,
+  // where a hook call would break the Rules of Hooks.
+  const iconMuted = useIconMuted();
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
 
@@ -111,7 +115,7 @@ export default function BrowseScreen() {
             className="flex-row items-center pr-3"
             accessibilityLabel="Back"
           >
-            <Ionicons name="chevron-back" size={20} color={ICON_MUTED} />
+            <Ionicons name="chevron-back" size={20} color={iconMuted} />
             <Text className="text-primary">Back</Text>
           </Pressable>
           <Text className="text-foreground font-semibold">{openCollection.name}</Text>
@@ -158,7 +162,7 @@ export default function BrowseScreen() {
           keyExtractor={(t) => t.id}
           renderItem={({ item }) => (
             <View className="flex-row items-center gap-2 px-4 py-3 border-b border-border">
-              <Ionicons name="pricetag-outline" size={16} color={ICON_MUTED} />
+              <Ionicons name="pricetag-outline" size={16} color={iconMuted} />
               <Text className="text-foreground">{item.name}</Text>
             </View>
           )}

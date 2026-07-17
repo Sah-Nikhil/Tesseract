@@ -30,10 +30,28 @@ What to click through and check on the Android app, phase by phase. For install/
 
 ---
 
+## Palette (v0.14 — new, whole-app)
+
+Mobile now shares desktop's palette (ADR-0017): warm taupe/cream, generated from `packages/shared/src/tokens.ts`. The old sage-green look is gone on purpose. Nothing below was checked on hardware.
+
+- [ ] **It's the new palette at all**: the app is warm taupe/cream, not sage green. Primary surfaces read `#644a40` (light) / `#ffe0c2` (dark).
+- [ ] **Matches desktop**: put the two side by side on the same theme — backgrounds, cards, borders and primary should look like one product.
+- [ ] **Both themes**: flip system dark/light (and the in-app preference). No screen keeps a stale color; no white sheet under dark chrome.
+- [ ] **Icons follow the theme**: back arrows, tag/folder glyphs, empty-state icons are muted-grey in both themes — not stuck at one value.
+- [ ] **Timeline dots**: each Object Type still has its own tint, and the glyph inside stays readable (near-white) in *both* themes.
+- [ ] If you edit a color in `packages/shared/src/tokens.ts`, run `bun run tokens`, and rebuild — **both** apps should change together. That's the whole point; if only one moves, report it.
+
+---
+
 ## Notes tab
 
 - [ ] **List** shows every `note`-type Object, matching desktop's Notes list.
 - [ ] **New note + edit**: **+ New** → editor → type, apply bold/list formatting → back out → list preview updates.
+- [ ] **Reopen fidelity** (v0.13 regression — this is the bug you hit): create a note on the phone, type a line, back out, reopen it. It must come back as the formatted rich text you typed — **not** as raw `{"type":"doc",...}` JSON text. Then type another character and reopen again; still clean. (Old cause: tentap parsed the stored JSON string as HTML; a note already corrupted before this fix stays corrupted — no repair migration.)
+- [ ] **Formatting toolbar** (v0.13, new): tap into the editor body — a toolbar rides up with the keyboard (bold/italic/heading/list). Dismiss the keyboard → toolbar hides. Bold/italic actually apply and survive a reopen.
+- [ ] **Header clears the status bar** (v0.13 fix): the note screen's back arrow/title sit below the notch/clock, matching Settings and Search.
+- [ ] **Editor follows the theme** (v0.14): in dark mode the editor body is dark, not a white sheet under dark chrome — and it's the app's warm-taupe palette, not tentap's stock `#1C1C1E`. Toolbar icons/background match the app too.
+- [ ] **Markdown note** (v0.13): a markdown-format note (desktop-created or Obsidian-imported) opens read-only with the "Markdown note — edit on desktop." banner and readable text — that's ADR-0016's intended behavior, not a bug.
 - [ ] **Round-trip fidelity** (the real risk item): on desktop, create a note with a checklist, a table, and a `[[wikilink]]` → sync to phone → open in mobile Notes.
   - Contains a table/wikilink → **read-only view** with a banner, not the editor; content still displays, nothing crashes.
   - Checklist/heading/list/bold-only → full editor, editable; a later desktop sync shows the mobile edit intact.

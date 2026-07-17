@@ -1,0 +1,235 @@
+// THE color source of truth for both apps. Edit this file, run `bun run tokens`,
+// and desktop + mobile both pick the change up — nothing else defines a palette.
+//
+// Consumers, and why there are three:
+//   - `apps/desktop/src/styles/tokens.css`  (generated) — oklch, `:root` + `.dark`
+//   - `apps/mobile/src/styles/tokens.css`   (generated) — hex, `:root` + a
+//     prefers-color-scheme media query (mobile's dark mechanism, see below)
+//   - `HEX` below, imported directly by mobile's JS-side colors (Ionicons `color`,
+//     `shadowColor`, tentap's editor theme) — React Native can't read a CSS var
+//     from JS, so those would otherwise drift out of the system permanently.
+//
+// The two apps flip to dark differently, which is the whole reason a single .css
+// can't be shared verbatim: desktop toggles a `.dark` class on <html>
+// (`apps/desktop/src/lib/theme.ts`, config.json is source of truth), mobile relies
+// on `@media (prefers-color-scheme: dark)` forced via `Appearance.setColorScheme`
+// (`apps/mobile/src/lib/theme-preference.tsx`). The generator emits each app's
+// own mechanism from this one palette.
+//
+// Authored in oklch: desktop's Chromium WebView takes it natively, and
+// react-native-css@3 compiles it for mobile's CSS. Mobile's *hex* half exists for
+// the JS-side strings above, converted by `oklch.ts` (validated against colorjs.io).
+
+import { toHex } from './oklch';
+
+/** Every token name in the palette. Adding one here forces both themes to define
+ *  it — a half-defined token can't reach a generated file. */
+export type TokenName = keyof Palette;
+
+export interface Palette {
+  // --- shadcn core ---
+  background: string;
+  foreground: string;
+  card: string;
+  'card-foreground': string;
+  popover: string;
+  'popover-foreground': string;
+  primary: string;
+  'primary-foreground': string;
+  secondary: string;
+  'secondary-foreground': string;
+  muted: string;
+  'muted-foreground': string;
+  accent: string;
+  'accent-foreground': string;
+  destructive: string;
+  'destructive-foreground': string;
+  border: string;
+  input: string;
+  ring: string;
+  'chart-1': string;
+  'chart-2': string;
+  'chart-3': string;
+  'chart-4': string;
+  'chart-5': string;
+  sidebar: string;
+  'sidebar-foreground': string;
+  'sidebar-primary': string;
+  'sidebar-primary-foreground': string;
+  'sidebar-accent': string;
+  'sidebar-accent-foreground': string;
+  'sidebar-border': string;
+  'sidebar-ring': string;
+
+  // --- Tesseract extras ---
+  // Not part of shadcn's scheme, but load-bearing in desktop's board.css /
+  // editor.css / folders.css / rail.css. Derived to sit on the warm-taupe
+  // palette above rather than carried over from the old indigo scheme.
+  warn: string;
+  success: string;
+  'accent-subtle': string;
+  'accent-text': string;
+  'accent-border': string;
+  'danger-subtle': string;
+  'code-bg': string;
+  'code-text': string;
+  'board-dot': string;
+  'box-fill': string;
+  overlay: string;
+  /** Glyph color on a `TYPE_TINTS` circle. Deliberately near-white in BOTH themes:
+   *  the tints are mid-dark either way, so this can't be `primary-foreground`
+   *  (dark teal in the dark theme) or `foreground` (near-black in light) — both
+   *  would sink the icon into its own background in one of the two. */
+  'tint-foreground': string;
+  'shadow-sm': string;
+  'shadow-md': string;
+  'shadow-lg': string;
+}
+
+export const LIGHT: Palette = {
+  background: 'oklch(0.9821 0 0)',
+  foreground: 'oklch(0.2435 0 0)',
+  card: 'oklch(0.9911 0 0)',
+  'card-foreground': 'oklch(0.2435 0 0)',
+  popover: 'oklch(0.9911 0 0)',
+  'popover-foreground': 'oklch(0.2435 0 0)',
+  primary: 'oklch(0.4341 0.0392 41.9938)',
+  'primary-foreground': 'oklch(1.0000 0 0)',
+  secondary: 'oklch(0.9200 0.0651 74.3695)',
+  'secondary-foreground': 'oklch(0.3499 0.0685 40.8288)',
+  muted: 'oklch(0.9521 0 0)',
+  'muted-foreground': 'oklch(0.5032 0 0)',
+  accent: 'oklch(0.9310 0 0)',
+  'accent-foreground': 'oklch(0.2435 0 0)',
+  destructive: 'oklch(0.6271 0.1936 33.3390)',
+  'destructive-foreground': 'oklch(1.0000 0 0)',
+  border: 'oklch(0.8822 0 0)',
+  input: 'oklch(0.8822 0 0)',
+  ring: 'oklch(0.4341 0.0392 41.9938)',
+  'chart-1': 'oklch(0.4341 0.0392 41.9938)',
+  'chart-2': 'oklch(0.9200 0.0651 74.3695)',
+  'chart-3': 'oklch(0.9310 0 0)',
+  'chart-4': 'oklch(0.9367 0.0523 75.5009)',
+  'chart-5': 'oklch(0.4338 0.0437 41.6746)',
+  sidebar: 'oklch(0.9881 0 0)',
+  'sidebar-foreground': 'oklch(0.2645 0 0)',
+  'sidebar-primary': 'oklch(0.3250 0 0)',
+  'sidebar-primary-foreground': 'oklch(0.9881 0 0)',
+  'sidebar-accent': 'oklch(0.9761 0 0)',
+  'sidebar-accent-foreground': 'oklch(0.3250 0 0)',
+  'sidebar-border': 'oklch(0.9401 0 0)',
+  'sidebar-ring': 'oklch(0.7731 0 0)',
+
+  // Extras, derived on the same warm hue family (~42-75) as primary/secondary.
+  warn: 'oklch(0.5800 0.1100 70)',
+  success: 'oklch(0.5500 0.1100 155)',
+  'accent-subtle': 'oklch(0.9600 0.0300 74.3695)', // a paler secondary
+  'accent-text': 'oklch(0.4341 0.0392 41.9938)', // == primary, for text-on-subtle
+  'accent-border': 'oklch(0.8700 0.0550 74.3695)',
+  'danger-subtle': 'oklch(0.9500 0.0250 33.3390)',
+  'code-bg': 'oklch(0.2000 0 0)', // code blocks stay dark in the light theme
+  'code-text': 'oklch(0.9300 0 0)',
+  'board-dot': 'oklch(0.8700 0 0)',
+  'box-fill': 'oklch(0.6000 0 0 / 0.05)',
+  overlay: 'oklch(0 0 0 / 0.35)',
+  'tint-foreground': 'oklch(0.9700 0 0)',
+  'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 1px 2px -1px oklch(0 0 0 / 0.10)',
+  'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 2px 4px -1px oklch(0 0 0 / 0.10)',
+  'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 4px 6px -1px oklch(0 0 0 / 0.10)',
+};
+
+export const DARK: Palette = {
+  background: 'oklch(0.1776 0 0)',
+  foreground: 'oklch(0.9491 0 0)',
+  card: 'oklch(0.2134 0 0)',
+  'card-foreground': 'oklch(0.9491 0 0)',
+  popover: 'oklch(0.2134 0 0)',
+  'popover-foreground': 'oklch(0.9491 0 0)',
+  primary: 'oklch(0.9247 0.0524 66.1732)',
+  'primary-foreground': 'oklch(0.2029 0.0240 200.1962)',
+  secondary: 'oklch(0.3163 0.0190 63.6992)',
+  'secondary-foreground': 'oklch(0.9247 0.0524 66.1732)',
+  muted: 'oklch(0.2520 0 0)',
+  'muted-foreground': 'oklch(0.7699 0 0)',
+  accent: 'oklch(0.2850 0 0)',
+  'accent-foreground': 'oklch(0.9491 0 0)',
+  destructive: 'oklch(0.6271 0.1936 33.3390)',
+  'destructive-foreground': 'oklch(1.0000 0 0)',
+  border: 'oklch(0.2351 0.0115 91.7467)',
+  input: 'oklch(0.4017 0 0)',
+  ring: 'oklch(0.9247 0.0524 66.1732)',
+  'chart-1': 'oklch(0.9247 0.0524 66.1732)',
+  'chart-2': 'oklch(0.3163 0.0190 63.6992)',
+  'chart-3': 'oklch(0.2850 0 0)',
+  'chart-4': 'oklch(0.3481 0.0219 67.0001)',
+  'chart-5': 'oklch(0.9245 0.0533 67.0855)',
+  sidebar: 'oklch(0.2103 0.0059 285.8852)',
+  'sidebar-foreground': 'oklch(0.9674 0.0013 286.3752)',
+  'sidebar-primary': 'oklch(0.4882 0.2172 264.3763)',
+  'sidebar-primary-foreground': 'oklch(1.0000 0 0)',
+  'sidebar-accent': 'oklch(0.2739 0.0055 286.0326)',
+  'sidebar-accent-foreground': 'oklch(0.9674 0.0013 286.3752)',
+  'sidebar-border': 'oklch(0.2739 0.0055 286.0326)',
+  'sidebar-ring': 'oklch(0.8711 0.0055 286.2860)',
+
+  // Extras — same roles, lifted for a dark ground.
+  warn: 'oklch(0.8000 0.1000 75)',
+  success: 'oklch(0.7500 0.1300 155)',
+  'accent-subtle': 'oklch(0.3163 0.0190 63.6992)', // == dark secondary
+  'accent-text': 'oklch(0.9247 0.0524 66.1732)', // == dark primary
+  'accent-border': 'oklch(0.4000 0.0300 66.1732)',
+  'danger-subtle': 'oklch(0.2700 0.0500 33.3390)',
+  'code-bg': 'oklch(0.2134 0 0)',
+  'code-text': 'oklch(0.9300 0 0)',
+  'board-dot': 'oklch(0.2850 0 0)',
+  'box-fill': 'oklch(1 0 0 / 0.03)',
+  overlay: 'oklch(0 0 0 / 0.60)',
+  'tint-foreground': 'oklch(0.9700 0 0)', // same as light, on purpose — see the type
+  'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.40), 0 1px 2px -1px oklch(0 0 0 / 0.40)',
+  'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.45), 0 2px 4px -1px oklch(0 0 0 / 0.45)',
+  'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.60), 0 4px 6px -1px oklch(0 0 0 / 0.60)',
+};
+
+/** Non-color scalars shared by both apps. Fonts are deliberately NOT here: desktop
+ *  bundles Geist woff2 (`--font-ui`/`--font-mono`, no CDN — local-only rule) and
+ *  mobile uses platform system fonts, so a shared font stack would be wrong on one
+ *  of them. Each app's global.css owns its own font tokens. */
+export const RADIUS = '0.5rem';
+
+/** Per-ObjectType accent tints (mobile's Timeline dots). Desktop renders type
+ *  icons in `--muted-foreground` and has no equivalent, so this stays a mobile
+ *  concern — but it lives here so it's part of the palette you edit, not a hex
+ *  literal buried in a screen. Keyed by the fixed ObjectType enum (CONTEXT.md). */
+export const TYPE_TINTS: Record<string, string> = {
+  note: 'oklch(0.4341 0.0392 41.9938)',
+  voice_memo: 'oklch(0.6000 0.0900 55)',
+  pdf: 'oklch(0.5800 0.1000 35)',
+  image: 'oklch(0.5800 0.0500 240)',
+  video: 'oklch(0.5500 0.0800 350)',
+  bookmark: 'oklch(0.6000 0.0900 110)',
+  website: 'oklch(0.5500 0.0400 180)',
+  canvas_drawing: 'oklch(0.5800 0.0500 320)',
+  task: 'oklch(0.5800 0.0800 145)',
+  project: 'oklch(0.5800 0.0700 85)',
+  contact: 'oklch(0.5800 0.0500 240)',
+  idea: 'oklch(0.6500 0.1200 85)',
+  code_snippet: 'oklch(0.5500 0.0400 180)',
+  research_paper: 'oklch(0.5500 0.0700 300)',
+};
+
+function toHexPalette(p: Palette): Record<string, string> {
+  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, toHex(v)]));
+}
+
+/** sRGB hex of every token, per theme — for React Native's JS-side color strings.
+ *  `shadow-*` land here as-is (they're box-shadow shorthands, not colors); RN
+ *  doesn't consume them from JS, so that's harmless. */
+export const HEX = {
+  light: toHexPalette(LIGHT) as unknown as Palette,
+  dark: toHexPalette(DARK) as unknown as Palette,
+};
+
+/** Per-type tints as hex, keyed by ObjectType — mobile's Timeline reads this. */
+export const TYPE_TINTS_HEX: Record<string, string> = Object.fromEntries(
+  Object.entries(TYPE_TINTS).map(([k, v]) => [k, toHex(v)]),
+);

@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View, Text, Pressable, ScrollView } from '@/tw';
-import { ICON_MUTED } from '@/components/ui/primitives';
+import { useIconMuted } from '@/components/ui/primitives';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
 
 function formatBytes(bytes: number): string {
@@ -68,6 +68,7 @@ function ModelRow({
 export default function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const iconMuted = useIconMuted();
   const { models, install, abort, remove, wifiOnly, setWifiOnly } = useModels();
 
   return (
@@ -77,7 +78,7 @@ export default function SettingsScreen() {
         style={{ paddingTop: insets.top + 12 }}
       >
         <Pressable onPress={() => router.back()} className="mr-3" accessibilityLabel="Back" hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color={ICON_MUTED} />
+          <Ionicons name="arrow-back" size={22} color={iconMuted} />
         </Pressable>
         <Text className="text-foreground text-lg font-semibold">Settings</Text>
       </View>

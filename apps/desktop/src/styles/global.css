@@ -1,9 +1,16 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Color tokens are GENERATED — edit packages/shared/src/tokens.ts, not this file,
+   then run `bun run tokens`. Mobile regenerates from the same palette. */
+@import "./tokens.css";
+
 @custom-variant dark (&:is(.dark *));
 
-/* ---------------------------------------------------------------- fonts */
+/* ---------------------------------------------------------------- fonts
+   Deliberately NOT in the shared palette: desktop bundles Geist woff2 locally
+   (no CDN — local-only rule), mobile uses platform system fonts. A shared font
+   stack would be wrong on one of them. */
 
 @font-face {
   font-family: "Geist";
@@ -21,123 +28,12 @@
   font-display: swap;
 }
 
-/* ---------------------------------------------------------------- tokens
-   Light: indigo-informed (brand #3730a3 family).
-   Dark: t3-code structure (near-black neutrals, hairline borders) with
-   Obsidian's violet accent. Toggled via `.dark` on <html> (src/lib/theme.ts). */
-
 :root {
-  color-scheme: light;
-
-  --background: #f7f7f8;
-  --foreground: #1a1a1e;
-  --card: #ffffff;
-  --card-foreground: #1a1a1e;
-  --popover: #ffffff;
-  --popover-foreground: #1a1a1e;
-  --primary: #4338ca;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f1f3;
-  --secondary-foreground: #1a1a1e;
-  --muted: #f1f1f3;
-  --muted-foreground: #55555c;
-  --accent: #e8e8ec;
-  --accent-foreground: #1a1a1e;
-  --destructive: #c73a36;
-  --destructive-foreground: #ffffff;
-  --border: #e5e5e5;
-  --input: #e5e5e5;
-  --ring: #c7d2fe;
-  --radius: 0.75rem;
-
-  /* Tesseract extras */
-  --warn: #b45309;
-  --success: #22a06b;
-  --accent-subtle: #eef2ff;
-  --accent-text: #3730a3;
-  --accent-border: #c7d2fe;
-  --danger-subtle: #fdeaea;
-  --code-bg: #0d1117; /* code blocks stay dark in light theme (current look) */
-  --code-text: #e6edf3;
-  --board-dot: #dcdce0;
-  --box-fill: rgba(150, 160, 170, 0.05);
-  --overlay: rgba(0, 0, 0, 0.35);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
-  --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.16);
-  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.3);
   --font-ui: "Geist", system-ui, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
-.dark {
-  color-scheme: dark;
-
-  --background: #0d0d0d;
-  --foreground: #ededed;
-  --card: #161616;
-  --card-foreground: #ededed;
-  --popover: #161616;
-  --popover-foreground: #ededed;
-  --primary: #7c6cf0;
-  --primary-foreground: #ffffff;
-  --secondary: #1f1f1f;
-  --secondary-foreground: #ededed;
-  --muted: #1f1f1f;
-  --muted-foreground: #a3a3a3;
-  --accent: #1f1f1f;
-  --accent-foreground: #ededed;
-  --destructive: #f0716e;
-  --destructive-foreground: #ffffff;
-  --border: #262626;
-  --input: #262626;
-  --ring: rgba(124, 108, 240, 0.5);
-
-  /* Tesseract extras */
-  --warn: #e5a94d;
-  --success: #4cc38a;
-  --accent-subtle: rgba(124, 108, 240, 0.14);
-  --accent-text: #a89cf6;
-  --accent-border: rgba(124, 108, 240, 0.35);
-  --danger-subtle: rgba(240, 113, 110, 0.12);
-  --code-bg: #101014;
-  --code-text: #dce2ea;
-  --board-dot: #232323;
-  --box-fill: rgba(255, 255, 255, 0.03);
-  --overlay: rgba(0, 0, 0, 0.6);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 6px 24px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.6);
-}
-
-/* Expose tokens to Tailwind utilities (bg-background, text-muted-foreground, ...) */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-warn: var(--warn);
-  --color-success: var(--success);
-  --color-accent-subtle: var(--accent-subtle);
-  --color-accent-text: var(--accent-text);
-  --radius-sm: calc(var(--radius) - 6px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 2px);
   --font-sans: var(--font-ui);
   --font-mono: var(--font-mono);
 }

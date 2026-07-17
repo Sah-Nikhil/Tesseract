@@ -78,8 +78,15 @@ function runCargo(): SuiteResult {
 }
 
 function runBunTests(): SuiteResult {
-  const cwd = join(ROOT, "apps/desktop");
-  const proc = Bun.spawnSync(["bun", "test"], { cwd, stdout: "pipe", stderr: "pipe" });
+  // Run from the repo root over both dirs rather than `--cwd apps/desktop`:
+  // packages/shared has its own bun tests now (oklch.ts, the palette's oklch->hex
+  // converter) and they were silently outside the suite otherwise. apps/mobile is
+  // deliberately excluded — that's jest, run separately below.
+  const proc = Bun.spawnSync(["bun", "test", "apps/desktop", "packages/shared"], {
+    cwd: ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const output = toText(proc.stdout) + toText(proc.stderr);
   const failures: Failure[] = [];
 

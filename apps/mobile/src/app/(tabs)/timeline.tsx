@@ -4,11 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { FadeInDown } from 'react-native-reanimated';
-import type { ObjectType, TesseractObject } from '@tesseract/shared';
+import { TYPE_TINTS_HEX, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { TabHeader, EmptyState } from '@/components/ui/primitives';
+import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
@@ -18,26 +19,30 @@ const PAGE_SIZE = 100;
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
-// Per-type node: icon + human label + an earthy tint. Tints are mid-dark so the
-// near-white glyph reads in both themes — same rationale (and hardcoded-hex house
-// style) as primitives.tsx's AVATAR_TINTS. Timeline is the first surface to give
-// every Object Type its own face; keep the set harmonious with the sage palette.
-const TYPE_META: Record<ObjectType, { icon: IoniconName; label: string; tint: string }> = {
-  note: { icon: 'document-text', label: 'Note', tint: '#7c9082' },
-  voice_memo: { icon: 'mic', label: 'Voice memo', tint: '#b08968' },
-  pdf: { icon: 'document', label: 'PDF', tint: '#b0796a' },
-  image: { icon: 'image', label: 'Image', tint: '#6b7f8c' },
-  video: { icon: 'videocam', label: 'Video', tint: '#9a6b7a' },
-  bookmark: { icon: 'bookmark', label: 'Bookmark', tint: '#8a9a5b' },
-  website: { icon: 'globe', label: 'Website', tint: '#5f7470' },
-  canvas_drawing: { icon: 'brush', label: 'Drawing', tint: '#9a8c98' },
-  task: { icon: 'checkbox', label: 'Task', tint: '#6f8f6a' },
-  project: { icon: 'briefcase', label: 'Project', tint: '#8a7c5b' },
-  contact: { icon: 'person', label: 'Contact', tint: '#6b7f8c' },
-  idea: { icon: 'bulb', label: 'Idea', tint: '#b0954f' },
-  code_snippet: { icon: 'code-slash', label: 'Code', tint: '#5f7470' },
-  research_paper: { icon: 'library', label: 'Paper', tint: '#7a6b8c' },
+// Per-type node: icon + human label. The tint comes from the shared palette
+// (`TYPE_TINTS_HEX`, packages/shared/src/tokens.ts) rather than a hex literal here,
+// so editing the palette restyles Timeline with everything else. Tints are mid-dark
+// so the near-white glyph reads in both themes.
+const TYPE_META: Record<ObjectType, { icon: IoniconName; label: string }> = {
+  note: { icon: 'document-text', label: 'Note' },
+  voice_memo: { icon: 'mic', label: 'Voice memo' },
+  pdf: { icon: 'document', label: 'PDF' },
+  image: { icon: 'image', label: 'Image' },
+  video: { icon: 'videocam', label: 'Video' },
+  bookmark: { icon: 'bookmark', label: 'Bookmark' },
+  website: { icon: 'globe', label: 'Website' },
+  canvas_drawing: { icon: 'brush', label: 'Drawing' },
+  task: { icon: 'checkbox', label: 'Task' },
+  project: { icon: 'briefcase', label: 'Project' },
+  contact: { icon: 'person', label: 'Contact' },
+  idea: { icon: 'bulb', label: 'Idea' },
+  code_snippet: { icon: 'code-slash', label: 'Code' },
+  research_paper: { icon: 'library', label: 'Paper' },
 };
+
+function tintOf(type: ObjectType): string {
+  return TYPE_TINTS_HEX[type] ?? TYPE_TINTS_HEX.note;
+}
 
 function timeOf(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -75,6 +80,7 @@ function TimelineRow({
   onPress: () => void;
 }) {
   const meta = TYPE_META[object.type];
+  const tokens = useTokens();
   const title = object.title || object.aiTitle || meta.label;
   const snippet = snippetOf(object);
 
@@ -87,9 +93,9 @@ function TimelineRow({
         <View style={styles.rail} className="bg-border" />
         <View
           className="items-center justify-center rounded-full"
-          style={{ width: 34, height: 34, marginLeft: 5, marginTop: 2, backgroundColor: meta.tint }}
+          style={{ width: 34, height: 34, marginLeft: 5, marginTop: 2, backgroundColor: tintOf(object.type) }}
         >
-          <Ionicons name={meta.icon} size={17} color="#f5f5f5" />
+          <Ionicons name={meta.icon} size={17} color={tokens['tint-foreground']} />
         </View>
       </View>
 

@@ -4,7 +4,7 @@
     {
       "name": "desktop-vite",
       "runtimeExecutable": "bun",
-      "runtimeArgs": ["--cwd", "apps/desktop", "run", "dev"],
+      "runtimeArgs": ["--cwd=apps/desktop", "run", "dev"],
       "port": 1420
     }
   ]

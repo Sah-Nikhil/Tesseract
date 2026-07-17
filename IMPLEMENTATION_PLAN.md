@@ -24,12 +24,18 @@ tesseract/
 │   └── shared/                 # TypeScript types + API contract shared by both apps
 │       └── src/
 │           ├── schema.ts        # mirrors the SQLite DDL below
-│           └── api.ts           # request/response types for the sync API (v0.10+)
+│           ├── api.ts           # request/response types for the sync API (v0.10+)
+│           ├── tokens.ts        # THE color palette — both apps generate from it (ADR-0017)
+│           └── oklch.ts         # oklch -> sRGB hex, for mobile's JS-side colors
+├── scripts/
+│   └── gen-tokens.ts           # `bun run tokens` — emits both apps' tokens.css from tokens.ts
 ├── CONTEXT.md
 ├── docs/adr/
 ├── ROADMAP.md
 └── IMPLEMENTATION_PLAN.md
 ```
+
+**Colors are generated, never hand-written (ADR-0017).** `packages/shared/src/tokens.ts` is the only place a color is defined; `bun run tokens` regenerates `apps/desktop/src/styles/tokens.css` (oklch, `:root` + `.dark`), `apps/mobile/src/styles/tokens.css` (hex, `:root` + a `prefers-color-scheme` media query), and the marked boot-style block in `apps/desktop/index.html`. `bun run tokens:check` fails on a stale file. The two apps need different output because they flip to dark differently — a class on `<html>` vs the device scheme. Generated files carry a DO-NOT-EDIT header; edit the palette and regenerate. Fonts are deliberately per-app (desktop bundles Geist, mobile uses system fonts).
 
 `apps/mobile` starts as a copy/fork of the Diktafone project structure (ADR-0011) with Convex/Clerk stripped out and replaced with local SQLite + the sync API client from `packages/shared`.
 

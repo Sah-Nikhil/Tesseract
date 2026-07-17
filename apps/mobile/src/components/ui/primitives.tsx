@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons'
 import type React from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useColorScheme } from '@/hooks/use-color-scheme'
+import { useTokens } from '@/hooks/use-tokens'
 import { Pressable, Text, View } from '@/tw'
 
 // Shared UI primitives for the people surfaces (Home / People / Search).
@@ -11,11 +11,12 @@ import { Pressable, Text, View } from '@/tw'
 
 export type IoniconName = React.ComponentProps<typeof Ionicons>['name']
 
-/** Common Ionicons tint colors. Icons take a raw string, so these are the few
- *  hex values the screens reach for repeatedly (muted text + bright header). */
-export const ICON_MUTED = '#6b7280'
-export const ICON_HEADER_LIGHT = '#1a1a1a'
-export const ICON_HEADER_DARK = '#e5e5e5'
+/** Common Ionicons tints. Icons take a raw color string, so these come from the
+ *  shared palette's hex export rather than a CSS class — same tokens desktop uses,
+ *  see `useTokens`. Hooks, not constants, because they follow the theme. */
+export function useIconMuted(): string {
+  return useTokens()['muted-foreground']
+}
 
 /** First letter of a name, uppercased — the monogram fallback used everywhere. */
 export function initial(name: string): string {
@@ -133,8 +134,8 @@ export function IconButton({
   color?: string
   children?: React.ReactNode
 }) {
-  const scheme = useColorScheme()
-  const iconColor = color ?? (scheme === 'dark' ? ICON_HEADER_DARK : ICON_HEADER_LIGHT)
+  const tokens = useTokens()
+  const iconColor = color ?? tokens.foreground
   return (
     <Pressable onPress={onPress} hitSlop={10} className="p-2" accessibilityLabel={accessibilityLabel}>
       <Ionicons name={icon} size={size} color={iconColor} />
@@ -185,6 +186,7 @@ export function PersonRow({
   tint?: boolean
   className?: string
 }) {
+  const iconMuted = useIconMuted()
   return (
     <Pressable
       onPress={onPress}
@@ -198,7 +200,7 @@ export function PersonRow({
         {subtitle ? <Text className="text-muted-foreground text-xs">{subtitle}</Text> : null}
       </View>
       {trailing === undefined ? (
-        <Ionicons name="chevron-forward" size={18} color={ICON_MUTED} />
+        <Ionicons name="chevron-forward" size={18} color={iconMuted} />
       ) : (
         trailing
       )}
@@ -264,7 +266,7 @@ export function EmptyState({
   icon,
   message,
   iconSize = 40,
-  iconColor = ICON_MUTED,
+  iconColor,
   className,
 }: {
   icon: IoniconName
@@ -273,9 +275,12 @@ export function EmptyState({
   iconColor?: string
   className?: string
 }) {
+  // Default lives here, not in the destructuring above — the fallback is a hook
+  // call now (it follows the theme), and a default parameter can't be one.
+  const iconMuted = useIconMuted()
   return (
     <View className={`items-center ${className ?? ''}`}>
-      <Ionicons name={icon} size={iconSize} color={iconColor} />
+      <Ionicons name={icon} size={iconSize} color={iconColor ?? iconMuted} />
       <Text className="text-muted-foreground text-sm mt-3 text-center">{message}</Text>
     </View>
   )

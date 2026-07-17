@@ -1,7 +1,10 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // oklch.test.ts uses bun:test. Auto-discovery doesn't reach @types/bun from
+    // here (it's only installed under this package), so name it explicitly.
+    "types": ["bun"]
   },
   "include": ["src"]
 }

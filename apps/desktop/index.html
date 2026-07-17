@@ -20,11 +20,19 @@
       })();
     </script>
     <style>
-      /* covers the ms before global.css parses */
-      html.dark {
-        background: #0d0d0d;
-        color: #ededed;
+      /* Covers the ms before global.css parses, so it can't use a CSS token —
+         these literals are GENERATED from the shared palette to stop them
+         drifting. Edit packages/shared/src/tokens.ts, run `bun run tokens`. */
+      /* tokens:boot:start — DO NOT EDIT BY HAND */
+      html {
+        background: #f9f9f9;
+        color: #202020;
       }
+      html.dark {
+        background: #111111;
+        color: #eeeeee;
+      }
+      /* tokens:boot:end */
     </style>
   </head>
 

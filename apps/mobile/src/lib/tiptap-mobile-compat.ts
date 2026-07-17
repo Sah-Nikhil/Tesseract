@@ -69,3 +69,23 @@ export function unsupportedContentReasons(content: string | null): string[] {
   walk(parsed, found);
   return Array.from(found);
 }
+
+/** Coerces a stored `content` string into the shape tentap's `initialContent`
+ * expects. tentap types it `string | object` and routes the two very differently:
+ * an object loads as a ProseMirror JSON doc, a string is parsed as **HTML**. Our
+ * `content` column holds a Tiptap JSON *string*, so handing it over raw made tiptap
+ * parse the JSON as HTML and flatten the document into a single paragraph of
+ * literal `{"type":"doc",...}` text — which the next keystroke's autosave then
+ * wrote back over the real content. Lives here rather than in the screen so it can
+ * be unit-tested without tentap's native imports (same split as `moldParse.ts`). */
+export function parseInitialContent(content: string | null): object | string {
+  if (!content) return '';
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {
+    // Not JSON — plain text from a non-editor source (voice memo transcript,
+    // bookmark text). Same fallback as flattenTiptap/unsupportedContentReasons.
+  }
+  return content;
+}
