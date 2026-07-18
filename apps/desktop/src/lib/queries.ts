@@ -36,14 +36,19 @@ export const useVaultStatus = () =>
   useQuery({ queryKey: ["vault"], queryFn: api.vaultStatus });
 
 // --- Inbox board (v0.3) ---
+// refetchInterval: mobile pushes land server-side with no client event, so the
+// board polls to pick them up while the window sits unfocused-but-visible
+// (window refocus already refetches via React-Query's default). Same pattern as
+// the Insights badge below, just faster — this is the primary landing surface.
 export const useInbox = () =>
-  useQuery({ queryKey: ["inbox"], queryFn: api.getInbox });
+  useQuery({ queryKey: ["inbox"], queryFn: api.getInbox, refetchInterval: 15_000 });
 
 export const useCanvasObjects = (canvasId: string | undefined) =>
   useQuery({
     queryKey: ["canvasObjects", canvasId ?? null],
     queryFn: () => api.listCanvasObjects(canvasId as string),
     enabled: !!canvasId,
+    refetchInterval: 15_000,
   });
 
 export const useCollections = () =>

@@ -25,8 +25,16 @@ What to click through and check on the Android app, phase by phase. For install/
 - [ ] **Photo capture**: 📷 (camera) or 🖼️ (gallery) → thumbnail bubble appears.
 - [ ] **Voice memo** — see §Voice Memo pipeline below for the full test; the short version: 🎙️ → record → ⏹️ stop → bubble moves through *Transcribing…* → *Drafting title & tags…* → transcript + draft title/tag chips, if both models are installed. Otherwise shows "Tap to set up transcription".
 - [ ] **Offline capture**: Airplane Mode on → repeat the three captures above → bubbles still appear instantly (ADR-0009 — capture never blocks on connectivity). Turn connectivity back on.
-- [ ] **Sync propagation**: wait a few seconds (or background/foreground the app) → desktop Inbox shows the new cards in a grid position; a text note's title/content matches what you typed.
+- [ ] **Sync propagation**: wait a few seconds (or background/foreground the app) → desktop Inbox shows the new cards in a grid position **without clicking/refocusing the desktop window** (15s poll); a text note's title/content matches what you typed.
 - [ ] **Reply bubble**: desktop **⟳ Sync** (generative model installed) on a phone capture → next phone sync cycle shows a reply bubble with its AI title and/or "Filed".
+
+## Sync status & chat UI (post-v0.12 fix — new, unverified on hardware)
+
+- [ ] **Status line**: under the Stream header — `Synced · Xm ago` when idle-clean; capture something with the desktop app closed → flips to `1 pending`, non-image bubbles get a small clock glyph, an image bubble shows a "Waiting for desktop…" veil over the thumbnail.
+- [ ] **Auto-recovery**: open the desktop app, leave the phone alone → within 60s (or background→foreground the app to force it) pending clears, glyph/veil disappear, item is on the desktop Inbox. **This is the scenario that used to silently stall** — no capture needed to kick it.
+- [ ] **Error surfacing**: with the desktop unreachable, wait for a cycle → status line goes destructive (`… — sync failed, tap for details`); tap shows the transport error verbatim.
+- [ ] **Day markers**: stream shows hairline `Today` / `Yesterday` / dated separators above each day's bubbles, in the right positions in the inverted list.
+- [ ] **Bubble restyle sanity**: capture bubble (right, primary), reply bubble (left, tinted) unchanged in placement; a failed voice-memo bubble now gets a destructive-tinted frame; voice-memo lifecycle text/retry taps all still work.
 
 ---
 
@@ -106,7 +114,7 @@ See [`run.md` §6](./run.md#6-troubleshooting) for command-level issues (`expo r
 
 | Symptom | Cause / fix |
 |---|---|
-| Photo/voice bubble stuck without ever reaching desktop | Sync only runs on foreground/interval + after each capture — background then foreground the app to force a cycle. `needs_push` stays set and retries; not silent data loss, just not surfaced prominently yet. |
+| Photo/voice bubble stuck without ever reaching desktop | Check the sync status line under the Stream header — it shows `n pending` and (on failure) tap-for-details with the exact transport error. Sync runs after each capture, on app-foreground, and every 60s while the app is open (post-v0.12 sync fix — before it, on-capture was the *only* trigger despite this doc claiming otherwise). `needs_push` stays set and retries automatically; not silent data loss. Desktop side: the Inbox polls every 15s, so a pushed item appears without touching the window. |
 | A note opens read-only unexpectedly | Expected if it contains a table or wikilink (Notes tab checklist above) — not a bug. |
 
 ---

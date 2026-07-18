@@ -17,6 +17,8 @@ import {
 import { deleteCachedAttachmentFiles } from './attachments';
 
 const CURSOR_KEY = 'tesseract.syncCursor';
+const LAST_SYNC_AT_KEY = 'tesseract.lastSyncAt';
+const LAST_SYNC_STATUS_KEY = 'tesseract.lastSyncStatus';
 
 // v0.11 D4 — a plain in-memory + AsyncStorage-backed cursor would need another
 // dependency; op-sqlite already gives us a durable KV surface via a one-row table,
@@ -34,12 +36,67 @@ async function setCursor(db: DB, value: number): Promise<void> {
   );
 }
 
+async function setMeta(db: DB, key: string, value: string): Promise<void> {
+  await db.execute(
+    'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, value],
+  );
+}
+
 export interface SyncResult {
   pulled: number;
   pushed: number;
   attachmentsPushed: number;
   tombstonesApplied: number;
   errors: string[];
+}
+
+export interface LastSyncInfo {
+  at: number | null; // ms epoch of the last completed attempt (success or failure)
+  status: string | null; // 'ok' | first error string of that attempt
+}
+
+/** Sync-status UI reads this (Stream header). Written at the end of every
+ * `runSync` attempt — including transport failures, which is exactly the case
+ * the UI most needs to surface. */
+export async function getLastSyncInfo(): Promise<LastSyncInfo> {
+  const db = await getDb();
+  const r = await db.execute('SELECT key, value FROM sync_meta WHERE key IN (?, ?)', [
+    LAST_SYNC_AT_KEY,
+    LAST_SYNC_STATUS_KEY,
+  ]);
+  const kv = Object.fromEntries(r.rows.map((row) => [row.key as string, row.value as string]));
+  const rawAt = kv[LAST_SYNC_AT_KEY];
+  return { at: rawAt ? Number(rawAt) : null, status: kv[LAST_SYNC_STATUS_KEY] ?? null };
+}
+
+// Overlapping triggers (on-capture, on-foreground, the 60s interval) coalesce
+// into the one in-flight run instead of racing two push loops over the same
+// `needs_push` rows.
+let inFlight: Promise<SyncResult> | null = null;
+
+export function runSync(): Promise<SyncResult> {
+  if (inFlight) return inFlight;
+  inFlight = runSyncRecorded().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+/** Record every attempt's outcome — a thrown transport error (desktop
+ * unreachable) is an outcome too, not just a rejection to swallow. */
+async function runSyncRecorded(): Promise<SyncResult> {
+  const db = await getDb();
+  try {
+    const result = await runSyncInner();
+    await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
+    await setMeta(db, LAST_SYNC_STATUS_KEY, result.errors[0] ?? 'ok');
+    return result;
+  } catch (e) {
+    await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
+    await setMeta(db, LAST_SYNC_STATUS_KEY, String(e));
+    throw e;
+  }
 }
 
 /**
@@ -55,7 +112,7 @@ export interface SyncResult {
  *     server-side rule).
  * A failed push retries next cycle (its `needs_push` flag is simply still set).
  */
-export async function runSync(): Promise<SyncResult> {
+async function runSyncInner(): Promise<SyncResult> {
   const db = await getDb();
   const errors: string[] = [];
   let pushed = 0;

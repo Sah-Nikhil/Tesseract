@@ -11,6 +11,7 @@ import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-c
 import { ThemePreferenceProvider } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { useSyncTrigger } from '@/api/use-sync-trigger';
 import { checkOtaSilently } from '@/lib/updates';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
@@ -34,6 +35,10 @@ function usePipelineForegroundTrigger() {
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   usePipelineForegroundTrigger();
+  // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
+  // trigger — a capture made while the desktop was unreachable sat unpushed
+  // until the next capture happened to retry it.
+  useSyncTrigger();
   // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
   useEffect(() => {
     void checkOtaSilently();

@@ -1,26 +1,64 @@
 import { useCallback } from 'react';
-import { FlatList } from 'react-native';
+import { Alert, FlatList } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { View, Text } from '@/tw';
+import { View, Text, Pressable } from '@/tw';
 import { IconButton, TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
-import { createCapture, createLocalAttachment, listCaptureStream, retryPipelineStage } from '@/db/queries';
+import {
+  countPendingPush,
+  createCapture,
+  createLocalAttachment,
+  listCaptureStream,
+  retryPipelineStage,
+} from '@/db/queries';
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { wrapPlainText } from '@/lib/tiptap';
 import { uuidv7 } from '@/lib/uuid';
-import { runSync } from '@/api/sync';
+import { getLastSyncInfo, runSync } from '@/api/sync';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { formatSyncStatusLine } from '@/lib/sync-state';
+import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
 import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBubble';
 import { InputBar } from '@/components/stream/InputBar';
+import { Marker } from '@/components/ui/marker';
 
 const STREAM_QUERY_KEY = ['captureStream'];
+const SYNC_STATUS_QUERY_KEY = ['syncStatus'];
 
-// v0.11 D6 (ADR-0007): Capture Stream is a filtered, bubble-rendered view of real
-// Objects — an inverted FlatList over `source='capture_stream'`, newest at the
-// bottom. No message table; `useMemoRecorder` (D7) and the sync engine (D4) do all
-// the actual work, this screen just wires capture → local write → background push.
+/** One-line sync summary under the header — the answer to "did my capture reach
+ * the desktop?". Tap surfaces the last error verbatim when the last run failed. */
+function SyncStatusLine() {
+  const { data } = useQuery({
+    queryKey: SYNC_STATUS_QUERY_KEY,
+    queryFn: async () => {
+      const db = await getDb();
+      const [pendingCount, last] = await Promise.all([countPendingPush(db), getLastSyncInfo()]);
+      return { pendingCount, last };
+    },
+    refetchInterval: 4000, // cheap local reads, same cadence as the stream query
+  });
+  if (!data) return null;
+
+  const failed = data.last.status !== null && data.last.status !== 'ok';
+  const line = formatSyncStatusLine({
+    pendingCount: data.pendingCount,
+    lastSyncAt: data.last.at,
+    lastSyncStatus: data.last.status,
+  });
+  return (
+    <Pressable
+      disabled={!failed}
+      onPress={() => Alert.alert('Sync error', data.last.status ?? '')}
+      accessibilityLabel="Sync status"
+      className="px-4 py-1 border-b border-border"
+    >
+      <Text className={`text-xs ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>{line}</Text>
+    </Pressable>
+  );
+}
+
 export default function StreamScreen() {
   const qc = useQueryClient();
   const router = useRouter();
@@ -53,11 +91,13 @@ export default function StreamScreen() {
 
   const refresh = useCallback(() => {
     void qc.invalidateQueries({ queryKey: STREAM_QUERY_KEY });
+    void qc.invalidateQueries({ queryKey: SYNC_STATUS_QUERY_KEY });
   }, [qc]);
 
   const syncThenRefresh = useCallback(() => {
-    // Fire-and-forget — the sync engine retries unpushed rows next cycle on
-    // failure (D4); the UI already reflects the local write immediately.
+    // Fire-and-forget — sync.ts records the outcome in sync_meta (surfaced by
+    // SyncStatusLine) and unpushed rows retry on the automatic triggers
+    // (use-sync-trigger.ts); the UI already reflects the local write immediately.
     void runSync()
       .catch(() => {})
       .finally(refresh);
@@ -120,6 +160,10 @@ export default function StreamScreen() {
     [refresh],
   );
 
+  // Day Markers interleave with the bubbles; the helper emits them in
+  // inverted-list order (marker after its day's oldest item).
+  const rows = sectionCaptureStream(objects);
+
   return (
     <View className="flex-1 bg-background">
       <TabHeader
@@ -132,18 +176,27 @@ export default function StreamScreen() {
           />
         }
       />
-      <FlatList<StreamObject>
+      <SyncStatusLine />
+      <FlatList<StreamRow<StreamObject>>
         // listCaptureStream returns newest-first (created_at DESC); an inverted list
         // renders data[0] at the bottom, so passing it straight through puts the
         // newest bubble at the bottom and older ones above — chat/inbox order. (An
         // extra .reverse() here was flipping it, stacking newest on top of older.)
-        data={objects}
-        keyExtractor={(o) => o.id}
+        data={rows}
+        keyExtractor={(r) => r.key}
         inverted
         contentContainerStyle={{ padding: 12 }}
-        renderItem={({ item }) => (
-          <CaptureBubble object={item} imageUri={attachmentPaths[item.id] ?? null} onRetryPipeline={onRetryPipeline} />
-        )}
+        renderItem={({ item }) =>
+          item.kind === 'marker' ? (
+            <Marker label={item.label} separator />
+          ) : (
+            <CaptureBubble
+              object={item.object}
+              imageUri={attachmentPaths[item.object.id] ?? null}
+              onRetryPipeline={onRetryPipeline}
+            />
+          )
+        }
         ListEmptyComponent={
           <View className="items-center justify-center py-20">
             <Text className="text-muted-foreground">Capture a note, photo, or voice memo to get started.</Text>

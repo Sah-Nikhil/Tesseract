@@ -50,17 +50,40 @@ function rowToObject(
 
 /** D6: Capture Stream — everything captured through this surface, newest first.
  * Return type includes v0.12's `pendingPipeline`/`draftTags` bolt-ons — CaptureBubble
- * reads both to render the transcribe→mold→filed lifecycle (D7). */
+ * reads both to render the transcribe→mold→filed lifecycle (D7) — plus the two
+ * sync-stage flags (`needsPush` from the row itself, `attachmentPending` via the
+ * EXISTS subquery) the per-bubble sync indicator derives its state from. */
 export async function listCaptureStream(
   db: DB,
   limit = 200,
-): Promise<Array<TesseractObject & { pendingPipeline: string | null; draftTags: string[] | null }>> {
+): Promise<
+  Array<
+    TesseractObject & {
+      needsPush: boolean;
+      pendingPipeline: string | null;
+      draftTags: string[] | null;
+      attachmentPending: boolean;
+    }
+  >
+> {
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS} FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
+    `SELECT ${OBJECT_COLS}, ` +
+      'EXISTS(SELECT 1 FROM attachments a WHERE a.object_id = objects.id AND a.needs_push = 1) AS attachment_pending ' +
+      `FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
       'ORDER BY created_at DESC LIMIT ?',
     [limit],
   );
-  return r.rows.map(rowToObject);
+  return r.rows.map((row) => ({ ...rowToObject(row), attachmentPending: !!row.attachment_pending }));
+}
+
+/** Everything still waiting to reach the desktop — object rows and attachment
+ * binaries both count (the Stream header's "n pending" line). */
+export async function countPendingPush(db: DB): Promise<number> {
+  const r = await db.execute(
+    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) + ' +
+      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS n',
+  );
+  return (r.rows[0]?.n as number) ?? 0;
 }
 
 export async function getObject(db: DB, id: string): Promise<TesseractObject | null> {
