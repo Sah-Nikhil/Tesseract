@@ -167,7 +167,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      # --platform android only: the app ships Android-only (iOS is far-future,
+      # ADR-0011), and a `--platform all` export also bundles web/static rendering,
+      # which drags in op-sqlite's Node fallback (better-sqlite3, not installed) and
+      # fails the export. Scope to the one platform we actually deliver OTA to.
       - name: Publish OTA update (EAS Update)
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: cd apps/mobile && bunx eas-cli@latest update --branch production --message "${GITHUB_REF_NAME}" --non-interactive
+        run: cd apps/mobile && bunx eas-cli@latest update --branch production --platform android --message "${GITHUB_REF_NAME}" --non-interactive
