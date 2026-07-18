@@ -120,7 +120,14 @@ typecheck+test gate); `release:android` also takes `--allow-debug-signing`.
   the runner's ~14 GB, so build-mobile frees ~20 GB of unused toolchains first and builds
   **arm64-v8a only** (`reactNativeArchitectures` in `apps/mobile/android/gradle.properties`).
   arm64-v8a covers every modern phone; add `armeabi-v7a` back only if you need 32-bit devices.
-  Nobody sideloads x86.
+  Nobody sideloads x86. **`expo prebuild` silently resets this line back to the 4-ABI default**
+  (`armeabi-v7a,arm64-v8a,x86,x86_64`) — if a release build suddenly balloons in time/memory or
+  the APK grows, check this line first and re-pin it to `arm64-v8a`.
+- **Gradle JVM memory.** `org.gradle.jvmargs` in `gradle.properties` is bumped to
+  `-Xmx4096m -XX:MaxMetaspaceSize=2048m` — the New-Architecture codegen + the full Expo module
+  graph overran a 512m Metaspace cap with `OutOfMemoryError: Metaspace` on ubuntu-latest. If it
+  recurs after adding more native modules, raise Metaspace further or set `org.gradle.parallel=false`
+  (slower, but fewer concurrent worker JVMs each holding class metadata).
 - **gradlew exec bit.** Pushing from Windows can drop gradlew's `+x` bit; `release.yml` chmods
   it defensively, but if a fresh clone can't run it:
   `git update-index --chmod=+x apps/mobile/android/gradlew`.
