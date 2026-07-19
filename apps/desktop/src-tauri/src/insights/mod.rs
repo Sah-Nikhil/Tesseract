@@ -53,6 +53,24 @@ pub fn maybe_enqueue_on_start(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Manual "Refresh" from the Insights screen: run the detectors right now instead
+/// of waiting for the next Sync / app-start trigger. Runs `scan::run` inline (pure
+/// DB work, same as `drain_pending_scan`) and records a completed `insight_scan`
+/// job so `maybe_enqueue_on_start`'s staleness clock resets off this run too.
+/// Returns the number of new pending insights the scan inserted.
+#[tauri::command]
+pub fn rescan_insights(state: tauri::State<AppState>) -> Result<usize, String> {
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    let n = scan::run(conn)?;
+    let _ = conn.execute(
+        "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+         VALUES (?1, NULL, 'insight_scan', 'done', 0, ?2)",
+        params![Uuid::now_v7().to_string(), now_ms()],
+    );
+    Ok(n)
+}
+
 /// Drain one pending `insight_scan` job. No model dependency — pure DB work — so
 /// this runs synchronously under the DB lock rather than through the slot-grouped
 /// async machinery in `jobs::drain_inner`; still called from there (§7: same

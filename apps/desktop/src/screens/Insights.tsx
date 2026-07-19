@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import type {
   DuplicatePayload,
   ImportPlacementPayload,
@@ -14,10 +16,12 @@ import {
   useDismissInsight,
   useInsights,
   useObject,
+  useRescanInsights,
 } from "../lib/queries";
 import { objectLabel } from "../lib/search";
 import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
+import { Button } from "../components/ui/button";
 
 const RELATIONSHIP_TYPES: RelationshipType[] = [
   "relatedTo",
@@ -107,9 +111,9 @@ function CardShell({
     <div style={cardStyle}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
         <span className="section-label">{kindLabel[kind] ?? kind}</span>
-        <button onClick={onDismiss} style={{ fontSize: 11 }}>
+        <Button variant="ghost" size="xs" onClick={onDismiss}>
           Dismiss
-        </button>
+        </Button>
       </div>
       {children}
       {error && <div style={{ color: "var(--destructive)", fontSize: 12, marginTop: 6 }}>{error}</div>}
@@ -146,10 +150,12 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
       </div>
       {!merging ? (
         <div style={{ display: "flex", gap: 6 }}>
-          <button onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
+          <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
             Link as duplicates
-          </button>
-          <button onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>Merge…</button>
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>
+            Merge…
+          </Button>
         </div>
       ) : (
         <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 8 }}>
@@ -164,7 +170,8 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
             The other object moves to Trash (15 days to restore it if this was a mistake).
           </div>
           <div style={{ display: "flex", gap: 6 }}>
-            <button
+            <Button
+              size="sm"
               onClick={() =>
                 approve.mutate(
                   { id: insight.id, options: { action: "merge", survivorId: survivor } },
@@ -173,8 +180,10 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
               }
             >
               Confirm merge
-            </button>
-            <button onClick={() => setMerging(false)}>Cancel</button>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setMerging(false)}>
+              Cancel
+            </Button>
           </div>
         </div>
       )}
@@ -227,7 +236,9 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
             </option>
           ))}
         </select>
-        <button onClick={() => approve.mutate({ id: insight.id, options: { type } })}>Link</button>
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
+          Link
+        </Button>
       </div>
     </CardShell>
   );
@@ -255,9 +266,9 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
           {nameOf(id)} <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>({payload.counts[id] ?? 0} uses)</span>
         </label>
       ))}
-      <button onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
+      <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
         Merge tags
-      </button>
+      </Button>
     </CardShell>
   );
 }
@@ -293,8 +304,12 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </ul>
       )}
       <div style={{ display: "flex", gap: 6 }}>
-        <button onClick={() => approve.mutate({ id: insight.id, options: {} })}>Keep placement (pin)</button>
-        <button onClick={() => dismiss.mutate(insight.id)}>Let Sync decide</button>
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+          Keep placement (pin)
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+          Let Sync decide
+        </Button>
       </div>
       {approve.isError && (
         <div style={{ color: "var(--destructive)", fontSize: 12, marginTop: 6 }}>Couldn't apply — try again.</div>
@@ -309,6 +324,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
 // can jump straight to the full Inspector without round-tripping through App.tsx.
 export default function Insights({ filterObjectId }: { filterObjectId?: string | null }) {
   const insightsQ = useInsights();
+  const rescan = useRescanInsights();
   const [inspectorId, setInspectorId] = useState<string | null>(null);
 
   const involvesObject = (insight: Insight, objectId: string): boolean => {
@@ -333,14 +349,33 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
     <div style={{ display: "flex", height: "100%" }}>
       <div style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
         <div style={{ maxWidth: 640, margin: "0 auto" }}>
-          <h2 style={{ fontSize: 18, marginBottom: 4 }}>Insights</h2>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+            <h2 style={{ fontSize: 18 }}>Insights</h2>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={rescan.isPending}
+              onClick={() =>
+                rescan.mutate(undefined, {
+                  onSuccess: (n) =>
+                    toast.success(
+                      n === 0 ? "No new suggestions." : `${n} new suggestion${n === 1 ? "" : "s"}.`,
+                    ),
+                  onError: () => toast.error("Couldn't refresh Insights — try again."),
+                })
+              }
+            >
+              <RefreshCw className={rescan.isPending ? "animate-spin" : undefined} />
+              {rescan.isPending ? "Scanning…" : "Refresh"}
+            </Button>
+          </div>
           <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginBottom: 16 }}>
             Suggestions only — nothing changes until you approve one.
           </p>
 
           {insights.length === 0 ? (
             <div style={{ fontSize: 13, color: "var(--muted-foreground)" }}>
-              No suggestions right now — Insights scans after each Sync.
+              No suggestions right now — Insights scans after each Sync, or hit Refresh to scan now.
             </div>
           ) : (
             insights.map((insight) => {

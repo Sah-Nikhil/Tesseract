@@ -156,6 +156,7 @@ pub fn run() {
             insights::actions::pending_insights_count,
             insights::actions::approve_insight,
             insights::actions::dismiss_insight,
+            insights::rescan_insights,
             trash::list_trash,
             trash::restore_object,
             trash::purge_object_now,

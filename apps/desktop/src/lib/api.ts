@@ -241,6 +241,10 @@ export const approveInsight = (id: string, options: ApproveInsightOptions) =>
 export const dismissInsight = (id: string) =>
   invoke<void>("dismiss_insight", { id });
 
+// Manual re-scan from the Insights screen. Resolves with the number of newly
+// inserted pending insights.
+export const rescanInsights = () => invoke<number>("rescan_insights");
+
 // --- Filing System (v0.8) ---
 
 export const listCollectionsWithCounts = () =>

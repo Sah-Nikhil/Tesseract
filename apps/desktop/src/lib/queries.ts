@@ -272,6 +272,19 @@ export const useDismissInsight = () => {
   });
 };
 
+// Manual "Refresh" on the Insights screen — runs the detectors on demand instead
+// of waiting for the next Sync. Suggest-only, so it's safe to re-run any time.
+export const useRescanInsights = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.rescanInsights,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["insights"] });
+      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+    },
+  });
+};
+
 // --- Filing System (v0.8) ---
 
 export const useFolderOverview = () =>
