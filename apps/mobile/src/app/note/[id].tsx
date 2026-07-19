@@ -133,6 +133,7 @@ export default function NoteDetailScreen() {
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
   const iconMuted = useIconMuted();
+  const tokens = useTokens();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
 
   const { data: note } = useQuery({
@@ -187,6 +188,7 @@ export default function NoteDetailScreen() {
           onChangeText={setTitleDraft}
           onBlur={() => void onTitleBlur()}
           placeholder="Untitled"
+          placeholderTextColor={tokens['muted-foreground']}
           className="text-foreground text-xl font-semibold"
         />
       </View>

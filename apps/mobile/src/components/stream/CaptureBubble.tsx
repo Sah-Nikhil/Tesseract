@@ -114,9 +114,10 @@ function VoiceMemoBubble({
           {object.draftTags.map((tag) => (
             <View key={tag} className="flex-row items-center gap-1 bg-muted rounded-full px-2 py-0.5">
               {/* D7/§5.4: a subtle "draft" dot while ai_enriched_by is still mobile_draft
-                  — legibility of the two-pass design, gone once desktop refines it. */}
-              {object.aiEnrichedBy === 'mobile_draft' && <View className="w-1.5 h-1.5 rounded-full bg-accent" />}
-              <Text className="text-[10px] text-muted-foreground">{tag}</Text>
+                  — legibility of the two-pass design, gone once desktop refines it.
+                  bg-primary (not bg-accent — accent ≈ muted, invisible on this chip). */}
+              {object.aiEnrichedBy === 'mobile_draft' && <View className="w-1.5 h-1.5 rounded-full bg-primary" />}
+              <Text className="text-[11px] text-muted-foreground">{tag}</Text>
             </View>
           ))}
         </View>
@@ -196,7 +197,7 @@ function ReplyBubble({ object }: { object: TesseractObject }) {
     <Bubble align="start" variant="tinted">
       {object.aiTitle && <Text className="text-accent-foreground text-sm font-medium">{object.aiTitle}</Text>}
       {object.primaryCollectionId && (
-        <Text className="text-accent-foreground/70 text-xs mt-0.5">Filed</Text>
+        <Text className="text-accent-foreground/80 text-xs mt-0.5">Filed</Text>
       )}
     </Bubble>
   );
@@ -219,7 +220,7 @@ export function CaptureBubble({
     <BubbleGroup>
       <View className="flex-row items-end justify-end gap-1.5">
         {object.type !== 'image' && <SyncGlyph state={syncState} />}
-        <Bubble align="end" variant={failed ? 'destructive' : 'default'}>
+        <Bubble align="end" variant={failed ? 'destructive' : 'secondary'}>
           <CaptureBody
             object={object}
             imageUri={imageUri}

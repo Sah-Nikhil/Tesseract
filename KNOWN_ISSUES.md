@@ -259,7 +259,7 @@ Three defects found by opening a mobile-authored Note on a real device (first ti
 
 **Still open:** markdown-format Notes remain read-only on mobile with a banner — ADR-0016 §Consequences, unchanged this pass. Desktop's codec (`apps/desktop/src/lib/markdown.ts`) is desktop-local and would need to move to `packages/shared`, plus mobile-side handling of the `[[tsr:...]]` / `tsr-att://` micro-syntaxes, before mobile could edit markdown.
 
-## v0.14 — One generated color palette for both apps
+## Post-v0.12 UI overhaul — one generated color palette for both apps
 
 Desktop and mobile each had their own hand-written palette (indigo/violet vs Diktafone's sage green) — two different designs sharing only shadcn's token names. Both now generate from `packages/shared/src/tokens.ts` (ADR-0017), and the palette itself was replaced with the warm-taupe/cream scheme.
 
@@ -310,9 +310,7 @@ Not a numbered ROADMAP phase (same interstitial pattern as the UI overhaul). Tri
 
 ## v0.14 — Grounded Categorization (import mapping, tag provenance, re-tag)
 
-ROADMAP phase v0.14 (`docs/plans/v0.14-grounded-categorization.md`). Note: the "One
-generated color palette" section above also carries a v0.14 label from before this
-phase was numbered — that work was the post-v0.12 UI overhaul, not a ROADMAP phase.
+ROADMAP phase v0.14 (`docs/plans/v0.14-grounded-categorization.md`).
 
 | Issue | Status | Detail / resolution |
 |---|---|---|

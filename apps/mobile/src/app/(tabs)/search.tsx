@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 
-import { View, Text, TextInput, Pressable } from '@/tw';
+import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
 import { getDb } from '@/db';
 import { searchObjects } from '@/db/queries';
 
@@ -15,6 +15,7 @@ export default function SearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
+  const mutedForeground = useCSSVariable('--muted-foreground');
 
   const { data: results = [] } = useQuery({
     queryKey: ['search', query],
@@ -32,6 +33,7 @@ export default function SearchScreen() {
           value={query}
           onChangeText={setQuery}
           placeholder="Search your Vault…"
+          placeholderTextColor={mutedForeground}
           className="bg-muted rounded-full px-4 py-2 text-foreground"
         />
       </View>
