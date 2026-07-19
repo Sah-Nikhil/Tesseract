@@ -9,18 +9,15 @@ use crate::models_host::llama_server_path;
 use chat::LlamaChat;
 use slots::{ModelSpec, Slot};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 pub const GENERATIVE_PORT: u16 = 51738;
 pub const CAPTIONING_PORT: u16 = 51739;
 
+/// v0.14.5: resolves through `vault::ai_root` (config override or app_data_dir),
+/// not `app_data_dir()` directly — every model-slot consumer goes through this.
 pub fn slot_dir(app: &AppHandle, slot: Slot) -> Result<PathBuf, String> {
-    let d = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models")
-        .join(slot.dir_name());
+    let d = crate::vault::ai_root(app)?.join("models").join(slot.dir_name());
     Ok(d)
 }
 

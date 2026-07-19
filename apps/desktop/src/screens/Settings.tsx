@@ -42,6 +42,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import { checkForUpdatesManual } from "../lib/updater";
+import { useSetAiDataDir } from "../lib/queries";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -265,10 +266,87 @@ function AppearanceSection() {
   );
 }
 
+// v0.14.5: current AI storage folder (models/ + bin/) + a control to move it.
+// Dedicated command (`set_ai_data_dir`) because it shuts down every running AI
+// host and moves multi-GB files — not a plain SettingsPatch field.
+function AiStorageRow({
+  aiRootDir,
+  hasOverride,
+  disabled,
+}: {
+  aiRootDir: string | undefined;
+  hasOverride: boolean;
+  disabled: boolean;
+}) {
+  const setAiDataDir = useSetAiDataDir();
+
+  const moveFailedMsg = (e: unknown) =>
+    `Move failed: ${String(e)} — you can also delete the models and re-download them into the new folder.`;
+
+  const change = async () => {
+    const dir = await openDialog({ directory: true, multiple: false });
+    if (!dir || typeof dir !== "string") return;
+    if (
+      !window.confirm(
+        `Move AI models to ${dir}? Any already-downloaded models are moved there — nothing needs re-downloading.`,
+      )
+    )
+      return;
+    try {
+      await setAiDataDir.mutateAsync(dir);
+      toast.success("AI models moved.");
+    } catch (e) {
+      toast.error(moveFailedMsg(e));
+    }
+  };
+
+  const resetDefault = async () => {
+    if (!window.confirm("Reset AI storage to the default app data folder? Existing models will be moved there."))
+      return;
+    try {
+      await setAiDataDir.mutateAsync(null);
+      toast.success("AI storage reset to default.");
+    } catch (e) {
+      toast.error(moveFailedMsg(e));
+    }
+  };
+
+  const busy = disabled || setAiDataDir.isPending;
+
+  return (
+    <div style={{ ...cardStyle, marginBottom: 16 }}>
+      <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 6px", display: "flex", alignItems: "center", gap: 6 }}>
+        <HardDrive size={14} /> AI storage location
+      </h3>
+      <div
+        style={{
+          fontSize: 12.5,
+          color: "var(--muted-foreground)",
+          fontFamily: "var(--font-mono)",
+          wordBreak: "break-all",
+        }}
+      >
+        {aiRootDir ?? "…"}
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+        <Button variant="outline" size="sm" onClick={() => void change()} disabled={busy}>
+          {setAiDataDir.isPending ? "Moving…" : "Change…"}
+        </Button>
+        {hasOverride && (
+          <Button variant="ghost" size="sm" onClick={() => void resetDefault()} disabled={busy}>
+            Reset to default
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ModelsSection() {
   const qc = useQueryClient();
   const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
   const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const jobs = useQuery({
     queryKey: ["pendingJobs"],
     queryFn: api.pendingJobsCount,
@@ -301,6 +379,9 @@ function ModelsSection() {
   const serverMissing = !!status.data && !status.data.llamaServerInstalled;
   const serverProgress = progress["server:llama-server"] ?? null;
   const nothingToGet = missingDefaults.length === 0 && !serverMissing;
+  // Disable moving the AI folder while anything is mid-download (bulk fetch or
+  // any individual model/server download) — the move would race the write.
+  const anyDownloading = bulkBusy || Object.values(progress).some((p) => !p.done);
 
   const downloadAllDefaults = async () => {
     setBulkBusy(true);
@@ -332,7 +413,13 @@ function ModelsSection() {
     <>
       <PageHeader
         title="AI models"
-        description="All AI runs locally. Models are multi-GB files — downloads are manual, per-slot, and land in the app's data folder, never inside your Vault."
+        description="All AI runs locally. Models are multi-GB files — downloads are manual, per-slot."
+      />
+
+      <AiStorageRow
+        aiRootDir={status.data?.aiRootDir}
+        hasOverride={!!settings.data?.aiDataDir}
+        disabled={anyDownloading}
       />
 
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>

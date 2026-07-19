@@ -410,10 +410,13 @@ interface VaultConfig {
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
   importTagKeys: string[];      // v0.14: frontmatter keys mapped to tags at Obsidian import, default ["group","project","area","category","topic"]; empty list disables mapping
+  aiDataDir: string | null;     // v0.14.5: root for AI artifacts (models/, bin/); null = app_data_dir default. Set by first-run's AI-storage step or Settings' "Change…"/"Reset to default" (`set_ai_data_dir`, which moves the existing files rather than requiring a re-download)
 }
 ```
 
 `apiToken` is redacted (set to `null`) whenever this file is copied into a backup snapshot (`backup::backup_now`) — a stale token in a long-lived backup folder shouldn't stay valid indefinitely; restoring from a snapshot requires a fresh Re-pair.
+
+`aiDataDir` is read through a single helper, `vault::ai_root(app)` (config override else `app_data_dir()`), that every AI path (`models_host::llama_server_runtime_dir`/`text_model_path`/`image_model_path`, `ai::slot_dir`, `commands::system::model_status`'s display dir) resolves through — no call site touches `app_data_dir()` for AI artifacts directly. Moving it (`vault::set_ai_data_dir`) shuts down every running AI host first (Windows holds file locks on the running llama-server/embedder), preflights free disk space at the destination, then moves `models/` and `bin/` (`vault::move_ai_tree` — `fs::rename` fast path, recursive copy+delete fallback for cross-volume moves). On failure the old files are left in place and `config.json` is never written. `{vault}\ai` is a safe choice for this even though it sits inside the Vault folder — `backup::backup_now` copies selectively (db, `attachments/`, redacted config, RESTORE.md), so models never bloat a snapshot.
 
 ---
 

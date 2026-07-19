@@ -10,10 +10,11 @@ use tauri::{AppHandle, Manager};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 
-/// Runtime-downloaded llama-server location ({app_data}/bin) — where the Settings
+/// Runtime-downloaded llama-server location ({ai_root}/bin) — where the Settings
 /// "Download all" button places the binary it fetches (vs. the build-time bundle).
+/// v0.14.5: `ai_root` is the config override if set, else the original app_data_dir.
 pub fn llama_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_data_dir().ok()?.join("bin"))
+    Some(crate::vault::ai_root(app).ok()?.join("bin"))
 }
 
 /// Resolve the llama-server binary, preferring a runtime download in {app_data}/bin,
@@ -35,9 +36,9 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-/// First `.gguf` in `{app_data}/models/text/` (D8 — hand-placed, not bundled).
+/// First `.gguf` in `{ai_root}/models/text/` (D8 — hand-placed, not bundled).
 pub fn text_model_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?.join("models").join("text");
+    let dir = crate::vault::ai_root(app).ok()?.join("models").join("text");
     std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())
@@ -45,9 +46,9 @@ pub fn text_model_path(app: &AppHandle) -> Option<PathBuf> {
         .find(|p| p.extension().and_then(|x| x.to_str()) == Some("gguf"))
 }
 
-/// First `.onnx` in `{app_data}/models/image/` (v0.7.5 — same D8 slot-dir convention).
+/// First `.onnx` in `{ai_root}/models/image/` (v0.7.5 — same D8 slot-dir convention).
 pub fn image_model_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?.join("models").join("image");
+    let dir = crate::vault::ai_root(app).ok()?.join("models").join("image");
     std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())

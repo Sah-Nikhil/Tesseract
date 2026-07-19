@@ -79,8 +79,25 @@ export const useAttachments = (objectId: string | null) =>
 export const useChooseVault = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (path: string | null) => api.chooseVault(path),
+    mutationFn: ({ path, aiDir }: { path: string | null; aiDir?: string | null }) =>
+      api.chooseVault(path, aiDir ?? null),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["vault"] }),
+  });
+};
+
+// --- AI storage location (v0.14.5) ---
+
+// Settings' "Change…"/"Reset to default" — invalidates modelStatus + slots since
+// both surface the (now-moved) AI folder's install state.
+export const useSetAiDataDir = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string | null) => api.setAiDataDir(path),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["modelStatus"] });
+      void qc.invalidateQueries({ queryKey: ["slots"] });
+    },
   });
 };
 

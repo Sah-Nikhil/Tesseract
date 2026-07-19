@@ -168,6 +168,7 @@ pub fn run() {
             search::list_search_history,
             vault::get_settings,
             vault::update_settings,
+            vault::set_ai_data_dir,
             pairing::pairing_info,
             pairing::rotate_token,
             backup::backup_now,

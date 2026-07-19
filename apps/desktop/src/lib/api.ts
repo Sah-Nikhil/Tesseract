@@ -25,8 +25,10 @@ import type {
 
 export const vaultStatus = () => invoke<boolean>("vault_status");
 
-export const chooseVault = (path: string | null) =>
-  invoke<string>("choose_vault", { path });
+// v0.14.5: first-run's AI-storage step travels alongside the Vault path — `aiDir`
+// is `null` for the AppData default, `"{vault}\ai"`, or a fully custom folder.
+export const chooseVault = (path: string | null, aiDir: string | null = null) =>
+  invoke<string>("choose_vault", { path, aiDir });
 
 export const createObject = (input: NewObject) =>
   invoke<TesseractObject>("create_object", { input });
@@ -136,6 +138,9 @@ export interface ModelStatus {
   textModelDir: string;
   serverDir: string;
   serverFilename: string;
+  // v0.14.5: resolved AI root (config override or app_data_dir) — shown in
+  // Settings' AI storage row.
+  aiRootDir: string;
 }
 
 // v0.13 D9: rejects with the exact string "UNREVIEWED_IMPORTS:<n>" when pending
@@ -333,6 +338,9 @@ export interface VaultConfig {
   // v0.14 D2: frontmatter keys mapped to tags on import (default ["group",
   // "project","area","category","topic"]); empty list disables mapping.
   importTagKeys: string[];
+  // v0.14.5: root for AI artifacts (models/, bin/) — null means the AppData
+  // default; otherwise `{vault}\ai` or a fully custom folder.
+  aiDataDir: string | null;
 }
 
 export interface SettingsPatch {
@@ -347,6 +355,16 @@ export const getSettings = () => invoke<VaultConfig>("get_settings");
 
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<VaultConfig>("update_settings", { patch });
+
+// --- AI storage location (v0.14.5) ---
+
+// Dedicated command (not part of SettingsPatch — heavy side effects: shuts down
+// every running AI host, moves multi-GB files). `path: null` resets to the
+// AppData default. On failure, existing files are left in place and the config
+// is not written — the caller should suggest deleting + re-downloading models
+// into the new folder as a fallback.
+export const setAiDataDir = (path: string | null) =>
+  invoke<VaultConfig>("set_ai_data_dir", { path });
 
 // D3: one scan bootstraps auth (token) + both transports (Tailscale/LAN addresses)
 // + a Vault-identity sanity check (vaultId). Addresses are re-detected server-side

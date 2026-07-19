@@ -95,6 +95,12 @@ pub struct VaultConfig {
     /// mapping entirely.
     #[serde(default = "default_import_tag_keys")]
     pub import_tag_keys: Vec<String>,
+    /// v0.14.5: root for AI artifacts (models/, bin/) — `None` keeps the original
+    /// `app_data_dir` behavior (old configs upgrade in place). `Some(path)` moves
+    /// them off the C: drive: either `{vault}\ai` or a fully custom folder. See
+    /// `ai_root`/`set_ai_data_dir`.
+    #[serde(default)]
+    pub ai_data_dir: Option<String>,
 }
 
 fn default_server_port() -> u16 {
@@ -139,6 +145,17 @@ pub fn write_config(app: &AppHandle, cfg: &VaultConfig) -> Result<(), String> {
 pub fn write_config_to(path: &Path, cfg: &VaultConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     fs::write(path, json).map_err(|e| e.to_string())
+}
+
+/// v0.14.5: root for AI artifacts (`models/`, `bin/`) — the config override if one
+/// is set, else the original `app_data_dir` default. Every AI path (`models_host`,
+/// `ai::slot_dir`, the `model_status` display dir) resolves through this single
+/// helper so a Settings-driven move only has to update `config.json`.
+pub fn ai_root(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(dir) = read_config(app).and_then(|c| c.ai_data_dir) {
+        return Ok(PathBuf::from(dir));
+    }
+    app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
 /// D3: backfill `vault_id` for configs written before v0.10 (idempotent, same
@@ -267,11 +284,17 @@ pub fn vault_status(state: State<AppState>) -> bool {
 /// First-run setup. `path` is a user-picked directory (via the dialog plugin) or
 /// `None` for the default `%USERPROFILE%\TesseractVault`. Creates the Vault folder
 /// + `attachments/`, opens the DB, and persists the config. (D2)
+///
+/// `ai_dir` (v0.14.5): where the first-run "Where should AI models go?" step sent
+/// the user — `None` keeps the original AppData default, `Some(path)` is either
+/// `{vault}\ai` or a fully custom folder (both already resolved by the caller).
+/// Created up front so the very first model download has somewhere to land.
 #[tauri::command]
 pub fn choose_vault(
     app: AppHandle,
     state: State<AppState>,
     path: Option<String>,
+    ai_dir: Option<String>,
 ) -> Result<String, String> {
     let dir: PathBuf = match path {
         Some(p) => PathBuf::from(p),
@@ -284,6 +307,10 @@ pub fn choose_vault(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir.join("attachments")).map_err(|e| e.to_string())?;
 
+    if let Some(ai) = &ai_dir {
+        fs::create_dir_all(ai).map_err(|e| e.to_string())?;
+    }
+
     open_vault(&app, &state, &dir)?;
 
     let cfg = VaultConfig {
@@ -295,10 +322,147 @@ pub fn choose_vault(
         backup_retention: default_backup_retention(),
         theme: default_theme(),
         import_tag_keys: default_import_tag_keys(),
+        ai_data_dir: ai_dir,
     };
     write_config(&app, &cfg)?;
 
     Ok(dir.to_string_lossy().to_string())
+}
+
+/// v0.14.5 Settings control: move the AI tree (`models/`, `bin/`) to a new root
+/// and persist it. `path: None` resets to the AppData default. Dedicated command
+/// (like `pairing::rotate_token`) rather than a `SettingsPatch` field — it has
+/// heavy side effects (subprocess shutdown, multi-GB file move) a plain field
+/// write shouldn't trigger silently.
+#[tauri::command]
+pub async fn set_ai_data_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<VaultConfig, String> {
+    let mut cfg = read_config(&app).ok_or("vault not initialized")?;
+    let old_root = ai_root(&app)?;
+    let new_root = match &path {
+        Some(p) => PathBuf::from(p),
+        None => app.path().app_data_dir().map_err(|e| e.to_string())?,
+    };
+    if old_root == new_root {
+        return Ok(cfg); // no-op — already there
+    }
+
+    // Windows file locks: every AI host must release its handle on the model/bin
+    // files before we try to move them. Set back to `None` (not just shut down) —
+    // the lazy-init call sites (`ensure_embedder`/`make_generative`/`make_captioner`)
+    // rebuild from the new root on next use.
+    {
+        let mut g = state.embedder.lock().await;
+        if let Some(e) = g.as_ref() {
+            e.shutdown().await;
+        }
+        *g = None;
+    }
+    {
+        let mut g = state.generative.lock().await;
+        if let Some(c) = g.as_ref() {
+            c.shutdown().await;
+        }
+        *g = None;
+    }
+    {
+        let mut g = state.captioner.lock().await;
+        if let Some(c) = g.as_ref() {
+            c.shutdown().await;
+        }
+        *g = None;
+    }
+    {
+        // No subprocess to kill — dropping the session releases the ONNX file handle.
+        let mut g = state.image_embedder.lock().await;
+        *g = None;
+    }
+
+    fs::create_dir_all(&new_root).map_err(|e| e.to_string())?;
+
+    // Disk-space preflight (5% headroom, same margin as the per-model download
+    // check in ai::download::download_model).
+    let need = dir_size(&old_root.join("models")) + dir_size(&old_root.join("bin"));
+    let free = crate::ai::download::free_space_bytes(&new_root);
+    if (free as f64) < need as f64 * 1.05 {
+        return Err(format!(
+            "not enough disk space at the new location: need ~{} MB, have {} MB",
+            (need as f64 * 1.05 / 1_048_576.0) as u64,
+            free / 1_048_576
+        ));
+    }
+
+    // On failure, old files are left in place and config is never written —
+    // the caller can retry, or the user can delete + re-download per the
+    // Settings error toast.
+    move_ai_tree(&old_root, &new_root)?;
+
+    cfg.ai_data_dir = path;
+    write_config(&app, &cfg)?;
+    Ok(cfg)
+}
+
+/// Sum of file sizes under `dir` (recursive). Missing/unreadable dirs count as 0
+/// — used only for the disk-space preflight's "how much are we moving" estimate.
+fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    for entry in entries.flatten() {
+        if let Ok(ty) = entry.file_type() {
+            if ty.is_dir() {
+                total += dir_size(&entry.path());
+            } else if let Ok(meta) = entry.metadata() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+/// v0.14.5: move `models/` and `bin/` from `old_root` to `new_root`. Pure fs, no
+/// Tauri/AppHandle — takes plain paths so it's unit-testable with temp dirs
+/// (house pattern: isolate pure logic, same as `moldParse.ts` on mobile). A
+/// missing source subdir is a no-op, not an error (a fresh install may have no
+/// `bin/` yet, e.g.).
+pub(crate) fn move_ai_tree(old_root: &Path, new_root: &Path) -> Result<(), String> {
+    for sub in ["models", "bin"] {
+        move_dir(&old_root.join(sub), &new_root.join(sub))?;
+    }
+    Ok(())
+}
+
+fn move_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    // Same-volume fast path. Cross-volume rename fails on Windows (ERROR_NOT_SAME_DEVICE
+    // surfaces as a generic io::Error here) — fall back to recursive copy + delete.
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_dir_recursive(src, dst)?;
+    fs::remove_dir_all(src).map_err(|e| e.to_string())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        let target = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -338,5 +502,50 @@ mod tests {
         assert_eq!(patch.import_tag_keys, Some(vec!["Group".to_string(), " Project ".to_string()]));
         let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
         assert!(empty.import_tag_keys.is_none());
+    }
+
+    /// v0.14.5: configs written before `aiDataDir` existed must deserialize with
+    /// `None` — the app_data_dir default, not an error or an empty string.
+    #[test]
+    fn v0_14_5_ai_data_dir_defaults_none_on_old_config() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert!(cfg.ai_data_dir.is_none());
+    }
+
+    /// v0.14.5: `move_ai_tree` relocates both `models/` and `bin/`, leaving
+    /// nothing behind at the old root.
+    #[test]
+    fn v0_14_5_move_ai_tree_moves_models_and_bin() {
+        let tmp = std::env::temp_dir().join(format!("tsr_move_ai_tree_{}", Uuid::now_v7()));
+        let old_root = tmp.join("old");
+        let new_root = tmp.join("new");
+        fs::create_dir_all(old_root.join("models").join("text")).unwrap();
+        fs::create_dir_all(old_root.join("bin")).unwrap();
+        fs::write(old_root.join("models").join("text").join("model.gguf"), b"fake").unwrap();
+        fs::write(old_root.join("bin").join("llama-server.exe"), b"fake").unwrap();
+
+        move_ai_tree(&old_root, &new_root).unwrap();
+
+        assert!(new_root.join("models").join("text").join("model.gguf").exists());
+        assert!(new_root.join("bin").join("llama-server.exe").exists());
+        assert!(!old_root.join("models").exists());
+        assert!(!old_root.join("bin").exists());
+
+        fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// v0.14.5: a fresh install may have no `bin/` yet (llama-server not
+    /// downloaded) or no `models/` at all — `move_ai_tree` must no-op, not error.
+    #[test]
+    fn v0_14_5_move_ai_tree_ok_when_source_missing() {
+        let tmp = std::env::temp_dir().join(format!("tsr_move_ai_tree_missing_{}", Uuid::now_v7()));
+        let old_root = tmp.join("old"); // never created
+        let new_root = tmp.join("new");
+
+        let result = move_ai_tree(&old_root, &new_root);
+
+        assert!(result.is_ok());
+        fs::remove_dir_all(&tmp).ok();
     }
 }

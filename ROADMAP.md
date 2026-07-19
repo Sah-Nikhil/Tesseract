@@ -226,6 +226,8 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 ---
 
+> **v0.14.5 — Configurable AI storage location (post-v0.14, interstitial — same pattern as the UI overhaul):** all AI artifacts (models/, the llama-server binary) used to hang unconditionally off `app_data_dir()` (`C:\Users\<user>\AppData\Roaming\...`), multi-GB on the C: drive with no way to move them. `VaultConfig.aiDataDir` (`None` = old behavior) now overrides the root via a single `vault::ai_root` helper every AI path resolves through. First-run gained a second step ("Where should AI models go?" — Default / Inside the Vault / Custom folder); Settings' AI models section gained a "Change…"/"Reset to default" control (`set_ai_data_dir`) that shuts down every running AI host (Windows file locks), preflights disk space, and moves `models/`+`bin/` (rename fast path, copy+delete fallback) before writing the config — failure leaves the old files in place and doesn't touch the config. Tests: old-config-deserializes-to-`None`, `move_ai_tree` temp-dir cases (`v0_14_5_*`). Code complete + typecheck/lint/tests green, **GUI-unverified** — see KNOWN_ISSUES.md and `user_test.md`.
+
 ## v1.0 — Polish & stabilization
 
 **Goal:** daily-driver quality.

@@ -293,8 +293,10 @@ fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("{:x}", h.finalize()))
 }
 
+/// v0.14.5: also used by `vault::set_ai_data_dir`'s disk-space preflight before
+/// moving the AI tree to a new root.
 #[cfg(windows)]
-fn free_space_bytes(dir: &std::path::Path) -> u64 {
+pub(crate) fn free_space_bytes(dir: &std::path::Path) -> u64 {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let mut free: u64 = 0;
@@ -314,6 +316,6 @@ fn free_space_bytes(dir: &std::path::Path) -> u64 {
 }
 
 #[cfg(not(windows))]
-fn free_space_bytes(_dir: &std::path::Path) -> u64 {
+pub(crate) fn free_space_bytes(_dir: &std::path::Path) -> u64 {
     u64::MAX
 }

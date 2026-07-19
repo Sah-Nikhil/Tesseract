@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Sparkles } from "lucide-react";
+import { homeDir, join } from "@tauri-apps/api/path";
+import { ArrowLeft, FolderOpen, HardDrive, Sparkles } from "lucide-react";
 import { useChooseVault } from "../lib/queries";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,13 +13,89 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 
+// v0.14.5: first run is two steps — Vault folder, then where AI models should
+// live. `vaultPath` is always resolved to a concrete path before step 2 (even
+// the "Use default" choice resolves `%USERPROFILE%\TesseractVault` client-side
+// via the same tauri path APIs Rust's `home_dir()` uses) so the "Inside the
+// Vault" AI option can build `{vault}\ai` without waiting on a round trip.
+type Step = "vault" | "ai";
+
 export default function FirstRun() {
   const chooseVault = useChooseVault();
+  const [step, setStep] = useState<Step>("vault");
+  const [vaultPath, setVaultPath] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
 
-  const pickFolder = async () => {
+  const pickVaultFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
-    if (typeof dir === "string") chooseVault.mutate(dir);
+    if (typeof dir === "string") {
+      setVaultPath(dir);
+      setStep("ai");
+    }
   };
+
+  const useDefaultVault = async () => {
+    const dir = await join(await homeDir(), "TesseractVault");
+    setVaultPath(dir);
+    setStep("ai");
+  };
+
+  const finish = (aiDir: string | null) => {
+    chooseVault.mutate({ path: vaultPath, aiDir });
+  };
+
+  const pickCustomAiFolder = async () => {
+    setAiBusy(true);
+    try {
+      const dir = await open({ directory: true, multiple: false });
+      if (typeof dir === "string") finish(dir);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const useVaultAiFolder = async () => {
+    if (!vaultPath) return;
+    const dir = await join(vaultPath, "ai");
+    finish(dir);
+  };
+
+  if (step === "vault") {
+    return (
+      <main
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          height: "100vh",
+          padding: 16,
+        }}
+      >
+        <Empty className="max-w-md border-none">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Sparkles />
+            </EmptyMedia>
+            <EmptyTitle>Welcome to Tesseract</EmptyTitle>
+            <EmptyDescription>
+              Choose a folder for your Vault. It will hold <code>tesseract.db</code> and an{" "}
+              <code>attachments/</code> folder — one copyable directory you can back up.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
+              <Button onClick={() => void pickVaultFolder()}>
+                <FolderOpen /> Choose Vault folder…
+              </Button>
+              <Button variant="outline" onClick={() => void useDefaultVault()}>
+                Use default
+              </Button>
+            </div>
+          </EmptyContent>
+        </Empty>
+      </main>
+    );
+  }
 
   return (
     <main
@@ -32,27 +110,49 @@ export default function FirstRun() {
       <Empty className="max-w-md border-none">
         <EmptyHeader>
           <EmptyMedia variant="icon">
-            <Sparkles />
+            <HardDrive />
           </EmptyMedia>
-          <EmptyTitle>Welcome to Tesseract</EmptyTitle>
+          <EmptyTitle>Where should AI models go?</EmptyTitle>
           <EmptyDescription>
-            Choose a folder for your Vault. It will hold <code>tesseract.db</code> and an{" "}
-            <code>attachments/</code> folder — one copyable directory you can back up.
+            Local AI models (embeddings, generation, captioning) are multi-GB files. Pick where
+            they should live — you can change this later in Settings.
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
-            <Button onClick={pickFolder} disabled={chooseVault.isPending}>
-              <FolderOpen /> Choose Vault folder…
+          <div className="flex w-full flex-col gap-2">
+            <Button
+              onClick={() => finish(null)}
+              disabled={chooseVault.isPending}
+              className="justify-start"
+            >
+              Default (app data folder)
             </Button>
             <Button
               variant="outline"
-              onClick={() => chooseVault.mutate(null)}
+              onClick={() => void useVaultAiFolder()}
               disabled={chooseVault.isPending}
+              className="justify-start"
             >
-              Use default
+              Inside the Vault (<code>ai\</code> subfolder)
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void pickCustomAiFolder()}
+              disabled={aiBusy || chooseVault.isPending}
+              className="justify-start"
+            >
+              <FolderOpen /> Custom folder…
             </Button>
           </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-1 text-muted-foreground"
+            onClick={() => setStep("vault")}
+            disabled={chooseVault.isPending}
+          >
+            <ArrowLeft /> Back
+          </Button>
           {chooseVault.isError && (
             <p className="text-sm text-destructive">{String(chooseVault.error)}</p>
           )}

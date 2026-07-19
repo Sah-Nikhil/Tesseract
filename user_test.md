@@ -277,3 +277,14 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 13. **Settings:** Appearance section first; Phone sync toggle is now a Switch; model-slot cards rounded; "Ready ✓" uses a check icon; pairing info block in Geist Mono.
 14. **DrawingEditor:** Excalidraw's own UI flips dark/light with the app theme (the `theme` prop is wired); back button has an arrow icon.
 15. **Toasts everywhere:** every action that used to show a bottom toast (move/pin/restore/merge/rename/delete/file-as-collection/import errors) now shows a Sonner toast — confirm at least one per screen, including from the DrawingEditor if reachable.
+
+## v0.14.5 — Configurable AI storage location
+
+1. **First-run 3-option prompt:** with no `config.json` (fresh profile, or back it up and delete it first), launch the app — after picking/confirming the Vault folder, a second step appears: "Where should AI models go?" with three choices (Default / Inside the Vault / Custom folder…).
+2. **Default:** pick "Default (app data folder)" — app opens normally; Settings → AI models shows the AppData path (`...\AppData\Roaming\com.v3sper.tesseract\models`/`bin`) and no "Reset to default" button (nothing to reset from).
+3. **Inside the Vault:** repeat first-run, pick "Inside the Vault" — confirm `{vault}\ai\models` and `{vault}\ai\bin` get created, and Settings shows that path.
+4. **Custom folder:** repeat first-run, pick "Custom folder…" and choose a folder on a different drive — confirm it's created and Settings reflects it.
+5. **Settings "Change…":** with at least one model already downloaded, go to Settings → AI models → "Change…", pick a new folder (ideally on a different drive to exercise the cross-volume copy fallback, not just `fs::rename`), confirm the move dialog, and confirm: the move succeeds, `modelStatus`/slot install-state still show "Installed" afterward (nothing appears to need re-downloading), and the old folder's `models`/`bin` are gone.
+6. **AI still works after the move:** run a Sync or any action that needs the embedder/generative/captioner and confirm llama-server starts from the new `bin\` path (no "not found" errors) — this is the real proof the move didn't just rename files but that every consumer re-resolves the new root.
+7. **"Reset to default":** after step 5, click "Reset to default" in Settings — confirm files move back to AppData and the button disappears once there's no override to reset from.
+8. **Failure path (optional, harder to trigger):** if a move ever fails (e.g. destination drive fills up mid-move), confirm the old files are still there and usable, and the error toast mentions deleting + re-downloading as a fallback.

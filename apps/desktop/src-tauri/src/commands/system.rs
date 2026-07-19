@@ -14,15 +14,21 @@ pub struct ModelStatus {
     pub text_model_dir: String, // where to hand-place the GGUF
     pub server_dir: String,     // where the bundled binary is expected
     pub server_filename: String,
+    /// v0.14.5: the resolved AI root (config override or app_data_dir) — Settings'
+    /// "AI models" section displays this next to the "Change…" control.
+    pub ai_root_dir: String,
 }
 
 #[tauri::command]
 pub fn model_status(app: AppHandle) -> Result<ModelStatus, String> {
-    let text_model_dir = app
-        .path()
-        .app_data_dir()
+    // v0.14.5: display the actual resolved AI root (config override or app_data_dir),
+    // not app_data_dir() directly.
+    let ai_root = crate::vault::ai_root(&app);
+    let text_model_dir = ai_root
+        .as_ref()
         .map(|d| d.join("models").join("text").to_string_lossy().to_string())
         .unwrap_or_default();
+    let ai_root_dir = ai_root.map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
     let server_dir = app
         .path()
         .resource_dir()
@@ -34,6 +40,7 @@ pub fn model_status(app: AppHandle) -> Result<ModelStatus, String> {
         text_model_dir,
         server_dir,
         server_filename: crate::sync::config::LLAMA_SERVER_BIN.to_string(),
+        ai_root_dir,
     })
 }
 
