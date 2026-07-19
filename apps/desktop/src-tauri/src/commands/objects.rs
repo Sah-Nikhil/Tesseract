@@ -285,8 +285,10 @@ pub(crate) fn upsert_object_core(
                         id
                     }
                 };
+                // v0.14 D7: mobile-drafted tags are AI-sourced provenance (ungrounded,
+                // per D4/D6, but still AI-originated, not human-authored).
                 conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
                     params![input.id, tag_id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -638,6 +640,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tag_count, 2, "draft tags are normalized (lowercase-kebab) and inserted");
+
+        // v0.14 D7: mobile draft tags are AI-sourced provenance.
+        let ai_sourced: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM object_tags WHERE object_id = ?1 AND source = 'ai'",
+                [&incoming.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ai_sourced, 2, "D7: mobile draft tags must carry source='ai'");
     }
 
     /// v0.12 D5: once the desktop pass has refined an object (`ai_enriched_by='desktop'`),

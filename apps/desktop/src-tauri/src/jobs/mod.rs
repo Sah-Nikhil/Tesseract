@@ -805,18 +805,26 @@ async fn drain_captions(app: &AppHandle) -> Result<(), String> {
 
 /// Caption an image Object (→ content, D4) or a Note's image attachments
 /// (→ attachments.extracted_text, ADR-0001). Chains a re-embed either way.
+///
+/// v0.14 D9: also fetches `objects.title` so the captioner gets filename/note-title
+/// context — otherwise the model never sees a name like `hackerhut.png` at all.
 async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
     let state = app.state::<AppState>();
 
     // Gather targets: (attachment_id or None, abs path, mime)
-    let (type_, vault, targets): (String, std::path::PathBuf, Vec<(Option<String>, String, String)>) = {
+    let (type_, title, vault, targets): (
+        String,
+        Option<String>,
+        std::path::PathBuf,
+        Vec<(Option<String>, String, String)>,
+    ) = {
         let guard = state.db.lock().unwrap();
         let Some(conn) = guard.as_ref() else { return false };
         let Some(vault) = state.vault.lock().unwrap().clone() else { return false };
-        let Ok(type_): rusqlite::Result<String> = conn.query_row(
-            "SELECT type FROM objects WHERE id = ?1",
+        let Ok((type_, title)): rusqlite::Result<(String, Option<String>)> = conn.query_row(
+            "SELECT type, title FROM objects WHERE id = ?1",
             [obj_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         ) else {
             return false;
         };
@@ -851,7 +859,7 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
                 targets.extend(rows.filter_map(|r| r.ok()));
             }
         }
-        (type_, vault, targets)
+        (type_, title, vault, targets)
     };
     if targets.is_empty() {
         return true; // nothing to do counts as done
@@ -860,10 +868,21 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
     for (att_id, rel_path, mime) in targets {
         let abs = vault.join(&rel_path);
         let Ok(bytes) = std::fs::read(&abs) else { return false };
+        // v0.14 D9: image Object ⇒ context is its title (= original filename);
+        // inline note attachment ⇒ context names the note it's embedded in.
+        let context: Option<String> = match &att_id {
+            None => title.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string),
+            Some(_) => title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| format!("appears in a note titled \"{t}\"")),
+        };
+        let prompt = crate::ai::prompts::caption_prompt(context.as_deref());
         let caption = {
             let c = state.captioner.lock().await;
             let Some(cap) = c.as_ref() else { return false };
-            cap.caption(&bytes, &mime, crate::ai::prompts::CAPTION_PROMPT).await
+            cap.caption(&bytes, &mime, &prompt).await
         };
         let Ok(text) = caption else { return false };
 

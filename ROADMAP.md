@@ -210,6 +210,22 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 ---
 
+## v0.14 — Grounded Categorization
+
+**Goal:** stop Obsidian imports and AI tagging from producing incoherent, per-note guesses — frontmatter grouping keys map to tags/relationships, loose vault images become real Objects, and both the sync tag pass and image captioning ground on Collection/filename context instead of guessing in isolation.
+
+- [x] Frontmatter key → tag mapping on import (`importTagKeys` setting, default `group`/`project`/`area`/`category`/`topic`) + a mapped wikilink value also creates a `partOf` relationship when it resolves
+- [x] Loose (unreferenced) vault images import as `image` Objects in their folder's Collection — captioned + embedded like any other image
+- [x] Tag provenance migration: `object_tags.source` (`'user'`\|`'import'`\|`'ai'`), covering every existing tag write site
+- [x] Sync's per-note tag pass grounded on the note's Primary Collection's dominant existing tags (all syncs, not just post-import)
+- [x] Image captioning grounded on the image's filename/title as a hint (all images, not just imported ones)
+- [x] Per-Collection "Re-tag with AI" action: strips `'ai'`-sourced tags, sweeps orphaned tags/embeddings, re-runs the grounded tag pass scoped to that Collection
+- [x] Tests: frontmatter mapped-key parsing, provenance CHECK/default, import mapping/partOf/loose-image, sync strip + dominant-tags SQL, provenance write-site coverage, settings roundtrip
+
+**Exit criteria:** an Obsidian vault using frontmatter grouping keys (not just `tags:`) imports with coherent tags and relationships intact, loose images land as real Objects instead of being silently skipped, and both AI tagging and captioning visibly reflect the Collection/filename context they're grounded in — verified via a per-Collection "Re-tag with AI" pass that measurably improves on the ungrounded result.
+
+---
+
 ## v1.0 — Polish & stabilization
 
 **Goal:** daily-driver quality.

@@ -17,9 +17,15 @@ fn register_sqlite_vec() {
 const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_search.sql");
 const MIGRATION_0003: &str = include_str!("migrations/0003_markdown.sql");
+const MIGRATION_0004: &str = include_str!("migrations/0004_tag_provenance.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
-const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_0001), (2, MIGRATION_0002), (3, MIGRATION_0003)];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, MIGRATION_0001),
+    (2, MIGRATION_0002),
+    (3, MIGRATION_0003),
+    (4, MIGRATION_0004),
+];
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -63,7 +69,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 3);
+        assert_eq!(uv, 4);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -147,6 +153,41 @@ mod tests {
         .unwrap();
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM insights", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 2, "pre-existing kind still inserts and the new kind is accepted");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v0.14 D7: `object_tags.source` defaults `'user'` for a plain insert (the
+    /// conservative default for pre-v0.14 rows going forward too), and the CHECK
+    /// rejects anything outside `'user'|'import'|'ai'`.
+    #[test]
+    fn v0_14_object_tags_source_default_and_check() {
+        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir.join("test.db")).unwrap();
+
+        conn.execute(
+            "INSERT INTO objects (id, type, source, created_at, modified_at) \
+             VALUES ('o1', 'note', 'inbox', 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        conn.execute(
+            "INSERT INTO object_tags (object_id, tag_id) VALUES ('o1', 't1')",
+            [],
+        )
+        .unwrap();
+        let source: String =
+            conn.query_row("SELECT source FROM object_tags WHERE object_id = 'o1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(source, "user", "pre-v0.14-style inserts default to 'user' provenance");
+
+        conn.execute("INSERT INTO tags (id, name) VALUES ('t2', 'mclaren')", []).unwrap();
+        let bad = conn.execute(
+            "INSERT INTO object_tags (object_id, tag_id, source) VALUES ('o1', 't2', 'bogus')",
+            [],
+        );
+        assert!(bad.is_err(), "CHECK must reject a source outside user/import/ai");
 
         std::fs::remove_dir_all(&dir).ok();
     }

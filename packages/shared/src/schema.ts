@@ -243,4 +243,6 @@ export interface ImportSummary {
   linksResolved: number;
   linksUnresolved: number;
   filesSkipped: number;
+  // v0.14 D5: loose (unreferenced) vault images imported as image Objects.
+  imagesImported: number;
 }

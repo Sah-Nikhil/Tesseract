@@ -113,6 +113,7 @@ CREATE TABLE tags (
 CREATE TABLE object_tags (
   object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
   tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  source    TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','import','ai')), -- v0.14: tag provenance (re-tag action)
   PRIMARY KEY (object_id, tag_id)
 );
 
@@ -408,6 +409,7 @@ interface VaultConfig {
   apiToken: string | null;       // 32 random bytes, hex; None until first enabled
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
+  importTagKeys: string[];      // v0.14: frontmatter keys mapped to tags at Obsidian import, default ["group","project","area","category","topic"]; empty list disables mapping
 }
 ```
 
@@ -457,7 +459,7 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Stand up Qwen3-8B (Q4_K_M GGUF — ~5GB, fits the RTX 4060's 8GB VRAM fully on-GPU) via `llama-server` subprocess; loaded per batch and unloaded after, never held resident (ADR-0009/0010).
 - Cluster naming job: sample N Objects from a newly-discovered cluster, prompt Qwen3 for a short label, update `collections.name`.
 - Title/summary job: prompt Qwen3 with an Object's `content`, write `ai_title`/`ai_summary`.
-- Tag suggestion: retrieve the current `tags` table as candidate context in the prompt, ask Qwen3 to pick existing tags and/or propose new ones sparingly — write results to `object_tags`.
+- Tag suggestion: retrieve the current `tags` table as candidate context in the prompt, ask Qwen3 to pick existing tags and/or propose new ones sparingly — write results to `object_tags`. (As of v0.14, this pass is also grounded in the note's Primary Collection — see `docs/plans/v0.14-grounded-categorization.md`.)
 - Image captioning: SmolVLM2 as the default captioning slot, Moondream2 as the documented swap-ready fallback (ADR-0008), via subprocess, same job-queue pattern as above (`caption` job type). A caption written to an image Object's `content` triggers an `embed_text` job — this is the moment image Objects join the unified text embedding space (closing v0.4's two-space split).
 - OCR: `Windows.Media.Ocr` via `windows-rs` first; if confidence is low or the image is flagged as likely handwritten, re-run through the captioning VLM with an OCR-style prompt.
 - Settings screen, model management section: one download button per model slot (embedding/generative/captioning/transcription), not automatic — these are multi-GB files (ADR-0008's swappable-slot design applies here directly: swapping a fallback model in later is the same download-button flow, not a code change). Mirror this screen in the mobile app (v0.11) with a Wi-Fi-only-by-default toggle, since mobile data is more often metered.

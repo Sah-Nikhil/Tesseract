@@ -868,9 +868,13 @@ const IMPORT_PHASE_LABEL: Record<ImportProgress["phase"], string> = {
 };
 
 function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tagKeysDraft, setTagKeysDraft] = useState<string | null>(null);
+  const [tagKeysBusy, setTagKeysBusy] = useState(false);
 
   useEffect(() => {
     const un = listen<ImportProgress>("obsidian-import-progress", (e) => setProgress(e.payload));
@@ -878,6 +882,25 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
       void un.then((f) => f());
     };
   }, []);
+
+  // v0.14 D2: frontmatter keys mapped to tags on import — comma-separated,
+  // parsed on Apply (trim/lowercase/drop-empty), same pattern as BackupSection's
+  // retentionDraft / PhoneSyncSection's portDraft.
+  const applyTagKeys = async () => {
+    if (tagKeysDraft === null) return;
+    const keys = tagKeysDraft
+      .split(",")
+      .map((k) => k.trim().toLowerCase())
+      .filter((k) => k.length > 0);
+    setTagKeysBusy(true);
+    try {
+      await api.updateSettings({ importTagKeys: keys });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+      setTagKeysDraft(null);
+    } finally {
+      setTagKeysBusy(false);
+    }
+  };
 
   const pickAndImport = async () => {
     const selected = await openDialog({ directory: true, multiple: false });
@@ -921,6 +944,30 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
         )}
       </div>
 
+      <div style={{ ...cardStyle, marginTop: 12 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Frontmatter keys mapped to tags</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <Input
+            type="text"
+            placeholder={(settings.data?.importTagKeys ?? []).join(", ")}
+            value={tagKeysDraft ?? (settings.data?.importTagKeys ?? []).join(", ")}
+            onChange={(e) => setTagKeysDraft(e.target.value)}
+            className="h-8 flex-1"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void applyTagKeys()}
+            disabled={tagKeysBusy || tagKeysDraft === null}
+          >
+            Apply
+          </Button>
+        </div>
+        <p style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "8px 0 0" }}>
+          Frontmatter values under these keys become tags at import (e.g. group: [[hackerhut]]).
+        </p>
+      </div>
+
       <Dialog open={summary !== null} onOpenChange={(o) => !o && setSummary(null)}>
         <DialogContent>
           <DialogHeader>
@@ -932,6 +979,7 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
                   {summary.collectionsCreated} collection{summary.collectionsCreated === 1 ? "" : "s"}.{" "}
                   {summary.tagsApplied} tag{summary.tagsApplied === 1 ? "" : "s"} applied,{" "}
                   {summary.attachmentsCopied} attachment{summary.attachmentsCopied === 1 ? "" : "s"} copied,{" "}
+                  {summary.imagesImported} image{summary.imagesImported === 1 ? "" : "s"} imported,{" "}
                   {summary.linksResolved} link{summary.linksResolved === 1 ? "" : "s"} resolved
                   {summary.linksUnresolved > 0 ? ` (${summary.linksUnresolved} unresolved)` : ""}
                   {summary.filesSkipped > 0 ? `, ${summary.filesSkipped} file(s) skipped` : ""}.

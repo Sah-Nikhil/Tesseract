@@ -179,8 +179,9 @@ pub(crate) fn add_tag_core(conn: &Connection, object_id: &str, name: &str) -> Re
             id
         }
     };
+    // v0.14 D7: a manual add is always user-sourced provenance.
     conn.execute(
-        "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
         params![object_id, tag_id],
     )
     .map_err(|e| e.to_string())?;
@@ -240,6 +241,24 @@ mod tests {
 
         let after = crate::commands::objects::fetch_one(&v.conn, &obj).unwrap();
         assert!(after.pinned, "D6: manually adding a tag pins the object");
+    }
+
+    /// v0.14 D7: a manual `add_tag` is always `source='user'` provenance.
+    #[test]
+    fn v0_14_add_tag_source_is_user() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        let tag = add_tag_core(&v.conn, &obj, "ferrari").unwrap();
+
+        let source: String = v
+            .conn
+            .query_row(
+                "SELECT source FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+                params![obj, tag.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source, "user");
     }
 
     #[test]

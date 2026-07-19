@@ -279,6 +279,21 @@ export const mergeTags = (loserId: string, survivorId: string) =>
 
 export const deleteTag = (id: string) => invoke<void>("delete_tag", { id });
 
+// --- Grounded categorization (v0.14 D10) ---
+
+// Strips `source='ai'` tags from a Collection's members, sweeps any tag left at
+// zero memberships, then re-runs the suggest-tags pass scoped to that Collection
+// (grounded in its own vocabulary). Rejects with "sync already running" (shares
+// the sync_running guard) or "generative model not installed".
+export interface RetagSummary {
+  stripped: number;
+  tagsRemoved: number;
+  tagged: number;
+}
+
+export const retagCollection = (collectionId: string) =>
+  invoke<RetagSummary>("retag_collection", { collectionId });
+
 // --- Trash (v0.8.5) ---
 
 export const listTrash = () => invoke<TesseractObject[]>("list_trash");
@@ -315,6 +330,9 @@ export interface VaultConfig {
   apiToken: string | null;
   backupRetention: number;
   theme: "dark" | "light" | "system";
+  // v0.14 D2: frontmatter keys mapped to tags on import (default ["group",
+  // "project","area","category","topic"]); empty list disables mapping.
+  importTagKeys: string[];
 }
 
 export interface SettingsPatch {
@@ -322,6 +340,7 @@ export interface SettingsPatch {
   serverPort?: number;
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
+  importTagKeys?: string[];
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");

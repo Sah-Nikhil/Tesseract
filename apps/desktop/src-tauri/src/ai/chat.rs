@@ -70,6 +70,10 @@ impl LlamaChat {
                 cmd.kill_on_drop(true);
                 cmd.stdout(std::process::Stdio::null());
                 cmd.stderr(std::process::Stdio::null());
+                // Windows: llama-server.exe is a console-subsystem binary — without
+                // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
+                #[cfg(windows)]
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
                 let child = cmd
                     .spawn()
                     .map_err(|e| format!("failed to spawn llama-server (chat): {e}"))?;

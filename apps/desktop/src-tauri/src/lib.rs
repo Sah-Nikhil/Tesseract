@@ -132,6 +132,7 @@ pub fn run() {
             commands::objects::set_pinned,
             commands::system::model_status,
             sync::run_sync,
+            sync::retag_collection,
             commands::system::list_slots,
             ai::download::download_model,
             ai::download::download_llama_server,

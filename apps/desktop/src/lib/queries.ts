@@ -459,3 +459,20 @@ export const useFileAsCollection = () => {
     onSuccess: () => invalidateObjectViews(qc),
   });
 };
+
+// --- Grounded categorization (v0.14 D10) ---
+
+// Folders.tsx's Collection context menu → "Re-tag with AI". Strips AI tags +
+// re-suggests scoped to the Collection; touches tags/tag counts + every
+// content list that shows tags, so invalidate broadly like the other
+// tag-mutating hooks above (useAddTag/useRemoveTag) plus the folder overview.
+export const useRetagCollection = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (collectionId: string) => api.retagCollection(collectionId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["objectTags"] });
+      invalidateObjectViews(qc); // folders overview, tags w/counts, collection+tag members
+    },
+  });
+};

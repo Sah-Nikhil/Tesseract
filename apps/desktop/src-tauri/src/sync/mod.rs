@@ -15,6 +15,19 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+/// v0.14 D10: `retag_collection`'s result — camelCase over IPC, exact field names the
+/// frontend contract expects (`stripped`, `tagsRemoved`, `tagged`).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetagSummary {
+    /// `object_tags` rows (source='ai') removed from this Collection's members.
+    pub stripped: usize,
+    /// Vocabulary `tags` rows deleted because the strip left them at zero memberships.
+    pub tags_removed: usize,
+    /// Objects the subsequent grounded re-tag pass applied at least one tag to.
+    pub tagged: usize,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncSummary {
@@ -386,7 +399,10 @@ async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usi
     crate::jobs::make_room_for(app, "generative").await;
 
     let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
-    let tagged = suggest_tags_pass(app).await.unwrap_or(0);
+    // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
+    // MAX_TAG_OBJECTS_PER_SYNC) — `suggest_tags_pass_scoped`'s `scope` param exists for
+    // `retag_collection` below, which narrows to one Collection and drops the cap.
+    let tagged = suggest_tags_pass_scoped(app, None).await.unwrap_or(0);
     (named, tagged, false)
 }
 
@@ -481,48 +497,92 @@ struct TagCandidate {
     /// get replaced, not merged, and it flips to `ai_enriched_by='desktop'` once this
     /// pass has applied grounded ones.
     mobile_draft: bool,
+    /// v0.14 D8: the candidate's Collection, if any — grounds the tag prompt in that
+    /// Collection's existing vocabulary, and is what `scope` (below) filters on.
+    collection_id: Option<String>,
 }
 
-async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
+/// v0.14 D8: `(collection name, top-5 dominant tags)` for one Collection, computed
+/// once per pass and cached — every candidate in the same Collection reuses it.
+fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(String, Vec<String>)> {
+    let name: String = conn
+        .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
+        .ok()?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT t.name FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
+             JOIN tags t ON t.id = ot.tag_id \
+             WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+             GROUP BY t.id ORDER BY COUNT(*) DESC, t.name LIMIT 5",
+        )
+        .ok()?;
+    let top5: Vec<String> = stmt
+        .query_map([collection_id], |r| r.get::<_, String>(0))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .collect();
+    Some((name, top5))
+}
+
+/// v0.14 D10: `suggest_tags_pass`'s successor — `scope` narrows candidates to one
+/// Collection and drops the `MAX_TAG_OBJECTS_PER_SYNC` cap (a deliberate, bounded,
+/// user-triggered whole-folder action); `None` is the original Sync-pass behavior
+/// (`generative_tail` passes `None`; `retag_collection` passes `Some(collection_id)`).
+async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Result<usize, String> {
     let state = app.state::<AppState>();
 
-    // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary.
-    let (candidates, mut tags): (Vec<TagCandidate>, Vec<(String, String, Option<Vec<f32>>)>) = {
+    // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
+    // each candidate's Collection context.
+    let (candidates, mut tags, collection_ctx): (
+        Vec<TagCandidate>,
+        Vec<(String, String, Option<Vec<f32>>)>,
+        HashMap<String, (String, Vec<String>)>,
+    ) = {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT o.id, \
-                 COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
-                 COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
-                 vec_to_json(e.embedding), \
-                 o.ai_enriched_by \
-                 FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
-                 WHERE o.deleted_at IS NULL AND o.pinned = 0 \
-                 AND (o.ai_enriched_by = 'mobile_draft' \
-                      OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?1) \
-                 LIMIT ?2",
-            )
-            .map_err(|e| e.to_string())?;
-        let candidates = stmt
-            .query_map(
-                params![config::TAG_SPARSE_THRESHOLD, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
-                |r| {
-                    let id: String = r.get(0)?;
-                    let title: String = r.get(1)?;
-                    let body: String = r.get(2)?;
-                    let vec_json: String = r.get(3)?;
-                    let ai_enriched_by: Option<String> = r.get(4)?;
-                    Ok((id, format!("{title}\n{body}"), vec_json, ai_enriched_by))
-                },
-            )
+
+        let mut sql = String::from(
+            "SELECT o.id, \
+             COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
+             COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
+             vec_to_json(e.embedding), \
+             o.ai_enriched_by, \
+             o.primary_collection_id \
+             FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
+             WHERE o.deleted_at IS NULL AND o.pinned = 0 \
+             AND (o.ai_enriched_by = 'mobile_draft' \
+                  OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?)",
+        );
+        let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(config::TAG_SPARSE_THRESHOLD)];
+        match scope {
+            Some(cid) => {
+                sql.push_str(" AND o.primary_collection_id = ?");
+                bind.push(Box::new(cid.to_string()));
+            }
+            None => {
+                sql.push_str(" LIMIT ?");
+                bind.push(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64));
+            }
+        }
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let bind_refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
+        let candidates: Vec<TagCandidate> = stmt
+            .query_map(bind_refs.as_slice(), |r| {
+                let id: String = r.get(0)?;
+                let title: String = r.get(1)?;
+                let body: String = r.get(2)?;
+                let vec_json: String = r.get(3)?;
+                let ai_enriched_by: Option<String> = r.get(4)?;
+                let collection_id: Option<String> = r.get(5)?;
+                Ok((id, format!("{title}\n{body}"), vec_json, ai_enriched_by, collection_id))
+            })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
-            .filter_map(|(id, text, vj, ai_enriched_by)| {
+            .filter_map(|(id, text, vj, ai_enriched_by, collection_id)| {
                 let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
                 normalize(&mut v);
                 let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
-                Some(TagCandidate { id, text, vec: v, mobile_draft })
+                Some(TagCandidate { id, text, vec: v, mobile_draft, collection_id })
             })
             .collect();
 
@@ -549,7 +609,20 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
                 (id, name, v)
             })
             .collect();
-        (candidates, tags)
+
+        // D8: one context lookup per distinct Collection among this pass's candidates.
+        let mut collection_ctx: HashMap<String, (String, Vec<String>)> = HashMap::new();
+        for c in &candidates {
+            if let Some(cid) = &c.collection_id {
+                if !collection_ctx.contains_key(cid) {
+                    if let Some(ctx) = collection_tag_context(conn, cid) {
+                        collection_ctx.insert(cid.clone(), ctx);
+                    }
+                }
+            }
+        }
+
+        (candidates, tags, collection_ctx)
     };
     if candidates.is_empty() {
         return Ok(0);
@@ -568,8 +641,18 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         let nearest: Vec<&str> = scored.iter().take(config::TAG_TOP_K).map(|(n, _)| *n).collect();
 
+        // v0.14 D8: Collection prefix, only when the candidate belongs to one.
+        let mut prefix = String::new();
+        if let Some(cid) = &cand.collection_id {
+            if let Some((name, top5)) = collection_ctx.get(cid) {
+                prefix = format!(
+                    "Collection: {name}\nTags already common in this collection: [{}]\n\n",
+                    top5.join(", ")
+                );
+            }
+        }
         let user = format!(
-            "Existing tags nearest to this note: [{}]\n\nNote:\n{}",
+            "{prefix}Existing tags nearest to this note: [{}]\n\nNote:\n{}",
             nearest.join(", "),
             cand.text.chars().take(2000).collect::<String>()
         );
@@ -615,8 +698,9 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
         for name in existing_out.iter().take(5) {
             // Verified against the tags table (case-insensitive), D7 second defense.
             if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
+                // v0.14 D7: AI-sourced provenance.
                 let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
                     params![cand.id, tid],
                 );
                 applied += 1;
@@ -633,7 +717,7 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
             // Near-duplicate guard: exact/case-insensitive match ⇒ reuse existing.
             if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
                 let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
                     params![cand.id, tid],
                 );
                 applied += 1;
@@ -645,7 +729,7 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
                 .is_ok()
             {
                 let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
                     params![cand.id, tid],
                 );
                 tags.push((tid, name, None)); // embedded on the next pass
@@ -670,6 +754,89 @@ async fn suggest_tags_pass(app: &AppHandle) -> Result<usize, String> {
     embed_missing_tags(app, &mut tags).await;
 
     Ok(tagged)
+}
+
+/// v0.14 D10: step 1 of the re-tag action — delete every `source='ai'` `object_tags`
+/// row for this Collection's members (pinned included — this is an explicit user
+/// action, unlike Sync's own passes which always respect `pinned`), then sweep any
+/// tag now at zero memberships vault-wide (+ its `tag_embeddings`) so the strip
+/// actually de-pollutes the grounding vocabulary rather than leaving orphaned tags
+/// behind. Pure/testable — no `AppHandle` needed.
+pub(crate) fn strip_ai_tags_core(conn: &Connection, collection_id: &str) -> Result<(usize, usize), String> {
+    let affected_tag_ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT ot.tag_id FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
+                 WHERE ot.source = 'ai' AND o.primary_collection_id = ?1 AND o.deleted_at IS NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([collection_id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
+    };
+
+    let stripped = conn
+        .execute(
+            "DELETE FROM object_tags WHERE source = 'ai' AND object_id IN \
+             (SELECT id FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL)",
+            [collection_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut tags_removed = 0usize;
+    for tag_id in &affected_tag_ids {
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM object_tags WHERE tag_id = ?1", [tag_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if remaining == 0 {
+            conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [tag_id]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM tags WHERE id = ?1", [tag_id]).map_err(|e| e.to_string())?;
+            tags_removed += 1;
+        }
+    }
+    Ok((stripped, tags_removed))
+}
+
+/// v0.14 D10: per-Collection re-tag action — strip this Collection's AI-applied tags
+/// (keeping user/import ones, D7), then re-run the grounded tag pass scoped to just
+/// this Collection (no `MAX_TAG_OBJECTS_PER_SYNC` cap — the whole folder, explicit
+/// user action). Guarded by the same `sync_running` swap as `run_sync` (mutually
+/// exclusive with an ordinary Sync — surfaced to the user as "sync already running").
+#[tauri::command]
+pub async fn retag_collection(app: AppHandle, collection_id: String) -> Result<RetagSummary, String> {
+    let state = app.state::<AppState>();
+    if state.sync_running.swap(true, Ordering::SeqCst) {
+        return Err("sync already running".into());
+    }
+    let result = do_retag_collection(&app, &collection_id).await;
+    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn do_retag_collection(app: &AppHandle, collection_id: &str) -> Result<RetagSummary, String> {
+    let (stripped, tags_removed) = {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        strip_ai_tags_core(conn, collection_id)?
+    };
+
+    // D10: unlike `generative_tail`'s silent skip, a missing generative model here is
+    // a hard error — the user explicitly asked for a re-tag, not a strip-only no-op.
+    let state = app.state::<AppState>();
+    {
+        let mut g = state.generative.lock().await;
+        if g.is_none() {
+            *g = crate::ai::make_generative(app);
+        }
+        if g.is_none() {
+            return Err("generative model not installed".to_string());
+        }
+    }
+    crate::jobs::make_room_for(app, "generative").await;
+
+    let tagged = suggest_tags_pass_scoped(app, Some(collection_id)).await.unwrap_or(0);
+
+    Ok(RetagSummary { stripped, tags_removed, tagged })
 }
 
 /// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
@@ -821,6 +988,7 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+    use rusqlite::OptionalExtension;
 
     #[test]
     fn v0_12_normalize_tag_lowercases_and_kebabs() {
@@ -999,5 +1167,136 @@ mod tests {
         crate::insights::actions::dismiss_core(&v.conn, "ins-pending").unwrap();
 
         assert!(check_unreviewed_imports(&v.conn, None).is_ok(), "gate must clear once the insight is reviewed");
+    }
+
+    // --- v0.14 D10: strip_ai_tags_core + D8: collection_tag_context ---
+
+    fn make_collection(conn: &Connection, name: &str) -> String {
+        let id = Uuid::now_v7().to_string();
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', 0)",
+            params![id, name],
+        )
+        .unwrap();
+        id
+    }
+
+    fn add_tag_with_source(conn: &Connection, object_id: &str, tag_name: &str, source: &str) -> String {
+        let existing: Option<String> =
+            conn.query_row("SELECT id FROM tags WHERE name = ?1", [tag_name], |r| r.get(0)).optional().unwrap();
+        let tag_id = existing.unwrap_or_else(|| {
+            let id = Uuid::now_v7().to_string();
+            conn.execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![id, tag_name]).unwrap();
+            id
+        });
+        conn.execute(
+            "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, ?3)",
+            params![object_id, tag_id, source],
+        )
+        .unwrap();
+        tag_id
+    }
+
+    #[test]
+    fn v0_14_strip_ai_tags_removes_only_source_ai() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Projects/Work");
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
+
+        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
+        add_tag_with_source(&v.conn, &obj, "user-tag", "user");
+        add_tag_with_source(&v.conn, &obj, "import-tag", "import");
+
+        let (stripped, _tags_removed) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        assert_eq!(stripped, 1, "only the source='ai' row should be removed");
+
+        let remaining: Vec<String> = {
+            let mut stmt = v
+                .conn
+                .prepare("SELECT t.name FROM object_tags ot JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = ?1 ORDER BY t.name")
+                .unwrap();
+            stmt.query_map([&obj], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(remaining, vec!["import-tag".to_string(), "user-tag".to_string()]);
+    }
+
+    #[test]
+    fn v0_14_strip_ai_tags_includes_pinned_members() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Projects/Work");
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = ?1, pinned = 1 WHERE id = ?2", params![coll, obj])
+            .unwrap();
+        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
+
+        let (stripped, _) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        assert_eq!(stripped, 1, "D10: pinned members are still stripped — this is an explicit user action");
+    }
+
+    #[test]
+    fn v0_14_strip_ai_tags_sweeps_orphaned_tags_and_embeddings() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Projects/Work");
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
+        let tag_id = add_tag_with_source(&v.conn, &obj, "orphan-tag", "ai");
+        v.conn
+            .execute(
+                "INSERT INTO tag_embeddings (tag_id, embedding) VALUES (?1, ?2)",
+                params![tag_id, serde_json::to_string(&vec![0.0f32; 768]).unwrap()],
+            )
+            .unwrap();
+
+        let (_, tags_removed) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        assert_eq!(tags_removed, 1);
+
+        let tag_gone: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(tag_gone, 0);
+        let emb_gone: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(emb_gone, 0);
+    }
+
+    #[test]
+    fn v0_14_strip_ai_tags_keeps_tag_used_outside_the_collection() {
+        let v = TestVault::new();
+        let coll_a = make_collection(&v.conn, "Projects/A");
+        let coll_b = make_collection(&v.conn, "Projects/B");
+        let obj_a = make_object(&v.conn, "note", "A");
+        let obj_b = make_object(&v.conn, "note", "B");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_a, obj_a]).unwrap();
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_b, obj_b]).unwrap();
+
+        let tag_id = add_tag_with_source(&v.conn, &obj_a, "shared-tag", "ai");
+        add_tag_with_source(&v.conn, &obj_b, "shared-tag", "ai"); // same tag, different Collection
+
+        let (stripped, tags_removed) = strip_ai_tags_core(&v.conn, &coll_a).unwrap();
+        assert_eq!(stripped, 1, "only coll_a's membership row is stripped");
+        assert_eq!(tags_removed, 0, "the tag survives — still used by coll_b's member");
+
+        let tag_still_exists: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(tag_still_exists, 1);
+    }
+
+    #[test]
+    fn v0_14_collection_tag_context_top5_by_count_then_name() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Projects/Work");
+        // 3 objects tagged "popular", 1 tagged "rare" — popular must rank first.
+        for i in 0..3 {
+            let obj = make_object(&v.conn, "note", &format!("Obj{i}"));
+            v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
+            add_tag_with_source(&v.conn, &obj, "popular", "user");
+        }
+        let rare_obj = make_object(&v.conn, "note", "RareObj");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, rare_obj]).unwrap();
+        add_tag_with_source(&v.conn, &rare_obj, "rare", "user");
+
+        let (name, top5) = collection_tag_context(&v.conn, &coll).unwrap();
+        assert_eq!(name, "Projects/Work");
+        assert_eq!(top5, vec!["popular".to_string(), "rare".to_string()], "higher-count tag ranks first");
     }
 }

@@ -19,7 +19,7 @@ use crate::commands::objects::now_ms;
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
@@ -47,6 +47,9 @@ pub struct ImportSummaryRust {
     pub links_resolved: usize,
     pub links_unresolved: usize,
     pub files_skipped: usize,
+    /// v0.14 D5: loose vault images (not referenced by any note embed) imported as
+    /// their own image Objects.
+    pub images_imported: usize,
 }
 
 /// Guarded by `AppState.import_running` (mirrors `sync_running`'s swap-and-check —
@@ -83,10 +86,16 @@ async fn run_import(app: &AppHandle, vault_path: &str) -> Result<ImportSummaryRu
         }
     };
 
+    // v0.14 D2: mapped frontmatter keys — from the persisted config, falling back
+    // to the default set when no config exists yet (mirrors every other Settings
+    // field's "config not written yet" handling).
+    let mapped_keys: Vec<String> =
+        crate::vault::read_config(app).map(|c| c.import_tag_keys).unwrap_or_else(crate::vault::default_import_tag_keys);
+
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
-    import_obsidian_core(conn, &tesseract_vault, &obsidian_root, &batch_id, on_progress)
+    import_obsidian_core(conn, &tesseract_vault, &obsidian_root, &batch_id, &mapped_keys, on_progress)
 }
 
 /// A `.md` file found under the vault root, with the path bits later steps need.
@@ -106,6 +115,11 @@ struct PendingNote {
     /// Frontmatter-stripped body as written in pass 1 — re-parsed for wikilinks in
     /// pass 2 once every note has an id to resolve against.
     body: String,
+    /// v0.14 D4: wikilink targets stashed from mapped frontmatter values (e.g.
+    /// `group: [[hackerhut]]`) — resolved in pass 2 (same `LinkIndex` as body
+    /// wikilinks) into a `partOf` relationship. Unresolved targets are dropped
+    /// silently here (D1's tag write already happened in pass 1; no stub, D4).
+    wikilink_targets: Vec<String>,
 }
 
 fn mime_for_ext(ext: &str) -> Option<&'static str> {
@@ -145,6 +159,7 @@ pub(crate) fn import_obsidian_core(
     tesseract_vault: &Path,
     obsidian_root: &Path,
     batch_id: &str,
+    mapped_keys: &[String],
     mut on_progress: impl FnMut(ImportProgressRust),
 ) -> Result<ImportSummaryRust, String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -214,8 +229,22 @@ pub(crate) fn import_obsidian_core(
         let mask = parse::code_mask(&body);
 
         let mut raw_tags: Vec<String> = Vec::new();
+        let mut note_wikilink_targets: Vec<String> = Vec::new();
         if let Some(fm) = frontmatter {
             raw_tags.extend(parse::frontmatter_tags(fm));
+            // v0.14 D1/D2/D3: mapped grouping keys (e.g. `group: [[hackerhut]]`) mint
+            // tags too — normalized the same way as every other raw tag below
+            // (`commands::tags::normalize`, D3), not `sync::normalize_tag`'s kebab-case
+            // (these are human-authored values, spaces stay). Wikilink targets are
+            // stashed for pass 2's `partOf` resolution (D4).
+            if !mapped_keys.is_empty() {
+                for mv in parse::frontmatter_mapped_values(fm, mapped_keys) {
+                    raw_tags.push(mv.value);
+                    if let Some(target) = mv.wikilink_target {
+                        note_wikilink_targets.push(target);
+                    }
+                }
+            }
         }
         raw_tags.extend(parse::inline_tags(&body, &mask));
 
@@ -274,9 +303,10 @@ pub(crate) fn import_obsidian_core(
                 continue;
             }
             let tag_id = find_or_create_tag(&tx, &name)?;
+            // v0.14 D7: import-sourced provenance.
             let changed = tx
                 .execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?1, ?2)",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'import')",
                     params![object_id, tag_id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -286,12 +316,220 @@ pub(crate) fn import_obsidian_core(
         }
 
         notes_for_index.push((object_id.clone(), entry.rel_no_ext.clone()));
-        pending.push(PendingNote { object_id, body });
+        pending.push(PendingNote { object_id, body, wikilink_targets: note_wikilink_targets });
+    }
+
+    // --- Pass 2: resolve wikilinks/embeds now that every note has an id, rewrite
+    // bodies, THEN enqueue embed/enrichment jobs (content is final at this point).
+    // v0.14 D5: geometry + the root-Inbox backfill move to AFTER pass 2.5 (below) so
+    // loose images (which pass 2.5 adds to `collection_members`) get gridded and
+    // included in the `import_placement` insight payload too — nothing in this pass
+    // reads canvas positions, so the reorder is behavior-neutral for notes.
+    let link_index = resolve::LinkIndex::build(&notes_for_index);
+    let image_entries: Vec<(String, String)> =
+        image_files.keys().map(|k| (k.clone(), k.clone())).collect();
+    let image_index = resolve::LinkIndex::build(&image_entries);
+
+    let mut links_resolved = 0usize;
+    let mut links_unresolved = 0usize;
+    let mut attachments_copied = 0usize;
+    let mut files_skipped = 0usize;
+    let total_pending = pending.len();
+    // v0.14 D5: rel_paths of every embed pass 2 successfully matched against a vault
+    // image — pass 2.5 imports `image_files` minus this set as loose image Objects.
+    let mut referenced: HashSet<String> = HashSet::new();
+
+    for (i, note) in pending.iter().enumerate() {
+        on_progress(ImportProgressRust {
+            phase: "links".to_string(),
+            done: i,
+            total: total_pending,
+            current_file: None,
+        });
+
+        let mask = parse::code_mask(&note.body);
+        let refs = parse::wikilink_refs(&note.body, &mask);
+        let mut resolutions: Vec<(parse::WikilinkRef, parse::Resolution)> = Vec::with_capacity(refs.len());
+
+        for r in refs {
+            if r.embed {
+                let resolved_path = image_index.resolve(&r.target);
+                let resolution = match resolved_path.and_then(|p| image_files.get(&p).map(|abs| (p, abs.clone()))) {
+                    Some((rel_path, abs_path)) => {
+                        referenced.insert(rel_path.clone());
+                        let ext = Path::new(&rel_path)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|s| s.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        match mime_for_ext(&ext) {
+                            Some(mime) => {
+                                on_progress(ImportProgressRust {
+                                    phase: "attachments".to_string(),
+                                    done: attachments_copied,
+                                    total: 0,
+                                    current_file: Some(rel_path.clone()),
+                                });
+                                match crate::commands::attachments::persist_attachment_from_path(
+                                    &tx,
+                                    tesseract_vault,
+                                    &note.object_id,
+                                    &abs_path,
+                                    mime,
+                                ) {
+                                    Ok(att) => {
+                                        attachments_copied += 1;
+                                        parse::Resolution::ImageAttachment(att.id)
+                                    }
+                                    Err(_) => {
+                                        files_skipped += 1;
+                                        parse::Resolution::Unresolved
+                                    }
+                                }
+                            }
+                            None => {
+                                files_skipped += 1; // non-image embed target — skipped, not "unresolved" (D4 is note-link semantics)
+                                parse::Resolution::Unresolved
+                            }
+                        }
+                    }
+                    None => {
+                        files_skipped += 1; // embed target not among the vault's files
+                        parse::Resolution::Unresolved
+                    }
+                };
+                resolutions.push((r, resolution));
+            } else {
+                match link_index.resolve(&r.target) {
+                    Some(target_id) => {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
+                             VALUES (?1, ?2, ?3, 'relatedTo', 'manual_wikilink', ?4)",
+                            params![Uuid::now_v7().to_string(), note.object_id, target_id, now_ms()],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        links_resolved += 1;
+                        resolutions.push((r, parse::Resolution::Note(target_id)));
+                    }
+                    None => {
+                        links_unresolved += 1;
+                        resolutions.push((r, parse::Resolution::Unresolved));
+                    }
+                }
+            }
+        }
+
+        let rewritten = parse::rewrite_body(&note.body, &resolutions);
+        tx.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![rewritten, note.object_id])
+            .map_err(|e| e.to_string())?;
+
+        // v0.14 D4: mapped frontmatter wikilinks (e.g. `group: [[hackerhut]]`) resolve
+        // against the same LinkIndex as body wikilinks. A hit becomes a `partOf` edge;
+        // an unresolved target is dropped silently — it already became a tag in pass 1
+        // (D1), and unlike body links there's no rewritten span to leave untouched.
+        for target in &note.wikilink_targets {
+            if let Some(target_id) = link_index.resolve(target) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
+                     VALUES (?1, ?2, ?3, 'partOf', 'manual_wikilink', ?4)",
+                    params![Uuid::now_v7().to_string(), note.object_id, target_id, now_ms()],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+
+        crate::jobs::enqueue_embed(&tx, &note.object_id).map_err(|e| e.to_string())?;
+        crate::jobs::enqueue_embed_image(&tx, &note.object_id).map_err(|e| e.to_string())?;
+        crate::jobs::enqueue_enrichment(&tx, &note.object_id).map_err(|e| e.to_string())?;
+    }
+
+    // --- Pass 2.5 (v0.14 D5): loose vault images — `image_files` minus every rel_path
+    // pass 2 matched as a note embed — import as their own image Objects. They inherit
+    // the enclosing folder's Collection (same cache pass 1 built; root → unfiled), never
+    // tags (D6: no frontmatter to ground them — D8's tag pass grounds them once
+    // captioned+embedded). Non-image loose files still count as `files_skipped`.
+    let mut images_imported = 0usize;
+    for (rel_path, abs_path) in &image_files {
+        if referenced.contains(rel_path) {
+            continue;
+        }
+        let ext = Path::new(rel_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let Some(mime) = mime_for_ext(&ext) else {
+            files_skipped += 1;
+            continue;
+        };
+        let folder = match rel_path.rfind('/') {
+            Some(pos) => rel_path[..pos].to_string(),
+            None => String::new(),
+        };
+        let filename = Path::new(rel_path)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("image")
+            .to_string();
+
+        let collection_id: Option<String> = if folder.is_empty() {
+            None
+        } else if let Some(id) = collections_cache.get(&folder) {
+            Some(id.clone())
+        } else {
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM collections WHERE name = ?1 AND created_by = 'user'",
+                    [&folder],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let id = match existing {
+                Some(id) => id,
+                None => {
+                    let id = Uuid::now_v7().to_string();
+                    tx.execute(
+                        "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', ?3)",
+                        params![id, folder, now_ms()],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    collections_created += 1;
+                    id
+                }
+            };
+            collections_cache.insert(folder.clone(), id.clone());
+            Some(id)
+        };
+
+        // D13-style direct write (never assign_to_collection_core, which pins).
+        let object_id = Uuid::now_v7().to_string();
+        let now = now_ms();
+        let canvas_id_for_insert = collection_id.as_ref().map(|_| inbox_id.clone());
+        tx.execute(
+            "INSERT INTO objects (id, type, title, source, created_at, modified_at, \
+             primary_collection_id, canvas_id) \
+             VALUES (?1, 'image', ?2, 'import', ?3, ?3, ?4, ?5)",
+            params![object_id, filename, now, collection_id, canvas_id_for_insert],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if let Some(cid) = &collection_id {
+            collection_members.entry(cid.clone()).or_default().push(object_id.clone());
+        }
+
+        crate::commands::attachments::persist_attachment_from_path(&tx, tesseract_vault, &object_id, abs_path, mime)
+            .map_err(|e| e.to_string())?;
+
+        crate::jobs::enqueue_embed_image(&tx, &object_id).map_err(|e| e.to_string())?;
+        crate::jobs::enqueue_enrichment(&tx, &object_id).map_err(|e| e.to_string())?;
+        images_imported += 1;
     }
 
     // --- Canvas geometry: grid-place new Collection boxes below existing Inbox
     // content (materialize's cascade — sync::mod's box-creation precedent), then
     // grid this batch's members inside each box (place_object_in_box's per-member math).
+    // Runs after pass 2.5 (D5) so loose images just imported above are gridded too.
     {
         let content_bottom: f64 = tx
             .query_row(
@@ -382,110 +620,10 @@ pub(crate) fn import_obsidian_core(
         }
     }
 
-    // Root-level (Inbox) notes were left canvas_id NULL — ensure_inbox's own
-    // one-shot backfill grids them, same mechanism the v0.11 phone-push path reuses.
+    // Root-level (Inbox) notes (and any root-level loose images from pass 2.5) were
+    // left canvas_id NULL — ensure_inbox's own one-shot backfill grids them, same
+    // mechanism the v0.11 phone-push path reuses.
     ensure_inbox(&tx).map_err(|e| e.to_string())?;
-
-    // --- Pass 2: resolve wikilinks/embeds now that every note has an id, rewrite
-    // bodies, THEN enqueue embed/enrichment jobs (content is final at this point).
-    let link_index = resolve::LinkIndex::build(&notes_for_index);
-    let image_entries: Vec<(String, String)> =
-        image_files.keys().map(|k| (k.clone(), k.clone())).collect();
-    let image_index = resolve::LinkIndex::build(&image_entries);
-
-    let mut links_resolved = 0usize;
-    let mut links_unresolved = 0usize;
-    let mut attachments_copied = 0usize;
-    let mut files_skipped = 0usize;
-    let total_pending = pending.len();
-
-    for (i, note) in pending.iter().enumerate() {
-        on_progress(ImportProgressRust {
-            phase: "links".to_string(),
-            done: i,
-            total: total_pending,
-            current_file: None,
-        });
-
-        let mask = parse::code_mask(&note.body);
-        let refs = parse::wikilink_refs(&note.body, &mask);
-        let mut resolutions: Vec<(parse::WikilinkRef, parse::Resolution)> = Vec::with_capacity(refs.len());
-
-        for r in refs {
-            if r.embed {
-                let resolved_path = image_index.resolve(&r.target);
-                let resolution = match resolved_path.and_then(|p| image_files.get(&p).map(|abs| (p, abs.clone()))) {
-                    Some((rel_path, abs_path)) => {
-                        let ext = Path::new(&rel_path)
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|s| s.to_ascii_lowercase())
-                            .unwrap_or_default();
-                        match mime_for_ext(&ext) {
-                            Some(mime) => {
-                                on_progress(ImportProgressRust {
-                                    phase: "attachments".to_string(),
-                                    done: attachments_copied,
-                                    total: 0,
-                                    current_file: Some(rel_path.clone()),
-                                });
-                                match crate::commands::attachments::persist_attachment_from_path(
-                                    &tx,
-                                    tesseract_vault,
-                                    &note.object_id,
-                                    &abs_path,
-                                    mime,
-                                ) {
-                                    Ok(att) => {
-                                        attachments_copied += 1;
-                                        parse::Resolution::ImageAttachment(att.id)
-                                    }
-                                    Err(_) => {
-                                        files_skipped += 1;
-                                        parse::Resolution::Unresolved
-                                    }
-                                }
-                            }
-                            None => {
-                                files_skipped += 1; // non-image embed target — skipped, not "unresolved" (D4 is note-link semantics)
-                                parse::Resolution::Unresolved
-                            }
-                        }
-                    }
-                    None => {
-                        files_skipped += 1; // embed target not among the vault's files
-                        parse::Resolution::Unresolved
-                    }
-                };
-                resolutions.push((r, resolution));
-            } else {
-                match link_index.resolve(&r.target) {
-                    Some(target_id) => {
-                        tx.execute(
-                            "INSERT OR IGNORE INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
-                             VALUES (?1, ?2, ?3, 'relatedTo', 'manual_wikilink', ?4)",
-                            params![Uuid::now_v7().to_string(), note.object_id, target_id, now_ms()],
-                        )
-                        .map_err(|e| e.to_string())?;
-                        links_resolved += 1;
-                        resolutions.push((r, parse::Resolution::Note(target_id)));
-                    }
-                    None => {
-                        links_unresolved += 1;
-                        resolutions.push((r, parse::Resolution::Unresolved));
-                    }
-                }
-            }
-        }
-
-        let rewritten = parse::rewrite_body(&note.body, &resolutions);
-        tx.execute("UPDATE objects SET content = ?1 WHERE id = ?2", params![rewritten, note.object_id])
-            .map_err(|e| e.to_string())?;
-
-        crate::jobs::enqueue_embed(&tx, &note.object_id).map_err(|e| e.to_string())?;
-        crate::jobs::enqueue_embed_image(&tx, &note.object_id).map_err(|e| e.to_string())?;
-        crate::jobs::enqueue_enrichment(&tx, &note.object_id).map_err(|e| e.to_string())?;
-    }
 
     // --- One `import_placement` insight per touched Collection (D8) — never per note.
     for (collection_id, member_ids) in &collection_members {
@@ -528,6 +666,7 @@ pub(crate) fn import_obsidian_core(
         links_resolved,
         links_unresolved,
         files_skipped,
+        images_imported,
     })
 }
 
@@ -567,7 +706,16 @@ mod tests {
     }
 
     fn run_import(v: &TestVault, fixture: &FixtureVault, batch_id: &str) -> ImportSummaryRust {
-        import_obsidian_core(&v.conn, v.vault_path(), fixture.path(), batch_id, |_| {}).unwrap()
+        import_obsidian_core(&v.conn, v.vault_path(), fixture.path(), batch_id, &[], |_| {}).unwrap()
+    }
+
+    fn run_import_with_keys(
+        v: &TestVault,
+        fixture: &FixtureVault,
+        batch_id: &str,
+        mapped_keys: &[String],
+    ) -> ImportSummaryRust {
+        import_obsidian_core(&v.conn, v.vault_path(), fixture.path(), batch_id, mapped_keys, |_| {}).unwrap()
     }
 
     #[test]
@@ -742,5 +890,191 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'embed_text' AND status = 'pending'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(embed_jobs, 1, "content is final before enqueue_embed runs (pass 2, after link rewrite)");
+    }
+
+    // --- v0.14: mapped frontmatter keys, wikilink partOf, loose image import ---
+
+    #[test]
+    fn v0_14_mapped_key_creates_tag_with_import_source() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Note.md", "---\ngroup: Work\n---\nbody");
+
+        let keys = vec!["group".to_string()];
+        run_import_with_keys(&v, &fx, "batch1", &keys);
+
+        let (tag_id, source): (String, String) = v
+            .conn
+            .query_row(
+                "SELECT t.id, ot.source FROM tags t JOIN object_tags ot ON ot.tag_id = t.id \
+                 WHERE t.name = 'work'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(!tag_id.is_empty());
+        assert_eq!(source, "import", "D7: import-sourced tags must carry source='import'");
+    }
+
+    #[test]
+    fn v0_14_mapped_key_disabled_when_keys_empty() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Note.md", "---\ngroup: Work\n---\nbody");
+
+        run_import(&v, &fx, "batch1"); // empty mapped_keys (the default test helper)
+
+        let count: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE name = 'work'", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0, "no mapped keys configured ⇒ no mapped-key tags minted");
+    }
+
+    #[test]
+    fn v0_14_mapped_wikilink_creates_part_of_relationship() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("hackerhut.md", "the hackerhut project note");
+        fx.write("Idea.md", "---\ngroup: [[hackerhut]]\n---\nsome idea");
+
+        let keys = vec!["group".to_string()];
+        run_import_with_keys(&v, &fx, "batch1", &keys);
+
+        let (from, to, rtype): (String, String, String) = v
+            .conn
+            .query_row(
+                "SELECT o1.title, o2.title, r.type FROM relationships r \
+                 JOIN objects o1 ON o1.id = r.from_object_id \
+                 JOIN objects o2 ON o2.id = r.to_object_id \
+                 WHERE r.origin = 'manual_wikilink' AND r.type = 'partOf'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(from, "Idea");
+        assert_eq!(to, "hackerhut");
+        assert_eq!(rtype, "partOf");
+
+        // D1/D3: the mapped wikilink also mints a tag (unwrapped target, normalized).
+        let tag_count: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE name = 'hackerhut'", [], |r| r.get(0)).unwrap();
+        assert_eq!(tag_count, 1);
+    }
+
+    #[test]
+    fn v0_14_unresolved_mapped_wikilink_tags_without_relationship() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Idea.md", "---\ngroup: [[nonexistent]]\n---\nsome idea");
+
+        let keys = vec!["group".to_string()];
+        run_import_with_keys(&v, &fx, "batch1", &keys);
+
+        let rel_count: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM relationships WHERE type = 'partOf'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rel_count, 0, "unresolved wikilink target must not create a stub relationship");
+
+        let tag_count: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE name = 'nonexistent'", [], |r| r.get(0)).unwrap();
+        assert_eq!(tag_count, 1, "the tag from D1's pass 1 write still applies regardless of resolution");
+    }
+
+    #[test]
+    fn v0_14_loose_image_imports_as_object_in_folder_collection() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Area/Note.md", "unrelated note");
+        fx.write("Area/hackerhut.png", "fake png bytes");
+
+        let summary = run_import(&v, &fx, "batch1");
+        assert_eq!(summary.images_imported, 1);
+
+        let (title, type_, source, coll): (String, String, String, Option<String>) = v
+            .conn
+            .query_row(
+                "SELECT title, type, source, primary_collection_id FROM objects WHERE type = 'image'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "hackerhut.png", "title keeps the extension (D5)");
+        assert_eq!(type_, "image");
+        assert_eq!(source, "import");
+        assert!(coll.is_some(), "loose image inherits the enclosing folder's Collection");
+
+        // D6: no tags fabricated for a loose image (no frontmatter to ground them).
+        let tag_count: i64 = {
+            let img_id: String = v.conn.query_row("SELECT id FROM objects WHERE type = 'image'", [], |r| r.get(0)).unwrap();
+            v.conn
+                .query_row("SELECT COUNT(*) FROM object_tags WHERE object_id = ?1", [&img_id], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(tag_count, 0, "D6: loose images inherit the Collection, never tags");
+
+        // Caption + embed_image jobs enqueued (D5, jobs/mod.rs's existing conditions).
+        let img_id: String = v.conn.query_row("SELECT id FROM objects WHERE type = 'image'", [], |r| r.get(0)).unwrap();
+        let caption_jobs: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'caption' AND status = 'pending'",
+                [&img_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(caption_jobs, 1);
+        let embed_image_jobs: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'embed_image' AND status = 'pending'",
+                [&img_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(embed_image_jobs, 1);
+    }
+
+    #[test]
+    fn v0_14_root_loose_image_is_unfiled() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("root.png", "fake png bytes");
+
+        let summary = run_import(&v, &fx, "batch1");
+        assert_eq!(summary.images_imported, 1);
+
+        let coll: Option<String> =
+            v.conn.query_row("SELECT primary_collection_id FROM objects WHERE type = 'image'", [], |r| r.get(0)).unwrap();
+        assert_eq!(coll, None, "a root-level loose image lands in Inbox unfiled");
+    }
+
+    #[test]
+    fn v0_14_embedded_image_stays_attachment_only_not_also_a_loose_object() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Note.md", "see ![[photo.png]] above");
+        fx.write("photo.png", "fake png bytes");
+
+        let summary = run_import(&v, &fx, "batch1");
+        assert_eq!(summary.attachments_copied, 1);
+        assert_eq!(summary.images_imported, 0, "an embedded image must not ALSO become a loose image Object");
+
+        let image_objects: i64 = v.conn.query_row("SELECT COUNT(*) FROM objects WHERE type = 'image'", [], |r| r.get(0)).unwrap();
+        assert_eq!(image_objects, 0);
+    }
+
+    #[test]
+    fn v0_14_loose_image_joins_import_placement_payload() {
+        let v = TestVault::new();
+        let fx = FixtureVault::new();
+        fx.write("Area/Note.md", "a note");
+        fx.write("Area/loose.png", "fake png bytes");
+
+        run_import(&v, &fx, "batch1");
+
+        let payload: String =
+            v.conn.query_row("SELECT payload FROM insights WHERE kind = 'import_placement'", [], |r| r.get(0)).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        let object_ids = payload["objectIds"].as_array().unwrap();
+        assert_eq!(object_ids.len(), 2, "the loose image joins the note in the same Collection's insight payload");
     }
 }

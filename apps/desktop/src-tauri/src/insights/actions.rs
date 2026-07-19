@@ -212,10 +212,15 @@ fn create_relationship(conn: &Connection, from: &str, to: &str, rtype: &str, ori
 /// D8: shared tag-merge helper — repoint `object_tags`, drop the loser tag + its
 /// embedding. Reused verbatim by v0.8's manual tag-merge UI (IMPLEMENTATION_PLAN
 /// v0.7/v0.8 both reference this SQL).
+///
+/// v0.14 D7: carries `source` across the repoint (`SELECT ... source FROM ...`)
+/// instead of defaulting it — a merge must not launder an `'ai'`/`'import'` row into
+/// looking human-authored (or vice versa), or the re-tag action's strip would
+/// mis-classify it afterward.
 pub fn merge_tags(conn: &Connection, loser: &str, survivor: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO object_tags (object_id, tag_id) \
-         SELECT object_id, ?1 FROM object_tags WHERE tag_id = ?2",
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
+         SELECT object_id, ?1, source FROM object_tags WHERE tag_id = ?2",
         params![survivor, loser],
     )?;
     conn.execute("DELETE FROM object_tags WHERE tag_id = ?1", [loser])?;
@@ -231,9 +236,10 @@ pub fn merge_tags(conn: &Connection, loser: &str, survivor: &str) -> rusqlite::R
 /// not copied to the survivor are left alone (D3: a trashed Object keeps its state)
 /// so restoring it brings back a stub, not a blank row.
 pub fn merge_objects(conn: &Connection, loser: &str, survivor: &str) -> rusqlite::Result<()> {
+    // v0.14 D7: carry `source` across the repoint too (same reasoning as `merge_tags`).
     conn.execute(
-        "INSERT OR IGNORE INTO object_tags (object_id, tag_id) \
-         SELECT ?1, tag_id FROM object_tags WHERE object_id = ?2",
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
+         SELECT ?1, tag_id, source FROM object_tags WHERE object_id = ?2",
         params![survivor, loser],
     )?;
     // Collisions with an existing survivor edge (same peer+type) are dropped rather
@@ -288,6 +294,31 @@ mod tests {
         assert_eq!(loser_gone, 0);
     }
 
+    /// v0.14 D7: `merge_tags` must carry the row's `source` across the repoint, not
+    /// silently default it to `'user'` — an AI-sourced tag surviving a merge must
+    /// still be strippable by the re-tag action afterward.
+    #[test]
+    fn v0_14_merge_tags_preserves_source() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('loser', 'ferrari')", []).unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('survivor', 'f1')", []).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1, 'loser', 'ai')",
+                [&obj],
+            )
+            .unwrap();
+
+        merge_tags(&v.conn, "loser", "survivor").unwrap();
+
+        let source: String = v
+            .conn
+            .query_row("SELECT source FROM object_tags WHERE object_id = ?1 AND tag_id = 'survivor'", [&obj], |r| r.get(0))
+            .unwrap();
+        assert_eq!(source, "ai", "merge must not launder an ai-sourced tag into looking user-authored");
+    }
+
     #[test]
     fn v0_7_merge_objects_moves_edges_tags_attachments() {
         let v = TestVault::new();
@@ -337,6 +368,34 @@ mod tests {
         let loser_deleted_at: Option<i64> =
             v.conn.query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&loser], |r| r.get(0)).unwrap();
         assert!(loser_deleted_at.is_some(), "the loser should be soft-deleted into Trash (D8)");
+    }
+
+    /// v0.14 D7: `merge_objects` must also carry `source` across the repoint.
+    #[test]
+    fn v0_14_merge_objects_preserves_tag_source() {
+        let v = TestVault::new();
+        let loser = make_object(&v.conn, "note", "loser");
+        let survivor = make_object(&v.conn, "note", "survivor");
+
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1, 't1', 'import')",
+                [&loser],
+            )
+            .unwrap();
+
+        merge_objects(&v.conn, &loser, &survivor).unwrap();
+
+        let source: String = v
+            .conn
+            .query_row(
+                "SELECT source FROM object_tags WHERE object_id = ?1 AND tag_id = 't1'",
+                [&survivor],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source, "import");
     }
 
     #[test]

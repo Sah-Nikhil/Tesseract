@@ -30,6 +30,7 @@ import {
   useMergeTagsManual,
   useMoveToCollection,
   useRenameTag,
+  useRetagCollection,
   useTagMembers,
   useTagsWithCounts,
 } from "../lib/queries";
@@ -94,6 +95,7 @@ type Selection =
 type MergeCollDialog = { loser: CollectionSummary } | null;
 type DeleteCollDialog = { collection: CollectionSummary } | null;
 type TagMergeDialog = { tagIds: string[] } | null;
+type RetagCollDialog = { collection: CollectionSummary } | null; // v0.14 D10
 
 function ContentRow({
   object,
@@ -176,6 +178,7 @@ export default function Folders({
   const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
   const [deleteCollDialog, setDeleteCollDialog] = useState<DeleteCollDialog>(null);
   const [unpinOnDelete, setUnpinOnDelete] = useState(true);
+  const [retagCollDialog, setRetagCollDialog] = useState<RetagCollDialog>(null); // v0.14 D10
 
   const [tagSort, setTagSort] = useState<"name" | "count">("name");
   const [tagSelectMode, setTagSelectMode] = useState(false);
@@ -212,6 +215,7 @@ export default function Folders({
   const moveTo = useMoveToCollection();
   const mergeColl = useMergeCollections();
   const deleteColl = useDeleteCollection();
+  const retagColl = useRetagCollection(); // v0.14 D10
   const renameTagM = useRenameTag();
   const mergeTagsM = useMergeTagsManual();
   const deleteTagM = useDeleteTag();
@@ -307,6 +311,27 @@ export default function Folders({
         },
       },
     );
+  };
+
+  // v0.14 D10: strips this Collection's AI-applied tags, sweeps orphaned tags,
+  // then re-suggests grounded in the Collection's own (surviving) vocabulary.
+  const startRetag = (c: CollectionSummary) => setRetagCollDialog({ collection: c });
+  const confirmRetag = () => {
+    if (!retagCollDialog) return;
+    const collectionId = retagCollDialog.collection.id;
+    retagColl.mutate(collectionId, {
+      onSuccess: (result) => {
+        toast.success(
+          `Re-tagged ${result.tagged} item${result.tagged === 1 ? "" : "s"} (${result.tagsRemoved} AI tag${
+            result.tagsRemoved === 1 ? "" : "s"
+          } removed)`,
+        );
+        setRetagCollDialog(null);
+      },
+      onError: (err) => {
+        toast.error(String(err));
+      },
+    });
   };
 
   // --- Tag view actions ---
@@ -438,6 +463,7 @@ export default function Folders({
                   <ContextMenuContent>
                     <ContextMenuItem onSelect={() => void renameCollection(c)}>Rename</ContextMenuItem>
                     <ContextMenuItem onSelect={() => startMerge(c)}>Merge into…</ContextMenuItem>
+                    <ContextMenuItem onSelect={() => startRetag(c)}>Re-tag with AI</ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem variant="destructive" onSelect={() => startDelete(c)}>
                       Delete
@@ -613,6 +639,27 @@ export default function Folders({
             </Button>
             <Button variant="destructive" onClick={confirmDelete}>
               Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Re-tag with AI confirm (v0.14 D10) */}
+      <Dialog open={!!retagCollDialog} onOpenChange={(o) => !o && !retagColl.isPending && setRetagCollDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Re-tag with AI</DialogTitle>
+            <DialogDescription>
+              Removes AI-applied tags from this folder's items and suggests new ones grounded in the folder. Tags
+              you or an import added are kept.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRetagCollDialog(null)} disabled={retagColl.isPending}>
+              Cancel
+            </Button>
+            <Button onClick={confirmRetag} disabled={retagColl.isPending}>
+              {retagColl.isPending ? "Re-tagging…" : "Confirm"}
             </Button>
           </DialogFooter>
         </DialogContent>

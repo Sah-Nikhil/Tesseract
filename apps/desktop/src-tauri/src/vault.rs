@@ -89,6 +89,12 @@ pub struct VaultConfig {
     /// "system".
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// v0.14 D2: frontmatter keys the Obsidian importer also mints as tags (beyond
+    /// the literal `tags:` key) — Obsidian's common grouping convention
+    /// (`group: [[hackerhut]]`) otherwise vanishes on import. Empty list disables
+    /// mapping entirely.
+    #[serde(default = "default_import_tag_keys")]
+    pub import_tag_keys: Vec<String>,
 }
 
 fn default_server_port() -> u16 {
@@ -101,6 +107,12 @@ fn default_backup_retention() -> u32 {
 
 fn default_theme() -> String {
     "system".into()
+}
+
+/// v0.14 D2: Obsidian's common grouping/organizing frontmatter keys. `pub(crate)`
+/// so `obsidian::run_import` can fall back to it when no config exists yet.
+pub(crate) fn default_import_tag_keys() -> Vec<String> {
+    vec!["group".into(), "project".into(), "area".into(), "category".into(), "topic".into()]
 }
 
 fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -161,6 +173,10 @@ pub struct SettingsPatch {
     pub backup_retention: Option<u32>,
     #[serde(default)]
     pub theme: Option<String>,
+    /// v0.14 D2: replaces the whole list. Lowercased/trimmed, empties dropped —
+    /// an empty list is valid (disables mapped-key import entirely).
+    #[serde(default)]
+    pub import_tag_keys: Option<Vec<String>>,
 }
 
 #[tauri::command]
@@ -178,6 +194,13 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.theme {
         cfg.theme = v;
+    }
+    if let Some(v) = patch.import_tag_keys {
+        cfg.import_tag_keys = v
+            .into_iter()
+            .map(|k| k.trim().to_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
     }
     write_config(&app, &cfg)?;
 
@@ -271,6 +294,7 @@ pub fn choose_vault(
         api_token: None,
         backup_retention: default_backup_retention(),
         theme: default_theme(),
+        import_tag_keys: default_import_tag_keys(),
     };
     write_config(&app, &cfg)?;
 
@@ -297,5 +321,22 @@ mod tests {
         // and absent stays None (other fields untouched)
         let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
         assert!(empty.theme.is_none());
+    }
+
+    /// v0.14 D2: configs written before `importTagKeys` existed must deserialize
+    /// with the default mapping keys, not an empty list.
+    #[test]
+    fn v0_14_import_tag_keys_defaults_on_old_config() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.import_tag_keys, vec!["group", "project", "area", "category", "topic"]);
+    }
+
+    #[test]
+    fn v0_14_settings_patch_import_tag_keys_roundtrip() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{"importTagKeys":["Group"," Project "]}"#).unwrap();
+        assert_eq!(patch.import_tag_keys, Some(vec!["Group".to_string(), " Project ".to_string()]));
+        let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(empty.import_tag_keys.is_none());
     }
 }

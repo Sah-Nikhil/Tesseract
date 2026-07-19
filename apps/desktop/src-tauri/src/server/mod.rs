@@ -23,7 +23,15 @@ pub const DEFAULT_PORT: u16 = 7414;
 /// install variants that lack the CLI. Re-run each time the pairing pane opens, not
 /// cached, since the address can change between opens.
 pub fn detect_tailscale_addr() -> Option<String> {
-    if let Ok(out) = std::process::Command::new("tailscale").args(["ip", "-4"]).output() {
+    let mut cmd = std::process::Command::new("tailscale");
+    cmd.args(["ip", "-4"]);
+    // Windows: console-subsystem child would flash a cmd window from a GUI app.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    if let Ok(out) = cmd.output() {
         if out.status.success() {
             let addr = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !addr.is_empty() {

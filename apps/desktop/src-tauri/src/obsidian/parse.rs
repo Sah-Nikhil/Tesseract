@@ -30,23 +30,33 @@ pub fn split_frontmatter(md: &str) -> (Option<&str>, &str) {
     (None, md) // opening delimiter never closed — treat the whole file as plain body
 }
 
-/// Hand-rolled `tags:` extraction (D5 — no YAML crate) covering the 3 shapes Obsidian
-/// itself writes: `tags: [a, b]`, `tags:\n  - a\n  - b`, `tags: a, b`. Returns raw
-/// (un-normalized) strings — `trim().to_lowercase()` happens at the DB layer (D6),
-/// alongside the inline-tag union.
-pub fn frontmatter_tags(frontmatter: &str) -> Vec<String> {
+/// Hand-rolled `<key>:` extraction (D5/v0.14 D1 — no YAML crate) covering the 4
+/// shapes Obsidian itself writes: `key: [a, b]`, `key:\n  - a\n  - b`, `key: a, b`,
+/// and a lone `key: a` (falls into the comma-string branch as a single part).
+/// Returns raw (un-normalized) strings — normalization happens at the caller (D6:
+/// `trim().to_lowercase()` at the DB layer for tags; v0.14 D3: `commands::tags::normalize`
+/// for mapped values).
+///
+/// **Load-bearing guard (v0.14 D1):** the flow-list branch (`[a, b]`) fires only when
+/// the value starts with `[` and NOT a second `[` — otherwise a wikilink value like
+/// `group: [[hackerhut]]` would be misread as a one-item flow list and have its inner
+/// brackets stripped down to junk. A double-bracket value instead falls through to the
+/// comma-string branch, which (having no comma) yields the wikilink raw and whole —
+/// `frontmatter_mapped_values` unwraps it via `unwrap_wikilink`.
+pub fn frontmatter_key_values(frontmatter: &str, key: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lines: Vec<&str> = frontmatter.lines().collect();
     let mut i = 0usize;
+    let prefix = format!("{key}:");
     while i < lines.len() {
         let trimmed = lines[i].trim_start();
-        let Some(rest) = trimmed.strip_prefix("tags:") else {
+        let Some(rest) = trimmed.strip_prefix(prefix.as_str()) else {
             i += 1;
             continue;
         };
         let rest = rest.trim();
         if rest.is_empty() {
-            // Shape: `tags:` header, list items on following indented `- ` lines.
+            // Shape: `key:` header, list items on following indented `- ` lines.
             i += 1;
             while i < lines.len() {
                 let lt = lines[i].trim_start();
@@ -61,8 +71,9 @@ pub fn frontmatter_tags(frontmatter: &str) -> Vec<String> {
                 }
             }
             continue;
-        } else if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            // Shape: `tags: [a, b]`
+        } else if !rest.starts_with("[[") && rest.starts_with('[') && rest.ends_with(']') {
+            // Shape: `key: [a, b]` — guarded against `[[wikilink]]` above.
+            let inner = &rest[1..rest.len() - 1];
             for part in inner.split(',') {
                 let t = part.trim().trim_matches('"').trim_matches('\'');
                 if !t.is_empty() {
@@ -70,7 +81,8 @@ pub fn frontmatter_tags(frontmatter: &str) -> Vec<String> {
                 }
             }
         } else {
-            // Shape: `tags: a, b` (also covers a lone `tags: a`).
+            // Shape: `key: a, b` (also covers a lone `key: a` and a lone wikilink
+            // `key: [[a]]`, which has no comma and passes through whole).
             for part in rest.split(',') {
                 let t = part.trim().trim_matches('"').trim_matches('\'');
                 if !t.is_empty() {
@@ -79,6 +91,76 @@ pub fn frontmatter_tags(frontmatter: &str) -> Vec<String> {
             }
         }
         i += 1;
+    }
+    out
+}
+
+/// `tags:` extraction — the `frontmatter_key_values` shapes, fixed to the `tags` key.
+/// Behavior-identical to the pre-v0.14 implementation this replaces.
+pub fn frontmatter_tags(frontmatter: &str) -> Vec<String> {
+    frontmatter_key_values(frontmatter, "tags")
+}
+
+/// Unwrap a wikilink value (`[[t]]`, `"[[t]]"`, `[[t#heading]]`, `[[t|alias]]`) down
+/// to its bare target `t`. `None` if `raw` (after trimming/unquoting) isn't a `[[...]]`
+/// wikilink at all — a plain mapped value like `Work` (v0.14 D1).
+pub fn unwrap_wikilink(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(trimmed);
+    let inner = unquoted.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"))?;
+    let left = match inner.find('|') {
+        Some(p) => &inner[..p],
+        None => inner,
+    };
+    let target = match left.find('#') {
+        Some(p) => &left[..p],
+        None => left,
+    };
+    let target = target.trim();
+    if target.is_empty() {
+        None
+    } else {
+        Some(target.to_string())
+    }
+}
+
+/// A mapped frontmatter value (v0.14 D1/D2): `value` is what becomes a tag (unwrapped
+/// from any wikilink); `wikilink_target` is `Some` only when the raw value was a
+/// wikilink, for `mod.rs`'s pass 2 to attempt a `partOf` resolution against (D4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappedFmValue {
+    pub value: String,
+    pub wikilink_target: Option<String>,
+}
+
+/// Extract every value under `keys` (e.g. `["group","project"]`) from frontmatter,
+/// unwrapping wikilinks and deduping case-insensitively across all keys for this note.
+/// `tags` is always ignored even if present in `keys` (v0.14 D1) — that key has its
+/// own dedicated extraction (`frontmatter_tags`) and provenance handling.
+pub fn frontmatter_mapped_values(frontmatter: &str, keys: &[String]) -> Vec<MappedFmValue> {
+    let mut out: Vec<MappedFmValue> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for key in keys {
+        let key_norm = key.trim().to_lowercase();
+        if key_norm.is_empty() || key_norm == "tags" {
+            continue;
+        }
+        for raw in frontmatter_key_values(frontmatter, &key_norm) {
+            let (value, wikilink_target) = match unwrap_wikilink(&raw) {
+                Some(target) => (target.clone(), Some(target)),
+                None => (raw.clone(), None),
+            };
+            if value.is_empty() {
+                continue;
+            }
+            if seen.insert(value.to_lowercase()) {
+                out.push(MappedFmValue { value, wikilink_target });
+            }
+        }
     }
     out
 }
@@ -478,5 +560,120 @@ mod tests {
         let body = "no links here, just text with #tag and normal words.";
         let rewritten = rewrite_body(body, &[]);
         assert_eq!(rewritten, body);
+    }
+
+    // --- v0.14 D1: mapped-key frontmatter parsing ---
+
+    #[test]
+    fn v0_14_unwrap_wikilink_bare() {
+        assert_eq!(unwrap_wikilink("[[hackerhut]]"), Some("hackerhut".to_string()));
+    }
+
+    #[test]
+    fn v0_14_unwrap_wikilink_quoted() {
+        assert_eq!(unwrap_wikilink("\"[[hackerhut]]\""), Some("hackerhut".to_string()));
+    }
+
+    #[test]
+    fn v0_14_unwrap_wikilink_heading() {
+        assert_eq!(unwrap_wikilink("[[hackerhut#Section]]"), Some("hackerhut".to_string()));
+    }
+
+    #[test]
+    fn v0_14_unwrap_wikilink_alias() {
+        assert_eq!(unwrap_wikilink("[[hackerhut|Hacker Hut]]"), Some("hackerhut".to_string()));
+    }
+
+    #[test]
+    fn v0_14_unwrap_wikilink_none_for_plain_value() {
+        assert_eq!(unwrap_wikilink("Work"), None);
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_plain_scalar() {
+        let keys = vec!["group".to_string()];
+        let values = frontmatter_mapped_values("group: Work\n", &keys);
+        assert_eq!(values, vec![MappedFmValue { value: "Work".to_string(), wikilink_target: None }]);
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_wikilink_unwrapped() {
+        let keys = vec!["group".to_string()];
+        let values = frontmatter_mapped_values("group: [[hackerhut]]\n", &keys);
+        assert_eq!(
+            values,
+            vec![MappedFmValue { value: "hackerhut".to_string(), wikilink_target: Some("hackerhut".to_string()) }]
+        );
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_block_list_mixed() {
+        let keys = vec!["project".to_string()];
+        let fm = "project:\n  - [[Alpha]]\n  - Beta\n";
+        let values = frontmatter_mapped_values(fm, &keys);
+        assert_eq!(
+            values,
+            vec![
+                MappedFmValue { value: "Alpha".to_string(), wikilink_target: Some("Alpha".to_string()) },
+                MappedFmValue { value: "Beta".to_string(), wikilink_target: None },
+            ]
+        );
+    }
+
+    /// The load-bearing guard: `group: [[hackerhut]]` must NOT be shredded by the
+    /// flow-list branch (which would strip only the outer bracket pair and leave
+    /// literal `[hackerhut]` junk instead of unwrapping the wikilink).
+    #[test]
+    fn v0_14_frontmatter_key_values_flow_list_guard_vs_wikilink() {
+        let plain_list = frontmatter_key_values("group: [a, b]\n", "group");
+        assert_eq!(plain_list, vec!["a".to_string(), "b".to_string()], "ordinary flow list still works");
+
+        let wikilink_raw = frontmatter_key_values("group: [[hackerhut]]\n", "group");
+        assert_eq!(
+            wikilink_raw,
+            vec!["[[hackerhut]]".to_string()],
+            "a double-bracket value must pass through whole, not be shredded by the flow-list branch"
+        );
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_comma_wikilinks() {
+        let keys = vec!["group".to_string()];
+        let values = frontmatter_mapped_values("group: [[a]], [[b]]\n", &keys);
+        assert_eq!(
+            values,
+            vec![
+                MappedFmValue { value: "a".to_string(), wikilink_target: Some("a".to_string()) },
+                MappedFmValue { value: "b".to_string(), wikilink_target: Some("b".to_string()) },
+            ]
+        );
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_unlisted_key_and_tags_ignored() {
+        let keys = vec!["group".to_string(), "tags".to_string()];
+        let fm = "group: Work\ntags: [alpha]\ntopic: Ignored\n";
+        let values = frontmatter_mapped_values(fm, &keys);
+        assert_eq!(values, vec![MappedFmValue { value: "Work".to_string(), wikilink_target: None }]);
+    }
+
+    #[test]
+    fn v0_14_frontmatter_mapped_values_dedupes_case_insensitive() {
+        let keys = vec!["group".to_string(), "project".to_string()];
+        let fm = "group: Work\nproject: work\n";
+        let values = frontmatter_mapped_values(fm, &keys);
+        assert_eq!(values.len(), 1, "same value under two keys should dedupe case-insensitively");
+    }
+
+    #[test]
+    fn v0_14_frontmatter_tags_unchanged_by_refactor() {
+        // Existing v0.13 shapes must still round-trip through the new shared fn.
+        assert_eq!(
+            frontmatter_tags("title: Foo\ntags: [alpha, \"Beta\", 'gamma']\n"),
+            vec!["alpha", "Beta", "gamma"]
+        );
+        assert_eq!(frontmatter_tags("tags:\n  - alpha\n  - beta\ntitle: Foo\n"), vec!["alpha", "beta"]);
+        assert_eq!(frontmatter_tags("tags: alpha, beta\n"), vec!["alpha", "beta"]);
+        assert!(frontmatter_tags("title: Foo\n").is_empty());
     }
 }
