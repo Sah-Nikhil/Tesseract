@@ -189,10 +189,20 @@ jobs:
       # Windows-pushed repos can lose the executable bit on gradlew.
       - run: chmod +x apps/mobile/android/gradlew
       - run: cd apps/mobile/android && ./gradlew assembleRelease --build-cache
+      # Gradle always emits `app-release.apk`; publish it under the same
+      # self-describing name the desktop installer uses
+      # (`Tesseract_<version>_x64-setup.exe`) and that `release-android.ts`
+      # already writes locally, so the GitHub Release lists an asset that states
+      # the app and version. Safe for auto-update: `updates.ts`'s `apkUrl()`
+      # matches any asset ending in `.apk`, not a fixed filename.
+      - name: Name the APK with app name + version
+        run: |
+          APK_DIR=apps/mobile/android/app/build/outputs/apk/release
+          cp "$APK_DIR/app-release.apk" "$APK_DIR/Tesseract_${GITHUB_REF_NAME#v}_android.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          path: apps/mobile/android/app/build/outputs/apk/release/Tesseract_*_android.apk
 
   publish:
     needs: [build-desktop, build-mobile]
