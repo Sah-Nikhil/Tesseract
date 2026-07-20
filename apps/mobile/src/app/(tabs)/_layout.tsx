@@ -13,13 +13,18 @@ type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 /** Filled icon when focused, outline when not — same idiom as Diktafone's tab bar. */
 function tabIcon(base: string) {
-  return ({ focused, color }: { focused: boolean; color: ColorValue }) => (
-    <Ionicons
-      name={(focused ? base : `${base}-outline`) as IoniconName}
-      size={TAB_ICON_SIZE}
-      color={color}
-    />
-  );
+  // Named function expression (not an arrow) so it has a display name —
+  // eslint's react/display-name otherwise flags the anonymous component
+  // returned here.
+  return function TabIcon({ focused, color }: { focused: boolean; color: ColorValue }) {
+    return (
+      <Ionicons
+        name={(focused ? base : `${base}-outline`) as IoniconName}
+        size={TAB_ICON_SIZE}
+        color={color}
+      />
+    );
+  };
 }
 
 // v0.10 D9: Stream is the capture-first default; Search/Timeline stay separate,

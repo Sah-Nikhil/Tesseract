@@ -25,7 +25,14 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+
+    /* v0.15.2: incremental typecheck cache (CI caches this file — see ci.yml's
+       ts-desktop job). Explicit tsBuildInfoFile so this doesn't collide with
+       packages/shared/tsconfig.json's own buildinfo — `typecheck` runs both
+       `tsc -p` invocations in the same job. */
+    "incremental": true,
+    "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
   },
   "include": ["src"],
   "references": [{ "path": "./tsconfig.node.json" }]

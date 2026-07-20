@@ -246,7 +246,7 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         let mut best: Option<(&String, f32)> = None;
         for (c, cen) in &centroids {
             let sim = dot(&o.vec, cen);
-            if best.map_or(true, |(_, bs)| sim > bs) {
+            if best.is_none_or(|(_, bs)| sim > bs) {
                 best = Some((c, sim));
             }
         }
@@ -678,7 +678,21 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         if cand.mobile_draft {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
+            // v0.15 Part C: capture which tags this draft referenced *before* the
+            // delete, so they can be swept if that was their last membership — the
+            // draft's ungrounded tags otherwise linger as dead, never-cleaned
+            // vocabulary the tag-suggestion prompt could keep surfacing.
+            let affected_tag_ids: Vec<String> = conn
+                .prepare("SELECT tag_id FROM object_tags WHERE object_id = ?1")
+                .ok()
+                .and_then(|mut stmt| {
+                    stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))
+                        .ok()
+                        .map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<String>>())
+                })
+                .unwrap_or_default();
             let _ = conn.execute("DELETE FROM object_tags WHERE object_id = ?1", params![cand.id]);
+            let _ = sweep_orphaned_tags(conn, &affected_tag_ids);
         }
 
         let existing_out: Vec<String> = v
@@ -706,7 +720,10 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 applied += 1;
             }
         }
-        for raw in new_out.iter().take(2) {
+        // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
+        // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
+        // in case a model ignores the schema constraint.
+        for raw in new_out.iter().take(1) {
             if applied >= 5 {
                 break;
             }
@@ -756,6 +773,27 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
     Ok(tagged)
 }
 
+/// v0.14 D10 / v0.15 Part C: delete `tags`/`tag_embeddings` rows for any of the
+/// given ids that no longer have any `object_tags` membership anywhere in the
+/// vault. Shared by `strip_ai_tags_core`'s Collection-wide strip (below) and the
+/// mobile-draft tag replacement in `suggest_tags_pass_scoped` — both delete
+/// `object_tags` rows and need the same "did that just orphan a tag?" cleanup so
+/// stripped/replaced tags don't linger forever as dead grounding vocabulary.
+pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Result<usize, String> {
+    let mut removed = 0usize;
+    for tag_id in tag_ids {
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM object_tags WHERE tag_id = ?1", [tag_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if remaining == 0 {
+            conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [tag_id]).map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM tags WHERE id = ?1", [tag_id]).map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// v0.14 D10: step 1 of the re-tag action — delete every `source='ai'` `object_tags`
 /// row for this Collection's members (pinned included — this is an explicit user
 /// action, unlike Sync's own passes which always respect `pinned`), then sweep any
@@ -782,17 +820,7 @@ pub(crate) fn strip_ai_tags_core(conn: &Connection, collection_id: &str) -> Resu
         )
         .map_err(|e| e.to_string())?;
 
-    let mut tags_removed = 0usize;
-    for tag_id in &affected_tag_ids {
-        let remaining: i64 = conn
-            .query_row("SELECT COUNT(*) FROM object_tags WHERE tag_id = ?1", [tag_id], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if remaining == 0 {
-            conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [tag_id]).map_err(|e| e.to_string())?;
-            conn.execute("DELETE FROM tags WHERE id = ?1", [tag_id]).map_err(|e| e.to_string())?;
-            tags_removed += 1;
-        }
-    }
+    let tags_removed = sweep_orphaned_tags(conn, &affected_tag_ids)?;
     Ok((stripped, tags_removed))
 }
 
@@ -1298,5 +1326,62 @@ mod tests {
         let (name, top5) = collection_tag_context(&v.conn, &coll).unwrap();
         assert_eq!(name, "Projects/Work");
         assert_eq!(top5, vec!["popular".to_string(), "rare".to_string()], "higher-count tag ranks first");
+    }
+
+    // --- v0.15 Part C: sweep_orphaned_tags (shared helper + mobile-draft replacement path) ---
+
+    #[test]
+    fn v0_15_sweep_orphaned_tags_removes_tag_left_with_zero_memberships() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "voice_memo", "Memo");
+        let tag_id = add_tag_with_source(&v.conn, &obj, "draft-tag", "ai");
+
+        // Mirrors the mobile-draft-replacement call site in `suggest_tags_pass_scoped`:
+        // capture the object's tag ids, delete its `object_tags` rows, then sweep.
+        let affected_tag_ids = vec![tag_id.clone()];
+        v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&obj]).unwrap();
+        let removed = sweep_orphaned_tags(&v.conn, &affected_tag_ids).unwrap();
+
+        assert_eq!(removed, 1, "a tag left with zero memberships must be swept");
+        let tag_gone: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(tag_gone, 0);
+    }
+
+    #[test]
+    fn v0_15_sweep_orphaned_tags_keeps_tag_still_used_elsewhere() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "voice_memo", "Memo A");
+        let b = make_object(&v.conn, "note", "Note B");
+        let tag_id = add_tag_with_source(&v.conn, &a, "shared-tag", "ai");
+        add_tag_with_source(&v.conn, &b, "shared-tag", "ai"); // second membership, same tag id
+
+        v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&a]).unwrap();
+        let removed = sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+
+        assert_eq!(removed, 0, "the tag still has a membership via b, must survive");
+        let tag_still_exists: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(tag_still_exists, 1);
+    }
+
+    #[test]
+    fn v0_15_sweep_orphaned_tags_also_drops_embeddings() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "voice_memo", "Memo");
+        let tag_id = add_tag_with_source(&v.conn, &obj, "draft-tag", "ai");
+        v.conn
+            .execute(
+                "INSERT INTO tag_embeddings (tag_id, embedding) VALUES (?1, ?2)",
+                params![tag_id, serde_json::to_string(&vec![0.0f32; 768]).unwrap()],
+            )
+            .unwrap();
+
+        v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&obj]).unwrap();
+        sweep_orphaned_tags(&v.conn, &[tag_id.clone()]).unwrap();
+
+        let emb_gone: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
+        assert_eq!(emb_gone, 0);
     }
 }

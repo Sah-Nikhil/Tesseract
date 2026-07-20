@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
@@ -127,8 +127,12 @@ export default function Board({
   const inboxId = inbox.data?.id;
   const objectsQ = useCanvasObjects(inboxId);
   const collectionsQ = useCollections();
-  const objects = objectsQ.data ?? [];
-  const collections = collectionsQ.data ?? [];
+  // useMemo (not a bare `?? []`) so the fallback array is referentially stable
+  // across renders while data is still loading — otherwise every render
+  // creates a new [] and the useEffects below that depend on these re-fire
+  // every render instead of only when the query data actually changes.
+  const objects = useMemo(() => objectsQ.data ?? [], [objectsQ.data]);
+  const collections = useMemo(() => collectionsQ.data ?? [], [collectionsQ.data]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -490,7 +494,6 @@ export default function Board({
     let disposed = false;
     getCurrentWebviewWindow()
       .onDragDropEvent((event) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const p = event.payload as any;
         console.warn("[tesseract] drag-drop event:", p?.type, p?.paths ?? "");
         if (p.type !== "drop") return;

@@ -27,18 +27,27 @@ pub const TITLE_SUMMARY_SCHEMA: &str = r#"{
   "required": ["title", "summary"]
 }"#;
 
-/// v2 (v0.14 D8) — tag suggestion (runs during Sync only, D2; grounded by nearest
-/// tags, D7, and now also by the note's Collection vocabulary, D8).
-pub const SUGGEST_TAGS_SYSTEM: &str = "/no_think You tag personal notes. Prefer the \
-provided existing tags; invent at most 2 new tags only when nothing fits. When the \
-note belongs to a collection, strongly prefer the tags already common in that \
-collection. New tags are lowercase-kebab-case single concepts. At most 5 tags total.";
+/// v3 (v0.15 Part C) — tag suggestion (runs during Sync only, D2; grounded by
+/// nearest tags, D7, and the note's Collection vocabulary, D8). Tightened rubric +
+/// invention bar: the un-rubric'd v2 prompt let the model mint junk one-off tags
+/// ("internship-reflection", "crush", "financial-insecurity") that then polluted
+/// the vocabulary the prompt itself said to "prefer" — see KNOWN_ISSUES.md §v0.15.
+pub const SUGGEST_TAGS_SYSTEM: &str = "/no_think You tag personal notes. A tag is a \
+reusable topic, project, person, or domain — before applying one, ask: would 5+ \
+future notes plausibly share this tag? If not, skip it. Never tag emotions, moods, \
+or one-off descriptors (e.g. 'crush', 'financial-insecurity', 'internship-reflection') \
+— those describe a single note, not a recurring topic. Returning zero tags is \
+correct and preferred over forcing a weak one. Prefer the provided existing tags \
+over inventing new ones. Only invent a new tag when nothing existing fits AND the \
+topic clearly recurs — at most 1 new tag. When the note belongs to a collection, \
+strongly prefer the tags already common in that collection. New tags are \
+lowercase-kebab-case single concepts. At most 5 tags total.";
 
 pub const SUGGEST_TAGS_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
     "existing": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
-    "new": { "type": "array", "items": { "type": "string" }, "maxItems": 2 }
+    "new": { "type": "array", "items": { "type": "string" }, "maxItems": 1 }
   },
   "required": ["existing", "new"]
 }"#;
@@ -97,5 +106,22 @@ mod tests {
     #[test]
     fn v0_14_suggest_tags_system_mentions_collection_preference() {
         assert!(SUGGEST_TAGS_SYSTEM.contains("collection"), "D8: prompt must steer toward collection vocabulary");
+    }
+
+    /// v0.15 Part C: the rubric must state tags are reusable topics/projects/people/
+    /// domains, explicitly forbid emotion/mood/one-off tagging, and say zero tags is
+    /// an acceptable (preferred) outcome — the fix for the junk-tag pollution loop.
+    #[test]
+    fn v0_15_suggest_tags_system_states_reusability_rubric() {
+        assert!(SUGGEST_TAGS_SYSTEM.contains("reusable"), "must define what makes a good tag");
+        assert!(SUGGEST_TAGS_SYSTEM.contains("emotion"), "must forbid emotion tagging");
+        assert!(SUGGEST_TAGS_SYSTEM.contains("zero tags"), "must say returning none is fine");
+    }
+
+    #[test]
+    fn v0_15_suggest_tags_schema_new_max_items_is_one() {
+        let v: serde_json::Value = serde_json::from_str(SUGGEST_TAGS_SCHEMA).unwrap();
+        let max_items = v["properties"]["new"]["maxItems"].as_i64().unwrap();
+        assert_eq!(max_items, 1, "the invention bar tightened from 2 new tags to 1 (v0.15 Part C)");
     }
 }

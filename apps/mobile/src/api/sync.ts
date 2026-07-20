@@ -100,14 +100,27 @@ async function runSyncRecorded(): Promise<SyncResult> {
 }
 
 /**
- * D4: push-before-pull-cursor-commit. Order:
+ * D4/v0.15 Part A: push-before-pull-cursor-commit. Order:
  *  1. Push every `needs_push=1` row (POST if never seen server-side is indistinguishable
  *     from PATCH at this layer — mobile always POSTs; the server's upsert-by-id makes a
  *     repeat POST of an already-existing row a safe no-op-if-identical / update otherwise).
- *  2. Pull `/objects?since=cursor` (paginate on `nextCursor` while present).
- *  3. Pull `/tombstones?since=cursor` — hard-delete matching local rows.
- *  4. Pull `/collections` (small table, wholesale replace).
- *  5. Store the envelope's `serverTime` as the new cursor — never a locally computed
+ *  2. Push pending attachments.
+ *  3. Pull + replace tag vocabulary, then Collections (`/tags`, `/collections` —
+ *     small tables, wholesale upsert). **Must run before step 4** — an object
+ *     pulled in step 4 can reference a Collection/tag id that doesn't exist locally
+ *     yet on a first sync, or after desktop filed a memo into a brand-new
+ *     Collection; pulling+replacing these first means step 4's rows and Part A2's
+ *     per-object tag links always resolve against vocabulary that's already
+ *     there — this ordering is the actual fix for the FK crash (KNOWN_ISSUES.md
+ *     §v0.15), not just an optimization. Tags-before-Collections vs. the reverse
+ *     doesn't matter to each other, only that both precede step 4.
+ *  4. Pull `/objects?since=cursor` (paginate on `nextCursor` while present) —
+ *     `upsertFromServer` also reconciles each object's `object_tags`/ext rows now
+ *     (Part A2).
+ *  5. Pull `/tombstones?since=cursor` — hard-delete matching local rows. Staying
+ *     after the object pull is correct: a tombstone for a row just pulled should
+ *     still delete it.
+ *  6. Store the envelope's `serverTime` as the new cursor — never a locally computed
  *     timestamp, to avoid clock skew corrupting the cursor (same reasoning as D7's
  *     server-side rule).
  * A failed push retries next cycle (its `needs_push` flag is simply still set).
@@ -155,7 +168,7 @@ async function runSyncInner(): Promise<SyncResult> {
     }
   }
 
-  // 1b. Push pending attachments (D4 step 4/D7) — after object rows exist
+  // 2. Push pending attachments (D4 step 4/D7) — after object rows exist
   // server-side (the attachment's `objectId` must already be there).
   let attachmentsPushed = 0;
   const pendingAttachments = await listPendingAttachmentPush(db);
@@ -171,7 +184,24 @@ async function runSyncInner(): Promise<SyncResult> {
     }
   }
 
-  // 2. Pull objects, paginating on nextCursor.
+  // 3. Tag vocabulary + Collections — MUST run before step 4's object pull (see
+  // the doc comment above; this ordering is the FK-crash fix, KNOWN_ISSUES.md §v0.15).
+  try {
+    const tags = await api.listTags();
+    await replaceTags(db, tags);
+  } catch (e) {
+    errors.push(`tags: ${String(e)}`);
+  }
+  try {
+    const collections = await api.listCollections();
+    await replaceCollections(db, collections);
+  } catch (e) {
+    errors.push(`collections: ${String(e)}`);
+  }
+
+  // 4. Pull objects, paginating on nextCursor. `upsertFromServer` reconciles each
+  // object's tags/ext rows too (Part A2) — safe now that step 3 already landed
+  // the vocabulary those tag ids reference.
   const cursor = await getCursor(db);
   let since = cursor;
   let pulled = 0;
@@ -187,29 +217,14 @@ async function runSyncInner(): Promise<SyncResult> {
     since = page.nextCursor;
   }
 
-  // 3. Tombstones — hard-delete the row AND its cached attachment files (D4 step 2/§5.7).
+  // 5. Tombstones — hard-delete the row AND its cached attachment files (D4 step 2/§5.7).
   const tombstones = await api.listTombstonesSince(cursor);
   for (const t of tombstones) {
     await deleteCachedAttachmentFiles(db, t.objectId);
     await hardDeleteObject(db, t.objectId);
   }
 
-  // 4. Collections + tag vocabulary (wholesale — both small tables; per-object tag
-  // membership and relationships are fetched on demand instead, D11/§v0.11 scope cut).
-  try {
-    const collections = await api.listCollections();
-    await replaceCollections(db, collections);
-  } catch (e) {
-    errors.push(`collections: ${String(e)}`);
-  }
-  try {
-    const tags = await api.listTags();
-    await replaceTags(db, tags);
-  } catch (e) {
-    errors.push(`tags: ${String(e)}`);
-  }
-
-  // 5. Commit the cursor last, after everything above succeeded.
+  // 6. Commit the cursor last, after everything above succeeded.
   await setCursor(db, serverTime);
 
   return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };

@@ -174,7 +174,10 @@ export default function Notes({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const all = notes.data ?? [];
+  // useMemo for a stable reference while loading — see Board.tsx's identical
+  // comment; this feeds the `filtered` useMemo below and was re-running every
+  // render otherwise.
+  const all = useMemo(() => notes.data ?? [], [notes.data]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return all;

@@ -71,7 +71,7 @@ export default function PairingScreen() {
       <View className="flex-1 items-center justify-center bg-background px-6">
         <Text className="text-foreground text-lg font-semibold mb-2">Camera access needed</Text>
         <Text className="text-muted-foreground text-sm text-center mb-4">
-          Tesseract needs the camera to scan your desktop's pairing QR code.
+          Tesseract needs the camera to scan your desktop&apos;s pairing QR code.
         </Text>
         <Pressable
           className="bg-primary px-4 py-2 rounded-md"

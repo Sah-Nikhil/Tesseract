@@ -237,12 +237,10 @@ pub fn code_mask(body: &str) -> Vec<(usize, usize)> {
             }
             j += 1;
         }
-        match close {
-            Some(end) => {
-                ranges.push((start, end));
-                i = end;
-            }
-            None => {} // unmatched backticks are literal text — no mask, per CommonMark
+        // unmatched backticks are literal text — no mask, per CommonMark
+        if let Some(end) = close {
+            ranges.push((start, end));
+            i = end;
         }
     }
 
@@ -373,7 +371,7 @@ pub enum Resolution {
 /// literal text, no rewrite, no relationship row).
 pub fn rewrite_body(body: &str, resolutions: &[(WikilinkRef, Resolution)]) -> String {
     let mut ordered: Vec<&(WikilinkRef, Resolution)> = resolutions.iter().collect();
-    ordered.sort_by(|a, b| b.0.span.0.cmp(&a.0.span.0));
+    ordered.sort_by_key(|b| std::cmp::Reverse(b.0.span.0));
 
     let mut out = body.to_string();
     for (r, res) in ordered {

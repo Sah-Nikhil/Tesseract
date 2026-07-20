@@ -12,6 +12,9 @@
     "postinstall": "cd apps/mobile && node scripts/install-llama-artifacts.mjs",
     "dev": "bun --cwd=apps/desktop run tauri dev",
     "typecheck": "bun run --filter=@tesseract/desktop typecheck && bun run --filter=@tesseract/mobile typecheck",
+    "lint": "bun run lint:ts && bun run lint:rust",
+    "lint:ts": "bun run --filter=@tesseract/desktop lint && bun run --filter=@tesseract/shared lint && bun run --filter=@tesseract/mobile lint",
+    "lint:rust": "cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings",
     "tokens": "bun scripts/gen-tokens.ts",
     "tokens:check": "bun scripts/gen-tokens.ts --check",
     "test": "bun scripts/run-tests.ts",
@@ -22,5 +25,9 @@
     "release:desktop": "bun scripts/release-desktop.ts",
     "release:android": "bun scripts/release-android.ts",
     "release": "bun scripts/release-all.ts"
+  },
+  "devDependencies": {
+    "eslint": "^10.7.0",
+    "typescript-eslint": "^8.64.0"
   }
 }

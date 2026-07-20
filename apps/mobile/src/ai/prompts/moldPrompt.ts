@@ -11,7 +11,7 @@ Return ONLY a JSON object: {"title": "...", "summary": "...", "tags": ["...", ".
 Rules:
 - title: the specific subject of the memo, at most 60 characters. Not generic ("Voice memo", "Note").
 - summary: 1-3 sentences stating what the memo says. Never start with "This memo" or "This note".
-- tags: 0-4 short lowercase-kebab-case topic labels (e.g. "f1", "grocery-list", "project-idea"). Single concepts only, no sentences.
+- tags: 0-2 short lowercase-kebab-case topic labels — only real recurring topics/projects/people (e.g. "f1", "grocery-list", "project-idea"), never a mood/emotion/one-off descriptor (e.g. "excited", "crush", "financial-insecurity"). Zero tags is fine if nothing fits. Single concepts only, no sentences.
 - Output VALID JSON ONLY — no preamble, no markdown, no <think>, no explanation.
 
 Example transcript:

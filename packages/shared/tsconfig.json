@@ -4,7 +4,12 @@
     "noEmit": true,
     // oklch.test.ts uses bun:test. Auto-discovery doesn't reach @types/bun from
     // here (it's only installed under this package), so name it explicitly.
-    "types": ["bun"]
+    "types": ["bun"],
+    // v0.15.2: incremental typecheck cache (CI caches this file — see ci.yml's
+    // ts-desktop job). noEmit + incremental is supported since TS 4.5: only the
+    // .tsbuildinfo metadata is written, no .js output.
+    "incremental": true,
+    "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
   },
   "include": ["src"]
 }

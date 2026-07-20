@@ -13,17 +13,61 @@ permissions:
   contents: read
 
 jobs:
-  ts:
-    name: Typecheck + TS tests
+  # v0.15.2: was one sequential `ts` job (desktop typecheck then mobile typecheck
+  # ~4m52s of the 5m27s total). Split so desktop/mobile typecheck+lint+test run as
+  # parallel jobs instead of one after another.
+  ts-desktop:
+    name: Desktop typecheck + lint + tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # TS incremental buildinfo (desktop's `typecheck` script runs two tsc
+      # invocations: packages/shared/tsconfig.json then apps/desktop/tsconfig.json —
+      # each now writes its own .tsbuildinfo, see those files for the added
+      # `incremental`/`tsBuildInfoFile` keys). Keyed to github.sha so each run
+      # saves a fresh cache; restore-keys drops the sha to fall back to the most
+      # recent prior build's buildinfo when this exact sha has no cache yet.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/tsconfig.tsbuildinfo
+            packages/shared/tsconfig.tsbuildinfo
+          key: ts-desktop-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/desktop/tsconfig.json', 'packages/shared/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ts-desktop-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/desktop/tsconfig.json', 'packages/shared/tsconfig.json') }}-
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      # Raw test commands, not `bun run test` — that wrapper appends failures to
+      - run: bun run --filter=@tesseract/desktop typecheck
+      - run: bun run --filter=@tesseract/desktop lint
+      - run: bun run --filter=@tesseract/shared lint
+      # Raw test command, not `bun run test` — that wrapper appends failures to
       # Errors_Test.md for local triage, which isn't the right shape for CI logs.
-      - run: bun --cwd apps/desktop test
+      # Matches root `test:ts` script's scope (desktop + packages/shared).
+      - run: bun test apps/desktop packages/shared
+
+  ts-mobile:
+    name: Mobile typecheck + lint + tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: apps/mobile/tsconfig.tsbuildinfo
+          key: ts-mobile-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/mobile/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ts-mobile-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/mobile/tsconfig.json') }}-
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter=@tesseract/mobile typecheck
+      - run: bun run --filter=@tesseract/mobile lint
       - run: cd apps/mobile && bunx jest --silent
 
   rust:
@@ -32,9 +76,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
+          # Shared with release.yml's build-desktop job so a tag push restores the
+          # cache main saved (GitHub only exposes default-branch caches to tag
+          # refs — a tag-scoped cache would never help the next tag). debug
+          # (this job) vs release (tauri build) profiles differ, so this mainly
+          # warms the registry + dependency build, not the final profile output.
+          shared-key: rust-desktop
       # First uncached run is slow (~15+ min) — the `ort` crate fetches onnxruntime
       # binaries at build time.
       - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings

@@ -33,6 +33,16 @@ export interface TesseractObject {
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016
+  // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
+  // (`list_since_core`'s enriched response) — absent (not present as a key at all,
+  // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning
+  // response (desktop UI IPC, PATCH/POST conflict's `current` row). `tags`, when
+  // present, is always the object's full current tag set (empty array if
+  // untagged, never omitted) so a pull can fully reconcile a tag removal, not
+  // just additions.
+  tags?: Tag[];
+  extTask?: { status: string; dueDate: number | null } | null;
+  extContact?: { email: string | null; phone: string | null; handle: string | null } | null;
 }
 
 // Input for create_object. The Rust core owns id/timestamps/defaults.

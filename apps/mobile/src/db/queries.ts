@@ -3,6 +3,7 @@ import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
+import { staleIds } from './syncDiff';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -174,6 +175,14 @@ export async function patchLocalObject(
  * D4 pull half: upsert a row pulled from `GET /objects`. Rows with local unpushed
  * edits (`needs_push=1`) are skipped — the local edit wins until it's pushed
  * (push-first ordering in the sync engine makes this rare, D4).
+ *
+ * v0.15 Part A2: also reconciles per-object `object_tags`/`object_ext_task`/
+ * `object_ext_contact` rows when the pulled payload carries them (`GET /objects`'s
+ * enriched pull payload — see `list_since_core` on the desktop side). A response
+ * that never carries these fields (the PATCH-409/POST-409 `current` row — those
+ * come from `fetch_one`, not the enriched pull) leaves them `undefined`, which is
+ * a plain "nothing to reconcile" no-op here, not an error — never treat `undefined`
+ * as "the object now has zero tags."
  */
 export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<void> {
   const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
@@ -181,6 +190,21 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
     return;
   }
   const contentText = flattenTiptap(obj.content);
+
+  // v0.15 Part A: defensive against a same-pull-page race — Part A's reorder runs
+  // `replaceCollections` before any object pull, so the referenced collection
+  // should already exist locally; if it's still somehow absent, null the FK
+  // column instead of letting op-sqlite's FK constraint abort the whole sync (the
+  // next cycle repairs it once the collection genuinely lands). See
+  // KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
+  let primaryCollectionId = obj.primaryCollectionId;
+  if (primaryCollectionId != null) {
+    const coll = await db.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
+    if (coll.rows.length === 0) {
+      primaryCollectionId = null;
+    }
+  }
+
   // Explicit column list rather than interpolating OBJECT_COLS (which also carries
   // v0.12's local-only pending_pipeline/draft_tags) — a server pull must never
   // touch mobile-local pipeline state, so those two columns are deliberately absent
@@ -210,7 +234,7 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
       obj.source,
       obj.createdAt,
       obj.modifiedAt,
-      obj.primaryCollectionId,
+      primaryCollectionId,
       obj.pinned ? 1 : 0,
       obj.listPinned ? 1 : 0,
       obj.canvasId,
@@ -223,6 +247,31 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
       obj.contentFormat,
     ],
   );
+
+  // v0.15 Part A2: tag membership — targeted per-object delete+reinsert, NOT the
+  // wholesale `replaceTags` cascade risk (that only touches the `tags` vocabulary
+  // table). The tag ids themselves must already exist locally by this point —
+  // Part A's reorder runs `replaceTags` before any object pull in the same cycle.
+  if (obj.tags !== undefined) {
+    await db.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
+    for (const tag of obj.tags) {
+      await db.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
+    }
+  }
+  if (obj.extTask) {
+    await db.execute(
+      'INSERT INTO object_ext_task (object_id, status, due_date) VALUES (?, ?, ?) ' +
+        'ON CONFLICT(object_id) DO UPDATE SET status = excluded.status, due_date = excluded.due_date',
+      [obj.id, obj.extTask.status, obj.extTask.dueDate],
+    );
+  }
+  if (obj.extContact) {
+    await db.execute(
+      'INSERT INTO object_ext_contact (object_id, email, phone, handle) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT(object_id) DO UPDATE SET email = excluded.email, phone = excluded.phone, handle = excluded.handle',
+      [obj.id, obj.extContact.email, obj.extContact.phone, obj.extContact.handle],
+    );
+  }
 }
 
 /** v0.12 §5.2: rows with a pipeline stage still pending (transcribe/mold), oldest
@@ -326,14 +375,27 @@ export async function listCollections(db: DB): Promise<Collection[]> {
   return r.rows.map(rowToCollection);
 }
 
-/** D4: collections are pulled wholesale each sync cycle (small table, no cursor). */
+/**
+ * D4/v0.15 Part A: collections are pulled wholesale each sync cycle (small table,
+ * no cursor) — upsert + targeted-stale-delete, NOT a wholesale `DELETE FROM
+ * collections`. The old delete-all violated `objects.primary_collection_id`'s FK
+ * (NO ACTION = restrict) the moment any local object was filed — caught into the
+ * sync run's `errors[]` every cycle after the first (KNOWN_ISSUES.md §v0.15).
+ * Before deleting a stale (server no longer has it) collection row, any local
+ * object still filed into it is un-filed first — mirrors desktop's own
+ * pre-clear-before-delete discipline for the identical FK class
+ * (KNOWN_ISSUES.md §v0.8.5).
+ */
 export async function replaceCollections(db: DB, collections: Collection[]): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.execute('DELETE FROM collections');
     for (const c of collections) {
       await tx.execute(
         'INSERT INTO collections (id, name, created_by, created_at, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET name = excluded.name, created_by = excluded.created_by, ' +
+          'created_at = excluded.created_at, canvas_box_x = excluded.canvas_box_x, ' +
+          'canvas_box_y = excluded.canvas_box_y, canvas_box_w = excluded.canvas_box_w, ' +
+          'canvas_box_h = excluded.canvas_box_h',
         [
           c.id,
           c.name,
@@ -345,6 +407,20 @@ export async function replaceCollections(db: DB, collections: Collection[]): Pro
           c.canvasBox?.h ?? null,
         ],
       );
+    }
+
+    const existing = await tx.execute('SELECT id FROM collections');
+    const stale = staleIds(
+      existing.rows.map((r) => r.id as string),
+      collections.map((c) => c.id),
+    );
+    if (stale.length > 0) {
+      const placeholders = stale.map(() => '?').join(',');
+      await tx.execute(
+        `UPDATE objects SET primary_collection_id = NULL WHERE primary_collection_id IN (${placeholders})`,
+        stale,
+      );
+      await tx.execute(`DELETE FROM collections WHERE id IN (${placeholders})`, stale);
     }
   });
 }
@@ -409,20 +485,44 @@ export async function listPrimaryAttachmentPaths(db: DB, objectIds: string[]): P
   return out;
 }
 
-// --- Tags (D11: vocabulary only — no bulk membership sync this phase, see
-// KNOWN_ISSUES.md §v0.11; Browse's Tag view is read-only vocabulary, membership is
-// fetched per-object on demand via `GET /objects/:id/tags`) ---
+// --- Tags. D11: vocabulary (`listTags`/`replaceTags`) plus Browse's per-object
+// on-demand fetch (`GET /objects/:id/tags`) for the Tag detail view. v0.15 Part A2
+// closed the bulk-membership gap KNOWN_ISSUES.md §v0.11 flagged — `GET /objects`'s
+// enriched pull payload now carries each object's tags, reconciled into
+// `object_tags` by `upsertFromServer` above, so a desktop-tagged note arrives
+// pre-tagged on the phone without a per-object round trip. ---
 
 export async function listTags(db: DB): Promise<Tag[]> {
   const r = await db.execute('SELECT id, name FROM tags ORDER BY name');
   return r.rows.map((row) => ({ id: row.id as string, name: row.name as string }));
 }
 
+/**
+ * v0.15 Part A: upsert + targeted-stale-delete, same reasoning as
+ * `replaceCollections` above — a wholesale `DELETE FROM tags` cascades (`ON
+ * DELETE CASCADE`, `migrations.ts`) to `object_tags`, which would wipe every
+ * per-object tag link Part A2's `upsertFromServer` just wrote for a page pulled
+ * moments earlier, in the very same sync cycle. A tag id genuinely gone from the
+ * server's vocabulary is still deleted — its cascade to local `object_tags` is
+ * correct in that case (the server no longer considers that tag valid at all).
+ */
 export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
   await db.transaction(async (tx) => {
-    await tx.execute('DELETE FROM tags');
     for (const t of tags) {
-      await tx.execute('INSERT INTO tags (id, name) VALUES (?, ?)', [t.id, t.name]);
+      await tx.execute(
+        'INSERT INTO tags (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name',
+        [t.id, t.name],
+      );
+    }
+
+    const existing = await tx.execute('SELECT id FROM tags');
+    const stale = staleIds(
+      existing.rows.map((r) => r.id as string),
+      tags.map((t) => t.id),
+    );
+    if (stale.length > 0) {
+      const placeholders = stale.map(() => '?').join(',');
+      await tx.execute(`DELETE FROM tags WHERE id IN (${placeholders})`, stale);
     }
   });
 }

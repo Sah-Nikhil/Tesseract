@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit -p ../../packages/shared/tsconfig.json && tsc --noEmit -p tsconfig.json",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "bun test"
+    "test": "bun test",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18",
@@ -55,6 +56,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
   }

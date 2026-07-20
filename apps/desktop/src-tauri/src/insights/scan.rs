@@ -220,7 +220,7 @@ fn detect_relationships(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
     for i in 0..vecs.len() {
         for j in (i + 1)..vecs.len() {
             let sim = dot(&vecs[i].1, &vecs[j].1);
-            if sim < config::RELATIONSHIP_BAND_LOW || sim >= config::RELATIONSHIP_BAND_HIGH {
+            if !(config::RELATIONSHIP_BAND_LOW..config::RELATIONSHIP_BAND_HIGH).contains(&sim) {
                 continue;
             }
             let (a, b) = (vecs[i].0.clone(), vecs[j].0.clone());

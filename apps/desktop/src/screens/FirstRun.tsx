@@ -34,7 +34,12 @@ export default function FirstRun() {
     }
   };
 
-  const useDefaultVault = async () => {
+  // Not a React hook despite the name shape below being avoided on purpose —
+  // renamed off the `use*` prefix (was `useDefaultVault`/`useVaultAiFolder`)
+  // because eslint's react-hooks/rules-of-hooks treats any `use*`-named
+  // function call as a hook call, and flagged these as "hook called inside a
+  // callback" even though they're plain async helpers, not hooks.
+  const pickDefaultVault = async () => {
     const dir = await join(await homeDir(), "TesseractVault");
     setVaultPath(dir);
     setStep("ai");
@@ -54,7 +59,7 @@ export default function FirstRun() {
     }
   };
 
-  const useVaultAiFolder = async () => {
+  const pickVaultAiFolder = async () => {
     if (!vaultPath) return;
     const dir = await join(vaultPath, "ai");
     finish(dir);
@@ -87,7 +92,7 @@ export default function FirstRun() {
               <Button onClick={() => void pickVaultFolder()}>
                 <FolderOpen /> Choose Vault folder…
               </Button>
-              <Button variant="outline" onClick={() => void useDefaultVault()}>
+              <Button variant="outline" onClick={() => void pickDefaultVault()}>
                 Use default
               </Button>
             </div>
@@ -129,7 +134,7 @@ export default function FirstRun() {
             </Button>
             <Button
               variant="outline"
-              onClick={() => void useVaultAiFolder()}
+              onClick={() => void pickVaultAiFolder()}
               disabled={chooseVault.isPending}
               className="justify-start"
             >

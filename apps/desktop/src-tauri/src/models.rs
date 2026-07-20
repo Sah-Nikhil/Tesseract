@@ -25,6 +25,42 @@ pub struct TesseractObject {
     /// v0.13, ADR-0016: 'tiptap' (default) | 'markdown'. Fixed at creation — never
     /// patched (see `ObjectPatch`, which deliberately omits it).
     pub content_format: String,
+    /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
+    /// pull (`list_since_core`'s post-processing pass) — every other caller
+    /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
+    /// separate join) leaves this `None`, not an empty vec, so their JSON output is
+    /// byte-identical to before this field existed. `skip_serializing_if` keeps it
+    /// out of the wire payload entirely when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<Tag>>,
+    /// v0.15 Part A2: `object_ext_task` row, attached only by the sync pull for
+    /// `type = 'task'` objects. `None` for every other type/caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_task: Option<TaskExt>,
+    /// v0.15 Part A2: `object_ext_contact` row, attached only by the sync pull for
+    /// `type = 'contact'` objects. `None` for every other type/caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_contact: Option<ContactExt>,
+}
+
+/// v0.15 Part A2: mirrors `@tesseract/shared`'s `TesseractObject.extTask` — the
+/// `object_ext_task` row's non-key columns, carried on the sync pull payload so a
+/// desktop-created task's status/due date reach the phone (read-only mirror there).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskExt {
+    pub status: String,
+    pub due_date: Option<i64>,
+}
+
+/// v0.15 Part A2: mirrors `@tesseract/shared`'s `TesseractObject.extContact` — the
+/// `object_ext_contact` row's non-key columns.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactExt {
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub handle: Option<String>,
 }
 
 /// Input for `create_object`. The Rust core owns id/timestamps/defaults (D5).
@@ -204,8 +240,10 @@ pub struct RelationshipList {
 }
 
 /// Mirrors `@tesseract/shared` `Tag` (v0.6 adds manual CRUD; the row existed since
-/// v0.1, written only by Sync's tag-suggestion pass until now).
-#[derive(Debug, Serialize)]
+/// v0.1, written only by Sync's tag-suggestion pass until now). `Clone`/`Deserialize`
+/// added in v0.15 Part A2 — `TesseractObject.tags: Option<Vec<Tag>>` needs both for
+/// `TesseractObject`'s own derives to compile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tag {
     pub id: String,

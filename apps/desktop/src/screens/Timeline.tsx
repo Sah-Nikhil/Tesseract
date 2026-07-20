@@ -74,7 +74,10 @@ export default function Timeline({
   const [filter, setFilter] = useState<FilterSpec>({});
   const [pages, setPages] = useState(1);
   const timelineQ = useTimeline(filter, null, PAGE_SIZE * pages);
-  const items = timelineQ.data ?? [];
+  // useMemo for a stable reference while loading — see Board.tsx's identical
+  // comment; this feeds the `buckets` useMemo below and was re-running every
+  // render otherwise.
+  const items = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
 
   const openObject = (o: TesseractObject) => {
     if (o.type === "note") onOpenNote(o.id);

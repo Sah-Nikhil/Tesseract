@@ -103,9 +103,13 @@ pub async fn download_model(app: AppHandle, slot: String, model_id: String) -> R
         let mut downloaded = if resumed { existing } else { 0 };
         let total = resp.content_length().unwrap_or(0) + if resumed { existing } else { 0 };
 
+        // truncate(false): the resumed/not-resumed branches below handle
+        // truncation themselves (seek-to-end to append vs. explicit set_len(0)),
+        // so opening must not truncate unconditionally.
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
+            .truncate(false)
             .open(&part_path)
             .map_err(|e| e.to_string())?;
         if resumed {

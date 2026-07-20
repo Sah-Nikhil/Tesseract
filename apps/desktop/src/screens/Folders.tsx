@@ -193,7 +193,10 @@ export default function Folders({
   const overviewQ = useFolderOverview();
   const tagsQ = useTagsWithCounts();
   const overview = overviewQ.data;
-  const allTags = tagsQ.data ?? [];
+  // useMemo for a stable reference while loading — see Board.tsx's identical
+  // comment; this feeds the sortedTags useMemo below and was re-running every
+  // render otherwise.
+  const allTags = useMemo(() => tagsQ.data ?? [], [tagsQ.data]);
 
   const collSel =
     selection.kind === "unfiled"
@@ -225,7 +228,8 @@ export default function Folders({
   const toggleExpand = (id: string) =>
     setExpanded((prev) => {
       const s = new Set(prev);
-      s.has(id) ? s.delete(id) : s.add(id);
+      if (s.has(id)) s.delete(id);
+      else s.add(id);
       return s;
     });
 
@@ -344,7 +348,8 @@ export default function Folders({
   const toggleTagSelected = (id: string) =>
     setTagSelected((prev) => {
       const s = new Set(prev);
-      s.has(id) ? s.delete(id) : s.add(id);
+      if (s.has(id)) s.delete(id);
+      else s.add(id);
       return s;
     });
 

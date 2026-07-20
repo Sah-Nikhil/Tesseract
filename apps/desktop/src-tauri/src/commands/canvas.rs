@@ -114,6 +114,39 @@ pub fn get_inbox(state: State<AppState>) -> Result<Canvas, String> {
     })
 }
 
+pub(crate) fn list_canvas_objects_core(
+    conn: &Connection,
+    vault: &std::path::Path,
+    canvas_id: &str,
+) -> Result<Vec<CanvasObject>, String> {
+    let sql = format!(
+        "SELECT {COLS}, (SELECT file_path FROM attachments a WHERE a.object_id = objects.id \
+         ORDER BY a.created_at LIMIT 1) AS attachment_path \
+         FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([canvas_id], |row| {
+            // By NAME, not index: this was `row.get(17)` — correct when COLS had 17
+            // columns, silently wrong the day v0.13 appended `content_format` (COLS
+            // grew to 18, index 17 became content_format, and every image card's
+            // attachmentPath turned into the literal string "tiptap" → asset 403).
+            let rel: Option<String> = row.get("attachment_path")?;
+            Ok((row_to_object(row)?, rel))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        let (object, rel) = r.map_err(|e| e.to_string())?;
+        out.push(CanvasObject {
+            object,
+            attachment_path: rel.map(|s| resolve_attachment(vault, &s)),
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn list_canvas_objects(
     state: State<AppState>,
@@ -127,29 +160,7 @@ pub fn list_canvas_objects(
         .ok_or("vault not initialized")?;
     let guard = state.db.lock().unwrap();
     let c = guard.as_ref().ok_or("vault not initialized")?;
-
-    let sql = format!(
-        "SELECT {COLS}, (SELECT file_path FROM attachments a WHERE a.object_id = objects.id \
-         ORDER BY a.created_at LIMIT 1) AS attachment_path \
-         FROM objects WHERE canvas_id = ?1 AND deleted_at IS NULL"
-    );
-    let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([&canvas_id], |row| {
-            let rel: Option<String> = row.get(17)?;
-            Ok((row_to_object(row)?, rel))
-        })
-        .map_err(|e| e.to_string())?;
-
-    let mut out = Vec::new();
-    for r in rows {
-        let (object, rel) = r.map_err(|e| e.to_string())?;
-        out.push(CanvasObject {
-            object,
-            attachment_path: rel.map(|s| resolve_attachment(&vault, &s)),
-        });
-    }
-    Ok(out)
+    list_canvas_objects_core(c, &vault, &canvas_id)
 }
 
 /// v0.10 D11: shared by the desktop IPC command and `GET /collections`.
@@ -611,6 +622,36 @@ pub(crate) fn import_files_core(
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+
+    /// v0.15 regression: `list_canvas_objects` read the attachment-path subquery by
+    /// positional index 17 — correct until v0.13 appended `content_format` to COLS
+    /// (index 17 became content_format), after which every image object's
+    /// `attachment_path` was the literal string "tiptap"/"markdown" and the asset
+    /// protocol 403'd all previews. Locks in the by-name read.
+    #[test]
+    fn v0_15_canvas_objects_attachment_path_not_content_format() {
+        let v = TestVault::new();
+        let canvas = ensure_inbox(&v.conn).unwrap();
+        let obj = make_object(&v.conn, "image", "a pic");
+        v.conn
+            .execute("UPDATE objects SET canvas_id = ?1, content_format = 'tiptap' WHERE id = ?2", [&canvas, &obj])
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+                 VALUES ('att-x', ?1, 'attachments/x.png', 'image/png', 0)",
+                [&obj],
+            )
+            .unwrap();
+
+        let out = list_canvas_objects_core(&v.conn, v.vault_path(), &canvas).unwrap();
+        let card = out.iter().find(|c| c.object.id == obj).unwrap();
+        let path = card.attachment_path.as_deref().unwrap();
+        assert!(
+            path.ends_with("x.png") && !path.ends_with("tiptap"),
+            "attachment_path must come from the attachments row, got {path:?}"
+        );
+    }
 
     #[test]
     fn v0_3_ensure_inbox_idempotent() {

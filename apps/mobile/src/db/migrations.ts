@@ -140,14 +140,19 @@ const MIGRATION_2: string[] = [
 // push payload in api/sync.ts is an explicit allowlist literal — these three
 // columns are simply never added to it, same discipline as `needs_push` itself).
 // `draft_tags` is a denormalized JSON-array column rather than local `object_tags`
-// rows deliberately: mobile's `tags`/`object_tags` tables are wholesale-replaced
-// every sync cycle (v0.11 D11 — vocabulary-only, `replaceTags` does DELETE FROM
-// tags + reinsert, which cascades and would wipe any locally-inserted object_tags
-// row within the very same `runSync()` call that just pushed it). Storing the draft
-// directly on the row sidesteps that cascade entirely, mirrors how `ai_title`/
-// `ai_summary` already live as plain columns rather than a join table, and is pushed
-// once via `IncomingObject.draftTags` for the desktop to apply into its own
-// (non-wholesale-replaced) `object_tags` table.
+// rows deliberately: at the time this was written, mobile's `tags`/`object_tags`
+// tables were wholesale-replaced every sync cycle (v0.11 D11 — vocabulary-only,
+// `replaceTags` did DELETE FROM tags + reinsert, which cascades and would wipe any
+// locally-inserted object_tags row within the very same `runSync()` call that just
+// pushed it). Storing the draft directly on the row sidesteps that cascade
+// entirely, mirrors how `ai_title`/`ai_summary` already live as plain columns
+// rather than a join table, and is pushed once via `IncomingObject.draftTags` for
+// the desktop to apply into its own `object_tags` table. v0.15 Part A rewrote
+// `replaceTags` to upsert + targeted-stale-delete (no more wholesale DELETE), and
+// Part A2 now does write pulled tags into local `object_tags` — but `draft_tags`
+// stays a separate column regardless: it's the phone's own ungrounded draft,
+// replaced wholesale by the desktop's grounded tags on the next Sync (D5), a
+// different lifecycle than a plain pulled tag mirror.
 const MIGRATION_3: string[] = [
   `ALTER TABLE objects ADD COLUMN pending_pipeline TEXT`,
   `ALTER TABLE objects ADD COLUMN wav_path TEXT`,

@@ -249,9 +249,13 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), Strin
     *state.db.lock().unwrap() = Some(conn);
     *state.vault.lock().unwrap() = Some(dir.to_path_buf());
     // Let the asset protocol serve inline Note images from this Vault (v0.2, D5).
-    let _ = app
-        .asset_protocol_scope()
-        .allow_directory(dir.join("attachments"), true);
+    // v0.15 Part B: was `let _ =` — a failure here means every image on Board/
+    // lightbox/inline-note silently 403s with no signal anywhere. Log instead of
+    // discarding so a future recurrence is at least visible in the console.
+    let attachments_dir = dir.join("attachments");
+    if let Err(e) = app.asset_protocol_scope().allow_directory(&attachments_dir, true) {
+        eprintln!("failed to register asset-protocol scope for {attachments_dir:?}: {e}");
+    }
     Ok(())
 }
 

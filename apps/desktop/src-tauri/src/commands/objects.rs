@@ -1,6 +1,7 @@
-use crate::models::{IncomingObject, NewObject, ObjectPatch, TesseractObject};
+use crate::models::{ContactExt, IncomingObject, NewObject, ObjectPatch, Tag, TaskExt, TesseractObject};
 use crate::vault::AppState;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
+use std::collections::HashMap;
 use tauri::State;
 use uuid::Uuid;
 
@@ -36,6 +37,11 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         deleted_at: row.get(15)?,
         ai_enriched_by: row.get(16)?,
         content_format: row.get(17)?,
+        // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
+        // these — every other caller through this row mapper gets `None`.
+        tags: None,
+        ext_task: None,
+        ext_contact: None,
     })
 }
 
@@ -180,10 +186,92 @@ pub fn update_object(
     with_conn!(state, conn => { patch_object_core(conn, &id, &patch) })
 }
 
+/// v0.15 Part A2: batched tag lookup for the sync pull — one query for a whole
+/// page of ids rather than N+1 per object (mirrors `commands::tags::tags_for_object`'s
+/// join, `IN (...)`-batched). Every id gets an entry, empty vec if untagged, so a
+/// caller can always fully reconcile (a tag removed on desktop must still clear on
+/// the phone, not just an addition).
+pub(crate) fn tags_for_objects(conn: &Connection, ids: &[String]) -> rusqlite::Result<HashMap<String, Vec<Tag>>> {
+    let mut out: HashMap<String, Vec<Tag>> = ids.iter().map(|id| (id.clone(), Vec::new())).collect();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT ot.object_id, t.id, t.name FROM object_tags ot \
+         JOIN tags t ON t.id = ot.tag_id \
+         WHERE ot.object_id IN ({placeholders}) ORDER BY t.name"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| {
+        Ok((r.get::<_, String>(0)?, Tag { id: r.get(1)?, name: r.get(2)? }))
+    })?;
+    for row in rows {
+        let (object_id, tag) = row?;
+        out.entry(object_id).or_default().push(tag);
+    }
+    Ok(out)
+}
+
+/// v0.15 Part A2: batched `object_ext_task` lookup, keyed by object id. Only
+/// called with `type = 'task'` ids — a missing entry means no ext row exists (the
+/// ext tables have no writer yet; this stays `None` for every real object today).
+pub(crate) fn ext_tasks_for_objects(conn: &Connection, ids: &[String]) -> rusqlite::Result<HashMap<String, TaskExt>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql =
+        format!("SELECT object_id, status, due_date FROM object_ext_task WHERE object_id IN ({placeholders})");
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| {
+        Ok((r.get::<_, String>(0)?, TaskExt { status: r.get(1)?, due_date: r.get(2)? }))
+    })?;
+    for row in rows {
+        let (object_id, ext) = row?;
+        out.insert(object_id, ext);
+    }
+    Ok(out)
+}
+
+/// v0.15 Part A2: batched `object_ext_contact` lookup, keyed by object id. Only
+/// called with `type = 'contact'` ids.
+pub(crate) fn ext_contacts_for_objects(
+    conn: &Connection,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, ContactExt>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT object_id, email, phone, handle FROM object_ext_contact WHERE object_id IN ({placeholders})"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| {
+        Ok((r.get::<_, String>(0)?, ContactExt { email: r.get(1)?, phone: r.get(2)?, handle: r.get(3)? }))
+    })?;
+    for row in rows {
+        let (object_id, ext) = row?;
+        out.insert(object_id, ext);
+    }
+    Ok(out)
+}
+
 /// v0.10 D7: rows changed since `since` (exclusive), **including soft-deleted**
 /// (that's how a phone learns about Trash state — ADR-0014), oldest first, capped
 /// at `limit`. Deliberately does NOT filter `deleted_at IS NULL` — every other list
 /// query in this codebase does; this is the one exception, by design.
+///
+/// v0.15 Part A2: also attaches each row's tags + type-specific extension data
+/// (batched, not N+1) — this is the mobile pull payload's only consumer of these
+/// fields; `row_to_object` itself always leaves them `None` so every other caller
+/// (desktop UI list/get/create/update, canvas/tag listing) is unaffected.
 pub(crate) fn list_since_core(
     conn: &Connection,
     since: i64,
@@ -193,10 +281,26 @@ pub(crate) fn list_since_core(
         "SELECT {COLS} FROM objects WHERE modified_at > ?1 ORDER BY modified_at ASC LIMIT ?2"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt
+    let mut rows: Vec<TesseractObject> = stmt
         .query_map(params![since, limit], row_to_object)
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+
+    let ids: Vec<String> = rows.iter().map(|o| o.id.clone()).collect();
+    let mut tags_by_id = tags_for_objects(conn, &ids).map_err(|e| e.to_string())?;
+    let task_ids: Vec<String> = rows.iter().filter(|o| o.r#type == "task").map(|o| o.id.clone()).collect();
+    let mut tasks_by_id = ext_tasks_for_objects(conn, &task_ids).map_err(|e| e.to_string())?;
+    let contact_ids: Vec<String> = rows.iter().filter(|o| o.r#type == "contact").map(|o| o.id.clone()).collect();
+    let mut contacts_by_id = ext_contacts_for_objects(conn, &contact_ids).map_err(|e| e.to_string())?;
+
+    for o in rows.iter_mut() {
+        o.tags = Some(tags_by_id.remove(&o.id).unwrap_or_default());
+        o.ext_task = tasks_by_id.remove(&o.id);
+        o.ext_contact = contacts_by_id.remove(&o.id);
+    }
+
+    Ok(rows)
 }
 
 /// v0.10 D8: `POST /objects` — idempotent upsert by client-generated UUIDv7 id. A
@@ -711,5 +815,105 @@ mod tests {
         let before = now_ms();
         let patched = patch_object_core(&v.conn, &id, &ObjectPatch::default()).unwrap();
         assert!(patched.modified_at >= before, "D11: the shared PATCH body always stamps modified_at, even with no fields set");
+    }
+
+    // --- v0.15 Part A2: list_since_core's tags/ext attach pass ---
+
+    #[test]
+    fn v0_15_list_since_core_includes_tags_and_task_ext() {
+        let v = TestVault::new();
+        let task_id = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "task".to_string(),
+                title: Some("Ship v0.15".to_string()),
+                content: None,
+                source: "test".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: None,
+            },
+        )
+        .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_task (object_id, status, due_date) VALUES (?1, 'todo', 12345)",
+                [&task_id],
+            )
+            .unwrap();
+        crate::commands::tags::add_tag_core(&v.conn, &task_id, "ferrari").unwrap();
+        let note_id = make_object(&v.conn, "note", "Untagged");
+
+        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+
+        let task = rows.iter().find(|o| o.id == task_id).unwrap();
+        let tags = task.tags.as_ref().expect("tags must be Some, even if empty");
+        assert_eq!(tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["ferrari"]);
+        let ext = task.ext_task.as_ref().expect("task ext row must be attached");
+        assert_eq!(ext.status, "todo");
+        assert_eq!(ext.due_date, Some(12345));
+        assert!(task.ext_contact.is_none(), "a task object must never get a contact ext");
+
+        let note = rows.iter().find(|o| o.id == note_id).unwrap();
+        assert_eq!(
+            note.tags.as_ref().expect("untagged object still gets Some(vec![])").len(),
+            0,
+            "empty, not None — so a tag removal on desktop can still be reconciled on the phone"
+        );
+        assert!(note.ext_task.is_none(), "a plain note must never get a task ext");
+    }
+
+    #[test]
+    fn v0_15_list_since_core_includes_contact_ext() {
+        let v = TestVault::new();
+        let contact_id = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "contact".to_string(),
+                title: Some("Jane".to_string()),
+                content: None,
+                source: "test".to_string(),
+                canvas_id: None,
+                canvas_x: None,
+                canvas_y: None,
+                content_format: None,
+            },
+        )
+        .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_contact (object_id, email, phone, handle) VALUES (?1, 'jane@example.com', NULL, '@jane')",
+                [&contact_id],
+            )
+            .unwrap();
+
+        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+        let contact = rows.iter().find(|o| o.id == contact_id).unwrap();
+        let ext = contact.ext_contact.as_ref().expect("contact ext row must be attached");
+        assert_eq!(ext.email.as_deref(), Some("jane@example.com"));
+        assert_eq!(ext.phone, None);
+        assert_eq!(ext.handle.as_deref(), Some("@jane"));
+        assert!(contact.ext_task.is_none(), "a contact object must never get a task ext");
+    }
+
+    /// The N+1-avoidance batching is the part most likely to introduce a
+    /// HashMap-keying bug — assert two objects' distinct tag sets never leak onto
+    /// each other in one `list_since_core` call.
+    #[test]
+    fn v0_15_list_since_core_batched_tags_do_not_cross_contaminate() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        crate::commands::tags::add_tag_core(&v.conn, &a, "alpha").unwrap();
+        crate::commands::tags::add_tag_core(&v.conn, &b, "beta").unwrap();
+
+        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+        let obj_a = rows.iter().find(|o| o.id == a).unwrap();
+        let obj_b = rows.iter().find(|o| o.id == b).unwrap();
+        let names_a: Vec<&str> = obj_a.tags.as_ref().unwrap().iter().map(|t| t.name.as_str()).collect();
+        let names_b: Vec<&str> = obj_b.tags.as_ref().unwrap().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names_a, vec!["alpha"]);
+        assert_eq!(names_b, vec!["beta"]);
     }
 }

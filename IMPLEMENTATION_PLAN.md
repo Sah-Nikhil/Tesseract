@@ -279,6 +279,14 @@ export interface TesseractObject {
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
+  // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
+  // not just `undefined`, the key itself is omitted — on every other response:
+  // desktop UI IPC, PATCH/POST 409's `current` row). `tags` is the object's full
+  // current tag set when present (empty array if untagged, never omitted), so a
+  // pull can reconcile a tag *removal*, not just additions.
+  tags?: Tag[];
+  extTask?: { status: string; dueDate: number | null } | null;
+  extContact?: { email: string | null; phone: string | null; handle: string | null } | null;
 }
 
 export interface Attachment {
@@ -337,6 +345,16 @@ GET  /objects?since={ms}&limit={n}     -> ObjectsPage { objects: TesseractObject
                                             (ADR-0014). Paginate on `nextCursor` while non-null; once null, the
                                             client's next `since` is `serverTime` — never a client-computed
                                             timestamp, to avoid clock-skew corrupting the cursor.
+                                            v0.15 Part A2 amendment: each object in this payload also carries
+                                            `tags`/`extTask`/`extContact` (batched joins in `list_since_core`,
+                                            not N+1) — the fields `TesseractObject` otherwise leaves absent
+                                            everywhere else (desktop UI IPC, PATCH/POST 409's `current` row).
+                                            Closes the "no bulk object_tags pull" gap KNOWN_ISSUES.md §v0.11
+                                            flagged: before this, a desktop-tagged note arrived tagless on the
+                                            phone. Mobile's `upsertFromServer` reconciles `object_tags`/
+                                            `object_ext_task`/`object_ext_contact` per pulled object; this is
+                                            pull-only — `POST /objects`'s `draftTags` push allowlist is
+                                            unchanged.
 POST /objects                          <- IncomingObject (id/type/title/content/source/createdAt/modifiedAt/
                                             canvasId/X/Y) -> TesseractObject
                                             Upsert by client-generated UUIDv7 id — a retried identical POST is a

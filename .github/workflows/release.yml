@@ -17,6 +17,11 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    # Scoped down from the workflow-level `contents: write` (only publish needs
+    # that, for creating the release) — this job just reads tag/commit + checks.
+    permissions:
+      contents: read
+      checks: read
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -28,9 +33,44 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match apps/desktop/package.json version v$V"
             exit 1
           fi
-      - run: bun run typecheck
-      - run: bun --cwd apps/desktop test
-      - run: cd apps/mobile && bunx jest --silent
+
+      # v0.15.2: this used to re-run typecheck/lint/tests directly (~9m21s),
+      # duplicating ci.yml's ts-desktop/ts-mobile/rust jobs on the SAME commit —
+      # the normal flow here pushes the commit and its tag together, so ci.yml is
+      # already running (or done) for this SHA by the time this job starts.
+      # Confirmed with user: the wait path below is the norm, not the exception.
+      # Only a tag pushed onto an old commit that never triggered ci.yml (no
+      # matching check runs found) falls back to running the checks inline.
+      - name: Check for a CI run on this commit
+        id: ci_run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
+            --jq '[.check_runs[] | select(.name == "ts-desktop" or .name == "ts-mobile" or (.name | startswith("cargo test")))] | length')
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for CI to pass on this commit
+        if: steps.ci_run.outputs.count != '0'
+        timeout-minutes: 25
+        # Pinned to v1.8.1. No check-name/check-regexp given -> waits for every
+        # check on this ref except this job itself (running-workflow-name must
+        # match this job's id, since it has no `name:` override).
+        uses: lewagon/wait-on-check-action@1d57e2c51a58d812d2765e036a028b6bdb5a6154 # v1.8.1
+        with:
+          ref: ${{ github.sha }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-interval: 30
+          running-workflow-name: preflight
+          allowed-conclusions: success
+
+      - name: No CI run found for this commit — run checks inline
+        if: steps.ci_run.outputs.count == '0'
+        run: |
+          bun run typecheck
+          bun run lint:ts
+          bun --cwd apps/desktop test
+          cd apps/mobile && bunx jest --silent
 
   build-desktop:
     name: Build Windows installer
@@ -43,8 +83,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
+          # Shared with ci.yml's rust job's cache (same key there) so this tag
+          # build restores what main already warmed — GitHub only exposes
+          # default-branch caches to tag refs, so a tag-scoped save would never
+          # help the next tag. debug (ci.yml) vs release (this tauri build)
+          # profiles differ, so this mainly warms the registry + dependency
+          # build, not the final release-profile artifacts.
+          shared-key: rust-desktop
+      - uses: actions/cache@v4
+        with:
+          path: ~\.bun\install\cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
-      - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+      # v0.15.2: cargo test --lib + clippy dropped here — preflight now waits on
+      # ci.yml's rust job, which already ran both against this exact commit
+      # (build-desktop can't even start until preflight, hence that job, is
+      # green). Re-running them is pure duplication (8m02s cold test + clippy)
+      # for zero added safety. Rely on ci.yml's clippy instead.
       # ADR-0018: the signing key + password sign the NSIS installer so the
       # auto-updater can verify it against the pubkey in tauri.conf.json.
       # createUpdaterArtifacts (tauri.conf.json) makes this emit the `.sig` too.
@@ -86,18 +141,37 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      # CMake/NDK native intermediates (llama.rn/whisper.rn). Not covered by the
-      # Gradle build cache; caching .cxx lets incremental CMake skip recompiling
-      # the .so objects. Clear this cache if a native lib ever builds wrong.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            apps/mobile/android/app/.cxx
-            apps/mobile/android/app/build/intermediates/cxx
-          key: android-cxx-${{ runner.os }}-${{ hashFiles('apps/mobile/android/app/build.gradle', 'bun.lock') }}
       # postinstall extracts llama.rn's .so libs — linux-safe (win32-only tar
       # workaround is platform-gated).
       - run: bun install --frozen-lockfile
+      # v0.15.2: CMake/NDK native intermediates (llama.rn/whisper.rn) — this was
+      # ALWAYS missing. It cached apps/mobile/android/app/.cxx (the *app*
+      # module's own native build dir), but the app module has no native code of
+      # its own: llama.rn/whisper.rn each ship their OWN android/.cxx under
+      # node_modules (node_modules/llama.rn/android/.cxx,
+      # node_modules/whisper.rn/android/.cxx — that's where the NDK/CMake
+      # compile actually happens), so the cached path never held anything.
+      # Also moved below `bun install` (was above it): node_modules doesn't
+      # exist until install runs, and restoring into node_modules/<pkg>/android
+      # before the fresh package is unpacked there risks bun's install
+      # overwriting/clobbering the just-restored .cxx dir.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            apps/mobile/node_modules/llama.rn/android/.cxx
+            apps/mobile/node_modules/llama.rn/android/build/intermediates/cxx
+            apps/mobile/node_modules/whisper.rn/android/.cxx
+            apps/mobile/node_modules/whisper.rn/android/build/intermediates/cxx
+          key: android-cxx-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            android-cxx-${{ runner.os }}-
+      # ccache evaluated for this step and skipped: llama.rn/whisper.rn's CMake
+      # args are hardcoded inside their OWN build.gradle under node_modules
+      # (see cmakeArgs in node_modules/llama.rn/android/build.gradle) — there's
+      # no gradle.properties/env hook to inject CMAKE_CXX_COMPILER_LAUNCHER, so
+      # wiring ccache would mean patching those vendored files (the invasive
+      # edit this was explicitly scoped to avoid). The .cxx cache above is the
+      # real fix for this build.
       - name: Materialize release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

@@ -28,6 +28,14 @@ What to click through and check on the Android app, phase by phase. For install/
 - [ ] **Sync propagation**: wait a few seconds (or background/foreground the app) → desktop Inbox shows the new cards in a grid position **without clicking/refocusing the desktop window** (15s poll); a text note's title/content matches what you typed.
 - [ ] **Reply bubble**: desktop **⟳ Sync** (generative model installed) on a phone capture → next phone sync cycle shows a reply bubble with its AI title and/or "Filed".
 
+## Sync reliability + tag pull (v0.15, new — unverified on hardware)
+
+- [ ] **New-Collection FK regression check**: on desktop, file (or let Sync file) a memo into a Collection the phone has never seen, then trigger a phone sync → pull succeeds with **no** `Foreign key constraint failed` error, and the last-sync status line reads clean (not stuck failing on retry).
+- [ ] **First-ever sync on a freshly-paired phone** (empty local DB, desktop vault already has Collections/tagged notes): pulls cleanly in one pass — no FK error on the very first cycle.
+- [ ] **Tag pull**: tag a note on desktop (manually or via **⟳ Sync**'s AI pass) → next phone sync → the note's tags are visible in the phone's note detail sheet, without a separate per-object fetch.
+- [ ] **Tag removal propagates**: remove a tag from a note on desktop → next phone sync → the tag is gone from that note on the phone too (not just additions).
+- [ ] **Stale-Collection cleanup**: delete/merge a Collection on desktop that the phone has locally with objects still filed into it → next phone sync → those objects show as Unfiled on the phone (not a crash, not stuck referencing a dead Collection id).
+
 ## Sync status & chat UI (post-v0.12 fix — new, unverified on hardware)
 
 - [ ] **Status line**: under the Stream header — `Synced · Xm ago` when idle-clean; capture something with the desktop app closed → flips to `1 pending`, non-image bubbles get a small clock glyph, an image bubble shows a "Waiting for desktop…" veil over the thumbnail.
@@ -48,6 +56,15 @@ Mobile now shares desktop's palette (ADR-0017): warm taupe/cream, generated from
 - [ ] **Icons follow the theme**: back arrows, tag/folder glyphs, empty-state icons are muted-grey in both themes — not stuck at one value.
 - [ ] **Timeline dots**: each Object Type still has its own tint, and the glyph inside stays readable (near-white) in *both* themes.
 - [ ] If you edit a color in `packages/shared/src/tokens.ts`, run `bun run tokens`, and rebuild — **both** apps should change together. That's the whole point; if only one moves, report it.
+
+## Appearance toggle (v0.15.1 — new, unverified on hardware)
+
+Settings → new "Appearance" section (above "Voice memo models") — System/Light/Dark pills, desktop parity. The controller (`theme-preference.tsx`) was already built and used implicitly by the palette above; this just adds the UI to drive it directly.
+
+- [ ] **Instant switch**: tapping Light or Dark flips the whole app's theme immediately, no restart.
+- [ ] **Persists across restart**: pick Light (or Dark), force-quit the app, reopen — still Light (or Dark), not reset to System.
+- [ ] **System follows OS**: pick System, then flip the phone's OS-level dark/light setting — the app follows without needing to reopen or re-tap anything.
+- [ ] **Selected pill state**: the active option is visually distinct (filled/primary) from the other two (muted) — matches the `ModelRow` button styling already on this screen.
 
 ---
 

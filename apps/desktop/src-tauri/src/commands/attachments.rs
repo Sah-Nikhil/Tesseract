@@ -23,10 +23,31 @@ fn ext_for_mime(mime: &str) -> &str {
 }
 
 /// Resolve a stored (Vault-relative) attachment path to an absolute path for the
-/// frontend. Old rows stored absolute paths still work: `join(absolute)` returns
-/// the absolute unchanged, so no migration is needed.
+/// frontend. `stored` is always written with `/` separators (`persist_attachment`/
+/// `persist_attachment_from_path`/`put_with_id_core` all build it as
+/// `format!("attachments/{id}.{ext}")`) — pushing it onto the vault `PathBuf` one
+/// `/`-split component at a time, rather than a single `vault.join(stored)`, keeps
+/// every path this returns in uniform OS separators. That matters on Windows: a
+/// naive `join` yields mixed separators (`C:\vault\attachments/x.png`), which can
+/// mismatch the asset-protocol scope glob built from `vault.join("attachments")`
+/// (backslash-only) and silently 403 the `asset.localhost` request — see Part B of
+/// the v0.15 image-preview fix.
+///
+/// Old rows stored an **absolute** path (pre-ADR-0009, before paths went
+/// Vault-relative). Windows absolute paths (`C:\...`) contain no `/`, so
+/// `.split('/')` yields the whole string as a single component; `PathBuf::push`
+/// with an absolute component replaces the base entirely (documented `Path::push`
+/// behavior) — so `resolve_attachment(vault, "C:\\vault\\attachments\\x.png")`
+/// still returns that absolute path unchanged, same fallback as before this
+/// rewrite (regression-tested below).
 pub(crate) fn resolve_attachment(vault: &Path, stored: &str) -> String {
-    vault.join(stored).to_string_lossy().to_string()
+    let mut path = vault.to_path_buf();
+    for part in stored.split('/') {
+        if !part.is_empty() {
+            path.push(part);
+        }
+    }
+    path.to_string_lossy().to_string()
 }
 
 fn insert_attachment(
@@ -266,5 +287,27 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM attachments WHERE object_id = ?1", [&object_id], |r| r.get(0))
             .unwrap();
         assert_eq!(row_count, 1);
+    }
+
+    /// v0.15 Part B: a `/`-separated stored path must resolve to the exact same
+    /// path the OS's own component-wise `Path::join` would produce — that's what
+    /// makes it match the asset-protocol scope glob (built the same way from
+    /// `vault.join("attachments")`).
+    #[test]
+    fn v0_15_resolve_attachment_normalizes_forward_slash_separators() {
+        let vault = Path::new("C:/vault");
+        let resolved = resolve_attachment(vault, "attachments/abc.png");
+        let expected = vault.join("attachments").join("abc.png").to_string_lossy().to_string();
+        assert_eq!(resolved, expected);
+    }
+
+    /// v0.15 Part B regression guard: old rows stored an absolute path
+    /// (pre-ADR-0009) — `resolve_attachment` must still return it unchanged after
+    /// the component-wise rewrite, exactly like the old `vault.join(stored)` did.
+    #[test]
+    fn v0_15_resolve_attachment_old_absolute_path_still_resolves() {
+        let vault = Path::new("C:/vault");
+        let absolute = "D:\\other-drive\\attachments\\legacy.png";
+        assert_eq!(resolve_attachment(vault, absolute), absolute);
     }
 }

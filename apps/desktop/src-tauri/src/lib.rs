@@ -1,3 +1,11 @@
+// v0.15.1: SQL row-mapping code legitimately returns/destructures nested tuple
+// types (e.g. `Vec<(String, String, Option<Vec<f32>>)>` for a joined query
+// result) — clippy::type_complexity's fixed-arity threshold flags several of
+// these as "too complex," but factoring out a one-off `type` alias per query
+// wouldn't make the call sites clearer. Disabled repo-wide rather than
+// scattered per-callsite allows.
+#![allow(clippy::type_complexity)]
+
 mod ai;
 mod backup;
 mod commands;

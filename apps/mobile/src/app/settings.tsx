@@ -7,12 +7,58 @@ import Constants from 'expo-constants';
 
 import { View, Text, Pressable, ScrollView } from '@/tw';
 import { useIconMuted } from '@/components/ui/primitives';
+import { useTokens } from '@/hooks/use-tokens';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
+import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
 import { checkForUpdatesManual } from '@/lib/updates';
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
   return `${(bytes / 1e6).toFixed(0)} MB`;
+}
+
+// v0.15.1: desktop parity — Settings.tsx's AppearanceSection (light/dark/system
+// ToggleGroup). No ToggleGroup primitive exists on mobile and one isn't worth
+// vendoring for a single use, so this is the same Pressable+Text pill idiom as
+// ModelRow's buttons above (bg-primary selected / bg-muted idle). Wired
+// straight to useThemePreference() — persistence, Appearance.setColorScheme,
+// and OS-follow are all already handled inside that hook.
+const APPEARANCE_OPTIONS: { value: ThemePreference; label: string; icon: 'phone-portrait-outline' | 'sunny-outline' | 'moon-outline' }[] = [
+  { value: 'system', label: 'System', icon: 'phone-portrait-outline' },
+  { value: 'light', label: 'Light', icon: 'sunny-outline' },
+  { value: 'dark', label: 'Dark', icon: 'moon-outline' },
+];
+
+function AppearanceSection() {
+  const { preference, setPreference } = useThemePreference();
+  const tokens = useTokens();
+  const iconMuted = useIconMuted();
+
+  return (
+    <>
+      <Text className="text-foreground font-semibold mt-4 mb-1">Appearance</Text>
+      <Text className="text-muted-foreground text-xs mb-2">
+        Theme for the whole app. System follows the phone&apos;s light/dark setting.
+      </Text>
+      <View className="flex-row gap-3 mb-4">
+        {APPEARANCE_OPTIONS.map((opt) => {
+          const selected = preference === opt.value;
+          return (
+            <Pressable
+              key={opt.value}
+              onPress={() => setPreference(opt.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              className={`flex-row items-center gap-1.5 rounded-full px-3 py-1.5 ${selected ? 'bg-primary' : 'bg-muted'}`}
+            >
+              <Ionicons name={opt.icon} size={14} color={selected ? tokens['primary-foreground'] : iconMuted} />
+              <Text className={`text-sm ${selected ? 'text-primary-foreground' : 'text-foreground'}`}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
+  );
 }
 
 // v0.12 D1/D2/§5.1: mirrors desktop's v0.5 model-management Settings section (one
@@ -87,7 +133,9 @@ export default function SettingsScreen() {
       </View>
 
       <View className="px-4">
-        <Text className="text-foreground font-semibold mt-4 mb-1">Voice memo models</Text>
+        <AppearanceSection />
+
+        <Text className="text-foreground font-semibold mt-6 mb-1">Voice memo models</Text>
         <Text className="text-muted-foreground text-xs mb-2">
           On-device transcription and drafting (v0.12) — both run locally, nothing leaves the phone.
         </Text>
