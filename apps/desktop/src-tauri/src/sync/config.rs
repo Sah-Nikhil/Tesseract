@@ -45,10 +45,14 @@ pub const DOC_PREFIX: &str = "title: none | text: ";
 /// unverified-against-the-model-card caveat as `DOC_PREFIX`.
 pub const QUERY_PREFIX: &str = "task: search result | query: ";
 
-/// Canvas layout: card cell pitch for Sync-placed grids.
+/// Canvas layout: card cell pitch for Sync-placed grids. Single source of truth
+/// (v0.15.3) — `commands::canvas.rs`'s backfill grid and `place_object_in_box` both
+/// import these instead of keeping their own divergent copies.
 pub const CELL_W: f64 = 300.0;
 pub const CELL_H: f64 = 200.0;
 pub const BOX_PAD: f64 = 24.0;
+/// Box header height (name label strip) reserved above the member grid.
+pub const HEADER: f64 = 40.0;
 
 // --- v0.5 generative tail ---
 

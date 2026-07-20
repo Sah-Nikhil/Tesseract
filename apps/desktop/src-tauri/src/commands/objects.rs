@@ -400,7 +400,18 @@ pub(crate) fn upsert_object_core(
         }
     }
 
-    fetch_one(conn, &input.id)
+    let object = fetch_one(conn, &input.id)?;
+    // v0.15.3: `IncomingObject` itself carries no `primaryCollectionId` (mobile never
+    // sets Collection membership via push), so this checks the row's post-upsert
+    // state, not `input` — that's what actually covers a mobile push landing on an
+    // object already filed into a box by an earlier desktop Sync: if this push
+    // carries its own canvas_x/y (mobile rarely does, but the field exists), that
+    // member may now sit outside the box's last-known bounds. Grow-only, no-op if
+    // the Collection has no bounds yet.
+    if let Some(cid) = &object.primary_collection_id {
+        crate::commands::canvas::ensure_box_fits(conn, cid)?;
+    }
+    Ok(object)
 }
 
 /// v0.8.5 D1/D2: soft delete — sets `deleted_at` AND bumps `modified_at` (the trick

@@ -28,10 +28,16 @@ Linux, so the Android APK is a CI artifact, not a local one:
 
 - **CMake path length** — bun's `.bun/<pkg>@<ver>+<hash>/node_modules/...` layout plus a
   deep repo root pushes native object-file paths past CMake's 250-char limit, ending in
-  `ninja: error: manifest 'build.ninja' still dirty`. If you *must* build Android locally
-  on Windows, shorten the path with `subst`: `subst T: C:\Programming\SELF\01MonoRepos`
-  then `cd T:\tesseract` and build from there (map the **parent**, not the repo root —
-  bun's shell can't run from a bare drive root; unmap later with `subst T: /D`).
+  `ninja: error: manifest 'build.ninja' still dirty`. **The `subst`-a-short-drive-letter
+  workaround previously written here (`subst T: C:\Programming\SELF\01MonoRepos`, build
+  from `T:\tesseract`) was re-tested during the v0.15.3 Android-signing fix and does
+  NOT actually work** — Gradle/the JVM resolves the substituted drive back to the real
+  underlying path before CMake generates object paths, so the same "still dirty" error
+  recurs identically, still referencing the long `C:\Programming\...` path. No other
+  local workaround is known; treat local Windows `assembleRelease` as **not possible**,
+  full stop — use CI, or the lighter-weight `gradlew signingReport` (no native compile,
+  only needs the project to *configure*) if you just need to sanity-check signing
+  config without a full build.
 - **lightningcss** — `react-native-css` → `lightningcss` fails to parse the (perfectly
   valid) Tailwind-v4 `apps/mobile/src/global.css` under bun's store on Windows
   (`failed to deserialize; expected an object-like struct named Specifier`). It's a
@@ -131,6 +137,14 @@ typecheck+test gate); `release:android` also takes `--allow-debug-signing`.
 - **gradlew exec bit.** Pushing from Windows can drop gradlew's `+x` bit; `release.yml` chmods
   it defensively, but if a fresh clone can't run it:
   `git update-index --chmod=+x apps/mobile/android/gradlew`.
+- **Release signing wiring — same trap class as the ABI pin above.** `expo prebuild --clean`
+  regenerates `apps/mobile/android/app/build.gradle` wholesale, which silently drops the
+  `keystore.properties`-loading block (found regressed once already — see KNOWN_ISSUES.md §
+  "Android release-signing regression"). Symptom: `assembleRelease` succeeds but the release
+  buildType is debug-signed (check with `apksigner verify --print-certs` — a debug-signed APK's
+  cert CN is `CN=Android Debug, O=Android`). If a prebuild is ever re-run, re-apply the
+  conditional `signingConfigs.release` + release buildType wiring described above, same as
+  re-pinning the ABI line.
 
 `.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` — no secrets
 required for that one.

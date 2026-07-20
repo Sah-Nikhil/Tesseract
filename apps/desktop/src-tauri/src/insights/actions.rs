@@ -185,6 +185,12 @@ fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Resu
         tx.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [id])
             .map_err(|e| e.to_string())?;
     }
+    // v0.15.3: safety net — the import batch already filed these into
+    // `collectionId`'s box; "keep placement" just pins them, but grow the box in
+    // case it hasn't caught up (no-op if the Collection has no bounds yet).
+    if let Some(collection_id) = payload.get("collectionId").and_then(|v| v.as_str()) {
+        crate::commands::canvas::ensure_box_fits(tx, collection_id)?;
+    }
     Ok(())
 }
 

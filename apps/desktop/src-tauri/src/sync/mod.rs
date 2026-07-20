@@ -920,7 +920,7 @@ pub(crate) fn normalize_tag(raw: &str) -> String {
 
 /// Place Sync-created boxes in free space and grid unpinned members into their box.
 /// Existing (user or prior) box bounds are never moved (ADR-0002 / D10).
-fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result<()> {
+fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), String> {
     // Members per collection (post-assignment).
     let mut members: HashMap<String, Vec<&Obj>> = HashMap::new();
     for o in objs {
@@ -932,20 +932,22 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
     // Existing box bounds.
     let mut boxes: HashMap<String, (f64, f64, f64, f64)> = HashMap::new();
     {
-        let mut stmt = conn.prepare(
-            "SELECT id, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<f64>>(1)?,
-                r.get::<_, Option<f64>>(2)?,
-                r.get::<_, Option<f64>>(3)?,
-                r.get::<_, Option<f64>>(4)?,
-            ))
-        })?;
+        let mut stmt = conn
+            .prepare("SELECT id, canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<f64>>(1)?,
+                    r.get::<_, Option<f64>>(2)?,
+                    r.get::<_, Option<f64>>(3)?,
+                    r.get::<_, Option<f64>>(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
         for row in rows {
-            let (id, x, y, w, h) = row?;
+            let (id, x, y, w, h) = row.map_err(|e| e.to_string())?;
             if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
                 boxes.insert(id, (x, y, w, h));
             }
@@ -963,7 +965,7 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
     let cols = 4usize;
     let mut cursor_x = 100.0f64;
     let mut cursor_y = content_bottom + config::CELL_H + 120.0;
-    let header = 40.0;
+    let header = config::HEADER;
 
     for (cid, mut mem) in members {
         if mem.is_empty() {
@@ -975,8 +977,11 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
         let bw = cols as f64 * config::CELL_W + 2.0 * config::BOX_PAD;
         let bh = rows_n as f64 * config::CELL_H + header + 2.0 * config::BOX_PAD;
 
-        // Reuse an existing box; else allocate one and persist bounds.
+        // Reuse an existing box (v0.15.3: grow it to fit first — Sync may be filing
+        // more unpinned members, or a pinned member may sit further out, than the
+        // box's last-known bounds); else allocate one and persist bounds.
         let (bx, by) = if let Some((x, y, _, _)) = boxes.get(&cid) {
+            crate::commands::canvas::ensure_box_fits(conn, &cid)?;
             (*x, *y)
         } else {
             if cursor_x + bw > 100.0 + 3.0 * (bw + config::BOX_PAD) {
@@ -988,7 +993,8 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
             conn.execute(
                 "UPDATE collections SET canvas_box_x=?1, canvas_box_y=?2, canvas_box_w=?3, canvas_box_h=?4 WHERE id=?5",
                 params![x, y, bw, bh, cid],
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             (x, y)
         };
 
@@ -1005,7 +1011,8 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> rusqlite::Result
             conn.execute(
                 "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
                 params![x, y, o.id],
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             slot += 1;
         }
     }
@@ -1103,6 +1110,49 @@ mod tests {
 
         let obj = crate::commands::objects::fetch_one(&v.conn, &id).unwrap();
         assert!(obj.canvas_x.is_some() && obj.canvas_y.is_some(), "the member should be gridded into its box");
+    }
+
+    /// v0.15.3: an existing box that already has stored bounds (the "reuse" branch,
+    /// as opposed to the new-box branch covered above) must grow via
+    /// `ensure_box_fits` when Sync files more members into it than the stored bounds
+    /// have room for.
+    #[test]
+    fn v0_15_3_materialize_grows_existing_box() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let coll_id = Uuid::now_v7().to_string();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at, \
+                 canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+                 VALUES (?1, 'Cluster 1', 'sync', 0, 0, 0, 50, 50)",
+                [&coll_id],
+            )
+            .unwrap();
+
+        let mut objs = Vec::new();
+        for i in 0..5 {
+            let id = make_object(&v.conn, "note", &format!("N{i}"));
+            v.conn
+                .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_id, id])
+                .unwrap();
+            objs.push(Obj { id, pinned: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] });
+        }
+
+        materialize(&v.conn, &inbox, &objs).unwrap();
+
+        let (x, y, w, h): (f64, f64, f64, f64) = v
+            .conn
+            .query_row(
+                "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+                [&coll_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(x, 0.0, "growth must never reposition the box");
+        assert_eq!(y, 0.0, "growth must never reposition the box");
+        assert!(w > 50.0, "the reused box must grow to fit 5 members");
+        assert!(h > 50.0, "the reused box must grow to fit 5 members");
     }
 
     #[test]

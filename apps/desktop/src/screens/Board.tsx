@@ -173,6 +173,17 @@ export default function Board({
     toast(msg);
   }, []);
 
+  // v0.15.3: shared by the drag pointer-up handler AND every creation path (paste,
+  // new note/drawing/bookmark, file drop) — a point inside a box's rect files the
+  // object there, same as dropping a dragged card in. Point-based (not card-center
+  // — a create/paste has no card yet), matches `boxPosRef`'s always-current bounds.
+  const hitTestBox = useCallback((x: number, y: number): string | null => {
+    const found = [...boxPosRef.current.entries()].find(
+      ([, b]) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h,
+    );
+    return found ? found[0] : null;
+  }, []);
+
   // Seed local positions/membership from the DB (merge new ids, never clobber).
   useEffect(() => {
     setPositions((prev) => {
@@ -188,12 +199,20 @@ export default function Board({
     });
   }, [objects]);
 
+  // v0.15.3: unlike positions/membership above, box bounds MUST re-sync on every
+  // refetch (not just seed once) — auto-grow (server-side) changes w/h out from
+  // under the client, and a seed-once map would keep showing the stale, un-grown
+  // size until the box happened to be dragged. Skip only the one box currently
+  // being dragged, so an in-flight drag doesn't jump under the user's pointer.
   useEffect(() => {
     setBoxPos((prev) => {
       const m = new Map(prev);
-      for (const c of collections)
-        if (c.canvasBox && !m.has(c.id))
-          m.set(c.id, { x: c.canvasBox.x, y: c.canvasBox.y, w: c.canvasBox.w, h: c.canvasBox.h });
+      for (const c of collections) {
+        if (!c.canvasBox) continue;
+        const d = dragRef.current;
+        if (d && d.kind === "box" && d.id === c.id) continue;
+        m.set(c.id, { x: c.canvasBox.x, y: c.canvasBox.y, w: c.canvasBox.w, h: c.canvasBox.h });
+      }
       return m;
     });
   }, [collections]);
@@ -307,10 +326,7 @@ export default function Board({
         const h = d.el?.offsetHeight ?? 120;
         const cx = x + w / 2;
         const cy = y + h / 2;
-        const found = [...boxPosRef.current.entries()].find(
-          ([, b]) => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h,
-        );
-        const newColl = found ? found[0] : null;
+        const newColl = hitTestBox(cx, cy);
         if (memberRef.current.get(id) !== newColl) {
           await api.assignToCollection(id, newColl);
           setMember((prev) => new Map(prev).set(id, newColl));
@@ -331,7 +347,7 @@ export default function Board({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [showToast]);
+  }, [showToast, hitTestBox]);
 
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -382,6 +398,20 @@ export default function Board({
     };
   };
 
+  // v0.15.3: auto-file-on-create — a spawn point landing inside a box files the new
+  // object there (pinned, ADR-0002/D7), mirroring the drag-drop flow's own
+  // assign call + toast exactly.
+  const fileIfInsideBox = useCallback(
+    async (objectId: string, x: number, y: number) => {
+      const coll = hitTestBox(x, y);
+      if (coll) {
+        await api.assignToCollection(objectId, coll);
+        showToast("Moved · pinned");
+      }
+    },
+    [hitTestBox, showToast],
+  );
+
   // --- create actions ---
   const newNote = async () => {
     const c = worldCenter();
@@ -394,6 +424,7 @@ export default function Board({
       canvasX: c.x,
       canvasY: c.y,
     });
+    await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
     onOpenNote(o.id);
   };
@@ -408,6 +439,7 @@ export default function Board({
       canvasX: c.x,
       canvasY: c.y,
     });
+    await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
     onOpenDrawing(o.id);
   };
@@ -433,7 +465,7 @@ export default function Board({
   const addBookmark = () => setBookmarkDialogOpen(true);
   const confirmAddBookmark = async (url: string) => {
     const c = worldCenter();
-    await api.createObject({
+    const o = await api.createObject({
       type: "bookmark",
       title: null,
       content: url,
@@ -442,6 +474,7 @@ export default function Board({
       canvasX: c.x,
       canvasY: c.y,
     });
+    await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
   };
   const newBox = () => setNewBoxDialogOpen(true);
@@ -506,7 +539,18 @@ export default function Board({
         const w = clientToWorld((p.position?.x ?? 0) / dpr, (p.position?.y ?? 0) / dpr);
         void api
           .importFilesToVault(paths, inbox, w.x, w.y)
-          .then(refresh)
+          .then(async (created) => {
+            // v0.15.3: each dropped file cascades from (w.x, w.y) (see
+            // `import_files_core`'s `base_x/y + i*28`) — hit-test each one's own
+            // landed position, not just the drop point, so a multi-file drop only
+            // files the files that actually land inside the box.
+            for (const co of created) {
+              const ox = co.canvasX ?? w.x;
+              const oy = co.canvasY ?? w.y;
+              await fileIfInsideBox(co.id, ox, oy);
+            }
+            refresh();
+          })
           .catch((e) => {
             const msg = `Import failed: ${String(e)}`;
             console.error("[tesseract]", msg, paths);
@@ -549,7 +593,7 @@ export default function Board({
           e.preventDefault();
           const c = worldCenter();
           const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-          await api.createCanvasObject(
+          const co = await api.createCanvasObject(
             {
               type: "image",
               title: null,
@@ -562,6 +606,7 @@ export default function Board({
             bytes,
             file.type,
           );
+          await fileIfInsideBox(co.id, c.x, c.y);
           refresh();
           return;
         }

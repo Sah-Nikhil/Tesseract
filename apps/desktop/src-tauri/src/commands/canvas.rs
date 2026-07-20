@@ -7,16 +7,17 @@ use crate::models::{
     Canvas, CanvasBox, CanvasObject, Collection, CollectionSummary, FolderOverview, NewObject,
     ObjectWithTags, TagCount,
 };
+use crate::sync::config;
 use crate::vault::AppState;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 use std::path::PathBuf;
 use tauri::State;
 use uuid::Uuid;
 
-// Backfill grid geometry (D2).
+// Backfill grid geometry (D2). Column count stays Inbox-specific (v0.15.3: keeping
+// each caller's column count as-is — only the cell/pad/header metrics are shared);
+// cell pitch now comes from `sync::config`, the single source of truth.
 const GRID_COLS: i64 = 6;
-const CELL_W: f64 = 340.0;
-const CELL_H: f64 = 220.0;
 const GRID_X0: f64 = 100.0;
 const GRID_Y0: f64 = 100.0;
 
@@ -54,8 +55,8 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
     for (i, id) in ids.iter().enumerate() {
         let col = (i as i64) % GRID_COLS;
         let row = (i as i64) / GRID_COLS;
-        let x = GRID_X0 + col as f64 * CELL_W;
-        let y = GRID_Y0 + row as f64 * CELL_H;
+        let x = GRID_X0 + col as f64 * config::CELL_W;
+        let y = GRID_Y0 + row as f64 * config::CELL_H;
         conn.execute(
             "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
             params![inbox_id, x, y, id],
@@ -274,6 +275,90 @@ pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Re
     })
 }
 
+/// v0.15.3: grow (never shrink, never reposition) a Collection's box so every
+/// current member fits, called from every member-add path (Board drag, Move-to/
+/// File-as, materialize's existing-box branch, mobile push, import approval). A
+/// no-op when the Collection has no bounds yet — `materialize`'s new-box branch
+/// owns initial sizing (ADR-0002 / D10: existing box bounds are only ever moved by
+/// the user; growth here only ever extends `w`/`h`, `x`/`y` are untouched).
+pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    let bounds: Option<(f64, f64, f64, f64)> = conn
+        .query_row(
+            "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+            [collection_id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<f64>>(0)?,
+                    r.get::<_, Option<f64>>(1)?,
+                    r.get::<_, Option<f64>>(2)?,
+                    r.get::<_, Option<f64>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|(x, y, w, h)| match (x, y, w, h) {
+            (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
+            _ => None,
+        });
+    let Some((bx, by, bw, bh)) = bounds else { return Ok(()) };
+
+    // Grid-capacity floor: `cols` derived from the box's OWN current width, the same
+    // way `place_object_in_box_core` derives it — not `materialize`'s fixed 4, since a
+    // narrower (or user-resized) box genuinely fits fewer columns and needs more rows
+    // to hold the same member count. This keeps the two grid layouts from disagreeing
+    // about capacity (was a hardcoded-4-vs-derived-1 mismatch pre-v0.15.3-fix). Since
+    // `cols` comes from `bw` itself, `w_grid` (below) is always <= `bw` — the grid
+    // floor alone never widens a box, only the position floor (below) can.
+    let cols = ((bw - 2.0 * config::BOX_PAD) / config::CELL_W).floor().max(1.0) as i64;
+    let unpinned_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND pinned = 0",
+            [collection_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    // i64 has no stable `div_ceil`; manual ceiling division (usize's `div_ceil` is
+    // used elsewhere in this codebase where the count is already a `usize`).
+    let rows_needed = if unpinned_count > 0 { (unpinned_count + cols - 1) / cols } else { 0 };
+    let w_grid = cols as f64 * config::CELL_W + 2.0 * config::BOX_PAD;
+    let h_grid = rows_needed as f64 * config::CELL_H + config::HEADER + 2.0 * config::BOX_PAD;
+
+    // Position floor: bounding rect of every member's actual `canvas_x/y` (covers
+    // pinned/dragged members sitting near an edge). Box-relative and extended only
+    // right/down — members are always dropped inside current bounds, so x/y stay.
+    let (mut positions_w, mut positions_h) = (0.0f64, 0.0f64);
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT canvas_x, canvas_y FROM objects WHERE primary_collection_id = ?1 \
+                 AND deleted_at IS NULL AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([collection_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (x, y) = row.map_err(|e| e.to_string())?;
+            let right = (x - bx) + config::CELL_W + config::BOX_PAD;
+            let bottom = (y - by) + config::CELL_H + config::BOX_PAD;
+            positions_w = positions_w.max(right);
+            positions_h = positions_h.max(bottom);
+        }
+    }
+
+    let new_w = bw.max(w_grid).max(positions_w);
+    let new_h = bh.max(h_grid).max(positions_h);
+    if new_w > bw || new_h > bh {
+        conn.execute(
+            "UPDATE collections SET canvas_box_w = ?1, canvas_box_h = ?2 WHERE id = ?3",
+            params![new_w, new_h, collection_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The single write path for canvas membership: set (or clear) the Primary Collection
 /// and ALWAYS pin (ADR-0002 / D7 — manual intent opts out of future Sync, even when
 /// dragged out of a box).
@@ -287,6 +372,9 @@ pub(crate) fn assign_to_collection_core(
         params![collection_id, object_id],
     )
     .map_err(|e| e.to_string())?;
+    if let Some(cid) = collection_id {
+        ensure_box_fits(conn, cid)?;
+    }
     Ok(())
 }
 
@@ -493,54 +581,67 @@ pub fn delete_collection(state: State<AppState>, id: String, unpin_members: bool
 /// afterward shows it inside the box, without touching `assign_to_collection` (D2's
 /// single write path for membership stays exactly as the v0.3 Board drag left it).
 /// A no-op if the Collection has no box yet, or `collection_id` is None (Unfiled).
+pub(crate) fn place_object_in_box_core(
+    conn: &Connection,
+    object_id: &str,
+    collection_id: Option<&str>,
+) -> Result<(), String> {
+    let Some(collection_id) = collection_id else { return Ok(()) };
+
+    // v0.15.3: grow BEFORE computing the slot, so the slot below always lands
+    // inside the (possibly just-grown) box — `assign_to_collection` already ran by
+    // the time Move-to/File-as calls this (D2's single membership write path), so
+    // `collection_id`'s member count already reflects this object.
+    ensure_box_fits(conn, collection_id)?;
+
+    let bounds: Option<(f64, f64, f64, f64)> = conn
+        .query_row(
+            "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+            [collection_id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<f64>>(0)?,
+                    r.get::<_, Option<f64>>(1)?,
+                    r.get::<_, Option<f64>>(2)?,
+                    r.get::<_, Option<f64>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|(x, y, w, h)| match (x, y, w, h) {
+            (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
+            _ => None,
+        });
+    let Some((bx, by, bw, _bh)) = bounds else { return Ok(()) };
+
+    let member_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND id != ?2",
+            params![collection_id, object_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let cols = ((bw - 2.0 * config::BOX_PAD) / config::CELL_W).floor().max(1.0) as i64;
+    let col = member_count % cols;
+    let row = member_count / cols;
+    let x = bx + config::BOX_PAD + (col as f64) * config::CELL_W;
+    let y = by + config::HEADER + config::BOX_PAD + (row as f64) * config::CELL_H;
+    conn.execute(
+        "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+        params![x, y, object_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn place_object_in_box(
     state: State<AppState>,
     object_id: String,
     collection_id: Option<String>,
 ) -> Result<(), String> {
-    conn!(state, c => {
-        let Some(collection_id) = collection_id else { return Ok(()) };
-        let bounds: Option<(f64, f64, f64, f64)> = c
-            .query_row(
-                "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
-                [&collection_id],
-                |r| {
-                    Ok((
-                        r.get::<_, Option<f64>>(0)?,
-                        r.get::<_, Option<f64>>(1)?,
-                        r.get::<_, Option<f64>>(2)?,
-                        r.get::<_, Option<f64>>(3)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .and_then(|(x, y, w, h)| match (x, y, w, h) {
-                (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
-                _ => None,
-            });
-        let Some((bx, by, bw, _bh)) = bounds else { return Ok(()) };
-
-        let member_count: i64 = c
-            .query_row(
-                "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND id != ?2",
-                params![collection_id, object_id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let cols = ((bw - 2.0 * 20.0) / CELL_W).floor().max(1.0) as i64;
-        let col = member_count % cols;
-        let row = member_count / cols;
-        let x = bx + 20.0 + (col as f64) * CELL_W;
-        let y = by + 50.0 + (row as f64) * CELL_H;
-        c.execute(
-            "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
-            params![x, y, object_id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    })
+    conn!(state, c => { place_object_in_box_core(c, &object_id, collection_id.as_deref()) })
 }
 
 /// Native drag-drop / file-picker import: copy each file into the Vault (disk-to-disk,
@@ -865,5 +966,181 @@ mod tests {
         let after = fetch_one(&v.conn, &obj).unwrap();
         assert_eq!(after.primary_collection_id, None);
         assert!(after.pinned, "unpin_members=false should leave the member pinned-loose (Sync never touches it)");
+    }
+
+    // --- v0.15.3: ensure_box_fits (auto-grow) ---
+
+    fn make_box(conn: &Connection, id: &str, x: f64, y: f64, w: f64, h: f64) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at, \
+             canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+             VALUES (?1, 'Box', 'user', 0, ?2, ?3, ?4, ?5)",
+            params![id, x, y, w, h],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn v0_15_3_ensure_box_fits_grows_on_assign_beyond_capacity() {
+        let v = TestVault::new();
+        // A 4-col-wide box (`cols` is now derived from `bw` itself, matching
+        // `place_object_in_box_core` — not a hardcoded 4) with deliberately
+        // insufficient height: 5 members need 2 rows, the stored height fits none.
+        let bw = 4.0 * crate::sync::config::CELL_W + 2.0 * crate::sync::config::BOX_PAD;
+        make_box(&v.conn, "c1", 0.0, 0.0, bw, 50.0);
+
+        // 5 unpinned members > one 4-col row's worth ⇒ needs 2 rows.
+        for i in 0..5 {
+            let obj = make_object(&v.conn, "note", &format!("N{i}"));
+            assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
+            // assign_to_collection_core always pins (D7) — un-pin so this test's
+            // members count toward the grid-capacity floor, not the position floor.
+            v.conn.execute("UPDATE objects SET pinned = 0 WHERE id = ?1", [&obj]).unwrap();
+        }
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row(
+                "SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let expected_h = 2.0 * crate::sync::config::CELL_H + crate::sync::config::HEADER + 2.0 * crate::sync::config::BOX_PAD;
+        assert_eq!(w, bw, "the grid floor alone never widens a box (cols is derived from bw itself)");
+        assert_eq!(h, expected_h, "height grows to fit 2 rows (5 members / 4 cols)");
+    }
+
+    #[test]
+    fn v0_15_3_ensure_box_fits_encloses_far_positioned_pinned_member() {
+        let v = TestVault::new();
+        make_box(&v.conn, "c1", 0.0, 0.0, 100.0, 100.0);
+        let obj = make_object(&v.conn, "note", "far");
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c1', pinned = 1, canvas_x = 500, canvas_y = 700 \
+                 WHERE id = ?1",
+                [&obj],
+            )
+            .unwrap();
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(w >= 500.0 + crate::sync::config::CELL_W, "box must widen to enclose the far pinned member");
+        assert!(h >= 700.0 + crate::sync::config::CELL_H, "box must heighten to enclose the far pinned member");
+    }
+
+    #[test]
+    fn v0_15_3_ensure_box_fits_never_shrinks() {
+        let v = TestVault::new();
+        make_box(&v.conn, "c1", 10.0, 20.0, 2000.0, 2000.0);
+        // No members at all — grid/position floors are both far below the stored size.
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(w, 2000.0, "an oversized box must never shrink");
+        assert_eq!(h, 2000.0, "an oversized box must never shrink");
+    }
+
+    #[test]
+    fn v0_15_3_ensure_box_fits_never_moves_xy() {
+        let v = TestVault::new();
+        make_box(&v.conn, "c1", 50.0, 75.0, 100.0, 100.0);
+        let obj = make_object(&v.conn, "note", "far");
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c1', pinned = 1, canvas_x = 1000, canvas_y = 1000 \
+                 WHERE id = ?1",
+                [&obj],
+            )
+            .unwrap();
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (x, y): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_x, canvas_box_y FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(x, 50.0, "growth must never reposition the box (ADR-0002/D10)");
+        assert_eq!(y, 75.0, "growth must never reposition the box (ADR-0002/D10)");
+    }
+
+    #[test]
+    fn v0_15_3_ensure_box_fits_noop_when_no_bounds() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'A', 'user', 0)", [])
+            .unwrap();
+        // No canvas_box_* set (all NULL) — materialize's new-box branch owns initial sizing.
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let w: Option<f64> = v
+            .conn
+            .query_row("SELECT canvas_box_w FROM collections WHERE id = 'c1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(w, None, "a boxless Collection stays boxless");
+    }
+
+    #[test]
+    fn v0_15_3_place_object_in_box_slot_fits_after_grow() {
+        let v = TestVault::new();
+        // 4-col-wide box (matches both this fn's width-derived `cols` AND
+        // `ensure_box_fits`'s fixed 4-col grid-capacity formula — same as
+        // `materialize`'s layout), sized for exactly 1 row (4 members).
+        let cell_w = crate::sync::config::CELL_W;
+        let cell_h = crate::sync::config::CELL_H;
+        let pad = crate::sync::config::BOX_PAD;
+        let header = crate::sync::config::HEADER;
+        let bw = 4.0 * cell_w + 2.0 * pad;
+        let bh_original = 1.0 * cell_h + header + 2.0 * pad;
+        make_box(&v.conn, "c1", 0.0, 0.0, bw, bh_original);
+
+        // Fill the single row to capacity: 4 existing members already in c1.
+        for i in 0..4 {
+            let obj = make_object(&v.conn, "note", &format!("N{i}"));
+            v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&obj]).unwrap();
+        }
+
+        // A 5th member joins the same Collection (membership already written, as the
+        // real Move-to flow does via assign_to_collection before this call) — it
+        // needs a second row, which the OLD box height doesn't have room for.
+        let fifth = make_object(&v.conn, "note", "fifth");
+        v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&fifth]).unwrap();
+
+        place_object_in_box_core(&v.conn, &fifth, Some("c1")).unwrap();
+
+        let (bx, by, new_bw, new_bh): (f64, f64, f64, f64) = v
+            .conn
+            .query_row(
+                "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert!(new_bh > bh_original, "box must grow taller to fit the second row before the slot is computed");
+
+        let (x, y): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [&fifth], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(x >= bx && x < bx + new_bw, "fifth member's slot must land inside the grown box (x)");
+        assert!(y >= by && y < by + new_bh, "fifth member's slot must land inside the grown box (y)");
     }
 }
