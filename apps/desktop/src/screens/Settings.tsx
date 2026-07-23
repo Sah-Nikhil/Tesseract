@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -25,6 +25,7 @@ import {
   CircleStop,
   FolderInput,
   Info,
+  Keyboard,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import { checkForUpdatesManual } from "../lib/updater";
 import { useSetAiDataDir } from "../lib/queries";
+// v0.16: PageHeader/cardStyle live in their own module so KeyboardSection (and any
+// future section big enough to warrant its own file) can use them without a cycle.
+import { PageHeader, cardStyle } from "../components/settings-ui";
+import KeyboardSection from "../components/KeyboardSection";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -54,31 +59,8 @@ const SLOT_LABEL: Record<string, string> = {
   image: "Image embedding (SigLIP2 — image↔image similarity)",
 };
 
-// Shared card chrome (t3-style rounded surface, hairline border).
-const cardStyle: CSSProperties = {
-  border: "1px solid var(--border)",
-  borderRadius: 12,
-  padding: "14px 16px",
-  background: "var(--card)",
-};
-
 function fmtMb(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
-}
-
-// Each settings area is now its own page. This is the page heading — title +
-// one-line explanation — sitting above that page's controls.
-function PageHeader({ title, description }: { title: string; description?: ReactNode }) {
-  return (
-    <header style={{ marginBottom: 24 }}>
-      <h1 style={{ fontSize: 20, fontWeight: 600, margin: 0 }}>{title}</h1>
-      {description && (
-        <p style={{ color: "var(--muted-foreground)", fontSize: 13, lineHeight: 1.55, margin: "6px 0 0", maxWidth: 620 }}>
-          {description}
-        </p>
-      )}
-    </header>
-  );
 }
 
 // Thin determinate progress bar on tokens (no shadcn primitive for this yet).
@@ -1130,12 +1112,21 @@ function AboutSection() {
 
 // --- Settings shell: left nav rail + a routed content pane ------------------
 
-type SettingsPage = "appearance" | "models" | "sync" | "backup" | "queue" | "import" | "about";
+type SettingsPage =
+  | "appearance"
+  | "keyboard"
+  | "models"
+  | "sync"
+  | "backup"
+  | "queue"
+  | "import"
+  | "about";
 
 export default function Settings({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
   const [page, setPage] = useState<SettingsPage>("appearance");
   const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
     { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
+    { id: "keyboard", label: "Keyboard", icon: Keyboard, render: () => <KeyboardSection /> },
     { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
     { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },
     { id: "backup", label: "Backup", icon: Archive, render: () => <BackupSection /> },

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Folder,
   History,
@@ -10,11 +10,19 @@ import {
   Settings as SettingsIcon,
   Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { TesseractObject } from "@tesseract/shared";
-import { useVaultStatus, usePendingInsightsCount } from "./lib/queries";
+import { useVaultStatus, usePendingInsightsCount, useInbox, invalidateObjectViews } from "./lib/queries";
+import * as api from "./lib/api";
 import { getSettings } from "./lib/api";
 import { applyThemePref, getThemePref } from "./lib/theme";
 import { checkForUpdatesOnLaunch } from "./lib/updater";
+import { resolveKeymap } from "./lib/shortcuts";
+import { useShortcuts, type ShortcutHandlers } from "./lib/use-shortcuts";
+import { boardActions } from "./lib/board-actions";
+import { defaultSpot, pasteToInbox } from "./lib/inbox-paste";
+import { popUndo, pushUndo } from "./lib/undo";
+import { EMPTY_DOC } from "./lib/tiptap";
 import FirstRun from "./screens/FirstRun";
 import Notes from "./screens/Notes";
 import Board from "./screens/Board";
@@ -26,12 +34,23 @@ import Timeline from "./screens/Timeline";
 import Settings from "./screens/Settings";
 import Trash from "./screens/Trash";
 import SearchPopup from "./components/SearchPopup";
+import ShortcutsHelp from "./components/ShortcutsHelp";
 import { Toaster } from "@/components/ui/sonner";
 import "./rail.css";
 
-type Route = "board" | "notes" | "drawing" | "folders" | "insights" | "settings" | "trash" | "search" | "timeline";
+export type Route =
+  | "board"
+  | "notes"
+  | "drawing"
+  | "folders"
+  | "insights"
+  | "settings"
+  | "trash"
+  | "search"
+  | "timeline";
 
 export default function App() {
+  const qc = useQueryClient();
   const vault = useVaultStatus();
   const [route, setRoute] = useState<Route>("board");
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
@@ -39,7 +58,10 @@ export default function App() {
   const [insightsFilterId, setInsightsFilterId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const pendingInsights = usePendingInsightsCount();
+  const inbox = useInbox();
+  const inboxId = inbox.data?.id ?? null;
 
   // Theme: config.json is the source of truth, localStorage is the boot
   // mirror — once settings resolve, config wins over a stale mirror.
@@ -81,18 +103,6 @@ export default function App() {
     setRoute("drawing");
   };
 
-  // D11: global Ctrl+K / Cmd+K opens the Spotlight-style popup from anywhere.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   const submitSearch = (query: string) => {
     setSearchOpen(false);
     setSearchQuery(query);
@@ -107,6 +117,144 @@ export default function App() {
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
     else submitSearch(o.title ?? o.aiTitle ?? "");
   };
+
+  // --- v0.16: keyboard shortcuts -------------------------------------------
+
+  // Overrides live in config.json; everything else falls back to the shipped
+  // defaults, so this recomputes only when the user actually rebinds something.
+  const keymap = useMemo(() => resolveKeymap(settings.data?.shortcuts), [settings.data?.shortcuts]);
+
+  // Fallback create paths, used when the Board isn't the live screen (it has a
+  // better one — viewport-centred, auto-filing into a box under the spawn point).
+  const createNoteAnywhere = async () => {
+    const o = await api.createObject({
+      type: "note",
+      title: null,
+      content: JSON.stringify(EMPTY_DOC),
+      source: "note_editor",
+      canvasId: inboxId,
+      canvasX: 100 + Math.random() * 120,
+      canvasY: 100 + Math.random() * 120,
+    });
+    invalidateObjectViews(qc);
+    pushUndo({
+      route: "notes",
+      label: "New note",
+      objectId: o.id,
+      undo: async () => {
+        await api.deleteObject(o.id);
+        invalidateObjectViews(qc);
+      },
+    });
+    openFromNote(o.id);
+  };
+
+  const createDrawingAnywhere = async () => {
+    const o = await api.createObject({
+      type: "canvas_drawing",
+      title: "Drawing",
+      content: "[]",
+      source: "inbox",
+      canvasId: inboxId,
+      canvasX: 100 + Math.random() * 120,
+      canvasY: 100 + Math.random() * 120,
+    });
+    invalidateObjectViews(qc);
+    openFromDrawing(o.id);
+  };
+
+  const handlers: ShortcutHandlers = {
+    "nav.board": () => setRoute("board"),
+    "nav.notes": () => setRoute("notes"),
+    "nav.folders": () => setRoute("folders"),
+    "nav.timeline": () => setRoute("timeline"),
+    "nav.insights": () => {
+      setInsightsFilterId(null); // same rule as the rail click — full feed, not a stale filter
+      setRoute("insights");
+    },
+    "nav.trash": () => setRoute("trash"),
+    "nav.settings": () => setRoute("settings"),
+    "search.open": () => setSearchOpen(true),
+    "help.shortcuts": () => setHelpOpen((v) => !v),
+    // The Board has a better create path when it's live (viewport-centred spawn +
+    // v0.15.3 auto-filing). Branch on the registration explicitly rather than on
+    // the call's return value — a `void`-returning action would otherwise fall
+    // through and create a second Object.
+    "create.note": () => {
+      const board = boardActions();
+      return board ? board.newNote() : createNoteAnywhere();
+    },
+    "create.drawing": () => {
+      const board = boardActions();
+      return board ? board.newDrawing() : createDrawingAnywhere();
+    },
+    // Board-only: there's no viewport to spawn into anywhere else. Says so rather
+    // than no-op'ing silently — KNOWN_ISSUES § v0.16 flagged the silence as the
+    // thing most likely to read as broken.
+    "create.box": () => {
+      const board = boardActions();
+      if (board) board.newBox();
+      else toast("New box works on the Inbox board");
+    },
+    "create.bookmark": () => {
+      const board = boardActions();
+      if (board) board.newBookmark();
+      else toast("New bookmark works on the Inbox board");
+    },
+    "edit.undo": async () => {
+      const label = await popUndo(route);
+      if (label) toast(`Undid: ${label}`);
+      else toast("Nothing to undo here");
+    },
+  };
+
+  useShortcuts(handlers, keymap, !!vault.data);
+
+  // D3: paste is driven by the native `paste` event, not by a keydown binding —
+  // that's the only way the clipboard's contents (images included) reach the page.
+  // Lives here rather than in Board.tsx so Ctrl+V works from every screen; the
+  // Board still owns the placement when it's the live screen.
+  useEffect(() => {
+    if (!inboxId) return;
+    const onPaste = async (e: ClipboardEvent) => {
+      // The note editor and every text field keep their own paste (D6).
+      const el = e.target as HTMLElement | null;
+      if (el?.isContentEditable || ["INPUT", "TEXTAREA"].includes(el?.tagName ?? "")) return;
+
+      const data = e.clipboardData;
+      if (!data) return;
+
+      const board = boardActions();
+      let result;
+      try {
+        result = board ? await board.pasteAt(data) : await pasteToInbox(data, defaultSpot(inboxId));
+      } catch (err) {
+        toast.error(`Paste failed: ${err}`);
+        return;
+      }
+      if (!result) return; // nothing usable on the clipboard — leave the native paste alone
+      e.preventDefault();
+      invalidateObjectViews(qc);
+      pushUndo({
+        route,
+        label: `Paste ${result.label}`,
+        objectId: result.id,
+        undo: async () => {
+          await api.deleteObject(result.id);
+          invalidateObjectViews(qc);
+        },
+      });
+      // The Board shows the new card immediately; everywhere else needs a way in.
+      if (board) toast(`Pasted ${result.label}`);
+      else
+        toast(`Pasted ${result.label} to Inbox`, {
+          action: { label: "View", onClick: () => setRoute("board") },
+        });
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxId, route]);
 
   if (vault.isLoading) return <p style={{ padding: 16 }}>Loading…</p>;
   if (!vault.data) return <FirstRun />;
@@ -160,7 +308,7 @@ export default function App() {
           <History size={20} strokeWidth={1.75} />
           <span>Timeline</span>
         </button>
-        <button onClick={() => setSearchOpen(true)} title="Search (Ctrl+K)">
+        <button onClick={() => setSearchOpen(true)} title={`Search (${keymap["search.open"]})`}>
           <SearchIcon size={20} strokeWidth={1.75} />
           <span>Search</span>
         </button>
@@ -244,6 +392,7 @@ export default function App() {
       {searchOpen && (
         <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={openFromPopup} onSubmit={submitSearch} />
       )}
+      <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} />
       <Toaster position="bottom-center" />
     </div>
   );

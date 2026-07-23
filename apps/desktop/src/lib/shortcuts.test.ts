@@ -1,0 +1,155 @@
+import { describe, expect, it } from "bun:test";
+import {
+  SHORTCUTS,
+  comboParts,
+  comboRejection,
+  eventToCombo,
+  findConflict,
+  resolveKeymap,
+  toOverrides,
+  type Keymap,
+} from "./shortcuts";
+
+/** Minimal stand-in for the fields `eventToCombo` reads. */
+function ev(
+  partial: Partial<Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">>,
+) {
+  return {
+    code: "",
+    key: "",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...partial,
+  };
+}
+
+describe("v0_16 combo encoding", () => {
+  it("v0_16 derives letters from e.code so caps lock can't change the binding", () => {
+    // Caps Lock on reports key "N"; off reports "n". Same code either way.
+    expect(eventToCombo(ev({ code: "KeyN", key: "n", ctrlKey: true }))).toBe("Ctrl+N");
+    expect(eventToCombo(ev({ code: "KeyN", key: "N", ctrlKey: true }))).toBe("Ctrl+N");
+  });
+
+  it("v0_16 derives digits from e.code", () => {
+    expect(eventToCombo(ev({ code: "Digit1", key: "1", ctrlKey: true }))).toBe("Ctrl+1");
+  });
+
+  it("v0_16 uses e.key for punctuation so combos read as typed", () => {
+    expect(eventToCombo(ev({ code: "Comma", key: ",", ctrlKey: true }))).toBe("Ctrl+,");
+    expect(eventToCombo(ev({ code: "Slash", key: "/", ctrlKey: true }))).toBe("Ctrl+/");
+  });
+
+  it("v0_16 orders modifiers canonically regardless of press order", () => {
+    const a = eventToCombo(ev({ code: "KeyN", key: "N", ctrlKey: true, shiftKey: true }));
+    const b = eventToCombo(ev({ code: "KeyN", key: "N", shiftKey: true, ctrlKey: true }));
+    expect(a).toBe("Ctrl+Shift+N");
+    expect(b).toBe(a);
+  });
+
+  it("v0_16 returns null for a bare modifier press", () => {
+    expect(eventToCombo(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
+    expect(eventToCombo(ev({ code: "ShiftLeft", key: "Shift", shiftKey: true }))).toBeNull();
+  });
+
+  it("v0_16 names the space bar rather than emitting a blank token", () => {
+    expect(eventToCombo(ev({ code: "Space", key: " ", ctrlKey: true }))).toBe("Ctrl+Space");
+  });
+
+  it("v0_16 splits combos back into renderable parts, including a literal +", () => {
+    expect(comboParts("Ctrl+Shift+N")).toEqual(["Ctrl", "Shift", "N"]);
+    expect(comboParts("Ctrl+,")).toEqual(["Ctrl", ","]);
+    expect(comboParts("Ctrl++")).toEqual(["Ctrl", "+"]);
+  });
+});
+
+describe("v0_16 keymap resolution", () => {
+  it("v0_16 falls back to defaults when no overrides are stored", () => {
+    const map = resolveKeymap({});
+    for (const s of SHORTCUTS) expect(map[s.id]).toBe(s.defaultCombo);
+  });
+
+  it("v0_16 treats a null/undefined stored map as all-defaults", () => {
+    expect(resolveKeymap(null)["nav.settings"]).toBe("Ctrl+,");
+    expect(resolveKeymap(undefined)["nav.settings"]).toBe("Ctrl+,");
+  });
+
+  it("v0_16 layers overrides on top of defaults", () => {
+    const map = resolveKeymap({ "nav.settings": "Ctrl+9" });
+    expect(map["nav.settings"]).toBe("Ctrl+9");
+    expect(map["nav.board"]).toBe("Ctrl+1"); // untouched rows keep the default
+  });
+
+  it("v0_16 ignores an override for an action that no longer exists", () => {
+    // A row left behind by an older release must not throw or leak into the map.
+    const map = resolveKeymap({ "nav.removed": "Ctrl+8" });
+    expect((map as Record<string, string>)["nav.removed"]).toBeUndefined();
+  });
+
+  it("v0_16 refuses to let a fixed action be overridden from config", () => {
+    // D3: paste.inbox rides the native paste event; a stored override is inert.
+    const map = resolveKeymap({ "paste.inbox": "Ctrl+Shift+V" });
+    expect(map["paste.inbox"]).toBe("Ctrl+V");
+  });
+
+  it("v0_16 round-trips through toOverrides keeping only real changes", () => {
+    const map = resolveKeymap({ "nav.notes": "Ctrl+Shift+2" });
+    const overrides = toOverrides(map);
+    expect(overrides).toEqual({ "nav.notes": "Ctrl+Shift+2" });
+    expect(resolveKeymap(overrides)).toEqual(map);
+  });
+
+  it("v0_16 emits an empty override map once everything is back at its default", () => {
+    expect(toOverrides(resolveKeymap({}))).toEqual({});
+  });
+});
+
+describe("v0_16 conflicts and rejections", () => {
+  const map: Keymap = resolveKeymap({});
+
+  it("v0_16 reports the action already holding a combo", () => {
+    expect(findConflict(map, "Ctrl+1", "nav.notes")).toBe("nav.board");
+  });
+
+  it("v0_16 does not report a row as conflicting with itself", () => {
+    expect(findConflict(map, "Ctrl+1", "nav.board")).toBeNull();
+  });
+
+  it("v0_16 leaves a genuinely free combo unclaimed", () => {
+    expect(findConflict(map, "Ctrl+Alt+Q", "nav.board")).toBeNull();
+  });
+
+  it("v0_16 rejects reserved system combos", () => {
+    expect(comboRejection("Ctrl+C")).toContain("reserved");
+    expect(comboRejection("Escape")).toContain("reserved");
+    expect(comboRejection("Ctrl+V")).toContain("reserved");
+  });
+
+  it("v0_16 rejects an unmodified letter that would swallow typing", () => {
+    expect(comboRejection("N")).toContain("modifier");
+  });
+
+  it("v0_16 accepts function keys without a modifier", () => {
+    expect(comboRejection("F8")).toBeNull();
+  });
+
+  it("v0_16 accepts an ordinary modified combo", () => {
+    expect(comboRejection("Ctrl+Shift+B")).toBeNull();
+  });
+});
+
+describe("v0_16 registry integrity", () => {
+  it("v0_16 ships no duplicate default bindings", () => {
+    const seen = new Map<string, string>();
+    for (const s of SHORTCUTS) {
+      expect(seen.has(s.defaultCombo)).toBe(false);
+      seen.set(s.defaultCombo, s.id);
+    }
+  });
+
+  it("v0_16 ships no duplicate action ids", () => {
+    const ids = SHORTCUTS.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

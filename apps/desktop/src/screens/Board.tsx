@@ -16,6 +16,9 @@ import {
   useInbox,
 } from "../lib/queries";
 import { summarize, EMPTY_DOC } from "../lib/tiptap";
+import { pasteToInbox } from "../lib/inbox-paste";
+import { registerBoardActions, type BoardActions } from "../lib/board-actions";
+import { pushUndo } from "../lib/undo";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import TextPromptDialog from "../components/TextPromptDialog";
@@ -281,6 +284,17 @@ export default function Board({
       if (!window.confirm(`Move "${titleFor(o)}" to Trash?`)) return;
       await api.deleteObject(o.id);
       refresh();
+      // v0.16 D5: `restore_object` is already the exact inverse (ADR-0014) — no
+      // new command needed, and the object is recoverable from Trash regardless.
+      pushUndo({
+        route: "board",
+        label: "Delete",
+        objectId: o.id,
+        undo: async () => {
+          await api.restoreObject(o.id);
+          invalidateObjectViews(qc);
+        },
+      });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -320,6 +334,10 @@ export default function Board({
       if (!d.moved) return;
       const { id, lastX: x, lastY: y } = d;
       if (d.kind === "card") {
+        // v0.16: captured before the writes — the inverse of this drag.
+        const from = { x: d.startX, y: d.startY };
+        const fromColl = memberRef.current.get(id) ?? null;
+
         setPositions((prev) => new Map(prev).set(id, { x, y }));
         await api.updateObjectPosition(id, x, y);
         const w = d.el?.offsetWidth ?? CARD_W;
@@ -327,17 +345,43 @@ export default function Board({
         const cx = x + w / 2;
         const cy = y + h / 2;
         const newColl = hitTestBox(cx, cy);
-        if (memberRef.current.get(id) !== newColl) {
+        const collChanged = fromColl !== newColl;
+        if (collChanged) {
           await api.assignToCollection(id, newColl);
           setMember((prev) => new Map(prev).set(id, newColl));
           showToast(newColl ? "Moved · pinned" : "Removed from box · still pinned");
         }
+        pushUndo({
+          route: "board",
+          label: collChanged ? "Move + file" : "Move",
+          objectId: id,
+          undo: async () => {
+            await api.updateObjectPosition(id, from.x, from.y);
+            setPositions((prev) => new Map(prev).set(id, from));
+            if (collChanged) {
+              await api.assignToCollection(id, fromColl);
+              setMember((prev) => new Map(prev).set(id, fromColl));
+            }
+            invalidateObjectViews(qc);
+          },
+        });
       } else {
         const b = boxPosRef.current.get(id);
         if (b) {
+          const from = { ...b };
           const nb = { ...b, x, y };
           setBoxPos((prev) => new Map(prev).set(id, nb));
           await api.updateCollectionBounds(id, x, y, b.w, b.h);
+          pushUndo({
+            route: "board",
+            label: "Move box",
+            objectId: id,
+            undo: async () => {
+              await api.updateCollectionBounds(id, from.x, from.y, from.w, from.h);
+              setBoxPos((prev) => new Map(prev).set(id, from));
+              invalidateObjectViews(qc);
+            },
+          });
         }
       }
     };
@@ -347,7 +391,7 @@ export default function Board({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [showToast, hitTestBox]);
+  }, [showToast, hitTestBox, qc]);
 
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -412,6 +456,23 @@ export default function Board({
     [hitTestBox, showToast],
   );
 
+  // v0.16: every Board creation path is undoable the same way — soft-delete the
+  // Object it produced (D5). Called right after `refresh()` at each site.
+  const pushCreateUndo = useCallback(
+    (objectId: string, label: string) => {
+      pushUndo({
+        route: "board",
+        label,
+        objectId,
+        undo: async () => {
+          await api.deleteObject(objectId);
+          invalidateObjectViews(qc);
+        },
+      });
+    },
+    [qc],
+  );
+
   // --- create actions ---
   const newNote = async () => {
     const c = worldCenter();
@@ -426,6 +487,7 @@ export default function Board({
     });
     await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
+    pushCreateUndo(o.id, "New note");
     onOpenNote(o.id);
   };
   const newDrawing = async () => {
@@ -441,6 +503,7 @@ export default function Board({
     });
     await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
+    pushCreateUndo(o.id, "New drawing");
     onOpenDrawing(o.id);
   };
   // File picker → native path → Rust copies into the Vault (no IPC bytes).
@@ -476,13 +539,54 @@ export default function Board({
     });
     await fileIfInsideBox(o.id, c.x, c.y);
     refresh();
+    pushCreateUndo(o.id, "New bookmark");
   };
   const newBox = () => setNewBoxDialogOpen(true);
   const confirmNewBox = async (name: string) => {
     const c = worldCenter();
-    await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
+    const coll = await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
     refresh();
+    // A Collection isn't an Object, so `delete_object` doesn't apply — the inverse
+    // is `delete_collection`, with `unpinMembers: false` (a brand-new box is empty).
+    pushUndo({
+      route: "board",
+      label: "New box",
+      objectId: coll.id,
+      undo: async () => {
+        await api.deleteCollection(coll.id, false);
+        invalidateObjectViews(qc);
+      },
+    });
   };
+
+  // v0.16: expose the Board's viewport-aware actions to App.tsx's global shortcut
+  // and paste handlers. Registered while this screen is mounted, which is exactly
+  // when a "spawn at the viewport centre" action is meaningful.
+  const boardApiRef = useRef<BoardActions | null>(null);
+  boardApiRef.current = {
+    newNote,
+    newDrawing,
+    newBox,
+    newBookmark: addBookmark,
+    pasteAt: async (data) => {
+      if (!inboxId) return null;
+      const c = worldCenter();
+      const r = await pasteToInbox(data, { canvasId: inboxId, x: c.x, y: c.y });
+      if (r) await fileIfInsideBox(r.id, c.x, c.y);
+      return r;
+    },
+  };
+  useEffect(
+    () =>
+      registerBoardActions({
+        newNote: () => boardApiRef.current!.newNote(),
+        newDrawing: () => boardApiRef.current!.newDrawing(),
+        newBox: () => boardApiRef.current!.newBox(),
+        newBookmark: () => boardApiRef.current!.newBookmark(),
+        pasteAt: (data) => boardApiRef.current!.pasteAt(data),
+      }),
+    [],
+  );
 
   const doSync = async (allowUnreviewedImports?: boolean) => {
     setSyncing(true);
@@ -581,56 +685,9 @@ export default function Board({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onPaste = async (e: ClipboardEvent) => {
-      if (!inboxId) return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const it of items) {
-        if (it.type.startsWith("image/")) {
-          const file = it.getAsFile();
-          if (!file) continue;
-          e.preventDefault();
-          const c = worldCenter();
-          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-          const co = await api.createCanvasObject(
-            {
-              type: "image",
-              title: null,
-              content: null,
-              source: "inbox",
-              canvasId: inboxId,
-              canvasX: c.x,
-              canvasY: c.y,
-            },
-            bytes,
-            file.type,
-          );
-          await fileIfInsideBox(co.id, c.x, c.y);
-          refresh();
-          return;
-        }
-      }
-      const text = e.clipboardData?.getData("text/plain").trim() ?? "";
-      if (/^https?:\/\/\S+$/.test(text)) {
-        e.preventDefault();
-        const c = worldCenter();
-        await api.createObject({
-          type: "bookmark",
-          title: null,
-          content: text,
-          source: "inbox",
-          canvasId: inboxId,
-          canvasX: c.x,
-          canvasY: c.y,
-        });
-        refresh();
-      }
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxId]);
+  // v0.16: the `paste` listener moved to App.tsx so Ctrl+V works from every screen.
+  // The Board still owns placement (viewport centre + auto-file into a box) via the
+  // `pasteAt` action registered above — App just calls it when the Board is live.
 
   // Close menu on outside interaction.
   useEffect(() => {

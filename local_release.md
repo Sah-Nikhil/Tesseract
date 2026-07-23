@@ -1,0 +1,279 @@
+# Local release — signed desktop `.exe` + signed Android `.apk`, no CI
+
+How to cut a complete, properly signed release entirely on this machine, when GitHub
+Actions is unavailable (private repo, metered minutes) or you just want the artifacts in
+hand. CI (`git-release.md`) remains the canonical path for tagged releases — this is the
+manual equivalent, and it produces the same three assets:
+
+| Asset | Built where | Purpose |
+|---|---|---|
+| `Tesseract_<ver>_x64-setup.exe` | Windows | Desktop installer |
+| `latest.json` | Windows (assembled by hand) | Desktop auto-update manifest (ADR-0018) — **without it, installed apps never see the update** |
+| `Tesseract_<ver>_android.apk` | WSL2 Ubuntu | Android app |
+
+Android **cannot** be built on the Windows host — two Windows-only walls (CMake object-path
+limit, lightningcss) block it. WSL2 clears both. See `KNOWN_ISSUES.md` § "Local Android
+builds via WSL2" for why and for first-time setup.
+
+---
+
+## 0. Prerequisites — the two unrecoverable secrets
+
+Both live outside git, in your password manager. Neither can be read back out of GitHub
+Actions secrets, so the password manager is the only copy.
+
+### Desktop updater key
+`TAURI_SIGNING_PRIVATE_KEY` (the whole `.key` file contents) + its password. The matching
+**public** key is committed in `apps/desktop/src-tauri/tauri.conf.json`. Lose the private
+key and every installed desktop app stops being able to verify updates until you ship a
+new build carrying a new pubkey — which each user must install manually.
+
+Regenerating (only if truly lost):
+```powershell
+cd apps\desktop
+bun run tauri signer generate -w tesseract-updater.key -p <password>
+# paste the printed pubkey into tauri.conf.json > plugins.updater.pubkey
+```
+
+### Android release keystore
+`apps/mobile/android/app/tesseract-release.keystore` + `apps/mobile/android/keystore.properties`
+(both gitignored). Lose these and you can never update anyone who installed a prior APK —
+they must uninstall and reinstall.
+
+Regenerating (only if truly lost):
+```bash
+cd apps/mobile/android/app
+keytool -genkeypair -v -storetype JKS -keystore tesseract-release.keystore \
+  -alias tesseract -keyalg RSA -keysize 2048 -validity 10000
+```
+then `apps/mobile/android/keystore.properties` (next to `app/`, **not** inside it):
+```properties
+storeFile=tesseract-release.keystore
+storePassword=<store password>
+keyAlias=tesseract
+keyPassword=<key password>
+```
+
+> **Free do-over, for now.** Because of the signing regression fixed in v0.15.3
+> (`KNOWN_ISSUES.md` § "Android release-signing regression"), **no APK ever shipped was
+> actually release-signed** — every one was debug-signed. So if the keystore is lost,
+> regenerating today costs nothing. That stops being true the moment you ship one
+> genuinely release-signed APK. Back it up before you do.
+
+---
+
+## 1. Bump the version (Windows, repo root)
+
+One version drives both apps and the tag.
+
+```powershell
+bun run bump 0.4.0
+```
+
+Syncs 6 files (desktop `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`;
+mobile `package.json`, `app.json`) plus Android `versionName` + `versionCode`, where
+`versionCode = major*1_000_000 + minor*1_000 + patch` (0.4.0 → `4000`). It refuses to run
+if the new versionCode isn't strictly greater than the current one, and hard-fails if any
+anchor pattern doesn't match exactly once.
+
+Then commit and tag — the Android build in WSL pulls this commit, so it must be pushed:
+
+```powershell
+git add -A
+git commit -m "Release v0.4.0"
+git push origin main
+git tag -a v0.4.0 -m "Release v0.4.0"
+git push origin v0.4.0
+```
+
+> Pushing the tag also triggers `release.yml` if you have Actions minutes. Harmless if it
+> fails or is skipped — this guide doesn't depend on it. To avoid triggering CI entirely,
+> tag locally and push the tag later.
+
+---
+
+## 2. Desktop installer (Windows PowerShell)
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content C:\path\to\tesseract-updater.key -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<password>"
+
+bun run release:desktop
+```
+
+Runs preflight (typecheck + full test suite), then the Tauri NSIS build, then copies the
+installer to `releases/v0.4.0/Tesseract_0.4.0_x64-setup.exe` and prints its SHA-256.
+Add `--skip-preflight` if you just ran the tests. Budget ~20 minutes; the first build ever
+also downloads onnxruntime binaries (needs network).
+
+The env vars only exist in that shell — close it and they're gone, which is the point.
+
+### Grab the signature file — `release:desktop` does not copy it
+
+`tauri build` emits a detached `.sig` next to the installer, but the release script only
+copies the `.exe`. The updater manifest needs that signature:
+
+```powershell
+copy apps\desktop\src-tauri\target\release\bundle\nsis\*-setup.exe.sig releases\v0.4.0\
+```
+
+The signature covers file *bytes*, not the filename, so it stays valid after the rename.
+
+---
+
+## 3. Android APK (WSL2)
+
+First time only: follow `KNOWN_ISSUES.md` § "Local Android builds via WSL2" to install the
+userspace toolchain (JDK 17, Node 22, bun, SDK/NDK) and create `~/env.sh`. Two rules that
+save an hour each: the repo must live in `$HOME`, never `/mnt/c`; and WSL needs its memory
+raised in `%USERPROFILE%\.wslconfig` (`[wsl2] memory=10GB`, `swap=8GB`) or the OOM killer
+takes Gradle mid-bundle **with no `BUILD FAILED` marker** — it just stops.
+
+```bash
+wsl -d Ubuntu-24.04
+source ~/env.sh
+cd ~/tesseract
+
+git fetch origin && git checkout v0.4.0     # the tag you just pushed
+bun install --frozen-lockfile               # only needed if deps changed
+```
+
+Copy the signing material in (it's gitignored, so it never arrives via git):
+
+```bash
+cp /mnt/c/path/to/tesseract-release.keystore apps/mobile/android/app/
+cp /mnt/c/path/to/keystore.properties        apps/mobile/android/
+```
+
+Build:
+
+```bash
+bun run release:android --skip-preflight
+```
+
+`--skip-preflight` is **mandatory here** — preflight runs `bun run test`, which includes
+`cargo test`, and Rust isn't installed in WSL (nor needed; the desktop half builds on
+Windows). Output: `releases/v0.4.0/Tesseract_0.4.0_android.apk`.
+
+Run it as a **foreground command in an interactive terminal**. Background-launched builds
+don't survive in WSL (`nohup`/`setsid` don't help), and a cold build takes 20–40 minutes.
+
+### Verify it's genuinely release-signed
+
+Never skip this — the regression that shipped debug-signed APKs was invisible without it:
+
+```bash
+# build-tools version varies with what the SDK pulled in — resolve it rather than pinning
+APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+"$APKSIGNER" verify --print-certs releases/v0.4.0/Tesseract_0.4.0_android.apk
+```
+
+The certificate DN must be **yours**, not `CN=Android Debug`. If you see the debug cert,
+`keystore.properties` wasn't found — Gradle also prints a loud warning in that case.
+
+Copy the APK out to Windows:
+
+```bash
+cp releases/v0.4.0/Tesseract_0.4.0_android.apk /mnt/c/Users/<you>/Downloads/
+```
+
+---
+
+## 4. Assemble the updater manifest (`latest.json`)
+
+CI generates this; locally you write it. **Skip this and desktop auto-update silently does
+nothing** — the app polls `releases/latest/download/latest.json` and finds a 404.
+
+The `url` must be the final GitHub asset URL, so it embeds the tag and the renamed `.exe`.
+From the repo root in PowerShell:
+
+```powershell
+$ver = "0.4.0"
+$sig = Get-Content releases\v$ver\*-setup.exe.sig -Raw
+$exe = "Tesseract_${ver}_x64-setup.exe"
+$date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+@"
+{
+  "version": "$ver",
+  "pub_date": "$date",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "$($sig.Trim())",
+      "url": "https://github.com/Sah-Nikhil/tesseract/releases/download/v$ver/$exe"
+    }
+  }
+}
+"@ | Set-Content releases\v$ver\latest.json -Encoding utf8
+Get-Content releases\v$ver\latest.json
+```
+
+Sanity-check the printed JSON: `signature` is a long base64 blob (not empty), and the
+`url` tag segment matches the tag you pushed.
+
+---
+
+## 5. Publish the GitHub Release
+
+```powershell
+gh release create v0.4.0 `
+  releases\v0.4.0\Tesseract_0.4.0_x64-setup.exe `
+  releases\v0.4.0\Tesseract_0.4.0_android.apk `
+  releases\v0.4.0\latest.json `
+  --generate-notes
+```
+
+Upload the `.exe` under exactly the filename referenced in `latest.json` — a mismatch
+breaks auto-update with no visible error. The `.sig` itself doesn't need uploading (its
+contents are embedded in `latest.json`).
+
+The in-app Android update check matches **any** asset ending in `.apk`, so the
+`Tesseract_<ver>_android.apk` name is fine.
+
+### Optional — OTA JS bundle (mobile)
+
+Ships JS-only changes to existing installs without a new APK. Only valid when the native
+runtime is unchanged (`runtimeVersion` is fingerprint-policy, so it self-checks).
+
+```bash
+cd apps/mobile
+bunx eas-cli update --branch production --platform android --message "v0.4.0"
+```
+
+`--platform android` deliberately — `--platform all` drags in a web export that fails on
+op-sqlite's Node fallback.
+
+---
+
+## 6. Verification before announcing
+
+- [ ] `apksigner verify --print-certs` shows **your** cert, not the debug cert (step 3)
+- [ ] Installer runs; app opens an existing Vault without re-onboarding
+- [ ] `latest.json` `url` exactly matches the uploaded `.exe` asset name
+- [ ] APK sideloads onto the phone
+- [ ] Pairing / sync / voice memo smoke pass (`mobile_test.md`, `user_test.md`)
+
+> **Install-over-update will fail once.** Every previously shipped APK was debug-signed,
+> so Android refuses to install this correctly-signed one over it ("App not installed —
+> conflicts with an existing package"). Uninstall first. Nothing is lost — the desktop
+> Vault is the source of truth (ADR-0009). One-time cost, at this release only.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `tauri build` fails complaining about a private key | `TAURI_SIGNING_PRIVATE_KEY` not set in *this* shell. `tauri.conf.json` has `createUpdaterArtifacts: true`, so signing isn't optional. |
+| Android build stops silently, no `BUILD FAILED` | OOM killer. Raise WSL memory (`.wslconfig`), then `wsl --shutdown`. Confirm with `dmesg \| grep -i "killed process"`. Also check for stale daemons: `./gradlew --stop`. |
+| `ninja: manifest 'build.ninja' still dirty` | You're building on Windows, or from `/mnt/c` inside WSL. The repo must be in the WSL filesystem. The `subst` drive workaround is disproven — see `KNOWN_ISSUES.md`. |
+| `release:android` refuses to copy the APK | `keystore.properties` missing → it would be debug-signed. Add the file, or pass `--allow-debug-signing` for a throwaway test build only. |
+| `node not found` in WSL | `source ~/env.sh` first. Ubuntu's `.bashrc` returns early for non-interactive shells, so scripted calls don't inherit PATH. |
+| Desktop app never offers an update | `latest.json` missing from the release, or its `url` doesn't match the uploaded asset name. |
+| `bun run bump` refuses | The new versionCode isn't greater than the current one. Versions must only ascend. |
+
+## See also
+
+- `git-release.md` — the CI release path, one-time secret setup, disaster recovery
+- `KNOWN_ISSUES.md` § "Local Android builds via WSL2" — full WSL setup and the traps
+- `docs/adr/0015-release-and-distribution.md` — why one version drives both apps
+- `docs/adr/0018` / `docs/plans/auto-update.md` — updater design

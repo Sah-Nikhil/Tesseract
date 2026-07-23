@@ -341,6 +341,9 @@ export interface VaultConfig {
   // v0.14.5: root for AI artifacts (models/, bin/) — null means the AppData
   // default; otherwise `{vault}\ai` or a fully custom folder.
   aiDataDir: string | null;
+  // v0.16 D1: keyboard-shortcut OVERRIDES only (action id → combo). Absent rows
+  // fall back to `SHORTCUTS`' defaults in src/lib/shortcuts.ts; `{}` = all defaults.
+  shortcuts: Record<string, string>;
 }
 
 export interface SettingsPatch {
@@ -349,6 +352,8 @@ export interface SettingsPatch {
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   importTagKeys?: string[];
+  // v0.16: replaces the whole override map — `{}` means "reset all to defaults".
+  shortcuts?: Record<string, string>;
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");

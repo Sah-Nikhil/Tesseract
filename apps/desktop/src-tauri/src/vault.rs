@@ -1,5 +1,6 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -101,6 +102,14 @@ pub struct VaultConfig {
     /// `ai_root`/`set_ai_data_dir`.
     #[serde(default)]
     pub ai_data_dir: Option<String>,
+    /// v0.16 D1: keyboard-shortcut **overrides only** — action id → combo (e.g.
+    /// `{"nav.settings": "Ctrl+9"}`), containing just the rows the user rebound.
+    /// Anything absent falls back to the frontend's `defaultCombo`, so shipping a
+    /// better default later isn't blocked by every config having pinned the old
+    /// one. Deliberately untyped here: the action set lives in the UI layer
+    /// (`src/lib/shortcuts.ts`) and the Rust core never interprets these.
+    #[serde(default)]
+    pub shortcuts: HashMap<String, String>,
 }
 
 fn default_server_port() -> u16 {
@@ -194,6 +203,10 @@ pub struct SettingsPatch {
     /// an empty list is valid (disables mapped-key import entirely).
     #[serde(default)]
     pub import_tag_keys: Option<Vec<String>>,
+    /// v0.16: replaces the whole overrides map (same whole-value semantics as
+    /// `import_tag_keys`) — an empty map is valid and means "all defaults".
+    #[serde(default)]
+    pub shortcuts: Option<HashMap<String, String>>,
 }
 
 #[tauri::command]
@@ -218,6 +231,11 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
             .map(|k| k.trim().to_lowercase())
             .filter(|k| !k.is_empty())
             .collect();
+    }
+    if let Some(v) = patch.shortcuts {
+        // v0.16: whole-map replace. The frontend sends only the rows that differ
+        // from the shipped default (`toOverrides`), so "reset all" is an empty map.
+        cfg.shortcuts = v;
     }
     write_config(&app, &cfg)?;
 
@@ -327,6 +345,8 @@ pub fn choose_vault(
         theme: default_theme(),
         import_tag_keys: default_import_tag_keys(),
         ai_data_dir: ai_dir,
+        // v0.16: no overrides on a fresh Vault — every shortcut is at its default.
+        shortcuts: HashMap::new(),
     };
     write_config(&app, &cfg)?;
 
@@ -515,6 +535,47 @@ mod tests {
         let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
         let cfg: VaultConfig = serde_json::from_str(old).unwrap();
         assert!(cfg.ai_data_dir.is_none());
+    }
+
+    /// v0.16: configs written before `shortcuts` existed deserialize to an empty
+    /// override map (⇒ every shortcut at its shipped default), not an error.
+    #[test]
+    fn v0_16_shortcuts_defaults_empty_on_old_config() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert!(cfg.shortcuts.is_empty());
+    }
+
+    /// v0.16: the patch carries the whole map, and an explicitly empty one is
+    /// meaningful ("reset all to defaults") — distinct from an absent field.
+    #[test]
+    fn v0_16_shortcuts_patch_distinguishes_empty_from_absent() {
+        let set: SettingsPatch =
+            serde_json::from_str(r#"{"shortcuts":{"nav.settings":"Ctrl+9"}}"#).unwrap();
+        assert_eq!(set.shortcuts.unwrap().get("nav.settings").unwrap(), "Ctrl+9");
+
+        let reset: SettingsPatch = serde_json::from_str(r#"{"shortcuts":{}}"#).unwrap();
+        assert_eq!(reset.shortcuts.unwrap().len(), 0);
+
+        let absent: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(absent.shortcuts.is_none());
+    }
+
+    /// v0.16: overrides survive a write/read round-trip through the config file.
+    #[test]
+    fn v0_16_shortcuts_roundtrip_through_config_file() {
+        let tmp = std::env::temp_dir().join(format!("tsr_shortcuts_{}", Uuid::now_v7()));
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("config.json");
+
+        let mut cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        cfg.shortcuts.insert("nav.notes".into(), "Ctrl+Shift+2".into());
+        write_config_to(&path, &cfg).unwrap();
+
+        let back: VaultConfig = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back.shortcuts.get("nav.notes").unwrap(), "Ctrl+Shift+2");
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     /// v0.14.5: `move_ai_tree` relocates both `models/` and `bin/`, leaving

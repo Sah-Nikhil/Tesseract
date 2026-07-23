@@ -161,18 +161,9 @@ export default function Notes({
       { onSuccess: (o) => setSelectedId(o.id) },
     );
 
-  // Ctrl+N → new (tiptap) note
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        newNote();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // v0.16: Ctrl+N used to be a screen-local listener here. It's now the rebindable
+  // `create.note` action, dispatched globally from App.tsx — a shortcut this screen
+  // owned privately could never have honoured a rebind made in Settings.
 
   // useMemo for a stable reference while loading — see Board.tsx's identical
   // comment; this feeds the `filtered` useMemo below and was re-running every

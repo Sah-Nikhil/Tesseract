@@ -43,7 +43,23 @@ Linux, so the Android APK is a CI artifact, not a local one:
   (`failed to deserialize; expected an object-like struct named Specifier`). It's a
   Windows native-binary issue with no local fix; it does not occur on Linux.
 
-Desktop builds fine locally on Windows — only Android is CI-bound.
+Desktop builds fine locally on Windows. Android cannot be built on the Windows host —
+but **WSL2 is a working local alternative**: both walls above are properties of the
+Windows host, not the project, and neither occurs under Linux. See
+`KNOWN_ISSUES.md` § "Local Android builds via WSL2" for the full setup (userspace
+JDK/Node/SDK — WSL sudo needs a password; the repo must live in `$HOME`, never
+`/mnt/c`; and raise WSL's default memory or the OOM killer takes Gradle mid-bundle
+with no error marker). Short version, once set up:
+
+```bash
+wsl -d Ubuntu-24.04
+source ~/env.sh && cd ~/tesseract
+bun run release:android --skip-preflight   # --skip-preflight is mandatory: no Rust in WSL
+cp releases/v*/Tesseract_*.apk /mnt/c/Users/<you>/Downloads/
+```
+
+Useful when GitHub Actions minutes are exhausted (this repo is private, so Actions
+minutes are metered). CI remains the canonical path for tagged releases.
 
 ## One-time setup (already done — kept here for reference / disaster recovery)
 
@@ -107,9 +123,10 @@ Desktop builds locally, so to ship just the installer:
 bun run release:desktop                                  # preflight + Tauri build → releases/v<ver>/
 gh release create v0.2.0 releases\v0.2.0\*.exe --generate-notes
 ```
-`bun run release` (both apps) and `release:android` also exist, but `release:android` only
-works on Linux or via the `subst` workaround above. All accept `--skip-preflight` (skip the
-typecheck+test gate); `release:android` also takes `--allow-debug-signing`.
+`bun run release` (both apps) and `release:android` also exist, but `release:android` does
+not run on the Windows host — use CI, or WSL2 (see the Android section above). All accept
+`--skip-preflight` (skip the typecheck+test gate; **required under WSL**, which has no Rust
+toolchain for `cargo test`); `release:android` also takes `--allow-debug-signing`.
 
 ## Gotchas (learned the hard way — see KNOWN_ISSUES.md § v0.1.0)
 

@@ -297,3 +297,46 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 4. **Drag an extra card into a full box:** fill a box to its current grid capacity (visually touching the bottom edge), then drag one more loose card into it — confirm the box grows immediately to fit the new member, without the card overflowing outside the visible box border.
 5. **Sync filing into an existing full box:** manually pin/unpin objects (or just let Sync classify a batch of similar notes) so a Sync run assigns several new members to a Collection whose box is already near-full — run Sync and confirm the box grows to fit all members after the run, and no card renders outside the box's border.
 6. **Box never shrinks / never moves:** after any of the above grows a box, delete a few members from it (drag out or Move-to elsewhere) — confirm the box stays the same (larger) size rather than shrinking back down, and its top-left corner (position) never changes from any of the above actions.
+
+## v0.16 — Keyboard shortcuts, global paste-to-Inbox & undo
+
+**Navigation & create**
+
+1. **Every screen by keyboard:** from the Board press `Ctrl+1` … `Ctrl+6` and `Ctrl+,` in turn — confirm each lands on Inbox / Notes / Folders / Timeline / Insights / Trash / Settings respectively, and that the left rail's active highlight follows each jump exactly as it does on a click.
+2. **`Ctrl+K`:** still opens the search popup from every screen (this moved from a hardcoded handler into the keymap — confirm nothing regressed).
+3. **`Ctrl+N` from the Board:** confirm it creates a note at the Board's centre *and* navigates to the Notes screen with that new note selected and its editor focused.
+4. **`Ctrl+N` from Settings (or any non-Board screen):** confirm it still creates a note and opens Notes — this is the fallback path, which is a different code path from step 3.
+5. **`Ctrl+Shift+N` / `Ctrl+Shift+B` / `Ctrl+Shift+L` on the Board:** new drawing (opens the drawing editor), new box dialog, new bookmark dialog.
+6. **`Ctrl+/`:** the shortcuts cheat sheet opens, lists all three groups, and closes on Escape.
+
+**Guards — the parts most likely to break silently**
+
+7. **Inside a note, the editor wins:** open a note, type a few words, press `Ctrl+Z` — confirm it undoes your **typing** and does *not* undo whatever you last did on the Board. Then copy some text and press `Ctrl+V` inside the note body — confirm it pastes **into the note**, not into the Inbox as a new Object.
+8. **Typing in a search/filter box:** with the cursor in the Notes filter field, confirm ordinary typing is unaffected and `Ctrl+2`-style nav still works from there.
+9. **Under an open dialog:** open the "New box" dialog (`Ctrl+Shift+B`), then press `Ctrl+1` — confirm **nothing happens** (you stay on the dialog). Navigating out from under an open dialog would leave it orphaned; this guard is a DOM-selector assumption about Radix, see KNOWN_ISSUES § v0.16.
+
+**Paste to Inbox**
+
+10. **Screenshot from a non-Board screen:** copy a screenshot to the clipboard, go to **Settings**, press `Ctrl+V` — confirm a "Pasted image to Inbox" toast with a **View** action, click it, and confirm the image card is on the Board.
+11. **Plain prose (the case that used to be dropped):** copy a paragraph of ordinary text (no URL), press `Ctrl+V` — confirm a **Note** is created containing that text, with line breaks preserved as separate paragraphs. Before v0.16 this was silently ignored.
+12. **URL:** copy `https://example.com`, `Ctrl+V` — confirm a bookmark Object, not a note.
+13. **Board placement is unchanged:** on the Board, paste an image with the viewport centred over an existing box — confirm v0.15.3's behaviour still holds (card lands inside the box, pinned, "Moved · pinned" toast, box grows if full). The paste listener moved to App.tsx; this confirms the Board still owns placement.
+
+**Undo**
+
+14. **Undo a move:** drag a card somewhere, press `Ctrl+Z` — confirm it springs back to its original position and an "Undid: Move" toast appears.
+15. **Undo a move-into-box:** drag a loose card into a box (it pins), `Ctrl+Z` — confirm it returns to its old position **and** is unpinned/removed from that Collection (both halves reversed, label "Undid: Move + file").
+16. **Undo a paste / a create:** `Ctrl+V` an image then `Ctrl+Z` — the card disappears (it's in Trash, recoverable). Same for `Ctrl+N`-created notes and new boxes.
+17. **Undo a delete:** delete a card (context menu → confirm), `Ctrl+Z` — confirm it comes back on the Board.
+18. **Route scoping:** move a card on the Board, then press `Ctrl+2` to go to Notes and press `Ctrl+Z` — confirm you get "Nothing to undo here" and the Board move is **not** reversed. Go back with `Ctrl+1`, press `Ctrl+Z` — now it reverses. (This is the D4 behaviour; if it feels wrong in practice, say so — it's the one decision here most worth revisiting from real use.)
+19. **Repeated undo:** make five moves in a row, press `Ctrl+Z` five times — confirm they reverse in exact reverse order.
+
+**Settings → Keyboard**
+
+20. **Rebind:** Settings → Keyboard, click the combo next to "Go to Settings", press `Ctrl+9` — confirm the row updates, then press `Ctrl+9` from another screen and confirm it navigates. **Restart the app** and confirm the rebind survived.
+21. **Conflict:** try to bind something to `Ctrl+K` — confirm an inline warning names the action already using it ("Open search") and the binding is **not** applied.
+22. **Reserved:** try to bind `Ctrl+C` or a bare letter — confirm both are refused with an explanatory message.
+23. **Escape cancels:** click a row to enter capture mode, press Escape — confirm the row keeps its old binding.
+24. **Resets:** use a row's circular-arrow button to reset one shortcut; then "Reset all to defaults" — confirm the counter reads "All shortcuts are at their defaults" and, after a restart, everything is back to the shipped keymap.
+25. **Paste row is locked:** confirm "Paste clipboard into Inbox" shows a padlock, is greyed, is not clickable, and explains it uses the system paste gesture.
+26. **Cheat sheet reflects rebinds:** after step 20, press `Ctrl+/` and confirm the sheet shows the *new* combo, not the default.
