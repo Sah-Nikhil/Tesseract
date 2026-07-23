@@ -1,0 +1,78 @@
+# Releases — master switch reference
+
+One version counter (`apps/desktop/package.json` etc., synced by `bun run bump`)
+feeds both pipelines — there is no separate "local" or "git" version sequence.
+The only rule either path enforces: the next versionCode must be strictly greater
+than whatever is currently committed. See `local_release.md` (manual/local build)
+and `git-release.md` (CI build) for full detail; this file is just the switch-flip
+sequences between the two.
+
+---
+
+## A. Run local-only (CI off)
+
+- `bun run bump <version>`
+- `git add -A && git commit -m "Release v<version>"`
+- `git push origin main` (needed even locally — WSL's Android build fetches this commit)
+- **Do not** create/push a `v<version>` tag — `release.yml` only triggers on `push: tags: ["v*"]`, so skipping the tag push is the entire "CI off" switch
+- Confirm `scripts/release.secrets.ps1` is filled in
+- `.\scripts\local-release.ps1 -Version <version>`
+- Run the `local_release.md` §6 verification checklist
+- `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --generate-notes` (CI's auto-publish never ran, so this step is still manual)
+- Optional: `cd apps/mobile && bunx eas-cli update --branch production --platform android --message "v<version>"` (CI's `publish-ota` job also never ran)
+
+## B. Switch to git-only (CI), no local build
+
+- `bun run bump <version>`
+- `git add -A && git commit -m "Release v<version>"`
+- `git push origin main`
+- `git tag -a v<version> -m "Release v<version>"`
+- `git push origin v<version>` — this is the entire trigger
+- Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself) → `publish-ota` (auto EAS update, non-fatal if it fails)
+- The macOS (Apple Silicon `.dmg`) build runs here too, automatically — **best-effort only** (`continue-on-error`, ADR-0019): a Mac failure never blocks the Windows + Android release, and its artifact just doesn't appear if it failed. This is the **only** way to get a Mac build — there's no local-mode equivalent (mode A doesn't produce one)
+- The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see KNOWN_ISSUES.md § "macOS (Apple Silicon)")
+- Nothing to run locally — no `scripts/release.secrets.ps1`, no WSL, no `local-release.ps1` involved; CI has its own copies of every secret
+- Download the published APK for the manual smoke checklist (`mobile_test.md` / `user_test.md`) — CI can't sideload it for you
+
+## C. Switch back from git to local
+
+- No structural difference from **A** — same steps, run again
+- Only check first: did any git-only release leave a **pushed** tag you don't want CI to silently re-run? (It won't re-trigger on its own — `release.yml` only fires on a *new* tag push — but confirm you're not about to push an old tag by habit)
+- If you kept local releases tag-less (per **A**'s advice), there's nothing to reconcile — just resume the **A** sequence for the next version
+
+## D. Run git workflow with local also on (local build as a rehearsal before CI ships)
+
+- `bun run bump <version>`
+- `git add -A && git commit -m "Release v<version>"`
+- `git push origin main`
+- `.\scripts\local-release.ps1 -Version <version>` — build and sanity-check locally (installer runs, APK sideloads, signing verifies) but **do not run `gh release create`** in this mode
+- Once satisfied: `git tag -a v<version> -m "Release v<version>"` then `git push origin v<version>` — CI now does its own from-scratch build and is the one that actually publishes
+- The local build in this mode is a dry run only — CI doesn't reuse its artifacts, it rebuilds independently from the same source commit
+
+---
+
+## Pros / cons
+
+| Mode | Pros | Cons |
+|---|---|---|
+| **A — Local only** | Works with zero Actions minutes; full control/visibility over each step; fastest to iterate on a signing or packaging bug (no push-and-wait) | Every step manual, including publish + OTA; ties up your machine for the ~20-40 min Android build; WSL setup is a prerequisite; easy to forget a step (`.sig` copy, `latest.json`) that CI does for free |
+| **B — Git only** | Fully automated (build, publish, OTA); matches what a future collaborator or CI-only setup expects; runner disk/RAM is GitHub's problem, not yours; `preflight` re-verifies tag == committed version before anything builds | Costs Actions minutes; a red run means waiting on GitHub before you learn about it; can't watch/interrupt a build as it happens; still requires manual sideload for phone verification |
+| **C — Back to local** | Same as A — no extra cost to switching | Only real risk is muscle memory: pushing a stale local tag out of habit and triggering an unintended CI run |
+| **D — Both, local as rehearsal** | Catches signing/packaging problems before they're public; CI still ends up the canonical published artifact | Doing the build twice costs the most total time; must remember to skip `gh release create` locally or risk a confusing double-publish to the same tag |
+
+## Versioning — the actual answer to "do I need to skip versions?"
+
+**No.** Both pipelines read the *same* committed `apps/desktop/package.json` /
+`tauri.conf.json` / `Cargo.toml` / mobile `package.json` / `app.json` — there's one
+version counter, not one per pipeline. `bun run bump` enforces "strictly greater than
+whatever's currently committed" regardless of whether the *previous* release was
+built locally, on CI, or not published at all. Switching pipelines back and forth
+never requires reserving or skipping a version.
+
+The one real collision: **republishing the exact same version through the other
+pipeline** after it's already been published once. `gh release create` errors if
+the tag's release already exists; CI's `publish` step (`softprops/action-gh-release`)
+will instead update an existing release of the same tag, silently overwriting
+whatever you hand-published earlier. If you need a genuine do-over, bump to a new
+patch version rather than re-running the other pipeline against a version you
+already shipped.

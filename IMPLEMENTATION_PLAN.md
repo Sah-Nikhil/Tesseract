@@ -39,6 +39,8 @@ tesseract/
 
 `apps/mobile` starts as a copy/fork of the Diktafone project structure (ADR-0011) with Convex/Clerk stripped out and replaced with local SQLite + the sync API client from `packages/shared`.
 
+**Desktop Tauri config is split per-platform (ADR-0019).** `apps/desktop/src-tauri/tauri.conf.json` is the shared base; two sibling override files sit next to it — `tauri.windows.conf.json` (`bundle.targets: ["nsis"]`, preserving ADR-0015's deliberate Windows-only NSIS choice) and `tauri.macos.conf.json` (`["dmg"]`, for the aarch64 macOS CI build). Tauri v2's CLI auto-merges the override for the host OS at build time, so the base file's `bundle.targets` is `"all"` (inert on its own — pinned per platform by whichever override matches). The macOS build is CI-only, ad-hoc-signed, and best-effort (`continue-on-error`) — see ADR-0019 and `git-release.md` for the job graph; the updater `latest.json` gains a `darwin-aarch64` key alongside `windows-x86_64`.
+
 ---
 
 ## Core schema (SQLite)

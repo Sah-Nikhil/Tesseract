@@ -15,9 +15,15 @@ runs on the tag:
   `apps/desktop/package.json`'s version.
 - **build-desktop** (windows): Tauri NSIS installer.
 - **build-mobile** (ubuntu): `assembleRelease` → signed APK.
-- **publish**: a GitHub Release with both artifacts + auto-generated notes — **only if
-  BOTH builds succeed.** A red mobile build blocks the whole release, desktop included
-  (self-protecting: a broken APK can't ship a half-release).
+- **build-desktop-mac** (macos): Tauri aarch64 `.dmg` + updater artifact. **Best-effort
+  (`continue-on-error`)** — a Mac build failure never blocks the release; **ad-hoc-signed
+  only**, no notarization (ADR-0019); reuses the *same* Tauri updater secrets as
+  build-desktop (no new secret). CI-only — there's no local Mac build path at all.
+- **publish**: a GitHub Release with both **required** artifacts + auto-generated notes —
+  **only if the Windows AND Android builds succeed.** A red mobile build blocks the whole
+  release, desktop included (self-protecting: a broken APK can't ship a half-release). The
+  Mac artifact rides along if `build-desktop-mac` produced one, and is skipped silently if
+  it didn't; `latest.json` gains a `darwin-aarch64` key **conditionally** for the same reason.
 
 So the normal release is just **bump → commit → tag → push**. CI does the rest.
 

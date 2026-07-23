@@ -34,3 +34,6 @@ keystore.properties
 .updater-key
 *.updater-key
 tesseract-updater.key*
+
+# Local-release orchestrator secrets (paths + passwords) — see scripts/release.secrets.example.ps1
+scripts/release.secrets.ps1

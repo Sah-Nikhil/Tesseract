@@ -114,6 +114,62 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
             apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
 
+  # Best-effort, experimental macOS (Apple Silicon) add-on. Deliberately NOT
+  # gating the release: continue-on-error means a Mac build failure reports as
+  # success to the `publish` job's `needs:`, so the Windows + Android release
+  # that already works can never be blocked by this. No Mac hardware exists in
+  # this project — this job only ever runs on GitHub's macos runner, never
+  # locally. Unsigned by any Apple cert (no $99/yr Developer account); it's
+  # ad-hoc signed only (tauri.macos.conf.json's bundle.macOS.signingIdentity
+  # "-"), which is the minimum Apple Silicon needs to launch at all — end users
+  # still must right-click -> Open on first run to get past Gatekeeper.
+  build-desktop-mac:
+    name: Build macOS app (Apple Silicon, ad-hoc signed)
+    needs: preflight
+    # macos-latest is Apple-Silicon (aarch64) now that GitHub deprecated the
+    # Intel macos runners; the build below pins the aarch64-apple-darwin target
+    # explicitly regardless, so this stays aarch64-only even if that shifts.
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The runner's host toolchain is already aarch64-apple-darwin, but
+          # pin it explicitly so `--target aarch64-apple-darwin` never misses.
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          # Own key (no ci.yml mac job warms a shared one); rust-cache already
+          # scopes by runner OS/arch so this can't collide with build-desktop.
+          shared-key: rust-desktop-mac
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      # tauri.macos.conf.json pins targets to dmg + ad-hoc signing; the base
+      # config's createUpdaterArtifacts: true still emits the updater
+      # .app.tar.gz(.sig) alongside the .dmg. Same minisign key/password as
+      # build-desktop signs that tarball so the auto-updater can verify it
+      # against the pubkey in tauri.conf.json.
+      - run: bun --cwd=apps/desktop run tauri build --target aarch64-apple-darwin
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # .dmg is the first-install download; .app.tar.gz(+.sig) is the updater
+      # artifact publish wires into latest.json's darwin-aarch64 entry.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-dmg-mac
+          if-no-files-found: warn
+          path: |
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+
   build-mobile:
     name: Build Android release APK
     needs: preflight
@@ -205,7 +261,10 @@ jobs:
           path: apps/mobile/android/app/build/outputs/apk/release/Tesseract_*_android.apk
 
   publish:
-    needs: [build-desktop, build-mobile]
+    # build-desktop-mac is continue-on-error, so a failed Mac build still
+    # reports success here and never blocks the release; when it does produce
+    # artifacts, the latest.json step below picks up its darwin-aarch64 entry.
+    needs: [build-desktop, build-desktop-mac, build-mobile]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -218,18 +277,37 @@ jobs:
       # the (stable, versioned) GitHub asset URL.
       - name: Generate updater latest.json
         run: |
-          SIG=$(cat dist/*-setup.exe.sig)
-          EXE=$(basename $(ls dist/*-setup.exe))
           VERSION=${GITHUB_REF_NAME#v}
+          WIN_SIG=$(cat dist/*-setup.exe.sig)
+          WIN_EXE=$(basename $(ls dist/*-setup.exe))
+          # Windows entry — always present (build-desktop is not continue-on-error).
+          PLATFORMS=$(cat <<EOF
+                "windows-x86_64": {
+                  "signature": "$WIN_SIG",
+                  "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${WIN_EXE}"
+                }
+          EOF
+          )
+          # macOS (Apple Silicon) entry — appended ONLY if the continue-on-error
+          # build-desktop-mac job actually produced the updater tarball + its sig
+          # (it may have failed and produced nothing). The url points at the
+          # .app.tar.gz updater artifact, NOT the .dmg (the .dmg is first-install
+          # only). Keeps the manifest a valid Windows-only shape when Mac is absent.
+          if ls dist/*.app.tar.gz >/dev/null 2>&1 && ls dist/*.app.tar.gz.sig >/dev/null 2>&1; then
+            MAC_SIG=$(cat dist/*.app.tar.gz.sig)
+            MAC_TAR=$(basename $(ls dist/*.app.tar.gz))
+            PLATFORMS="$PLATFORMS,
+                \"darwin-aarch64\": {
+                  \"signature\": \"$MAC_SIG\",
+                  \"url\": \"https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${MAC_TAR}\"
+                }"
+          fi
           cat > dist/latest.json <<EOF
           {
             "version": "$VERSION",
             "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "platforms": {
-              "windows-x86_64": {
-                "signature": "$SIG",
-                "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${EXE}"
-              }
+          $PLATFORMS
             }
           }
           EOF
