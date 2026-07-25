@@ -64,40 +64,90 @@ Copy-Item $sigFile.FullName $releaseDir
 Write-Host "Copied $($sigFile.Name) -> $releaseDir"
 
 # --- 2. Android APK (WSL2) -----------------------------------------------------
-Step "Android: syncing WSL2 repo + copying signing material"
+# Every WSL step below runs as ONE bash script file, not a `wsl -- bash -c "..."`
+# one-liner: wsl.exe reconstructs a shell command line from its arguments before
+# handing them to the distro, and that reparse mangles embedded quotes/backslashes
+# (hit twice already — a path's backslashes got eaten, then a version-check line's
+# nested quotes broke bash's own parsing). Writing a real .sh file sidesteps the
+# Windows<->WSL argument bridge entirely: every value below is substituted into
+# plain text by PowerShell before the file is ever written, so nothing crosses
+# that boundary as a shell-reparsed argument.
 
 function ToWslPath($winPath) {
-  (wsl -d $WslDistro -- wslpath -u $winPath).Trim()
+  # Pure-PowerShell conversion (no wsl.exe round-trip) for the same reason.
+  # GetFullPath also resolves any ..\ segments (e.g. scripts\..\apps\...).
+  $full = [System.IO.Path]::GetFullPath($winPath)
+  $drive = $full.Substring(0, 1).ToLower()
+  $rest = $full.Substring(2) -replace '\\', '/'
+  "/mnt/$drive$rest"
 }
 
 $wslKeystoreSrc = ToWslPath $AndroidKeystorePath
 $wslPropsSrc = ToWslPath $AndroidPropertiesPath
+$wslReleaseDirWin = ToWslPath $releaseDir
+$apkName = "Tesseract_${Version}_android.apk"
 
-wsl -d $WslDistro -- bash -c "cd $WslRepoPath && git fetch origin && git checkout main && git merge --ff-only origin/main"
-if ($LASTEXITCODE -ne 0) { Fail "WSL repo sync failed — resolve manually (wsl -d $WslDistro, cd $WslRepoPath, git status)." }
+# Exit codes: 10 = repo sync failed, 11 = version mismatch after sync,
+# 12 = APK came out debug-signed. Anything else = whatever the failing command
+# (bun/gradlew/cp) returned, under `set -e`.
+$androidScript = @'
+#!/usr/bin/env bash
+set -euo pipefail
+source ~/env.sh
+cd __WSL_REPO_PATH__
 
-$wslVersion = (wsl -d $WslDistro -- bash -c "grep -m1 '\"version\"' $WslRepoPath/apps/mobile/package.json | grep -oE '[0-9]+\.[0-9]+\.[0-9]+'").Trim()
-if ($wslVersion -ne $Version) { Fail "WSL repo is at version $wslVersion after sync, not $Version. Push your bump commit to origin/main first." }
+echo "=== Android: syncing WSL2 repo + copying signing material ==="
+if ! git fetch origin || ! git checkout main || ! git merge --ff-only origin/main; then
+  exit 10
+fi
 
-wsl -d $WslDistro -- bash -c "cp '$wslKeystoreSrc' $WslRepoPath/apps/mobile/android/app/tesseract-release.keystore"
-wsl -d $WslDistro -- bash -c "cp '$wslPropsSrc' $WslRepoPath/apps/mobile/android/keystore.properties"
+WSLVER=$(grep -m1 '"version"' apps/mobile/package.json | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+if [ "$WSLVER" != "__VERSION__" ]; then
+  echo "WSL repo is at version $WSLVER after sync, not __VERSION__." >&2
+  exit 11
+fi
 
-Step "Android: building signed APK (this can take 20-40 minutes)"
-wsl -d $WslDistro -- bash -c "source ~/env.sh && cd $WslRepoPath && bun run release:android --skip-preflight"
-if ($LASTEXITCODE -ne 0) { Fail "release:android failed in WSL." }
+cp "__KEYSTORE_SRC__" apps/mobile/android/app/tesseract-release.keystore
+cp "__PROPS_SRC__" apps/mobile/android/keystore.properties
 
-Step "Android: verifying release signature"
-$apkWslPath = "$WslRepoPath/releases/v$Version/Tesseract_${Version}_android.apk"
-$verifyScript = 'source ~/env.sh && APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1) && "$APKSIGNER" verify --print-certs "$1"'
-$verifyOutput = wsl -d $WslDistro -- bash -c $verifyScript _ $apkWslPath
-Write-Host $verifyOutput
-if ($verifyOutput -match "CN=Android Debug") {
-  Fail "APK is DEBUG-signed, not release-signed — keystore.properties wasn't picked up. Check the WSL copy step above."
+echo "=== Android: building signed APK (this can take 20-40 minutes) ==="
+bun run release:android --skip-preflight
+
+echo "=== Android: verifying release signature ==="
+APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+VERIFY_OUT=$("$APKSIGNER" verify --print-certs "releases/v__VERSION__/__APK_NAME__")
+echo "$VERIFY_OUT"
+if echo "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
+  exit 12
+fi
+
+echo "Copying APK back to Windows..."
+cp "releases/v__VERSION__/__APK_NAME__" "__RELEASE_DIR_WIN__"
+'@
+$androidScript = $androidScript -replace "`r`n", "`n"
+$androidScript = $androidScript.Replace("__WSL_REPO_PATH__", $WslRepoPath)
+$androidScript = $androidScript.Replace("__VERSION__", $Version)
+$androidScript = $androidScript.Replace("__KEYSTORE_SRC__", $wslKeystoreSrc)
+$androidScript = $androidScript.Replace("__PROPS_SRC__", $wslPropsSrc)
+$androidScript = $androidScript.Replace("__APK_NAME__", $apkName)
+$androidScript = $androidScript.Replace("__RELEASE_DIR_WIN__", $wslReleaseDirWin)
+
+$androidScriptWinPath = Join-Path $env:TEMP "tesseract-local-release-android.sh"
+[System.IO.File]::WriteAllText($androidScriptWinPath, $androidScript)
+$androidScriptWslPath = ToWslPath $androidScriptWinPath
+
+wsl -d $WslDistro -- bash $androidScriptWslPath
+$androidExit = $LASTEXITCODE
+Remove-Item $androidScriptWinPath -ErrorAction SilentlyContinue
+
+switch ($androidExit) {
+  0  { }
+  10 { Fail "WSL repo sync failed — resolve manually (wsl -d $WslDistro, cd $WslRepoPath, git status)." }
+  11 { Fail "WSL repo is at the wrong version after sync — push your bump commit to origin/main first." }
+  12 { Fail "APK is DEBUG-signed, not release-signed — keystore.properties wasn't picked up. Check the WSL copy step above." }
+  default { Fail "Android WSL build script failed (exit $androidExit) — see output above." }
 }
 
-Write-Host "Copying APK back to Windows..."
-$wslReleaseDirWin = ToWslPath $releaseDir
-wsl -d $WslDistro -- bash -c "cp $WslRepoPath/releases/v$Version/*.apk '$wslReleaseDirWin'"
 if (-not (Test-Path (Join-Path $releaseDir "Tesseract_${Version}_android.apk"))) {
   Fail "APK did not land in $releaseDir"
 }

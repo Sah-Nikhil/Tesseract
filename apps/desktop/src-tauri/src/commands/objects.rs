@@ -8,7 +8,7 @@ use uuid::Uuid;
 /// Column list, in the exact order `row_to_object` reads. Every query reuses this.
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
-    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format";
+    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms";
 
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -37,6 +37,7 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         deleted_at: row.get(15)?,
         ai_enriched_by: row.get(16)?,
         content_format: row.get(17)?,
+        duration_ms: row.get(18)?,
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -314,8 +315,8 @@ pub(crate) fn upsert_object_core(
     let content_format = input.content_format.as_deref().unwrap_or("tiptap");
     conn.execute(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
-         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
          ON CONFLICT(id) DO UPDATE SET \
          type = excluded.type, title = excluded.title, content = excluded.content, \
          source = excluded.source, modified_at = excluded.modified_at, \
@@ -327,7 +328,8 @@ pub(crate) fn upsert_object_core(
          ai_summary = CASE WHEN objects.ai_enriched_by = 'desktop' THEN objects.ai_summary \
                            ELSE COALESCE(excluded.ai_summary, objects.ai_summary) END, \
          ai_enriched_by = CASE WHEN objects.ai_enriched_by = 'desktop' THEN objects.ai_enriched_by \
-                               ELSE COALESCE(excluded.ai_enriched_by, objects.ai_enriched_by) END \
+                               ELSE COALESCE(excluded.ai_enriched_by, objects.ai_enriched_by) END, \
+         duration_ms = COALESCE(excluded.duration_ms, objects.duration_ms) \
          WHERE excluded.modified_at >= objects.modified_at",
         params![
             input.id,
@@ -344,6 +346,7 @@ pub(crate) fn upsert_object_core(
             input.ai_summary,
             input.ai_enriched_by,
             content_format,
+            input.duration_ms,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -766,6 +769,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ai_sourced, 2, "D7: mobile draft tags must carry source='ai'");
+    }
+
+    /// v0.16.1: `durationMs` survives the push, and a later push that omits it (an
+    /// older client, or any edit that doesn't re-send it) must COALESCE rather than
+    /// blank the stored value — the phone is the only writer of this column.
+    #[test]
+    fn v0_16_1_upsert_stores_duration_and_never_clears_it() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        let with_duration = IncomingObject {
+            id: id.clone(),
+            r#type: "voice_memo".to_string(),
+            content: Some("transcript".to_string()),
+            source: "capture_stream".to_string(),
+            created_at: 100,
+            modified_at: 100,
+            duration_ms: Some(42_000),
+            ..Default::default()
+        };
+        let stored = upsert_object_core(&v.conn, &with_duration).unwrap();
+        assert_eq!(stored.duration_ms, Some(42_000));
+
+        let without = IncomingObject {
+            modified_at: 200,
+            duration_ms: None,
+            ..with_duration
+        };
+        let after = upsert_object_core(&v.conn, &without).unwrap();
+        assert_eq!(
+            after.duration_ms,
+            Some(42_000),
+            "a push that omits durationMs must not blank the stored length"
+        );
     }
 
     /// v0.12 D5: once the desktop pass has refined an object (`ai_enriched_by='desktop'`),

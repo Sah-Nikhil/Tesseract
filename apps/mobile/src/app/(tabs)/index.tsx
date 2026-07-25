@@ -75,17 +75,21 @@ export default function StreamScreen() {
   // D4/§5.7: lazy download on first render — resolves to a local URI once the
   // file's on disk (immediately for a just-captured photo; a beat later for one
   // pulled from the desktop, since it fetches metadata + bytes on demand).
-  const imageIds = objects.filter((o) => o.type === 'image').map((o) => o.id);
+  // v0.16.1: voice memos join images here — the bubble's audio player needs the
+  // same lazily-downloaded primary-attachment path (the kept AAC copy). A memo
+  // recorded on this phone already has it locally; one pulled from the desktop
+  // downloads on first render, same as a photo.
+  const mediaIds = objects.filter((o) => o.type === 'image' || o.type === 'voice_memo').map((o) => o.id);
   const { data: attachmentPaths = {} } = useQuery({
-    queryKey: [...STREAM_QUERY_KEY, 'attachments', imageIds.join(',')],
+    queryKey: [...STREAM_QUERY_KEY, 'attachments', mediaIds.join(',')],
     queryFn: async () => {
       const db = await getDb();
       const entries = await Promise.all(
-        imageIds.map(async (id) => [id, await ensureAttachmentDownloaded(db, id)] as const),
+        mediaIds.map(async (id) => [id, await ensureAttachmentDownloaded(db, id)] as const),
       );
       return Object.fromEntries(entries);
     },
-    enabled: imageIds.length > 0,
+    enabled: mediaIds.length > 0,
     refetchInterval: 4000, // retries a failed/pending download alongside the stream refetch
   });
 
@@ -130,17 +134,25 @@ export default function StreamScreen() {
     async (localAudioPath: string, wavPath: string, durationMs: number) => {
       const db = await getDb();
       const objectId = uuidv7();
-      const minutes = Math.floor(durationMs / 60000);
-      const seconds = Math.round((durationMs % 60000) / 1000);
       await createCapture(db, {
         id: objectId,
         type: 'voice_memo',
-        title: `Voice memo (${minutes}:${seconds.toString().padStart(2, '0')})`,
+        // Deliberately null, NOT a "Voice memo (0:12)" placeholder: `title` is the
+        // user-owned field and wins over `ai_title` everywhere it's displayed
+        // (objectLabel/titleFor on desktop, the same chain on mobile), so writing a
+        // placeholder there permanently masked the title the mold step produces.
+        // Null ⇒ the type label shows until mold lands, then the AI title does, and
+        // a rename still overrides both (D4/D11's ai-vs-user-owned split).
+        title: null,
         content: null,
         // v0.12 D3: queues the on-device transcribe→mold pipeline immediately —
         // wavPath is the transcription input, deleted once whisper.rn has run.
         wavPath,
         pendingPipeline: 'transcribe',
+        // v0.16.1: the recorded length, shown next to the memo on both apps and
+        // pushed with the row (the duration the old placeholder title carried,
+        // now a real field instead of a string baked into `title`).
+        durationMs,
       });
       await createLocalAttachment(db, { id: uuidv7(), objectId, localPath: localAudioPath, mimeType: 'audio/m4a' });
       refresh();
@@ -192,7 +204,7 @@ export default function StreamScreen() {
           ) : (
             <CaptureBubble
               object={item.object}
-              imageUri={attachmentPaths[item.object.id] ?? null}
+              attachmentUri={attachmentPaths[item.object.id] ?? null}
               onRetryPipeline={onRetryPipeline}
             />
           )

@@ -8,6 +8,11 @@ import type { TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
 import { useIconMuted } from '@/components/ui/primitives';
+import {
+  RenameTitleDialog,
+  renameTargetFor,
+  type RenameTarget,
+} from '@/components/ui/rename-title-dialog';
 import { getDb } from '@/db';
 import {
   type CollectionWithCount,
@@ -38,26 +43,34 @@ function FolderRow({ collection, onPress }: { collection: CollectionWithCount; o
 
 function MemberList({ objects }: { objects: TesseractObject[] }) {
   const router = useRouter();
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   return (
-    <FlatList
-      data={objects}
-      keyExtractor={(o) => o.id}
-      renderItem={({ item }) => (
-        <Pressable
-          onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
-          className="px-4 py-3 border-b border-border"
-        >
-          <Text className="text-foreground" numberOfLines={1}>
-            {item.title || item.aiTitle || `(${item.type})`}
-          </Text>
-        </Pressable>
-      )}
-      ListEmptyComponent={
-        <View className="items-center justify-center py-16">
-          <Text className="text-muted-foreground">Nothing here.</Text>
-        </View>
-      }
-    />
+    <>
+      <FlatList
+        data={objects}
+        keyExtractor={(o) => o.id}
+        renderItem={({ item }) => (
+          // Long-press renames (v0.16.1), same gesture as the Timeline's rows.
+          <Pressable
+            onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
+            onLongPress={() => setRenameTarget(renameTargetFor(item))}
+            delayLongPress={350}
+            accessibilityHint="Press and hold to rename"
+            className="px-4 py-3 border-b border-border"
+          >
+            <Text className="text-foreground" numberOfLines={1}>
+              {item.title || item.aiTitle || `(${item.type})`}
+            </Text>
+          </Pressable>
+        )}
+        ListEmptyComponent={
+          <View className="items-center justify-center py-16">
+            <Text className="text-muted-foreground">Nothing here.</Text>
+          </View>
+        }
+      />
+      <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
+    </>
   );
 }
 

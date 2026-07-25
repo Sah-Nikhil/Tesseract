@@ -33,6 +33,10 @@ export interface TesseractObject {
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016
+  // v0.16.1: recorded length in ms, set by the phone on a Voice Memo capture and
+  // pushed with it. null for every other Object Type, and for memos recorded before
+  // the column existed (deliberately not backfilled — see 0006_duration.sql).
+  durationMs: number | null;
   // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
   // (`list_since_core`'s enriched response) — absent (not present as a key at all,
   // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning

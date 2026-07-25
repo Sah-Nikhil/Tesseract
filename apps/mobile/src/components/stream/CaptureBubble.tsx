@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import type { TesseractObject } from '@tesseract/shared';
+import { formatDuration, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, useCSSVariable } from '@/tw';
+import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
 import { parseStage } from '@/ai/pipelineStage';
@@ -26,13 +27,18 @@ function bubbleText(object: TesseractObject): string {
   return flat || '(empty)';
 }
 
-/** "🎙️ Voice memo" header row, now an icon + label (matches the bubble's text color). */
-function VoiceMemoLabel() {
+/** "🎙️ Voice memo" header row, now an icon + label (matches the bubble's text color).
+ *  v0.16.1: carries the recorded length — this is the "duration + pending-transcript
+ *  state" the v0.11 D6 bubble spec asked for, which until now only existed as a
+ *  string baked into the Object's title. */
+function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
   const color = useCSSVariable('--foreground');
+  const duration = formatDuration(durationMs);
   return (
     <View className="flex-row items-center gap-1.5">
       <Ionicons name="mic" size={16} color={color} />
       <Text className="text-foreground">Voice memo</Text>
+      {duration && <Text className="text-muted-foreground text-xs">{duration}</Text>}
     </View>
   );
 }
@@ -56,9 +62,11 @@ function NoteLabel() {
 // primaryCollectionId set — ReplyBubble below, unchanged since v0.11).
 function VoiceMemoBubble({
   object,
+  audioUri,
   onRetryPipeline,
 }: {
   object: StreamObject;
+  audioUri: string | null;
   onRetryPipeline?: (id: string) => void;
 }) {
   const router = useRouter();
@@ -74,7 +82,7 @@ function VoiceMemoBubble({
     if (failed) {
       return (
         <BubbleContent onPress={() => onRetryPipeline?.(object.id)} accessibilityLabel="Retry">
-          <VoiceMemoLabel />
+          <VoiceMemoLabel durationMs={object.durationMs} />
           <Text className="text-destructive text-xs mt-1">
             {step === 'transcribe' ? 'Transcription' : 'Drafting'} failed — Tap to retry
           </Text>
@@ -86,7 +94,7 @@ function VoiceMemoBubble({
     if (!modelReady) {
       return (
         <BubbleContent onPress={() => router.push('/settings')} accessibilityLabel="Set up transcription">
-          <VoiceMemoLabel />
+          <VoiceMemoLabel durationMs={object.durationMs} />
           <Text className="text-muted-foreground text-xs mt-1">Tap to set up transcription</Text>
         </BubbleContent>
       );
@@ -94,7 +102,7 @@ function VoiceMemoBubble({
 
     return (
       <BubbleContent>
-        <VoiceMemoLabel />
+        <VoiceMemoLabel durationMs={object.durationMs} />
         <Text className="text-muted-foreground text-xs mt-1">
           {step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
         </Text>
@@ -105,7 +113,8 @@ function VoiceMemoBubble({
   // No pipeline in flight: either done (mobile_draft/desktop) or never started.
   return (
     <BubbleContent>
-      <VoiceMemoLabel />
+      <VoiceMemoLabel durationMs={object.durationMs} />
+      <AudioPlayer uri={audioUri} durationMs={object.durationMs} />
       <Text className="text-muted-foreground text-xs mt-1">
         {object.content ? flattenTiptap(object.content) : 'Transcription pending…'}
       </Text>
@@ -130,21 +139,23 @@ function VoiceMemoBubble({
 // — there is no separate "message" model. Renderer chosen by `type`.
 function CaptureBody({
   object,
-  imageUri,
+  attachmentUri,
   syncState,
   onRetryPipeline,
 }: {
   object: StreamObject;
-  imageUri: string | null;
+  // v0.16.1: was `imageUri` — the same lazily-downloaded primary-attachment path
+  // now also feeds the voice memo's audio player, so the name is type-neutral.
+  attachmentUri: string | null;
   syncState: SyncState;
   onRetryPipeline?: (id: string) => void;
 }) {
   switch (object.type) {
     case 'image':
       // The Attachment's veil is where an image's mobile→desktop progress shows.
-      return <Attachment imageUri={imageUri} syncState={syncState} />;
+      return <Attachment imageUri={attachmentUri} syncState={syncState} />;
     case 'voice_memo':
-      return <VoiceMemoBubble object={object} onRetryPipeline={onRetryPipeline} />;
+      return <VoiceMemoBubble object={object} audioUri={attachmentUri} onRetryPipeline={onRetryPipeline} />;
     case 'note':
       return (
         <BubbleContent>
@@ -205,11 +216,11 @@ function ReplyBubble({ object }: { object: TesseractObject }) {
 
 export function CaptureBubble({
   object,
-  imageUri,
+  attachmentUri,
   onRetryPipeline,
 }: {
   object: StreamObject;
-  imageUri: string | null;
+  attachmentUri: string | null;
   onRetryPipeline?: (id: string) => void;
 }) {
   const syncState = deriveSyncState(object.needsPush, object.attachmentPending);
@@ -223,7 +234,7 @@ export function CaptureBubble({
         <Bubble align="end" variant={failed ? 'destructive' : 'secondary'}>
           <CaptureBody
             object={object}
-            imageUri={imageUri}
+            attachmentUri={attachmentUri}
             syncState={syncState}
             onRetryPipeline={onRetryPipeline}
           />

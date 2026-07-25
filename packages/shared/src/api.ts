@@ -41,6 +41,10 @@ export type IncomingObject = Pick<
   aiSummary?: string | null;
   aiEnrichedBy?: 'mobile_draft' | null;
   draftTags?: string[];
+  // v0.16.1: the memo's recorded length. Only a voice_memo push sets it; the server
+  // COALESCEs, so omitting it (an older client, or any non-memo capture) never
+  // clears a stored value.
+  durationMs?: number | null;
 };
 
 // --- PATCH /objects/:id (D8) ---

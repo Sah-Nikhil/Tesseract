@@ -340,3 +340,58 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 24. **Resets:** use a row's circular-arrow button to reset one shortcut; then "Reset all to defaults" — confirm the counter reads "All shortcuts are at their defaults" and, after a restart, everything is back to the shipped keymap.
 25. **Paste row is locked:** confirm "Paste clipboard into Inbox" shows a padlock, is greyed, is not clickable, and explains it uses the system paste gesture.
 26. **Cheat sheet reflects rebinds:** after step 20, press `Ctrl+/` and confirm the sheet shows the *new* combo, not the default.
+
+---
+
+## v0.16.1 — Voice memo titles (AI-generated, and editable)
+
+**What changed:** a voice memo captured on the phone no longer stores the placeholder
+`Voice memo (0:12)` as its title, so the AI-generated title (the phone's mold draft
+first, then this app's own `title_summary` refinement) is what actually shows. Existing
+memos are fixed by a one-time migration on first launch. Cards can now be renamed.
+
+1. **Migration on upgrade:** launch this build on your existing Vault, go to the Inbox.
+   Every voice-memo card that used to read `Voice memo (m:ss)` should now show a real
+   title (or, if it never got enriched, the bare type label `voice memo` — see step 2).
+   **Anything you renamed by hand must be untouched** — that's the one thing the
+   migration could get wrong and can't be undone.
+2. **Backfill:** leave the app open a minute. A memo left showing `voice memo` has no
+   `ai_title` yet; `enqueue_backlog` runs at every start, so its title should appear
+   after the generative job drains (Settings → AI shows model state if nothing happens).
+3. **New capture, end to end:** record a memo on the phone, wait for the pipeline
+   ("Transcribing…" → "Drafting title & tags…"), then Sync — confirm the card on the
+   Inbox arrives with the phone's draft title and later sharpens into the desktop's
+   refined one (`ai_enriched_by` goes `mobile_draft` → `desktop`).
+4. **Rename:** right-click a voice-memo card → **Rename**. The field is pre-filled with
+   the title currently shown. Change it, confirm — the card updates immediately.
+5. **Rename survives enrichment:** run **Sync** after step 4 — your title must stay.
+   (Background jobs write `ai_title` only; `title` is yours.)
+6. **Clear to revert:** rename the same card again, delete everything in the field, and
+   confirm — **Rename** should still be clickable with an empty box, and the card should
+   fall back to the AI title.
+7. **Not on notes:** right-click a *note* card — there should be no Rename item (a note's
+   card title comes from its first heading; renaming it there would do nothing visible).
+8. **Other prompts unchanged:** New box / Rename box / Add bookmark must all still refuse
+   an empty value (the empty-allowed behaviour is opt-in, rename-only).
+
+**Duration + audio playback (v0.16.1 parts 3-4)**
+
+9. **Duration on the card:** record a memo on the phone, sync — the Inbox card's meta
+   row (under the title, next to the type icon) should read e.g. `voice memo · 0:42`.
+   Memos recorded before this build show no duration at all; that's expected, the
+   column isn't backfilled.
+10. **Duration in the Inspector:** right-click that card → **Inspector**. The metadata
+    line under the title should read `voice_memo · 0:42 · Created … · Modified …`.
+11. **Playback:** the Inspector should now have an **Audio** section with a player.
+    Press play — confirm it actually plays, the scrubber moves, and seeking works.
+    This is the one most likely to fail silently: if the player renders but refuses to
+    play, that's the Tauri asset-scope problem (same class as v0.15's image-preview
+    bug), not a missing file.
+12. **Player length vs stored duration:** confirm the player's own total (right of the
+    scrubber) matches the duration shown in the header. A mismatch means the
+    recorder's number and the encoded file disagree — worth reporting.
+13. **Non-memo objects are unchanged:** open the Inspector on a note and an image —
+    neither should show an Audio section or a duration anywhere.
+14. **A memo with no audio yet:** if you have a memo whose attachment hasn't synced,
+    the Audio section should say "No audio synced for this memo yet" rather than
+    rendering a broken player.

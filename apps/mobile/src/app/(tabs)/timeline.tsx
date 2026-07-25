@@ -1,14 +1,19 @@
-import type React from 'react';
+import React, { useState } from 'react';
 import { SectionList, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { FadeInDown } from 'react-native-reanimated';
-import { TYPE_TINTS_HEX, type ObjectType, type TesseractObject } from '@tesseract/shared';
+import { formatDuration, TYPE_TINTS_HEX, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { TabHeader, EmptyState } from '@/components/ui/primitives';
+import {
+  RenameTitleDialog,
+  renameTargetFor,
+  type RenameTarget,
+} from '@/components/ui/rename-title-dialog';
 import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
@@ -74,15 +79,18 @@ function TimelineRow({
   object,
   index,
   onPress,
+  onLongPress,
 }: {
   object: TesseractObject;
   index: number;
   onPress: () => void;
+  onLongPress: () => void;
 }) {
   const meta = TYPE_META[object.type];
   const tokens = useTokens();
   const title = object.title || object.aiTitle || meta.label;
   const snippet = snippetOf(object);
+  const duration = formatDuration(object.durationMs);
 
   return (
     <Animated.View
@@ -99,12 +107,28 @@ function TimelineRow({
         </View>
       </View>
 
-      <Pressable onPress={onPress} className="flex-1 pb-3 pl-1">
+      {/* Long-press renames (v0.16.1) — the only per-row action here, so a press-and-hold
+          beats adding a menu affordance to every card. */}
+      <Pressable
+        onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={350}
+        accessibilityHint="Press and hold to rename"
+        className="flex-1 pb-3 pl-1"
+      >
         <View className="bg-card rounded-xl border border-border px-3.5 py-3" style={styles.card}>
           <View className="flex-row items-center gap-2 mb-1">
             <Text className="text-muted-foreground text-[11px] uppercase tracking-wide">{meta.label}</Text>
             <View className="w-1 h-1 rounded-full bg-muted-foreground/50" />
             <Text className="text-muted-foreground text-[11px]">{timeOf(object.createdAt)}</Text>
+            {/* v0.16.1: voice memos only — `formatDuration` returns null for every
+                other type (durationMs is null there), so nothing renders. */}
+            {duration && (
+              <>
+                <View className="w-1 h-1 rounded-full bg-muted-foreground/50" />
+                <Text className="text-muted-foreground text-[11px]">{duration}</Text>
+              </>
+            )}
           </View>
           <Text className="text-foreground text-[15px] font-serif" numberOfLines={2}>
             {title}
@@ -122,6 +146,7 @@ function TimelineRow({
 
 export default function TimelineScreen() {
   const router = useRouter();
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const { data: objects = [] } = useQuery({
     queryKey: ['timeline'],
     queryFn: async () => {
@@ -154,12 +179,14 @@ export default function TimelineScreen() {
             object={item}
             index={index}
             onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
+            onLongPress={() => setRenameTarget(renameTargetFor(item))}
           />
         )}
         ListEmptyComponent={
           <EmptyState icon="time-outline" message="Nothing captured yet." className="py-24" />
         }
       />
+      <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
     </View>
   );
 }

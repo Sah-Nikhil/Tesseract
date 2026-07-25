@@ -22,6 +22,7 @@ export default function TextPromptDialog({
   placeholder,
   initialValue = "",
   confirmLabel = "Save",
+  allowEmpty = false,
   onConfirm,
 }: {
   open: boolean;
@@ -32,6 +33,10 @@ export default function TextPromptDialog({
   placeholder?: string;
   initialValue?: string;
   confirmLabel?: string;
+  // v0.16.1: opt in to confirming an empty string. Every naming prompt (box, folder,
+  // tag, URL) wants the default — empty is meaningless there. Renaming an Object
+  // does not: clearing the box means "drop my override, use the AI title again".
+  allowEmpty?: boolean;
   onConfirm: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
@@ -42,7 +47,7 @@ export default function TextPromptDialog({
 
   const submit = () => {
     const trimmed = value.trim();
-    if (!trimmed) return;
+    if (!trimmed && !allowEmpty) return;
     onConfirm(trimmed);
     onOpenChange(false);
   };
@@ -70,7 +75,7 @@ export default function TextPromptDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={!value.trim()}>
+          <Button onClick={submit} disabled={!value.trim() && !allowEmpty}>
             {confirmLabel}
           </Button>
         </DialogFooter>

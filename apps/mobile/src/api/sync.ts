@@ -142,6 +142,9 @@ async function runSyncInner(): Promise<SyncResult> {
         source: obj.source,
         createdAt: obj.createdAt,
         modifiedAt: obj.modifiedAt,
+        // v0.16.1: null for every non-memo capture; the server COALESCEs so a null
+        // never clears what's already stored.
+        durationMs: obj.durationMs,
         // v0.12 D4-D6: the on-device draft, when this row has one. `pendingPipeline`/
         // `wavPath` are deliberately absent here — this literal IS the push allowlist,
         // so a mobile-local-only column simply never gets added to it (D3/§6).

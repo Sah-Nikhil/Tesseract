@@ -156,6 +156,107 @@ function ContentRow({
   );
 }
 
+// One container in the Folder tree. Owns its own members query (kept its own
+// component so the hook isn't called inside a .map — Rules of Hooks). Expanding
+// drops the container's member objects in as nested rows, VS Code file-tree style
+// — NOT the tags in it (tags live on the Tags tab).
+function FolderTreeItem({
+  collection: c,
+  selected,
+  isExpanded,
+  dragOver,
+  onSelect,
+  onToggle,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onOpen,
+  onDragStartMember,
+  actions,
+}: {
+  collection: CollectionSummary;
+  selected: boolean;
+  isExpanded: boolean;
+  dragOver: boolean;
+  onSelect: () => void;
+  onToggle: () => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDragLeave: () => void;
+  onDrop: (e: React.DragEvent) => void;
+  onOpen: (o: TesseractObject) => void;
+  onDragStartMember: (e: React.DragEvent, id: string) => void;
+  actions: {
+    rename: () => void;
+    merge: () => void;
+    retag: () => void;
+    del: () => void;
+  };
+}) {
+  const membersQ = useCollectionMembers(c.id, null, isExpanded);
+  const members = membersQ.data ?? [];
+  return (
+    <div>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            className={"folder-row" + (selected ? " selected" : "") + (dragOver ? " drag-over" : "")}
+            onClick={onSelect}
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
+          >
+            <button
+              className="folder-chevron"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggle();
+              }}
+            >
+              {c.memberCount > 0 ? (
+                isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />
+              ) : null}
+            </button>
+            <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
+              {c.createdBy === "user" ? (
+                <UserIcon size={14} strokeWidth={1.75} />
+              ) : (
+                <Bot size={14} strokeWidth={1.75} />
+              )}
+            </span>
+            <span className="folder-name">{c.name}</span>
+            <span className="folder-count">{c.memberCount}</span>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={actions.rename}>Rename</ContextMenuItem>
+          <ContextMenuItem onSelect={actions.merge}>Merge into…</ContextMenuItem>
+          <ContextMenuItem onSelect={actions.retag}>Re-tag with AI</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem variant="destructive" onSelect={actions.del}>
+            Delete
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {isExpanded &&
+        members.map((o) => (
+          <div
+            key={o.id}
+            className="folder-row subfolder"
+            draggable
+            onDragStart={(e) => onDragStartMember(e, o.id)}
+            onClick={() => onOpen(o)}
+            title="Drag to another folder, or click to open"
+          >
+            <span className="folder-glyph">
+              <TypeIcon type={o.type} />
+            </span>
+            <span className="folder-name">{titleFor(o)}</span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 // The Folder tree + Tag browser (v0.8): a second rendering of the same Collections
 // (CONTEXT.md). D7: purely a live query over `collections`/`objects`/`tags` — no
 // folder-state tables, so it structurally cannot disagree with the Canvas.
@@ -426,75 +527,29 @@ export default function Folders({
             </div>
 
             {(overview?.collections ?? []).map((c) => (
-              <div key={c.id}>
-                <ContextMenu>
-                  <ContextMenuTrigger asChild>
-                    <div
-                      className={
-                        "folder-row" +
-                        (selection.kind === "collection" && selection.id === c.id ? " selected" : "") +
-                        (dragOverId === c.id ? " drag-over" : "")
-                      }
-                      onClick={() => setSelection({ kind: "collection", id: c.id })}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setDragOverId(c.id);
-                      }}
-                      onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
-                      onDrop={(e) => dropOnCollection(e, c.id)}
-                    >
-                      <button
-                        className="folder-chevron"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleExpand(c.id);
-                        }}
-                      >
-                        {c.tags.length > 0 ? (
-                          expanded.has(c.id) ? <ChevronDown size={12} /> : <ChevronRight size={12} />
-                        ) : null}
-                      </button>
-                      <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
-                        {c.createdBy === "user" ? (
-                          <UserIcon size={14} strokeWidth={1.75} />
-                        ) : (
-                          <Bot size={14} strokeWidth={1.75} />
-                        )}
-                      </span>
-                      <span className="folder-name">{c.name}</span>
-                      <span className="folder-count">{c.memberCount}</span>
-                    </div>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    <ContextMenuItem onSelect={() => void renameCollection(c)}>Rename</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => startMerge(c)}>Merge into…</ContextMenuItem>
-                    <ContextMenuItem onSelect={() => startRetag(c)}>Re-tag with AI</ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem variant="destructive" onSelect={() => startDelete(c)}>
-                      Delete
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-                {expanded.has(c.id) &&
-                  c.tags.map((t) => (
-                    <div
-                      key={t.id}
-                      className={
-                        "folder-row subfolder" +
-                        (selection.kind === "tagInCollection" &&
-                        selection.collectionId === c.id &&
-                        selection.tagId === t.id
-                          ? " selected"
-                          : "")
-                      }
-                      onClick={() => setSelection({ kind: "tagInCollection", collectionId: c.id, tagId: t.id })}
-                    >
-                      <span className="folder-glyph">#</span>
-                      <span className="folder-name">{t.name}</span>
-                      <span className="folder-count">{t.count}</span>
-                    </div>
-                  ))}
-              </div>
+              <FolderTreeItem
+                key={c.id}
+                collection={c}
+                selected={selection.kind === "collection" && selection.id === c.id}
+                isExpanded={expanded.has(c.id)}
+                dragOver={dragOverId === c.id}
+                onSelect={() => setSelection({ kind: "collection", id: c.id })}
+                onToggle={() => toggleExpand(c.id)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverId(c.id);
+                }}
+                onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
+                onDrop={(e) => dropOnCollection(e, c.id)}
+                onOpen={openObject}
+                onDragStartMember={(e, id) => e.dataTransfer.setData(DND_MIME, id)}
+                actions={{
+                  rename: () => void renameCollection(c),
+                  merge: () => startMerge(c),
+                  retag: () => startRetag(c),
+                  del: () => startDelete(c),
+                }}
+              />
             ))}
           </div>
         ) : (

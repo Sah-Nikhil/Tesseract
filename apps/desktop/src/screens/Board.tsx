@@ -7,6 +7,7 @@ import { exportToSvg } from "@excalidraw/excalidraw";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Pin, Plus, RefreshCw, Square } from "lucide-react";
+import { formatDuration } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
@@ -153,6 +154,10 @@ export default function Board({
   const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
   const [newBoxDialogOpen, setNewBoxDialogOpen] = useState(false);
   const [renameBoxDialog, setRenameBoxDialog] = useState<{ id: string; name: string } | null>(null);
+  // v0.16.1: rename an Object's card. Writes the user-owned `title` (ObjectPatch),
+  // which wins over the AI's `ai_title` in titleFor — so this is also how you
+  // override an AI-generated voice-memo title. Empty input clears back to the AI one.
+  const [renameObjectDialog, setRenameObjectDialog] = useState<{ id: string; title: string } | null>(null);
   // v0.13 D9: count parsed from run_sync's UNREVIEWED_IMPORTS:<n> rejection —
   // non-null while the gate dialog is open.
   const [unreviewedImports, setUnreviewedImports] = useState<number | null>(null);
@@ -788,6 +793,9 @@ export default function Board({
               <div className="card-kind">
                 {o.pinned && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
                 <TypeIcon type={o.type} size={12} /> {o.type.replace("_", " ")}
+                {/* v0.16.1: voice memos only — formatDuration is null for every
+                    other type, so the meta row is unchanged elsewhere. */}
+                {formatDuration(o.durationMs) && <span>· {formatDuration(o.durationMs)}</span>}
               </div>
             </div>
           );
@@ -822,6 +830,24 @@ export default function Board({
           >
             {menu.object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
           </button>
+          {/* Notes derive their card title from the document's first heading
+              (titleFor), so a stored `title` wouldn't show — every other type,
+              voice memos included, renders `title || aiTitle`. */}
+          {menu.object.type !== "note" && (
+            <button
+              onClick={() => {
+                setRenameObjectDialog({
+                  id: menu.object.id,
+                  // Seed with what the card actually shows, so renaming an
+                  // AI-titled memo means editing that title, not retyping it.
+                  title: menu.object.title ?? menu.object.aiTitle ?? "",
+                });
+                setMenu(null);
+              }}
+            >
+              Rename
+            </button>
+          )}
           <button
             onClick={() => {
               setInspectorId(menu.object.id);
@@ -876,6 +902,20 @@ export default function Board({
       onConfirm={(name) => {
         if (renameBoxDialog && name !== renameBoxDialog.name)
           void api.renameCollection(renameBoxDialog.id, name).then(refresh);
+      }}
+    />
+    <TextPromptDialog
+      open={!!renameObjectDialog}
+      onOpenChange={(o) => !o && setRenameObjectDialog(null)}
+      title="Rename"
+      description="Leave it empty to fall back to the AI-generated title."
+      label="Title"
+      initialValue={renameObjectDialog?.title ?? ""}
+      confirmLabel="Rename"
+      allowEmpty
+      onConfirm={(title) => {
+        if (!renameObjectDialog || title === renameObjectDialog.title) return;
+        void api.updateObject(renameObjectDialog.id, { title: title.trim() || null }).then(refresh);
       }}
     />
     <TextPromptDialog

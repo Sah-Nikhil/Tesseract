@@ -8,7 +8,7 @@ import { staleIds } from './syncDiff';
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
   'primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at, ' +
-  'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format';
+  'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format, duration_ms';
 
 // Same list, `o.`-qualified — needed when joining against `fts_objects`, which
 // shares column names (title/ai_title/ai_summary/content_text) with `objects`.
@@ -40,6 +40,8 @@ function rowToObject(
     // v0.13, ADR-0016: defaults 'tiptap' at the column level, so pre-migration rows
     // (and any row written before a server pull ever set it) still resolve sanely.
     contentFormat: (row.content_format as 'tiptap' | 'markdown' | null) ?? 'tiptap',
+    // v0.16.1: voice memos only; null everywhere else and on pre-migration rows.
+    durationMs: (row.duration_ms as number) ?? null,
     needsPush: !!row.needs_push,
     // v0.12: local-only pipeline/draft state (§migrations.ts's Migration 3 note) —
     // never part of the cross-platform TesseractObject shape, same bolt-on pattern
@@ -128,13 +130,16 @@ export async function createCapture(
     // note/image captures never set them.
     wavPath?: string;
     pendingPipeline?: string;
+    // v0.16.1: recorded length, voice memos only. Unlike wavPath/pendingPipeline
+    // above this one IS pushed (it's a real cross-platform field, not local state).
+    durationMs?: number;
   },
 ): Promise<void> {
   const now = nowMs();
   const contentText = flattenTiptap(input.content);
   await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
     [
       input.id,
       input.type,
@@ -146,6 +151,7 @@ export async function createCapture(
       contentText,
       input.wavPath ?? null,
       input.pendingPipeline ?? null,
+      input.durationMs ?? null,
     ],
   );
 }
@@ -214,8 +220,8 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
-        ai_enriched_by, needs_push, content_text, content_format
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        ai_enriched_by, needs_push, content_text, content_format, duration_ms
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -223,7 +229,10 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
       'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
       'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
-      'content_format=excluded.content_format',
+      // COALESCE, not a plain overwrite: the phone is the only writer of
+      // `duration_ms`, so a pull that predates the desktop having it (or any row
+      // the desktop hasn't been told about) must not blank the local value.
+      'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms)',
     [
       obj.id,
       obj.type,
@@ -245,6 +254,7 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
       0,
       contentText,
       obj.contentFormat,
+      obj.durationMs ?? null,
     ],
   );
 

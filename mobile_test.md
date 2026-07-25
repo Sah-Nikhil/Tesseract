@@ -139,3 +139,57 @@ See [`run.md` §6](./run.md#6-troubleshooting) for command-level issues (`expo r
 ## What's NOT in v0.12 (don't test for these)
 
 Any Canvas/spatial view on mobile, tag *membership* browsing (vocabulary list only, KNOWN_ISSUES §v0.11), relationship/backlink editing (read-only, not wired into any screen's UI yet), an Insights feed on mobile (API exists, deferred), background/scheduled sync (foreground + interval only — v0.12's pipeline queue rides the same two triggers, app-foreground and after-recording, not a background service), iOS (far-future, ADR-0011), per-node table/wikilink editing (whole-note read-only fallback instead), desktop-side voice recording/transcription (no desktop recording flow exists at all), speaker diarization/translation/audio editing, voice *commands* (ADR-0007 — no special chat interactions).
+
+---
+
+## v0.16.1 — Voice memo titles (AI-generated, and editable)
+
+**What changed:** `onVoiceMemoRecorded` no longer writes a `Voice memo (m:ss)` placeholder
+into the Object's user-owned `title`, so the mold step's AI title is what surfaces.
+A one-time migration clears the placeholder from memos already on the phone. Rows in
+**Timeline** and **Browse → a folder** can be renamed by long-press.
+
+1. **Migration on upgrade:** install this build over the existing one (do **not** wipe
+   app data — the point is the migration) and open **Timeline**. Memos that read
+   `Voice memo (m:ss)` should now read their AI title, or the bare label `Voice memo` if
+   they never got one. Any memo you renamed by hand must keep its name.
+2. **New capture:** record a memo. The Stream bubble goes "Transcribing…" →
+   "Drafting title & tags…" as before. When it clears, check **Timeline** — the row's
+   title should be the generated one, not "Voice memo".
+3. **Rename from Timeline:** press and hold a row → the Rename dialog opens pre-filled
+   with the title shown. Type a new one, **Save** — the row updates immediately.
+   Check the keyboard doesn't cover the input (this is the app's first `Modal`).
+4. **Rename from Browse:** Browse → Folders → open a folder → long-press a member row.
+   Same dialog, same result.
+5. **Cancel / back:** open the dialog, press **Cancel** and (separately) the Android back
+   button — both must close it without changing the title.
+6. **Clear to revert:** long-press an AI-titled memo, empty the field, **Save** — the row
+   should fall back to the AI title rather than going blank.
+7. **Sync round trip:** after step 3, pull-to-sync (or wait for the 60s trigger) and check
+   the desktop Inbox card shows your new title. Then rename it on the *desktop*, sync
+   again, and confirm the phone picks that up.
+8. **Offline rename:** turn the desktop off, rename a memo on the phone, confirm the
+   pending-sync glyph appears, bring the desktop back and confirm it lands.
+
+**Duration + audio playback (v0.16.1 parts 3-4)**
+
+9. **Duration in the bubble:** record a memo. The Stream bubble's "Voice memo" header
+   row should now carry the length next to the label (e.g. `Voice memo  0:42`) — this
+   is the v0.11 D6 spec ("duration + pending-transcript state") finally built.
+10. **Duration in the Timeline:** the same memo's Timeline row meta line should read
+    `VOICE MEMO · 4:07 PM · 0:42`. Notes and photos must show no duration.
+11. **Playback:** the finished bubble should have a play button, a progress bar and a
+    `elapsed / total` readout. Press play — confirm audio comes out, the bar advances,
+    and pressing again pauses. Press play after it finishes — it should replay from
+    the start, not sit dead.
+12. **Play a memo pulled from the desktop:** find a memo you recorded elsewhere (or
+    wipe app data and re-sync). Its play button should start disabled (grey) while the
+    AAC downloads, then become active. Confirm the row doesn't jump when it does.
+13. **Scroll while playing:** start playback, scroll the memo off-screen and back.
+    Note what happens — the bubble may unmount and kill playback; that's a known
+    unverified case, report what you actually see.
+14. **Two memos at once:** start one memo, then press play on another. There is no
+    global "one at a time" coordinator yet, so they'll probably both play — confirm
+    whether they do, so it's known before it's fixed.
+15. **Old memos:** a memo recorded before this build has no stored duration. Confirm it
+    shows no length (not `0:00`) and still plays.

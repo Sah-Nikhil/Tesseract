@@ -26,7 +26,8 @@ tesseract/
 │           ├── schema.ts        # mirrors the SQLite DDL below
 │           ├── api.ts           # request/response types for the sync API (v0.10+)
 │           ├── tokens.ts        # THE color palette — both apps generate from it (ADR-0017)
-│           └── oklch.ts         # oklch -> sRGB hex, for mobile's JS-side colors
+│           ├── oklch.ts         # oklch -> sRGB hex, for mobile's JS-side colors
+│           └── duration.ts      # formatDuration(ms) — the one clock-string formatter both apps render memo lengths with (v0.16.1)
 ├── scripts/
 │   └── gen-tokens.ts           # `bun run tokens` — emits both apps' tokens.css from tokens.ts
 ├── CONTEXT.md
@@ -56,8 +57,8 @@ CREATE TABLE objects (
                           'website','canvas_drawing','task','project','contact',
                           'idea','code_snippet','research_paper'
                         )),
-  title                 TEXT,               -- user-set title, if any
-  ai_title              TEXT,               -- AI-generated (v0.5+)
+  title                 TEXT,               -- user-set title, if any. NULL unless a human typed it: `title` beats `ai_title` in every display fallback chain, so a machine-written placeholder here permanently masks the AI title (the v0.16.1 voice-memo bug — capture paths must write NULL, not a stand-in string)
+  ai_title              TEXT,               -- AI-generated (v0.5+). AI-owned: background jobs write this and never `title`
   ai_summary            TEXT,               -- AI-generated (v0.5+)
   content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc, or raw markdown text if content_format='markdown' (v0.13, ADR-0016). Voice Memo: transcript. Bookmark/Website: fetched text. etc.
   source                TEXT NOT NULL,      -- 'inbox' | 'note_editor' | 'capture_stream' | 'import'
@@ -74,7 +75,8 @@ CREATE TABLE objects (
   embedded_hash_image   TEXT,                              -- v0.4: ditto for the image-embedding slot
   content_text          TEXT,                              -- v0.9: plain-text flattening of `content` (Tiptap JSON → text), maintained by the same code path that builds embedding input; what FTS5 indexes
   ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop')),  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
-  content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')) -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
+  content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')), -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
+  duration_ms           INTEGER             -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
 );
 
 CREATE INDEX idx_objects_type ON objects(type);
@@ -281,6 +283,7 @@ export interface TesseractObject {
   deletedAt: number | null;   // set = in Trash (ADR-0014); null = active
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
+  durationMs: number | null;      // v0.16.1: Voice Memo recorded length; also on IncomingObject (the phone is its only writer — the upsert COALESCEs, so an omitted value never clears it)
   // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
   // not just `undefined`, the key itself is omitted — on every other response:
   // desktop UI IPC, PATCH/POST 409's `current` row). `tags` is the object's full
@@ -543,7 +546,7 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Recording via `@siteed/audio-studio` (already proven in Diktafone).
 - On stop, run `whisper.rn` transcription locally, create an `objects` row (`type = 'voice_memo'`, `source = 'capture_stream'`, `content = transcript`).
 - Immediately run a local `llama.rn` (Qwen3-1.7B) pass for a draft title/summary/tags so the Capture Stream bubble shows *something* right away; mark it for re-processing by the bigger desktop Qwen3 on next sync (overwrite draft fields if the desktop pass produces a better result — desktop pass wins on conflict, since it runs a larger model).
-- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`).
+- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`). **v0.16.1's `objects.duration_ms` (`MIGRATION_6`) is the opposite case and worth the contrast:** it lives beside them in the same table but IS in the allowlist, because it's a real cross-platform field the desktop renders — a column being mobile-authored doesn't make it mobile-local.
 - Desktop side (`apps/desktop/src-tauri`): `IncomingObject` gained `ai_title`/`ai_summary`/`ai_enriched_by`/`draft_tags` (see the `POST /objects` amendment above); `jobs::enqueue_enrichment` re-enqueues `title_summary` for a still-`mobile_draft` object even though it already has an `ai_title`; `sync::suggest_tags_pass` treats `ai_enriched_by='mobile_draft'` as always a tagging candidate (bypassing the sparse-tag-count gate), replaces (not merges) its tags, then flips it to `'desktop'`.
 
 ### v0.13 — Markdown Notes & Obsidian Import

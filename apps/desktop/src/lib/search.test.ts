@@ -21,6 +21,7 @@ function obj(partial: Partial<TesseractObject> & { id: string }): TesseractObjec
     deletedAt: null,
     aiEnrichedBy: null,
     contentFormat: "tiptap",
+    durationMs: null,
     ...partial,
   };
 }

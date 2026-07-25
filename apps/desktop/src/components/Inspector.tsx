@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Lightbulb, Pin, X } from "lucide-react";
+import { formatDuration } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import {
   useAddTag,
+  useAttachments,
   useCreateRelationship,
   useDeleteRelationship,
   useObject,
@@ -33,6 +36,37 @@ function fmtDate(ts: number): string {
   });
 }
 
+
+/**
+ * v0.16.1: playback for a Voice Memo's audio, the AAC copy the phone recorded and
+ * pushed. Until now nothing on the desktop could play it — a double-click on the
+ * card fell through to `openPath`, handing the file to the OS default player.
+ *
+ * Plain `<audio controls>`: the webview already ships a transport, a scrubber and a
+ * volume control, and `convertFileSrc` is the same asset-protocol mechanism image
+ * previews use (v0.15's path-join fix applies here too — the Rust side resolves the
+ * Vault-relative `filePath` to an absolute one before it reaches us).
+ */
+function AudioSection({ object }: { object: TesseractObject }) {
+  const attachmentsQ = useAttachments(object.type === "voice_memo" ? object.id : null);
+  if (object.type !== "voice_memo") return null;
+  const audio = (attachmentsQ.data ?? []).find((a) => a.mimeType?.startsWith("audio/"));
+  const duration = formatDuration(object.durationMs);
+  return (
+    <div>
+      <div className="section-label" style={{ marginBottom: 6 }}>
+        Audio {duration && <span style={{ color: "var(--muted-foreground)" }}>· {duration}</span>}
+      </div>
+      {audio ? (
+        <audio controls preload="metadata" src={convertFileSrc(audio.filePath)} style={{ width: "100%" }} />
+      ) : (
+        <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+          {attachmentsQ.isLoading ? "Loading…" : "No audio synced for this memo yet."}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function RelRow({
   rel,
@@ -230,7 +264,10 @@ export default function Inspector({
           <span>{object.title ?? object.aiTitle ?? "Untitled"}</span>
         </div>
         <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
-          {object.type} · Created {fmtDate(object.createdAt)} · Modified {fmtDate(object.modifiedAt)}
+          {object.type}
+          {/* v0.16.1: voice memos only — null for every other type, so nothing renders. */}
+          {formatDuration(object.durationMs) && ` · ${formatDuration(object.durationMs)}`}
+          {" · "}Created {fmtDate(object.createdAt)} · Modified {fmtDate(object.modifiedAt)}
         </div>
         <button onClick={togglePin} style={{ marginTop: 8 }}>
           {object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
@@ -251,6 +288,8 @@ export default function Inspector({
           </button>
         )}
       </div>
+
+      <AudioSection object={object} />
 
       <div>
         <div className="section-label" style={{ marginBottom: 6 }}>Tags</div>

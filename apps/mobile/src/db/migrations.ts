@@ -168,9 +168,30 @@ const MIGRATION_4: string[] = [
   `ALTER TABLE objects ADD COLUMN content_format TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown'))`,
 ];
 
+// --- Migration 5 (v0.16.1): drop the legacy "Voice memo (M:SS)" placeholder that pre-v0.16.1
+// captures wrote into the user-owned `title`. `title` beats `ai_title` in every
+// display fallback chain, so those rows permanently masked the title the v0.12 mold
+// step had already generated. The GLOB is deliberately narrow — it matches only the
+// exact shape `createCapture` used to emit, so a memo the user genuinely renamed
+// "Voice memo (something)" is left alone. Mirrors desktop's 0005_voice_memo_title.sql.
+const MIGRATION_5: string[] = [
+  `UPDATE objects SET title = NULL
+     WHERE type = 'voice_memo' AND title GLOB 'Voice memo ([0-9]*:[0-9][0-9])'`,
+];
+
+// --- Migration 6 (v0.16.1): the memo's recorded length in ms, from the recorder
+// (`useMemoRecorder`'s `durationMs`). Mirrors desktop's 0006_duration.sql, and
+// unlike MIGRATION_3's columns this one IS in the push allowlist — it's a real
+// cross-platform field the desktop renders, not mobile-local pipeline state.
+// Not backfilled: the audio-studio recording that knew the length is gone, and
+// re-deriving it would mean decoding the stored AAC for a display-only value.
+const MIGRATION_6: string[] = [`ALTER TABLE objects ADD COLUMN duration_ms INTEGER`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
   [3, MIGRATION_3],
   [4, MIGRATION_4],
+  [5, MIGRATION_5],
+  [6, MIGRATION_6],
 ];

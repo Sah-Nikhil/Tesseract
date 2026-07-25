@@ -25,6 +25,10 @@ pub struct TesseractObject {
     /// v0.13, ADR-0016: 'tiptap' (default) | 'markdown'. Fixed at creation — never
     /// patched (see `ObjectPatch`, which deliberately omits it).
     pub content_format: String,
+    /// v0.16.1: recorded length in ms, set by the phone on a Voice Memo capture.
+    /// `None` for every other Object Type (and for memos captured before the
+    /// column existed — no backfill, see `0006_duration.sql`).
+    pub duration_ms: Option<i64>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
     /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
@@ -141,6 +145,11 @@ pub struct IncomingObject {
     /// creates markdown notes this phase, D-user-3's mobile scope).
     #[serde(default)]
     pub content_format: Option<String>,
+    /// v0.16.1: recorded length in ms, sent only on a Voice Memo push. Absent for
+    /// every other capture type; a `None` never clears a stored value (the upsert
+    /// COALESCEs), so an old client that doesn't send it is harmless.
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

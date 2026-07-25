@@ -21,6 +21,7 @@ function obj(id: string, createdAt: number): TesseractObject {
     deletedAt: null,
     aiEnrichedBy: null,
     contentFormat: 'tiptap',
+    durationMs: null,
   };
 }
 

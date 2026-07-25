@@ -23,6 +23,8 @@ const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_search.sql");
 const MIGRATION_0003: &str = include_str!("migrations/0003_markdown.sql");
 const MIGRATION_0004: &str = include_str!("migrations/0004_tag_provenance.sql");
+const MIGRATION_0005: &str = include_str!("migrations/0005_voice_memo_title.sql");
+const MIGRATION_0006: &str = include_str!("migrations/0006_duration.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -30,6 +32,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (2, MIGRATION_0002),
     (3, MIGRATION_0003),
     (4, MIGRATION_0004),
+    (5, MIGRATION_0005),
+    (6, MIGRATION_0006),
 ];
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
@@ -74,7 +78,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 4);
+        assert_eq!(uv, 6);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -83,6 +87,52 @@ mod tests {
         // v0.9: FTS5 index + search history are usable
         conn.query_row("SELECT count(*) FROM fts_objects", [], |r| r.get::<_, i64>(0)).unwrap();
         conn.query_row("SELECT count(*) FROM search_history", [], |r| r.get::<_, i64>(0)).unwrap();
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v0.16.1: migration 5 must clear ONLY the machine-written "Voice memo (M:SS)"
+    /// placeholder — a memo the user actually renamed keeps its title, and so does a
+    /// non-voice_memo row that happens to be called that. Re-runs the migration's own
+    /// statement (it's an idempotent UPDATE) against rows inserted after `open`,
+    /// since a fresh Vault has no legacy rows to migrate.
+    #[test]
+    fn v0_16_1_migration_clears_only_placeholder_voice_memo_titles() {
+        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir.join("test.db")).unwrap();
+
+        let insert = |id: &str, type_: &str, title: &str| {
+            conn.execute(
+                "INSERT INTO objects (id, type, title, source, created_at, modified_at) \
+                 VALUES (?1, ?2, ?3, 'capture_stream', 0, 0)",
+                rusqlite::params![id, type_, title],
+            )
+            .unwrap();
+        };
+        insert("m1", "voice_memo", "Voice memo (0:12)");
+        insert("m2", "voice_memo", "Voice memo (11:07)");
+        insert("m3", "voice_memo", "Voice memo about the Ferrari strategy");
+        insert("m4", "note", "Voice memo (0:12)");
+
+        conn.execute_batch(MIGRATION_0005).unwrap();
+
+        let title = |id: &str| -> Option<String> {
+            conn.query_row("SELECT title FROM objects WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(title("m1"), None, "placeholder must be cleared");
+        assert_eq!(title("m2"), None, "two-digit minutes are the same placeholder shape");
+        assert_eq!(
+            title("m3").as_deref(),
+            Some("Voice memo about the Ferrari strategy"),
+            "a user-written title must survive"
+        );
+        assert_eq!(
+            title("m4").as_deref(),
+            Some("Voice memo (0:12)"),
+            "the migration is scoped to type = 'voice_memo'"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
