@@ -35,6 +35,7 @@ const MIGRATION_0004: &str = include_str!("migrations/0004_tag_provenance.sql");
 const MIGRATION_0005: &str = include_str!("migrations/0005_voice_memo_title.sql");
 const MIGRATION_0006: &str = include_str!("migrations/0006_duration.sql");
 const MIGRATION_0007: &str = include_str!("migrations/0007_custom_canvas.sql");
+const MIGRATION_0008: &str = include_str!("migrations/0008_bookmark_comment.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -45,10 +46,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, MIGRATION_0005),
     (6, MIGRATION_0006),
     (7, MIGRATION_0007),
+    (8, MIGRATION_0008),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 7;
+pub(crate) const LATEST_VERSION: i64 = 8;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -474,10 +476,12 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 7);
+        assert_eq!(uv, 8);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
+        // v0.18.2: migration 0008's extension table
+        conn.query_row("SELECT count(*) FROM object_ext_bookmark", [], |r| r.get::<_, i64>(0)).unwrap();
         conn.query_row("SELECT count(*) FROM object_embeddings_text", [], |r| r.get::<_, i64>(0)).unwrap();
 
         // v0.9: FTS5 index + search history are usable

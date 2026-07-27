@@ -244,7 +244,46 @@ function AppearanceSection() {
           <Monitor size={14} /> System
         </ToggleGroupItem>
       </ToggleGroup>
+
+      <LinkPreviewRow />
     </>
+  );
+}
+
+/**
+ * v0.17.2 (ADR-0022). Lives under Appearance because that is what it changes — a
+ * bookmark card with a thumbnail instead of a bare URL. The description is explicit
+ * about the network because this is the app's only outbound request that isn't a
+ * download you asked for, and a local-first tool should say so rather than bury it.
+ */
+function LinkPreviewRow() {
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  const cfg = settings.data;
+
+  const set = async (checked: boolean) => {
+    await api.updateSettings({ fetchLinkPreviews: checked });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
+  return (
+    <div style={{ ...cardStyle, marginTop: 16 }}>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+        <Switch
+          checked={cfg?.fetchLinkPreviews ?? true}
+          disabled={!cfg}
+          onCheckedChange={(c) => void set(c)}
+        />
+        Fetch link previews automatically
+      </label>
+      <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted-foreground)" }}>
+        When you paste a link, fetch that page once to store its title and thumbnail
+        locally — the card then renders offline. This is a request to the site you
+        pasted. Turn it off and bookmarks stay plain URLs until you right-click one
+        and choose <strong>Fetch preview</strong>; turning it back on picks up
+        everything pasted in the meantime.
+      </p>
+    </div>
   );
 }
 

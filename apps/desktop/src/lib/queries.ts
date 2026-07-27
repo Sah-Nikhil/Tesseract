@@ -29,6 +29,10 @@ export const invalidateObjectViews = (qc: QueryClient) => {
   void qc.invalidateQueries({ queryKey: ["tags"] });
   void qc.invalidateQueries({ queryKey: ["collectionMembers"] });
   void qc.invalidateQueries({ queryKey: ["tagMembers"] });
+  // v0.18 stress test: `["attachments"]` was invalidated by nothing, anywhere. A
+  // desktop-side write that adds one (NoteEditor's paste-an-image, a file import)
+  // left every mounted `useAttachments` holding the pre-write list.
+  void qc.invalidateQueries({ queryKey: ["attachments"] });
   void qc.invalidateQueries({ queryKey: ["trash"] }); // v0.8.5: delete/restore/merge all touch it
   // v0.17: a Custom Canvas's chrome (title/breadcrumb) and every Inbox canvas-card
   // preview are derived from the same Objects everything else here renders — a
@@ -105,11 +109,19 @@ export const useObject = (id: string | null) =>
 
 // v0.13 D12: a note's attachments, for the markdown codec's `resolveAttachment`
 // map (NoteEditor.tsx builds `{id: convertFileSrc(filePath)}` from this).
+//
+// v0.18 stress test: an attachment's *arrival* is usually a mobile push landing
+// server-side with no client event — the memo you are looking at gets its audio
+// after you opened it. `invalidateObjectViews` can't cover that (no local mutation
+// fires), so this polls on the same 15s cadence and for the same reason as
+// `useInbox`/`useCanvasObjects`. Without it, "No audio synced for this memo yet"
+// stayed on screen indefinitely while the window kept focus.
 export const useAttachments = (objectId: string | null) =>
   useQuery({
     queryKey: ["attachments", objectId],
     queryFn: () => api.listAttachments(objectId as string),
     enabled: objectId != null,
+    refetchInterval: 15_000,
   });
 
 export const useChooseVault = () => {

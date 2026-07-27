@@ -12,6 +12,7 @@ mod commands;
 mod db;
 mod insights;
 mod jobs;
+mod link_preview;
 mod models;
 mod models_host;
 mod obsidian;
@@ -144,6 +145,7 @@ pub fn run() {
             commands::canvas::canvas_descendant_count,
             commands::canvas::set_task_status,
             commands::objects::set_pinned,
+            commands::objects::set_bookmark_comment,
             commands::system::model_status,
             sync::run_sync,
             sync::retag_collection,
@@ -153,6 +155,7 @@ pub fn run() {
             ai::download::delete_model,
             ai::download::cancel_download,
             jobs::pending_jobs_count,
+            link_preview::refresh_link_preview,
             commands::relationships::create_relationship,
             commands::relationships::delete_relationship,
             commands::relationships::update_relationship_type,

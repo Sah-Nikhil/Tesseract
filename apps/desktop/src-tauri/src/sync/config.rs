@@ -24,6 +24,11 @@ pub const EMBED_BATCH: usize = 16;
 /// Max embed-job attempts before giving up (retried on next drain).
 pub const MAX_ATTEMPTS: i64 = 3;
 
+/// v0.17.2: link-preview fetches claimed per pass. Small on purpose — these are
+/// sequential outbound HTTP requests to third-party hosts, not local model calls,
+/// so a big batch just means a long stretch of the drain spent on the network.
+pub const LINK_PREVIEW_BATCH: usize = 4;
+
 /// llama-server bind host/port. Fixed high port; change if it collides.
 pub const LLAMA_HOST: &str = "127.0.0.1";
 pub const LLAMA_PORT: u16 = 51737;

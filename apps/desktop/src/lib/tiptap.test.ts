@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { deriveTitle, parseContent, summarize, wikilinkTargets, type TiptapNode } from "./tiptap";
+import {
+  contentBlocks,
+  deriveTitle,
+  parseContent,
+  summarize,
+  wikilinkTargets,
+  type TiptapNode,
+} from "./tiptap";
 
 describe("tiptap", () => {
   test("v0_2 parseContent: v0.1 plain-text shim wraps into a paragraph doc", () => {
@@ -81,5 +88,35 @@ describe("tiptap", () => {
   test("v0_13 summarize: default contentFormat stays 'tiptap' (existing callers unaffected)", () => {
     const raw = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] });
     expect(summarize(raw)).toEqual({ title: "hi", snippet: "" });
+  });
+
+  // v0.18: the Memo View renders one <p> per block, so unlike summarize it needs
+  // every block back — not a title plus a squashed tail.
+  test("v0_18 contentBlocks: returns every non-empty block in document order", () => {
+    const raw = JSON.stringify({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "So the idea is" }] },
+        { type: "paragraph", content: [] }, // empty block, dropped
+        { type: "paragraph", content: [{ type: "text", text: "we cache the previews" }] },
+        { type: "paragraph", content: [{ type: "text", text: "and ship it Friday" }] },
+      ],
+    });
+    expect(contentBlocks(raw)).toEqual([
+      "So the idea is",
+      "we cache the previews",
+      "and ship it Friday",
+    ]);
+  });
+
+  test("v0_18 contentBlocks: a transcript that never arrived reads as no blocks, not one empty one", () => {
+    expect(contentBlocks(null)).toEqual([]);
+    expect(contentBlocks("")).toEqual([]);
+    expect(contentBlocks("", "markdown")).toEqual([]);
+  });
+
+  test("v0_18 contentBlocks: the v0.1 plain-text shim still yields one block", () => {
+    // v0.11's mobile capture shim wrapped raw text; pre-shim rows are bare strings.
+    expect(contentBlocks("just plain text")).toEqual(["just plain text"]);
   });
 });

@@ -45,6 +45,10 @@ export type IncomingObject = Pick<
   // COALESCEs, so omitting it (an older client, or any non-memo capture) never
   // clears a stored value.
   durationMs?: number | null;
+  // v0.18.2: the user's remark about a link, sent on a Bookmark push. Same
+  // COALESCE-don't-clobber rule as durationMs — omitting it never clears a comment
+  // written on the desktop; clearing is an explicit empty `set_bookmark_comment`.
+  comment?: string | null;
 };
 
 // --- PATCH /objects/:id (D8) ---

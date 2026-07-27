@@ -145,6 +145,10 @@ async function runSyncInner(): Promise<SyncResult> {
         // v0.16.1: null for every non-memo capture; the server COALESCEs so a null
         // never clears what's already stored.
         durationMs: obj.durationMs,
+        // v0.18.2: a link's comment. Same COALESCE-don't-clobber contract as
+        // durationMs on the server, so sending `undefined` for a non-bookmark (or
+        // for a bookmark with no comment) can never blank a desktop-written one.
+        ...(obj.extBookmark?.comment ? { comment: obj.extBookmark.comment } : {}),
         // v0.12 D4-D6: the on-device draft, when this row has one. `pendingPipeline`/
         // `wavPath` are deliberately absent here — this literal IS the push allowlist,
         // so a mobile-local-only column simply never gets added to it (D3/§6).

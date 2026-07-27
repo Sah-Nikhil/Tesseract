@@ -21,6 +21,7 @@ function openLabel(type: string): string {
   if (type === "canvas_drawing") return "Open drawing";
   if (type === "image") return "Preview";
   if (type === "custom_canvas") return "Open canvas";
+  if (type === "voice_memo") return "Open memo"; // v0.18: transcript + player
   return "Open";
 }
 
@@ -31,6 +32,7 @@ export default function CardContextMenu({
   onTogglePin,
   onRename,
   onInspect,
+  onRefreshPreview,
   onTrash,
 }: {
   menu: CardMenuState;
@@ -40,6 +42,8 @@ export default function CardContextMenu({
   onTogglePin?: (o: CanvasObject) => void;
   onRename?: (o: CanvasObject) => void;
   onInspect?: (o: CanvasObject) => void;
+  /** v0.17.2: bookmarks only — re-fetch og:title/og:image (ADR-0022). */
+  onRefreshPreview?: (o: CanvasObject) => void;
   onTrash?: (o: CanvasObject) => void;
 }) {
   const o = menu.object;
@@ -66,6 +70,16 @@ export default function CardContextMenu({
           (titleFor), so a stored `title` wouldn't show — every other type,
           voice memos included, renders `title || aiTitle`. */}
       {onRename && o.type !== "note" && <button onClick={run(onRename)}>Rename</button>}
+
+      {/* v0.17.2: the manual path — retry after a failed fetch, refresh a stale
+          preview, or get one at all when automatic previews are switched off. It is
+          the only menu entry here that makes a network request, so it says "Fetch"
+          rather than hiding behind a vaguer verb. */}
+      {onRefreshPreview && o.type === "bookmark" && (
+        <button onClick={run(onRefreshPreview)}>
+          {o.aiTitle || o.attachmentPath ? "Refresh preview" : "Fetch preview"}
+        </button>
+      )}
 
       {onInspect && <button onClick={run(onInspect)}>Inspector</button>}
 

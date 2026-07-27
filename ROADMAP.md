@@ -262,11 +262,76 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 - [x] Sync/auto-file scoping: no automatic process reads a Custom Canvas child's geometry or writes its `canvas_x/y`, `canvas_id` or `primary_collection_id` (Insights stays unscoped — it only suggests)
 - [x] Nesting to depth 2 with the `＋ Canvas` button disabled at the cap; rename; recursive delete-to-Trash and restore (dialog states the child count), plus a `canvases` cleanup on purge so a hard-deleted host leaves no orphan
 - [ ] **(b, v0.17.1)** SVG ink overlay — pen / eraser / connector arrows, persisted via `save_canvas_scene`; a card→card arrow writes a `relationships` row (ADR-0021, reserved)
-- [ ] **(c, v0.17.2)** Static link-preview cards with locally cached thumbnails via the pre-declared `fetch_link_preview` job (ADR-0022, reserved)
+- [x] **(c, v0.17.2)** Static link-preview cards with locally cached thumbnails via the pre-declared `fetch_link_preview` job — **ADR-0022 written**. `link_preview.rs` (no HTML-parser dep: og tags live in `<head>`, so it caps the read at 64KB and scans `<meta>`), the job phase beside `extract_text` (network, no model), `BookmarkCard`, a per-card "Fetch / Refresh preview" menu entry, and `config.json`'s `fetchLinkPreviews` switch (default on, gates the **drain** so jobs queued while off run when it's turned on). No migration — `0007` pre-declared the job type for exactly this. og:title → `ai_title` (never `title`: that would mask a rename, the v0.16.1 bug). 8 new Rust tests
 
 **Exit criteria:** `＋ Canvas` on the Inbox creates a named board that opens full-screen with pan/zoom identical in feel to the Inbox; notes, todos, bookmarks, pasted images and dropped files created there are real Objects reachable from Ctrl+K, Timeline, Folders, Tags and the Inspector graph; running Sync with children on that canvas moves **zero** of them and grows **no** Inbox box; back-navigation returns to the Inbox and the Inbox behaves exactly as it did before the `<CanvasSurface>` refactor.
 
 Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and **entirely GUI-unverified** — nothing in v0.17 has been clicked through, and the Inbox regression sweep that the refactor's whole ship-it-alone strategy depends on has not been run. See KNOWN_ISSUES.md § v0.17, `user_test.md` § v0.17 and `mobile_test.md` § v0.17. Plan: `docs/plans/v0.17-custom-canvas.md`.
+
+---
+
+## v0.18 — Memo View (desktop)
+
+**Goal:** a Voice Memo becomes readable on the desktop. Its transcript has been in `objects.content` since v0.12 — written on-device by the phone's whisper pass and pushed — and no desktop surface ever displayed it: `snippetFor` returns `""` for anything that isn't a note, so even the card was blank, and double-clicking a memo fell through to `openPath` and left the app for the OS default audio player.
+
+*(Numbered v0.18 rather than v0.17.x because v0.17.1 / v0.17.2 are already claimed by Custom Canvas's unbuilt sub-phases (b) and (c). No schema or API change — this is a read-side phase over data that already syncs.)*
+
+- [x] `screens/MemoView.tsx` — a Voice Memo's own screen: player, AI summary, full transcript one `<p>` per block, "Copy" for the whole transcript, Inspector toggle, Back
+- [x] `components/AudioPlayer.tsx` + `audio-player.css` — one transport for the whole app: scrub bar, ±10s, 1×/1.25×/1.5×/2×, position/total. Replaces v0.16.1's bare `<audio controls>` in the Inspector, so the two can't drift (same reasoning as shared `formatDuration`)
+- [x] `lib/tiptap.ts` exports `contentBlocks` (the flattening `summarize` already did privately) + 3 unit tests — `summarize` now calls it rather than walking the doc a second way
+- [x] Route `{ kind: "memo"; memoId }` on v0.17's nav stack — pushes, so Back returns to whichever surface you opened the memo from
+- [x] Every open-an-Object path routes a `voice_memo` here: Inbox and Custom Canvas double-click + card context menu ("Open memo"), Timeline row, Search result, Folders/Tags member, Ctrl+K popup
+- [ ] Editable transcript — deferred deliberately, not forgotten. `content` is the embedding/FTS input and the enrichment pass's input, and NoteEditor's autosave would additionally run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`) and overwrite the memo's title with its first transcript line 600ms after opening. It needs a save path of its own, not a prop
+- [ ] Transcript search-hit highlighting (needs the matched span from `run_search`, which the API doesn't return today)
+- [ ] Word-level timestamps → tap-a-line-to-seek. `whisper.rn` can emit them; nothing stores them, so it's a mobile pipeline + schema change, not a UI one
+
+**Exit criteria:** double-clicking a voice memo anywhere on the desktop opens a screen that plays the recording and shows its whole transcript; Back returns to the surface it was opened from; a memo whose audio hasn't synced yet, and one that has no transcript yet, each say so instead of rendering an empty panel.
+
+**Code complete** (`typecheck`/`lint` green; cargo 221 / bun 88 / jest 79 pass) and **GUI-unverified** — see KNOWN_ISSUES.md § v0.18 and `user_test.md` § v0.18. Plan: `docs/plans/v0.18-memo-view.md`.
+
+A whole-app adversarial pass ran after the suite was green (KNOWN_ISSUES.md § "v0.18 — post-implementation stress test"). Three fixes landed out of it, only one of them in v0.18's own code:
+
+- [x] `PUT /attachments/:id` path traversal — client-supplied `id` and `Content-Type` subtype both reached `vault.join` unvalidated; arbitrary file write outside the Vault for anyone holding the API token. Allowlisted via `is_safe_component` + regression test
+- [x] `["attachments"]` was invalidated by nothing in the app — stale audio/inline images until a window blur/focus. Added to `invalidateObjectViews` **and** given the 15s poll (a mobile push fires no local mutation to invalidate on)
+- [x] `put_with_id_core` missing `create_dir_all`, unlike its two siblings
+
+---
+
+## v0.18.1 — Link capture (mobile, and desktop parity)
+
+**Goal:** a link you send yourself is a Bookmark, on both devices, with whatever you said about it kept.
+
+Mobile's Capture Stream had no URL detection at all — `onSendText` created `type: 'note'` unconditionally, so every link became a Note whose body was a URL string, invisible to the Bookmark card and to v0.17.2's preview fetch. Desktop *had* detection, but its rule was `/^https?:\/\/\S+$/`: a link with any words around it ("see this <url>") fell through to a Note there too.
+
+- [x] `packages/shared/src/link-capture.ts` — `parseLinkCapture(text)` → `{ url, comment }` or null. Shared for the same reason `duration.ts` is: the two apps must not disagree about what a link message *is*. 10 unit tests
+- [x] The comment goes to **`objects.title`** (user-owned), the URL to `content`. A card then reads *your* words → the fetched `ai_title` (v0.17.2) → the raw URL, so a comment and a link preview compose instead of fighting
+- [x] Mobile `onSendText` branches to `type: 'bookmark'`; desktop `inbox-paste.ts` uses the same parser (its local regex deleted)
+- [x] Mobile bookmark detail view: read-only URL + **Open link**. It previously fell through the "any non-JSON string is plain text" branch and handed the URL to tentap as **editable prose** — a papercut while links were desktop-only, the default outcome once the phone starts making them
+- [x] Composes with v0.17.2 for free: a link pushed from the phone arrives with no `ai_title`, so the desktop's `enqueue_enrichment` queues `fetch_link_preview` — send a link from the phone, it comes back with a title and cached thumbnail
+
+**Deliberately not done:** a distinct comment *field*. That needs `object_ext_bookmark` (+ desktop migration 0008 + mobile MIGRATION_8 in the same release), which is the same cost that deferred `og:description` in v0.17.2 — and `title` renders correctly today in the mobile bubble, the desktop card, search, and Timeline. Graduating later is a data move, not a redesign. See KNOWN_ISSUES.md § v0.18.1.
+
+**Exit criteria:** sending `great thread https://…` from the phone produces a Bookmark whose card reads "great thread" over the URL, which opens in the browser from both apps and picks up a preview on the next desktop sync; sending prose still produces a Note.
+
+**Code complete** (`typecheck`/`lint` green; cargo 229 / bun 98 / jest 79) and **GUI-unverified on both apps** — see KNOWN_ISSUES.md § v0.18.1, `user_test.md` § v0.18.1, `mobile_test.md` § v0.18.1.
+
+---
+
+## v0.18.2 — Bookmark comments (both apps) + mobile keyboard fix
+
+**Goal (correction):** v0.18.1 stored a link's comment in `objects.title`. That was wrong — a comment is an *observation about* the link, not its name, and the two have to coexist and be shown side by side. This gives it a real field on both apps.
+
+- [x] Migration `0008_bookmark_comment.sql` (`user_version` 7 → 8) + mobile `MIGRATION_8` in the **same release**. `object_ext_bookmark(object_id PK → objects ON DELETE CASCADE, comment)`, following the `object_ext_task`/`_contact`/`_canvas` pattern — Trash-purge and restore work with no new code
+- [x] **Cheap, unlike 0007:** it only CREATEs a table. No rebuild ⇒ none of that migration's rowid/FTS/trigger/cascade landmines. A future `og:description` is one `ALTER TABLE … ADD COLUMN` here, which is exactly why it is a table and not a column on `objects`
+- [x] `BookmarkExt`/`extBookmark` on the shared type; `IncomingObject.comment` on the push, COALESCE-don't-clobber like `duration_ms`
+- [x] Attached on **every** read path that renders a bookmark — `fetch_one`, `list_canvas_objects_core`, `list_since_core` — not sync-pull-only. That narrowing is precisely the bug v0.17's stress test found (a task checkbox that could never draw ticked)
+- [x] Desktop: comment on the card (left rule, own colour) + an editable box in the Inspector, saved on blur. Mobile: same on the Stream bubble and the link detail screen
+- [x] `title` goes back to null at capture, so v0.17.2's fetched og:title fills `ai_title` and the display chain is `title ?? aiTitle ?? url` **plus** a separate comment — they compose instead of competing
+- [x] **Mobile keyboard fix (separate bug):** the Stream had no keyboard handling at all, so the input bar — and with it the camera/photo/mic buttons — sat under the keyboard. It used to work by accident via Android's `adjustResize`; Expo SDK 54+ enforces edge-to-edge, where the window no longer resizes. Now an explicit `KeyboardAvoidingView` with the tab-bar height as its offset
+
+**Exit criteria:** a link sent from either app keeps your remark in its own field, visible beside the link on the card/bubble and editable on both; renaming the link does not touch the comment and fetching a preview does not either; typing in the Stream keeps the input bar and its attach buttons above the keyboard.
+
+**Code complete** (`typecheck`/`lint` green; cargo 231 / bun 98 / jest 82) and **GUI-unverified on both apps**, with no Android device attached — see KNOWN_ISSUES.md § v0.18.2.
 
 ---
 

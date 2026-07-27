@@ -1,4 +1,6 @@
-use crate::models::{ContactExt, IncomingObject, NewObject, ObjectPatch, Tag, TaskExt, TesseractObject};
+use crate::models::{
+    BookmarkExt, ContactExt, IncomingObject, NewObject, ObjectPatch, Tag, TaskExt, TesseractObject,
+};
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use std::collections::HashMap;
@@ -92,19 +94,37 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         tags: None,
         ext_task: None,
         ext_contact: None,
+        ext_bookmark: None,
     })
 }
 
-pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, String> {
+/// v0.18.2: the user's comment on a link, for one Object. Cheap single-row lookup —
+/// the batched twin (`ext_bookmarks_for_objects`) is what the list paths use.
+pub(crate) fn bookmark_comment(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        &format!("SELECT {COLS} FROM objects WHERE id = ?1"),
+        "SELECT comment FROM object_ext_bookmark WHERE object_id = ?1",
         [id],
-        row_to_object,
+        |r| r.get::<_, Option<String>>(0),
     )
-    .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => "not found".to_string(),
-        _ => e.to_string(),
-    })
+    .optional()
+    .map(Option::flatten)
+}
+
+pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, String> {
+    let mut object: TesseractObject = conn
+        .query_row(&format!("SELECT {COLS} FROM objects WHERE id = ?1"), [id], row_to_object)
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => "not found".to_string(),
+            _ => e.to_string(),
+        })?;
+    // v0.18.2: attached here, not only on the sync pull — `get_object` backs the
+    // Inspector, which is where a comment is read and edited.
+    if object.r#type == "bookmark" || object.r#type == "website" {
+        object.ext_bookmark = Some(BookmarkExt {
+            comment: bookmark_comment(conn, id).map_err(|e| e.to_string())?,
+        });
+    }
+    Ok(object)
 }
 
 /// Insert one Object (id + timestamps owned here). Shared by `create_object` and
@@ -293,6 +313,63 @@ pub(crate) fn ext_tasks_for_objects(conn: &Connection, ids: &[String]) -> rusqli
     Ok(out)
 }
 
+/// v0.18.2: batched `object_ext_bookmark` lookup, keyed by object id. Called with
+/// `bookmark`/`website` ids. A missing entry means no comment has been written.
+pub(crate) fn ext_bookmarks_for_objects(
+    conn: &Connection,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, BookmarkExt>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql =
+        format!("SELECT object_id, comment FROM object_ext_bookmark WHERE object_id IN ({placeholders})");
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows =
+        stmt.query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, BookmarkExt { comment: r.get(1)? })))?;
+    for row in rows {
+        let (object_id, ext) = row?;
+        out.insert(object_id, ext);
+    }
+    Ok(out)
+}
+
+/// v0.18.2: write (or clear, with `None`) a link's comment. `None`/empty deletes the
+/// row rather than storing `""`, so "has a comment" is one condition everywhere.
+pub(crate) fn set_bookmark_comment_core(
+    conn: &Connection,
+    object_id: &str,
+    comment: Option<&str>,
+) -> Result<(), String> {
+    let trimmed = comment.map(str::trim).filter(|c| !c.is_empty());
+    match trimmed {
+        Some(c) => conn.execute(
+            "INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, ?2) \
+             ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment",
+            params![object_id, c],
+        ),
+        None => conn.execute("DELETE FROM object_ext_bookmark WHERE object_id = ?1", [object_id]),
+    }
+    .map_err(|e| e.to_string())?;
+    // A comment is user content, so it must ride the `?since=modified_at` sync pull
+    // to the phone — same reasoning as `set_task_status_core`'s bump.
+    conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![now_ms(), object_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_bookmark_comment(
+    state: State<AppState>,
+    object_id: String,
+    comment: Option<String>,
+) -> Result<(), String> {
+    with_conn!(state, c => { set_bookmark_comment_core(c, &object_id, comment.as_deref()) })
+}
+
 /// v0.15 Part A2: batched `object_ext_contact` lookup, keyed by object id. Only
 /// called with `type = 'contact'` ids.
 pub(crate) fn ext_contacts_for_objects(
@@ -349,10 +426,18 @@ pub(crate) fn list_since_core(
     let mut tasks_by_id = ext_tasks_for_objects(conn, &task_ids).map_err(|e| e.to_string())?;
     let contact_ids: Vec<String> = rows.iter().filter(|o| o.r#type == "contact").map(|o| o.id.clone()).collect();
     let mut contacts_by_id = ext_contacts_for_objects(conn, &contact_ids).map_err(|e| e.to_string())?;
+    // v0.18.2: the phone renders a link's comment beside it, so it has to ride the pull.
+    let bookmark_ids: Vec<String> = rows
+        .iter()
+        .filter(|o| o.r#type == "bookmark" || o.r#type == "website")
+        .map(|o| o.id.clone())
+        .collect();
+    let mut bookmarks_by_id = ext_bookmarks_for_objects(conn, &bookmark_ids).map_err(|e| e.to_string())?;
 
     for o in rows.iter_mut() {
         o.tags = Some(tags_by_id.remove(&o.id).unwrap_or_default());
         o.ext_task = tasks_by_id.remove(&o.id);
+        o.ext_bookmark = bookmarks_by_id.remove(&o.id);
         o.ext_contact = contacts_by_id.remove(&o.id);
     }
 
@@ -446,6 +531,15 @@ pub(crate) fn upsert_object_core(
     // slot (v0.3 D2), so a plain re-run after insert covers this row for free.
     if canvas_id.is_none() {
         crate::commands::canvas::ensure_inbox(conn).map_err(|e| e.to_string())?;
+    }
+
+    // v0.18.2: a link's comment, written on the phone. `None` is "this client didn't
+    // send one", never "clear it" — the same COALESCE-don't-clobber rule
+    // `duration_ms` follows, so an older build (or any push that omits the field)
+    // can't wipe a comment written on the desktop. Clearing is an explicit
+    // `set_bookmark_comment(id, None)` on either side.
+    if let Some(comment) = input.comment.as_deref() {
+        set_bookmark_comment_core(conn, &input.id, Some(comment))?;
     }
 
     // v0.12 D4/D6: apply mobile's draft tags additively, never pinning (molding is
@@ -1010,6 +1104,91 @@ mod tests {
             Some(42_000),
             "a push that omits durationMs must not blank the stored length"
         );
+    }
+
+    /// v0.18.2: a link's comment is user content — separate from the title, readable
+    /// on every path that renders a bookmark, and never clobbered by a push that
+    /// simply doesn't carry one.
+    #[test]
+    fn v0_18_2_bookmark_comment_round_trips_and_is_never_blanked_by_a_push() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        let pushed = IncomingObject {
+            id: id.clone(),
+            r#type: "bookmark".to_string(),
+            title: Some("Ferrari strategy".to_string()),
+            content: Some("https://example.com/a".to_string()),
+            source: "capture_stream".to_string(),
+            created_at: 100,
+            modified_at: 100,
+            comment: Some("the pit-stop maths in §3 is the interesting bit".to_string()),
+            ..Default::default()
+        };
+        upsert_object_core(&v.conn, &pushed).unwrap();
+
+        // `get_object` backs the Inspector — it must carry the comment, and the
+        // title must be untouched by it (they are different fields, the whole point).
+        let got = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(got.title.as_deref(), Some("Ferrari strategy"));
+        assert_eq!(
+            got.ext_bookmark.as_ref().and_then(|b| b.comment.as_deref()),
+            Some("the pit-stop maths in §3 is the interesting bit"),
+        );
+
+        // A later push with no comment field must not wipe it (same rule as duration).
+        let without = IncomingObject { modified_at: 200, comment: None, ..pushed };
+        upsert_object_core(&v.conn, &without).unwrap();
+        assert_eq!(
+            fetch_one(&v.conn, &id).unwrap().ext_bookmark.and_then(|b| b.comment).as_deref(),
+            Some("the pit-stop maths in §3 is the interesting bit"),
+            "a push that omits the comment must not blank it",
+        );
+
+        // Clearing is explicit, and stores no empty-string row.
+        set_bookmark_comment_core(&v.conn, &id, Some("   ")).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().ext_bookmark.and_then(|b| b.comment), None);
+        let rows: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM object_ext_bookmark WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "a blank comment deletes the row rather than storing \"\"");
+    }
+
+    /// v0.18.2: the bug class v0.17's stress test found — an ext field a card reads
+    /// but only the sync pull populates. The canvas list feeds `BookmarkCard`.
+    #[test]
+    fn v0_18_2_canvas_listing_attaches_bookmark_comments() {
+        let v = TestVault::new();
+        let canvas_id = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let link = insert_object(
+            &v.conn,
+            &NewObject {
+                r#type: "bookmark".to_string(),
+                title: None,
+                content: Some("https://example.com/a".to_string()),
+                source: "inbox".to_string(),
+                canvas_id: Some(canvas_id.clone()),
+                canvas_x: Some(10.0),
+                canvas_y: Some(10.0),
+                content_format: None,
+            },
+        )
+        .unwrap();
+        let note = make_object(&v.conn, "note", "not a link");
+        v.conn
+            .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![canvas_id, note])
+            .unwrap();
+        set_bookmark_comment_core(&v.conn, &link, Some("worth re-reading")).unwrap();
+
+        let listed =
+            crate::commands::canvas::list_canvas_objects_core(&v.conn, v.vault_path(), &canvas_id).unwrap();
+        let card = listed.iter().find(|c| c.object.id == link).expect("link card");
+        assert_eq!(
+            card.object.ext_bookmark.as_ref().and_then(|b| b.comment.as_deref()),
+            Some("worth re-reading"),
+        );
+        let other = listed.iter().find(|c| c.object.id == note).expect("note card");
+        assert!(other.object.ext_bookmark.is_none(), "a note must never get a bookmark ext");
     }
 
     /// v0.12 D5: once the desktop pass has refined an object (`ai_enriched_by='desktop'`),

@@ -62,13 +62,13 @@ const INDEXES = [
 const TRIGGERS = ['trg_objects_fts_insert', 'trg_objects_fts_delete', 'trg_objects_fts_update'];
 
 describe('v0_17 MIGRATION_7 (objects rebuild without the type CHECK)', () => {
-  it('v0_17 is registered at key 7 and is the highest migration', () => {
+  it('v0_17 is registered at key 7, exactly once, in ascending order', () => {
     expect(m7).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(7);
     // Slots 5 and 6 belong to v0.16.1 (voice-memo title + duration) — this catches a
-    // future migration silently reusing 7.
+    // future migration silently reusing 7. ("Is the highest" moved to the v0_18_2
+    // test below, which now owns the top of the list.)
     expect(keys.filter((n) => n === 7)).toHaveLength(1);
   });
 
@@ -137,5 +137,35 @@ describe('v0_17 MIGRATION_7 (objects rebuild without the type CHECK)', () => {
     expect(statements[statements.length - 1]).toContain(
       "INSERT INTO fts_objects(fts_objects) VALUES('rebuild')",
     );
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m8 = MIGRATIONS.find((m) => m[0] === 8)?.[1];
+
+describe('v0_18_2 MIGRATION_8 (bookmark comments)', () => {
+  it('v0_18_2 is registered at key 8, exactly once, and is now the highest', () => {
+    expect(m8).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 8)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(8);
+  });
+
+  it('v0_18_2 only CREATEs a table — no rebuild, so none of MIGRATION_7 s landmines apply', () => {
+    const statements = m8 ?? [];
+    const sql8 = statements.join('\n');
+    expect(sql8).toContain('CREATE TABLE IF NOT EXISTS object_ext_bookmark');
+    // The whole reason a comment is an extension table rather than a column on
+    // `objects`: adding one must never mean rebuilding that table again.
+    expect(sql8).not.toContain('objects_new');
+    expect(sql8).not.toContain('DROP TABLE');
+    expect(sql8).not.toContain('DROP TRIGGER');
+  });
+
+  it('v0_18_2 matches the desktop shape: PK on object_id, cascade delete, comment column', () => {
+    const sql8 = (m8 ?? []).join('\n');
+    // Cascade is what makes Trash-purge clean the comment up with no new code.
+    expect(sql8).toContain('object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE');
+    expect(sql8).toContain('comment    TEXT');
   });
 });

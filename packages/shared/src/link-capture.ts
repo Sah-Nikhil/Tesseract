@@ -1,0 +1,83 @@
+// v0.18.1: "is this captured text a link, and did the user say anything about it?"
+//
+// Lives here rather than in either app's lib/ for the same reason `duration.ts` and
+// `tokens.ts` do: the phone's Capture Stream and the desktop's paste handler must
+// agree on what counts as a link, or the same message becomes a Bookmark on one
+// device and a Note on the other.
+//
+// Before this, mobile had no detection at all — every pasted URL became a `note`
+// whose body was a URL string — and desktop's rule was `/^https?:\/\/\S+$/`, which
+// means "look at this https://x.com" fell through to a Note there too.
+
+/** A captured message that is really a link, plus whatever the user said about it. */
+export interface LinkCapture {
+  /** The URL, trailing sentence punctuation stripped. Goes in `objects.content`. */
+  url: string;
+  /**
+   * The rest of the message — the user's own words about the link. Null when the
+   * message was nothing but the URL.
+   *
+   * Stored in `objects.title`, which is the **user-owned** display field: a card
+   * then shows what *you* said about the link, falling back to the fetched
+   * `ai_title` (v0.17.2/ADR-0022) and finally the raw URL. Your words beating the
+   * site's own headline is the right precedence — and it composes with the link
+   * preview rather than fighting it.
+   */
+  comment: string | null;
+}
+
+// A scheme is required. Bare `example.com` is not worth the false positives —
+// "Node.js", "v1.2", and any sentence with a filename in it would all qualify under
+// a TLD-guessing rule, and turning a thought into a Bookmark by accident is a worse
+// failure than leaving a schemeless link as a Note.
+const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+
+// Sentence punctuation that a URL at the end of a phrase collects, and closing
+// brackets from "(see https://x.test/a)". Kept off the URL itself — `openUrl` on a
+// URL with a trailing `.` fails in a way that looks like a broken link, not a typo.
+const TRAILING = /[.,;:!?)\]}>'"]+$/;
+
+function trimUrl(raw: string): string {
+  let url = raw.replace(TRAILING, '');
+  // ...but don't strip a `)` that the URL legitimately owns — Wikipedia's
+  // `..._(disambiguation)` is the canonical case. Restore one if the remaining
+  // string has an unmatched `(`.
+  const opens = (url.match(/\(/g) ?? []).length;
+  const closes = (url.match(/\)/g) ?? []).length;
+  if (opens > closes && raw.slice(url.length).startsWith(')')) url += ')';
+  return url;
+}
+
+/**
+ * Parse a captured text message into a link + comment, or `null` when it isn't a
+ * link capture and should stay a Note.
+ *
+ * Returns `null` for **two or more** URLs on purpose: a message listing several
+ * links is a note *about* those links, and there is no single `content` URL a
+ * Bookmark Object could carry. Forcing the first one and discarding the rest would
+ * silently lose data.
+ */
+export function parseLinkCapture(text: string): LinkCapture | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const matches: string[] = [];
+  for (const m of trimmed.matchAll(URL_RE)) matches.push(m[0]);
+  if (matches.length !== 1) return null;
+
+  const raw = matches[0];
+  const url = trimUrl(raw);
+  if (!url) return null;
+
+  // Whatever surrounds the URL, rejoined — "see this https://x.test now" keeps
+  // "see this now" rather than only the leading half.
+  const comment = trimmed
+    .replace(raw, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    // A message that was only a URL plus stray punctuation has no comment in it.
+    .replace(/^[-–—:,.]+|[-–—:,]+$/g, '')
+    .trim();
+
+  return { url, comment: comment.length > 0 ? comment : null };
+}

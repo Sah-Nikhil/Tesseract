@@ -23,6 +23,7 @@ import CanvasSurface, { type CanvasSurfaceHandle } from "../components/CanvasSur
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import ObjectCard from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
+import BookmarkCard from "../components/BookmarkCard";
 import InlineNoteCard from "../components/InlineNoteCard";
 import TodoCard from "../components/TodoCard";
 import TextPromptDialog from "../components/TextPromptDialog";
@@ -53,6 +54,7 @@ export default function CustomCanvas({
   onOpenNote,
   onOpenDrawing,
   onOpenCanvas,
+  onOpenMemo,
   onOpenInsights,
   onNavigateToCanvas,
   onNavigateToBoard,
@@ -61,6 +63,8 @@ export default function CustomCanvas({
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
   onOpenCanvas: (id: string) => void;
+  /** v0.18: open a Voice Memo's transcript + player. */
+  onOpenMemo: (id: string) => void;
   onOpenInsights?: (id: string) => void;
   onNavigateToCanvas: (id: string) => void;
   onNavigateToBoard: () => void;
@@ -103,6 +107,23 @@ export default function CustomCanvas({
 
   const refresh = useCallback(() => invalidateObjectViews(qc), [qc]);
 
+  // v0.17.2 (ADR-0022): same manual fetch the Inbox offers. A Custom Canvas child is
+  // an ordinary Object, so it gets the same affordance — and unlike Sync, previews
+  // are not an Inbox-only concept (a fetch reads one row; it doesn't file anything).
+  const refreshPreview = useCallback(
+    async (o: CanvasObject) => {
+      const had = !!o.aiTitle || !!o.attachmentPath;
+      try {
+        await api.refreshLinkPreview(o.id);
+        refresh();
+        toast(had ? "Preview refreshed" : "Preview fetched");
+      } catch (e) {
+        toast.error(`Couldn't fetch preview: ${e}`);
+      }
+    },
+    [refresh],
+  );
+
   const worldCenter = useCallback(
     () => surfaceRef.current?.worldCenter() ?? { x: 100, y: 100 },
     [],
@@ -125,11 +146,12 @@ export default function CustomCanvas({
       if (o.type === "custom_canvas") onOpenCanvas(o.id);
       else if (o.type === "note") onOpenNote(o.id);
       else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+      else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath) setPreview(convertFileSrc(o.attachmentPath));
       else if (o.attachmentPath) await openPath(o.attachmentPath);
     },
-    [onOpenCanvas, onOpenNote, onOpenDrawing],
+    [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );
 
   // v0.16 D5: every create path is undoable by soft-deleting what it produced.
@@ -387,6 +409,8 @@ export default function CustomCanvas({
                 body={<CanvasCardBody object={o} preview={previewById.get(o.id)} />}
               />
             );
+          if (o.type === "bookmark") // v0.17.2
+            return <ObjectCard object={o} body={<BookmarkCard object={o} />} />;
           return <ObjectCard object={o} />;
         }}
         onCardMoved={(id, x, y) => void onCardMoved(id, x, y)}
@@ -463,6 +487,7 @@ export default function CustomCanvas({
                 onRename={(o) =>
                   setRenameDialog({ id: o.id, title: o.title ?? o.aiTitle ?? "" })
                 }
+                onRefreshPreview={(o) => void refreshPreview(o)}
                 onInspect={(o) => setInspectorId(o.id)}
                 onTrash={(o) =>
                   o.type === "custom_canvas" ? setTrashTarget(o) : void doTrash(o)

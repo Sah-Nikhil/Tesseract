@@ -76,12 +76,28 @@ function markdownBlocks(raw: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Stored content as plain-text blocks, in document order, empties dropped.
+ *
+ * v0.18: `summarize` used to inline this and keep it private, because the only
+ * consumer wanted "first block + the rest squashed to one line". A Voice Memo's
+ * transcript needs the same flattening but rendered whole, one paragraph per
+ * block — same codec, different presentation, so it becomes a named export
+ * rather than a second walk of the doc that could drift from this one.
+ */
+export function contentBlocks(
+  raw: string | null,
+  contentFormat: ContentFormat = "tiptap",
+): string[] {
+  return contentFormat === "markdown" ? markdownBlocks(raw ?? "") : blocks(parseContent(raw));
+}
+
 /** Sidebar row text: title + one-line snippet of the body after it. */
 export function summarize(
   raw: string | null,
   contentFormat: ContentFormat = "tiptap",
 ): { title: string; snippet: string } {
-  const b = contentFormat === "markdown" ? markdownBlocks(raw ?? "") : blocks(parseContent(raw));
+  const b = contentBlocks(raw, contentFormat);
   return {
     title: (b[0] ?? "").slice(0, 80),
     snippet: b.slice(1).join("  ").slice(0, 120),

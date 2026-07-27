@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Lightbulb, Pin, X } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  invalidateObjectViews,
   useAddTag,
   useAttachments,
   useCreateRelationship,
@@ -17,8 +18,10 @@ import {
   useRemoveTag,
   useUpdateRelationshipType,
 } from "../lib/queries";
+import * as api from "../lib/api";
 import { setPinned as apiSetPinned } from "../lib/api";
 import { objectLabel, searchObjects } from "../lib/search";
+import AudioPlayer from "./AudioPlayer";
 
 const RELATIONSHIP_TYPES: RelationshipType[] = [
   "relatedTo",
@@ -39,13 +42,13 @@ function fmtDate(ts: number): string {
 
 /**
  * v0.16.1: playback for a Voice Memo's audio, the AAC copy the phone recorded and
- * pushed. Until now nothing on the desktop could play it — a double-click on the
+ * pushed. Until then nothing on the desktop could play it — a double-click on the
  * card fell through to `openPath`, handing the file to the OS default player.
  *
- * Plain `<audio controls>`: the webview already ships a transport, a scrubber and a
- * volume control, and `convertFileSrc` is the same asset-protocol mechanism image
- * previews use (v0.15's path-join fix applies here too — the Rust side resolves the
- * Vault-relative `filePath` to an absolute one before it reaches us).
+ * v0.18: the bare `<audio controls>` became `<AudioPlayer>`, shared with the Memo
+ * View so the two transports can't drift. The transcript itself is deliberately
+ * NOT here — it doesn't belong in a 320px metadata rail; that's what the Memo
+ * View is for.
  */
 function AudioSection({ object }: { object: TesseractObject }) {
   const attachmentsQ = useAttachments(object.type === "voice_memo" ? object.id : null);
@@ -58,12 +61,70 @@ function AudioSection({ object }: { object: TesseractObject }) {
         Audio {duration && <span style={{ color: "var(--muted-foreground)" }}>· {duration}</span>}
       </div>
       {audio ? (
-        <audio controls preload="metadata" src={convertFileSrc(audio.filePath)} style={{ width: "100%" }} />
+        <AudioPlayer filePath={audio.filePath} fallbackMs={object.durationMs} />
       ) : (
         <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
           {attachmentsQ.isLoading ? "Loading…" : "No audio synced for this memo yet."}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * v0.18.2: a link's comment — your observation about the page, edited where you
+ * already inspect the Object. It is `object_ext_bookmark.comment`, deliberately a
+ * field of its own: v0.18.1 briefly stored it in `objects.title`, which conflated
+ * "what this is called" with "what I think about it" and meant a rename destroyed
+ * the remark.
+ *
+ * Saves on blur rather than per-keystroke — a comment is written in one go, and
+ * every save bumps `modified_at` (it has to, so the phone pulls it), so debounced
+ * autosave here would churn the sync cursor for no benefit.
+ */
+function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved: () => void }) {
+  const stored = object.extBookmark?.comment ?? "";
+  const [draft, setDraft] = useState(stored);
+  const [saving, setSaving] = useState(false);
+
+  // Re-seed when the panel swaps to a different Object (the Inspector reuses one
+  // mounted instance across selections) or when a sync pulls a newer comment.
+  useEffect(() => {
+    setDraft(stored);
+  }, [object.id, stored]);
+
+  if (object.type !== "bookmark" && object.type !== "website") return null;
+
+  const save = () => {
+    if (draft === stored) return;
+    setSaving(true);
+    void api
+      .setBookmarkComment(object.id, draft.trim() || null)
+      .then(onSaved)
+      .catch((e) => toast.error(`Couldn't save comment: ${e}`))
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <div>
+      <div className="section-label" style={{ marginBottom: 6 }}>
+        Comment{saving && <span style={{ color: "var(--muted-foreground)" }}> · saving…</span>}
+      </div>
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        placeholder="Your notes on this link…"
+        rows={4}
+        style={{
+          width: "100%",
+          boxSizing: "border-box",
+          resize: "vertical",
+          fontFamily: "inherit",
+          fontSize: 13,
+          lineHeight: 1.5,
+        }}
+      />
     </div>
   );
 }
@@ -192,6 +253,7 @@ export default function Inspector({
   state?: "open" | "closed";
   onExited?: () => void;
 }) {
+  const qc = useQueryClient();
   const objectQ = useObject(objectId);
   const relQ = useRelationships(objectId);
   const tagsQ = useObjectTags(objectId);
@@ -290,6 +352,15 @@ export default function Inspector({
       </div>
 
       <AudioSection object={object} />
+
+      <CommentSection
+        object={object}
+        onSaved={() => {
+          void objectQ.refetch();
+          // The card on whichever canvas is behind the panel renders the comment too.
+          invalidateObjectViews(qc);
+        }}
+      />
 
       <div>
         <div className="section-label" style={{ marginBottom: 6 }}>Tags</div>

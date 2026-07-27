@@ -45,6 +45,23 @@ pub struct TesseractObject {
     /// `type = 'contact'` objects. `None` for every other type/caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext_contact: Option<ContactExt>,
+    /// v0.18.2: `object_ext_bookmark` row — the user's own remark about a link.
+    ///
+    /// Unlike `ext_task`/`ext_contact` above (sync-pull only), this is attached on
+    /// **every** read path that renders a bookmark: `fetch_one` (Inspector),
+    /// `list_canvas_objects_core` (cards on both canvases) and `list_since_core`
+    /// (the phone). v0.17's stress test found the exact bug of an ext field a card
+    /// reads but only the sync pull populates — the checkbox that could never draw
+    /// ticked. Don't narrow this without checking who renders it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_bookmark: Option<BookmarkExt>,
+}
+
+/// v0.18.2: mirrors `@tesseract/shared`'s `TesseractObject.extBookmark`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkExt {
+    pub comment: Option<String>,
 }
 
 /// v0.15 Part A2: mirrors `@tesseract/shared`'s `TesseractObject.extTask` — the
@@ -150,6 +167,13 @@ pub struct IncomingObject {
     /// COALESCEs), so an old client that doesn't send it is harmless.
     #[serde(default)]
     pub duration_ms: Option<i64>,
+    /// v0.18.2: the user's remark about a link, sent on a Bookmark push from the
+    /// phone. Absent for every other capture type. Like `duration_ms` this is
+    /// mobile-authored but genuinely cross-platform, so it is in the push
+    /// allowlist; the upsert COALESCEs it, so a client that doesn't send it can
+    /// never blank a comment written on the desktop.
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

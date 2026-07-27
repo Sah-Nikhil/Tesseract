@@ -313,6 +313,22 @@ const MIGRATION_7: string[] = [
   `INSERT INTO fts_objects(fts_objects) VALUES('rebuild')`,
 ];
 
+// v0.18.2: the desktop twin of migration `0008_bookmark_comment.sql`. A Bookmark's
+// comment is the user's own remark about the link — separate from its title and
+// from the fetched og:title, and displayed alongside both.
+//
+// Cheap, unlike MIGRATION_7: this only CREATEs a table. No rebuild, so none of that
+// migration's rowid/FTS/trigger landmines apply, and there is no `type` CHECK to
+// widen. Mirrors desktop's shape exactly (`object_ext_task`/`_contact` pattern) —
+// the pull writes it from `TesseractObject.extBookmark`, the push sends it as
+// `IncomingObject.comment`.
+const MIGRATION_8: string[] = [
+  `CREATE TABLE IF NOT EXISTS object_ext_bookmark (
+    object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    comment    TEXT
+  )`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -321,4 +337,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [5, MIGRATION_5],
   [6, MIGRATION_6],
   [7, MIGRATION_7],
+  [8, MIGRATION_8],
 ];

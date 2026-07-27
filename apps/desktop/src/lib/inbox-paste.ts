@@ -6,6 +6,7 @@
 // plain prose on the clipboard was silently dropped. It now becomes a Note, which
 // is what "paste whatever I have into the Inbox" has to mean.
 
+import { parseLinkCapture } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import * as api from "./api";
 
@@ -48,8 +49,6 @@ function textDoc(text: string): string {
   });
 }
 
-const URL_RE = /^https?:\/\/\S+$/;
-
 /**
  * Create an Object in the Inbox from clipboard contents. Returns `null` when the
  * clipboard held nothing we can represent (so the caller can leave the native
@@ -88,16 +87,27 @@ export async function pasteToInbox(
   const text = data.getData("text/plain").trim();
   if (!text) return null;
 
-  if (URL_RE.test(text)) {
+  // v0.18.1: shared with the phone's Capture Stream, so the same message can't
+  // become a Bookmark on one device and a Note on the other. It also widens what
+  // counts: the old local `/^https?:\/\/\S+$/` meant pasting "see this <url>" —
+  // a link with anything around it — silently became a Note here too.
+  const link = parseLinkCapture(text);
+  if (link) {
     const o = await api.createObject({
       type: "bookmark",
+      // v0.18.2: `title` stays null so the fetched og:title (v0.17.2) can fill it.
+      // The pasted words are a *comment*, not a name — they go to their own field.
       title: null,
-      content: text,
+      content: link.url,
       source: "inbox",
       canvasId: spot.canvasId,
       canvasX: spot.x,
       canvasY: spot.y,
     });
+    // Second call rather than a `NewObject` field: `create_object` writes the
+    // `objects` row, and the comment lives in `object_ext_bookmark`. Same
+    // compose-two-existing-commands shape as `useFileAsCollection`.
+    if (link.comment) await api.setBookmarkComment(o.id, link.comment);
     return { id: o.id, kind: "bookmark", label: "bookmark" };
   }
 

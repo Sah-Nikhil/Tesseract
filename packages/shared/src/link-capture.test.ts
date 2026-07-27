@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'bun:test';
+
+import { parseLinkCapture } from './link-capture';
+
+describe('v0_18_1 parseLinkCapture', () => {
+  it('treats a bare URL as a link with no comment', () => {
+    expect(parseLinkCapture('https://example.com/a')).toEqual({
+      url: 'https://example.com/a',
+      comment: null,
+    });
+    expect(parseLinkCapture('  http://example.com  ')).toEqual({
+      url: 'http://example.com',
+      comment: null,
+    });
+  });
+
+  it('keeps the surrounding words as the comment', () => {
+    expect(parseLinkCapture('great thread on rust async https://x.test/t/1')).toEqual({
+      url: 'https://x.test/t/1',
+      comment: 'great thread on rust async',
+    });
+  });
+
+  it('rejoins text on BOTH sides of the URL', () => {
+    // The bug an "everything before the URL" implementation would have.
+    expect(parseLinkCapture('see https://x.test/a for the benchmark')).toEqual({
+      url: 'https://x.test/a',
+      comment: 'see for the benchmark',
+    });
+  });
+
+  it('strips trailing sentence punctuation off the URL', () => {
+    // `openUrl` on a URL with a trailing '.' fails in a way that reads as a broken
+    // link rather than a typo, so this is correctness, not tidiness.
+    expect(parseLinkCapture('read this https://x.test/a.')?.url).toBe('https://x.test/a');
+    expect(parseLinkCapture('(see https://x.test/a)')?.url).toBe('https://x.test/a');
+    expect(parseLinkCapture('really? https://x.test/a!')?.url).toBe('https://x.test/a');
+  });
+
+  it("keeps a closing paren the URL actually owns", () => {
+    const r = parseLinkCapture('https://en.wikipedia.org/wiki/Mercury_(planet)');
+    expect(r?.url).toBe('https://en.wikipedia.org/wiki/Mercury_(planet)');
+  });
+
+  it('returns null for text with no URL, so it stays a Note', () => {
+    expect(parseLinkCapture('just a thought')).toBeNull();
+    expect(parseLinkCapture('')).toBeNull();
+    expect(parseLinkCapture('   ')).toBeNull();
+  });
+
+  it('requires a scheme — a schemeless host stays a Note', () => {
+    // Guards the false positives that make an ordinary thought become a Bookmark.
+    expect(parseLinkCapture('example.com is down')).toBeNull();
+    expect(parseLinkCapture('rewrite it in Node.js')).toBeNull();
+    expect(parseLinkCapture('bumped to v1.2')).toBeNull();
+  });
+
+  it('returns null for two or more URLs', () => {
+    // A message listing links is a note *about* them — there is no single URL a
+    // Bookmark's `content` could carry, and picking the first would lose the rest.
+    expect(parseLinkCapture('https://a.test and https://b.test')).toBeNull();
+  });
+
+  it('drops a comment that is only leftover punctuation', () => {
+    expect(parseLinkCapture('- https://x.test/a')).toEqual({
+      url: 'https://x.test/a',
+      comment: null,
+    });
+    expect(parseLinkCapture('link: https://x.test/a')).toEqual({
+      url: 'https://x.test/a',
+      comment: 'link',
+    });
+  });
+
+  it('handles a multi-line message', () => {
+    expect(parseLinkCapture('todo: read this\nhttps://x.test/a')).toEqual({
+      url: 'https://x.test/a',
+      comment: 'todo: read this',
+    });
+  });
+});

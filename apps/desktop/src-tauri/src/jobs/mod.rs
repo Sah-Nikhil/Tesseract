@@ -332,6 +332,15 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
                 insert_job(conn, object_id, "extract_text")?; // D12
             }
         }
+        // v0.17.2 (ADR-0022): fetch the page's og:title + og:image once. Enqueued
+        // unconditionally — the DRAIN phase gates on the `fetchLinkPreviews` setting,
+        // so turning the switch on later picks up every bookmark pasted while it was
+        // off. Same shape as a model-dependent phase waiting for its model to exist.
+        "bookmark" => {
+            if ai_title.is_none() {
+                insert_job(conn, object_id, "fetch_link_preview")?;
+            }
+        }
         "note" => {
             // Note attachments lacking extracted_text ⇒ caption job on the note.
             let missing: i64 = conn.query_row(
@@ -352,8 +361,13 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
     // v0.12 D5: also re-run for a still-`mobile_draft` object even though it already
     // has an ai_title — the desktop's larger model must overwrite the on-device draft
     // before Sync's tag pass (suggest_tags_pass) can flip it to `'desktop'`.
+    // v0.17.2: a bookmark's `content` is its URL, so the generative pass would be
+    // titling the object from a URL string. `fetch_link_preview` is the right source
+    // for that name; if the fetch fails the card keeps showing the URL, which is
+    // exactly what it did before this phase existed.
     if (ai_title.is_none() || ai_enriched_by.as_deref() == Some("mobile_draft"))
         && (has_content || type_ == "note")
+        && type_ != "bookmark"
     {
         insert_job(conn, object_id, "title_summary")?;
     }
@@ -558,6 +572,69 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                     mark(conn, &job_id, true);
                 }
                 _ => mark(conn, &job_id, false),
+            }
+        }
+    }
+
+    // Phase 0b — fetch_link_preview (v0.17.2, ADR-0022). Network, no model, so it
+    // sits beside extract_text rather than in a model slot. Gated on the Settings
+    // switch *here* rather than at enqueue time: jobs queued while it was off stay
+    // pending and drain the first time it's on, which is the behaviour you want when
+    // you flip it after pasting a batch of links.
+    if crate::vault::read_config(app).map(|c| c.fetch_link_previews).unwrap_or(false) {
+        loop {
+            let batch = {
+                let guard = state.db.lock().unwrap();
+                let conn = guard.as_ref().ok_or("vault not initialized")?;
+                claim(conn, "fetch_link_preview", config::LINK_PREVIEW_BATCH)?
+            };
+            if batch.is_empty() {
+                break;
+            }
+            for (job_id, obj_id) in batch {
+                let url: Option<String> = {
+                    let guard = state.db.lock().unwrap();
+                    let conn = guard.as_ref().ok_or("vault not initialized")?;
+                    conn.query_row(
+                        "SELECT content FROM objects WHERE id = ?1 AND type = 'bookmark'",
+                        [&obj_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                };
+                let vault = state.vault.lock().unwrap().clone();
+                let (url, vault) = match (url, vault) {
+                    (Some(u), Some(v)) if !u.trim().is_empty() => (u, v),
+                    _ => {
+                        let guard = state.db.lock().unwrap();
+                        if let Some(conn) = guard.as_ref() {
+                            mark(conn, &job_id, false);
+                        }
+                        continue;
+                    }
+                };
+
+                let fetched = crate::link_preview::fetch_preview(url.trim()).await;
+
+                let guard = state.db.lock().unwrap();
+                let conn = guard.as_ref().ok_or("vault not initialized")?;
+                match fetched {
+                    Ok(f) if f.title.is_some() || f.image.is_some() => {
+                        let applied =
+                            crate::link_preview::apply_preview(conn, &vault, &obj_id, &f);
+                        if applied.is_ok() {
+                            // The card's displayed name changed ⇒ its embedding input did.
+                            let _ = enqueue_embed(conn, &obj_id);
+                        }
+                        mark(conn, &job_id, applied.is_ok());
+                    }
+                    // A page with no OG tags and no <title> is a *successful* fetch
+                    // that found nothing. Retrying finds the same nothing twice more
+                    // and burns the attempt budget, so this is done, not failed.
+                    Ok(_) => mark(conn, &job_id, true),
+                    Err(_) => mark(conn, &job_id, false),
+                }
             }
         }
     }

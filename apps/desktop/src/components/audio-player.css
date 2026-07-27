@@ -1,0 +1,81 @@
+/* v0.18: owned by AudioPlayer.tsx. Plain CSS on tokens per CLAUDE.md — do not
+   Tailwind-ify. One layout for both hosts: it has to survive the 320px Inspector
+   and the wide Memo View, so the seek bar gets its own full-width row and the
+   transport sits under it rather than beside it. */
+
+.audio-player {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.audio-player .ap-seek {
+  width: 100%;
+  margin: 0;
+  height: 4px;
+  cursor: pointer;
+  /* One line instead of per-engine ::-webkit-slider-thumb rules, and it follows
+     the .dark class for free — the whole point of the generated token palette. */
+  accent-color: var(--primary);
+}
+.audio-player .ap-seek:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.audio-player .ap-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.audio-player .ap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  cursor: pointer;
+}
+.audio-player .ap-btn:hover:not(:disabled) {
+  background: var(--secondary);
+}
+.audio-player .ap-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.audio-player .ap-play {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+.audio-player .ap-play:hover:not(:disabled) {
+  background: var(--primary);
+  opacity: 0.9;
+}
+
+/* Pushes the speed control to the right edge and absorbs the slack, so the
+   transport doesn't reflow as the digits change width. */
+.audio-player .ap-time {
+  flex: 1;
+  margin-left: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-player .ap-speed {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}

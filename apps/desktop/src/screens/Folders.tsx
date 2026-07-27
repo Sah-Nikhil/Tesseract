@@ -264,11 +264,14 @@ export default function Folders({
   onOpenNote,
   onOpenCanvas,
   onOpenDrawing,
+  onOpenMemo,
 }: {
   onOpenNote: (id: string) => void;
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
   onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
+  /** v0.18: open a Voice Memo's transcript + player. */
+  onOpenMemo: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"folders" | "tags">("folders");
@@ -341,6 +344,7 @@ export default function Folders({
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+    else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
     else setInspectorId(o.id);
   };
 

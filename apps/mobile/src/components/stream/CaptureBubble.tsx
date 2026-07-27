@@ -164,17 +164,28 @@ function CaptureBody({
         </BubbleContent>
       );
     case 'bookmark':
-    case 'website':
+    case 'website': {
+      // v0.18.2: the comment is a real field (`object_ext_bookmark`), rendered
+      // *alongside* the link rather than in place of its name. Title chain stays
+      // `title ?? aiTitle ?? url` — the desktop's fetched og:title lands in aiTitle.
+      const heading = object.title ?? object.aiTitle ?? object.content;
+      const comment = object.extBookmark?.comment ?? null;
       return (
         <BubbleContent>
-          <Text className="text-foreground font-medium">{object.title ?? object.content}</Text>
-          {object.title && object.content && (
+          <Text className="text-foreground font-medium">{heading}</Text>
+          {heading !== object.content && object.content && (
             <Text className="text-muted-foreground text-xs mt-1" numberOfLines={1}>
               {object.content}
             </Text>
           )}
+          {comment && (
+            <Text className="text-foreground text-sm mt-2 border-l-2 border-accent-text pl-2">
+              {comment}
+            </Text>
+          )}
         </BubbleContent>
       );
+    }
     default:
       return (
         <BubbleContent>

@@ -6,7 +6,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCSSVariable } from '@/tw';
 
-const TAB_BAR_HEIGHT = 58;
+// v0.18.2: exported because the Stream screen needs it as its
+// `KeyboardAvoidingView` offset — a tab screen's keyboard-avoiding container has to
+// know how much chrome sits below it, and `useBottomTabBarHeight()` would mean
+// importing @react-navigation/bottom-tabs directly (not a declared dependency here;
+// it arrives transitively through expo-router, and bun's flattened layout makes
+// that a fragile thing to reach for). One constant, two readers, no new dep.
+export const TAB_BAR_HEIGHT = 58;
 const TAB_ICON_SIZE = 24;
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];

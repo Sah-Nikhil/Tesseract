@@ -28,6 +28,7 @@ import CanvasSurface, {
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
+import BookmarkCard from "../components/BookmarkCard";
 import TextPromptDialog from "../components/TextPromptDialog";
 import TrashCanvasDialog from "../components/TrashCanvasDialog";
 import {
@@ -54,12 +55,15 @@ export default function Board({
   onOpenNote,
   onOpenDrawing,
   onOpenCanvas,
+  onOpenMemo,
   onOpenInsights,
   onNavigateToInsights,
 }: {
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
   onOpenCanvas: (id: string) => void;
+  /** v0.18: open a Voice Memo's transcript + player. */
+  onOpenMemo: (id: string) => void;
   onOpenInsights?: (id: string) => void;
   onNavigateToInsights?: () => void;
 }) {
@@ -178,12 +182,32 @@ export default function Board({
       if (o.type === "custom_canvas") onOpenCanvas(o.id);
       else if (o.type === "note") onOpenNote(o.id);
       else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+      // v0.18: before this, a memo fell through to the `attachmentPath` arm below
+      // and left the app for the OS default player.
+      else if (o.type === "voice_memo") onOpenMemo(o.id);
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
         setPreview(convertFileSrc(o.attachmentPath));
       else if (o.attachmentPath) await openPath(o.attachmentPath);
     },
-    [onOpenCanvas, onOpenNote, onOpenDrawing],
+    [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
+  );
+
+  // v0.17.2 (ADR-0022): fetches over the network, so it reports both outcomes —
+  // a silent no-op after a right-click would read as a broken menu item.
+  const refreshPreview = useCallback(
+    async (o: CanvasObject) => {
+      const had = !!o.aiTitle || !!o.attachmentPath;
+      try {
+        await api.refreshLinkPreview(o.id);
+        refresh();
+        toast(had ? "Preview refreshed" : "Preview fetched");
+      } catch (e) {
+        toast.error(`Couldn't fetch preview: ${e}`);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   const deleteObject = useCallback(
@@ -505,6 +529,10 @@ export default function Board({
                 body={<CanvasCardBody object={o} preview={previewById.get(o.id)} />}
               />
             );
+          // v0.17.2: renders the cached preview when there is one, the URL when
+          // there isn't — no branch on "has it been fetched yet" needed here.
+          if (o.type === "bookmark")
+            return <ObjectCard object={o} body={<BookmarkCard object={o} />} />;
           return <ObjectCard object={o} />;
         }}
         renderBox={(id) => <span className="box-label">{collectionById.get(id)?.name}</span>}
@@ -554,6 +582,7 @@ export default function Board({
                     title: o.title ?? o.aiTitle ?? "",
                   })
                 }
+                onRefreshPreview={(o) => void refreshPreview(o)}
                 onInspect={(o) => setInspectorId(o.id)}
                 // A canvas takes its children to Trash with it, so it gets a dialog
                 // that states the count rather than the plain confirm (§14 risk).

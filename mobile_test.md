@@ -245,3 +245,74 @@ thing being tested; a fresh install skips it entirely and proves nothing.
 **Known gap:** `MIGRATION_7` has **no automated coverage at all** — mobile's migration runner
 is `op-sqlite` (JSI-native, deliberately outside the jest suite), so only its desktop twin is
 tested. This checklist is the only check on it. See KNOWN_ISSUES.md § v0.17.
+
+---
+
+## v0.18.1 — Link capture
+
+**What changed:** sending a link in the Capture Stream now makes a **Bookmark**, not a
+Note whose body is a URL. Any words in the same message are kept as the bookmark's
+title. This is the half that was actually broken — the desktop already had partial
+detection.
+
+- [ ] **Bare link.** Type/paste `https://example.com` → send → the bubble shows the URL
+      as a link capture, not a text note.
+- [ ] **Link with a comment.** Send `great thread on rust async https://example.com/t/1`
+      → the bubble shows **"great thread on rust async"** in bold with the URL muted
+      beneath it.
+- [ ] **Prose is untouched.** Send `just a thought` → an ordinary note bubble. Send
+      `example.com is down` → **also a note** (a scheme is required, deliberately).
+- [ ] **Two links stay a note.** Send `https://a.test and https://b.test` → one note.
+- [ ] **Tapping it doesn't open an editor.** Open the link from the Timeline tab → you
+      should get a read-only URL plus an **Open link** button, *not* a text editor with
+      the URL as editable prose. Tap **Open link** → the browser opens it.
+- [ ] **The comment is still editable.** On that same screen the title field at the top
+      should let you edit your comment; back out and confirm it stuck.
+- [ ] **Round trip to desktop (the payoff).** Send a link from the phone → Sync → on the
+      desktop it should be a bookmark card, and within a few seconds it should gain a
+      **title and thumbnail** it fetched itself (v0.17.2). Sync again → the phone's
+      reply bubble should now show that fetched title.
+- [ ] **Old link-notes are unchanged.** Any URL you sent before this build is still a
+      note. That's expected — nothing re-types existing data.
+
+---
+
+## v0.18.2 — Bookmark comments + keyboard
+
+**What changed:** a link's comment is now its own field (`object_ext_bookmark`), shown
+*beside* the link instead of standing in as its title. And the Stream's input bar no
+longer hides under the keyboard.
+
+**This build contains a migration (`MIGRATION_8`). Back up nothing — it only creates a
+new table — but do launch it once before testing anything else and confirm the app
+opens and syncs.**
+
+**Keyboard (the reported bug)**
+
+- [ ] **You can see what you type.** Stream tab → tap the text box → the keyboard opens
+      and the input bar rises above it. You can read the full line you are typing.
+- [ ] **Attach buttons stay reachable.** With the keyboard up, the camera, photo and
+      mic buttons are all still visible and tappable.
+- [ ] **No gap when it closes.** Dismiss the keyboard → the input bar sits flush above
+      the tab bar again, with no leftover blank strip.
+- [ ] **The list doesn't jump.** With the keyboard up, the newest bubble should still be
+      the one just above the input bar (the list is inverted — this is the thing most
+      likely to look wrong).
+- [ ] **Other tabs, same check.** Search and Browse were **not** changed. If their inputs
+      hide under the keyboard too, say so — that means the same fix is needed there.
+
+**Comments**
+
+- [ ] **Capture with a comment.** Send `great thread on rust async https://example.com/t/1`
+      → the bubble shows the URL as the heading and **"great thread on rust async"
+      below it, with a small left rule** — as a comment, not as the title.
+- [ ] **Capture without one.** Send a bare URL → bubble shows the URL, no comment block.
+- [ ] **Edit it.** Open the link from the Timeline tab → there's a **Comment** box under
+      "Open link". Type into it, tap elsewhere to blur → back out and reopen → it stuck.
+- [ ] **Clear it.** Empty that box and blur → the comment disappears from the bubble too.
+- [ ] **Round trip.** Sync → on the desktop the card shows the same comment, and the
+      Inspector's Comment box has it. Edit it on the desktop, sync back → the phone
+      shows the desktop's text.
+- [ ] **A preview doesn't eat it.** Once the desktop fetches the link's title/thumbnail,
+      sync back → the bubble should show the **fetched title** as the heading *and* your
+      comment below. Both, not one.

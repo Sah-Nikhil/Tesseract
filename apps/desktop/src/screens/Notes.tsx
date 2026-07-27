@@ -263,7 +263,7 @@ export default function Notes({
             </DropdownMenu>
           </div>
         </div>
-        <div style={{ overflowY: "auto", flex: 1 }}>
+        <div style={{ overflowY: "auto", flex: 1, padding: "0 5px 0 5px" }}>
           {filtered.length === 0 && (
             <p style={{ padding: 10, color: "var(--muted-foreground)" }}>No notes.</p>
           )}

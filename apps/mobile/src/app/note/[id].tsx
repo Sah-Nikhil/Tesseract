@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import type { Palette } from '@tesseract/shared';
 
 import { View, Text, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
-import { getObject, patchLocalObject } from '@/db/queries';
+import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
 import { useIconMuted } from '@/components/ui/primitives';
 import { useTokens } from '@/hooks/use-tokens';
@@ -65,6 +65,79 @@ function ReadOnlyNote({
         <Text className="text-foreground">{flattenTiptap(content)}</Text>
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * v0.18.1: a Bookmark's detail view. Its `content` is a URL, not a note body —
+ * before this it fell through `unsupportedContentReasons`' "any non-JSON string is
+ * plain text" branch and was handed to tentap as **editable prose**, so tapping a
+ * link opened an editor inviting you to typo your own URL. Rare while links were
+ * only ever created on the desktop; the default outcome now that a pasted link on
+ * the phone becomes a Bookmark.
+ *
+ * v0.18.2: gained the comment box. The title field above it is the link's *name*
+ * (empty until the desktop's preview fetch fills `ai_title`); the comment is your
+ * remark about it. Two fields, deliberately — v0.18.1 briefly conflated them.
+ */
+function BookmarkDetail({
+  id,
+  url,
+  comment,
+}: {
+  id: string;
+  url: string | null;
+  comment: string | null;
+}) {
+  const qc = useQueryClient();
+  const tokens = useTokens();
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? comment ?? '';
+
+  const open = () => {
+    if (url) void Linking.openURL(url).catch(() => {});
+  };
+
+  // v0.18.2: saved on blur, like the desktop Inspector's comment box — a remark is
+  // written in one go, and each save bumps `modified_at` + `needs_push`, so
+  // per-keystroke autosave would churn the sync cursor for nothing.
+  const onCommentBlur = async () => {
+    if (draft === null || draft === (comment ?? '')) return;
+    const db = await getDb();
+    await setBookmarkComment(db, id, draft || null);
+    void qc.invalidateQueries({ queryKey: ['note', id] });
+    void qc.invalidateQueries({ queryKey: ['captureStream'] });
+  };
+
+  return (
+    <ScrollView className="flex-1 px-4 py-3" keyboardShouldPersistTaps="handled">
+      <Text className="text-muted-foreground text-xs mb-1">Link</Text>
+      <Text className="text-foreground mb-4" selectable>
+        {url ?? 'No URL on this bookmark.'}
+      </Text>
+      {url && (
+        <Pressable
+          onPress={open}
+          className="flex-row items-center justify-center gap-2 bg-primary rounded-full px-4 py-3"
+          accessibilityLabel="Open link in browser"
+        >
+          <Ionicons name="open-outline" size={18} color={tokens['primary-foreground']} />
+          <Text className="text-primary-foreground font-medium">Open link</Text>
+        </Pressable>
+      )}
+
+      <Text className="text-muted-foreground text-xs mt-6 mb-1">Comment</Text>
+      <TextInput
+        value={value}
+        onChangeText={setDraft}
+        onBlur={() => void onCommentBlur()}
+        placeholder="Your notes on this link…"
+        placeholderTextColor={tokens['muted-foreground']}
+        multiline
+        textAlignVertical="top"
+        className="text-foreground bg-muted rounded-xl px-3 py-2 min-h-24"
+      />
+    </ScrollView>
   );
 }
 
@@ -164,6 +237,11 @@ export default function NoteDetailScreen() {
   // nor `unsupportedContentReasons` says anything meaningful about it. Same read-only
   // fallback the markdown path already uses — the children of the canvas are ordinary
   // Objects and remain reachable in Timeline / Search / Folders.
+  // v0.18.1: gate bookmarks alongside canvases, and for the same reason — `content`
+  // is a URL, so neither the markdown branch nor `unsupportedContentReasons` says
+  // anything meaningful about it (the latter would call it "plain text" and hand it
+  // to the editor).
+  const isLink = note.type === 'bookmark' || note.type === 'website';
   const isCanvas = note.type === 'custom_canvas';
   const isMarkdown = note.contentFormat === 'markdown';
   const reasons = isCanvas
@@ -211,7 +289,13 @@ export default function NoteDetailScreen() {
           />
         )}
       </View>
-      {reasons.length > 0 ? (
+      {isLink ? (
+        <BookmarkDetail
+          id={note.id}
+          url={note.content}
+          comment={note.extBookmark?.comment ?? null}
+        />
+      ) : reasons.length > 0 ? (
         <ReadOnlyNote
           content={isCanvas ? null : note.content}
           reasons={reasons}

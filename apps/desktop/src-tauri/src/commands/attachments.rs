@@ -22,6 +22,17 @@ fn ext_for_mime(mime: &str) -> &str {
     }
 }
 
+/// A single path component that is safe to interpolate into a Vault-relative path:
+/// alphanumerics, `.`, `_`, `-` only, non-empty, and never `.`/`..`. Deliberately an
+/// allowlist — a denylist of `/`, `\` and `..` has to be right about every platform's
+/// separator set, and this only ever has to admit a UUID and a file extension.
+pub(crate) fn is_safe_component(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
 /// Resolve a stored (Vault-relative) attachment path to an absolute path for the
 /// frontend. `stored` is always written with `/` separators (`persist_attachment`/
 /// `persist_attachment_from_path`/`put_with_id_core` all build it as
@@ -208,8 +219,26 @@ pub(crate) fn put_with_id_core(
     bytes: &[u8],
     mime: &str,
 ) -> Result<Attachment, String> {
-    let rel = format!("attachments/{id}.{}", ext_for_mime(mime));
+    // v0.18 stress test: `id` is a raw URL path segment and `mime` a raw
+    // `Content-Type` header, and both land in a filesystem path. Neither was
+    // checked. `PUT /attachments/..%5C..%5Cevil` (or a `Content-Type: audio/..\..\x`)
+    // gave `vault.join("attachments/../../evil.bin")` — an arbitrary file write
+    // outside the Vault, for anyone holding the API token on the LAN the server
+    // binds to. The two sibling writers can't hit this (they mint their own UUID),
+    // which is exactly why the gap was easy to miss.
+    let ext = ext_for_mime(mime);
+    if !is_safe_component(id) || !is_safe_component(ext) {
+        return Err("invalid attachment id or content type".to_string());
+    }
+    let rel = format!("attachments/{id}.{ext}");
     let abs = vault.join(&rel);
+    // The two sibling writers `create_dir_all` first; this one didn't. `open_vault`
+    // self-heals `attachments/` on every open so it is normally there, but a first
+    // push into a Vault whose folder was deleted underneath the running app would
+    // fail with a bare OS error instead of just working.
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     fs::write(&abs, bytes).map_err(|e| e.to_string())?;
     let now = now_ms();
     conn.execute(
@@ -271,6 +300,30 @@ mod tests {
         assert_eq!(ext_for_mime("image/jpeg"), "jpg");
         assert_eq!(ext_for_mime("application/pdf"), "pdf");
         assert_eq!(ext_for_mime("image/tiff"), "tiff", "unknown mimes fall back to the subtype");
+    }
+
+    #[test]
+    fn v0_18_put_attachment_rejects_traversal_in_id_and_mime() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "voice_memo", "memo");
+
+        // `id` is a raw URL path segment. A backslash needs no percent-encoding to
+        // survive routing, and on Windows it is a separator.
+        for bad in ["../../evil", r"..\..\evil", "a/b", "..", ""] {
+            let r = put_with_id_core(&v.conn, v.vault_path(), bad, &object_id, b"x", "audio/m4a");
+            assert!(r.is_err(), "id {bad:?} must be rejected, not written to disk");
+        }
+
+        // `mime` is a raw Content-Type header, and `ext_for_mime` falls through to
+        // the subtype for anything unknown — so it lands in the path too.
+        let r = put_with_id_core(&v.conn, v.vault_path(), "ok-id", &object_id, b"x", r"audio/..\..\evil");
+        assert!(r.is_err(), "a Content-Type whose subtype is a traversal must be rejected");
+
+        // Nothing escaped the Vault, and the ordinary case still works.
+        assert!(!v.vault_path().join("../evil.m4a").exists());
+        let att =
+            put_with_id_core(&v.conn, v.vault_path(), "0198-abc_def", &object_id, b"x", "audio/m4a").unwrap();
+        assert!(att.file_path.ends_with("0198-abc_def.m4a"));
     }
 
     #[test]

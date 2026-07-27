@@ -66,7 +66,7 @@ CREATE TABLE objects (
   title                 TEXT,               -- user-set title, if any. NULL unless a human typed it: `title` beats `ai_title` in every display fallback chain, so a machine-written placeholder here permanently masks the AI title (the v0.16.1 voice-memo bug — capture paths must write NULL, not a stand-in string)
   ai_title              TEXT,               -- AI-generated (v0.5+). AI-owned: background jobs write this and never `title`
   ai_summary            TEXT,               -- AI-generated (v0.5+)
-  content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc, or raw markdown text if content_format='markdown' (v0.13, ADR-0016). Voice Memo: transcript. Bookmark/Website: fetched text. etc.
+  content               TEXT,               -- Note: Tiptap/ProseMirror JSON doc, or raw markdown text if content_format='markdown' (v0.13, ADR-0016). Voice Memo: transcript. **Bookmark/Website: the URL itself** (v0.18.1 — `openUrl(o.content)` on both apps depends on it; the older "fetched text" note was never what the code did). A Bookmark's fetched title goes to `ai_title` (v0.17.2, ADR-0022) and the user's remark to `object_ext_bookmark.comment` (v0.18.2).
   source                TEXT NOT NULL,      -- 'inbox' | 'note_editor' | 'capture_stream' | 'import'
   created_at            INTEGER NOT NULL,   -- unix ms
   modified_at           INTEGER NOT NULL,
@@ -496,6 +496,7 @@ interface VaultConfig {
   apiToken: string | null;       // 32 random bytes, hex; None until first enabled
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
+  fetchLinkPreviews: boolean;   // v0.17.2 (ADR-0022): fetch a pasted Bookmark's og:title/og:image once and cache them locally. Default true. Gates the `fetch_link_preview` DRAIN, not the enqueue — jobs queued while off run when it's switched on
   importTagKeys: string[];      // v0.14: frontmatter keys mapped to tags at Obsidian import, default ["group","project","area","category","topic"]; empty list disables mapping
   aiDataDir: string | null;     // v0.14.5: root for AI artifacts (models/, bin/); null = app_data_dir default. Set by first-run's AI-storage step or Settings' "Change…"/"Reset to default" (`set_ai_data_dir`, which moves the existing files rather than requiring a re-download)
   shortcuts: Record<string, string>; // v0.16: keyboard-shortcut OVERRIDES only (action id → combo, e.g. {"nav.settings":"Ctrl+9"}); {} = every shortcut at its shipped default

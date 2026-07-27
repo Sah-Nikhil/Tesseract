@@ -10,6 +10,13 @@ const OBJECT_COLS =
   'primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at, ' +
   'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format, duration_ms';
 
+// v0.18.2: a link's comment lives in its own table, so it rides along as a
+// correlated subselect on the queries that render or push one. Deliberately NOT
+// part of OBJECT_COLS: that constant is comma-split to build OBJECT_COLS_QUALIFIED,
+// which a subselect containing commas would shred.
+const BOOKMARK_COMMENT_COL =
+  '(SELECT b.comment FROM object_ext_bookmark b WHERE b.object_id = objects.id) AS bookmark_comment';
+
 // Same list, `o.`-qualified — needed when joining against `fts_objects`, which
 // shares column names (title/ai_title/ai_summary/content_text) with `objects`.
 const OBJECT_COLS_QUALIFIED = OBJECT_COLS.split(', ')
@@ -42,6 +49,13 @@ function rowToObject(
     contentFormat: (row.content_format as 'tiptap' | 'markdown' | null) ?? 'tiptap',
     // v0.16.1: voice memos only; null everywhere else and on pre-migration rows.
     durationMs: (row.duration_ms as number) ?? null,
+    // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
+    // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
+    // semantics — "this payload says nothing about the comment", never "there is none".
+    extBookmark:
+      row.bookmark_comment === undefined
+        ? undefined
+        : { comment: (row.bookmark_comment as string) ?? null },
     needsPush: !!row.needs_push,
     // v0.12: local-only pipeline/draft state (§migrations.ts's Migration 3 note) —
     // never part of the cross-platform TesseractObject shape, same bolt-on pattern
@@ -70,7 +84,7 @@ export async function listCaptureStream(
   >
 > {
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS}, ` +
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ` +
       'EXISTS(SELECT 1 FROM attachments a WHERE a.object_id = objects.id AND a.needs_push = 1) AS attachment_pending ' +
       `FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
       'ORDER BY created_at DESC LIMIT ?',
@@ -90,7 +104,10 @@ export async function countPendingPush(db: DB): Promise<number> {
 }
 
 export async function getObject(db: DB, id: string): Promise<TesseractObject | null> {
-  const r = await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE id = ?`, [id]);
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`,
+    [id],
+  );
   return r.rows[0] ? rowToObject(r.rows[0]) : null;
 }
 
@@ -108,7 +125,9 @@ export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): 
 export async function listPendingPush(
   db: DB,
 ): Promise<Array<TesseractObject & { draftTags: string[] | null }>> {
-  const r = await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE needs_push = 1`);
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE needs_push = 1`,
+  );
   return r.rows.map(rowToObject);
 }
 
@@ -130,6 +149,9 @@ export async function createCapture(
     // note/image captures never set them.
     wavPath?: string;
     pendingPipeline?: string;
+    // v0.18.2: a link capture's comment — the words typed around the URL. Written
+    // to `object_ext_bookmark` after the row, and pushed as `IncomingObject.comment`.
+    comment?: string | null;
     // v0.16.1: recorded length, voice memos only. Unlike wavPath/pendingPipeline
     // above this one IS pushed (it's a real cross-platform field, not local state).
     durationMs?: number;
@@ -154,6 +176,36 @@ export async function createCapture(
       input.durationMs ?? null,
     ],
   );
+  if (input.comment) {
+    await setBookmarkComment(db, input.id, input.comment);
+  }
+}
+
+/**
+ * v0.18.2: write (or clear, with `null`) a link's comment, and flag the row for
+ * push. Mirrors desktop's `set_bookmark_comment_core`: blank deletes the row rather
+ * than storing `''`, so "has a comment" is one condition on both sides.
+ *
+ * `needs_push=1` on the parent `objects` row is what actually carries it — the sync
+ * push sends the comment as a field of the object payload, so the ext table has no
+ * dirty flag of its own (same as `object_tags`).
+ */
+export async function setBookmarkComment(
+  db: DB,
+  id: string,
+  comment: string | null,
+): Promise<void> {
+  const trimmed = comment?.trim();
+  if (trimmed) {
+    await db.execute(
+      'INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?) ' +
+        'ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment',
+      [id, trimmed],
+    );
+  } else {
+    await db.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [id]);
+  }
+  await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [nowMs(), id]);
 }
 
 /** D11: title/content edits from the Notes tab. Always sets `needs_push=1`. */
@@ -274,6 +326,21 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
         'ON CONFLICT(object_id) DO UPDATE SET status = excluded.status, due_date = excluded.due_date',
       [obj.id, obj.extTask.status, obj.extTask.dueDate],
     );
+  }
+  // v0.18.2: `undefined` means the payload said nothing (the PATCH/POST-409
+  // `current` row comes from `fetch_one`, which does carry it — but a pre-v0.18.2
+  // desktop never will). `null` inside the object DOES mean "cleared", so the two
+  // cases are deliberately distinguished rather than collapsed to a falsy check.
+  if (obj.extBookmark !== undefined && obj.extBookmark !== null) {
+    if (obj.extBookmark.comment) {
+      await db.execute(
+        'INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?) ' +
+          'ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment',
+        [obj.id, obj.extBookmark.comment],
+      );
+    } else {
+      await db.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [obj.id]);
+    }
   }
   if (obj.extContact) {
     await db.execute(

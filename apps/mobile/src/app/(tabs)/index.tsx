@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
-import { Alert, FlatList } from 'react-native';
+import { Alert, FlatList, KeyboardAvoidingView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { parseLinkCapture } from '@tesseract/shared';
 
 import { View, Text, Pressable } from '@/tw';
 import { IconButton, TabHeader } from '@/components/ui/primitives';
@@ -22,6 +23,7 @@ import { formatSyncStatusLine } from '@/lib/sync-state';
 import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
 import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBubble';
 import { InputBar } from '@/components/stream/InputBar';
+import { TAB_BAR_HEIGHT } from './_layout';
 import { Marker } from '@/components/ui/marker';
 
 const STREAM_QUERY_KEY = ['captureStream'];
@@ -110,6 +112,31 @@ export default function StreamScreen() {
   const onSendText = useCallback(
     async (text: string) => {
       const db = await getDb();
+
+      // v0.18.1: a link is a Bookmark, not a Note whose body happens to be a URL.
+      // `content` carries the URL (what `openUrl` reads on both apps); v0.18.2 puts
+      // the words typed around it in `object_ext_bookmark.comment`, a field of its
+      // own that renders beside the link rather than standing in for its name.
+      //
+      // The desktop does the rest on arrival for free: its `enqueue_enrichment` sees
+      // a `bookmark` with no `ai_title` and queues `fetch_link_preview`, so a link
+      // sent from the phone comes back with a title and a cached thumbnail.
+      const link = parseLinkCapture(text);
+      if (link) {
+        await createCapture(db, {
+          id: uuidv7(),
+          type: 'bookmark',
+          // v0.18.2: `title` stays null so the desktop's fetched og:title can fill
+          // it; your words are a *comment*, a field of its own beside the link.
+          title: null,
+          content: link.url,
+          comment: link.comment,
+        });
+        refresh();
+        syncThenRefresh();
+        return;
+      }
+
       const firstLine = text.split('\n')[0]?.slice(0, 80) ?? null;
       await createCapture(db, { id: uuidv7(), type: 'note', title: firstLine, content: wrapPlainText(text) });
       refresh();
@@ -177,7 +204,24 @@ export default function StreamScreen() {
   const rows = sectionCaptureStream(objects);
 
   return (
-    <View className="flex-1 bg-background">
+    // v0.18.2: the Stream had NO keyboard handling at all — the input bar (and with
+    // it the camera/photo/mic buttons) sat under the keyboard, so you couldn't see
+    // what you were typing or reach the attach controls.
+    //
+    // It used to work by accident: Android's `adjustResize` shrank the window and
+    // the flex layout followed. Expo SDK 54+ enforces **edge-to-edge** on Android,
+    // where the window no longer resizes for the keyboard — the app is expected to
+    // inset itself. So this needs to be explicit on both platforms now.
+    //
+    // `keyboardVerticalOffset` is the tab bar's height: this screen's bottom edge is
+    // that far above the window's, and without it KAV over-pads by exactly that
+    // amount and leaves a gap. `behavior: padding` on both platforms (not the usual
+    // iOS-only split) because under edge-to-edge `height` fights the inverted list.
+    <KeyboardAvoidingView
+      behavior="padding"
+      keyboardVerticalOffset={TAB_BAR_HEIGHT}
+      className="flex-1 bg-background"
+    >
       <TabHeader
         title="Stream"
         right={
@@ -216,6 +260,6 @@ export default function StreamScreen() {
         }
       />
       <InputBar onSendText={onSendText} onPickImage={onPickImage} onVoiceMemoRecorded={onVoiceMemoRecorded} />
-    </View>
+    </KeyboardAvoidingView>
   );
 }

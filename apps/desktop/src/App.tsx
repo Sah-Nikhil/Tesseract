@@ -28,6 +28,7 @@ import Notes from "./screens/Notes";
 import Board from "./screens/Board";
 import CustomCanvas from "./screens/CustomCanvas";
 import DrawingEditor from "./screens/DrawingEditor";
+import MemoView from "./screens/MemoView";
 import Folders from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
@@ -53,6 +54,7 @@ export type Route =
   | { kind: "canvas"; canvasObjectId: string } // v0.17, ADR-0020
   | { kind: "notes"; noteId: string | null }
   | { kind: "drawing"; drawingId: string }
+  | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
   | { kind: "folders" }
   | { kind: "insights"; filterObjectId: string | null }
   | { kind: "settings" }
@@ -107,6 +109,9 @@ export default function App() {
   const openFromNote = (id: string) => push({ kind: "notes", noteId: id });
   const openFromDrawing = (id: string) => push({ kind: "drawing", drawingId: id });
   const openCanvas = (canvasObjectId: string) => push({ kind: "canvas", canvasObjectId });
+  // v0.18: a voice memo opens like a note rather than falling through to the OS
+  // default audio player, which is where a double-click used to land.
+  const openMemo = (id: string) => push({ kind: "memo", memoId: id });
 
   const submitSearch = (query: string) => {
     setSearchOpen(false);
@@ -120,6 +125,7 @@ export default function App() {
     if (o.type === "custom_canvas") openCanvas(o.id); // v0.17: opens directly, like a note
     else if (o.type === "note") openFromNote(o.id);
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
+    else if (o.type === "voice_memo") openMemo(o.id); // v0.18
     else submitSearch(o.title ?? o.aiTitle ?? "");
   };
 
@@ -372,8 +378,18 @@ export default function App() {
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}
+            onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
             onNavigateToInsights={openInsights}
+          />
+        ) : route.kind === "memo" ? (
+          // v0.18: keyed, so pushing a second memo (e.g. from the Inspector's
+          // backlinks) remounts rather than reusing the first one's state.
+          <MemoView
+            key={route.memoId}
+            memoId={route.memoId}
+            onBack={pop}
+            onOpenInsights={openInsightsFor}
           />
         ) : route.kind === "canvas" ? (
           // v0.17: full-screen, but WITH the rail — a Custom Canvas is a browsing
@@ -384,6 +400,7 @@ export default function App() {
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}
+            onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
             onNavigateToCanvas={(id) =>
               // Breadcrumb click: rewind to that ancestor rather than pushing a
@@ -404,9 +421,19 @@ export default function App() {
         ) : route.kind === "trash" ? (
           <Trash />
         ) : route.kind === "folders" ? (
-          <Folders onOpenNote={openFromNote} onOpenCanvas={openCanvas} onOpenDrawing={openFromDrawing} />
+          <Folders
+            onOpenNote={openFromNote}
+            onOpenCanvas={openCanvas}
+            onOpenDrawing={openFromDrawing}
+            onOpenMemo={openMemo}
+          />
         ) : route.kind === "timeline" ? (
-          <Timeline onOpenNote={openFromNote} onOpenCanvas={openCanvas} onOpenDrawing={openFromDrawing} />
+          <Timeline
+            onOpenNote={openFromNote}
+            onOpenCanvas={openCanvas}
+            onOpenDrawing={openFromDrawing}
+            onOpenMemo={openMemo}
+          />
         ) : route.kind === "search" ? (
           <Search
             key={route.query}
@@ -414,6 +441,7 @@ export default function App() {
             onOpenNote={openFromNote}
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}
+            onOpenMemo={openMemo}
           />
         ) : (
           <Notes openNoteId={route.noteId} onOpenInsights={openInsightsFor} />

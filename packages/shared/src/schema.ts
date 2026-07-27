@@ -53,6 +53,12 @@ export interface TesseractObject {
   tags?: Tag[];
   extTask?: { status: string; dueDate: number | null } | null;
   extContact?: { email: string | null; phone: string | null; handle: string | null } | null;
+  // v0.18.2: `object_ext_bookmark` — the user's own remark about a link, distinct
+  // from its title and from the fetched og:title. Unlike extTask/extContact above,
+  // this is attached on EVERY read path that renders a bookmark (get_object,
+  // list_canvas_objects, the sync pull), because cards and the Inspector both show
+  // it — see models.rs's note on the bug class that motivated it.
+  extBookmark?: { comment: string | null } | null;
 }
 
 // Input for create_object. The Rust core owns id/timestamps/defaults.

@@ -206,6 +206,25 @@ pub(crate) fn list_canvas_objects_core(
         }
     }
 
+    // v0.18.2: same treatment for a link's comment — `BookmarkCard` renders it, so
+    // it has to be populated on the path that feeds the cards, not just the sync
+    // pull. This is the identical shape as the task block above, and for the
+    // identical reason (see its comment).
+    let bookmark_ids: Vec<String> = out
+        .iter()
+        .filter(|c| c.object.r#type == "bookmark" || c.object.r#type == "website")
+        .map(|c| c.object.id.clone())
+        .collect();
+    if !bookmark_ids.is_empty() {
+        let mut exts = crate::commands::objects::ext_bookmarks_for_objects(conn, &bookmark_ids)
+            .map_err(|e| e.to_string())?;
+        for c in out.iter_mut() {
+            if c.object.r#type == "bookmark" || c.object.r#type == "website" {
+                c.object.ext_bookmark = exts.remove(&c.object.id);
+            }
+        }
+    }
+
     Ok(out)
 }
 

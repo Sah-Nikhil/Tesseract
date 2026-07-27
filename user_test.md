@@ -489,3 +489,161 @@ you want to know that before anything new is layered on top of it.
 (sub-phase b), link-preview cards with cached thumbnails (sub-phase c), Collection boxes or a
 Sync button on a Custom Canvas (deliberately absent — the data model can't serve them),
 moving an existing Object between canvases, and any Custom Canvas UI on the phone.
+
+---
+
+## v0.18 — Memo View (transcript + player)
+
+**What changed:** a voice memo now opens into its own screen with the recording *and*
+its transcript. The transcript has existed in the DB since v0.12 (the phone writes it)
+and nothing on the desktop ever showed it. The Inspector's v0.16.1 `<audio controls>`
+is replaced by the same player this screen uses.
+
+You need at least one memo that has finished transcribing on the phone and synced. If
+you have none, steps 1–6 still work — you'll be checking the empty states instead.
+
+1. **Open it.** Double-click a voice-memo card on the Inbox. It should open a Memo View
+   *inside the app* — **not** hand the file to the Windows/macOS default audio player,
+   which is what it did before. The rail stays visible.
+2. **Header.** Title (the AI title, or your rename), a mic icon, then `0:42 · Jul 27,
+   2026, 3:04 PM`. A memo with no stored duration (recorded before v0.16.1) shows just
+   the date — not `0:00`.
+3. **Transcript.** The body should show the whole transcript, one paragraph per block,
+   at reading size — not the 120-character card snippet. If the memo has an AI summary
+   there's a separate **Summary** block above it; the summary is not the transcript.
+4. **Copy.** Click **Copy** → toast "Transcript copied" → paste somewhere and confirm
+   you got the whole thing, paragraphs separated by blank lines.
+5. **Player.** Play → audio starts, the scrub bar moves, the left number counts up.
+   Drag the bar → it seeks. `↺`/`↻` jump 10 seconds. The `1×` button cycles
+   1× → 1.25× → 1.5× → 2× and audibly changes speed.
+   *Most likely silent failure:* the player renders but refuses to play. That's the
+   Tauri asset-scope problem (same class as v0.15's image previews), not a missing file.
+6. **Totals agree.** The number right of the `/` should match the duration in the header.
+   A mismatch means the phone's recorded length and the encoded file disagree — report it.
+7. **Back.** Press **Back** → you land on the surface you came from. Repeat from the
+   **Timeline**, from **Search** results, from a **Folders**/**Tags** member row, and
+   from **Ctrl+K** — each should open the Memo View and each Back should return *there*,
+   not to the Inbox.
+8. **Audio stops on leave.** Start playback, press Back mid-memo → the audio must stop.
+   Audio that keeps playing on another screen is the specific bug this was written for.
+9. **Two players, one memo.** On the Memo View, open the **Inspector** (top-right panel
+   icon). It has its own Audio player for the same memo. Play one, then play the other —
+   the first must pause. They must never overlap.
+10. **Right-click label.** Right-click a voice-memo card → the first item should read
+    **Open memo** (not "Open"), and it should do the same thing as double-click.
+11. **Empty states.** A memo whose audio hasn't synced yet → "No audio synced for this
+    memo yet…" instead of a broken player. A memo that hasn't been transcribed yet →
+    "No transcript." instead of a blank panel. Neither should be an empty box.
+12. **Nothing else changed.** Double-click a note (opens the editor), a drawing (opens
+    Excalidraw), an image (lightbox), a PDF (still opens in the OS viewer — deliberate),
+    a bookmark (opens the browser). Only voice memos were re-routed.
+13. **Inspector regression.** Open the Inspector on a note and on an image — no Audio
+    section, no duration, nothing new. The Inspector's own player (v0.16.1 step 11) is
+    now the new one; re-run that step's play/seek check inside the Inspector.
+
+**Not built — don't test for these:** editing the transcript (read-only on purpose —
+`content` feeds search/embeddings and an edit path would clobber the memo's title),
+click-a-line-to-seek (needs word timestamps nothing stores), search-hit highlighting
+inside the transcript, and any of this on the phone.
+
+**v0.18 stress-test fixes — three extra checks**
+
+14. **Late-arriving audio.** Open a memo whose audio hasn't synced yet ("No audio synced…"),
+    leave the Memo View **open and focused**, then sync from the phone. Within ~15s the
+    player should appear on its own. Before the fix this pane stayed stale until you
+    clicked away from the window and back.
+15. **Playback survives the poll.** Start playing a memo and let it run past 15 seconds
+    without touching anything. The audio must not restart, stutter, or reset — the
+    attachments query now refetches on a timer underneath it.
+16. **Pasted image still appears.** In a note, paste an image → it renders immediately.
+    (Same invalidation change; this is the regression check for it.)
+
+---
+
+## v0.17.2 — Link previews (sub-phase c)
+
+**What changed:** pasting a URL still makes a Bookmark Object, but the app now fetches
+that page **once** and stores its title and thumbnail locally, so the card shows a
+preview instead of a raw URL. Cached, never a live embed (ADR-0022) — the card must
+render with the network off. On by default; Settings → Appearance has the switch.
+
+**No fetch has ever run against a real site from this build.** Steps 2 and 3 are the
+whole point of this section; a single working link proves very little.
+
+1. **The switch exists.** Settings → Appearance → "Fetch link previews automatically"
+   is **on**, with a paragraph explaining that it makes a request to the pasted site.
+2. **Paste a spread of hosts, not one.** With the Inbox open, paste ~6 URLs from
+   *different* kinds of site — a news article, a YouTube video, a GitHub repo, a blog,
+   a docs page, a shop listing. Within a few seconds each card should turn into a
+   title + thumbnail + hostname. Report **which hosts worked and which didn't** — that
+   list is the actual result of this test, not a pass/fail.
+   Expected failures worth recognising rather than reporting as bugs: a site behind
+   Cloudflare that 403s an unknown user agent, and an SPA whose `<head>` is empty
+   until JS runs. Neither can work by design.
+3. **Offline is the acid test.** Turn off Wi-Fi, relaunch the app, look at the Inbox.
+   Every fetched card must still show its title and thumbnail. If a thumbnail
+   disappears offline, the caching is broken and that is the one result that
+   invalidates the whole phase.
+4. **A rename survives a fetch.** Right-click a previewed card → Rename → give it your
+   own name. Then right-click → **Refresh preview**. Your name must stay; only the
+   thumbnail should update. (The fetched title goes to `ai_title`, never `title`.)
+5. **Manual path.** Right-click a bookmark that has no preview → the entry reads
+   **Fetch preview**; on one that has a preview it reads **Refresh preview**. Either
+   way you get a toast — success or a specific error, never silence.
+6. **Refresh doesn't stack.** Refresh the same card 3 times. It should still look
+   right, and `attachments/` should not accumulate three thumbnails for it.
+7. **The switch actually gates.** Turn the setting **off** → paste two new URLs →
+   they stay plain URLs. Turn it back **on** and run **Sync** (or wait for the next
+   drain) → both should now get previews. That "picks up what you pasted while it was
+   off" behaviour is deliberate, not a leak.
+8. **Non-bookmarks are untouched.** Right-click a note, an image, a voice memo — none
+   of them show a Fetch/Refresh preview entry.
+9. **Custom Canvas parity.** Paste a URL onto a Custom Canvas → same preview card,
+   same right-click entry. (Unlike Sync, previews are not an Inbox-only concept.)
+10. **Click-through still works.** Double-clicking a previewed card opens the URL in
+    your system browser, exactly as before — the card is never a live embed.
+11. **A dead link fails gracefully.** Paste `https://example.invalid/nope` → the card
+    stays a plain URL, no crash, and Refresh preview gives an error toast.
+
+---
+
+## v0.18.1 — Link capture (desktop half)
+
+**What changed:** pasting text that *contains* a URL now makes a Bookmark with your
+words as its title, not a Note. Previously only a paste that was **nothing but** a URL
+became a Bookmark. Shared with the phone, so both apps agree.
+
+1. **Bare URL, unchanged.** Paste just `https://example.com` on the Inbox → a bookmark
+   card, exactly as before.
+2. **URL with words.** Paste `great thread on rust async https://example.com/t/1` →
+   a **bookmark** card titled "great thread on rust async" with the URL beneath —
+   not a note.
+3. **Words on both sides.** Paste `see https://example.com/a for the benchmark` →
+   the title should read "see for the benchmark" (both halves kept, not just the
+   leading one).
+4. **Trailing punctuation.** Paste `read this https://example.com/a.` → double-click
+   the card; the browser must open `…/a`, **not** `…/a.` (a trailing dot makes the
+   link 404 in a way that looks like the site is broken).
+5. **Prose stays a note.** Paste `just a thought about the race` → a note. Paste
+   `example.com is down` → **also a note** (no scheme = not treated as a link, on
+   purpose — otherwise "Node.js" and "v1.2" would become bookmarks).
+6. **Two links stay a note.** Paste `https://a.test and https://b.test` → one note.
+7. **It picks up a preview.** After step 2, the card should fetch its thumbnail
+   (v0.17.2). Your typed title must stay — only the thumbnail appears, because the
+   fetched title goes to `ai_title`.
+
+**v0.18.2 — comments are their own field**
+
+8. **Paste with a comment.** Paste `great thread on rust async https://example.com/t/1`
+   → the card shows the URL/fetched title as its heading and **"great thread on rust
+   async" as a separate block below it** with a left rule. It is no longer the title.
+9. **Edit in the Inspector.** Right-click the card → Inspector → a **Comment** box.
+   Type, then click outside it to save → the card updates.
+10. **Rename and comment are independent.** Right-click → Rename → give the card a
+    name. The comment must survive untouched, and both should be visible.
+11. **Refresh preview keeps it.** Right-click → Refresh preview → the thumbnail and
+    fetched title update; your comment is unaffected.
+12. **Clear it.** Empty the Comment box and click away → the block disappears from the
+    card.
+13. **Trash round-trip.** Trash a commented bookmark → Restore it → the comment is
+    still there.

@@ -90,6 +90,15 @@ pub struct VaultConfig {
     /// "system".
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// v0.17.2 (ADR-0022): fetch a Bookmark's title + thumbnail once, on paste.
+    /// Defaults **on** — every other Object type enriches itself automatically
+    /// (image → caption, note → title_summary), and a bookmark needing a right-click
+    /// would be the odd one out. It is nonetheless the app's only *outbound* network
+    /// call that isn't an explicit download, hence a switch rather than a constant.
+    /// Turning it off does not cancel queued jobs; it stops the drain phase, so
+    /// switching it back on later previews everything pasted in the meantime.
+    #[serde(default = "default_fetch_link_previews")]
+    pub fetch_link_previews: bool,
     /// v0.14 D2: frontmatter keys the Obsidian importer also mints as tags (beyond
     /// the literal `tags:` key) — Obsidian's common grouping convention
     /// (`group: [[hackerhut]]`) otherwise vanishes on import. Empty list disables
@@ -122,6 +131,10 @@ fn default_backup_retention() -> u32 {
 
 fn default_theme() -> String {
     "system".into()
+}
+
+fn default_fetch_link_previews() -> bool {
+    true
 }
 
 /// v0.14 D2: Obsidian's common grouping/organizing frontmatter keys. `pub(crate)`
@@ -199,6 +212,9 @@ pub struct SettingsPatch {
     pub backup_retention: Option<u32>,
     #[serde(default)]
     pub theme: Option<String>,
+    /// v0.17.2: the Settings switch for automatic link previews.
+    #[serde(default)]
+    pub fetch_link_previews: Option<bool>,
     /// v0.14 D2: replaces the whole list. Lowercased/trimmed, empties dropped —
     /// an empty list is valid (disables mapped-key import entirely).
     #[serde(default)]
@@ -224,6 +240,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.theme {
         cfg.theme = v;
+    }
+    if let Some(v) = patch.fetch_link_previews {
+        cfg.fetch_link_previews = v;
     }
     if let Some(v) = patch.import_tag_keys {
         cfg.import_tag_keys = v
@@ -343,6 +362,7 @@ pub fn choose_vault(
         api_token: None,
         backup_retention: default_backup_retention(),
         theme: default_theme(),
+        fetch_link_previews: default_fetch_link_previews(),
         import_tag_keys: default_import_tag_keys(),
         ai_data_dir: ai_dir,
         // v0.16: no overrides on a fresh Vault — every shortcut is at its default.

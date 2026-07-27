@@ -68,11 +68,14 @@ export default function Timeline({
   onOpenNote,
   onOpenCanvas,
   onOpenDrawing,
+  onOpenMemo,
 }: {
   onOpenNote: (id: string) => void;
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
   onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
+  /** v0.18: open a Voice Memo's transcript + player. */
+  onOpenMemo: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<FilterSpec>({});
   const [pages, setPages] = useState(1);
@@ -86,6 +89,7 @@ export default function Timeline({
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
+    else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
   };
 
   const now = useMemo(() => new Date(), []);

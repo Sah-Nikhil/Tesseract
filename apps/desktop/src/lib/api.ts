@@ -192,6 +192,22 @@ export const runSync = (allowUnreviewedImports?: boolean) =>
 export const setPinned = (id: string, pinned: boolean) =>
   invoke<void>("set_pinned", { id, pinned });
 
+// v0.17.2 (ADR-0022): fetch a Bookmark's og:title + og:image NOW, rather than
+// queueing a `fetch_link_preview` job — the card menu's "Refresh preview" wants a
+// result (or an error) from the click that was just made. Also the retry path when
+// the automatic job failed, and the only way in with the Settings switch off.
+// Rejects with a plain string ("no title or image metadata at that URL", an HTTP
+// status, a transport error) which the caller surfaces as a toast.
+export const refreshLinkPreview = (objectId: string) =>
+  invoke<void>("refresh_link_preview", { objectId });
+
+// v0.18.2: the user's own remark about a link (`object_ext_bookmark.comment`) — a
+// real field, not the title. `null`/blank deletes the row, so "has a comment" stays
+// one condition everywhere. Bumps `modified_at`, so it rides the sync pull like any
+// other content edit.
+export const setBookmarkComment = (objectId: string, comment: string | null) =>
+  invoke<void>("set_bookmark_comment", { objectId, comment });
+
 export const modelStatus = () => invoke<ModelStatus>("model_status");
 
 // --- Model manager (v0.5) ---
@@ -375,6 +391,10 @@ export interface VaultConfig {
   apiToken: string | null;
   backupRetention: number;
   theme: "dark" | "light" | "system";
+  // v0.17.2 (ADR-0022): fetch a pasted bookmark's title + thumbnail automatically.
+  // Default true. Off leaves queued jobs pending rather than cancelling them, so
+  // switching it back on previews everything pasted meanwhile.
+  fetchLinkPreviews: boolean;
   // v0.14 D2: frontmatter keys mapped to tags on import (default ["group",
   // "project","area","category","topic"]); empty list disables mapping.
   importTagKeys: string[];
@@ -391,6 +411,7 @@ export interface SettingsPatch {
   serverPort?: number;
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
+  fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
   importTagKeys?: string[];
   // v0.16: replaces the whole override map — `{}` means "reset all to defaults".
   shortcuts?: Record<string, string>;
