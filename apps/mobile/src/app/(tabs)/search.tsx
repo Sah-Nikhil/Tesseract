@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
 import { getDb } from '@/db';
 import { searchObjects } from '@/db/queries';
+import { isOpenable, rowLabel } from '@/lib/object-display';
 
 // v0.11 D10: local FTS5, keyword-only (no vector half — no embeddings on mobile,
 // IMPLEMENTATION_PLAN). Plain list results, no results-canvas (ADR-0006's canvas
@@ -42,11 +43,11 @@ export default function SearchScreen() {
         keyExtractor={(o) => o.id}
         renderItem={({ item }) => (
           <Pressable
-            onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
+            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
             className="px-4 py-3 border-b border-border"
           >
             <Text className="text-foreground" numberOfLines={1}>
-              {item.title || item.aiTitle || `(${item.type})`}
+              {rowLabel(item)}
             </Text>
           </Pressable>
         )}

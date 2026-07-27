@@ -26,14 +26,78 @@ pub struct PurgeSummary {
 }
 
 /// v0.8.5 §5.2: everything currently in Trash, most-recently-deleted first.
+///
+/// v0.17: rows whose host Canvas is *also* trashed are hidden — trashing one Custom
+/// Canvas with 50 children must show ONE row, not 51. The children are still in the
+/// Trash and still restore with their host; `list_canvas_trash_children` expands
+/// them on demand.
 #[tauri::command]
 pub fn list_trash(state: State<AppState>) -> Result<Vec<TesseractObject>, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
-    let sql = format!("SELECT {COLS} FROM objects WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC");
+    list_trash_core(conn)
+}
+
+pub(crate) fn list_trash_core(conn: &Connection) -> Result<Vec<TesseractObject>, String> {
+    // The `h.deleted_at = o.deleted_at` clause is load-bearing, not a refinement:
+    // hide EXACTLY the rows the host's restore will bring back, and nothing else.
+    // `delete_object_core` stamps one timestamp across the whole subtree, so that
+    // is precisely the set. Without it, a child trashed SEPARATELY (its own earlier
+    // timestamp) also disappeared the moment its canvas was trashed — and
+    // `list_canvas_trash_children` filters on the host's timestamp too, so it wasn't
+    // listed there either. The row was reachable from nowhere in the UI until the
+    // canvas happened to be restored, and would have been purged at 15 days.
+    let sql = format!(
+        "SELECT {COLS} FROM objects o WHERE o.deleted_at IS NOT NULL \
+         AND NOT EXISTS ( \
+            SELECT 1 FROM object_ext_canvas ec JOIN objects h ON h.id = ec.object_id \
+            WHERE ec.canvas_id = o.canvas_id AND h.deleted_at IS NOT NULL \
+              AND h.deleted_at = o.deleted_at) \
+         ORDER BY o.deleted_at DESC"
+    );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], row_to_object).map_err(|e| e.to_string())?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// v0.17: the children hidden by `list_trash`'s filter — so the Trash view can
+/// expand a trashed Custom Canvas row and show what went with it. Recursive
+/// (nested canvases included), scoped to the host's own `deleted_at` so a child
+/// trashed separately earlier isn't misattributed to this delete.
+#[tauri::command]
+pub fn list_canvas_trash_children(
+    state: State<AppState>,
+    object_id: String,
+) -> Result<Vec<TesseractObject>, String> {
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    list_canvas_trash_children_core(conn, &object_id)
+}
+
+pub(crate) fn list_canvas_trash_children_core(
+    conn: &Connection,
+    object_id: &str,
+) -> Result<Vec<TesseractObject>, String> {
+    let host_deleted_at: Option<i64> = conn
+        .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [object_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    let Some(deleted_at) = host_deleted_at else { return Ok(Vec::new()) };
+
+    let ids = crate::commands::canvas::descendant_object_ids(conn, object_id)?;
+    let sql = format!("SELECT {COLS} FROM objects WHERE id = ?1 AND deleted_at = ?2");
+    let mut out = Vec::new();
+    for id in &ids {
+        let row = conn
+            .query_row(&sql, params![id, deleted_at], row_to_object)
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(row) = row {
+            out.push(row);
+        }
+    }
+    Ok(out)
 }
 
 /// D3: plain undo — clears `deleted_at`, bumps `modified_at` (syncs like any other
@@ -42,12 +106,35 @@ pub fn list_trash(state: State<AppState>) -> Result<Vec<TesseractObject>, String
 /// filtered by `deleted_at`) before dropping a Collection row, and `PRAGMA
 /// foreign_keys = ON` (db/mod.rs) would refuse that DELETE otherwise — a trashed
 /// Object can never end up pointing at a dead Collection in the first place.
+///
+/// v0.17: the exact mirror of `delete_object_core`'s recursion — restoring a Custom
+/// Canvas host restores precisely the descendants that share its `deleted_at`, and
+/// no others. A child that was trashed separately (its own, earlier timestamp) stays
+/// in the Trash, which is the only reading that round-trips.
 pub(crate) fn restore_object_core(conn: &Connection, id: &str) -> Result<TesseractObject, String> {
+    let now = now_ms();
+    let deleted_at: Option<i64> = conn
+        .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+
     conn.execute(
         "UPDATE objects SET deleted_at = NULL, modified_at = ?1 WHERE id = ?2",
-        params![now_ms(), id],
+        params![now, id],
     )
     .map_err(|e| e.to_string())?;
+
+    if let Some(deleted_at) = deleted_at {
+        for child in crate::commands::canvas::descendant_object_ids(conn, id)? {
+            conn.execute(
+                "UPDATE objects SET deleted_at = NULL, modified_at = ?1 \
+                 WHERE id = ?2 AND deleted_at = ?3",
+                params![now, child, deleted_at],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     fetch_one(conn, id)
 }
 
@@ -75,6 +162,29 @@ fn purge_one(tx: &Transaction, vault: &Path, object_id: &str) -> Result<(), Stri
             .map_err(|e| e.to_string())?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
     };
+
+    // v0.17 D4: nothing cascades in the objects → canvases direction, so purging a
+    // Custom Canvas host would otherwise leave an orphan `canvases` row — exactly
+    // the state D4's UNIQUE on `object_ext_canvas.canvas_id` exists to make
+    // impossible. Done BEFORE `DELETE FROM objects` (the ext row rides the canvas
+    // row's own ON DELETE CASCADE). Any child still present is detached first:
+    // `objects.canvas_id` is a plain FK with no ON DELETE action, so it would block
+    // the canvas delete outright. A detached child falls back to the Inbox on the
+    // next `ensure_inbox` backfill rather than wedging the purge pass.
+    let host_canvas: Option<String> = tx
+        .query_row(
+            "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+            [object_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(canvas_id) = &host_canvas {
+        tx.execute("UPDATE objects SET canvas_id = NULL WHERE canvas_id = ?1", [canvas_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM canvases WHERE id = ?1", [canvas_id])
+            .map_err(|e| e.to_string())?;
+    }
 
     tx.execute("DELETE FROM object_embeddings_text WHERE object_id = ?1", [object_id])
         .map_err(|e| e.to_string())?;
@@ -321,6 +431,199 @@ mod tests {
         run_purge_pass(&mut v.conn, &vault_path).unwrap();
 
         assert!(!abs.exists(), "purge should remove the attachment file from disk (D4/D5)");
+    }
+
+    // --- v0.17: recursive Trash for a Custom Canvas ---
+
+    /// Build `Inbox -> outer(2 children) -> inner(1 child)` and return
+    /// `(outer_host, outer_canvas, inner_host, inner_canvas, child_ids)`.
+    fn seed_nested_canvas(v: &TestVault) -> (String, String, String, Vec<String>) {
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let outer =
+            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
+        let outer_canvas: String = v
+            .conn
+            .query_row(
+                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+                [&outer.object.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let inner =
+            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Week 4", &outer_canvas, 0.0, 0.0)
+                .unwrap();
+        let inner_canvas: String = v
+            .conn
+            .query_row(
+                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+                [&inner.object.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let mut children = Vec::new();
+        for (canvas, label) in
+            [(&outer_canvas, "outer a"), (&outer_canvas, "outer b"), (&inner_canvas, "inner a")]
+        {
+            let id = make_object(&v.conn, "note", label);
+            v.conn
+                .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![canvas, id])
+                .unwrap();
+            children.push(id);
+        }
+        (outer.object.id, outer_canvas, inner.object.id, children)
+    }
+
+    #[test]
+    fn v0_17_delete_custom_canvas_soft_deletes_children_and_restore_restores_both() {
+        let v = TestVault::new();
+        let (outer, _outer_canvas, inner, children) = seed_nested_canvas(&v);
+
+        // A child trashed on its own, EARLIER — it must not be swept back in by the
+        // host's restore (its `deleted_at` is its own, not the host's).
+        let loner = children[1].clone();
+        v.conn.execute("UPDATE objects SET deleted_at = 42 WHERE id = ?1", [&loner]).unwrap();
+
+        crate::commands::objects::delete_object_core(&v.conn, &outer).unwrap();
+
+        let host_deleted_at: i64 = v
+            .conn
+            .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&outer], |r| r.get(0))
+            .unwrap();
+        for id in [&children[0], &children[2], &inner] {
+            let dt: Option<i64> = v
+                .conn
+                .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                dt,
+                Some(host_deleted_at),
+                "every descendant (nested canvases included) shares the host's deleted_at"
+            );
+        }
+        let loner_dt: Option<i64> = v
+            .conn
+            .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&loner], |r| r.get(0))
+            .unwrap();
+        assert_eq!(loner_dt, Some(42), "an already-trashed child keeps its own timestamp");
+
+        restore_object_core(&v.conn, &outer).unwrap();
+
+        for id in [&outer, &children[0], &children[2], &inner] {
+            let dt: Option<i64> = v
+                .conn
+                .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(dt, None, "restoring the host restores its whole subtree");
+        }
+        let loner_dt: Option<i64> = v
+            .conn
+            .query_row("SELECT deleted_at FROM objects WHERE id = ?1", [&loner], |r| r.get(0))
+            .unwrap();
+        assert_eq!(loner_dt, Some(42), "a separately-trashed child must stay in the Trash");
+    }
+
+    #[test]
+    fn v0_17_list_trash_hides_children_of_trashed_canvas() {
+        let v = TestVault::new();
+        let (outer, _outer_canvas, _inner, _children) = seed_nested_canvas(&v);
+        let unrelated = make_object(&v.conn, "note", "unrelated");
+
+        crate::commands::objects::delete_object_core(&v.conn, &outer).unwrap();
+        crate::commands::objects::delete_object_core(&v.conn, &unrelated).unwrap();
+
+        let rows = list_trash_core(&v.conn).unwrap();
+        let ids: Vec<&str> = rows.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "one canvas delete is ONE Trash row, not 5 — got {ids:?}");
+        assert!(ids.contains(&outer.as_str()));
+        assert!(ids.contains(&unrelated.as_str()));
+
+        // ...and the hidden ones are reachable on demand for the expand-row UI.
+        let kids = list_canvas_trash_children_core(&v.conn, &outer).unwrap();
+        assert_eq!(kids.len(), 4, "2 direct children + the nested canvas host + its own child");
+    }
+
+    /// v0.17 regression: hiding a trashed canvas's children must hide EXACTLY the
+    /// set its restore brings back. A child trashed on its own, earlier, is not in
+    /// that set — it used to vanish from `list_trash` (host trashed) AND from
+    /// `list_canvas_trash_children` (timestamps differ), leaving a row with no route
+    /// to it in the UI at all until the canvas happened to be restored.
+    #[test]
+    fn v0_17_separately_trashed_child_stays_visible_in_trash() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let host = crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0)
+            .unwrap()
+            .object
+            .id;
+        let (canvas_id, _) = crate::commands::canvas::canvas_of_host(&v.conn, &host).unwrap().unwrap();
+
+        let solo = crate::test_support::make_object(&v.conn, "note", "Trashed on its own");
+        let together = crate::test_support::make_object(&v.conn, "note", "Goes with the canvas");
+        for id in [&solo, &together] {
+            v.conn
+                .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![canvas_id, id])
+                .unwrap();
+        }
+
+        // Trash the child by itself first, with its own timestamp...
+        crate::commands::objects::delete_object_core(&v.conn, &solo).unwrap();
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1000 WHERE id = ?1", [&solo])
+            .unwrap();
+        // ...then trash the whole canvas.
+        crate::commands::objects::delete_object_core(&v.conn, &host).unwrap();
+
+        let listed = list_trash_core(&v.conn).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|o| o.id.as_str()).collect();
+        assert!(ids.contains(&host.as_str()), "the canvas itself must be listed");
+        assert!(
+            ids.contains(&solo.as_str()),
+            "a separately-trashed child must stay reachable — it is NOT restored with the host"
+        );
+        assert!(
+            !ids.contains(&together.as_str()),
+            "a child trashed WITH the host stays hidden behind it"
+        );
+
+        // And restoring the host brings back only the same-timestamp child.
+        restore_object_core(&v.conn, &host).unwrap();
+        let still_trashed: i64 = v
+            .conn
+            .query_row("SELECT deleted_at IS NOT NULL FROM objects WHERE id = ?1", [&solo], |r| r.get(0))
+            .unwrap();
+        assert_eq!(still_trashed, 1, "the separately-trashed child stays in the Trash");
+    }
+
+    #[test]
+    fn v0_17_purge_custom_canvas_removes_its_canvas_row() {
+        let mut v = TestVault::new();
+        let (outer, outer_canvas, _inner, _children) = seed_nested_canvas(&v);
+        crate::commands::objects::delete_object_core(&v.conn, &outer).unwrap();
+        let now = now_ms();
+        v.conn
+            .execute(
+                "UPDATE objects SET deleted_at = ?1 WHERE deleted_at IS NOT NULL",
+                params![now - 20 * DAY_MS],
+            )
+            .unwrap();
+
+        let vault_path = v.vault_path().to_path_buf();
+        run_purge_pass(&mut v.conn, &vault_path).unwrap();
+
+        let canvases: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM canvases WHERE id = ?1", [&outer_canvas], |r| r.get(0))
+            .unwrap();
+        assert_eq!(canvases, 0, "D4: a purged host must not leave an orphan canvases row behind");
+        let custom_left: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM canvases WHERE kind = 'custom'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(custom_left, 0, "the nested canvas goes too");
+        let ext_left: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM object_ext_canvas", [], |r| r.get(0)).unwrap();
+        assert_eq!(ext_left, 0, "the ext rows ride the canvases row's ON DELETE CASCADE");
     }
 
     #[test]

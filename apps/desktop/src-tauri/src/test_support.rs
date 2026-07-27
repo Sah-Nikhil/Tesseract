@@ -27,6 +27,29 @@ impl TestVault {
         Self { dir, conn }
     }
 
+    /// v0.17: a Vault stopped at schema version `upto` instead of head.
+    ///
+    /// Needed because a table-*rebuild* migration can only be verified against
+    /// real pre-migration state — seed rows at `n-1`, step to `n`, assert what
+    /// survived. `db::open` always migrates to head, so there was previously no
+    /// way to construct that state at all. Step forward with `migrate_to`.
+    pub fn at_version(upto: i64) -> Self {
+        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("attachments")).unwrap();
+        crate::db::register_sqlite_vec_for_test();
+        let mut conn = Connection::open(dir.join("test.db")).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        crate::db::run_migrations_to(&mut conn, upto).unwrap();
+        Self { dir, conn }
+    }
+
+    /// Apply migrations up to `upto` against an already-open TestVault.
+    pub fn migrate_to(&mut self, upto: i64) {
+        crate::db::run_migrations_to(&mut self.conn, upto).unwrap();
+    }
+
     pub fn vault_path(&self) -> &Path {
         &self.dir
     }

@@ -5,7 +5,9 @@ import type {
   Attachment,
   Canvas,
   CanvasObject,
+  CanvasPreview,
   Collection,
+  CustomCanvasView,
   FilterSpec,
   FolderOverview,
   ImportSummary,
@@ -97,6 +99,44 @@ export const assignToCollection = (
   objectId: string,
   collectionId: string | null,
 ) => invoke<void>("assign_to_collection", { objectId, collectionId });
+
+// --- Custom Canvas (v0.17, ADR-0020) ---
+
+// Creates all three rows in one transaction: the `canvases` row (kind='custom'),
+// the host Object (type='custom_canvas') on `parentCanvasId`, and the 1:1
+// `object_ext_canvas` mapping. Rejects with "CANVAS_DEPTH_LIMIT" past depth 2 (D13).
+export const createCustomCanvas = (
+  name: string,
+  parentCanvasId: string,
+  x: number,
+  y: number,
+) => invoke<CanvasObject>("create_custom_canvas", { name, parentCanvasId, x, y });
+
+// The breadcrumb chain is computed server-side (walking canvas_id -> host object
+// upward), so a deep link from Search lands with a correct trail.
+export const getCustomCanvas = (objectId: string) =>
+  invoke<CustomCanvasView>("get_custom_canvas", { objectId });
+
+// Writes `objects.title` AND `canvases.name` in one transaction — they must not diverge.
+export const renameCustomCanvas = (objectId: string, name: string) =>
+  invoke<void>("rename_custom_canvas", { objectId, name });
+
+// D5: previews are derived live and never stored (a cached raster would need
+// invalidating on every child edit). Keyed by HOST OBJECT id — the Inbox only ever
+// has host Objects in hand, since `objects.canvas_id` points at the *parent* canvas.
+// Batched: one call for every canvas card on the board, not N+1.
+export const canvasPreviews = (objectIds: string[]) =>
+  invoke<CanvasPreview[]>("canvas_previews", { objectIds });
+
+// D7: a standalone todo card is a real `task` Object. (A checklist *inside* a text
+// card is Tiptap TaskList nodes and creates no Objects at all — ADR-0001.)
+export const setTaskStatus = (objectId: string, status: string) =>
+  invoke<void>("set_task_status", { objectId, status });
+
+// Trash rows for the children of a trashed Custom Canvas — `list_trash` hides them
+// so one canvas delete is one row, and this expands that row on demand.
+export const listCanvasTrashChildren = (objectId: string) =>
+  invoke<TesseractObject[]>("list_canvas_trash_children", { objectId });
 
 export const createCanvasObject = (
   input: NewObject,

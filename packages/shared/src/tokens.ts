@@ -215,6 +215,10 @@ export const TYPE_TINTS: Record<string, string> = {
   idea: 'oklch(0.6500 0.1200 85)',
   code_snippet: 'oklch(0.5500 0.0400 180)',
   research_paper: 'oklch(0.5500 0.0700 300)',
+  // v0.17: a Custom Canvas card. Deliberately distinct from `canvas_drawing`'s
+  // violet — the two are different concepts and sit next to each other on the
+  // Inbox. Without an entry here `tintOf` silently falls back to the note tint.
+  custom_canvas: 'oklch(0.5600 0.0650 265)',
 };
 
 function toHexPalette(p: Palette): Record<string, string> {

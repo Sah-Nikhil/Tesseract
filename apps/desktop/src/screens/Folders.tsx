@@ -65,7 +65,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import TextPromptDialog from "../components/TextPromptDialog";
-import "../board.css"; // reuse .ctx-menu styling scope (Board still uses it)
+import "../ctx-menu.css"; // reuse .ctx-menu styling scope (Board still uses it)
 import "../folders.css";
 
 // v0.8 D2: rows carry their object id via this custom MIME so a folder/Unfiled row
@@ -262,9 +262,12 @@ function FolderTreeItem({
 // folder-state tables, so it structurally cannot disagree with the Canvas.
 export default function Folders({
   onOpenNote,
+  onOpenCanvas,
   onOpenDrawing,
 }: {
   onOpenNote: (id: string) => void;
+  /** v0.17: open a Custom Canvas found here (ADR-0020). */
+  onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
 }) {
   const qc = useQueryClient();
@@ -335,7 +338,8 @@ export default function Folders({
     });
 
   const openObject = (o: TesseractObject) => {
-    if (o.type === "note") onOpenNote(o.id);
+    if (o.type === "custom_canvas") onOpenCanvas(o.id);
+    else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
     else setInspectorId(o.id);
   };

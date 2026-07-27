@@ -1,0 +1,79 @@
+import type { CanvasObject } from "@tesseract/shared";
+import "../ctx-menu.css";
+
+/**
+ * v0.17 Commit A: the Object card's right-click menu, lifted out of
+ * `screens/Board.tsx`. Both Canvas surfaces open the same menu on a card, so it
+ * lives here rather than being copy-pasted into `screens/CustomCanvas.tsx`.
+ *
+ * Deliberately still hand-rolled rather than a Radix ContextMenu: it is opened at
+ * pointer coordinates from the surface's own hit-testing, and wrapping a pannable
+ * canvas in a `ContextMenuTrigger` fights that (KNOWN_ISSUES § UI overhaul).
+ *
+ * Entries the host screen doesn't pass a handler for are simply not rendered —
+ * that's how a Custom Canvas omits the Inbox-only ones.
+ */
+
+export type CardMenuState = { x: number; y: number; object: CanvasObject };
+
+function openLabel(type: string): string {
+  if (type === "note") return "Open in editor";
+  if (type === "canvas_drawing") return "Open drawing";
+  if (type === "image") return "Preview";
+  if (type === "custom_canvas") return "Open canvas";
+  return "Open";
+}
+
+export default function CardContextMenu({
+  menu,
+  onClose,
+  onOpen,
+  onTogglePin,
+  onRename,
+  onInspect,
+  onTrash,
+}: {
+  menu: CardMenuState;
+  onClose: () => void;
+  onOpen: (o: CanvasObject) => void;
+  /** Omitted on a Custom Canvas — pinning is a Sync-classification concept (ADR-0002). */
+  onTogglePin?: (o: CanvasObject) => void;
+  onRename?: (o: CanvasObject) => void;
+  onInspect?: (o: CanvasObject) => void;
+  onTrash?: (o: CanvasObject) => void;
+}) {
+  const o = menu.object;
+  const run = (f: (o: CanvasObject) => void) => () => {
+    f(o);
+    onClose();
+  };
+
+  return (
+    <div
+      className="ctx-menu"
+      style={{ left: menu.x, top: menu.y }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button onClick={run(onOpen)}>{openLabel(o.type)}</button>
+
+      {onTogglePin && (
+        <button onClick={run(onTogglePin)}>
+          {o.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
+        </button>
+      )}
+
+      {/* Notes derive their card title from the document's first heading
+          (titleFor), so a stored `title` wouldn't show — every other type,
+          voice memos included, renders `title || aiTitle`. */}
+      {onRename && o.type !== "note" && <button onClick={run(onRename)}>Rename</button>}
+
+      {onInspect && <button onClick={run(onInspect)}>Inspector</button>}
+
+      {onTrash && (
+        <button className="danger" onClick={run(onTrash)}>
+          Move to Trash
+        </button>
+      )}
+    </div>
+  );
+}

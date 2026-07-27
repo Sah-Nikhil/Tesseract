@@ -4,12 +4,13 @@ use crate::commands::attachments::{
 use crate::commands::objects::{fetch_one, insert_object, now_ms, row_to_object, COLS};
 use crate::commands::tags::with_tags;
 use crate::models::{
-    Canvas, CanvasBox, CanvasObject, Collection, CollectionSummary, FolderOverview, NewObject,
-    ObjectWithTags, TagCount,
+    Canvas, CanvasBox, CanvasCrumb, CanvasObject, CanvasPreview, CanvasTypeCount, Collection,
+    CollectionSummary, CustomCanvasView, FolderOverview, NewObject, ObjectWithTags, TagCount,
 };
 use crate::sync::config;
 use crate::vault::AppState;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::State;
 use uuid::Uuid;
@@ -64,6 +65,43 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
     }
 
     Ok(inbox_id)
+}
+
+/// v0.17 §7.2: the Inbox's canvas id, or `None` if no Inbox row exists yet.
+///
+/// A plain SELECT with **no side effects** — unlike `ensure_inbox`, which creates
+/// the row and backfills every canvas-less Object into a grid slot. The geometry
+/// helpers below need to *ask* which canvas is the Inbox without provoking a write
+/// (they run inside other people's transactions, on paths that may legitimately
+/// have no Inbox at all — e.g. an early unit test, or a Vault mid-first-boot).
+pub(crate) fn inbox_id(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT id FROM canvases WHERE kind = 'inbox' LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// v0.17 §7.2: is this Object subject to **Inbox** geometry?
+///
+/// Deliberately permissive: `true` unless the Object *demonstrably* lives on some
+/// other Canvas. A NULL `canvas_id` (created via the Notes editor, not yet
+/// backfilled by `ensure_inbox`), an unknown id, or a Vault with no Inbox row yet
+/// all answer `true` — those are exactly the states that behaved as "Inbox" before
+/// this function existed, and box geometry must not change behaviour for them.
+/// Only a Custom Canvas child (`canvas_id` = a `kind='custom'` canvas) answers
+/// `false`.
+pub(crate) fn is_on_inbox(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    let Some(inbox) = inbox_id(conn)? else { return Ok(true) };
+    let canvas: Option<Option<String>> = conn
+        .query_row("SELECT canvas_id FROM objects WHERE id = ?1", [object_id], |r| r.get(0))
+        .optional()?;
+    Ok(match canvas {
+        Some(Some(cid)) => cid == inbox,
+        Some(None) => true, // canvas-less ⇒ Inbox-bound at the next backfill
+        None => true,       // unknown id ⇒ nothing to scope, behave as before
+    })
 }
 
 fn row_to_canvas(row: &Row) -> rusqlite::Result<Canvas> {
@@ -145,6 +183,29 @@ pub(crate) fn list_canvas_objects_core(
             attachment_path: rel.map(|s| resolve_attachment(vault, &s)),
         });
     }
+
+    // v0.17: attach `object_ext_task` for `task` rows. `row_to_object` always
+    // leaves `ext_task` None (v0.15 Part A2 — only the sync-pull payload populated
+    // it), which meant a Custom Canvas todo card rendered its checkbox from a field
+    // that could never be anything but None: ticking it wrote `status='done'` to the
+    // DB and the card still drew unticked, on this render and after every relaunch.
+    // Batched via the same helper `list_since_core` uses, so this stays one extra
+    // query for the whole canvas rather than one per card.
+    let task_ids: Vec<String> = out
+        .iter()
+        .filter(|c| c.object.r#type == "task")
+        .map(|c| c.object.id.clone())
+        .collect();
+    if !task_ids.is_empty() {
+        let mut exts = crate::commands::objects::ext_tasks_for_objects(conn, &task_ids)
+            .map_err(|e| e.to_string())?;
+        for c in out.iter_mut() {
+            if c.object.r#type == "task" {
+                c.object.ext_task = exts.remove(&c.object.id);
+            }
+        }
+    }
+
     Ok(out)
 }
 
@@ -281,7 +342,19 @@ pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Re
 /// no-op when the Collection has no bounds yet — `materialize`'s new-box branch
 /// owns initial sizing (ADR-0002 / D10: existing box bounds are only ever moved by
 /// the user; growth here only ever extends `w`/`h`, `x`/`y` are untouched).
+///
+/// **v0.17 §7.2 — Inbox-scoped.** A Collection box is an Inbox-only rendering (D14:
+/// `collections` has no `canvas_id`, so a box is structurally an Inbox concept), but
+/// a Custom Canvas child *may* still have a Primary Collection (ADR-0002). Both
+/// queries below therefore exclude members living on another Canvas — otherwise a
+/// child sitting at (3000, 4000) on its own board would stretch an Inbox box to
+/// 3000x4000 px, and Sync (`materialize`'s existing-box branch) would do it silently
+/// on every run. The helper resolves the Inbox itself rather than taking a
+/// `canvas_id` parameter: D14 already fixes boxes to the Inbox, so hard-coding that
+/// here is honest, and every existing call site stays untouched. No Inbox row yet
+/// ⇒ no predicate at all, i.e. exactly the pre-v0.17 behaviour.
 pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
     let bounds: Option<(f64, f64, f64, f64)> = conn
         .query_row(
             "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
@@ -313,8 +386,9 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
     let cols = ((bw - 2.0 * config::BOX_PAD) / config::CELL_W).floor().max(1.0) as i64;
     let unpinned_count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND pinned = 0",
-            [collection_id],
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL \
+             AND pinned = 0 AND (?2 IS NULL OR canvas_id IS NULL OR canvas_id = ?2)",
+            params![collection_id, inbox],
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
@@ -332,11 +406,14 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
         let mut stmt = conn
             .prepare(
                 "SELECT canvas_x, canvas_y FROM objects WHERE primary_collection_id = ?1 \
-                 AND deleted_at IS NULL AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL",
+                 AND deleted_at IS NULL AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL \
+                 AND (?2 IS NULL OR canvas_id IS NULL OR canvas_id = ?2)",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([collection_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))
+            .query_map(params![collection_id, inbox], |r| {
+                Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
+            })
             .map_err(|e| e.to_string())?;
         for row in rows {
             let (x, y) = row.map_err(|e| e.to_string())?;
@@ -588,6 +665,15 @@ pub(crate) fn place_object_in_box_core(
 ) -> Result<(), String> {
     let Some(collection_id) = collection_id else { return Ok(()) };
 
+    // v0.17 §7.2: a Custom Canvas child may have a Primary Collection (ADR-0002 —
+    // Folders must not lie), but it is NOT rendered in that Collection's Inbox box
+    // (D14), so grid-packing it into the box's coordinates would teleport it on its
+    // own board. Reached from the Folder view's "Move to…" and File-as-Collection,
+    // both of which can target a Custom Canvas child.
+    if !is_on_inbox(conn, object_id).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+
     // v0.15.3: grow BEFORE computing the slot, so the slot below always lands
     // inside the (possibly just-grown) box — `assign_to_collection` already ran by
     // the time Move-to/File-as calls this (D2's single membership write path), so
@@ -615,10 +701,15 @@ pub(crate) fn place_object_in_box_core(
         });
     let Some((bx, by, bw, _bh)) = bounds else { return Ok(()) };
 
+    // The canvas predicate is defence in depth — the early return above already
+    // guarantees `object_id` is Inbox-bound, but a sibling member sitting on a
+    // Custom Canvas must not consume a slot in this box's grid either.
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
     let member_count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL AND id != ?2",
-            params![collection_id, object_id],
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL \
+             AND id != ?2 AND (?3 IS NULL OR canvas_id IS NULL OR canvas_id = ?3)",
+            params![collection_id, object_id, inbox],
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
@@ -717,6 +808,495 @@ pub(crate) fn import_files_core(
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// v0.17 — Custom Canvas (ADR-0020)
+// ---------------------------------------------------------------------------
+
+/// D13's hard nesting cap: Inbox → Canvas → Canvas. `object_ext_canvas.depth` is 1
+/// for a canvas hosted on the Inbox, so 2 is the deepest legal value. Unbounded
+/// nesting makes breadcrumbs unbounded and back-nav ambiguous, and it is the one
+/// shape that could become a cycle if a future "move to canvas" action ships.
+pub(crate) const MAX_CANVAS_DEPTH: i64 = 2;
+
+/// Typed error string for the depth cap, so the UI can match on it (disable the
+/// `＋ Canvas` button) instead of string-sniffing a sentence.
+pub(crate) const ERR_CANVAS_DEPTH_LIMIT: &str = "CANVAS_DEPTH_LIMIT";
+
+/// Cycle guard for every upward/downward walk over the canvas tree. D13 caps real
+/// depth at 2; 8 is generous enough that a legitimate chain never hits it and tight
+/// enough that a corrupted parent loop terminates immediately.
+const MAX_CANVAS_WALK: usize = 8;
+
+/// `(canvas_id, depth)` for a Custom Canvas **host** Object, or `None` if this
+/// Object doesn't host one.
+pub(crate) fn canvas_of_host(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<(String, i64)>> {
+    conn.query_row(
+        "SELECT canvas_id, depth FROM object_ext_canvas WHERE object_id = ?1",
+        [object_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// The host Object of a Custom Canvas (the inverse of `canvas_of_host`; D4's UNIQUE
+/// makes this at most one row).
+fn host_of_canvas(conn: &Connection, canvas_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT object_id FROM object_ext_canvas WHERE canvas_id = ?1",
+        [canvas_id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+fn canvas_name_of(conn: &Connection, canvas_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT name FROM canvases WHERE id = ?1", [canvas_id], |r| r.get(0))
+        .optional()
+        .map(Option::flatten)
+}
+
+/// `rename_custom_canvas` keeps `canvases.name` and `objects.title` in lockstep, so
+/// either is correct — prefer the canvas's own name and fall back defensively.
+fn crumb_name(canvas_name: Option<&str>, title: Option<&str>) -> String {
+    canvas_name
+        .or(title)
+        .map(str::to_string)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Untitled canvas".to_string())
+}
+
+/// v0.17: create a Custom Canvas — the `canvases` row, its host Object, and the 1:1
+/// `object_ext_canvas` mapping, in ONE transaction (D1/D4: a half-written canvas is
+/// an orphan, which D4's UNIQUE exists to make impossible).
+pub(crate) fn create_custom_canvas_core(
+    conn: &Connection,
+    name: &str,
+    parent_canvas_id: &str,
+    x: f64,
+    y: f64,
+) -> Result<CanvasObject, String> {
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    let parent_depth: i64 = if inbox.as_deref() == Some(parent_canvas_id) {
+        0
+    } else {
+        conn.query_row(
+            "SELECT depth FROM object_ext_canvas WHERE canvas_id = ?1",
+            [parent_canvas_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("parent canvas not found")?
+    };
+    let depth = parent_depth + 1;
+    if depth > MAX_CANVAS_DEPTH {
+        return Err(ERR_CANVAS_DEPTH_LIMIT.to_string());
+    }
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let canvas_id = Uuid::now_v7().to_string();
+    tx.execute(
+        "INSERT INTO canvases (id, kind, name, created_at) VALUES (?1, 'custom', ?2, ?3)",
+        params![canvas_id, name, now_ms()],
+    )
+    .map_err(|e| e.to_string())?;
+    // The host is an ordinary Object on the PARENT canvas (ADR-0001: it was placed
+    // there, so it is an Object) — `canvas_id` below is the parent, not the new one.
+    let object_id = insert_object(
+        &tx,
+        &NewObject {
+            r#type: "custom_canvas".to_string(),
+            title: Some(name.to_string()),
+            content: None,
+            source: "inbox".to_string(),
+            canvas_id: Some(parent_canvas_id.to_string()),
+            canvas_x: Some(x),
+            canvas_y: Some(y),
+            content_format: None,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO object_ext_canvas (object_id, canvas_id, depth) VALUES (?1, ?2, ?3)",
+        params![object_id, canvas_id, depth],
+    )
+    .map_err(|e| e.to_string())?;
+    let object = fetch_one(&tx, &object_id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(CanvasObject { object, attachment_path: None })
+}
+
+#[tauri::command]
+pub fn create_custom_canvas(
+    state: State<AppState>,
+    name: String,
+    parent_canvas_id: String,
+    x: f64,
+    y: f64,
+) -> Result<CanvasObject, String> {
+    conn!(state, c => { create_custom_canvas_core(c, &name, &parent_canvas_id, x, y) })
+}
+
+/// v0.17: the CustomCanvas screen's chrome in one round trip. The breadcrumb is
+/// computed **server-side** by walking `objects.canvas_id → object_ext_canvas.canvas_id
+/// → object_id` upward, so a deep link from Search lands with a correct trail rather
+/// than an empty one. Root crumb is always `{ objectId: None, name: "Inbox" }`.
+pub(crate) fn get_custom_canvas_core(
+    conn: &Connection,
+    object_id: &str,
+) -> Result<CustomCanvasView, String> {
+    let (canvas_id, depth) = canvas_of_host(conn, object_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("not a Custom Canvas")?;
+    let canvas = conn
+        .query_row(
+            "SELECT id, kind, name, scene_json, created_at FROM canvases WHERE id = ?1",
+            [&canvas_id],
+            row_to_canvas,
+        )
+        .map_err(|e| e.to_string())?;
+    let host_object = fetch_one(conn, object_id)?;
+
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    let mut breadcrumb: Vec<CanvasCrumb> = Vec::new();
+    let mut cur_object = host_object.clone();
+    let mut cur_canvas_name = canvas.name.clone();
+    for _ in 0..MAX_CANVAS_WALK {
+        breadcrumb.push(CanvasCrumb {
+            object_id: Some(cur_object.id.clone()),
+            name: crumb_name(cur_canvas_name.as_deref(), cur_object.title.as_deref()),
+        });
+        let Some(parent_canvas) = cur_object.canvas_id.clone() else { break };
+        if inbox.as_deref() == Some(parent_canvas.as_str()) {
+            break;
+        }
+        let Some(parent_host) = host_of_canvas(conn, &parent_canvas).map_err(|e| e.to_string())?
+        else {
+            break; // a non-Inbox canvas with no host: truncate rather than loop
+        };
+        if breadcrumb.iter().any(|c| c.object_id.as_deref() == Some(parent_host.as_str())) {
+            break; // cycle
+        }
+        cur_canvas_name = canvas_name_of(conn, &parent_canvas).map_err(|e| e.to_string())?;
+        cur_object = fetch_one(conn, &parent_host)?;
+    }
+    // The Inbox is the only root, and the UI always wants it — appended even when
+    // the walk truncated early, so the breadcrumb is never rootless.
+    breadcrumb.push(CanvasCrumb { object_id: None, name: "Inbox".to_string() });
+    breadcrumb.reverse();
+
+    Ok(CustomCanvasView { canvas, host_object, breadcrumb, depth })
+}
+
+#[tauri::command]
+pub fn get_custom_canvas(
+    state: State<AppState>,
+    object_id: String,
+) -> Result<CustomCanvasView, String> {
+    conn!(state, c => { get_custom_canvas_core(c, &object_id) })
+}
+
+/// v0.17: rename writes `objects.title` AND `canvases.name` in one transaction —
+/// they are two renderings of one name and must not diverge (the card shows the
+/// title, the breadcrumb shows the canvas name).
+pub(crate) fn rename_custom_canvas_core(
+    conn: &Connection,
+    object_id: &str,
+    name: &str,
+) -> Result<(), String> {
+    let (canvas_id, _) = canvas_of_host(conn, object_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("not a Custom Canvas")?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE objects SET title = ?1, modified_at = ?2 WHERE id = ?3",
+        params![name, now_ms(), object_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute("UPDATE canvases SET name = ?1 WHERE id = ?2", params![name, canvas_id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_custom_canvas(
+    state: State<AppState>,
+    object_id: String,
+    name: String,
+) -> Result<(), String> {
+    conn!(state, c => { rename_custom_canvas_core(c, &object_id, &name) })
+}
+
+/// `?,?,?` placeholders for an `IN (...)` list — rusqlite has no array bind (nor
+/// does SQLite), same approach as `objects::tags_for_objects`.
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
+/// v0.17 D5: Custom Canvas card previews, derived live and never stored.
+///
+/// **Keyed by HOST OBJECT id, not canvas id** — the Inbox only ever has the host
+/// Objects in hand. Four constant-cost queries regardless of how many canvases are
+/// on screen (a per-card round trip would be N+1 on the Inbox's hottest render).
+pub(crate) fn canvas_previews_core(
+    conn: &Connection,
+    vault: &std::path::Path,
+    object_ids: &[String],
+) -> Result<Vec<CanvasPreview>, String> {
+    canvas_previews_counted(conn, vault, object_ids).map(|(previews, _)| previews)
+}
+
+/// Same thing, plus the number of SQL statements it prepared.
+///
+/// The count exists so `v0_17_canvas_previews_batches_without_n_plus_one` can assert
+/// the real property — cost constant in the number of canvases — rather than merely
+/// checking the output looks right. rusqlite's authorizer, the natural way to count
+/// statements from outside, sits behind a Cargo feature this build doesn't enable,
+/// and this runs on the Inbox's hottest render, so the guarantee earns an explicit
+/// counter. `canvas_previews_core` discards it.
+fn canvas_previews_counted(
+    conn: &Connection,
+    vault: &std::path::Path,
+    object_ids: &[String],
+) -> Result<(Vec<CanvasPreview>, usize), String> {
+    let mut statements = 0usize;
+    if object_ids.is_empty() {
+        return Ok((Vec::new(), statements));
+    }
+    let ph = placeholders(object_ids.len());
+    let bind: Vec<&dyn rusqlite::ToSql> =
+        object_ids.iter().map(|i| i as &dyn rusqlite::ToSql).collect();
+
+    // 1. host object -> its canvas (and back, for keying the aggregates below).
+    let mut host_to_canvas: Vec<(String, String)> = Vec::new();
+    {
+        let sql = format!(
+            "SELECT object_id, canvas_id FROM object_ext_canvas WHERE object_id IN ({ph})"
+        );
+        statements += 1;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(bind.as_slice(), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            host_to_canvas.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    if host_to_canvas.is_empty() {
+        return Ok((Vec::new(), statements));
+    }
+    let canvas_ids: Vec<String> = host_to_canvas.iter().map(|(_, c)| c.clone()).collect();
+    let cph = placeholders(canvas_ids.len());
+    let cbind: Vec<&dyn rusqlite::ToSql> =
+        canvas_ids.iter().map(|i| i as &dyn rusqlite::ToSql).collect();
+
+    // 2. child count + type histogram, one grouped query.
+    let mut counts: HashMap<String, Vec<CanvasTypeCount>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT canvas_id, type, COUNT(*) FROM objects \
+             WHERE canvas_id IN ({cph}) AND deleted_at IS NULL \
+             GROUP BY canvas_id, type ORDER BY COUNT(*) DESC, type"
+        );
+        statements += 1;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(cbind.as_slice(), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (cid, ty, n) = row.map_err(|e| e.to_string())?;
+            counts.entry(cid).or_default().push(CanvasTypeCount { r#type: ty, count: n });
+        }
+    }
+
+    // 3. cover image: the oldest image child that actually has an attachment. Read
+    //    the path BY NAME — `list_canvas_objects_core`'s comment documents the v0.13
+    //    regression where a positional read silently returned `content_format`.
+    let mut covers: HashMap<String, String> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT o.canvas_id AS canvas_id, a.file_path AS attachment_path FROM objects o \
+             JOIN attachments a ON a.object_id = o.id \
+             WHERE o.canvas_id IN ({cph}) AND o.deleted_at IS NULL AND o.type = 'image' \
+             ORDER BY o.created_at, a.created_at"
+        );
+        statements += 1;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(cbind.as_slice(), |r| {
+                Ok((r.get::<_, String>("canvas_id")?, r.get::<_, String>("attachment_path")?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (cid, path) = row.map_err(|e| e.to_string())?;
+            covers.entry(cid).or_insert(path); // first (oldest) wins
+        }
+    }
+
+    // 4. up to 3 sample titles per canvas.
+    let mut titles: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT canvas_id, COALESCE(NULLIF(TRIM(title), ''), NULLIF(TRIM(ai_title), '')) \
+             FROM objects WHERE canvas_id IN ({cph}) AND deleted_at IS NULL ORDER BY created_at"
+        );
+        statements += 1;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(cbind.as_slice(), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (cid, title) = row.map_err(|e| e.to_string())?;
+            let Some(title) = title else { continue };
+            let bucket = titles.entry(cid).or_default();
+            if bucket.len() < 3 {
+                bucket.push(title);
+            }
+        }
+    }
+
+    // Emit in the caller's order; ids that host no canvas simply have no preview.
+    let mut out = Vec::with_capacity(host_to_canvas.len());
+    for requested in object_ids {
+        let Some((_, canvas_id)) = host_to_canvas.iter().find(|(o, _)| o == requested) else {
+            continue;
+        };
+        let type_counts = counts.remove(canvas_id).unwrap_or_default();
+        out.push(CanvasPreview {
+            object_id: requested.clone(),
+            child_count: type_counts.iter().map(|t| t.count).sum(),
+            type_counts,
+            cover_attachment_path: covers
+                .remove(canvas_id)
+                .map(|rel| resolve_attachment(vault, &rel)),
+            sample_titles: titles.remove(canvas_id).unwrap_or_default(),
+        });
+    }
+    Ok((out, statements))
+}
+
+#[tauri::command]
+pub fn canvas_previews(
+    state: State<AppState>,
+    object_ids: Vec<String>,
+) -> Result<Vec<CanvasPreview>, String> {
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
+    let guard = state.db.lock().unwrap();
+    let c = guard.as_ref().ok_or("vault not initialized")?;
+    canvas_previews_core(c, &vault, &object_ids)
+}
+
+/// v0.17 D7's standalone todo card. `object_ext_task.status` has a CHECK, but a
+/// constraint failure reads "CHECK constraint failed: object_ext_task" — validate
+/// here so the toast names the offending value.
+pub(crate) const TASK_STATUSES: &[&str] = &["todo", "in_progress", "done"];
+
+pub(crate) fn set_task_status_core(
+    conn: &Connection,
+    object_id: &str,
+    status: &str,
+) -> Result<(), String> {
+    if !TASK_STATUSES.contains(&status) {
+        return Err(format!(
+            "unknown task status '{status}' (expected one of: {})",
+            TASK_STATUSES.join(", ")
+        ));
+    }
+    conn.execute(
+        "INSERT INTO object_ext_task (object_id, status) VALUES (?1, ?2) \
+         ON CONFLICT(object_id) DO UPDATE SET status = excluded.status",
+        params![object_id, status],
+    )
+    .map_err(|e| e.to_string())?;
+    // Ticking a checkbox is a content edit — it must ride the `?since=modified_at`
+    // sync pull like any other (unlike `update_object_position`, which deliberately
+    // doesn't bump it).
+    conn.execute(
+        "UPDATE objects SET modified_at = ?1 WHERE id = ?2",
+        params![now_ms(), object_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_task_status(
+    state: State<AppState>,
+    object_id: String,
+    status: String,
+) -> Result<(), String> {
+    conn!(state, c => { set_task_status_core(c, &object_id, &status) })
+}
+
+/// v0.17: every Object reachable *below* a Custom Canvas host — its canvas's
+/// children, their canvases' children, and so on. Includes soft-deleted rows; the
+/// callers (recursive Trash / restore / the confirm count) each apply their own
+/// `deleted_at` predicate, because they need different ones.
+pub(crate) fn descendant_object_ids(
+    conn: &Connection,
+    host_object_id: &str,
+) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> =
+        std::collections::HashSet::from([host_object_id.to_string()]);
+    let mut frontier = vec![host_object_id.to_string()];
+
+    for _ in 0..MAX_CANVAS_WALK {
+        let mut next: Vec<String> = Vec::new();
+        for host in &frontier {
+            let Some((canvas_id, _)) = canvas_of_host(conn, host).map_err(|e| e.to_string())?
+            else {
+                continue;
+            };
+            let mut stmt = conn
+                .prepare("SELECT id FROM objects WHERE canvas_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([&canvas_id], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let child = row.map_err(|e| e.to_string())?;
+                if seen.insert(child.clone()) {
+                    out.push(child.clone());
+                    next.push(child);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    Ok(out)
+}
+
+/// v0.17: the number the delete-confirm dialog must state — one click can Trash 50
+/// Objects, so the count is recursive (nested canvases included) and excludes rows
+/// already in the Trash.
+#[tauri::command]
+pub fn canvas_descendant_count(state: State<AppState>, object_id: String) -> Result<i64, String> {
+    conn!(state, c => {
+        let ids = descendant_object_ids(c, &object_id)?;
+        let mut n = 0i64;
+        for id in &ids {
+            let live: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM objects WHERE id = ?1 AND deleted_at IS NULL",
+                    [id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            n += live;
+        }
+        Ok(n)
+    })
 }
 
 #[cfg(test)]
@@ -1094,6 +1674,349 @@ mod tests {
             .query_row("SELECT canvas_box_w FROM collections WHERE id = 'c1'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(w, None, "a boxless Collection stays boxless");
+    }
+
+    // --- v0.17: Custom Canvas ---
+
+    /// Seed a Custom Canvas on the Inbox and return `(host_object_id, canvas_id)`.
+    pub(crate) fn make_custom_canvas(conn: &Connection, name: &str, parent_canvas_id: &str) -> (String, String) {
+        let card = create_custom_canvas_core(conn, name, parent_canvas_id, 0.0, 0.0).unwrap();
+        let (canvas_id, _) = canvas_of_host(conn, &card.object.id).unwrap().unwrap();
+        (card.object.id, canvas_id)
+    }
+
+    #[test]
+    fn v0_17_create_custom_canvas_writes_all_three_rows() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+
+        let card = create_custom_canvas_core(&v.conn, "Marathon", &inbox, 120.0, 240.0).unwrap();
+
+        // 1. the objects row — a normal Object on the PARENT canvas (the Inbox).
+        assert_eq!(card.object.r#type, "custom_canvas");
+        assert_eq!(card.object.title.as_deref(), Some("Marathon"));
+        assert_eq!(card.object.canvas_id.as_deref(), Some(inbox.as_str()));
+        assert_eq!(card.object.canvas_x, Some(120.0));
+        assert_eq!(card.object.canvas_y, Some(240.0));
+
+        // 2. the object_ext_canvas row (D1/D4), depth 1 = hosted on the Inbox.
+        let (canvas_id, depth) = canvas_of_host(&v.conn, &card.object.id).unwrap().unwrap();
+        assert_eq!(depth, 1);
+        assert_ne!(canvas_id, inbox, "the hosted canvas is a NEW canvas, not the parent");
+
+        // 3. the canvases row.
+        let (kind, name): (String, Option<String>) = v
+            .conn
+            .query_row("SELECT kind, name FROM canvases WHERE id = ?1", [&canvas_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kind, "custom");
+        assert_eq!(name.as_deref(), Some("Marathon"));
+    }
+
+    #[test]
+    fn v0_17_create_custom_canvas_rejects_depth_three() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+
+        let (_, level1) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+        let (_, level2) = make_custom_canvas(&v.conn, "Week 4", &level1);
+
+        let err = create_custom_canvas_core(&v.conn, "Too deep", &level2, 0.0, 0.0).unwrap_err();
+        assert_eq!(err, ERR_CANVAS_DEPTH_LIMIT, "D13: Inbox -> Canvas -> Canvas is the cap");
+
+        let canvases: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM canvases WHERE kind = 'custom'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(canvases, 2, "a rejected create must not leave a half-written canvas behind");
+        let objects: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM objects WHERE type = 'custom_canvas'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(objects, 2);
+    }
+
+    /// §7.2's worst leak: a Custom Canvas child at (3000, 4000) sharing a Primary
+    /// Collection with an Inbox member would stretch that Collection's Inbox box to
+    /// 3000x4000 px through the position-bounding floor.
+    #[test]
+    fn v0_17_ensure_box_fits_ignores_custom_canvas_children() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 400.0, 300.0);
+        let (_, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+
+        // A Custom Canvas child, filed into the same Collection, sitting far out on
+        // its OWN board (ADR-0002 allows the membership; D14 forbids the box).
+        let child = make_object(&v.conn, "note", "far child");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 3000, canvas_y = 4000, \
+                 primary_collection_id = 'c1', pinned = 1 WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+        // ...and 20 unpinned ones, which would otherwise inflate the grid-capacity floor.
+        for i in 0..20 {
+            let extra = make_object(&v.conn, "note", &format!("child {i}"));
+            v.conn
+                .execute(
+                    "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c1', pinned = 0 WHERE id = ?2",
+                    params![canvas, extra],
+                )
+                .unwrap();
+        }
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(w, 400.0, "a Custom Canvas child must never widen an Inbox box");
+        assert_eq!(h, 300.0, "a Custom Canvas child must never heighten an Inbox box");
+    }
+
+    #[test]
+    fn v0_17_place_object_in_box_noop_for_custom_canvas_child() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 500.0, 600.0, 400.0, 300.0);
+        let (_, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+
+        let child = make_object(&v.conn, "note", "child");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 40, canvas_y = 50, \
+                 primary_collection_id = 'c1' WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+
+        place_object_in_box_core(&v.conn, &child, Some("c1")).unwrap();
+
+        let (x, y): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [&child], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((x, y), (40.0, 50.0), "grid-packing a Custom Canvas child would teleport it on its own board");
+
+        // An Inbox member with the same Collection is still packed, as before.
+        let inbox_member = make_object(&v.conn, "note", "inbox member");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 0, canvas_y = 0, \
+                 primary_collection_id = 'c1' WHERE id = ?2",
+                params![inbox, inbox_member],
+            )
+            .unwrap();
+        place_object_in_box_core(&v.conn, &inbox_member, Some("c1")).unwrap();
+        let moved_x: f64 = v
+            .conn
+            .query_row("SELECT canvas_x FROM objects WHERE id = ?1", [&inbox_member], |r| r.get(0))
+            .unwrap();
+        assert!(moved_x >= 500.0, "an Inbox member must still be packed into the box");
+    }
+
+    /// §7.2: `ensure_inbox`'s backfill is `WHERE canvas_id IS NULL`, and a Custom
+    /// Canvas child always has `canvas_id` set at insert — so a backfill run (which
+    /// happens on every mobile push and every `get_inbox`) must never re-home one.
+    #[test]
+    fn v0_17_ensure_inbox_backfill_leaves_custom_canvas_children_alone() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let (_, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+        let child = make_object(&v.conn, "note", "child");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 11, canvas_y = 22 WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+
+        // A canvas-less Object exists too, so the backfill definitely runs.
+        make_object(&v.conn, "note", "loose");
+        ensure_inbox(&v.conn).unwrap();
+
+        let after = fetch_one(&v.conn, &child).unwrap();
+        assert_eq!(after.canvas_id.as_deref(), Some(canvas.as_str()));
+        assert_eq!(after.canvas_x, Some(11.0));
+        assert_eq!(after.canvas_y, Some(22.0));
+    }
+
+    #[test]
+    fn v0_17_get_custom_canvas_breadcrumb_in_order() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let (marathon_obj, marathon_canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+        let (week4_obj, _) = make_custom_canvas(&v.conn, "Week 4", &marathon_canvas);
+
+        let view = get_custom_canvas_core(&v.conn, &week4_obj).unwrap();
+
+        assert_eq!(view.depth, 2);
+        assert_eq!(view.canvas.kind, "custom");
+        assert_eq!(view.host_object.id, week4_obj);
+        let names: Vec<&str> = view.breadcrumb.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["Inbox", "Marathon", "Week 4"], "root first, leaf last");
+        let ids: Vec<Option<&str>> = view.breadcrumb.iter().map(|c| c.object_id.as_deref()).collect();
+        assert_eq!(ids, vec![None, Some(marathon_obj.as_str()), Some(week4_obj.as_str())]);
+    }
+
+    #[test]
+    fn v0_17_rename_writes_both_title_and_canvas_name() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let (host, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+
+        rename_custom_canvas_core(&v.conn, &host, "Ultra").unwrap();
+
+        assert_eq!(fetch_one(&v.conn, &host).unwrap().title.as_deref(), Some("Ultra"));
+        let name: Option<String> = v
+            .conn
+            .query_row("SELECT name FROM canvases WHERE id = ?1", [&canvas], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name.as_deref(), Some("Ultra"), "the card title and the breadcrumb must not diverge");
+        // ...and the breadcrumb, which reads the canvas name, agrees.
+        let view = get_custom_canvas_core(&v.conn, &host).unwrap();
+        assert_eq!(view.breadcrumb.last().unwrap().name, "Ultra");
+    }
+
+    /// D5's preview is derived live on the Inbox's hottest render, once per visible
+    /// card — so its cost must not scale with the number of canvases. The same number
+    /// of SQL statements must be prepared for 1 canvas as for 4.
+    #[test]
+    fn v0_17_canvas_previews_batches_without_n_plus_one() {
+        fn seed(v: &TestVault, inbox: &str, n: usize) -> Vec<String> {
+            let mut hosts = Vec::new();
+            for i in 0..n {
+                let (host, canvas) = make_custom_canvas(&v.conn, &format!("C{i}"), inbox);
+                for j in 0..3 {
+                    let child = make_object(&v.conn, "note", &format!("child {i}-{j}"));
+                    v.conn
+                        .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![canvas, child])
+                        .unwrap();
+                }
+                hosts.push(host);
+            }
+            hosts
+        }
+
+        fn count_statements(v: &TestVault, hosts: &[String]) -> usize {
+            let (out, statements) = canvas_previews_counted(&v.conn, v.vault_path(), hosts).unwrap();
+            assert_eq!(out.len(), hosts.len());
+            statements
+        }
+
+        let one = TestVault::new();
+        let inbox_one = ensure_inbox(&one.conn).unwrap();
+        let hosts_one = seed(&one, &inbox_one, 1);
+        let statements_for_one = count_statements(&one, &hosts_one);
+
+        let many = TestVault::new();
+        let inbox_many = ensure_inbox(&many.conn).unwrap();
+        let hosts_many = seed(&many, &inbox_many, 4);
+        let statements_for_many = count_statements(&many, &hosts_many);
+
+        assert_eq!(
+            statements_for_one, statements_for_many,
+            "preview cost must be constant in the number of canvases, not N+1"
+        );
+
+        // ...and the aggregates are actually right.
+        let preview = canvas_previews_core(&many.conn, many.vault_path(), &hosts_many).unwrap();
+        assert_eq!(preview[0].object_id, hosts_many[0]);
+        assert_eq!(preview[0].child_count, 3);
+        let type_counts: Vec<(&str, i64)> =
+            preview[0].type_counts.iter().map(|t| (t.r#type.as_str(), t.count)).collect();
+        assert_eq!(type_counts, vec![("note", 3)]);
+        assert_eq!(preview[0].sample_titles.len(), 3);
+        assert!(preview[0].cover_attachment_path.is_none(), "no image children ⇒ no cover");
+    }
+
+    /// The cover path comes from `attachments.file_path`, read BY NAME — the v0.13
+    /// regression at the top of this file was a positional read of the same shape.
+    #[test]
+    fn v0_17_canvas_previews_cover_comes_from_attachments_not_content_format() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let (host, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+        let img = make_object(&v.conn, "image", "a pic");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, content_format = 'tiptap' WHERE id = ?2",
+                params![canvas, img],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+                 VALUES ('att-cover', ?1, 'attachments/cover.png', 'image/png', 0)",
+                [&img],
+            )
+            .unwrap();
+
+        let preview = canvas_previews_core(&v.conn, v.vault_path(), &[host]).unwrap();
+        let cover = preview[0].cover_attachment_path.as_deref().unwrap();
+        assert!(cover.ends_with("cover.png"), "cover must resolve the attachment path, got {cover:?}");
+    }
+
+    /// v0.17 regression: a todo card's checkbox reads `extTask.status`, and
+    /// `row_to_object` always leaves that `None` (v0.15 Part A2 populated it only on
+    /// the sync-pull payload). Without the batched attach in `list_canvas_objects_core`
+    /// the box drew unticked forever, no matter what the DB said — the exact
+    /// "tick it, relaunch, still ticked" step in user_test.md would have failed.
+    #[test]
+    fn v0_17_list_canvas_objects_attaches_task_status() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let task = make_object(&v.conn, "task", "Long run");
+        let note = make_object(&v.conn, "note", "Not a task");
+        for id in [&task, &note] {
+            v.conn
+                .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", rusqlite::params![inbox, id])
+                .unwrap();
+        }
+        set_task_status_core(&v.conn, &task, "done").unwrap();
+
+        let out = list_canvas_objects_core(&v.conn, v.vault_path(), &inbox).unwrap();
+        let got = out.iter().find(|c| c.object.id == task).unwrap();
+        assert_eq!(
+            got.object.ext_task.as_ref().map(|e| e.status.as_str()),
+            Some("done"),
+            "a task card must carry its status or the checkbox can never render ticked"
+        );
+        // Non-task rows are untouched — no accidental cross-contamination.
+        let other = out.iter().find(|c| c.object.id == note).unwrap();
+        assert!(other.object.ext_task.is_none());
+    }
+
+    #[test]
+    fn v0_17_set_task_status_upserts_and_rejects_unknown() {
+        let v = TestVault::new();
+        let task = make_object(&v.conn, "task", "Run 10k");
+
+        set_task_status_core(&v.conn, &task, "in_progress").unwrap();
+        let status: String = v
+            .conn
+            .query_row("SELECT status FROM object_ext_task WHERE object_id = ?1", [&task], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "in_progress");
+
+        set_task_status_core(&v.conn, &task, "done").unwrap();
+        let status: String = v
+            .conn
+            .query_row("SELECT status FROM object_ext_task WHERE object_id = ?1", [&task], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "done", "a second call upserts rather than failing on the PK");
+
+        let err = set_task_status_core(&v.conn, &task, "maybe").unwrap_err();
+        assert!(err.contains("maybe"), "the error must name the offending status, got {err:?}");
     }
 
     #[test]

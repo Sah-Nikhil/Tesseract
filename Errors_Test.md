@@ -6,7 +6,7 @@ is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-07-24T23:59:29.028Z — 346/346 passed, 0 failed
+**Last run:** 2026-07-26T23:46:27.100Z — 384/384 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -37,4 +37,15 @@ script overwrites — it always reflects the most recent run, pass or fail.
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
     ```
   - Triage: fixed same session — the test fixture's JSON path had a bad `\v` escape; switched to `C:/vault`.
+
+## Run 2026-07-26T15:14:31.631Z — 1 failed / 357 passed (cargo 1/201, bun 0/85, jest 0/72)
+
+- [ ] **[v0.1]** `commands::objects::tests::v0_1_unknown_object_type_rejected` (cargo)
+  - Error:
+    ```text
+    thread 'commands::objects::tests::v0_1_unknown_object_type_rejected' (14820) panicked at src\commands\objects.rs:536:9:
+    ADR-0004's fixed type CHECK should reject unknown types
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ```
+  - Triage:
 

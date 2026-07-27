@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { exportToSvg } from "@excalidraw/excalidraw";
+import { Pin } from "lucide-react";
+import { formatDuration } from "@tesseract/shared";
+import type { CanvasObject } from "@tesseract/shared";
+import { summarize } from "../lib/tiptap";
+import TypeIcon from "./TypeIcon";
+import "./object-card.css";
+
+/**
+ * v0.17 Commit A: the *contents* of an Object card, extracted out of
+ * `screens/Board.tsx` so the Inbox and every Custom Canvas render the same card.
+ * The positioned `.board-card` wrapper (and its drag/double-click/context-menu
+ * handlers) belongs to `CanvasSurface` — this component is deliberately
+ * position-agnostic.
+ */
+
+export function fileName(p: string | null): string {
+  return p ? (p.split(/[\\/]/).pop() ?? "") : "";
+}
+
+export function titleFor(o: CanvasObject): string {
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
+  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
+  return o.title || o.aiTitle || fileName(o.attachmentPath) || o.type.replace("_", " ");
+}
+
+export function snippetFor(o: CanvasObject): string {
+  return o.type === "note" ? summarize(o.content, o.contentFormat).snippet : "";
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A drawing card preview, rendered from the Object's stored Excalidraw scene via
+// Excalidraw's own `exportToSvg` (ADR-0010 refinement — the one place we reuse it here).
+export function DrawingThumb({ content }: { content: string | null }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      let els: any[] = [];
+      try {
+        els = content ? JSON.parse(content) : [];
+      } catch {
+        els = [];
+      }
+      if (!Array.isArray(els) || els.length === 0) {
+        setSrc(null);
+        return;
+      }
+      try {
+        const svg = await exportToSvg({
+          elements: els,
+          // exportBackground:false ⇒ transparent SVG; viewBackgroundColor is inert here
+          appState: { exportBackground: false, viewBackgroundColor: "#ffffff" } as any,
+          files: {},
+        });
+        const str = new XMLSerializer().serializeToString(svg);
+        if (alive) setSrc("data:image/svg+xml;utf8," + encodeURIComponent(str));
+      } catch {
+        if (alive) setSrc(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [content]);
+  return src ? <img src={src} alt="" /> : <span style={{ fontSize: 28 }}>✏️</span>;
+}
+
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+export default function ObjectCard({
+  object: o,
+  body,
+}: {
+  object: CanvasObject;
+  /** Overrides the default body — used by the Custom Canvas's inline note/todo cards. */
+  body?: React.ReactNode;
+}) {
+  return (
+    <>
+      {body ? (
+        body
+      ) : o.type === "image" && o.attachmentPath ? (
+        <img className="card-image" src={convertFileSrc(o.attachmentPath)} draggable={false} alt="" />
+      ) : o.type === "canvas_drawing" ? (
+        <div className="card-drawing">
+          <DrawingThumb content={o.content} />
+        </div>
+      ) : (
+        <div className="card-body">
+          <div className="card-title">{titleFor(o)}</div>
+          {snippetFor(o) && <div className="card-snippet">{snippetFor(o)}</div>}
+        </div>
+      )}
+      <div className="card-kind">
+        {o.pinned && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+        <TypeIcon type={o.type} size={12} /> {o.type.replace("_", " ")}
+        {/* v0.16.1: voice memos only — formatDuration is null for every
+            other type, so the meta row is unchanged elsewhere. */}
+        {formatDuration(o.durationMs) && <span>· {formatDuration(o.durationMs)}</span>}
+      </div>
+    </>
+  );
+}

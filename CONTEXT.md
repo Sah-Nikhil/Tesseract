@@ -13,7 +13,7 @@ A typed edge between two Objects in the knowledge graph. Types: `relatedTo` (def
 _Avoid_: Link, connection, backlink (backlink is the reverse-direction view of a Relationship, not a distinct concept)
 
 **Object Type**:
-One of a fixed, code-defined set (Note, Voice Memo, PDF, Image, Video, Bookmark, Website, Canvas Drawing, Task, Project, Contact, Idea, Code Snippet, Research Paper). Not user-extensible. Every Object Type shares the common base schema (Tags, backlinks, AI summary, AI-generated title, created/modified dates, source, attachments, relationships); a few types add their own type-specific fields (e.g. Task: status + due date; Contact: email/phone/handle; Project: a curated list of member Objects).
+One of a fixed, code-defined set (Note, Voice Memo, PDF, Image, Video, Bookmark, Website, Canvas Drawing, Task, Project, Contact, Idea, Code Snippet, Research Paper, and — since v0.17 — **Custom Canvas**). Not user-extensible. Every Object Type shares the common base schema (Tags, backlinks, AI summary, AI-generated title, created/modified dates, source, attachments, relationships); a few types add their own type-specific fields (e.g. Task: status + due date; Contact: email/phone/handle; Project: a curated list of member Objects).
 
 **Note**:
 An Object type: a rich-text document in the Apple Notes mold. Content embedded inside a Note's body (inline images, drawings, tables) is part of the Note's content, not an independent Object.
@@ -24,7 +24,11 @@ A per-Note choice of how that Note's body is stored and edited — Tiptap-JSON (
 _Avoid_: File type, format (too generic — this is specifically the stored-content mechanic, not a document's export type)
 
 **Canvas**:
-A freeform, infinite spatial surface (Excalidraw-*like* — it resembles an infinite canvas with pan/zoom and free placement, but is a bulletin board for Objects, **not** a drawing tool). Every item placed directly on a Canvas — including a Note, image, drawing, or bookmark — is a first-class Object in its own right, independently tagged and movable by Sync. Actual sketching (shapes, freehand, text) is not done *on* the Canvas; it happens inside a **Canvas Drawing** Object, which is the one place the Excalidraw editor is used (ADR-0010 refinement).
+A freeform, infinite spatial surface (Excalidraw-*like* — it resembles an infinite canvas with pan/zoom and free placement, but is a bulletin board for Objects, **not** a drawing tool). Every item placed directly on a Canvas — including a Note, image, drawing, or bookmark — is a first-class Object in its own right, independently tagged and movable by Sync. Actual sketching (shapes, freehand, text) is not done *on* the Canvas; it happens inside a **Canvas Drawing** Object, which is the one place the Excalidraw editor is used (ADR-0010 refinement). There are two kinds of Canvas: the **Inbox** (one per Vault, the only Sync-managed one) and a **Custom Canvas** (v0.17, any number, each hosted by an Object).
+
+**Custom Canvas** (v0.17):
+A named, user-created **Canvas** that is itself an **Object** (`custom_canvas`), hosted as a card on the **Inbox** or on another Custom Canvas (at most one level deeper). Everything on it is a real Object like anything on the Inbox — searchable, taggable, in the graph — but **Sync never touches it**: it neither moves what's on it nor grows an Inbox box because of it. Created and arranged by hand; it has no Collection boxes and no Sync button, because both are Inbox concepts (ADR-0020).
+_Avoid_: Sub-canvas, board, page (it's a Canvas, one of two kinds — the other is the Inbox; "board" is how the Inbox is described visually, not a second concept)
 
 **Inbox**:
 The default Canvas that all newly captured or created content lands on before Sync organizes it. The user is never asked where to save something first.
@@ -84,9 +88,11 @@ _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault i
 
 - A **Vault** belongs to exactly one user, and a user has exactly one **Vault**
 - A **Vault** contains many **Objects**, including one or more **Canvases**
-- The **Inbox** is the default **Canvas** every new capture lands on
+- The **Inbox** is the default **Canvas** every new capture lands on, and the only one **Sync** ever touches
+- A **Custom Canvas** is both an **Object** (a card on its host Canvas) and a **Canvas** (the surface its own children sit on) — the only concept that is both. **Canvases** nest (Inbox → Custom Canvas → Custom Canvas, no deeper); **Objects** never contain Objects
 - A **Note** is itself an **Object**, but content embedded within a **Note**'s body is not independently an **Object**
 - An **Object** may belong to many **Collections** (via shared **Tags**), but has exactly one **Primary Collection** for Canvas placement
+- An Object on a **Custom Canvas** may still have a **Primary Collection** — it appears in that **Folder** like any other member, it just isn't rendered inside that Collection's box on the **Inbox** (boxes are an Inbox concept). Deliberate asymmetry: refusing the assignment instead would make Folders lie about what they contain
 - A **Folder** (filing-system view) and a bordered Canvas box are both renderings of a **Collection**, not separate concepts
 - A **Pinned** **Object**'s **Primary Collection** and **Tags** are excluded from future **Sync** re-categorization
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real

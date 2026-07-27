@@ -52,11 +52,17 @@ This is canonical from v0.1 onward — every later phase adds behavior on top of
 -- One row per Object, regardless of Object Type (ADR-0004)
 CREATE TABLE objects (
   id                    TEXT PRIMARY KEY,
-  type                  TEXT NOT NULL CHECK (type IN (
-                          'note','voice_memo','pdf','image','video','bookmark',
-                          'website','canvas_drawing','task','project','contact',
-                          'idea','code_snippet','research_paper'
-                        )),
+  -- v0.17 (0007_custom_canvas.sql, ADR-0004 Revision): this column's CHECK — which listed the then-14 Object
+  -- Types — was REMOVED, not widened, when `custom_canvas` became the 15th. SQLite can't ALTER a CHECK, so
+  -- changing it meant rebuilding this 22-column table (8 FK dependants, 4 indexes, 3 triggers feeding a
+  -- rowid-keyed external-content FTS index) on desktop AND mobile in the same release — or the phone's next
+  -- pull hits a constraint failure and wedges its sync loop. Removing costs the same as widening and never has
+  -- to happen again. Enforcement lives in `commands::objects::OBJECT_TYPES` + `validate_object_type`, called by
+  -- BOTH write funnels (`insert_object`, `upsert_object_core`) — strictly more coverage than the CHECK gave,
+  -- since Rust types this column as a bare String and the shared TS `ObjectType` union is compile-time only,
+  -- so `POST /objects` from the phone previously reached SQL with no runtime guard at all. The enum is still
+  -- fixed and still not user-extensible. Contrast `canvases.kind`/`sync_jobs.job_type`, which KEEP their CHECKs.
+  type                  TEXT NOT NULL,      -- 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark' | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact' | 'idea' | 'code_snippet' | 'research_paper' | 'custom_canvas' (v0.17)
   title                 TEXT,               -- user-set title, if any. NULL unless a human typed it: `title` beats `ai_title` in every display fallback chain, so a machine-written placeholder here permanently masks the AI title (the v0.16.1 voice-memo bug — capture paths must write NULL, not a stand-in string)
   ai_title              TEXT,               -- AI-generated (v0.5+). AI-owned: background jobs write this and never `title`
   ai_summary            TEXT,               -- AI-generated (v0.5+)
@@ -96,6 +102,17 @@ CREATE TABLE object_ext_contact (
   email      TEXT,
   phone      TEXT,
   handle     TEXT
+);
+
+-- v0.17 (0007_custom_canvas.sql, ADR-0020): the 1:1 host Object <-> hosted Canvas mapping for a Custom Canvas.
+-- Same per-type-extension pattern as the two tables above, rather than a new `objects` column (that column list
+-- is interpolated positionally into most queries — appending to it is the bug class that broke every image card
+-- in v0.13) or a canvas id smuggled into `content`. A real `canvases` row must exist because a child's
+-- `objects.canvas_id` is an FK to it; membership is that column and nothing else, exactly like the Inbox.
+CREATE TABLE object_ext_canvas (
+  object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+  canvas_id  TEXT NOT NULL UNIQUE REFERENCES canvases(id) ON DELETE CASCADE,  -- UNIQUE: one Canvas has exactly one host Object, so an orphan canvas is a constraint violation rather than silent state. SQLite backs UNIQUE with an implicit index, so no separate index is created.
+  depth      INTEGER NOT NULL DEFAULT 1   -- 1 = hosted on the Inbox, 2 = hosted on another Custom Canvas. Capped at 2 in Rust (ADR-0020) — unbounded nesting makes breadcrumbs unbounded, back-nav ambiguous, and is the one shape that could become a containment cycle if a future "move to another Canvas" action ships.
 );
 
 -- Project's "member objects" are expressed via relationships(type='partOf'), not a column here.
@@ -140,10 +157,18 @@ CREATE TABLE collections (
 -- real rows. The Search Results board is rendered entirely client-side from a fresh query each time (nothing to
 -- persist — it was never required to survive a reload); "saving" a search files its results into a real,
 -- Sync-eligible Collection (CONTEXT.md "File as Collection") via the existing assign_to_collection/
--- place_object_in_box commands, not a canvas-kind flip. 'inbox' is the only value ever written.
+-- place_object_in_box commands, not a canvas-kind flip. Those two kinds still never become rows.
+--
+-- v0.17 (0007_custom_canvas.sql, ADR-0020 + ADR-0006 "Revision 2"): 'inbox' is NO LONGER the only value ever
+-- written — 'custom' joins it. That does not reopen the v0.9 revision above, whose claim was the narrow one
+-- that *search* never needs a kind. A Custom Canvas earns a row on every axis a search fails: user-created and
+-- named, genuinely persistent, and owned by a host Object 1:1 via `object_ext_canvas`. 'inbox' remains the one
+-- Sync-managed Canvas (ADR-0003) — more than one KIND of Canvas is not more than one Canvas Sync touches.
+-- This CHECK is KEPT (unlike objects.type's, removed in the same migration): two values, closed, and both drive
+-- behaviour — `ensure_inbox` selects on kind='inbox'.
 CREATE TABLE canvases (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('inbox')),
+  kind       TEXT NOT NULL CHECK (kind IN ('inbox','custom')),
   name       TEXT,
   scene_json TEXT,               -- v0.3: native Excalidraw elements (freehand strokes etc. with no objectId) + appState. Object cards are NOT stored here — they're rebuilt from `objects` rows on load; this blob is only the non-Object scene content.
   created_at INTEGER NOT NULL
@@ -223,7 +248,7 @@ CREATE VIRTUAL TABLE object_embeddings_image USING vec0(
 CREATE TABLE sync_jobs (
   id         TEXT PRIMARY KEY,
   object_id  TEXT REFERENCES objects(id) ON DELETE CASCADE,
-  job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash')),
+  job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash','fetch_link_preview')),  -- v0.17: 'fetch_link_preview' is pre-declared by 0007_custom_canvas.sql but NOT yet enqueued anywhere — sub-phase v0.17.2 (locally cached link previews) is its only consumer. Declared early so that phase needs no second rebuild of this table. CHECK kept: job types never cross a network boundary, so this catches a typo'd enqueue without any of the wedge risk that removed objects.type's CHECK.
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
   attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
   created_at INTEGER NOT NULL
@@ -257,10 +282,14 @@ CREATE TABLE object_tombstones (
 Mirror the SQL schema 1:1 — this is what both apps import, and what the sync API (v0.10+) speaks in.
 
 ```typescript
+// v0.17 added the 15th, `custom_canvas` (ADR-0020). NOTE: this union is compile-time only and does NOT
+// constrain JSON arriving over HTTP — runtime enforcement is Rust's `commands::objects::OBJECT_TYPES` +
+// `validate_object_type`, called by both write funnels. Keep the two in sync (migration 0007 removed the
+// `objects.type` CHECK that used to be the last line of defence here).
 export type ObjectType =
   | 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark'
   | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact'
-  | 'idea' | 'code_snippet' | 'research_paper';
+  | 'idea' | 'code_snippet' | 'research_paper' | 'custom_canvas';
 
 export type ContentFormat = 'tiptap' | 'markdown';  // v0.13, ADR-0016: fixed per-Note at creation
 
@@ -309,6 +338,41 @@ export interface Collection {
   createdBy: 'user' | 'sync';
   createdAt: number;
   canvasBox: { x: number; y: number; w: number; h: number } | null;
+}
+
+export interface Canvas {
+  id: string;
+  kind: 'inbox' | 'custom';   // v0.17, ADR-0020 — 'custom' is a named user-created surface hosted by an Object
+  name: string | null;
+  sceneJson: string | null;   // native (non-Object) Excalidraw elements + appState (v0.3, D4)
+  createdAt: number;
+}
+
+// v0.17: one step of the server-computed breadcrumb chain. `objectId` is null for the root (the Inbox has no
+// host Object). Computed by walking `objects.canvas_id -> object_ext_canvas.canvas_id -> object_id` upward,
+// server-side, so a deep link from Search lands with a correct trail.
+export interface CanvasCrumb {
+  objectId: string | null;
+  name: string;
+}
+
+// v0.17: `get_custom_canvas`'s return — everything the CustomCanvas screen needs for its chrome.
+export interface CustomCanvasView {
+  canvas: Canvas;
+  hostObject: TesseractObject;
+  breadcrumb: CanvasCrumb[];
+  depth: number;              // 1 = hosted on the Inbox; capped at 2 (ADR-0020)
+}
+
+// v0.17: a Custom Canvas card's live preview — derived at query time and NEVER stored (a cached raster would
+// need invalidating on every child edit). Keyed by the HOST OBJECT's id, not the canvas id: the Inbox only ever
+// has host Objects in hand, since `objects.canvas_id` points at the *parent* canvas.
+export interface CanvasPreview {
+  objectId: string;
+  childCount: number;
+  typeCounts: { type: ObjectType; count: number }[];
+  coverAttachmentPath: string | null;   // absolute path to the first child image's attachment, if any
+  sampleTitles: string[];               // up to 3, for the compact grid rendering
 }
 
 export type RelationshipType = 'relatedTo' | 'partOf' | 'blocks' | 'duplicateOf' | 'mentions';
@@ -555,6 +619,17 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - `src/lib/markdown.ts`: the `markdownToDoc`/`docToMarkdown` codec (`@tiptap/markdown`-based) that lets a `content_format='markdown'` Note load and save through the same Tiptap editor as a `'tiptap'` Note.
 - Sync gains an unreviewed-imports gate: `run_sync(app, allow_unreviewed_imports)` returns `UNREVIEWED_IMPORTS:<n>` unless pending `import_placement` Insights are cleared or the flag is explicitly passed — surfaced as a warning dialog at the one `runSync` call site (`Board.tsx`).
 - Mobile: `content_format` mirrored in `apps/mobile/src/db/migrations`; markdown Notes render read-only with a fallback banner (no mobile markdown editor this phase).
+
+### v0.17 — Custom Canvas
+- Schema: `0007_custom_canvas.sql` (`user_version` 6 → 7) — `objects` rebuilt **without** its `type` CHECK (see the DDL note above and ADR-0004's v0.17 Revision), `canvases.kind` widened to `('inbox','custom')`, new `object_ext_canvas`, `'fetch_link_preview'` pre-declared in `sync_jobs.job_type`. Mobile mirrors the two rebuilds in `MIGRATION_7`, shipped in the **same release** — desktop shipping the 15th type alone would wedge the phone's sync loop on its next pull.
+- **The migration runner changed, and it applies to every migration from here on.** `db::run_migrations_to` now sets `PRAGMA foreign_keys = OFF` **outside** the transaction, applies the migration, runs `pragma_foreign_key_check` and fails (rolls back) if anything is orphaned, commits, and restores `foreign_keys = ON` even on failure — SQLite's own documented procedure for a table rebuild. This is not belt-and-braces: with FKs on, `DROP TABLE objects` performs an implicit `DELETE FROM objects` which **fires every `ON DELETE CASCADE` pointing at it**, emptying `object_tags`/`attachments`/`relationships`/`object_ext_task`/`sync_jobs` before the drop completes. `PRAGMA defer_foreign_keys` does *not* prevent this (it defers constraint *checking*, not referential *actions*) and a plain `PRAGMA foreign_keys` is a documented no-op inside a transaction, which is why it has to be set by the runner and not by the `.sql` file. Verified empirically — see KNOWN_ISSUES.md § v0.17.
+- The `objects` rebuild copies **rowids explicitly** alongside all 22 columns. `fts_objects` is an external-content FTS5 index keyed on `objects.rowid` and `search/mod.rs` joins `objects.rowid = fts_objects.rowid` directly, so reassigned rowids would silently return the wrong rows. The three FTS triggers are recreated verbatim and the index rebuilt afterwards. Do **not** derive the column list from `COLS` (`commands/objects.rs`) — it names 19 of the 22; `embedded_hash`, `embedded_hash_image` and `content_text` are DB-internal, and dropping them would force a full re-embed of the Vault and empty the FTS index.
+- UI: `Board.tsx`'s hand-rolled pan/zoom/drag was extracted into `src/components/CanvasSurface.tsx` (knows only ids + geometry — `cards`/`boxes` props, `renderCard`/`renderBox` slots, `toolbar`/`overlay`/`chrome` slots, a `CanvasSurfaceHandle` ref API) plus `components/ObjectCard.tsx`, `components/CardContextMenu.tsx` and `lib/use-file-drop.ts`, so a second surface reuses it instead of forking it. `board.css` split into `components/canvas-surface.css`, `components/object-card.css` and `src/ctx-menu.css` — all still plain CSS on tokens, per the Tailwind-scope convention in CLAUDE.md.
+- The pure viewport math (`clientToWorld`/`worldToClient`/`zoomAtCursor`/`hitTestBox`) lives in `src/lib/canvasView.ts` with its own `bun test` coverage — it was previously trapped in a component closure and unreachable from any test.
+- Shared types: `ObjectType` gains `'custom_canvas'`; `Canvas`, `CanvasCrumb`, `CustomCanvasView`, `CanvasPreview` added (shapes above).
+- **Scoping is the invariant to hold** (ADR-0020): no automatic process may read a Custom Canvas child's geometry or write its `canvas_x/y`, `canvas_id`, or `primary_collection_id`. Enforced at the geometry call sites via `commands/canvas.rs`'s `inbox_id`/`is_on_inbox` helpers — `ensure_box_fits`'s member count and position-bounding floor both filter on the Inbox id, and `place_object_in_box_core` early-returns for a non-Inbox object. `materialize`'s call into `ensure_box_fits` is covered by the same fix (the plan's §7.2 table wrongly marked it already-scoped). Insights stays deliberately unscoped (ADR-0003: it only suggests); a Custom Canvas child *may* have a Primary Collection, and filing one from Folders is allowed.
+- New Tauri commands (`commands/canvas.rs`): `create_custom_canvas` (one transaction — `canvases` row, host Object, `object_ext_canvas` row; rejects `depth > MAX_CANVAS_DEPTH` with `CANVAS_DEPTH_LIMIT`), `get_custom_canvas` (server-computed breadcrumb, walking upward with cycle/truncation guards so a deep link from Search always lands rooted at "Inbox"), `rename_custom_canvas` (writes `objects.title` **and** `canvases.name` in one transaction — they must never diverge), `canvas_previews` (one batched query, never stored), `set_task_status`. Deletion reuses soft-delete (ADR-0014) but recurses into children in one transaction via the new `delete_object_core`; `purge_one` deletes the hosted `canvases` row explicitly, since nothing cascades in the `objects → canvases` direction.
+- Not built: sub-phase **(b)** ink/arrows (ADR-0021, reserved) and **(c)** cached link previews (ADR-0022, reserved). Nothing in v0.17 has been GUI-verified — see `KNOWN_ISSUES.md` § v0.17.
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.

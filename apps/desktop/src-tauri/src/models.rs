@@ -213,6 +213,52 @@ pub struct CanvasObject {
     pub attachment_path: Option<String>,
 }
 
+/// v0.17 (ADR-0020): one step of `get_custom_canvas`'s server-computed breadcrumb.
+/// `object_id` is `None` for the root — the Inbox has no host Object. Mirrors
+/// `@tesseract/shared`'s `CanvasCrumb`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasCrumb {
+    pub object_id: Option<String>,
+    pub name: String,
+}
+
+/// v0.17: everything the CustomCanvas screen needs to render its chrome. The
+/// breadcrumb is walked server-side (`objects.canvas_id` → `object_ext_canvas.canvas_id`
+/// → `object_id`) so a deep link from Search lands with a correct trail. Mirrors
+/// `@tesseract/shared`'s `CustomCanvasView`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomCanvasView {
+    pub canvas: Canvas,
+    pub host_object: TesseractObject,
+    pub breadcrumb: Vec<CanvasCrumb>,
+    /// 1 = hosted on the Inbox. Capped at 2 (D13).
+    pub depth: i64,
+}
+
+/// v0.17: one bar of a Custom Canvas preview's type histogram.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasTypeCount {
+    pub r#type: String,
+    pub count: i64,
+}
+
+/// v0.17 D5: a Custom Canvas card's live preview, derived at query time and never
+/// stored (a cached raster would need invalidating on every child edit). Keyed by
+/// the **host Object's** id, not the canvas id — the Inbox only ever has the host
+/// Objects in hand (`objects.canvas_id` points at the *parent* canvas).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPreview {
+    pub object_id: String,
+    pub child_count: i64,
+    pub type_counts: Vec<CanvasTypeCount>,
+    pub cover_attachment_path: Option<String>,
+    pub sample_titles: Vec<String>,
+}
+
 /// A minimal summary of a relationship's peer Object (title/ai_title/type), joined
 /// in so the Inspector doesn't need a second round trip per row (v0.6).
 #[derive(Debug, Serialize)]

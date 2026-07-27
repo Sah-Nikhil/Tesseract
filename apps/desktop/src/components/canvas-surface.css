@@ -1,0 +1,72 @@
+/* v0.17 Commit A: verbatim move out of `src/board.css` — class names unchanged,
+   so the extraction's visual diff is provably zero. Owned by CanvasSurface.tsx
+   (the pannable/zoomable surface chrome shared by the Inbox and every Custom
+   Canvas). Per CLAUDE.md this stays plain CSS on tokens — do not Tailwind-ify.
+   `.board-box`/`.box-label` and `.board-lightbox` deliberately stay in
+   board.css: boxes are an Inbox-only concept (v0.17 D14). */
+
+.board {
+  position: relative;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--background);
+  background-image: radial-gradient(var(--board-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+  cursor: grab;
+  user-select: none;
+}
+.board.panning {
+  cursor: grabbing;
+}
+
+.board-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* Toolbar */
+.board-toolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 5px 7px;
+  box-shadow: var(--shadow-md);
+}
+.board-toolbar button {
+  border: 1px solid transparent;
+  background: none;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius) - 4px);
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--foreground);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.board-toolbar button:hover {
+  background: var(--secondary);
+}
+.board-toolbar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.board-toolbar .tb-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+  margin: 2px 4px;
+}

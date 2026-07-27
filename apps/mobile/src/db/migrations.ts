@@ -187,6 +187,132 @@ const MIGRATION_5: string[] = [
 // re-deriving it would mean decoding the stored AAC for a display-only value.
 const MIGRATION_6: string[] = [`ALTER TABLE objects ADD COLUMN duration_ms INTEGER`];
 
+// --- Migration 7 (v0.17, ADR-0020): rebuild `objects` WITHOUT the `type` CHECK.
+// Mirrors desktop's 0007_custom_canvas.sql — read that file's header for the full
+// rationale; the short version:
+//
+// The CHECK above listed the 14 Object Types, so adding a 15th (`custom_canvas`)
+// forced a full rebuild of a 24-column table with 4 FK dependants, 7 indexes and 3
+// triggers feeding a rowid-keyed external-content FTS index — on desktop AND here,
+// in the SAME release, or the next pull containing such a row hits "CHECK constraint
+// failed: objects" inside `upsertFromServer`, which escapes `runSyncInner` and
+// rethrows before `setCursor` — the cursor never advances and the phone re-pulls the
+// same page forever. So enforcement moves to the layer that owns it (desktop's
+// `commands::objects::validate_object_type`, on both write funnels), and no future
+// Object Type ever needs a mobile migration again. That is the whole point of doing
+// this once: mobile only mirrors the schema, it never defines the enum.
+//
+// The three landmines in this rebuild — all mandatory:
+//
+// (a) FK enforcement must be OFF, and it cannot be set from here. `db/index.ts`
+//     wraps every migration in `db.transaction(...)`, and a plain `PRAGMA
+//     foreign_keys` is a documented no-op inside a transaction. Worse, with
+//     enforcement ON, `DROP TABLE objects` performs an implicit `DELETE FROM
+//     objects` that FIRES EVERY `ON DELETE CASCADE` pointing at it — silently
+//     emptying object_ext_task, object_ext_contact, attachments and object_tags
+//     before the drop even completes. `PRAGMA defer_foreign_keys` does NOT save
+//     you: it defers constraint *checking*, not referential *actions* (measured on
+//     the desktop side while writing 0007, not assumed). `runMigrations` therefore
+//     disables enforcement AROUND the transaction and runs `PRAGMA
+//     foreign_key_check` before commit — SQLite's own documented procedure.
+//
+// (b) NEVER `INSERT INTO objects_new SELECT * FROM objects`. Both 24-column lists
+//     are spelled out below. Positional column drift is exactly the bug class that
+//     broke every image card on desktop in v0.13.
+//
+// (c) `fts_objects` (MIGRATION_2) is an external-content FTS5 index keyed on
+//     `objects.rowid`, and `queries.ts`'s `searchObjects` JOINs
+//     `objects.rowid = fts_objects.rowid` directly. So rowids are copied EXPLICITLY
+//     below — a rebuild would otherwise reassign them and that join would silently
+//     return the WRONG object for a search. The three triggers drop with the table
+//     and are recreated verbatim AFTER the row copy (recreating them first would
+//     fire the insert trigger once per copied row and double-index everything), and
+//     the index is rebuilt afterwards as belt-and-braces.
+const MIGRATION_7: string[] = [
+  // Dropped explicitly first — see (c). They'd go with the table anyway.
+  `DROP TRIGGER IF EXISTS trg_objects_fts_insert`,
+  `DROP TRIGGER IF EXISTS trg_objects_fts_delete`,
+  `DROP TRIGGER IF EXISTS trg_objects_fts_update`,
+  // All 24 columns in their current ordinal order: 19 from MIGRATION_1, then
+  // pending_pipeline/wav_path/draft_tags (M3), content_format (M4), duration_ms (M6).
+  // Every constraint kept verbatim EXCEPT the `type` CHECK. As in MIGRATION_1,
+  // `canvas_id` stays a plain FK-less passthrough column (mobile has no `canvases`
+  // table), and there is no `embedded_hash`/`embedded_hash_image` here (desktop-only,
+  // inference-adjacent state).
+  `CREATE TABLE objects_new (
+    id                    TEXT PRIMARY KEY,
+    -- No CHECK: ADR-0004's fixed enum is enforced on the desktop, which is the only
+    -- writer of new Object Types (see the header above).
+    type                  TEXT NOT NULL,
+    title                 TEXT,
+    ai_title              TEXT,
+    ai_summary            TEXT,
+    content               TEXT,
+    source                TEXT NOT NULL,
+    created_at            INTEGER NOT NULL,
+    modified_at           INTEGER NOT NULL,
+    primary_collection_id TEXT REFERENCES collections(id),
+    pinned                INTEGER NOT NULL DEFAULT 0,
+    list_pinned           INTEGER NOT NULL DEFAULT 0,
+    canvas_id             TEXT,
+    canvas_x              REAL,
+    canvas_y              REAL,
+    deleted_at            INTEGER,
+    ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop')),
+    needs_push            INTEGER NOT NULL DEFAULT 0,
+    content_text          TEXT,
+    pending_pipeline      TEXT,
+    wav_path              TEXT,
+    draft_tags            TEXT,
+    content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')),
+    duration_ms           INTEGER
+  )`,
+  // Explicit rowid + all 24 columns, both lists in the same order. See (b) and (c).
+  `INSERT INTO objects_new (
+    rowid,
+    id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
+    primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y,
+    deleted_at, ai_enriched_by, needs_push, content_text, pending_pipeline, wav_path,
+    draft_tags, content_format, duration_ms
+  )
+  SELECT
+    rowid,
+    id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
+    primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y,
+    deleted_at, ai_enriched_by, needs_push, content_text, pending_pipeline, wav_path,
+    draft_tags, content_format, duration_ms
+  FROM objects`,
+  `DROP TABLE objects`,
+  `ALTER TABLE objects_new RENAME TO objects`,
+  // All 7 indexes die with the old table — 6 from MIGRATION_1, 1 from MIGRATION_3.
+  // Recreated verbatim, partial `WHERE` clauses included.
+  `CREATE INDEX idx_objects_type ON objects(type)`,
+  `CREATE INDEX idx_objects_created_at ON objects(created_at)`,
+  `CREATE INDEX idx_objects_modified_at ON objects(modified_at)`,
+  `CREATE INDEX idx_objects_collection ON objects(primary_collection_id)`,
+  `CREATE INDEX idx_objects_source ON objects(source)`,
+  `CREATE INDEX idx_objects_needs_push ON objects(needs_push) WHERE needs_push = 1`,
+  `CREATE INDEX idx_objects_pending_pipeline ON objects(pending_pipeline) WHERE pending_pipeline IS NOT NULL`,
+  // Recreated verbatim from MIGRATION_2, and only now that the copy is done — see (c).
+  `CREATE TRIGGER trg_objects_fts_insert AFTER INSERT ON objects BEGIN
+    INSERT INTO fts_objects(rowid, title, ai_title, ai_summary, content_text)
+    VALUES (new.rowid, new.title, new.ai_title, new.ai_summary, new.content_text);
+  END`,
+  `CREATE TRIGGER trg_objects_fts_delete AFTER DELETE ON objects BEGIN
+    INSERT INTO fts_objects(fts_objects, rowid, title, ai_title, ai_summary, content_text)
+    VALUES ('delete', old.rowid, old.title, old.ai_title, old.ai_summary, old.content_text);
+  END`,
+  `CREATE TRIGGER trg_objects_fts_update AFTER UPDATE ON objects BEGIN
+    INSERT INTO fts_objects(fts_objects, rowid, title, ai_title, ai_summary, content_text)
+    VALUES ('delete', old.rowid, old.title, old.ai_title, old.ai_summary, old.content_text);
+    INSERT INTO fts_objects(rowid, title, ai_title, ai_summary, content_text)
+    VALUES (new.rowid, new.title, new.ai_title, new.ai_summary, new.content_text);
+  END`,
+  // Rowids were preserved above, so the index should already be consistent — this
+  // makes it certain rather than merely likely. Not optional.
+  `INSERT INTO fts_objects(fts_objects) VALUES('rebuild')`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -194,4 +320,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [4, MIGRATION_4],
   [5, MIGRATION_5],
   [6, MIGRATION_6],
+  [7, MIGRATION_7],
 ];

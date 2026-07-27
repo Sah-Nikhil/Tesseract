@@ -8,6 +8,7 @@ import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } 
 import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
 import TypeIcon from "../components/TypeIcon";
+import TrashCanvasChildren from "../components/TrashCanvasChildren";
 
 const TRASH_RETENTION_DAYS = 15; // D1 — mirrors trash::TRASH_RETENTION_DAYS
 const DAY_MS = 86_400_000;
@@ -125,8 +126,11 @@ export default function Trash() {
             <p style={{ padding: "8px 16px", color: "var(--muted-foreground)", fontSize: 13 }}>Trash is empty.</p>
           )}
           {items.map((o) => (
+            // v0.17: a trashed Custom Canvas took its children with it, and
+            // `list_trash` hides them — so the row gets a disclosure showing what
+            // one click actually swept up.
+            <div key={o.id}>
             <div
-              key={o.id}
               onClick={() => setSelectedId(o.id)}
               style={{
                 display: "flex",
@@ -180,6 +184,8 @@ export default function Trash() {
                   <Trash2 />
                 </Button>
               </div>
+            </div>
+            {o.type === "custom_canvas" && <TrashCanvasChildren objectId={o.id} />}
             </div>
           ))}
         </div>

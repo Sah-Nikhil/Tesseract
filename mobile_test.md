@@ -193,3 +193,55 @@ A one-time migration clears the placeholder from memos already on the phone. Row
     whether they do, so it's known before it's fixed.
 15. **Old memos:** a memo recorded before this build has no stored duration. Confirm it
     shows no length (not `0:00`) and still plays.
+
+---
+
+## v0.17 — Custom Canvas (migration mirror + graceful render)
+
+**What changed on the phone:** almost nothing visible — and that is the point. Desktop added
+a 15th Object Type (`custom_canvas`) and had to rebuild its `objects` and `canvases` tables
+to do it; mobile mirrors the same rebuild in `MIGRATION_7`, shipped in the **same release**.
+If it didn't, the first pull containing a `custom_canvas` row would fail its insert and
+**wedge the sync loop permanently** — it throws before the pull cursor advances, so every
+retry re-pulls the same page forever. There is no Custom Canvas UI on mobile and none is
+planned; a `custom_canvas` Object renders as a card that points you at the desktop.
+
+**Install this build over the existing one — do NOT wipe app data.** The migration is the
+thing being tested; a fresh install skips it entirely and proves nothing.
+
+1. **The sync loop does not error.** Open the app and pull-to-sync (or wait for the 60s
+   trigger). Confirm the status line under the Stream header reaches a clean state — no
+   persistent error, no stuck `n pending` that never drains. Then sync again. **This is the
+   headline check**: a failed rebuild shows up here first, and it shows up as a loop that
+   never recovers rather than a one-off failure.
+2. **Tags survived the migration.** Open **Browse → Tags** and a couple of tagged rows in
+   Timeline. Every tag that was on the phone before the upgrade must still be there.
+   `MIGRATION_7` rebuilds `objects`, and a `DROP TABLE` with foreign keys enabled fires
+   every `ON DELETE CASCADE` pointing at it — which on this schema means `object_tags`
+   emptying silently. If tags are gone, stop and report it: that is the exact failure the
+   desktop-side runner fix exists to prevent, and it would mean the mobile mirror didn't
+   get the same protection.
+3. **Attachments survived.** Open a photo capture and a voice memo you had before the
+   upgrade. The image should still render and the memo should still play from its cached
+   file — both come from local `attachments` rows that the same cascade would have taken.
+4. **Nothing re-downloaded.** Related to the above: if attachments *do* still render but the
+   app visibly re-fetches every one of them, the rows were dropped and re-pulled rather than
+   preserved. Watch for a burst of loading spinners on content that was already local.
+5. **A `custom_canvas` Object renders gracefully.** Make a Custom Canvas on the desktop
+   (`＋ Canvas` on the Inbox), put a couple of things on it, and sync. On the phone it should
+   appear in **Timeline** (and Search) as a normal row labelled **Canvas** — not
+   `(custom_canvas)`, not a blank card, not a crash. Opening it must show an
+   **"Open on desktop"** state rather than an empty note editor.
+6. **Its children arrive as ordinary Objects.** Notes/images created on that Custom Canvas
+   should show up in Timeline, Search and Folders exactly like Inbox content — that's the
+   whole point of them being real Objects. They must **not** appear in the Capture Stream
+   (which filters by `source`).
+7. **Offline capture still works after the migration.** Record a voice memo with the desktop
+   off, confirm the local pipeline completes and the pending-push glyph appears, then bring
+   the desktop back and confirm it lands. This re-checks that the rebuilt `objects` table
+   kept mobile's local-only columns (`pending_pipeline`, `wav_path`, `draft_tags`,
+   `needs_push`) — they're mobile's own, not copied from the desktop schema.
+
+**Known gap:** `MIGRATION_7` has **no automated coverage at all** — mobile's migration runner
+is `op-sqlite` (JSI-native, deliberately outside the jest suite), so only its desktop twin is
+tested. This checklist is the only check on it. See KNOWN_ISSUES.md § v0.17.

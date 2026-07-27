@@ -1,0 +1,141 @@
+import { MIGRATIONS } from './migrations';
+
+// The DB layer is op-sqlite (JSI-native) and is deliberately NOT unit-tested
+// (CLAUDE.md) — these assertions never execute a statement, they assert pure
+// invariants over the exported SQL strings. That is exactly the coverage
+// MIGRATION_7 needs: every way it can go wrong goes wrong *silently* (a dropped
+// column, a reassigned rowid, a missing trigger), and the one thing that would fail
+// loudly — the migration itself erroring — surfaces on first launch anyway.
+// Behavioural verification lives in mobile_test.md and in desktop's Rust suite,
+// which runs the identical rebuild against a real SQLite file.
+
+// No array destructuring and no spread anywhere in this file. `@babel/runtime` is
+// not hoisted into apps/mobile/node_modules under bun's flattened layout, so any
+// construct that makes babel emit a runtime helper (`_slicedToArray`,
+// `_toConsumableArray`, …) fails the whole suite at import time with "Cannot find
+// module '@babel/runtime/helpers/interopRequireDefault'". Plain index access
+// compiles to ES5 with no helper. (Pre-existing environment gap, not v0.17's.)
+const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1];
+// One flat string is the right granularity for most of these: the statement array is
+// an implementation detail of "one execute() per entry", not of what the migration
+// does to the schema.
+const sql7 = (m7 ?? []).join('\n');
+
+// Ordinal order matters — the INSERT ... SELECT below pairs the two lists positionally.
+const OBJECT_COLUMNS = [
+  'id',
+  'type',
+  'title',
+  'ai_title',
+  'ai_summary',
+  'content',
+  'source',
+  'created_at',
+  'modified_at',
+  'primary_collection_id',
+  'pinned',
+  'list_pinned',
+  'canvas_id',
+  'canvas_x',
+  'canvas_y',
+  'deleted_at',
+  'ai_enriched_by',
+  'needs_push',
+  'content_text',
+  'pending_pipeline',
+  'wav_path',
+  'draft_tags',
+  'content_format',
+  'duration_ms',
+];
+
+const INDEXES = [
+  'idx_objects_type',
+  'idx_objects_created_at',
+  'idx_objects_modified_at',
+  'idx_objects_collection',
+  'idx_objects_source',
+  'idx_objects_needs_push',
+  'idx_objects_pending_pipeline',
+];
+
+const TRIGGERS = ['trg_objects_fts_insert', 'trg_objects_fts_delete', 'trg_objects_fts_update'];
+
+describe('v0_17 MIGRATION_7 (objects rebuild without the type CHECK)', () => {
+  it('v0_17 is registered at key 7 and is the highest migration', () => {
+    expect(m7).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(7);
+    // Slots 5 and 6 belong to v0.16.1 (voice-memo title + duration) — this catches a
+    // future migration silently reusing 7.
+    expect(keys.filter((n) => n === 7)).toHaveLength(1);
+  });
+
+  it('v0_17 rebuilds objects with NO type CHECK', () => {
+    const createTable = (m7 ?? []).find((s) => s.includes('CREATE TABLE objects_new'));
+    expect(createTable).toBeDefined();
+    // The whole point of the migration: enforcement moved to Rust, so no future
+    // Object Type ever needs a mobile migration again.
+    expect(createTable).not.toContain('CHECK (type IN');
+    expect(createTable).toContain('type                  TEXT NOT NULL');
+    // ...while every OTHER constraint survives verbatim.
+    expect(createTable).toContain("CHECK (ai_enriched_by IN ('mobile_draft','desktop'))");
+    expect(createTable).toContain("DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown'))");
+    expect(createTable).toContain('REFERENCES collections(id)');
+  });
+
+  it('v0_17 new objects table declares all 24 columns', () => {
+    const createTable = (m7 ?? []).find((s) => s.includes('CREATE TABLE objects_new')) ?? '';
+    for (const col of OBJECT_COLUMNS) {
+      expect(createTable).toContain(col);
+    }
+    expect(OBJECT_COLUMNS).toHaveLength(24);
+  });
+
+  it('v0_17 copies rowid explicitly and never uses SELECT *', () => {
+    const insert = (m7 ?? []).find((s) => s.includes('INSERT INTO objects_new'));
+    expect(insert).toBeDefined();
+    // `fts_objects` is external-content keyed on `objects.rowid` and queries.ts's
+    // searchObjects JOINs on it — a reassigned rowid silently returns the WRONG
+    // object for a search.
+    expect(insert).toContain('rowid');
+    // Positional column drift is the bug class that broke desktop's image cards in v0.13.
+    expect(sql7).not.toContain('SELECT *');
+    for (const col of OBJECT_COLUMNS) {
+      expect(insert).toContain(col);
+    }
+    expect(sql7).toContain('DROP TABLE objects');
+    expect(sql7).toContain('ALTER TABLE objects_new RENAME TO objects');
+  });
+
+  it('v0_17 recreates all 7 indexes, partial WHERE clauses included', () => {
+    for (const idx of INDEXES) {
+      expect(sql7).toContain(`CREATE INDEX ${idx} ON objects(`);
+    }
+    expect(sql7).toContain('ON objects(needs_push) WHERE needs_push = 1');
+    expect(sql7).toContain('ON objects(pending_pipeline) WHERE pending_pipeline IS NOT NULL');
+  });
+
+  it('v0_17 drops and recreates all 3 FTS triggers, recreating them after the row copy', () => {
+    const statements = m7 ?? [];
+    for (const trg of TRIGGERS) {
+      expect(sql7).toContain(`DROP TRIGGER IF EXISTS ${trg}`);
+      expect(sql7).toContain(`CREATE TRIGGER ${trg}`);
+      const dropAt = statements.findIndex((s) => s.includes(`DROP TRIGGER IF EXISTS ${trg}`));
+      const copyAt = statements.findIndex((s) => s.includes('INSERT INTO objects_new'));
+      const createAt = statements.findIndex((s) => s.includes(`CREATE TRIGGER ${trg}`));
+      // Recreating before the copy would fire the insert trigger once per copied row
+      // and double-index the whole Vault.
+      expect(dropAt).toBeLessThan(copyAt);
+      expect(createAt).toBeGreaterThan(copyAt);
+    }
+  });
+
+  it('v0_17 ends by rebuilding the FTS index', () => {
+    const statements = m7 ?? [];
+    expect(statements[statements.length - 1]).toContain(
+      "INSERT INTO fts_objects(fts_objects) VALUES('rebuild')",
+    );
+  });
+});

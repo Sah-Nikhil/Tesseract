@@ -9,6 +9,7 @@ import {
   FolderKanban,
   Globe,
   Image,
+  LayoutDashboard,
   Lightbulb,
   Mic,
   PenLine,
@@ -33,6 +34,7 @@ const ICONS: Record<string, LucideIcon> = {
   idea: Lightbulb,
   code_snippet: Code2,
   research_paper: BookOpen,
+  custom_canvas: LayoutDashboard, // v0.17, ADR-0020
 };
 
 export default function TypeIcon({

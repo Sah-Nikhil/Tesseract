@@ -10,6 +10,55 @@ pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, s
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms";
 
+/// ADR-0004's fixed Object Type enum. **This list is the enforcement point.**
+///
+/// Until v0.17 the only runtime guard was a CHECK constraint on `objects.type`.
+/// Migration 0007 removed it, because widening it for a 15th type meant rebuilding
+/// a 22-column table with 8 FK dependants and a rowid-keyed FTS index — on desktop
+/// AND mobile, in the same release, or the phone's next pull would hit a constraint
+/// failure and wedge its sync loop permanently. See `0007_custom_canvas.sql`'s
+/// header and ADR-0004's v0.17 revision.
+///
+/// This is strictly more coverage than the CHECK had, not less: the shared TS
+/// `ObjectType` union is compile-time only and never constrained JSON arriving over
+/// HTTP, so `POST /objects` from the phone previously reached SQL unvalidated by
+/// anything but that CHECK. Both write funnels — `insert_object` (desktop capture)
+/// and `upsert_object_core` (mobile push) — now check here.
+///
+/// Keep in sync with `packages/shared/src/schema.ts`'s `ObjectType`.
+pub(crate) const OBJECT_TYPES: &[&str] = &[
+    "note",
+    "voice_memo",
+    "pdf",
+    "image",
+    "video",
+    "bookmark",
+    "website",
+    "canvas_drawing",
+    "task",
+    "project",
+    "contact",
+    "idea",
+    "code_snippet",
+    "research_paper",
+    "custom_canvas", // v0.17, ADR-0020
+];
+
+/// Reject an Object Type outside ADR-0004's enum, with a message that names the
+/// offending value (the old CHECK could only say "CHECK constraint failed: objects").
+pub(crate) fn validate_object_type(t: &str) -> rusqlite::Result<()> {
+    if OBJECT_TYPES.contains(&t) {
+        return Ok(());
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+        Some(format!(
+            "unknown object type '{t}' (ADR-0004 fixed enum: {})",
+            OBJECT_TYPES.join(", ")
+        )),
+    ))
+}
+
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -61,6 +110,7 @@ pub(crate) fn fetch_one(conn: &Connection, id: &str) -> Result<TesseractObject, 
 /// Insert one Object (id + timestamps owned here). Shared by `create_object` and
 /// the canvas-drop path. Returns the new id.
 pub(crate) fn insert_object(conn: &Connection, input: &NewObject) -> rusqlite::Result<String> {
+    validate_object_type(&input.r#type)?; // v0.17: was `objects.type`'s CHECK
     let id = Uuid::now_v7().to_string();
     let now = now_ms();
     let content_format = input.content_format.as_deref().unwrap_or("tiptap");
@@ -167,9 +217,14 @@ pub(crate) fn patch_object_core(
             .map_err(|e| e.to_string())?;
     }
     if let Some(deleted) = patch.deleted {
-        let deleted_at: Option<i64> = if deleted { Some(now_ms()) } else { None };
-        conn.execute("UPDATE objects SET deleted_at = ?1 WHERE id = ?2", params![deleted_at, id])
-            .map_err(|e| e.to_string())?;
+        // v0.17: routed through the shared cores so this path — which is also the
+        // HTTP `PATCH /objects/:id {deleted:true}` handler's body (D11) — inherits
+        // the recursive Custom Canvas behaviour instead of orphaning children.
+        if deleted {
+            delete_object_core(conn, id)?;
+        } else {
+            crate::trash::restore_object_core(conn, id)?;
+        }
     }
     conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![now_ms(), id])
         .map_err(|e| e.to_string())?;
@@ -312,7 +367,39 @@ pub(crate) fn upsert_object_core(
     conn: &Connection,
     input: &IncomingObject,
 ) -> Result<TesseractObject, String> {
+    // v0.17: the phone's push is the path that most needs this — `IncomingObject`
+    // types `type` as a bare String, and until 0007 removed it, `objects.type`'s
+    // CHECK was the only thing standing between arbitrary JSON and the table.
+    validate_object_type(&input.r#type).map_err(|e| e.to_string())?;
     let content_format = input.content_format.as_deref().unwrap_or("tiptap");
+
+    // v0.17 §7.2: "the phone must never inject into a Custom Canvas". A push whose
+    // `canvasId` names anything other than the Inbox is COERCED to `None`, not
+    // rejected: a 4xx here would wedge the phone's sync loop forever (it retries the
+    // same page before advancing its cursor), which is the exact failure class
+    // migration 0007 dropped the `objects.type` CHECK to avoid. `None` is the safe
+    // value — the upsert COALESCEs it, so a Custom Canvas child that round-trips
+    // through the phone keeps the canvas the desktop gave it, while a genuinely new
+    // push falls through to `ensure_inbox`'s grid below. An unknown canvas id is
+    // coerced the same way, which also removes an FK-failure path.
+    let canvas_id: Option<String> = match &input.canvas_id {
+        Some(cid) => {
+            let is_inbox: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM canvases WHERE id = ?1 AND kind = 'inbox'",
+                    [cid],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| e.to_string())?
+                > 0;
+            if is_inbox {
+                Some(cid.clone())
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
     conn.execute(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
          canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms) \
@@ -339,7 +426,7 @@ pub(crate) fn upsert_object_core(
             input.source,
             input.created_at,
             input.modified_at,
-            input.canvas_id,
+            canvas_id,
             input.canvas_x,
             input.canvas_y,
             input.ai_title,
@@ -357,7 +444,7 @@ pub(crate) fn upsert_object_core(
     // `canvasId`-less push (the common case, Capture Stream) lands on the Inbox.
     // `ensure_inbox` already backfills every `canvas_id IS NULL` row into a grid
     // slot (v0.3 D2), so a plain re-run after insert covers this row for free.
-    if input.canvas_id.is_none() {
+    if canvas_id.is_none() {
         crate::commands::canvas::ensure_inbox(conn).map_err(|e| e.to_string())?;
     }
 
@@ -422,16 +509,34 @@ pub(crate) fn upsert_object_core(
 /// Signature unchanged from v0.1's hard delete, so every existing call site becomes
 /// "Move to Trash" automatically. Permanent removal is `trash::purge_object_now`/
 /// the opportunistic `purge_trash` job, past the 15-day window.
-#[tauri::command]
-pub fn delete_object(state: State<AppState>, id: String) -> Result<(), String> {
-    with_conn!(state, conn => {
+///
+/// v0.17: **recursive for a `custom_canvas` host.** Soft-deleting a Custom Canvas
+/// also soft-deletes every Object on its canvas, and every Object on any canvas
+/// nested below it, with the SAME `deleted_at` — that shared timestamp is what
+/// `restore_object_core` uses to bring back exactly this subtree and nothing else.
+/// Without it, children become unreachable-but-alive: invisible on every Canvas,
+/// still in Search. Not an FK cascade — that is for hard deletes (ADR-0014).
+///
+/// `AND deleted_at IS NULL` matters: a child already trashed on its own (earlier,
+/// with a different timestamp) keeps its own `deleted_at`, so restoring the host
+/// doesn't silently un-trash it.
+pub(crate) fn delete_object_core(conn: &Connection, id: &str) -> Result<(), String> {
+    let now = now_ms();
+    let mut ids = vec![id.to_string()];
+    ids.extend(crate::commands::canvas::descendant_object_ids(conn, id)?);
+    for oid in &ids {
         conn.execute(
-            "UPDATE objects SET deleted_at = ?1, modified_at = ?1 WHERE id = ?2",
-            params![now_ms(), id],
+            "UPDATE objects SET deleted_at = ?1, modified_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now, oid],
         )
         .map_err(|e| e.to_string())?;
-        Ok(())
-    })
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_object(state: State<AppState>, id: String) -> Result<(), String> {
+    with_conn!(state, conn => { delete_object_core(conn, &id) })
 }
 
 /// v0.4: pin / un-pin an Object for Sync (ADR-0002). Pinned ⇒ Sync never re-files it.
@@ -533,7 +638,110 @@ mod tests {
                 content_format: None,
             },
         );
-        assert!(result.is_err(), "ADR-0004's fixed type CHECK should reject unknown types");
+        // v0.17: this was enforced by `objects.type`'s CHECK until migration 0007
+        // removed it; `validate_object_type` is the enforcement point now (ADR-0004
+        // revision). The assertion is unchanged on purpose — the guarantee is the
+        // same, only the layer moved.
+        assert!(result.is_err(), "ADR-0004's fixed type enum should reject unknown types");
+        assert!(
+            result.unwrap_err().to_string().contains("bogus_type"),
+            "the error should name the offending type — the old CHECK could not"
+        );
+    }
+
+    /// v0.17: the mobile push path. This is the one that had NO runtime guard other
+    /// than the dropped CHECK — `IncomingObject.type` is a bare String fed straight
+    /// from JSON, and the shared TS union never applied to it.
+    #[test]
+    fn v0_17_upsert_rejects_unknown_object_type() {
+        let v = TestVault::new();
+        let result = upsert_object_core(
+            &v.conn,
+            &IncomingObject {
+                id: "pushed".to_string(),
+                r#type: "bogus_type".to_string(),
+                source: "capture_stream".to_string(),
+                created_at: 1,
+                modified_at: 1,
+                ..Default::default()
+            },
+        );
+        assert!(result.is_err(), "an unknown type must not reach SQL via the phone push");
+
+        // ...and the 15th type is accepted, end to end through the same funnel.
+        upsert_object_core(
+            &v.conn,
+            &IncomingObject {
+                id: "canvas-host".to_string(),
+                r#type: "custom_canvas".to_string(),
+                source: "inbox".to_string(),
+                created_at: 1,
+                modified_at: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    /// v0.17 §7.2: "the phone must never inject into a Custom Canvas". A push naming
+    /// a non-Inbox canvas is coerced onto the Inbox rather than rejected — a 4xx here
+    /// would wedge the phone's sync loop forever.
+    #[test]
+    fn v0_17_mobile_push_to_custom_canvas_lands_on_inbox() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        let card =
+            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
+        let custom_canvas: String = v
+            .conn
+            .query_row(
+                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+                [&card.object.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let pushed = upsert_object_core(
+            &v.conn,
+            &IncomingObject {
+                id: uuid::Uuid::now_v7().to_string(),
+                r#type: "note".to_string(),
+                title: Some("From phone".to_string()),
+                source: "capture_stream".to_string(),
+                created_at: 100,
+                modified_at: 100,
+                canvas_id: Some(custom_canvas.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(pushed.canvas_id.as_deref(), Some(inbox.as_str()));
+        assert_ne!(pushed.canvas_id.as_deref(), Some(custom_canvas.as_str()));
+        assert!(pushed.canvas_x.is_some(), "and it gets a real Inbox grid slot, like any canvas-less push");
+
+        // A desktop-created Custom Canvas child that round-trips through the phone
+        // keeps the canvas the desktop gave it (the coerced None COALESCEs away).
+        let child = make_object(&v.conn, "note", "child");
+        v.conn
+            .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![custom_canvas, child])
+            .unwrap();
+        let echoed = upsert_object_core(
+            &v.conn,
+            &IncomingObject {
+                id: child.clone(),
+                r#type: "note".to_string(),
+                title: Some("edited on phone".to_string()),
+                source: "capture_stream".to_string(),
+                created_at: 100,
+                modified_at: now_ms(),
+                canvas_id: Some(custom_canvas.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(echoed.canvas_id.as_deref(), Some(custom_canvas.as_str()));
+        assert_eq!(echoed.title.as_deref(), Some("edited on phone"));
     }
 
     #[test]

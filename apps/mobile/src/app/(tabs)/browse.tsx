@@ -14,6 +14,7 @@ import {
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { getDb } from '@/db';
+import { isOpenable, isRenamable, rowLabel } from '@/lib/object-display';
 import {
   type CollectionWithCount,
   listCollectionMembers,
@@ -52,14 +53,14 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
         renderItem={({ item }) => (
           // Long-press renames (v0.16.1), same gesture as the Timeline's rows.
           <Pressable
-            onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
-            onLongPress={() => setRenameTarget(renameTargetFor(item))}
+            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
+            onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
             delayLongPress={350}
             accessibilityHint="Press and hold to rename"
             className="px-4 py-3 border-b border-border"
           >
             <Text className="text-foreground" numberOfLines={1}>
-              {item.title || item.aiTitle || `(${item.type})`}
+              {rowLabel(item)}
             </Text>
           </Pressable>
         )}

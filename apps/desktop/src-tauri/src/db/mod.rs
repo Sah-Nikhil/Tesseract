@@ -19,12 +19,22 @@ fn register_sqlite_vec() {
     });
 }
 
+/// v0.17: `TestVault::at_version` opens a connection itself (it must stop the
+/// migration loop short, which `open` cannot do) and still needs vec0 registered
+/// first — the auto-extension is process-global and `Once`-guarded, so calling
+/// this alongside `open` is free.
+#[cfg(test)]
+pub(crate) fn register_sqlite_vec_for_test() {
+    register_sqlite_vec();
+}
+
 const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_search.sql");
 const MIGRATION_0003: &str = include_str!("migrations/0003_markdown.sql");
 const MIGRATION_0004: &str = include_str!("migrations/0004_tag_provenance.sql");
 const MIGRATION_0005: &str = include_str!("migrations/0005_voice_memo_title.sql");
 const MIGRATION_0006: &str = include_str!("migrations/0006_duration.sql");
+const MIGRATION_0007: &str = include_str!("migrations/0007_custom_canvas.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -34,7 +44,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, MIGRATION_0004),
     (5, MIGRATION_0005),
     (6, MIGRATION_0006),
+    (7, MIGRATION_0007),
 ];
+
+/// The newest schema version this build knows how to produce.
+pub(crate) const LATEST_VERSION: i64 = 7;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -49,22 +63,404 @@ pub fn open(db_path: &Path) -> Result<Connection> {
 }
 
 fn run_migrations(conn: &mut Connection) -> Result<()> {
+    run_migrations_to(conn, LATEST_VERSION)
+}
+
+/// Apply migrations up to and including `upto`, skipping any already applied.
+///
+/// v0.17: the `upto` bound exists for tests. A migration that *rebuilds* a table
+/// (rather than `ALTER`-ing one) can only be verified by producing the real
+/// pre-migration state, running it, and inspecting what survived — and every test
+/// DB comes from `db::open`, which always migrates to head. `TestVault::at_version`
+/// uses this to stop one short and then step forward deliberately. Nothing in the
+/// app calls it with anything but `LATEST_VERSION`.
+pub(crate) fn run_migrations_to(conn: &mut Connection, upto: i64) -> Result<()> {
     let mut version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     for (n, sql) in MIGRATIONS {
+        if *n > upto {
+            break;
+        }
         if version < *n {
-            let tx = conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", *n)?;
-            tx.commit()?;
+            // v0.17: SQLite's documented procedure for "other kinds of table schema
+            // changes" — FK enforcement OFF *outside* the transaction, rebuild,
+            // `foreign_key_check`, commit, back ON.
+            //
+            // This is NOT belt-and-braces. With `foreign_keys = ON`, `DROP TABLE
+            // objects` performs an implicit `DELETE FROM objects`, and that DELETE
+            // FIRES EVERY `ON DELETE CASCADE` pointing at it — silently wiping
+            // object_tags, attachments, relationships, object_ext_task and sync_jobs
+            // before the drop completes. `PRAGMA defer_foreign_keys` does NOT prevent
+            // this: it defers constraint *checking*, not referential *actions*. And a
+            // plain `PRAGMA foreign_keys` is a documented no-op inside a transaction,
+            // so it has to be set out here. Verified empirically while writing 0007.
+            conn.pragma_update(None, "foreign_keys", "OFF")?;
+            let applied = apply_migration(conn, *n, sql);
+            // Restore enforcement whether or not the migration succeeded — leaving a
+            // long-lived connection with FKs off would silently disable every cascade
+            // in the app.
+            let restored = conn.pragma_update(None, "foreign_keys", "ON");
+            applied?;
+            restored?;
             version = *n;
         }
     }
     Ok(())
 }
 
+/// One migration, in its own transaction, with a post-condition FK audit. Assumes
+/// the caller has already disabled FK enforcement (see `run_migrations_to`).
+fn apply_migration(conn: &mut Connection, n: i64, sql: &str) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(sql)?;
+    // With enforcement off, a migration that orphans a row would commit happily and
+    // surface much later as corrupt data. Fail the migration instead — the
+    // transaction rolls back and the Vault is left on the previous version.
+    let violations: i64 =
+        tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+    if violations > 0 {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+            Some(format!("migration {n} left {violations} foreign key violation(s)")),
+        ));
+    }
+    tx.pragma_update(None, "user_version", n)?;
+    tx.commit()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestVault;
+
+    /// The `objects` rebuild in 0007 is the single highest-risk step in v0.17:
+    /// 22 columns, 8 FK-referencing tables, 4 indexes, and 3 triggers feeding a
+    /// rowid-keyed external-content FTS index. These five tests cover every way
+    /// it can go wrong *silently* — a loud failure would surface on first launch
+    /// anyway. All of them build the real pre-migration state at version 6 and
+    /// then step forward, which is what `TestVault::at_version` exists for.
+    ///
+    /// Seeds one row with every one of the 22 columns non-NULL and distinguishable.
+    fn seed_full_row(conn: &Connection, id: &str) {
+        conn.execute(
+            "INSERT INTO objects (
+                id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
+                primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y,
+                deleted_at, embedded_hash, embedded_hash_image, content_text, ai_enriched_by,
+                content_format, duration_ms
+             ) VALUES (
+                ?1, 'note', 'the title', 'the ai title', 'the ai summary', 'the content',
+                'inbox', 111, 222, NULL, 1, 1, NULL, 12.5, -34.25,
+                333, 'hash-text', 'hash-image', 'the content text', 'mobile_draft',
+                'markdown', 4444
+             )",
+            [id],
+        )
+        .unwrap();
+    }
+
+    /// Catches a column-order slip or a dropped column in the `INSERT ... SELECT`.
+    /// `embedded_hash`/`embedded_hash_image`/`content_text` matter most: none of
+    /// them are in `COLS`, so nothing else in the suite would notice their loss —
+    /// but losing the hashes silently re-embeds the whole Vault and losing
+    /// content_text silently empties search.
+    #[test]
+    fn v0_17_migration_preserves_every_object_column() {
+        let mut v = TestVault::at_version(6);
+        seed_full_row(&v.conn, "obj-full");
+        v.migrate_to(7);
+
+        let row = v
+            .conn
+            .query_row(
+                "SELECT type, title, ai_title, ai_summary, content, source, created_at, \
+                 modified_at, pinned, list_pinned, canvas_x, canvas_y, deleted_at, \
+                 embedded_hash, embedded_hash_image, content_text, ai_enriched_by, \
+                 content_format, duration_ms FROM objects WHERE id = 'obj-full'",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, f64>(10)?,
+                        r.get::<_, f64>(11)?,
+                        r.get::<_, i64>(12)?,
+                        r.get::<_, String>(13)?,
+                        r.get::<_, String>(14)?,
+                        r.get::<_, String>(15)?,
+                        r.get::<_, String>(16)?,
+                        r.get::<_, String>(17)?,
+                        r.get::<_, i64>(18)?,
+                    ))
+                },
+            )
+            .unwrap();
+
+        assert_eq!(row.0, "note");
+        assert_eq!(row.1, "the title");
+        assert_eq!(row.2, "the ai title");
+        assert_eq!(row.3, "the ai summary");
+        assert_eq!(row.4, "the content");
+        assert_eq!(row.5, "inbox");
+        assert_eq!(row.6, 111);
+        assert_eq!(row.7, 222);
+        assert_eq!(row.8, 1);
+        assert_eq!(row.9, 1);
+        assert_eq!(row.10, 12.5);
+        assert_eq!(row.11, -34.25);
+        assert_eq!(row.12, 333);
+        assert_eq!(row.13, "hash-text");
+        assert_eq!(row.14, "hash-image");
+        assert_eq!(row.15, "the content text");
+        assert_eq!(row.16, "mobile_draft");
+        assert_eq!(row.17, "markdown");
+        assert_eq!(row.18, 4444);
+    }
+
+    /// Column *set* parity, independent of the value round-trip above: same names,
+    /// same order, same declared types. A future migration that adds a column and
+    /// forgets to carry it here fails on this rather than on a subtle behaviour bug.
+    #[test]
+    fn v0_17_migration_preserves_object_column_shape() {
+        let before = {
+            let v = TestVault::at_version(6);
+            columns_of(&v.conn, "objects")
+        };
+        let after = {
+            let v = TestVault::new();
+            columns_of(&v.conn, "objects")
+        };
+        assert_eq!(before, after, "0007 must not change the column set of `objects`");
+        assert_eq!(before.len(), 22);
+    }
+
+    fn columns_of(conn: &Connection, table: &str) -> Vec<(String, String)> {
+        let mut stmt = conn
+            .prepare(&format!("SELECT name, type FROM pragma_table_info('{table}') ORDER BY cid"))
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    }
+
+    /// Catches BOTH rowid drift and a missing/malformed trigger recreation. The
+    /// rebuild reassigns rowids unless they're copied explicitly, and
+    /// `search/mod.rs` joins `objects.rowid = fts_objects.rowid` directly — so a
+    /// drift here returns the WRONG object for a search, which no other test sees.
+    #[test]
+    fn v0_17_fts_index_survives_objects_rebuild() {
+        let mut v = TestVault::at_version(6);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, title, source, created_at, modified_at, content_text) \
+                 VALUES ('pre', 'note', 'Marathon', 'inbox', 1, 1, 'zebra crossing')",
+                [],
+            )
+            .unwrap();
+        let rowid_before: i64 = v
+            .conn
+            .query_row("SELECT rowid FROM objects WHERE id = 'pre'", [], |r| r.get(0))
+            .unwrap();
+
+        v.migrate_to(7);
+
+        // rowid is stable across the rebuild...
+        let rowid_after: i64 = v
+            .conn
+            .query_row("SELECT rowid FROM objects WHERE id = 'pre'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rowid_before, rowid_after, "rowids must be copied explicitly");
+
+        // ...the pre-existing row is still findable, and the rowid join still
+        // resolves to the SAME object (this is the join search/mod.rs makes).
+        let hit: String = v
+            .conn
+            .query_row(
+                "SELECT o.id FROM fts_objects f JOIN objects o ON o.rowid = f.rowid \
+                 WHERE fts_objects MATCH 'zebra'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, "pre");
+
+        // ...the UPDATE trigger still re-indexes (delete-old-then-insert-new).
+        v.conn
+            .execute("UPDATE objects SET content_text = 'giraffe' WHERE id = 'pre'", [])
+            .unwrap();
+        let stale: i64 = v
+            .conn
+            .query_row("SELECT count(*) FROM fts_objects WHERE fts_objects MATCH 'zebra'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(stale, 0, "update trigger must delete the OLD indexed values");
+        let fresh: i64 = v
+            .conn
+            .query_row("SELECT count(*) FROM fts_objects WHERE fts_objects MATCH 'giraffe'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(fresh, 1);
+
+        // ...and the INSERT trigger still fires for genuinely new rows.
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, title, source, created_at, modified_at, content_text) \
+                 VALUES ('post', 'note', 'After', 'inbox', 2, 2, 'okapi')",
+                [],
+            )
+            .unwrap();
+        let post: i64 = v
+            .conn
+            .query_row("SELECT count(*) FROM fts_objects WHERE fts_objects MATCH 'okapi'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(post, 1);
+    }
+
+    /// Every one of the 8 FK relationships into `objects` (plus the 2 into
+    /// `canvases`) must still resolve after both rebuilds.
+    #[test]
+    fn v0_17_fk_fan_in_intact() {
+        let mut v = TestVault::at_version(6);
+        v.conn
+            .execute(
+                "INSERT INTO canvases (id, kind, name, created_at) VALUES ('cv', 'inbox', 'Inbox', 1)",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, canvas_id) \
+                 VALUES ('a', 'note', 'inbox', 1, 1, 'cv')",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, canvas_id) \
+                 VALUES ('b', 'note', 'inbox', 1, 1, 'cv')",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO object_ext_task (object_id, status) VALUES ('a', 'todo')", [])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO attachments (id, object_id, file_path, created_at) VALUES ('at', 'a', 'x.png', 1)", [])
+            .unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t', 'x')", []).unwrap();
+        v.conn
+            .execute("INSERT INTO object_tags (object_id, tag_id) VALUES ('a', 't')", [])
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
+                 VALUES ('r', 'a', 'b', 'relatedTo', 'manual_picker', 1)",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, created_at) VALUES ('j', 'a', 'embed_text', 1)",
+                [],
+            )
+            .unwrap();
+
+        v.migrate_to(7);
+
+        let violations: i64 = v
+            .conn
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(violations, 0, "foreign_key_check must be clean after the rebuilds");
+
+        // The dependent rows themselves survived — a cascade misfiring during the
+        // DROP would show up here rather than as an FK violation.
+        for (table, expected) in [
+            ("object_ext_task", 1),
+            ("attachments", 1),
+            ("object_tags", 1),
+            ("relationships", 1),
+            ("sync_jobs", 1),
+            ("objects", 2),
+            ("canvases", 1),
+        ] {
+            let n: i64 = v
+                .conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, expected, "{table} lost rows across the rebuild");
+        }
+    }
+
+    /// The point of the whole migration: the new type and the new canvas kind are
+    /// accepted, and `object_ext_canvas`'s UNIQUE really does forbid two host
+    /// Objects claiming one Canvas (D4 — an orphan canvas must be a constraint
+    /// violation, not silent state).
+    #[test]
+    fn v0_17_custom_canvas_type_and_kind_accepted() {
+        let v = TestVault::new();
+        v.conn
+            .execute(
+                "INSERT INTO canvases (id, kind, name, created_at) VALUES ('cc', 'custom', 'Marathon', 1)",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, title, source, created_at, modified_at) \
+                 VALUES ('host', 'custom_canvas', 'Marathon', 'inbox', 1, 1)",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_canvas (object_id, canvas_id, depth) VALUES ('host', 'cc', 1)",
+                [],
+            )
+            .unwrap();
+
+        // A second host Object for the same Canvas must be refused (D4).
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at) \
+                 VALUES ('host2', 'custom_canvas', 'inbox', 1, 1)",
+                [],
+            )
+            .unwrap();
+        let dup = v.conn.execute(
+            "INSERT INTO object_ext_canvas (object_id, canvas_id, depth) VALUES ('host2', 'cc', 1)",
+            [],
+        );
+        assert!(dup.is_err(), "object_ext_canvas.canvas_id must be UNIQUE (D4)");
+
+        // An unknown canvas kind is still refused — that CHECK was widened, not dropped.
+        let bad_kind = v.conn.execute(
+            "INSERT INTO canvases (id, kind, created_at) VALUES ('bad', 'saved_search', 1)",
+            [],
+        );
+        assert!(bad_kind.is_err(), "canvases.kind keeps its CHECK");
+
+        // v0.17.2's job type is pre-declared, so sub-phase (c) needs no rebuild.
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, created_at) \
+                 VALUES ('j', 'host', 'fetch_link_preview', 1)",
+                [],
+            )
+            .unwrap();
+    }
 
     #[test]
     fn v0_1_migrations_apply_and_vec_loads() {
@@ -78,7 +474,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 6);
+        assert_eq!(uv, 7);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();

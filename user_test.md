@@ -2,7 +2,7 @@
 
 What to click through and check on the **desktop** app, phase by phase. For install/run/test *commands*, see [`run.md`](./run.md) — this doc is checklist-only. For the **mobile** app, see [`mobile_test.md`](./mobile_test.md) (needs a paired, running desktop — v0.10/§v0.10 below — to be useful at all).
 
-**Current state:** desktop's last full UI phase is **v0.10** (on top of v0.9 Search & Timeline, v0.8 Filing System, v0.8.5 Trash, v0.7/v0.7.5 Insights + SigLIP2). **v0.12 added small, no-new-UI backend changes** (§v0.12) in support of the mobile voice-memo pipeline. Canvas connector arrows are still **deferred**, not built (§v0.6).
+**Current state:** the last full *numbered* UI phase is **v0.10** (on top of v0.9 Search & Timeline, v0.8 Filing System, v0.8.5 Trash, v0.7/v0.7.5 Insights + SigLIP2), but a run of interstitials has landed on top of it and each has its own section below: the post-v0.12 **UI overhaul** (theme/shadcn/Geist/lucide), **v0.14.5** (AI storage location), **v0.15.3** (box auto-grow + auto-file on create), **v0.16** (keyboard shortcuts, global paste-to-Inbox, undo) and **v0.16.1** (voice-memo titles, duration, audio playback). v0.12 itself added small, no-new-UI backend changes (§v0.12) for the mobile voice-memo pipeline. **v0.17 (Custom Canvas) is only partly built** — the Inbox was refactored onto a shared `<CanvasSurface>` and a schema migration landed, but the Custom Canvas screen itself does not exist yet (§v0.17). Canvas connector arrows are still **deferred**, not built (§v0.6).
 
 > ⚠️ **Standing disclaimer, applies to every checklist below:** everything compiles and typechecks clean, and has unit-test coverage where noted, but **nothing has been clicked through by me** — no GPU, no downloaded models, no way to drive an actual window from this build environment. Treat every unchecked box as genuinely unverified until you check it yourself. Phase sections below only call out *additional*, phase-specific unverified risk (a particular guessed constant, a platform quirk) — the general "never seen a GUI" caveat is this one banner, not repeated per phase.
 
@@ -254,7 +254,7 @@ SELECT id, ai_enriched_by, draft_tags FROM objects WHERE type='voice_memo';     
 
 ## What's NOT built on the desktop (don't test for these)
 
-Canvas connector arrows (deferred, §v0.6), `collection_suggestion` insights (kind exists, detector deferred), image↔image duplicate detection without SigLIP2 installed (§v0.7), auto-approve thresholds (none, on purpose — ADR-0003), a Graph visualization view, `mentions` auto-detection, Native Windows OCR (conditional, see v1.0's plan), Collection box resize, Trash for Collections/Tags, tombstone garbage collection (ADR-0014), true viewport-triggered infinite scroll on Timeline, scheduled/automatic backups (manual-on-detect only, ADR-0009), restoring from a backup (v1.0 — this phase only writes `RESTORE.md`), and any desktop-side voice recording/transcription slot (v0.12's transcription is 100% on-device on the phone; the desktop Settings "transcription" placeholder stays unbuilt unless desktop audio import ever appears). No schema migration since v0.9 (`PRAGMA user_version` still **2**) — v0.10's phone-sync state and v0.12's amendments both live in existing columns/`config.json`.
+Canvas connector arrows (deferred, §v0.6), `collection_suggestion` insights (kind exists, detector deferred), image↔image duplicate detection without SigLIP2 installed (§v0.7), auto-approve thresholds (none, on purpose — ADR-0003), a Graph visualization view, `mentions` auto-detection, Native Windows OCR (conditional, see v1.0's plan), Collection box resize, Trash for Collections/Tags, tombstone garbage collection (ADR-0014), true viewport-triggered infinite scroll on Timeline, scheduled/automatic backups (manual-on-detect only, ADR-0009), restoring from a backup (v1.0 — this phase only writes `RESTORE.md`), and any desktop-side voice recording/transcription slot (v0.12's transcription is 100% on-device on the phone; the desktop Settings "transcription" placeholder stays unbuilt unless desktop audio import ever appears). (Stale-as-written note, corrected: this section once said "no schema migration since v0.9, `PRAGMA user_version` still 2" — that held through v0.12, but v0.13 (`content_format`), v0.14 (tag provenance), v0.16.1 (two — voice-memo titles, then `duration_ms`) and v0.17 (Custom Canvas) have added migrations since. `PRAGMA user_version` is **7** as of v0.17.)
 
 ---
 
@@ -395,3 +395,97 @@ memos are fixed by a one-time migration on first launch. Cards can now be rename
 14. **A memo with no audio yet:** if you have a memo whose attachment hasn't synced,
     the Audio section should say "No audio synced for this memo yet" rather than
     rendering a broken player.
+
+---
+
+## v0.17 — Custom Canvas
+
+**What changed:** the Inbox board was rebuilt on top of a shared `<CanvasSurface>` component,
+a schema migration rebuilt the `objects` and `canvases` tables, and `＋ Canvas` now creates a
+named board of its own that Sync never touches. Sub-phases (b) ink/arrows and (c) link
+previews are **not built**. Part A is the refactor + migration (do it first — it gates the
+rest); Part B is the feature.
+
+> ⚠️ **Back up your Vault folder before launching this build on it.** Migration `0007`
+> rebuilds `objects` (22 columns, 8 tables referencing it, the FTS index) and `canvases`.
+> The runner disables foreign-key enforcement to do it and re-audits before committing, and
+> a failed migration rolls back and leaves the Vault on the old version — but a copy of the
+> folder is the only thing that makes a bad outcome recoverable. This is the highest-risk
+> migration the project has shipped.
+
+### Part A — the refactor and the migration (do this first)
+
+1. **Inbox regression sweep. Do this first; it gates everything else.** `Board.tsx` went
+   965 → 610 lines and `board.css` 200 → 48 in this refactor. **Re-run every row of
+   §v0.3 and §v0.15.3 above, item by item** — backfill + pan, wheel zoom *toward the
+   cursor*, card drag, box drag, box auto-grow visibility, drag-into-box ("Moved · pinned"
+   toast), drag back out, double-click open for each card type, right-click menu, paste
+   image, drop a file from Explorer, the lightbox, and persistence across relaunch. The
+   whole point of shipping the extraction as its own commit is that a regression is
+   attributable to it rather than to a later 900-line change — which only works if this
+   sweep happens **before** the rest of v0.17 lands on those files. Anything that feels
+   even slightly different from before is a finding, not a nitpick.
+2. **Migration on upgrade — the data-integrity check.** Before launching, note roughly how
+   many tags and attachments you have (Folders → Tags, and the count of files in
+   `attachments\`). Launch, then confirm: **every note still has its tags**, **every image
+   card still renders its picture**, and the Folder tree still shows the same member counts.
+   A `DROP TABLE` that fired its cascades would empty `object_tags` and `attachments`
+   silently — that failure mode is why the runner changed, and this is the human check on it.
+3. **Search still finds old content.** Ctrl+K and search for a word that only appears in a
+   note created *before* this build. The `objects` rebuild reassigns rowids if done wrong,
+   and the FTS index is keyed on them — a wrong result here (or no result) means the index
+   and the table disagree. Then edit that note, save, and search for a **new** word from it:
+   that proves the re-created FTS triggers are live, not just the rebuilt index.
+4. **Relationships and Trash survived.** Open a note with backlinks (§v0.6) — the Inspector
+   should still list them. Open Trash — items still there with the right days-remaining.
+5. **DB spot-check (optional).** `PRAGMA user_version` → **7**. `PRAGMA foreign_key_check`
+   → zero rows. `PRAGMA integrity_check` → `ok`. `SELECT count(*) FROM object_ext_canvas`
+   → 0 (nothing creates one yet).
+
+### Part B — the Custom Canvas itself
+
+Only start these once Part A is clean — a failure there is a refactor or migration bug, and
+you want to know that before anything new is layered on top of it.
+
+- [ ] **Create.** Inbox → `＋ Canvas` → name "Marathon" → a card appears at the spawn point
+      with a "0 items" empty preview. DB: one `objects` row (`type='custom_canvas'`), one
+      `canvases` row (`kind='custom'`), one `object_ext_canvas` row (`depth=1`).
+- [ ] **Open.** Double-click → full-screen surface, breadcrumb reads `Inbox / Marathon`,
+      pan and zoom-to-cursor feel identical to the Inbox (same component).
+- [ ] **Text card.** `＋ Note` → card appears, type into it in place → click away → text
+      persists. DB: an `objects` row with `type='note'` and `canvas_id` = the custom canvas.
+- [ ] **Todo.** `＋ Todo` → tick the checkbox → relaunch → still ticked
+      (`object_ext_task.status='done'`). This is the `task` type's first UI ever.
+- [ ] **Checklist-vs-Todo contrast (ADR-0001, both directions).** A checklist *inside* a
+      text card creates **no** `objects` rows; a `＋ Todo` card creates one. Same visual,
+      different model — this is the boundary check, and the one thing worth doing carefully.
+- [ ] **Image / PDF / Bookmark.** Paste a screenshot, drop a PDF, paste a URL → three
+      correct cards, three `objects` rows, all with `canvas_id` = the custom canvas.
+- [ ] **Search reach.** Ctrl+K → search a word that appears only in a Custom Canvas note →
+      found; opening it navigates in, and the breadcrumb is correct on arrival.
+- [ ] **Timeline / Folders / Tags** show the children like any other Object.
+- [ ] **Preview.** Back on the Inbox → the canvas card shows a cover image + "6 items".
+- [ ] **Sync isolation (the big one).** Note each child's `canvas_x/y` → run Sync → the
+      toast reports Inbox counts only → every child's `canvas_x`/`canvas_y`/`canvas_id`/
+      `primary_collection_id` is **unchanged**, and no Inbox box changed size.
+- [ ] **Auto-file isolation.** Create an Inbox box, drag an Inbox card into it (still works,
+      still toasts "Moved · pinned"), then confirm no Custom Canvas child was affected and
+      the box did not grow to enclose one.
+- [ ] **Filing a child is still allowed.** From Folders, "Move to…" a Custom Canvas child
+      into a Collection — it should appear in that Folder, and **not** jump onto the Inbox
+      or into that Collection's box. That asymmetry is deliberate (CONTEXT.md, ADR-0020).
+- [ ] **Nesting.** `＋ Canvas` inside "Marathon" → works, breadcrumb 3 deep. Inside *that*,
+      the `＋ Canvas` button is disabled (depth cap of 2).
+- [ ] **Back-nav.** Back from depth 3 → depth 2 → Inbox. Opening a note from a Custom Canvas
+      and pressing Back returns to that canvas, not to the Inbox.
+- [ ] **Rename** the canvas → both the card title and the breadcrumb update.
+- [ ] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
+      count** → confirm → canvas + children all in Trash → Restore → all come back on the
+      same canvas at the same positions.
+- [ ] **Inline editor load (perf).** Put ~40 text cards on one canvas and pan/zoom around.
+      Choppiness here is the known unmeasured risk (N mounted editors); report what you see.
+
+**Not built — don't test for these:** freehand ink and connector arrows on a Custom Canvas
+(sub-phase b), link-preview cards with cached thumbnails (sub-phase c), Collection boxes or a
+Sync button on a Custom Canvas (deliberately absent — the data model can't serve them),
+moving an existing Object between canvases, and any Custom Canvas UI on the phone.

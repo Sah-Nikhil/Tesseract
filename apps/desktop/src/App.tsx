@@ -26,6 +26,7 @@ import { EMPTY_DOC } from "./lib/tiptap";
 import FirstRun from "./screens/FirstRun";
 import Notes from "./screens/Notes";
 import Board from "./screens/Board";
+import CustomCanvas from "./screens/CustomCanvas";
 import DrawingEditor from "./screens/DrawingEditor";
 import Folders from "./screens/Folders";
 import Insights from "./screens/Insights";
@@ -38,25 +39,37 @@ import ShortcutsHelp from "./components/ShortcutsHelp";
 import { Toaster } from "@/components/ui/sonner";
 import "./rail.css";
 
+/**
+ * v0.17: routes carry their own parameters, and navigation is a STACK.
+ *
+ * The old shape was a flat string union plus two single-value slots
+ * (`openNoteId`/`openDrawingId`) and no notion of "where did I come from" — so
+ * `DrawingEditor`'s Back was hardcoded to the Inbox, which already dumped you on
+ * the wrong screen when you opened a drawing from Folders. Once a note can live
+ * three levels down (Inbox → Canvas → Canvas), that stops being a papercut.
+ */
 export type Route =
-  | "board"
-  | "notes"
-  | "drawing"
-  | "folders"
-  | "insights"
-  | "settings"
-  | "trash"
-  | "search"
-  | "timeline";
+  | { kind: "board" }
+  | { kind: "canvas"; canvasObjectId: string } // v0.17, ADR-0020
+  | { kind: "notes"; noteId: string | null }
+  | { kind: "drawing"; drawingId: string }
+  | { kind: "folders" }
+  | { kind: "insights"; filterObjectId: string | null }
+  | { kind: "settings" }
+  | { kind: "trash" }
+  | { kind: "search"; query: string }
+  | { kind: "timeline" };
 
 export default function App() {
   const qc = useQueryClient();
   const vault = useVaultStatus();
-  const [route, setRoute] = useState<Route>("board");
-  const [openNoteId, setOpenNoteId] = useState<string | null>(null);
-  const [openDrawingId, setOpenDrawingId] = useState<string | null>(null);
-  const [insightsFilterId, setInsightsFilterId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [stack, setStack] = useState<Route[]>([{ kind: "board" }]);
+  const route = stack[stack.length - 1];
+  // Opening something *from* a surface pushes, so Back is meaningful...
+  const push = (r: Route) => setStack((s) => [...s, r]);
+  const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
+  // ...but a rail click is top-level navigation and must not accumulate history.
+  const reset = (r: Route) => setStack([r]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const pendingInsights = usePendingInsightsCount();
@@ -82,38 +95,30 @@ export default function App() {
   }, []);
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
-  const openInsightsFor = (id: string) => {
-    setInsightsFilterId(id);
-    setRoute("insights");
-  };
+  const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
 
   // v0.13 D9: the sync-gate dialog's "Review now" and the import summary dialog's
   // "Review placements" both jump to an unfiltered Insights feed.
-  const openInsights = () => {
-    setInsightsFilterId(null);
-    setRoute("insights");
-  };
+  const openInsights = () => push({ kind: "insights", filterObjectId: null });
 
-  const openFromNote = (id: string) => {
-    setOpenNoteId(id);
-    setRoute("notes");
-  };
-  const openFromDrawing = (id: string) => {
-    setOpenDrawingId(id);
-    setRoute("drawing");
-  };
+  // v0.17: these PUSH rather than replace, so Back returns to the surface you came
+  // from — the Inbox, a Folder, or a Custom Canvas three levels down. Previously
+  // `openFromNote` always landed you in Notes with no route back.
+  const openFromNote = (id: string) => push({ kind: "notes", noteId: id });
+  const openFromDrawing = (id: string) => push({ kind: "drawing", drawingId: id });
+  const openCanvas = (canvasObjectId: string) => push({ kind: "canvas", canvasObjectId });
 
   const submitSearch = (query: string) => {
     setSearchOpen(false);
-    setSearchQuery(query);
-    setRoute("search");
+    push({ kind: "search", query });
   };
 
   // Popup click: note/drawing open directly; anything else jumps to the Search
   // screen keyed on its own title (near-certain top hit there, with Inspector).
   const openFromPopup = (o: TesseractObject) => {
     setSearchOpen(false);
-    if (o.type === "note") openFromNote(o.id);
+    if (o.type === "custom_canvas") openCanvas(o.id); // v0.17: opens directly, like a note
+    else if (o.type === "note") openFromNote(o.id);
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
     else submitSearch(o.title ?? o.aiTitle ?? "");
   };
@@ -163,17 +168,17 @@ export default function App() {
     openFromDrawing(o.id);
   };
 
+  // v0.17: keyboard nav is top-level nav, so it RESETS the stack exactly like a
+  // rail click — otherwise Ctrl+1..6 would silently pile up history.
   const handlers: ShortcutHandlers = {
-    "nav.board": () => setRoute("board"),
-    "nav.notes": () => setRoute("notes"),
-    "nav.folders": () => setRoute("folders"),
-    "nav.timeline": () => setRoute("timeline"),
-    "nav.insights": () => {
-      setInsightsFilterId(null); // same rule as the rail click — full feed, not a stale filter
-      setRoute("insights");
-    },
-    "nav.trash": () => setRoute("trash"),
-    "nav.settings": () => setRoute("settings"),
+    "nav.board": () => reset({ kind: "board" }),
+    "nav.notes": () => reset({ kind: "notes", noteId: null }),
+    "nav.folders": () => reset({ kind: "folders" }),
+    "nav.timeline": () => reset({ kind: "timeline" }),
+    // Full feed, not a stale filter — same rule as the rail click.
+    "nav.insights": () => reset({ kind: "insights", filterObjectId: null }),
+    "nav.trash": () => reset({ kind: "trash" }),
+    "nav.settings": () => reset({ kind: "settings" }),
     "search.open": () => setSearchOpen(true),
     "help.shortcuts": () => setHelpOpen((v) => !v),
     // The Board has a better create path when it's live (viewport-centred spawn +
@@ -202,7 +207,7 @@ export default function App() {
       else toast("New bookmark works on the Inbox board");
     },
     "edit.undo": async () => {
-      const label = await popUndo(route);
+      const label = await popUndo(route.kind);
       if (label) toast(`Undid: ${label}`);
       else toast("Nothing to undo here");
     },
@@ -236,7 +241,7 @@ export default function App() {
       e.preventDefault();
       invalidateObjectViews(qc);
       pushUndo({
-        route,
+        route: route.kind,
         label: `Paste ${result.label}`,
         objectId: result.id,
         undo: async () => {
@@ -248,25 +253,22 @@ export default function App() {
       if (board) toast(`Pasted ${result.label}`);
       else
         toast(`Pasted ${result.label} to Inbox`, {
-          action: { label: "View", onClick: () => setRoute("board") },
+          action: { label: "View", onClick: () => reset({ kind: "board" }) },
         });
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxId, route]);
+  }, [inboxId, route.kind]);
 
   if (vault.isLoading) return <p style={{ padding: 16 }}>Loading…</p>;
   if (!vault.data) return <FirstRun />;
 
-  // The drawing editor is a full-screen surface (no rail).
-  if (route === "drawing" && openDrawingId)
-    return (
-      <DrawingEditor
-        drawingId={openDrawingId}
-        onBack={() => setRoute("board")}
-      />
-    );
+  // The drawing editor is a full-screen surface (no rail). v0.17: Back now pops the
+  // stack instead of hardcoding the Inbox — opening a drawing from Folders (or from
+  // a Custom Canvas) used to dump you on the Board.
+  if (route.kind === "drawing")
+    return <DrawingEditor drawingId={route.drawingId} onBack={pop} />;
 
   return (
     // overflow:hidden — the app shell is a fixed 100vh viewport (screens own their
@@ -276,33 +278,35 @@ export default function App() {
     // "bounce"). Clipped here, the panel just emerges cleanly from the edge.
     <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
       <nav className="rail">
+        {/* v0.17: a Custom Canvas is reached from the Inbox and lives "inside" it,
+            so the Inbox stays highlighted while you're on one. */}
         <button
-          className={route === "board" ? "active" : ""}
-          onClick={() => setRoute("board")}
+          className={route.kind === "board" || route.kind === "canvas" ? "active" : ""}
+          onClick={() => reset({ kind: "board" })}
           title="Inbox (bulletin board)"
         >
           <Inbox size={20} strokeWidth={1.75} />
           <span>Inbox</span>
         </button>
         <button
-          className={route === "notes" ? "active" : ""}
-          onClick={() => setRoute("notes")}
+          className={route.kind === "notes" ? "active" : ""}
+          onClick={() => reset({ kind: "notes", noteId: null })}
           title="Notes"
         >
           <NotebookPen size={20} strokeWidth={1.75} />
           <span>Notes</span>
         </button>
         <button
-          className={route === "folders" ? "active" : ""}
-          onClick={() => setRoute("folders")}
+          className={route.kind === "folders" ? "active" : ""}
+          onClick={() => reset({ kind: "folders" })}
           title="Folders & Tags"
         >
           <Folder size={20} strokeWidth={1.75} />
           <span>Folders</span>
         </button>
         <button
-          className={route === "timeline" ? "active" : ""}
-          onClick={() => setRoute("timeline")}
+          className={route.kind === "timeline" ? "active" : ""}
+          onClick={() => reset({ kind: "timeline" })}
           title="Timeline"
         >
           <History size={20} strokeWidth={1.75} />
@@ -313,11 +317,9 @@ export default function App() {
           <span>Search</span>
         </button>
         <button
-          className={route === "insights" ? "active" : ""}
-          onClick={() => {
-            setInsightsFilterId(null); // nav click ⇒ full feed, not a stale filter
-            setRoute("insights");
-          }}
+          className={route.kind === "insights" ? "active" : ""}
+          // nav click ⇒ full feed, not a stale filter
+          onClick={() => reset({ kind: "insights", filterObjectId: null })}
           title="Insights"
           style={{ position: "relative" }}
         >
@@ -346,8 +348,8 @@ export default function App() {
           )}
         </button>
         <button
-          className={route === "settings" ? "active" : ""}
-          onClick={() => setRoute("settings")}
+          className={route.kind === "settings" ? "active" : ""}
+          onClick={() => reset({ kind: "settings" })}
           title="Settings"
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
@@ -355,8 +357,8 @@ export default function App() {
         </button>
         {/* v0.8.5 §5.2: small, bottom of the rail. */}
         <button
-          className={route === "trash" ? "active" : ""}
-          onClick={() => setRoute("trash")}
+          className={route.kind === "trash" ? "active" : ""}
+          onClick={() => reset({ kind: "trash" })}
           title="Trash"
           style={{ marginTop: "auto", opacity: 0.75 }}
         >
@@ -365,27 +367,56 @@ export default function App() {
         </button>
       </nav>
       <div style={{ flex: 1, minWidth: 0 }}>
-        {route === "board" ? (
+        {route.kind === "board" ? (
           <Board
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
+            onOpenCanvas={openCanvas}
             onOpenInsights={openInsightsFor}
             onNavigateToInsights={openInsights}
           />
-        ) : route === "settings" ? (
+        ) : route.kind === "canvas" ? (
+          // v0.17: full-screen, but WITH the rail — a Custom Canvas is a browsing
+          // surface, not a modal editor like DrawingEditor.
+          <CustomCanvas
+            key={route.canvasObjectId}
+            canvasObjectId={route.canvasObjectId}
+            onOpenNote={openFromNote}
+            onOpenDrawing={openFromDrawing}
+            onOpenCanvas={openCanvas}
+            onOpenInsights={openInsightsFor}
+            onNavigateToCanvas={(id) =>
+              // Breadcrumb click: rewind to that ancestor rather than pushing a
+              // duplicate entry, so Back keeps walking outward.
+              setStack((s) => {
+                const i = s.findIndex(
+                  (r) => r.kind === "canvas" && r.canvasObjectId === id,
+                );
+                return i >= 0 ? s.slice(0, i + 1) : [...s, { kind: "canvas", canvasObjectId: id }];
+              })
+            }
+            onNavigateToBoard={() => reset({ kind: "board" })}
+          />
+        ) : route.kind === "settings" ? (
           <Settings onNavigateToInsights={openInsights} />
-        ) : route === "insights" ? (
-          <Insights filterObjectId={insightsFilterId} />
-        ) : route === "trash" ? (
+        ) : route.kind === "insights" ? (
+          <Insights filterObjectId={route.filterObjectId} />
+        ) : route.kind === "trash" ? (
           <Trash />
-        ) : route === "folders" ? (
-          <Folders onOpenNote={openFromNote} onOpenDrawing={openFromDrawing} />
-        ) : route === "timeline" ? (
-          <Timeline onOpenNote={openFromNote} onOpenDrawing={openFromDrawing} />
-        ) : route === "search" ? (
-          <Search key={searchQuery} initialQuery={searchQuery} onOpenNote={openFromNote} onOpenDrawing={openFromDrawing} />
+        ) : route.kind === "folders" ? (
+          <Folders onOpenNote={openFromNote} onOpenCanvas={openCanvas} onOpenDrawing={openFromDrawing} />
+        ) : route.kind === "timeline" ? (
+          <Timeline onOpenNote={openFromNote} onOpenCanvas={openCanvas} onOpenDrawing={openFromDrawing} />
+        ) : route.kind === "search" ? (
+          <Search
+            key={route.query}
+            initialQuery={route.query}
+            onOpenNote={openFromNote}
+            onOpenCanvas={openCanvas}
+            onOpenDrawing={openFromDrawing}
+          />
         ) : (
-          <Notes openNoteId={openNoteId} onOpenInsights={openInsightsFor} />
+          <Notes openNoteId={route.noteId} onOpenInsights={openInsightsFor} />
         )}
       </div>
 

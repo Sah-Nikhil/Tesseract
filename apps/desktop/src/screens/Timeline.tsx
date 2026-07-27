@@ -66,9 +66,12 @@ function Row({ o, onOpen }: { o: TesseractObject; onOpen: () => void }) {
 // filterable by the same Tag/Collection/Type/date chips Search uses (D4/D6).
 export default function Timeline({
   onOpenNote,
+  onOpenCanvas,
   onOpenDrawing,
 }: {
   onOpenNote: (id: string) => void;
+  /** v0.17: open a Custom Canvas found here (ADR-0020). */
+  onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<FilterSpec>({});
@@ -80,7 +83,8 @@ export default function Timeline({
   const items = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
 
   const openObject = (o: TesseractObject) => {
-    if (o.type === "note") onOpenNote(o.id);
+    if (o.type === "custom_canvas") onOpenCanvas(o.id);
+    else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
   };
 

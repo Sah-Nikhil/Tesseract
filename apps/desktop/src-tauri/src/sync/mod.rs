@@ -169,10 +169,67 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
 
     // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
     // Scoped so the lock drops before the async generative tail.
-    let (filed, new_clusters, loose, pinned_untouched, new_collection_ids, collections_cleaned) = {
-    let state = app.state::<AppState>();
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    let PassOutcome {
+        filed,
+        new_clusters,
+        loose,
+        pinned_untouched,
+        new_collection_ids,
+        collections_cleaned,
+    } = {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        algorithmic_pass(conn)?
+    }; // DB lock drops here
+
+    // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
+    // (D2). Skips gracefully when the generative model isn't installed (§5.5).
+    let (named, tagged, generative_skipped) = generative_tail(app, &new_collection_ids).await;
+
+    // 10. v0.7 D1: queue an Insights scan — Sync just changed the landscape. Drained
+    // by the periodic background loop (or the next Sync's own embeddings drain).
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        if let Some(conn) = guard.as_ref() {
+            let _ = crate::insights::enqueue_scan(conn);
+        }
+    }
+
+    Ok(SyncSummary {
+        embedded,
+        filed,
+        new_clusters,
+        loose,
+        pinned_untouched,
+        named,
+        tagged,
+        generative_skipped,
+        collections_cleaned,
+    })
+}
+
+/// The counters Sync's algorithmic pass produces, consumed by `SyncSummary`.
+pub(crate) struct PassOutcome {
+    pub filed: usize,
+    pub new_clusters: usize,
+    pub loose: usize,
+    pub pinned_untouched: usize,
+    pub new_collection_ids: Vec<String>,
+    pub collections_cleaned: usize,
+}
+
+/// Sync steps 2..8 — centroid assignment, DBSCAN discovery, application,
+/// materialization, and the empty-Collection sweep. Pure CPU work over one
+/// `&Connection`, no `await`, no `AppHandle`.
+///
+/// v0.17: extracted verbatim out of `do_sync`'s scoped block so it is reachable
+/// from a unit test. Every Inbox-scoping guarantee this phase depends on lives in
+/// here (the object load's `AND o.canvas_id = ?1`, and `materialize`'s box
+/// geometry) — asserting "Sync never touches a Custom Canvas child" has to run the
+/// real pass, not a re-implementation of it that could drift.
+pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String> {
     let inbox = ensure_inbox(conn).map_err(|e| e.to_string())?;
 
     // Load text-embedded Inbox objects.
@@ -352,32 +409,12 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         loser_ids.len()
     };
 
-    (filed, new_clusters, loose, pinned_untouched, new_collection_ids, collections_cleaned)
-    }; // DB lock drops here
-
-    // 9. v0.5 generative tail: name new clusters + suggest tags — Sync-only writes
-    // (D2). Skips gracefully when the generative model isn't installed (§5.5).
-    let (named, tagged, generative_skipped) = generative_tail(app, &new_collection_ids).await;
-
-    // 10. v0.7 D1: queue an Insights scan — Sync just changed the landscape. Drained
-    // by the periodic background loop (or the next Sync's own embeddings drain).
-    {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        if let Some(conn) = guard.as_ref() {
-            let _ = crate::insights::enqueue_scan(conn);
-        }
-    }
-
-    Ok(SyncSummary {
-        embedded,
+    Ok(PassOutcome {
         filed,
         new_clusters,
         loose,
         pinned_untouched,
-        named,
-        tagged,
-        generative_skipped,
+        new_collection_ids,
         collections_cleaned,
     })
 }
@@ -1153,6 +1190,173 @@ mod tests {
         assert_eq!(y, 0.0, "growth must never reposition the box");
         assert!(w > 50.0, "the reused box must grow to fit 5 members");
         assert!(h > 50.0, "the reused box must grow to fit 5 members");
+    }
+
+    // --- v0.17: Sync is Inbox-only (§7.2, ADR-0003) ---
+
+    /// The phase's headline guarantee, run through the REAL algorithmic pass: with a
+    /// Custom Canvas whose children are embedded, unpinned, and one of them filed
+    /// into an existing Collection at a far-out position, Sync must leave every one
+    /// of those children byte-identical and must not resize the Collection's box.
+    ///
+    /// The plan called `sync/mod.rs`'s `materialize` "transitively inbox-scoped"; it
+    /// is not — `ensure_box_fits`'s two queries were the leak, and this is the test
+    /// that would have caught it.
+    #[test]
+    fn v0_17_sync_never_touches_custom_canvas_children() {
+        use crate::test_support::{embedding_vec, seed_embedding};
+
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at, \
+                 canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+                 VALUES ('c1', 'Running', 'user', 0, 0, 0, 400, 300)",
+                [],
+            )
+            .unwrap();
+
+        // An Inbox member of c1, pinned so `materialize` takes the existing-box
+        // branch (and therefore calls `ensure_box_fits`) for that Collection.
+        let inbox_note = make_object(&v.conn, "note", "inbox note");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 10, canvas_y = 10, \
+                 primary_collection_id = 'c1', pinned = 1 WHERE id = ?2",
+                params![inbox, inbox_note],
+            )
+            .unwrap();
+        seed_embedding(&v.conn, &inbox_note, &embedding_vec(&[(0, 1.0)]));
+
+        // A Custom Canvas on the Inbox, with three embedded, unpinned children — one
+        // of them filed into c1 and parked at (3000, 4000) on its own board.
+        let card =
+            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 500.0, 500.0)
+                .unwrap();
+        let canvas: String = v
+            .conn
+            .query_row(
+                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+                [&card.object.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let mut children = Vec::new();
+        for i in 0..3 {
+            let child = make_object(&v.conn, "note", &format!("child {i}"));
+            let (x, y, coll) = if i == 0 {
+                (3000.0, 4000.0, Some("c1"))
+            } else {
+                (100.0 + i as f64 * 50.0, 200.0, None)
+            };
+            v.conn
+                .execute(
+                    "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3, \
+                     primary_collection_id = ?4, pinned = 0 WHERE id = ?5",
+                    params![canvas, x, y, coll, child],
+                )
+                .unwrap();
+            seed_embedding(&v.conn, &child, &embedding_vec(&[(0, 1.0)]));
+            children.push(child);
+        }
+
+        let before: Vec<(Option<String>, Option<f64>, Option<f64>, Option<String>)> = children
+            .iter()
+            .map(|id| {
+                v.conn
+                    .query_row(
+                        "SELECT canvas_id, canvas_x, canvas_y, primary_collection_id \
+                         FROM objects WHERE id = ?1",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .unwrap()
+            })
+            .collect();
+
+        algorithmic_pass(&v.conn).unwrap();
+
+        for (id, was) in children.iter().zip(&before) {
+            let now: (Option<String>, Option<f64>, Option<f64>, Option<String>) = v
+                .conn
+                .query_row(
+                    "SELECT canvas_id, canvas_x, canvas_y, primary_collection_id \
+                     FROM objects WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(&now, was, "Sync must not touch a Custom Canvas child ({id})");
+        }
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((w, h), (400.0, 300.0), "no Inbox box may grow because of a Custom Canvas child");
+    }
+
+    /// `materialize`'s existing-box branch calls `ensure_box_fits` directly — the
+    /// specific statement the plan wrongly marked safe. Exercised on its own so a
+    /// regression here can't hide behind the clustering pass above.
+    #[test]
+    fn v0_17_materialize_does_not_grow_box_for_custom_canvas_child() {
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at, \
+                 canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+                 VALUES ('c1', 'Running', 'user', 0, 0, 0, 400, 300)",
+                [],
+            )
+            .unwrap();
+
+        let card =
+            crate::commands::canvas::create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
+        let canvas: String = v
+            .conn
+            .query_row(
+                "SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1",
+                [&card.object.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let child = make_object(&v.conn, "note", "far child");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 3000, canvas_y = 4000, \
+                 primary_collection_id = 'c1' WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+
+        let inbox_note = make_object(&v.conn, "note", "inbox note");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c1' WHERE id = ?2",
+                params![inbox, inbox_note],
+            )
+            .unwrap();
+        let objs = vec![Obj { id: inbox_note, pinned: false, coll: Some("c1".to_string()), vec: vec![1.0, 0.0] }];
+
+        materialize(&v.conn, &inbox, &objs).unwrap();
+
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(
+            (w, h),
+            (400.0, 300.0),
+            "materialize's existing-box branch must not stretch a box to 3000x4000 for an off-canvas member"
+        );
     }
 
     #[test]

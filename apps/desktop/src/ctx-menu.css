@@ -1,0 +1,43 @@
+/* The hand-rolled pointer-positioned context menu.
+   v0.17 Commit A moved these rules VERBATIM out of `board.css` into their own
+   file: three screens import them (Board's card menu, Search's history dropdown,
+   Folders), so hanging them off the Inbox's stylesheet was already misleading —
+   and after the CanvasSurface extraction there was no single stylesheet all
+   three could honestly share.
+
+   Why this stays hand-rolled rather than Radix ContextMenu: Board opens it at
+   pointer coordinates from its own canvas hit-testing, and wrapping a pannable
+   canvas in a ContextMenuTrigger fights that (KNOWN_ISSUES § UI overhaul).
+   Plain CSS on tokens per CLAUDE.md. */
+
+.ctx-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 170px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.ctx-menu button {
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: calc(var(--radius) - 6px);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--foreground);
+}
+.ctx-menu button:hover {
+  background: var(--secondary);
+}
+.ctx-menu button.danger {
+  color: var(--destructive);
+}
+.ctx-menu button.danger:hover {
+  background: var(--danger-subtle);
+}

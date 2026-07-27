@@ -1,10 +1,16 @@
 // Mirrors the canonical SQLite schema in IMPLEMENTATION_PLAN.md 1:1.
 // This is what both apps import, and what the sync API (v0.10+) speaks in.
 
+// ADR-0004's fixed enum. v0.17 added the 15th, `custom_canvas` (ADR-0020).
+//
+// NOTE: this union is compile-time only, and it does NOT constrain JSON arriving
+// over HTTP. Runtime enforcement lives in Rust — `commands::objects::OBJECT_TYPES`
+// + `validate_object_type`, called by both write funnels. Keep the two in sync.
+// (Migration 0007 removed the old `objects.type` CHECK; see its header for why.)
 export type ObjectType =
   | 'note' | 'voice_memo' | 'pdf' | 'image' | 'video' | 'bookmark'
   | 'website' | 'canvas_drawing' | 'task' | 'project' | 'contact'
-  | 'idea' | 'code_snippet' | 'research_paper';
+  | 'idea' | 'code_snippet' | 'research_paper' | 'custom_canvas';
 
 export type ObjectSource = 'inbox' | 'note_editor' | 'capture_stream' | 'import';
 
@@ -86,10 +92,13 @@ export interface Collection {
 
 // v0.9 D7/D8 revision: 'search_results'/'saved_search' never became real rows —
 // the search board is client-only and "saving" files into a real Collection
-// instead (CONTEXT.md "File as Collection"). 'inbox' is the only kind now.
+// instead (CONTEXT.md "File as Collection").
+// v0.17 (ADR-0020): 'custom' joins 'inbox' — a named freeform surface that is
+// itself an Object, mapped 1:1 by `object_ext_canvas`. 'inbox' remains the one
+// Sync-managed Canvas (ADR-0003); Sync never touches a 'custom' one.
 export interface Canvas {
   id: string;
-  kind: 'inbox';
+  kind: 'inbox' | 'custom';
   name: string | null;
   sceneJson: string | null;   // native (non-Object) Excalidraw elements + appState (v0.3, D4)
   createdAt: number;
@@ -259,4 +268,41 @@ export interface ImportSummary {
   filesSkipped: number;
   // v0.14 D5: loose (unreferenced) vault images imported as image Objects.
   imagesImported: number;
+}
+
+// ---------------------------------------------------------------------------
+// v0.17 — Custom Canvas (ADR-0020)
+// ---------------------------------------------------------------------------
+
+/// One step of the server-computed breadcrumb chain. `objectId` is null for the
+/// root (the Inbox has no host Object).
+export interface CanvasCrumb {
+  objectId: string | null;
+  name: string;
+}
+
+/// `get_custom_canvas` — everything the CustomCanvas screen needs to render its
+/// chrome. The breadcrumb is computed server-side by walking
+/// `objects.canvas_id -> object_ext_canvas.canvas_id -> object_id` upward, so a
+/// deep link from Search lands with a correct trail.
+export interface CustomCanvasView {
+  canvas: Canvas;
+  hostObject: TesseractObject;
+  breadcrumb: CanvasCrumb[];
+  /** Nesting level of this canvas: 1 = hosted on the Inbox. Capped at 2 (D13). */
+  depth: number;
+}
+
+/// A Custom Canvas card's live preview, derived at query time and never stored
+/// (D5 — a cached raster would need invalidating on every child edit).
+/// Keyed by the HOST OBJECT's id, not the canvas id: the Inbox only ever has the
+/// host Objects in hand (`objects.canvas_id` points at the *parent* canvas).
+export interface CanvasPreview {
+  objectId: string;
+  childCount: number;
+  typeCounts: { type: ObjectType; count: number }[];
+  /** Absolute path to the first child image's attachment, if any. */
+  coverAttachmentPath: string | null;
+  /** Up to 3 child titles, for the compact grid rendering. */
+  sampleTitles: string[];
 }

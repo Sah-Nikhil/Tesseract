@@ -158,8 +158,19 @@ export default function NoteDetailScreen() {
   // the voice-memo/bookmark case) and hand the raw string to tentap as editable
   // content, corrupting it. Gate on contentFormat first; no markdown editing on
   // mobile this phase (D-user-3 scope cut) — desktop owns the codec.
+  // v0.17, ADR-0020: a `custom_canvas` Object syncs to the phone like any other, but
+  // there is no canvas UI on mobile (plan §10 item 3 — explicitly out of scope). Gate
+  // it FIRST: its `content` is not a note body at all, so neither the markdown branch
+  // nor `unsupportedContentReasons` says anything meaningful about it. Same read-only
+  // fallback the markdown path already uses — the children of the canvas are ordinary
+  // Objects and remain reachable in Timeline / Search / Folders.
+  const isCanvas = note.type === 'custom_canvas';
   const isMarkdown = note.contentFormat === 'markdown';
-  const reasons = isMarkdown ? ['markdown formatting'] : unsupportedContentReasons(note.content);
+  const reasons = isCanvas
+    ? ['a canvas']
+    : isMarkdown
+      ? ['markdown formatting']
+      : unsupportedContentReasons(note.content);
   const title = titleDraft ?? note.title ?? note.aiTitle ?? '';
 
   const onTitleBlur = async () => {
@@ -183,20 +194,34 @@ export default function NoteDetailScreen() {
         </Pressable>
       </View>
       <View className="px-4 pt-3 pb-1">
-        <TextInput
-          value={title}
-          onChangeText={setTitleDraft}
-          onBlur={() => void onTitleBlur()}
-          placeholder="Untitled"
-          placeholderTextColor={tokens['muted-foreground']}
-          className="text-foreground text-xl font-semibold"
-        />
+        {/* A Custom Canvas's name lives in TWO places on the desktop (`objects.title`
+            and `canvases.name`, written together by `rename_custom_canvas`). Mobile
+            can only push the first, so an edit here would silently diverge the card
+            title from the breadcrumb — render it read-only instead. */}
+        {isCanvas ? (
+          <Text className="text-foreground text-xl font-semibold">{title || 'Untitled'}</Text>
+        ) : (
+          <TextInput
+            value={title}
+            onChangeText={setTitleDraft}
+            onBlur={() => void onTitleBlur()}
+            placeholder="Untitled"
+            placeholderTextColor={tokens['muted-foreground']}
+            className="text-foreground text-xl font-semibold"
+          />
+        )}
       </View>
       {reasons.length > 0 ? (
         <ReadOnlyNote
-          content={note.content}
+          content={isCanvas ? null : note.content}
           reasons={reasons}
-          bannerText={isMarkdown ? 'Markdown note — edit on desktop.' : undefined}
+          bannerText={
+            isCanvas
+              ? 'Canvas — open it on desktop. Everything on it syncs here as ordinary Objects, so its contents still show up in Timeline, Search and Folders.'
+              : isMarkdown
+                ? 'Markdown note — edit on desktop.'
+                : undefined
+          }
         />
       ) : (
         <EditableNote id={note.id} content={note.content} />

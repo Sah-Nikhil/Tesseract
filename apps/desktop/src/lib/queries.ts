@@ -30,6 +30,11 @@ export const invalidateObjectViews = (qc: QueryClient) => {
   void qc.invalidateQueries({ queryKey: ["collectionMembers"] });
   void qc.invalidateQueries({ queryKey: ["tagMembers"] });
   void qc.invalidateQueries({ queryKey: ["trash"] }); // v0.8.5: delete/restore/merge all touch it
+  // v0.17: a Custom Canvas's chrome (title/breadcrumb) and every Inbox canvas-card
+  // preview are derived from the same Objects everything else here renders — a
+  // child created or trashed on a canvas must change its card's "n items" count.
+  void qc.invalidateQueries({ queryKey: ["customCanvas"] });
+  void qc.invalidateQueries({ queryKey: ["canvasPreviews"] });
 };
 
 export const useVaultStatus = () =>
@@ -53,6 +58,37 @@ export const useCanvasObjects = (canvasId: string | undefined) =>
 
 export const useCollections = () =>
   useQuery({ queryKey: ["collections"], queryFn: api.listCollections });
+
+// --- Custom Canvas (v0.17, ADR-0020) ---
+
+// The screen's own chrome: the canvas row, its host Object, and the server-computed
+// breadcrumb chain. Polls like the Inbox does — a mobile push can land here too.
+export const useCustomCanvas = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["customCanvas", objectId],
+    queryFn: () => api.getCustomCanvas(objectId as string),
+    enabled: objectId != null,
+    refetchInterval: 15_000,
+  });
+
+// D5: live-derived card previews for every Custom Canvas on the current board.
+// One batched call keyed on the sorted id list, so it re-fetches when the set of
+// canvas cards changes but not on every unrelated render.
+export const useCanvasPreviews = (objectIds: string[]) => {
+  const key = [...objectIds].sort();
+  return useQuery({
+    queryKey: ["canvasPreviews", key],
+    queryFn: () => api.canvasPreviews(key),
+    enabled: key.length > 0,
+  });
+};
+
+export const useCanvasTrashChildren = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["trash", "canvasChildren", objectId],
+    queryFn: () => api.listCanvasTrashChildren(objectId as string),
+    enabled: objectId != null,
+  });
 
 export const useObjects = (objectType?: string) =>
   useQuery({

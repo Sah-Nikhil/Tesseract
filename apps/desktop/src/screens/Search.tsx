@@ -22,7 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import "../board.css"; // reuse .ctx-menu for the history dropdown
+import "../ctx-menu.css"; // reuse .ctx-menu for the history dropdown
 
 const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
@@ -50,10 +50,13 @@ function gridPos(rank: number): { x: number; y: number } {
 export default function Search({
   initialQuery,
   onOpenNote,
+  onOpenCanvas,
   onOpenDrawing,
 }: {
   initialQuery: string;
   onOpenNote: (id: string) => void;
+  /** v0.17: open a Custom Canvas found here (ADR-0020). */
+  onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
@@ -113,7 +116,8 @@ export default function Search({
   const boardIncluded = board.filter((o) => included.has(o.id));
 
   const openObject = (o: TesseractObject) => {
-    if (o.type === "note") onOpenNote(o.id);
+    if (o.type === "custom_canvas") onOpenCanvas(o.id);
+    else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
     else setInspectorId(o.id);
   };

@@ -18,6 +18,7 @@ import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
+import { isOpenable, isRenamable } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
@@ -43,8 +44,15 @@ const TYPE_META: Record<ObjectType, { icon: IoniconName; label: string }> = {
   idea: { icon: 'bulb', label: 'Idea' },
   code_snippet: { icon: 'code-slash', label: 'Code' },
   research_paper: { icon: 'library', label: 'Paper' },
+  // v0.17: the 15th type. `TYPE_META` is a Record<ObjectType, …>, so this entry is a
+  // hard typecheck requirement, not a nicety. "Canvas" is CONTEXT.md's user-facing
+  // word for the surface; the type id stays `custom_canvas`.
+  custom_canvas: { icon: 'grid', label: 'Canvas' },
 };
 
+// `TYPE_TINTS_HEX` is a Record<string, string> keyed by type id; a type with no tint
+// of its own (v0.17's `custom_canvas`) falls back to the `note` tint rather than
+// rendering a transparent circle.
 function tintOf(type: ObjectType): string {
   return TYPE_TINTS_HEX[type] ?? TYPE_TINTS_HEX.note;
 }
@@ -178,8 +186,8 @@ export default function TimelineScreen() {
           <TimelineRow
             object={item}
             index={index}
-            onPress={() => item.type === 'note' && router.push(`/note/${item.id}`)}
-            onLongPress={() => setRenameTarget(renameTargetFor(item))}
+            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
+            onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
           />
         )}
         ListEmptyComponent={

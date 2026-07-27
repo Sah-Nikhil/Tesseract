@@ -15,3 +15,13 @@ Sync never has to deal with query-generated boxes. Saved Searches are a parallel
 Dropped the "Saved Search" persistence mechanism this ADR originally specified (a `saved_search` Canvas kind + stored query, kept independent of Collections forever). In practice there was no real need for a *second* parallel persistence concept: "saving" a search now means **File as Collection** (CONTEXT.md) — create a real `user`-created Collection and place the currently-included results into it via the exact same `assign_to_collection` call a manual Canvas-box drag already makes (ADR-0002 pinning applies identically). This isn't the "rendering results directly into the main canvas" option this ADR rejected above — that option was a *live* query re-rendered into the managed canvas, which really would force Sync to reconcile against it. Filing is a one-time snapshot: normal Collection from that point on, including being open to gaining new members through later Sync passes like any other Collection, since Sync already treats every Collection's centroid as computed from its current members regardless of how they got there.
 
 Consequence: `canvases.kind` never needs a `saved_search` value, and no `query_json` column is needed on `canvases` — a search's query text is preserved separately as **Search History** (CONTEXT.md), disconnected from any canvas or results state. The Search Results Canvas itself remains exactly as ephemeral as this ADR originally specified — it just has no saved form of its own anymore.
+
+## Revision 2 (v0.17)
+
+`canvases.kind` gains a second value, **`'custom'`** — the Custom Canvas (ADR-0020). The CHECK is now `('inbox','custom')`.
+
+This does not reopen the v0.9 revision above. That revision's claim was narrow and still stands: **search never needs a `kind`**. `'search_results'` and `'saved_search'` remain values that never become rows — the search board is rendered client-side from a fresh query each time, and "saving" a search files its results into a real Collection, not into a canvas. Nothing about a query produces a persisted surface.
+
+`'custom'` is the opposite case on every axis, which is why it earns a row where those two didn't: it is user-created and explicitly named, it is genuinely persistent (it survives navigation and relaunch, and its contents are real `objects` rows referencing it by FK), and it has an owner — a host Object, 1:1 via `object_ext_canvas`. A canvas kind is warranted exactly when there is durable per-canvas state to key on; a search has none, a Custom Canvas has all of it.
+
+`'inbox'` remains the one **Sync-managed** Canvas (ADR-0003) — "more than one kind of Canvas" is not "more than one Canvas Sync touches."
