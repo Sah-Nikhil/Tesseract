@@ -17,6 +17,10 @@ pub struct TesseractObject {
     pub primary_collection_id: Option<String>,
     pub pinned: bool,
     pub list_pinned: bool,
+    /// v0.19.1 (ADR-0023): the user pinned this card inside its Collection box, so
+    /// the box holds its position and sizes around it instead of flowing it into the
+    /// grid. Set only by `set_pinned`; cleared by any membership write.
+    pub box_placed: bool,
     pub canvas_id: Option<String>,
     pub canvas_x: Option<f64>,
     pub canvas_y: Option<f64>,

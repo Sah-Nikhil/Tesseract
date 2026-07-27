@@ -999,28 +999,26 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
             |r| r.get(0),
         )
         .unwrap_or(0.0);
-    let cols = 4usize;
+    // v0.19.1: a first-guess size for a BRAND NEW box, used only to place it on the
+    // canvas without overlapping the last one. `layout_box` re-sizes it properly the
+    // moment its members are laid out below, so this is a cursor input, not a layout.
     let mut cursor_x = 100.0f64;
     let mut cursor_y = content_bottom + config::CELL_H + 120.0;
-    let header = config::HEADER;
 
     for (cid, mut mem) in members {
         if mem.is_empty() {
             continue;
         }
-        // Stable order.
+        // Stable order — the same `ORDER BY id` `layout_box` uses, so Sync and a
+        // membership change never shuffle the same cards differently.
         mem.sort_by(|a, b| a.id.cmp(&b.id));
-        let rows_n = mem.len().div_ceil(cols);
-        let bw = cols as f64 * config::CELL_W + 2.0 * config::BOX_PAD;
-        let bh = rows_n as f64 * config::CELL_H + header + 2.0 * config::BOX_PAD;
+        let rows_n = mem.len().div_ceil(config::MAX_COLS);
+        let bw = config::MAX_COLS as f64 * (config::CARD_W + config::CARD_GAP) + 2.0 * config::BOX_PAD;
+        let bh = rows_n as f64 * 200.0 + config::HEADER + 2.0 * config::BOX_PAD;
 
-        // Reuse an existing box (v0.15.3: grow it to fit first — Sync may be filing
-        // more unpinned members, or a pinned member may sit further out, than the
-        // box's last-known bounds); else allocate one and persist bounds.
-        let (bx, by) = if let Some((x, y, _, _)) = boxes.get(&cid) {
-            crate::commands::canvas::ensure_box_fits(conn, &cid)?;
-            (*x, *y)
-        } else {
+        // Allocate a box for a Collection that has none; an existing one keeps its
+        // corner (D10 — only the user moves a box).
+        if !boxes.contains_key(&cid) {
             if cursor_x + bw > 100.0 + 3.0 * (bw + config::BOX_PAD) {
                 cursor_x = 100.0;
                 cursor_y += bh + config::BOX_PAD + 60.0;
@@ -1032,26 +1030,15 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
                 params![x, y, bw, bh, cid],
             )
             .map_err(|e| e.to_string())?;
-            (x, y)
-        };
-
-        // Grid only the UNPINNED members (pinned keep their position, D10).
-        let mut slot = 0usize;
-        for o in mem {
-            if o.pinned {
-                continue;
-            }
-            let col = slot % cols;
-            let row = slot / cols;
-            let x = bx + config::BOX_PAD + col as f64 * config::CELL_W;
-            let y = by + header + config::BOX_PAD + row as f64 * config::CELL_H;
-            conn.execute(
-                "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
-                params![x, y, o.id],
-            )
-            .map_err(|e| e.to_string())?;
-            slot += 1;
         }
+
+        // v0.19.1: ONE layout engine. Sync used to grid boxes itself at a fixed 4
+        // columns of 300x200 cells and only ever grow them, so a Sync pass and a
+        // drag-and-drop produced visibly different boxes for the same contents (the
+        // open item in KNOWN_ISSUES § v0.19). It now calls the same pass the Board
+        // does: unpinned members flow into the grid, pinned ones are left exactly
+        // where the user pinned them (D10), and the box is sized to fit.
+        crate::commands::canvas::layout_box(conn, &cid)?;
     }
     Ok(())
 }
@@ -1132,6 +1119,13 @@ mod tests {
             )
             .unwrap();
 
+        // v0.19.1: `materialize` now delegates layout to `layout_box`, which reads
+        // membership from the DB rather than from this in-memory list. `run_sync`
+        // writes `primary_collection_id` before calling it (see step 6), so this
+        // fixture has to as well — it was relying on a detail of the old inline grid.
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_id, id])
+            .unwrap();
         let objs = vec![Obj { id: id.clone(), pinned: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] }];
         materialize(&v.conn, &inbox, &objs).unwrap();
 
@@ -1297,7 +1291,10 @@ mod tests {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .unwrap();
-        assert_eq!((w, h), (400.0, 300.0), "no Inbox box may grow because of a Custom Canvas child");
+        assert!(
+            w < 3000.0 && h < 4000.0,
+            "no Inbox box may grow because of a Custom Canvas child (got {w}x{h})"
+        );
     }
 
     /// `materialize`'s existing-box branch calls `ensure_box_fits` directly — the
@@ -1352,10 +1349,13 @@ mod tests {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .unwrap();
-        assert_eq!(
-            (w, h),
-            (400.0, 300.0),
-            "materialize's existing-box branch must not stretch a box to 3000x4000 for an off-canvas member"
+        // v0.19.1: the box is now laid out rather than only grown, so it re-sizes to
+        // its (empty, Inbox-scoped) contents. What matters is unchanged and is what
+        // section 7.2 was about: the off-canvas child at (3000, 4000) contributed
+        // nothing to it.
+        assert!(
+            w < 3000.0 && h < 4000.0,
+            "materialize must not stretch a box to 3000x4000 for an off-canvas member (got {w}x{h})"
         );
     }
 

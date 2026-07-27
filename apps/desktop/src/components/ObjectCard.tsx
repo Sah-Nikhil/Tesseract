@@ -96,7 +96,13 @@ export default function ObjectCard({
         </div>
       )}
       <div className="card-kind">
-        {o.pinned && <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
+        {/* v0.19.1: inside a box, the pin glyph marks a card the box is HOLDING
+            (`boxPlaced`), not one that is merely filed — every filed card is
+            `pinned` (membership, ADR-0002/D7), so showing that would put a pin on
+            every card in every box and tell the user nothing. */}
+        {(o.primaryCollectionId ? o.boxPlaced : o.pinned) && (
+          <Pin size={11} style={{ flexShrink: 0, color: "var(--accent-text)" }} />
+        )}
         <TypeIcon type={o.type} size={12} /> {o.type.replace("_", " ")}
         {/* v0.16.1: voice memos only — formatDuration is null for every
             other type, so the meta row is unchanged elsewhere. */}

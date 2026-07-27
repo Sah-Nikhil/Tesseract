@@ -48,6 +48,11 @@ The one Collection an Object is spatially placed under when Sync renders the Can
 Once a user manually places an Object in a Canvas box or manually edits its Tags, that Object's classification is pinned — Sync will never silently re-categorize it again. Sync only acts on Objects still in an AI-classified (unpinned) state.
 _Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the first sync reaches desktop) do **not** pin the Object — molding is part of *creating* the Object's first state, not a *user* re-editing an already-settled one. The moment a person actually touches its Tags, the normal rule above applies immediately.
 
+**Placement** (v0.19.1, ADR-0023):
+Where an Object sits *inside* the Canvas box it belongs to — as opposed to **Pinning**'s original question, *which* Collection it belongs to. A box arranges its members into a grid and resizes itself to fit them, automatically, on every add, removal, pin and Sync. Dropping a card in therefore pins its membership but hands its position to the box.
+**Pinning a card that is in a box is what claims its spot**: a pinned member is never re-arranged and the box sizes around it. Un-pinning hands it back to the grid; dragging it out drops the claim entirely. A plain drag inside the box makes no claim at all.
+_Avoid_: placed, held, locked (as separate user-facing ideas — there is one control, Pin, whose meaning inside a box is "hold this here"). Note that a card can be pinned for *membership* without its position being pinned — that is the internal `box_placed` distinction, deliberately invisible in the UI.
+
 **Sync**:
 The explicit, user-triggered process that re-scans the Inbox and Canvas, assigns Primary Collections to unpinned Objects, draws/labels Canvas boxes, and creates new Collections when it notices a cluster. The only process that mutates an Object's Primary Collection or Tags.
 _Avoid_: Organize, categorize (as a name for the process — use Sync)

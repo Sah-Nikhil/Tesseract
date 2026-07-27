@@ -135,7 +135,17 @@ pub(crate) fn restore_object_core(conn: &Connection, id: &str) -> Result<Tessera
             .map_err(|e| e.to_string())?;
         }
     }
-    fetch_one(conn, id)
+
+    // v0.18.4: trashing a member re-laid its box (`delete_object_core`), so restoring
+    // one has to put the card back into that layout — otherwise Restore (and Ctrl+Z on
+    // a delete) drops it into a box with no slot for it. v0.19.1: a full layout pass,
+    // not a grow, because the restored card needs a slot of its own; a pinned card
+    // keeps the position it had before it was trashed.
+    let restored = fetch_one(conn, id)?;
+    if let Some(cid) = &restored.primary_collection_id {
+        crate::commands::canvas::layout_box(conn, cid)?;
+    }
+    Ok(restored)
 }
 
 #[tauri::command]
@@ -353,6 +363,64 @@ mod tests {
     use crate::test_support::{make_object, TestVault};
 
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+    /// v0.18.4: trashing a member shrinks its box, and Restore (which is also what
+    /// Ctrl+Z on a delete runs) has to be able to put it back. Without the
+    /// `ensure_box_fits` on restore, the card comes back into a box too small for it.
+    #[test]
+    fn v0_18_4_trash_shrinks_the_box_and_restore_grows_it_back() {
+        let v = TestVault::new();
+        crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at, \
+                 canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h) \
+                 VALUES ('c1', 'Box', 'user', 0, 0, 0, 2000, 2000)",
+                [],
+            )
+            .unwrap();
+        let id = make_object(&v.conn, "note", "member");
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c1', pinned = 1, \
+                 canvas_x = 1500, canvas_y = 1500 WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+
+        crate::commands::objects::delete_object_core(&v.conn, &id).unwrap();
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(
+            (w, h),
+            (crate::sync::config::MIN_BOX_W, crate::sync::config::MIN_BOX_H),
+            "trashing the only member re-packs the box down to the floor"
+        );
+
+        restore_object_core(&v.conn, &id).unwrap();
+        // v0.19.1: the card comes back into the box's LAYOUT, not to the far corner it
+        // happened to occupy before being trashed — it was never pinned, so the box
+        // owns its position. What restore must guarantee is that it lands inside the
+        // box with room for it, which is what the grid slot is.
+        let (x, y): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [&id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let (w, h): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((x, y), (24.0, 64.0), "restored into the box's first slot");
+        assert!(w >= 240.0 + 24.0 && h >= 64.0 + 120.0, "and the box has room for it");
+    }
 
     #[test]
     fn v0_8_5_soft_delete_sets_deleted_at_and_bumps_modified_at() {

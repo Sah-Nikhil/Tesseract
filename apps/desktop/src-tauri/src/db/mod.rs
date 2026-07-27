@@ -36,6 +36,7 @@ const MIGRATION_0005: &str = include_str!("migrations/0005_voice_memo_title.sql"
 const MIGRATION_0006: &str = include_str!("migrations/0006_duration.sql");
 const MIGRATION_0007: &str = include_str!("migrations/0007_custom_canvas.sql");
 const MIGRATION_0008: &str = include_str!("migrations/0008_bookmark_comment.sql");
+const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -47,10 +48,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (6, MIGRATION_0006),
     (7, MIGRATION_0007),
     (8, MIGRATION_0008),
+    (9, MIGRATION_0009),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 8;
+pub(crate) const LATEST_VERSION: i64 = 9;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -235,12 +237,32 @@ mod tests {
             let v = TestVault::at_version(6);
             columns_of(&v.conn, "objects")
         };
+        // v0.19: bounded at 8, not `new()` — 0009 legitimately ADDs a column, so this
+        // test has to stop at the last version that claimed not to change the shape.
+        // What it still guards is 0007's *rebuild*, which is the dangerous kind.
         let after = {
-            let v = TestVault::new();
+            let v = TestVault::at_version(8);
             columns_of(&v.conn, "objects")
         };
         assert_eq!(before, after, "0007 must not change the column set of `objects`");
         assert_eq!(before.len(), 22);
+    }
+
+    /// v0.19: 0009 appends exactly one column and leaves the other 22 untouched — an
+    /// `ALTER TABLE ADD COLUMN`, not another rebuild.
+    #[test]
+    fn v0_19_migration_0009_appends_box_placed_only() {
+        let before = {
+            let v = TestVault::at_version(8);
+            columns_of(&v.conn, "objects")
+        };
+        let after = {
+            let v = TestVault::new();
+            columns_of(&v.conn, "objects")
+        };
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after[..before.len()], before[..], "existing columns keep name, type and order");
+        assert_eq!(after[before.len()].0, "box_placed");
     }
 
     fn columns_of(conn: &Connection, table: &str) -> Vec<(String, String)> {
@@ -476,12 +498,15 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 8);
+        assert_eq!(uv, 9);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
         // v0.18.2: migration 0008's extension table
         conn.query_row("SELECT count(*) FROM object_ext_bookmark", [], |r| r.get::<_, i64>(0)).unwrap();
+        // v0.19: migration 0009's layout-ownership flag
+        conn.query_row("SELECT count(*) FROM objects WHERE box_placed = 0", [], |r| r.get::<_, i64>(0))
+            .unwrap();
         conn.query_row("SELECT count(*) FROM object_embeddings_text", [], |r| r.get::<_, i64>(0)).unwrap();
 
         // v0.9: FTS5 index + search history are usable

@@ -76,3 +76,39 @@ export function hitTestBox<T extends Rect & { id: string }>(
   const found = boxes.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
   return found ? found.id : null;
 }
+
+/**
+ * v0.19: the fraction of a card that has to be inside a box for the box to claim it.
+ * An eighth — the user's number, and a forgiving one: you can drop a card mostly
+ * outside a box and it still files.
+ */
+export const BOX_CLAIM_FRACTION = 1 / 8;
+
+/**
+ * The first box that overlaps `card` by at least `BOX_CLAIM_FRACTION` of the card's
+ * own area, or null.
+ *
+ * Replaces the centre-point test for card drops (v0.19). A centre test means a card
+ * three-quarters inside a box does not file, which reads as the box refusing a card
+ * that is visibly in it — the drop target is the card's *overlap*, not one invisible
+ * pixel at its middle. `hitTestBox` above stays for genuine point queries.
+ *
+ * Same first-match-wins rule as `hitTestBox`, for the same reason: boxes don't
+ * overlap in practice, and picking a winner among overlapping boxes is a decision
+ * that deserves to be made explicitly rather than by argument order.
+ */
+export function hitTestBoxByOverlap<T extends Rect & { id: string }>(
+  boxes: readonly T[],
+  card: Rect,
+): string | null {
+  const area = card.w * card.h;
+  if (area <= 0) return null;
+  const needed = area * BOX_CLAIM_FRACTION;
+  const found = boxes.find((b) => {
+    const ox = Math.min(card.x + card.w, b.x + b.w) - Math.max(card.x, b.x);
+    const oy = Math.min(card.y + card.h, b.y + b.h) - Math.max(card.y, b.y);
+    if (ox <= 0 || oy <= 0) return false;
+    return ox * oy >= needed;
+  });
+  return found ? found.id : null;
+}

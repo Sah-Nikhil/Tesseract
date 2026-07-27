@@ -60,9 +60,20 @@ export default function CardContextMenu({
     >
       <button onClick={run(onOpen)}>{openLabel(o.type)}</button>
 
+      {/* v0.19.1 (ADR-0023): pinning means two different things depending on where
+          the card is, because "the user has decided about this card" means different
+          things there. Inside a box it holds the card's spot — the box arranges every
+          member it isn't holding. Loose on the canvas it is the original Sync
+          opt-out. The label says which, rather than leaving the user to find out. */}
       {onTogglePin && (
         <button onClick={run(onTogglePin)}>
-          {o.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
+          {o.primaryCollectionId
+            ? o.boxPlaced
+              ? "Un-pin (let the box arrange it)"
+              : "Pin in place (keep this spot)"
+            : o.pinned
+              ? "Un-pin (let Sync manage)"
+              : "Pin (keep here)"}
         </button>
       )}
 

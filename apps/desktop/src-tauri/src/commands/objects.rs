@@ -10,7 +10,8 @@ use uuid::Uuid;
 /// Column list, in the exact order `row_to_object` reads. Every query reuses this.
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
-    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms";
+    canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
+    box_placed";
 
 /// ADR-0004's fixed Object Type enum. **This list is the enforcement point.**
 ///
@@ -89,6 +90,9 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         ai_enriched_by: row.get(16)?,
         content_format: row.get(17)?,
         duration_ms: row.get(18)?,
+        // v0.19.1: read by the card menu, which shows "Pin"/"Unpin" for a card in a
+        // box based on whether the box is holding its position (ADR-0023).
+        box_placed: row.get::<_, i64>(19)? != 0,
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -618,12 +622,35 @@ pub(crate) fn delete_object_core(conn: &Connection, id: &str) -> Result<(), Stri
     let now = now_ms();
     let mut ids = vec![id.to_string()];
     ids.extend(crate::commands::canvas::descendant_object_ids(conn, id)?);
+
+    // v0.18.4: which boxes are about to lose a member — read BEFORE the soft-delete,
+    // because `compact_box` counts live members and a trashed one is already invisible
+    // to it. Deduped: trashing a Custom Canvas can take several members of the same
+    // Collection with it, and re-packing that box once is enough.
+    let mut affected: Vec<String> = Vec::new();
+    for oid in &ids {
+        let cid: Option<String> = conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [oid], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        if let Some(cid) = cid {
+            if !affected.contains(&cid) {
+                affected.push(cid);
+            }
+        }
+    }
+
     for oid in &ids {
         conn.execute(
             "UPDATE objects SET deleted_at = ?1, modified_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
             params![now, oid],
         )
         .map_err(|e| e.to_string())?;
+    }
+
+    for cid in &affected {
+        crate::commands::canvas::layout_box(conn, cid)?;
     }
     Ok(())
 }
@@ -634,11 +661,22 @@ pub fn delete_object(state: State<AppState>, id: String) -> Result<(), String> {
 }
 
 /// v0.4: pin / un-pin an Object for Sync (ADR-0002). Pinned ⇒ Sync never re-files it.
+///
+/// **v0.19.1 (ADR-0023): pinning also holds the card's spot inside its box.** This is
+/// now the ONLY gesture that does - a box arranges every unpinned member and sizes
+/// itself around the pinned ones. The two effects belong to one control on purpose:
+/// "I have decided about this card" is a single idea, and giving layout its own
+/// invisible second claim (v0.19 set it from any drag inside the box) produced cards
+/// that silently stopped moving with no way to tell why.
+///
+/// `set_box_placed` re-lays the card's box, so un-pinning returns the card to the grid
+/// immediately rather than at some later membership change.
 #[tauri::command]
 pub fn set_pinned(state: State<AppState>, id: String, pinned: bool) -> Result<(), String> {
     with_conn!(state, conn => {
         conn.execute("UPDATE objects SET pinned = ?1 WHERE id = ?2", params![pinned as i64, id])
             .map_err(|e| e.to_string())?;
+        crate::commands::canvas::set_box_placed(conn, &id, pinned)?;
         Ok(())
     })
 }

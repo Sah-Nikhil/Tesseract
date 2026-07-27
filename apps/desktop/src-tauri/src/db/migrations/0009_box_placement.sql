@@ -1,0 +1,50 @@
+-- Migration 0009 — Box placement (v0.19). user_version 8 -> 9.
+--
+-- Splits a concept that was doing two jobs at once.
+--
+-- `objects.pinned` (ADR-0002 / D7) means "Sync must never re-file this Object" —
+-- i.e. the user owns its **membership**. Filing a card into a box has always set it,
+-- and must keep setting it: without it the next Sync is free to cluster the card
+-- straight back out of the box you just dropped it in.
+--
+-- But `compact_box` (v0.18.4) also read `pinned` as "the user owns this card's
+-- **position**, don't re-grid it" — and those are not the same claim. Because every
+-- drop pins, a hand-filled box could never tidy itself: the box was full of cards it
+-- was forbidden to arrange. That is the "dragging a card in doesn't adjust anything"
+-- report this migration exists to fix.
+--
+-- `box_placed` is the second half, on its own:
+--   0 — the box owns this card's position. It is arranged into the box's grid on
+--       every add and every removal.
+--   1 — the user dragged this card to a specific spot INSIDE its box. The box works
+--       around it: never re-gridded, and the box stays big enough to contain it.
+--
+-- Orthogonal to `pinned` on purpose. A dropped card is `pinned = 1, box_placed = 0`
+-- (yours by membership, the box's by layout), which is the combination the old
+-- single flag could not express.
+--
+-- ============================================================================
+-- Cheap, like 0008 and unlike 0007
+-- ============================================================================
+-- `ALTER TABLE ... ADD COLUMN` with a NOT NULL DEFAULT rewrites no rows and touches
+-- no index, trigger or FK. None of 0007's rebuild hazards apply (see that file's
+-- header) — there is no DROP, so no implicit cascade for the runner's
+-- `foreign_keys = OFF` window to catch.
+--
+-- ============================================================================
+-- Why existing members backfill to 0 (the box re-flows once)
+-- ============================================================================
+-- Every card already in a box was dropped there, so under the old rule every one of
+-- them is `pinned = 1` — backfilling `box_placed = 1` to preserve appearances would
+-- reproduce exactly the bug this fixes, permanently, for every box that exists
+-- today. Leaving them at 0 means the first add or removal in each box tidies it into
+-- the grid, which is the behaviour that was asked for. Cards outside any box are
+-- unaffected either way: `compact_box` only ever looks at a Collection's members.
+--
+-- The cost is a one-time re-flow of existing boxes. It is recorded in
+-- KNOWN_ISSUES.md § v0.19 and called out in user_test.md, because it is the kind of
+-- thing that reads as data loss when it is only a layout change — no card leaves its
+-- box, nothing is deleted, and dragging any card to where you want it makes that
+-- position stick from then on.
+
+ALTER TABLE objects ADD COLUMN box_placed INTEGER NOT NULL DEFAULT 0;

@@ -278,6 +278,23 @@ pub fn update_object_position(
             params![x, y, id],
         )
         .map_err(|e| e.to_string())?;
+
+        // v0.19.1: a drag makes NO claim about layout. It used to mark the card
+        // "placed" if it landed inside its own box, which meant one ordinary drag
+        // silently froze a card forever - rejected by the user, and rightly.
+        //
+        // What a drag still does is enlarge the box if the card now sticks out of it:
+        // grow-only, so nothing else on the board moves as a side effect of you moving
+        // one card. The next membership change (or a pin) re-flows the grid, which is
+        // when an unpinned card returns to its slot.
+        let member_of: Option<String> = c
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        if let Some(cid) = member_of {
+            ensure_box_fits(c, &cid)?;
+        }
         Ok(())
     })
 }
@@ -355,26 +372,36 @@ pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Re
     })
 }
 
-/// v0.15.3: grow (never shrink, never reposition) a Collection's box so every
-/// current member fits, called from every member-add path (Board drag, Move-to/
-/// File-as, materialize's existing-box branch, mobile push, import approval). A
-/// no-op when the Collection has no bounds yet — `materialize`'s new-box branch
-/// owns initial sizing (ADR-0002 / D10: existing box bounds are only ever moved by
-/// the user; growth here only ever extends `w`/`h`, `x`/`y` are untouched).
+/// v0.19.1: the footprint a box reserves for one card of this type.
 ///
-/// **v0.17 §7.2 — Inbox-scoped.** A Collection box is an Inbox-only rendering (D14:
-/// `collections` has no `canvas_id`, so a box is structurally an Inbox concept), but
-/// a Custom Canvas child *may* still have a Primary Collection (ADR-0002). Both
-/// queries below therefore exclude members living on another Canvas — otherwise a
-/// child sitting at (3000, 4000) on its own board would stretch an Inbox box to
-/// 3000x4000 px, and Sync (`materialize`'s existing-box branch) would do it silently
-/// on every run. The helper resolves the Inbox itself rather than taking a
-/// `canvas_id` parameter: D14 already fixes boxes to the Inbox, so hard-coding that
-/// here is honest, and every existing call site stays untouched. No Inbox row yet
-/// ⇒ no predicate at all, i.e. exactly the pre-v0.17 behaviour.
-pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<(), String> {
-    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
-    let bounds: Option<(f64, f64, f64, f64)> = conn
+/// A card's real height is content-driven and only knowable after layout, which is a
+/// frame too late for a server-side layout pass. A single flat number (the old 200px
+/// `CELL_H`) is the crude answer and it is what made boxes look empty: a note card is
+/// ~110px tall, so every row wasted ~90px. Branching on the Object Type gets most of
+/// the way there for free, because the type is already in the row being laid out.
+///
+/// Grounded in `object-card.css`: `.card-drawing` is a fixed 150px, `img.card-image`
+/// caps at 260, a bookmark adds a thumbnail + optional comment block, and a bare
+/// title+snippet+kind row lands near 110. Over-estimating by ~10px is fine (a gap);
+/// under-estimating clips the row below, so each of these rounds up.
+fn nominal_card_h(kind: &str) -> f64 {
+    match kind {
+        "image" => 250.0,
+        "bookmark" => 220.0,
+        "canvas_drawing" | "custom_canvas" => 200.0,
+        "pdf" | "video" => 150.0,
+        "voice_memo" => 140.0,
+        "task" | "contact" => 100.0,
+        // note, idea, project, website, code_snippet, research_paper, and anything a
+        // later ADR-0004 revision adds.
+        _ => 120.0,
+    }
+}
+
+/// A Collection's box bounds, or `None` when it has no box yet (any of the four
+/// columns NULL - `materialize`'s new-box branch owns initial sizing).
+fn box_bounds(conn: &Connection, collection_id: &str) -> Result<Option<(f64, f64, f64, f64)>, String> {
+    Ok(conn
         .query_row(
             "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
             [collection_id],
@@ -392,60 +419,78 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
         .and_then(|(x, y, w, h)| match (x, y, w, h) {
             (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
             _ => None,
-        });
-    let Some((bx, by, bw, bh)) = bounds else { return Ok(()) };
+        }))
+}
 
-    // Grid-capacity floor: `cols` derived from the box's OWN current width, the same
-    // way `place_object_in_box_core` derives it — not `materialize`'s fixed 4, since a
-    // narrower (or user-resized) box genuinely fits fewer columns and needs more rows
-    // to hold the same member count. This keeps the two grid layouts from disagreeing
-    // about capacity (was a hardcoded-4-vs-derived-1 mismatch pre-v0.15.3-fix). Since
-    // `cols` comes from `bw` itself, `w_grid` (below) is always <= `bw` — the grid
-    // floor alone never widens a box, only the position floor (below) can.
-    let cols = ((bw - 2.0 * config::BOX_PAD) / config::CELL_W).floor().max(1.0) as i64;
-    let unpinned_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL \
-             AND pinned = 0 AND (?2 IS NULL OR canvas_id IS NULL OR canvas_id = ?2)",
-            params![collection_id, inbox],
-            |r| r.get(0),
+/// One member of a box, in the terms layout cares about.
+struct Member {
+    id: String,
+    kind: String,
+    /// `box_placed` - the user pinned this card, so the box holds it in place and
+    /// sizes around it. NOT `pinned`: filing a card sets `pinned = 1` for membership
+    /// (ADR-0002/D7), so reading that here would mark every member held and the box
+    /// would arrange nothing at all.
+    held: bool,
+    x: Option<f64>,
+    y: Option<f64>,
+}
+
+/// A box's members, Inbox-scoped and in a stable order.
+///
+/// **Inbox-scoped** for the reason v0.17 section 7.2 gives (D14: `collections` has no
+/// `canvas_id`, so a box is structurally an Inbox concept, but a Custom Canvas child
+/// *may* still have a Primary Collection per ADR-0002). A child sitting at (3000,
+/// 4000) on its own board must neither be re-gridded into an Inbox box nor stretch it
+/// to 3000x4000. No Inbox row yet means no predicate, i.e. the pre-v0.17 behaviour.
+///
+/// Ordered by id - UUIDv7, so creation order, and the same order `materialize` sorts
+/// by. Two layout passes must not shuffle the same cards differently.
+fn box_members(
+    conn: &Connection,
+    collection_id: &str,
+    inbox: &Option<String>,
+) -> Result<Vec<Member>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, type, box_placed, canvas_x, canvas_y FROM objects \
+             WHERE primary_collection_id = ?1 AND deleted_at IS NULL \
+             AND (?2 IS NULL OR canvas_id IS NULL OR canvas_id = ?2) ORDER BY id",
         )
         .map_err(|e| e.to_string())?;
-    // i64 has no stable `div_ceil`; manual ceiling division (usize's `div_ceil` is
-    // used elsewhere in this codebase where the count is already a `usize`).
-    let rows_needed = if unpinned_count > 0 { (unpinned_count + cols - 1) / cols } else { 0 };
-    let w_grid = cols as f64 * config::CELL_W + 2.0 * config::BOX_PAD;
-    let h_grid = rows_needed as f64 * config::CELL_H + config::HEADER + 2.0 * config::BOX_PAD;
-
-    // Position floor: bounding rect of every member's actual `canvas_x/y` (covers
-    // pinned/dragged members sitting near an edge). Box-relative and extended only
-    // right/down — members are always dropped inside current bounds, so x/y stay.
-    let (mut positions_w, mut positions_h) = (0.0f64, 0.0f64);
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT canvas_x, canvas_y FROM objects WHERE primary_collection_id = ?1 \
-                 AND deleted_at IS NULL AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL \
-                 AND (?2 IS NULL OR canvas_id IS NULL OR canvas_id = ?2)",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![collection_id, inbox], |r| {
-                Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
+    let rows = stmt
+        .query_map(params![collection_id, inbox], |r| {
+            Ok(Member {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                held: r.get::<_, i64>(2)? != 0,
+                x: r.get(3)?,
+                y: r.get(4)?,
             })
-            .map_err(|e| e.to_string())?;
-        for row in rows {
-            let (x, y) = row.map_err(|e| e.to_string())?;
-            let right = (x - bx) + config::CELL_W + config::BOX_PAD;
-            let bottom = (y - by) + config::CELL_H + config::BOX_PAD;
-            positions_w = positions_w.max(right);
-            positions_h = positions_h.max(bottom);
-        }
-    }
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
 
-    let new_w = bw.max(w_grid).max(positions_w);
-    let new_h = bh.max(h_grid).max(positions_h);
-    if new_w > bw || new_h > bh {
+/// The box size that contains every member *where it currently sits*, in box-relative
+/// terms. Moves nothing. Shared by the grow-only and the arranging path so the two can
+/// never disagree about what "this card sticks out to here" means.
+fn measure_members(members: &[Member], bx: f64, by: f64) -> (f64, f64) {
+    let (mut w, mut h) = (0.0f64, 0.0f64);
+    for m in members {
+        let (Some(x), Some(y)) = (m.x, m.y) else { continue };
+        w = w.max((x - bx) + config::CARD_W + config::BOX_PAD);
+        h = h.max((y - by) + nominal_card_h(&m.kind) + config::BOX_PAD);
+    }
+    (w, h)
+}
+
+fn write_box_size(
+    conn: &Connection,
+    collection_id: &str,
+    (bw, bh): (f64, f64),
+    (new_w, new_h): (f64, f64),
+) -> Result<(), String> {
+    if (new_w - bw).abs() > f64::EPSILON || (new_h - bh).abs() > f64::EPSILON {
         conn.execute(
             "UPDATE collections SET canvas_box_w = ?1, canvas_box_h = ?2 WHERE id = ?3",
             params![new_w, new_h, collection_id],
@@ -453,6 +498,93 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
         .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// v0.15.3: grow (never shrink, never reposition, never re-arrange) a Collection's box
+/// so every member fits where it already is.
+///
+/// The conservative half of box sizing, for callers that must not move a user's cards
+/// as a side effect of something they did not do on the canvas: a mobile push landing
+/// on an already-filed Object, an approved import placement, an Insight action, and a
+/// plain drag *within* a box. Membership changes use `layout_box` instead.
+///
+/// A no-op when the Collection has no bounds yet - `materialize`'s new-box branch owns
+/// initial sizing (ADR-0002 / D10: `x`/`y` are only ever moved by the user).
+pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)? else { return Ok(()) };
+    let members = box_members(conn, collection_id, &inbox)?;
+    let (content_w, content_h) = measure_members(&members, bx, by);
+    write_box_size(conn, collection_id, (bw, bh), (bw.max(content_w), bh.max(content_h)))
+}
+
+/// v0.19.1 (ADR-0023): lay a box out and size it to what it holds. The automatic half.
+///
+/// Runs on every membership change, in both directions, plus pin/unpin and Sync - a
+/// box that only grows is a high-water mark, not a container.
+///
+/// ```text
+///   +- header ---------------------------+
+///   | +------+ +------+ +------+ +------+|   MAX_COLS cards per row,
+///   | | card | | card | | card | | card ||   CARD_W wide + CARD_GAP,
+///   | +------+ +------+ +------+ +------+|   each row as tall as its
+///   | +------+                           |   tallest card's type.
+///   | | card |                           |
+///   | +------+                           |
+///   +------------------------------------+
+/// ```
+///
+/// Three rules, all the user's:
+///   1. **Pinned means held.** A pinned member keeps its exact position and the box
+///      sizes around it; everything else is flowed into the grid. Pinning is the ONLY
+///      way to fix a card's spot - v0.19's "any drag inside the box freezes the card"
+///      was rejected outright, and `box_placed` now moves only with `set_pinned`.
+///   2. **No square constraint.** Cards fill a row up to `MAX_COLS`, then wrap. The
+///      box's width is therefore stable at 4 columns instead of oscillating between
+///      tall and wide as the count changes, which is what "squarest box" produced.
+///   3. **The box hugs its cards**, using the real 240px card width and a per-type
+///      nominal height rather than Sync's 300x200 canvas cell.
+///
+/// `x`/`y` are never touched (D10) - a box tightens toward its own top-left corner.
+pub(crate) fn layout_box(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
+    let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)? else { return Ok(()) };
+
+    let mut members = box_members(conn, collection_id, &inbox)?;
+
+    // Flow the unpinned ones. Held (pinned) cards are skipped entirely - they are not
+    // laid out, they are laid out *around*.
+    let flowing: Vec<usize> = (0..members.len()).filter(|&i| !members[i].held).collect();
+    let cols = config::MAX_COLS.min(flowing.len().max(1));
+
+    let mut y_cursor = by + config::HEADER + config::BOX_PAD;
+    let mut content_w = 0.0f64;
+    for row in flowing.chunks(cols) {
+        let row_h = row.iter().map(|&i| nominal_card_h(&members[i].kind)).fold(0.0f64, f64::max);
+        for (col, &i) in row.iter().enumerate() {
+            let x = bx + config::BOX_PAD + col as f64 * (config::CARD_W + config::CARD_GAP);
+            conn.execute(
+                "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+                params![x, y_cursor, members[i].id],
+            )
+            .map_err(|e| e.to_string())?;
+            // Keep the in-memory copy true, so the measure below sees the new layout.
+            members[i].x = Some(x);
+            members[i].y = Some(y_cursor);
+            content_w = content_w.max((x - bx) + config::CARD_W + config::BOX_PAD);
+        }
+        y_cursor += row_h + config::CARD_GAP;
+    }
+
+    // The trailing gap after the last row is not content; the bottom pad is.
+    let flowed_h =
+        if flowing.is_empty() { 0.0 } else { (y_cursor - config::CARD_GAP + config::BOX_PAD) - by };
+
+    // ...then let the held cards enlarge it if they stick out further.
+    let (measured_w, measured_h) = measure_members(&members, bx, by);
+    let new_w = content_w.max(measured_w).max(config::MIN_BOX_W);
+    let new_h = flowed_h.max(measured_h).max(config::MIN_BOX_H);
+    write_box_size(conn, collection_id, (bw, bh), (new_w, new_h))
 }
 
 /// The single write path for canvas membership: set (or clear) the Primary Collection
@@ -463,13 +595,76 @@ pub(crate) fn assign_to_collection_core(
     object_id: &str,
     collection_id: Option<&str>,
 ) -> Result<(), String> {
+    // v0.18.4: read the OLD membership first — this is the only place that knows a
+    // box just lost a member, and before now it threw that away. Dragging a card out
+    // of a box grew nothing and shrank nothing, so an emptied box stayed full-size.
+    let previous: Option<String> = conn
+        .query_row(
+            "SELECT primary_collection_id FROM objects WHERE id = ?1",
+            [object_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+
+    let changed = previous.as_deref() != collection_id;
+
+    // v0.19.1: filing hands the card's LAYOUT to the box (`box_placed = 0`), so the
+    // pass below can flow it into the grid. `pinned` stays 1 for membership - it is
+    // what stops the next Sync re-filing the card straight back out of the box you
+    // just dropped it in (ADR-0002/D7).
+    //
+    // The two are separate columns because they answer different questions, but only
+    // ONE gesture now sets `box_placed`: pinning (`set_pinned`). v0.19 also set it
+    // from any drag that ended inside the box, which the user rejected - a drag is
+    // how you move a card, not how you make a claim about it.
     conn.execute(
-        "UPDATE objects SET primary_collection_id = ?1, pinned = 1 WHERE id = ?2",
+        "UPDATE objects SET primary_collection_id = ?1, pinned = 1, box_placed = 0 WHERE id = ?2",
         params![collection_id, object_id],
     )
     .map_err(|e| e.to_string())?;
+
     if let Some(cid) = collection_id {
-        ensure_box_fits(conn, cid)?;
+        // Lay out, not merely grow: a dropped card takes a slot and the box re-sizes
+        // around its new contents.
+        layout_box(conn, cid)?;
+    }
+    // Destination first, then the source: a card moved between boxes is never
+    // momentarily outside both.
+    if changed {
+        if let Some(prev) = previous {
+            layout_box(conn, &prev)?;
+        }
+    }
+    Ok(())
+}
+
+/// v0.19.1: **pinning is the only way to hold a card's spot inside a box.**
+///
+/// Called from `set_pinned` and nowhere else. v0.19 also set this from any drag that
+/// ended inside the box; the user rejected that outright - dragging is how you move a
+/// card, not how you declare that it must never move again. So the claim is now made
+/// by the one gesture that already means "I have decided about this card".
+///
+/// Re-lays the card's box straight after, because un-pinning has to hand the card back
+/// to the grid immediately rather than at some later membership change.
+pub(crate) fn set_box_placed(conn: &Connection, object_id: &str, placed: bool) -> Result<(), String> {
+    conn.execute(
+        "UPDATE objects SET box_placed = ?1 WHERE id = ?2",
+        params![placed as i64, object_id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let cid: Option<String> = conn
+        .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [object_id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    if let Some(cid) = cid {
+        layout_box(conn, &cid)?;
     }
     Ok(())
 }
@@ -671,78 +866,28 @@ pub fn delete_collection(state: State<AppState>, id: String, unpin_members: bool
     conn!(state, c => { delete_collection_core(c, &id, unpin_members) })
 }
 
-/// v0.8 §5.4 / §8 item 3: Folder-view "Move to…" has no drag gesture to derive a
-/// canvas position from (unlike a Board drag, which calls `update_object_position`
-/// itself). Grid-packs the Object into its new Collection's box so a Canvas visit
-/// afterward shows it inside the box, without touching `assign_to_collection` (D2's
-/// single write path for membership stays exactly as the v0.3 Board drag left it).
-/// A no-op if the Collection has no box yet, or `collection_id` is None (Unfiled).
+/// Grid the Move-to / File-as target's box, so an Object filed from the Folder view
+/// lands where the Board would have put it.
+///
+/// v0.19.1: this used to compute a slot for the one Object by counting the box's
+/// existing members. It is now simply the box's own layout pass - `assign_to_collection`
+/// has already run (D2's single membership write path), so the Object is a member and
+/// `layout_box` places it along with everything else, under one set of rules instead of
+/// two that had to be kept in agreement.
+///
+/// v0.17 section 7.2: still a no-op for a Custom Canvas child. ADR-0002 lets such a
+/// child have a Primary Collection, but D14 says it is not rendered in that
+/// Collection's Inbox box, so it must not be dragged into one by a filing action.
 pub(crate) fn place_object_in_box_core(
     conn: &Connection,
     object_id: &str,
     collection_id: Option<&str>,
 ) -> Result<(), String> {
     let Some(collection_id) = collection_id else { return Ok(()) };
-
-    // v0.17 §7.2: a Custom Canvas child may have a Primary Collection (ADR-0002 —
-    // Folders must not lie), but it is NOT rendered in that Collection's Inbox box
-    // (D14), so grid-packing it into the box's coordinates would teleport it on its
-    // own board. Reached from the Folder view's "Move to…" and File-as-Collection,
-    // both of which can target a Custom Canvas child.
     if !is_on_inbox(conn, object_id).map_err(|e| e.to_string())? {
         return Ok(());
     }
-
-    // v0.15.3: grow BEFORE computing the slot, so the slot below always lands
-    // inside the (possibly just-grown) box — `assign_to_collection` already ran by
-    // the time Move-to/File-as calls this (D2's single membership write path), so
-    // `collection_id`'s member count already reflects this object.
-    ensure_box_fits(conn, collection_id)?;
-
-    let bounds: Option<(f64, f64, f64, f64)> = conn
-        .query_row(
-            "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
-            [collection_id],
-            |r| {
-                Ok((
-                    r.get::<_, Option<f64>>(0)?,
-                    r.get::<_, Option<f64>>(1)?,
-                    r.get::<_, Option<f64>>(2)?,
-                    r.get::<_, Option<f64>>(3)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .and_then(|(x, y, w, h)| match (x, y, w, h) {
-            (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
-            _ => None,
-        });
-    let Some((bx, by, bw, _bh)) = bounds else { return Ok(()) };
-
-    // The canvas predicate is defence in depth — the early return above already
-    // guarantees `object_id` is Inbox-bound, but a sibling member sitting on a
-    // Custom Canvas must not consume a slot in this box's grid either.
-    let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
-    let member_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL \
-             AND id != ?2 AND (?3 IS NULL OR canvas_id IS NULL OR canvas_id = ?3)",
-            params![collection_id, object_id, inbox],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    let cols = ((bw - 2.0 * config::BOX_PAD) / config::CELL_W).floor().max(1.0) as i64;
-    let col = member_count % cols;
-    let row = member_count / cols;
-    let x = bx + config::BOX_PAD + (col as f64) * config::CELL_W;
-    let y = by + config::HEADER + config::BOX_PAD + (row as f64) * config::CELL_H;
-    conn.execute(
-        "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
-        params![x, y, object_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    layout_box(conn, collection_id)
 }
 
 #[tauri::command]
@@ -1579,46 +1724,21 @@ mod tests {
         .unwrap();
     }
 
+    /// `ensure_box_fits` is the conservative half: it grows a box so nothing sticks
+    /// out, and it moves NOTHING. v0.19.1 dropped its old grid-capacity floor (rows
+    /// needed x CELL_H) along with the cell fiction — `layout_box` is what decides how
+    /// many rows there are, and it sizes the box itself.
     #[test]
-    fn v0_15_3_ensure_box_fits_grows_on_assign_beyond_capacity() {
+    fn v0_15_3_ensure_box_fits_grows_without_moving_anything() {
         let v = TestVault::new();
-        // A 4-col-wide box (`cols` is now derived from `bw` itself, matching
-        // `place_object_in_box_core` — not a hardcoded 4) with deliberately
-        // insufficient height: 5 members need 2 rows, the stored height fits none.
-        let bw = 4.0 * crate::sync::config::CELL_W + 2.0 * crate::sync::config::BOX_PAD;
-        make_box(&v.conn, "c1", 0.0, 0.0, bw, 50.0);
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 300.0, 200.0);
 
-        // 5 unpinned members > one 4-col row's worth ⇒ needs 2 rows.
-        for i in 0..5 {
-            let obj = make_object(&v.conn, "note", &format!("N{i}"));
-            assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
-            // assign_to_collection_core always pins (D7) — un-pin so this test's
-            // members count toward the grid-capacity floor, not the position floor.
-            v.conn.execute("UPDATE objects SET pinned = 0 WHERE id = ?1", [&obj]).unwrap();
-        }
-        ensure_box_fits(&v.conn, "c1").unwrap();
-
-        let (w, h): (f64, f64) = v
-            .conn
-            .query_row(
-                "SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        let expected_h = 2.0 * crate::sync::config::CELL_H + crate::sync::config::HEADER + 2.0 * crate::sync::config::BOX_PAD;
-        assert_eq!(w, bw, "the grid floor alone never widens a box (cols is derived from bw itself)");
-        assert_eq!(h, expected_h, "height grows to fit 2 rows (5 members / 4 cols)");
-    }
-
-    #[test]
-    fn v0_15_3_ensure_box_fits_encloses_far_positioned_pinned_member() {
-        let v = TestVault::new();
-        make_box(&v.conn, "c1", 0.0, 0.0, 100.0, 100.0);
-        let obj = make_object(&v.conn, "note", "far");
+        // A member sitting well past the box's bottom-right corner.
+        let obj = make_object(&v.conn, "note", "outlier");
         v.conn
             .execute(
-                "UPDATE objects SET primary_collection_id = 'c1', pinned = 1, canvas_x = 500, canvas_y = 700 \
+                "UPDATE objects SET primary_collection_id = 'c1', canvas_x = 600, canvas_y = 500 \
                  WHERE id = ?1",
                 [&obj],
             )
@@ -1626,14 +1746,52 @@ mod tests {
 
         ensure_box_fits(&v.conn, "c1").unwrap();
 
-        let (w, h): (f64, f64) = v
-            .conn
-            .query_row("SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = 'c1'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+        assert_eq!(pos_of(&v.conn, &obj), (600.0, 500.0), "grow-only must never re-position a card");
+        let (w, h) = box_wh(&v.conn, "c1");
+        assert_eq!(w, 600.0 + config::CARD_W + config::BOX_PAD, "wide enough to contain it");
+        assert_eq!(h, 500.0 + 120.0 + config::BOX_PAD, "and tall enough, at the note's nominal height");
+    }
+
+    /// A member with no canvas position at all contributes nothing to sizing — there
+    /// is no "capacity" notion left, only where cards actually are.
+    #[test]
+    fn v0_15_3_ensure_box_fits_ignores_members_with_no_position() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 300.0, 200.0);
+        for i in 0..5 {
+            let obj = make_object(&v.conn, "note", &format!("N{i}"));
+            v.conn
+                .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&obj])
+                .unwrap();
+        }
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        assert_eq!(box_wh(&v.conn, "c1"), (300.0, 200.0), "nothing to enclose, nothing to grow for");
+    }
+
+    /// A held (pinned) member parked far from the box's corner still has to fit.
+    #[test]
+    fn v0_15_3_ensure_box_fits_encloses_far_positioned_pinned_member() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 100.0, 100.0);
+        let obj = make_object(&v.conn, "note", "far");
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c1', pinned = 1, box_placed = 1,                  canvas_x = 500, canvas_y = 700 WHERE id = ?1",
+                [&obj],
+            )
             .unwrap();
-        assert!(w >= 500.0 + crate::sync::config::CELL_W, "box must widen to enclose the far pinned member");
-        assert!(h >= 700.0 + crate::sync::config::CELL_H, "box must heighten to enclose the far pinned member");
+
+        ensure_box_fits(&v.conn, "c1").unwrap();
+
+        let (w, h) = box_wh(&v.conn, "c1");
+        // v0.19.1: the card's own footprint (240 wide, 120 nominal tall for a note),
+        // not a 300x200 Sync cell.
+        assert!(w >= 500.0 + config::CARD_W, "box must widen to enclose the far pinned member");
+        assert!(h >= 700.0 + 120.0, "box must heighten to enclose the far pinned member");
     }
 
     #[test]
@@ -1798,6 +1956,310 @@ mod tests {
             .unwrap();
         assert_eq!(w, 400.0, "a Custom Canvas child must never widen an Inbox box");
         assert_eq!(h, 300.0, "a Custom Canvas child must never heighten an Inbox box");
+    }
+
+    // --- v0.19.1: layout_box — the box lays itself out and hugs its cards ---
+
+    fn box_wh(conn: &Connection, id: &str) -> (f64, f64) {
+        conn.query_row(
+            "SELECT canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    fn pos_of(conn: &Connection, id: &str) -> (f64, f64) {
+        conn.query_row("SELECT canvas_x, canvas_y FROM objects WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    }
+
+    fn placed_flag(conn: &Connection, id: &str) -> i64 {
+        conn.query_row("SELECT box_placed FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// Fill a box with `n` notes, filed the way the Board files them.
+    fn fill_box(conn: &Connection, cid: &str, n: usize) -> Vec<String> {
+        let mut ids = Vec::new();
+        for i in 0..n {
+            let obj = make_object(conn, "note", &format!("N{i}"));
+            assign_to_collection_core(conn, &obj, Some(cid)).unwrap();
+            ids.push(obj);
+        }
+        ids
+    }
+
+    /// The width one row of `cols` cards needs. Cards are the real 240px wide with a
+    /// 20px gap — NOT v0.19's 300px Sync cell, which is what left a box ~40% empty.
+    fn row_w(cols: usize) -> f64 {
+        (cols - 1) as f64 * (config::CARD_W + config::CARD_GAP) + config::CARD_W + 2.0 * config::BOX_PAD
+    }
+
+    #[test]
+    fn v0_19_1_box_hugs_its_cards_rather_than_sync_cells() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        fill_box(&v.conn, "c1", 1);
+
+        let (w, h) = box_wh(&v.conn, "c1");
+        // One note card: 240 + padding either side, and 120 of nominal height under
+        // the header. The old engine sized this box 480x360.
+        assert_eq!(w, config::CARD_W + 2.0 * config::BOX_PAD);
+        assert_eq!(h, config::HEADER + 2.0 * config::BOX_PAD + 120.0);
+        assert!(w < 480.0 && h < 360.0, "must be smaller than the old fixed floor");
+    }
+
+    /// No square constraint any more (the user rejected it): cards fill a row up to
+    /// MAX_COLS and then wrap, so the box widens predictably instead of oscillating
+    /// between tall and wide as the count changes.
+    #[test]
+    fn v0_19_1_cards_fill_a_row_then_wrap() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 480.0, 360.0);
+
+        let ids = fill_box(&v.conn, "c1", 2);
+        assert_eq!(box_wh(&v.conn, "c1").0, row_w(2), "two cards sit side by side, not stacked");
+        assert_eq!(pos_of(&v.conn, &ids[1]).1, pos_of(&v.conn, &ids[0]).1, "...on the same row");
+
+        let ids = fill_box(&v.conn, "c1", 3); // 5 members now
+        assert_eq!(box_wh(&v.conn, "c1").0, row_w(config::MAX_COLS), "capped at MAX_COLS");
+        // The 5th card wrapped to a second row.
+        assert!(pos_of(&v.conn, ids.last().unwrap()).1 > pos_of(&v.conn, &ids[0]).1);
+    }
+
+    #[test]
+    fn v0_19_1_rows_are_as_tall_as_their_tallest_card() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 480.0, 360.0);
+
+        // A box of notes (120) is shorter than a box of images (250), same count.
+        fill_box(&v.conn, "c1", 2);
+        let notes_h = box_wh(&v.conn, "c1").1;
+
+        let img = make_object(&v.conn, "image", "photo");
+        assign_to_collection_core(&v.conn, &img, Some("c1")).unwrap();
+        let mixed_h = box_wh(&v.conn, "c1").1;
+        assert!(mixed_h > notes_h, "an image card makes its row taller ({notes_h} -> {mixed_h})");
+    }
+
+    #[test]
+    fn v0_19_1_removing_a_card_re_flows_and_shrinks() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 480.0, 360.0);
+        let ids = fill_box(&v.conn, "c1", 6);
+        let (w6, h6) = box_wh(&v.conn, "c1");
+        assert_eq!(w6, row_w(config::MAX_COLS));
+
+        for id in ids.iter().take(4) {
+            assign_to_collection_core(&v.conn, id, None).unwrap();
+        }
+
+        let (w2, h2) = box_wh(&v.conn, "c1");
+        assert_eq!(w2, row_w(2), "two survivors need two columns");
+        assert!(h2 < h6, "and one row instead of two");
+        assert!(w2 < w6);
+    }
+
+    #[test]
+    fn v0_19_1_emptying_a_box_stops_at_one_card_of_space() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 3);
+        for id in &ids {
+            assign_to_collection_core(&v.conn, id, None).unwrap();
+        }
+
+        assert_eq!(
+            box_wh(&v.conn, "c1"),
+            (config::MIN_BOX_W, config::MIN_BOX_H),
+            "an emptied box is one card big, not a 480x360 slab"
+        );
+    }
+
+    #[test]
+    fn v0_19_1_layout_never_moves_the_box() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 50.0, 75.0, 2000.0, 2000.0);
+        fill_box(&v.conn, "c1", 3);
+
+        let (x, y): (f64, f64) = v
+            .conn
+            .query_row("SELECT canvas_box_x, canvas_box_y FROM collections WHERE id = 'c1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((x, y), (50.0, 75.0), "only the user moves a box (D10)");
+    }
+
+    #[test]
+    fn v0_19_1_layout_noop_when_the_collection_has_no_box() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'A', 'user', 0)", [])
+            .unwrap();
+
+        layout_box(&v.conn, "c1").unwrap();
+
+        let w: Option<f64> = v
+            .conn
+            .query_row("SELECT canvas_box_w FROM collections WHERE id = 'c1'", [], |r| r.get(0))
+            .unwrap();
+        assert!(w.is_none(), "a Collection with no box must not gain one by being laid out");
+    }
+
+    /// v0.17 section 7.2 in both directions: a Custom Canvas child sharing the
+    /// Collection is neither re-gridded into the Inbox box nor allowed to inflate it.
+    #[test]
+    fn v0_19_1_layout_ignores_custom_canvas_children() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let (_, canvas) = make_custom_canvas(&v.conn, "Marathon", &inbox);
+
+        let child = make_object(&v.conn, "note", "child");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = 3000, canvas_y = 4000, \
+                 primary_collection_id = 'c1', pinned = 0 WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+
+        layout_box(&v.conn, "c1").unwrap();
+
+        assert_eq!(pos_of(&v.conn, &child), (3000.0, 4000.0), "not laid out by an Inbox box");
+        assert_eq!(box_wh(&v.conn, "c1"), (config::MIN_BOX_W, config::MIN_BOX_H), "nor holding it open");
+    }
+
+    // --- v0.19.1: pinning is the ONLY thing that holds a card's spot ---
+
+    /// The correction the user asked for: v0.19 froze a card whenever a drag happened
+    /// to end inside its box. A drag is how you move a card, not how you claim a spot.
+    #[test]
+    fn v0_19_1_a_plain_drag_inside_the_box_does_not_freeze_the_card() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 2);
+
+        // Move card A by hand to somewhere else inside the box, as a drag would.
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 900, canvas_y = 700 WHERE id = ?1", [&ids[0]])
+            .unwrap();
+        assert_eq!(placed_flag(&v.conn, &ids[0]), 0, "a move makes no claim");
+
+        // ...so the next layout pass flows it back into the grid.
+        layout_box(&v.conn, "c1").unwrap();
+        assert_eq!(pos_of(&v.conn, &ids[0]), (config::BOX_PAD, config::HEADER + config::BOX_PAD));
+    }
+
+    #[test]
+    fn v0_19_1_pinning_holds_a_card_and_the_box_sizes_around_it() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 2);
+
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 900, canvas_y = 700 WHERE id = ?1", [&ids[0]])
+            .unwrap();
+        set_box_placed(&v.conn, &ids[0], true).unwrap();
+        v.conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [&ids[0]]).unwrap();
+
+        // A later membership change re-flows everything else, and must leave this one.
+        let extra = make_object(&v.conn, "note", "late arrival");
+        assign_to_collection_core(&v.conn, &extra, Some("c1")).unwrap();
+
+        assert_eq!(pos_of(&v.conn, &ids[0]), (900.0, 700.0), "a pinned card is where you pinned it");
+        let (w, h) = box_wh(&v.conn, "c1");
+        assert!(w >= 900.0 + config::CARD_W && h >= 700.0 + 120.0, "the box sizes around it");
+    }
+
+    #[test]
+    fn v0_19_1_unpinning_hands_the_card_back_to_the_grid_immediately() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 1);
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 900, canvas_y = 700, pinned = 1 WHERE id = ?1", [&ids[0]])
+            .unwrap();
+        set_box_placed(&v.conn, &ids[0], true).unwrap();
+
+        v.conn.execute("UPDATE objects SET pinned = 0 WHERE id = ?1", [&ids[0]]).unwrap();
+        set_box_placed(&v.conn, &ids[0], false).unwrap();
+
+        assert_eq!(
+            pos_of(&v.conn, &ids[0]),
+            (config::BOX_PAD, config::HEADER + config::BOX_PAD),
+            "back into slot one, without waiting for some later membership change"
+        );
+        assert_eq!(box_wh(&v.conn, "c1"), (config::MIN_BOX_W, config::MIN_BOX_H));
+    }
+
+    /// Filing pins MEMBERSHIP (so Sync can't re-file it) but leaves LAYOUT to the box.
+    /// That combination is why the two flags are separate columns.
+    #[test]
+    fn v0_19_1_filing_pins_membership_but_not_position() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let obj = make_object(&v.conn, "note", "dropped");
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 1700, canvas_y = 1900 WHERE id = ?1", [&obj])
+            .unwrap();
+
+        assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
+
+        let pinned: i64 =
+            v.conn.query_row("SELECT pinned FROM objects WHERE id = ?1", [&obj], |r| r.get(0)).unwrap();
+        assert_eq!(pinned, 1, "Sync must not re-file a hand-placed card (ADR-0002/D7)");
+        assert_eq!(placed_flag(&v.conn, &obj), 0, "but the box owns where it sits");
+        assert_eq!(
+            pos_of(&v.conn, &obj),
+            (config::BOX_PAD, config::HEADER + config::BOX_PAD),
+            "so it takes a slot rather than staying where it was dropped"
+        );
+    }
+
+    #[test]
+    fn v0_19_1_leaving_a_box_clears_the_pin_claim_on_layout() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 1);
+        set_box_placed(&v.conn, &ids[0], true).unwrap();
+
+        assign_to_collection_core(&v.conn, &ids[0], None).unwrap();
+
+        assert_eq!(placed_flag(&v.conn, &ids[0]), 0, "out of the box, out of the claim");
+    }
+
+    #[test]
+    fn v0_19_1_moving_between_boxes_lays_out_both() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        make_box(&v.conn, "c2", 3000.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 2);
+
+        assign_to_collection_core(&v.conn, &ids[0], Some("c2")).unwrap();
+
+        assert_eq!(box_wh(&v.conn, "c1"), (config::MIN_BOX_W, config::MIN_BOX_H), "source re-flows");
+        assert_eq!(box_wh(&v.conn, "c2"), (config::MIN_BOX_W, config::MIN_BOX_H), "destination too");
+        assert_eq!(
+            pos_of(&v.conn, &ids[0]),
+            (3000.0 + config::BOX_PAD, config::HEADER + config::BOX_PAD),
+            "and the mover lands in its new box's first slot"
+        );
     }
 
     #[test]

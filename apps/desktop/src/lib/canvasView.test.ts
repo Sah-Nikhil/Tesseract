@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import {
   clientToWorld,
   DEFAULT_ZOOM_RANGE,
+  BOX_CLAIM_FRACTION,
   hitTestBox,
+  hitTestBoxByOverlap,
   worldToClient,
   zoomAtCursor,
   type Rect,
@@ -116,5 +118,54 @@ describe("v0_17 canvasView", () => {
       { id: "inner", x: 100, y: 100, w: 50, h: 50 },
     ];
     expect(hitTestBox(boxes, 120, 120)).toBe("outer");
+  });
+});
+
+// v0.19: the card-drop rule. A box claims a card once an eighth of the card overlaps
+// it, replacing the centre-point test — a card three-quarters inside a box that
+// refused to file read as the box being broken.
+describe("v0_19 hitTestBoxByOverlap", () => {
+  const boxes: (Rect & { id: string })[] = [{ id: "b1", x: 0, y: 0, w: 480, h: 360 }];
+  const CARD = { w: 240, h: 160 };
+
+  test("v0_19 claims a card fully inside", () => {
+    expect(hitTestBoxByOverlap(boxes, { x: 100, y: 100, ...CARD })).toBe("b1");
+  });
+
+  test("v0_19 ignores a card that only touches", () => {
+    // Sharing an edge is zero overlap area, not an eighth.
+    expect(hitTestBoxByOverlap(boxes, { x: 480, y: 100, ...CARD })).toBeNull();
+    expect(hitTestBoxByOverlap(boxes, { x: -240, y: 100, ...CARD })).toBeNull();
+    expect(hitTestBoxByOverlap(boxes, { x: 1000, y: 1000, ...CARD })).toBeNull();
+  });
+
+  test("v0_19 the threshold is an eighth of the CARD, either axis", () => {
+    // Horizontal: overlap is `1/8 * 240 = 30`px of width by full height.
+    expect(hitTestBoxByOverlap(boxes, { x: 480 - 30, y: 100, ...CARD })).toBe("b1");
+    expect(hitTestBoxByOverlap(boxes, { x: 480 - 29, y: 100, ...CARD })).toBeNull();
+    // Vertical: `1/8 * 160 = 20`px of height by full width.
+    expect(hitTestBoxByOverlap(boxes, { x: 100, y: 360 - 20, ...CARD })).toBe("b1");
+    expect(hitTestBoxByOverlap(boxes, { x: 100, y: 360 - 19, ...CARD })).toBeNull();
+  });
+
+  test("v0_19 a corner overlap needs area, not just contact", () => {
+    // 30px x 20px = 600px^2 in the corner is 1/64 of the card — well under an eighth,
+    // even though both axes individually would pass.
+    expect(hitTestBoxByOverlap(boxes, { x: 480 - 30, y: 360 - 20, ...CARD })).toBeNull();
+    // Enough corner to clear the bar: 120 x 40 = 4800 = 1/8 of 38400.
+    expect(hitTestBoxByOverlap(boxes, { x: 480 - 120, y: 360 - 40, ...CARD })).toBe("b1");
+  });
+
+  test("v0_19 is more forgiving than the centre-point test it replaced", () => {
+    // 100 of 240px inside (42%), but the card's centre sits past the box's right
+    // edge — the old rule refused a card that is visibly, substantially in the box.
+    const card = { x: 480 - 100, y: 100, ...CARD };
+    expect(hitTestBox(boxes, card.x + card.w / 2, card.y + card.h / 2)).toBeNull();
+    expect(hitTestBoxByOverlap(boxes, card)).toBe("b1");
+  });
+
+  test("v0_19 rejects a zero-area card rather than dividing by nothing", () => {
+    expect(hitTestBoxByOverlap(boxes, { x: 100, y: 100, w: 0, h: 0 })).toBeNull();
+    expect(BOX_CLAIM_FRACTION).toBe(1 / 8);
   });
 });

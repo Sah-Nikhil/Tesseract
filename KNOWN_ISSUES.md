@@ -677,3 +677,64 @@ watching a card land.
 | **`revealCard` pans; it does not zoom** | ⚪ Deliberate | If the existing card is off-screen at 0.2× zoom, the board pans to it at that zoom — the card is centred but small. Changing zoom under the user is more disorienting than a small card. |
 | **The pulse is CSS-only and untested** | 🔍 Open | `.board-card-flash` is a 1.6s keyframe on `box-shadow` using `--ring`. Nothing asserts it renders, and the pan (`revealCard`'s arithmetic) has no unit test either — it reads `getBoundingClientRect`, so it would need the DOM the rest of `CanvasSurface` deliberately keeps out of `canvasView.ts`. First thing to look at if a duplicate paste seems to do nothing. |
 | **Mobile is untouched** | 🔍 Open | The phone still creates a Bookmark per captured link with no dedupe, and its Stream has no canvas placement to stack. `sameLink` is exported from `packages/shared` and ready; nothing calls it there yet. |
+
+---
+
+## v0.18.4 — Box auto-shrink
+
+`typecheck`/`lint`/`clippy` green; cargo 242 (+11) / bun 108 / jest 82.
+**GUI-unverified** — the whole feature is a thing you judge by watching a box move.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **Re-packing moves cards the user didn't touch** | ⚪ Deliberate, user's call | Offered "tighten around the cards where they are" vs "re-grid then shrink"; the second was chosen. The blast radius is smaller than it sounds: every hand-filed card is pinned (D7) and exempt, so only Sync-placed members move. Still the most likely thing to feel wrong in daily use — trashing one card can visibly re-flow the others. Reverting is a one-line change (skip the re-grid loop). |
+| **Undo doesn't restore the re-pack** | 🔍 Open | Ctrl+Z after a drag-out re-assigns the card and re-grows the box, but the *other* members' positions were rewritten by the compaction and stay where the re-grid put them. The undo entry only ever carried one object's position. Restoring the whole layout would mean snapshotting every member's x/y per removal — worth doing only if this proves annoying. |
+| **A box can shrink out from under a drag** | 🔍 Open | Drag card A out of a box while the pointer is still over card B: the compaction lands in SQLite immediately, and the refetch redraws B at its new grid slot. Nothing corrupts, but a card can appear to jump mid-gesture. Not reproduced — no GUI run — and the surface's "adopt only when the prop changed" rule is what will decide how visible this is. |
+| **The 480×360 floor is duplicated** | 🟡 Partial | `sync/config.rs`'s `MIN_BOX_W/H` and `Board.tsx`'s `BOX_W`/`BOX_H` are the same numbers in two languages, agreeing by comment only. The tokens pipeline is the precedent for generating such a pair, and it is heavier than this is worth today. If one changes alone, a new box will immediately shrink (or refuse to) on its first removal. |
+| **Sync does not compact** | ⚪ Deliberate | `materialize` re-grids every member of every box it touches and calls `ensure_box_fits` (grow-only) on the reuse branch, so a Collection that *loses* members during re-clustering keeps its old size until some other removal path touches it. Adding `compact_box` there would re-grid twice in one pass under two different column rules; the honest fix is to make materialize use `compact_box` as its single layout step, which is a bigger change than this phase. |
+| **`f64::EPSILON` compare on the write guard** | ⚪ Documented | `compact_box` writes only when the computed size differs from the stored one. The values are sums of integral constants, so exact equality would work; the epsilon compare is there for the day someone introduces a fractional cell size. It does mean a sub-epsilon difference is silently not written, which is the intended reading. |
+| **Empty boxes still linger** | ⚪ Unchanged | An emptied box shrinks to 480×360 but is not deleted — Sync's existing empty-Collection cleanup (`collectionsCleaned`) still owns that, on its own schedule. Two mechanisms now act on an empty box; they don't conflict, but "why is my empty box still here" has two possible answers. |
+
+---
+
+## v0.19 — A box owns its layout
+
+`typecheck`/`lint`/`clippy` green; cargo 251 (+9) / bun 114 (+6) / jest 82.
+**GUI-unverified.** v0.18.4 was reported not working *in the app* while its own tests
+passed — the tests encoded the wrong concept, not wrong arithmetic. Treat a green
+suite here as weaker evidence than usual and drive `user_test.md` § v0.19.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **Existing boxes re-flow once, on first touch** | 🟡 Deliberate, needs watching | Migration 0009 backfills `box_placed = 0` everywhere, so the first add or removal in each existing box re-grids all of its members into the square grid. Nothing leaves its box and nothing is deleted, but a layout you arranged by hand months ago will rearrange itself. The alternative (backfill 1) would have made every existing box permanently un-tidyable, which is the bug. Re-place anything you care about by dragging it where you want inside its box — that sets the flag and it sticks. |
+| **The third pin-shaped flag on `objects`** | 🟡 Partial | `pinned` (Sync membership), `list_pinned` (Notes list order), now `box_placed` (position in box). Three booleans that all mean "the user decided something" about different axes. They are genuinely independent, and 0009's header + ADR-0023's table say which is which — but a fourth would be a sign the model needs a rethink rather than another column. |
+| **Sync's `materialize` disagrees with `grid_shape`** | 🔍 Open, load-bearing | `materialize` lays every box out at a fixed 4 columns and calls the grow-only `ensure_box_fits`. So a Sync pass can leave a box in a wide-strip shape this release exists to avoid, and the next add/removal will then re-flow it into a square. Two layout engines with different rules on the same boxes. The honest fix is for `materialize` to use `compact_box` as its single layout step; it was out of scope here and is the first thing to do if Sync visibly undoes tidy boxes. |
+| **`box_placed` is desktop-only, by design** | ⚪ Deliberate | No mobile migration, not in the sync payload, not on the shared TS type. Correct today (D14 — boxes are an Inbox rendering, mobile has no canvas), and the thing that breaks it is mobile ever growing a canvas. Contrast v0.18.2's `comment`, which had to ship both sides in one release. |
+| **The Rust core never exposes `box_placed` to the UI** | ⚪ Deliberate | It is absent from `COLS`/`row_to_object`, so no screen can show "this card is placed" or offer to un-place it. Layout ownership is invisible: you find out a card is placed by watching it not move. If that proves confusing, the cheap fix is a context-menu "Let the box arrange this" that clears the flag. |
+| **Undo doesn't restore a layout** | 🔍 Open (unchanged from v0.18.4) | Ctrl+Z after a drag-out re-files the card and re-sizes the box, but the other members were re-gridded and stay put. The undo entry only ever carried one Object's position. |
+| **The 1/8 overlap rule is untested against a real pointer** | 🔍 Open | `hitTestBoxByOverlap` is unit-tested at the boundary (30px of a 240px card, corner cases, the zero-area guard), but "does this feel right when dragging" is not something a test answers. It is deliberately forgiving; if cards start filing into boxes you were only dragging *past*, `BOX_CLAIM_FRACTION` is one constant. |
+| **A card can be claimed by a box it barely touches, then snap across the board** | 🔍 Open | An eighth of overlap files the card, and filing arranges it into the grid — so a card dropped at a box's far edge can jump to the box's first free slot. That is the intended behaviour (the box owns layout) but it is a large visual movement from a small gesture, and the most likely thing to feel wrong on first use. |
+| **`grid_shape` ignores how tall a card actually is** | ⚪ Documented | It reasons in 300×200 grid cells, the same fiction `materialize` and `ensure_box_fits` use. A box of tall bookmark cards with thumbnails will look less square than the arithmetic thinks. Measuring real heights is the same problem `spawn.ts` has (KNOWN_ISSUES § v0.18.3) and has the same answer: not knowable before layout. |
+
+---
+
+## v0.19.1 — Box layout, corrected
+
+`typecheck`/`lint`/`clippy` green; cargo 248 / bun 114 / jest 82. **GUI-unverified.**
+
+Read that with the history in mind: this is the **third** attempt at box sizing, and
+the first two also had green suites. v0.18.4 tested the wrong concept; v0.19 tested
+rules the user rejected on sight. Tests here certify arithmetic, not judgement —
+`user_test.md` § v0.19.1 is the only thing that can settle it.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **Nominal card heights are still a fiction** | 🟡 Partial | `nominal_card_h` branches on Object Type (image 250, note 120, ...) instead of one flat 200, which is most of the fix. But a real card's height is content-driven — a note with a long snippet, or a bookmark with a thumbnail *and* a comment, can exceed its nominal and overlap the row below. The numbers round up to make that unlikely, not impossible. The exact fix is the client reporting measured heights, which is a bigger change than this correction warranted. |
+| **Existing boxes re-flow once** | 🟡 Deliberate | Unchanged from v0.19: migration 0009 backfills `box_placed = 0`, so the first layout pass in each existing box arranges everything in it. Nothing leaves its box, nothing is deleted. Pin whatever you want to keep in place. |
+| **Sync now re-flows boxes too** | 🟡 New, watch it | `materialize` calls `layout_box`, which was the point (one engine), but it means a Sync pass re-arranges every box it touches, not just ones you edited. Pinned cards are exempt. If this feels intrusive the fix is to have Sync lay out only Collections whose membership it actually changed. |
+| **An unpinned card you drag inside a box snaps back later, not immediately** | 🔍 Open | A plain drag is respected until the next layout pass (an add, a removal, a pin, or a Sync), at which point the card returns to its grid slot. That is the user's stated model — pin it if you mean it — but the delay means the jump arrives detached from the action that caused it. The alternative (snap back on release) is more predictable and more annoying; worth deciding once it has been felt. |
+| **A held card can be overlapped by the grid** | 🔍 Open | Pinned cards are laid out *around* only in the sense that the box grows to contain them — the flowing grid does not route around their rectangles. Pin a card in the middle of a box and the next flowed card can land underneath it. Avoiding that needs real collision-aware packing. |
+| **`box_placed` and `pinned` can be read apart, and the UI hides that** | ⚪ Deliberate | A card in a box is always `pinned = 1`; the menu and glyph show `box_placed`. So "is this pinned?" has two answers and the UI only ever shows one. Correct for the user (membership pinning is automatic and not a decision they made), but a source of confusion when reading the DB or the sync payload. |
+| **Un-pinning a card inside a box also clears `pinned`** | 🔍 Open | `set_pinned(false)` writes both flags, so un-pinning to let the box arrange a card also hands its membership back to Sync, which may re-file it elsewhere on the next run. Probably not what "let the box arrange it" should mean. Not fixed here because the honest fix — keeping `pinned = 1` while a card has a `primary_collection_id` — changes what un-pin means for every other surface too. |
+| **`MIN_BOX_W/H` no longer matches `Board.tsx`'s `BOX_W/BOX_H`** | ⚪ Deliberate | A hand-made box is still created at 480×360 (a comfortable drop target) but now shrinks to 288×208 on its first layout pass. That is intended — an empty box you just made and never filled will visibly shrink the first time you use it. |
+| **No test drives the Board's pin toggle** | 🔍 Open | `set_pinned` writing both flags and re-laying the box is covered in Rust, but the "which flag does this card's menu read" logic is a TSX expression with no test. It is the one place where getting `pinned` vs `boxPlaced` backwards would look exactly like v0.18.4's bug again. |

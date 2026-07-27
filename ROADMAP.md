@@ -399,3 +399,167 @@ remark annotates that card; Ctrl+Z after a refused paste never removes anything.
 
 **Code complete** (`typecheck`/`lint` green; cargo 231 / bun 108 / jest 82) and
 **GUI-unverified** — see KNOWN_ISSUES.md § v0.18.3, `user_test.md` § v0.18.3.
+
+---
+
+## v0.18.4 — Collection boxes shrink when members leave
+
+**Goal:** the missing inverse of v0.15.3's auto-grow. `ensure_box_fits` was grow-only
+and ran on every member-**add** path; nothing at all ran on removal, and
+`assign_to_collection_core` didn't even read which Collection an Object was leaving.
+So a box that had held twelve cards stayed twelve-cards big after you emptied it.
+
+- [x] `compact_box` (`commands/canvas.rs`), the mirror of `ensure_box_fits`: re-pack a
+  box around what is *left* in it
+- [x] **Re-grids the remaining unpinned members first** (user's call), so holes left by
+  the removed cards close and the box can genuinely shrink rather than just trim. Only
+  unpinned ones move — dragging a card into a box always pins it (ADR-0002/D7), so in a
+  hand-filed box this step is a no-op and nothing moves under you
+- [x] Columns derived from the box's own current width, then narrowed to the member
+  count (`capacity.min(n)`) — that is what lets a box lose **width**, not just height.
+  Same derivation as `ensure_box_fits`'s `cols`, so a remove-then-add pair can't
+  oscillate
+- [x] Floor of `MIN_BOX_W`×`MIN_BOX_H` (480×360, `sync/config.rs`) — an emptied box
+  reads as a fresh empty box and stays a drop target. Must stay in step with
+  `Board.tsx`'s `BOX_W`/`BOX_H`
+- [x] `x`/`y` still never move (D10), and it stays Inbox-scoped (v0.17 §7.2/D14): a
+  Custom Canvas child sharing the Collection is neither re-gridded into the box nor
+  allowed to hold it open
+- [x] Called from every removal path: `assign_to_collection_core` (which now reads the
+  **previous** membership — drag-out, Move-to, File-as all route through it) and
+  `delete_object_core` (trash, deduped across a recursive canvas delete)
+- [x] `restore_object_core` grows the box back via `ensure_box_fits`, so Restore and
+  Ctrl+Z on a delete don't drop a card into a box too small to hold it
+- [x] `ensure_box_fits` refactored onto the two helpers it now shares with
+  `compact_box` (`box_bounds`, `member_extent`) — the grow and shrink paths must agree
+  on what "a member sticks out this far" means
+- [x] Board's `onCardMoved` invalidates on a membership change: the Collections query
+  has no poll of its own, so the re-pack was landing in SQLite and never reaching the
+  screen
+
+**Deliberately not done:** compaction inside Sync's `materialize` (it already re-grids
+and grows every box it touches on the same pass), and any change to who may resize a
+box — there is still no manual resize handle, which is exactly why auto-shrink is safe
+here.
+
+**Exit criteria:** drag 6 of 8 cards out of a box and it re-packs to one row of two;
+empty it completely and it becomes a 480×360 empty box; a card you hand-placed in a
+corner keeps both its position and the box's size; trash a member and Ctrl+Z, and the
+box is back where it was.
+
+**Code complete** (`typecheck`/`lint`/`clippy` green; cargo 242 / bun 108 / jest 82)
+and **GUI-unverified** — see KNOWN_ISSUES.md § v0.18.4, `user_test.md` § v0.18.4.
+
+---
+
+## v0.19 — A box owns its layout (ADR-0023)
+
+**Goal:** v0.18.4's auto-shrink didn't work in the app, and the reason was conceptual,
+not a bug in the arithmetic. Both it and v0.15.3's auto-grow read `objects.pinned` as
+"the user owns this card's position" — but `pinned` means "Sync must not re-file this
+Object" (ADR-0002/D7), and **every** card dropped into a box is pinned. A hand-filled
+box was therefore full of cards it was forbidden to arrange: dropping one in left it
+wherever the pointer released, and removing one re-packed nothing.
+
+- [x] **Migration 0009** (`user_version` 8 → 9): `objects.box_placed`. A plain
+  `ALTER TABLE … ADD COLUMN`, so none of 0007's rebuild hazards apply. Desktop-only —
+  a box is an Inbox rendering (D14), mobile has no canvas, and this never crosses the
+  sync payload, so unlike v0.18.2's `comment` there is no matching mobile migration
+- [x] **The split (ADR-0023):** `pinned` = membership (unchanged), `box_placed` =
+  position inside the box. A dropped card is `pinned = 1, box_placed = 0` — yours by
+  membership, the box's by layout, which is the combination one flag couldn't express
+- [x] Dragging a card to a spot **inside the box it already belongs to** sets
+  `box_placed = 1`; the box then sizes around it and never moves it again. Inferred in
+  `update_object_position` rather than passed in by the caller, so every surface that
+  moves a card gets the rule for free. Leaving the box clears the claim
+- [x] **`compact_box` now runs on add as well as remove** — a box that can only grow is
+  a high-water mark, not a container. Same call, same rules, both directions
+- [x] **`grid_shape(n)`:** the column/row split whose resulting **box** is closest to
+  square, brute-forced over every column count (a box holds tens of cards, so exact
+  beats a `sqrt` approximation with edge cases). Cells are 300×200, so "square" is not
+  "equal rows and columns": 2 cards stack (480×488) rather than sitting side by side
+  (648×360). The box is sized to the grid, not the grid fitted to the box — that
+  inversion is what lets a box lose **width**
+- [x] **A box claims a card by overlap, not by its centre** (`hitTestBoxByOverlap`,
+  `BOX_CLAIM_FRACTION = 1/8`). A card three-quarters inside a box that refused to file
+  read as the box being broken. Used by the drag path and the create/paste path, so
+  "drag onto a box" and "create over a box" agree about the same spot
+- [x] `ensure_box_fits` survives as the **grow-only** path for callers that must not
+  re-arrange: mobile push, import approval, Insight actions, Sync's `materialize`
+- [x] 20 new/updated tests (cargo 251, bun 114): `grid_shape` is checked
+  exhaustively — for every count up to 40, no other column split is squarer
+
+**Deliberately not done:** unifying Sync's `materialize` with `grid_shape` (it keeps
+its own fixed 4-column layout and grow-only sizing), and any manual box resize handle —
+there still isn't one, which is exactly what makes automatic sizing safe.
+
+**Migration note:** existing boxes **re-flow once**. 0009 backfills `box_placed = 0`
+for every row; backfilling `1` to preserve appearances would reproduce this bug
+permanently for every box that exists today. No card leaves its box and nothing is
+deleted — see KNOWN_ISSUES.md § v0.19.
+
+**Exit criteria:** drop a card into a box and it snaps into the grid while the box
+re-shapes around it; drag it to a corner of that box and it stays there through every
+later add and removal; a box tends toward square rather than into a strip; a card an
+eighth inside a box files into it.
+
+**Code complete** (`typecheck`/`lint`/`clippy` green; cargo 251 / bun 114 / jest 82)
+and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19, `user_test.md` § v0.19.
+
+---
+
+## v0.19.1 — Box layout, corrected (ADR-0023 revised)
+
+**Goal:** v0.19 shipped a box that laid itself out, and the user rejected two of its
+three rules on sight. This keeps the split that was right and replaces the rest.
+
+**What was wrong:**
+- **A drag froze a card forever.** v0.19 marked a card "placed" whenever a drag ended
+  inside its own box. Dragging is how you move a card, not how you make a permanent,
+  invisible decision about it. *"only when i pin a card should this happen inside a
+  container"*
+- **The box was much bigger than its cards.** Sizing used Sync's 300×200 canvas cell
+  for a 240×~110 card, and floored at 480×360 — so a box holding one note was sized
+  for four and roughly 40% of it was dead space
+- **The square rule produced odd shapes.** Two cards stacked vertically; a box's
+  proportions changed every time the count did
+
+**What it does now:**
+
+- [x] **Pinning is the only hold.** `box_placed` is written by `set_pinned` and nothing
+  else. A plain drag inside a box makes no claim — it only grows the box if the card
+  now sticks out (grow-only, so nothing else moves). The next layout pass returns an
+  unpinned card to the grid
+- [x] **One control, honest labels.** For a card in a box the menu reads "Pin in place
+  (keep this spot)" / "Un-pin (let the box arrange it)", and the pin glyph on the card
+  reads `boxPlaced` — every filed card is `pinned` (membership), so showing that would
+  put a pin on every card in every box and mean nothing
+- [x] **Rows, not squares:** cards fill a row up to `MAX_COLS` (4) and wrap. Width is
+  predictable instead of oscillating with the count
+- [x] **The box hugs its cards:** real `CARD_W` (240) + `CARD_GAP` (20), per-type
+  `nominal_card_h` (image 250, bookmark 220, drawing/canvas 200, note 120, task 100),
+  rows as tall as their tallest card. Floor is one card's footprint (288×208, was
+  480×360). `CELL_W`/`CELL_H` now apply only to loose Objects on open canvas
+- [x] **One layout engine.** Sync's `materialize` no longer grids boxes itself — it
+  calls `layout_box` like everything else, closing the "two layout engines on the same
+  boxes" item from KNOWN_ISSUES § v0.19. It keeps its cursor for *placing* a new box,
+  which is a different question from how big the box is
+- [x] `place_object_in_box_core` (Move-to / File-as) is now one `layout_box` call
+  instead of its own slot arithmetic — the third engine, quietly retired
+- [x] `ensure_box_fits` survives as the deliberately conservative path: grow-only,
+  moves nothing, for events the user didn't perform on the canvas (mobile push, import
+  approval, Insight actions, a plain drag)
+- [x] 20 layout tests rewritten around the new engine; the six that encoded the old
+  cell arithmetic updated rather than deleted. cargo 248 / bun 114 / jest 82
+
+**Deliberately not done:** measuring real card heights (the client knows them, the
+server doesn't — `nominal_card_h` rounds up per type instead), and any manual box
+resize handle.
+
+**Exit criteria:** a box is visibly the size of what it holds; dropping a card in
+tidies the box without freezing anything; dragging a card inside a box changes nothing
+permanent; pinning a card holds it exactly where it is and the box works around it;
+Sync leaves boxes in the same shape a drag-and-drop would.
+
+**Code complete** (`typecheck`/`lint`/`clippy` green; cargo 248 / bun 114 / jest 82)
+and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.1, `user_test.md` § v0.19.1.

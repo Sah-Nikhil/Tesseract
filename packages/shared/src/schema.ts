@@ -32,6 +32,11 @@ export interface TesseractObject {
   modifiedAt: number;
   primaryCollectionId: string | null;
   pinned: boolean;        // Sync-classification pin (ADR-0002)
+  // v0.19.1 (ADR-0023): the user pinned this card inside its Collection box, so the
+  // box holds its position and sizes around it instead of flowing it into the grid.
+  // Desktop-only — a box is an Inbox rendering (D14) and mobile has no canvas, so
+  // mobile rows simply never carry it.
+  boxPlaced?: boolean;
   listPinned: boolean;    // UI pin-to-top in the note list (v0.2) — unrelated to Sync
   canvasId: string | null;
   canvasX: number | null;

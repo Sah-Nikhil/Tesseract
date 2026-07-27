@@ -16,11 +16,11 @@ import {
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
 import { pasteToInbox } from "../lib/inbox-paste";
-import { useSpawnPoint } from "../lib/spawn";
+import { CARD_H, CARD_W, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { useFileDrop } from "../lib/use-file-drop";
-import { hitTestBox as hitTest } from "../lib/canvasView";
+import { hitTestBoxByOverlap as hitTestByOverlap } from "../lib/canvasView";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, {
   type CanvasSurfaceHandle,
@@ -149,12 +149,18 @@ export default function Board({
   }, []);
 
   // v0.15.3: shared by the drag pointer-up handler AND every creation path (paste,
-  // new note/drawing/bookmark, file drop) — a point inside a box's rect files the
-  // object there, same as dropping a dragged card in. Point-based (not card-center
-  // — a create/paste has no card yet). Reads the surface's live bounds, so a box
-  // that has just been dragged or server-side auto-grown hit-tests correctly.
-  const hitTestBox = useCallback(
-    (x: number, y: number): string | null => hitTest(surfaceRef.current?.getBoxes() ?? [], x, y),
+  // new note/drawing/bookmark, file drop) — a card overlapping a box's rect files the
+  // object there. Reads the surface's live bounds, so a box that has just been dragged
+  // or server-side auto-grown hit-tests correctly.
+  //
+  // v0.19: an OVERLAP test (an eighth of the card is enough), not the centre-point one
+  // this was until now. A card three-quarters inside a box that refuses to file reads
+  // as the box being broken — the drop target is what you can see overlapping, not one
+  // invisible pixel in the card's middle. `canvasView`'s point-based `hitTestBox` is
+  // still the right tool elsewhere; the Board no longer has a point to test.
+  const hitTestCard = useCallback(
+    (x: number, y: number, w: number, h: number): string | null =>
+      hitTestByOverlap(surfaceRef.current?.getBoxes() ?? [], { x, y, w, h }),
     [],
   );
 
@@ -238,9 +244,10 @@ export default function Board({
     [],
   );
 
-  // A card drag finished: persist the position, then re-file by where its CENTRE
-  // landed (the surface hands back the measured w/h precisely so this stays a
-  // centre-based hit-test, exactly as it was pre-extraction).
+  // A card drag finished: persist the position, then re-file by how much of the card
+  // OVERLAPS a box (v0.19 — an eighth is enough). The surface hands back the measured
+  // w/h precisely so this can be an area test rather than the centre-point one it was
+  // from the extraction until v0.18.4.
   const onCardMoved = useCallback(
     async (id: string, x: number, y: number, w: number, h: number) => {
       // v0.16: captured before the writes — the inverse of this drag.
@@ -249,12 +256,18 @@ export default function Board({
       const fromColl = memberRef.current.get(id) ?? null;
 
       await api.updateObjectPosition(id, x, y);
-      const newColl = hitTestBox(x + w / 2, y + h / 2);
+      const newColl = hitTestCard(x, y, w, h);
       const collChanged = fromColl !== newColl;
       if (collChanged) {
         await api.assignToCollection(id, newColl);
         setMember((prev) => new Map(prev).set(id, newColl));
         showToast(newColl ? "Moved · pinned" : "Removed from box · still pinned");
+        // v0.18.4: the box the card left has just been re-packed server-side, and the
+        // Collections query has no poll of its own — without this the board keeps
+        // drawing the old bounds (and the old member positions) indefinitely. Only on
+        // a membership change: a plain move inside a box changes nothing here, and
+        // refetching on every drag would fight the surface's optimistic positions.
+        invalidateObjectViews(qc);
       }
       pushUndo({
         route: "board",
@@ -271,7 +284,7 @@ export default function Board({
         },
       });
     },
-    [objectById, hitTestBox, showToast, qc],
+    [objectById, hitTestCard, showToast, qc],
   );
 
   const onBoxMoved = useCallback(
@@ -294,18 +307,22 @@ export default function Board({
     [collectionById, qc],
   );
 
-  // v0.15.3: auto-file-on-create — a spawn point landing inside a box files the new
-  // object there (pinned, ADR-0002/D7), mirroring the drag-drop flow's own
-  // assign call + toast exactly.
+  // v0.15.3: auto-file-on-create — a new object spawned over a box files into it
+  // (pinned, ADR-0002/D7), mirroring the drag-drop flow's own assign call + toast.
+  //
+  // v0.19: measured as an overlap, like a dragged card, using the card size the
+  // spawn grid assumes — the object has no rendered card yet, so its future footprint
+  // is the only thing there is to test. Using the same rule as a drag is what stops
+  // "create over a box" and "drag onto a box" from disagreeing about the same spot.
   const fileIfInsideBox = useCallback(
     async (objectId: string, x: number, y: number) => {
-      const coll = hitTestBox(x, y);
+      const coll = hitTestCard(x, y, CARD_W, CARD_H);
       if (coll) {
         await api.assignToCollection(objectId, coll);
         showToast("Moved · pinned");
       }
     },
-    [hitTestBox, showToast],
+    [hitTestCard, showToast],
   );
 
   // v0.16: every Board creation path is undoable the same way — soft-delete the
@@ -487,8 +504,14 @@ export default function Board({
     }
   };
 
+  // v0.19.1: for a card in a box, "pinned" as far as the user is concerned means
+  // `boxPlaced` — the box is holding its position. `pinned` itself is 1 for every
+  // filed card (membership, ADR-0002/D7), so toggling off that would read as
+  // "already pinned" the moment you dropped a card in, and the hold could never be
+  // switched on. `set_pinned` writes both, so one call still does the right thing.
   const togglePin = async (o: CanvasObject) => {
-    await api.setPinned(o.id, !o.pinned);
+    const held = o.primaryCollectionId ? !!o.boxPlaced : o.pinned;
+    await api.setPinned(o.id, !held);
     refresh();
   };
 

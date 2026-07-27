@@ -50,14 +50,36 @@ pub const DOC_PREFIX: &str = "title: none | text: ";
 /// unverified-against-the-model-card caveat as `DOC_PREFIX`.
 pub const QUERY_PREFIX: &str = "task: search result | query: ";
 
-/// Canvas layout: card cell pitch for Sync-placed grids. Single source of truth
-/// (v0.15.3) — `commands::canvas.rs`'s backfill grid and `place_object_in_box` both
-/// import these instead of keeping their own divergent copies.
+/// Canvas layout: card cell pitch for the free-canvas backfill grid. Single source of
+/// truth (v0.15.3).
+///
+/// **v0.19.1: no longer used for BOX layout.** A box now reserves the card's real
+/// footprint (`CARD_W` + `CARD_GAP` below) instead of this 300x200 cell, because a
+/// 240px card in a 300px cell left a 60px gap on every side and a box ended up ~40%
+/// dead space — "the box is way bigger than its cards". These stay for laying loose
+/// Objects out on open canvas, where breathing room is the point.
 pub const CELL_W: f64 = 300.0;
 pub const CELL_H: f64 = 200.0;
 pub const BOX_PAD: f64 = 24.0;
 /// Box header height (name label strip) reserved above the member grid.
 pub const HEADER: f64 = 40.0;
+
+// --- v0.19.1: box layout (ADR-0023) ---
+
+/// `.board-card`'s real CSS width. A box reserves exactly this per column.
+pub const CARD_W: f64 = 240.0;
+/// Space between cards inside a box. Enough to read the boundary, not a whole column.
+pub const CARD_GAP: f64 = 20.0;
+/// Cards per row before wrapping. Matches `materialize`'s long-standing 4 so Sync and
+/// every membership change produce the same shape — two layout engines disagreeing
+/// about the same box is what KNOWN_ISSUES § v0.19 was about.
+pub const MAX_COLS: usize = 4;
+
+/// The floor a box will not shrink below: one card's footprint plus the chrome. Small
+/// on purpose (v0.19.1) — the old 480x360 floor meant a box holding one note card was
+/// sized for four, which is most of what "bigger than its cards" meant.
+pub const MIN_BOX_W: f64 = CARD_W + 2.0 * BOX_PAD;
+pub const MIN_BOX_H: f64 = HEADER + 2.0 * BOX_PAD + 120.0;
 
 // --- v0.5 generative tail ---
 

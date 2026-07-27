@@ -701,3 +701,151 @@ cards already on it.
 16. **The manual Add bookmark dialog is unchanged.** Toolbar → Add bookmark → type a
     URL already on the board → it still creates a card (typing a URL by hand is an
     explicit act; only paste dedupes).
+
+---
+
+## v0.18.4 — Boxes shrink when you take things out
+
+Inbox only (Collection boxes are an Inbox rendering, D14). Start with a box holding
+6–8 cards; make some of them by Sync-filing (unpinned) and some by dragging in
+(pinned), so both halves get exercised.
+
+1. **Drag one out.** Drag a card from the box onto bare canvas → the box tightens
+   around what's left, in the same beat as the "Removed from box · still pinned"
+   toast. It must not wait for a Sync or a restart.
+2. **Empty it.** Drag every card out → the box ends up at a fresh box's size
+   (480×360), not a sliver and not still huge.
+3. **Width, not just height.** With a wide Sync-made box, remove all but two cards →
+   the box loses columns as well as rows.
+4. **Hand-placed cards don't move.** Put a card in the box's bottom-right corner by
+   hand, then remove a different card → your card stays exactly where you put it, and
+   the box stays big enough to contain it.
+5. **Sync-placed cards do re-flow.** In a box whose cards came from Sync (not dragged
+   in), remove one from the middle → the rest close up the hole. This is intended;
+   say so if it feels wrong.
+6. **The box never moves.** Through all of the above, the box's top-left corner stays
+   exactly where it is — only its width/height change.
+7. **Trash a member.** Right-click a card in a box → Move to Trash → the box shrinks.
+8. **Undo the trash.** Ctrl+Z → the card comes back **inside** the box, and the box
+   has grown back enough to hold it (the other cards stay where the re-pack put
+   them — known, see KNOWN_ISSUES).
+9. **Move-to another box.** Right-click → Move to… → another Collection. The source
+   box shrinks; the destination grows if it needs to. Neither moves.
+10. **Restore from the Trash screen.** Trash a member, go to Trash, Restore → same as
+    step 8 via the other route.
+11. **A Custom Canvas child is untouched.** If a card on a Custom Canvas shares a
+    Collection with Inbox cards, removing an Inbox card must not move it or resize the
+    Inbox box around it.
+12. **Sync still behaves.** Run Sync after all this → boxes lay out as before; nothing
+    collapses or explodes.
+
+---
+
+## v0.19 — A box owns its layout
+
+**Restart `bun run dev` first.** All of this is Rust; a window reload will not pick it
+up, which is what made v0.18.4 look broken.
+
+**Before you start:** the first time you add to or remove from an existing box, that
+box re-flows its cards into a grid. That is the migration doing what it is meant to.
+Nothing leaves the box and nothing is deleted.
+
+**(a) Dropping in**
+
+1. **A dropped card snaps into the grid.** Drag a loose card onto a box → it lands in
+   the box's next grid slot, not where you released it, and the box re-shapes around
+   its new count.
+2. **Barely-in counts.** Drag a card so only its left eighth overlaps the box → it
+   still files (and then snaps into the grid). Drag one so it only touches the edge →
+   it does not.
+3. **Create over a box.** Ctrl+N with the viewport centred over a box → the new note
+   files into it and takes a slot, same as a drag.
+
+**(b) Claiming a spot**
+
+4. **Move a card inside its box.** Drag a card that is already in a box to a specific
+   corner of that box → it stays exactly there.
+5. **...and it keeps that spot.** Now drop another card into the box, then remove a
+   third → your corner card has not moved, and the box is still big enough to contain
+   it.
+6. **Leaving resets it.** Drag that card out of the box entirely, then back in → it
+   goes into the grid again (the claim is dropped when it leaves).
+
+**(c) Shape**
+
+7. **Two cards stack.** A box with exactly two cards should be ~480×488 (one column,
+   two rows), NOT a wide 648×360 strip.
+8. **Four make a square.** Four cards → 2×2.
+9. **Nine make a square.** Nine cards → 3×3, not 4+4+1.
+10. **It loses width, not just height.** Take a wide box down to two or three cards →
+    the box gets narrower as well as shorter.
+11. **Empty stops at a fresh box.** Remove everything → 480×360, not a sliver.
+
+**(d) The rules that must NOT have changed**
+
+12. **The box never moves.** Through all of the above, its top-left corner stays put.
+13. **Sync still respects your filing.** Drop a card into a box, run Sync → the card is
+    still in that box (this is what `pinned` protects, and the split must not have
+    weakened it).
+14. **Custom Canvas cards are untouched.** A card on a Custom Canvas sharing a
+    Collection with Inbox cards must not be moved or counted by any of this.
+15. **Trash + undo.** Trash a card from a box → the box re-packs. Ctrl+Z → the card is
+    back inside it (the other cards stay where the re-pack put them — known).
+16. **Sync's own layout.** Run Sync on a vault with boxes → note whether Sync lays a
+    box out as a wide 4-column strip. It does today (KNOWN_ISSUES § v0.19) — worth
+    seeing how obvious it is in practice before deciding whether to unify the two.
+
+---
+
+## v0.19.1 — Box layout, corrected
+
+**Restart `bun run dev` first** — Rust plus a migration. A window reload shows none of
+this, which is what made v0.18.4 look broken.
+
+Supersedes § v0.19's checklist; run this one instead. Existing boxes still re-flow
+once on their first layout pass.
+
+**(a) The box is the size of its contents**
+
+1. **One card.** A box holding a single note should be roughly one card wide (~288px)
+   and short — not the old 480×360 slab with a card in the corner.
+2. **Gaps look like gaps.** Cards inside a box sit ~20px apart, not ~60px. The box
+   should look full, not sparse.
+3. **Mixed types.** Put an image card and a note card in the same box → the row is as
+   tall as the image, and the box is not much taller than that. No card should be
+   clipped by the one below it (if one is, tell me the type — it means
+   `nominal_card_h` is short for it).
+4. **Four across, then wrap.** Add cards one at a time: the box widens to four columns
+   and then starts a second row instead of getting wider.
+5. **Two cards sit side by side**, not stacked vertically (that was v0.19's square
+   rule, now gone).
+
+**(b) Nothing freezes unless you pin it**
+
+6. **Drag inside a box.** Move a card to another spot inside its box → it stays there
+   for now, and nothing else moves.
+7. **...and it re-flows later.** Add or remove a card in that box → the card you
+   dragged returns to the grid. Intended: pinning is what makes a spot stick.
+8. **Pin it.** Right-click the card → the menu should read **"Pin in place (keep this
+   spot)"**. Click it → a pin glyph appears on the card.
+9. **The pin holds.** Add another card, remove one, run Sync → the pinned card has not
+   moved, and the box is still big enough to contain it.
+10. **Un-pin.** Right-click → **"Un-pin (let the box arrange it)"** → the card returns
+    to its grid slot immediately, without waiting for anything else.
+11. **Pins only show where they mean something.** Cards you merely dropped into a box
+    must NOT show a pin glyph — only the ones you actually pinned.
+
+**(c) Everything still files correctly**
+
+12. **An eighth is enough.** Drag a card so only a sliver overlaps a box → it files.
+13. **Sync respects your filing.** Drop a card into a box, run Sync → it is still in
+    that box.
+14. **Sync leaves boxes tidy.** Run Sync with several boxes → they come out in the
+    same shape a drag-and-drop produces (this is the one-engine change; before, Sync
+    made wide 4-column strips of its own).
+15. **Move to… from Folders** → the card lands in the target box's grid, source box
+    re-flows.
+16. **Trash + undo.** Trash a card in a box → box re-flows. Ctrl+Z → the card is back
+    in the box's grid (not at its old spot — it wasn't pinned).
+17. **The box never moves.** Its top-left corner stays put through all of the above.
+18. **Custom Canvas cards are untouched** by any of it.
