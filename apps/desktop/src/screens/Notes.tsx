@@ -16,6 +16,7 @@ import {
   useUpdateObject,
 } from "../lib/queries";
 import { EMPTY_DOC, summarize } from "../lib/tiptap";
+import { defaultSpot } from "../lib/inbox-paste";
 import NoteEditor from "../components/NoteEditor";
 import { AnimatedInspector } from "../components/Inspector";
 
@@ -144,22 +145,28 @@ export default function Notes({
   // default, Ctrl+N) stays a tiptap-format note with no contentFormat field
   // (server defaults it to 'tiptap'); "New Markdown note" starts as an empty
   // markdown string. Every capture lands on the Inbox (CONTEXT.md) — place the
-  // card immediately rather than waiting for the next launch's backfill. Small
-  // random offset so repeated notes don't stack pixel-perfectly.
-  const newNote = (format: ContentFormat = "tiptap") =>
+  // card immediately rather than waiting for the next launch's backfill.
+  //
+  // v0.18.3: the placement used to be `100 + Math.random()*120` on both axes —
+  // a 120px box for 240x160 cards, so every note made from this screen buried the
+  // last one. `defaultSpot` reads the Inbox and spirals to a free slot instead.
+  const newNote = async (format: ContentFormat = "tiptap") => {
+    const inboxId = inbox.data?.id ?? null;
+    const spot = inboxId ? await defaultSpot(inboxId) : null;
     createObject.mutate(
       {
         type: "note",
         title: null,
         content: format === "markdown" ? "" : JSON.stringify(EMPTY_DOC),
         source: "note_editor",
-        canvasId: inbox.data?.id ?? null,
-        canvasX: 100 + Math.random() * 120,
-        canvasY: 100 + Math.random() * 120,
+        canvasId: inboxId,
+        canvasX: spot?.x ?? 100,
+        canvasY: spot?.y ?? 100,
         ...(format === "markdown" ? { contentFormat: format } : {}),
       },
       { onSuccess: (o) => setSelectedId(o.id) },
     );
+  };
 
   // v0.16: Ctrl+N used to be a screen-local listener here. It's now the rebindable
   // `create.note` action, dispatched globally from App.tsx — a shortcut this screen

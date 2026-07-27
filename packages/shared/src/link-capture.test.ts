@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { parseLinkCapture } from './link-capture';
+import { linkKey, parseLinkCapture, sameLink } from './link-capture';
 
 describe('v0_18_1 parseLinkCapture', () => {
   it('treats a bare URL as a link with no comment', () => {
@@ -77,5 +77,36 @@ describe('v0_18_1 parseLinkCapture', () => {
       url: 'https://x.test/a',
       comment: 'todo: read this',
     });
+  });
+});
+
+describe('v0_18_3 linkKey / sameLink', () => {
+  it('folds the noise that makes two URLs the same page', () => {
+    expect(sameLink('https://example.com/a', 'http://example.com/a')).toBe(true);
+    expect(sameLink('https://example.com/a', 'https://WWW.Example.com/a')).toBe(true);
+    expect(sameLink('https://example.com/a/', 'https://example.com/a')).toBe(true);
+    expect(sameLink('https://example.com', 'https://example.com/')).toBe(true);
+    expect(sameLink('https://example.com/a#notes', 'https://example.com/a')).toBe(true);
+    expect(sameLink('https://example.com:443/a', 'https://example.com/a')).toBe(true);
+  });
+
+  it('keeps the query string, which is often the identity of the page', () => {
+    expect(sameLink('https://y.test/watch?v=abc', 'https://y.test/watch?v=xyz')).toBe(false);
+    expect(sameLink('https://y.test/watch?v=abc', 'https://y.test/watch')).toBe(false);
+    // ...including tracking params: no rule strips utm without eating ?page=2.
+    expect(sameLink('https://x.test/a?utm_source=n', 'https://x.test/a')).toBe(false);
+  });
+
+  it('keeps different paths and hosts apart', () => {
+    expect(sameLink('https://x.test/a', 'https://x.test/b')).toBe(false);
+    expect(sameLink('https://a.test/x', 'https://b.test/x')).toBe(false);
+    // A subdomain is not a `www.` prefix.
+    expect(sameLink('https://docs.x.test/a', 'https://x.test/a')).toBe(false);
+  });
+
+  it('falls back to the lowercased string for anything it cannot parse', () => {
+    expect(linkKey('mailto:me@x.test')).toBe('mailto:me@x.test');
+    expect(sameLink('not a url', 'not a url')).toBe(true);
+    expect(sameLink('not a url', 'other')).toBe(false);
   });
 });

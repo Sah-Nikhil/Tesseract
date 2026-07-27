@@ -63,6 +63,13 @@ export interface CanvasSurfaceHandle {
    * behind the surface's back — undo is the only case — has to say so.
    */
   setCardPosition(id: string, x: number, y: number): void;
+  /**
+   * v0.18.3: pan (at the current zoom) so a card sits in the middle of the
+   * viewport, and flash it. The screen calls this when it has to point at a card
+   * the user didn't just make — pasting a link that is already here being the
+   * case it was added for. No-op for an id this surface isn't rendering.
+   */
+  revealCard(id: string): void;
 }
 
 export interface CanvasSurfaceProps {
@@ -118,9 +125,22 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
   const [positions, setPositions] = useState<Map<string, Pos>>(new Map());
   const [boxPos, setBoxPos] = useState<Map<string, SurfaceBox>>(new Map());
   const [panning, setPanning] = useState(false);
+  /** v0.18.3: the card `revealCard` is currently pointing at. */
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const boxPosRef = useRef(boxPos);
   boxPosRef.current = boxPos;
+
+  // `revealCard` runs outside React's render (it's called through the imperative
+  // handle), so it reads the live maps through refs rather than the closed-over
+  // state, which would be a render stale.
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+
+  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
 
   // Callbacks are read through a ref inside the global pointer listeners, so the
   // listeners register once instead of on every parent render.
@@ -231,8 +251,28 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       },
       getBoxes: () => [...boxPosRef.current.values()],
       setCardPosition: (id, x, y) => setPositions((prev) => new Map(prev).set(id, { x, y })),
+      revealCard: (id) => {
+        const card = cardsRef.current.find((c) => c.id === id);
+        if (!card) return;
+        const p = positionsRef.current.get(id) ?? { x: card.x, y: card.y };
+        const r = containerRef.current?.getBoundingClientRect();
+        const { zoom } = viewRef.current;
+        // Solve `world * zoom + offset = viewport centre` for the card's centre.
+        // Height is the fallback estimate the drag path already uses — a card's
+        // real height isn't knowable without measuring, and being ~20px off
+        // vertically doesn't matter for "look over here".
+        viewRef.current = {
+          x: (r?.width ?? 800) / 2 - (p.x + cardWidth / 2) * zoom,
+          y: (r?.height ?? 600) / 2 - (p.y + 60) * zoom,
+          zoom,
+        };
+        applyTransform();
+        setFlashId(id);
+        if (flashTimer.current) clearTimeout(flashTimer.current);
+        flashTimer.current = setTimeout(() => setFlashId(null), 1600);
+      },
     }),
-    [clientToWorld, worldCenter, applyTransform],
+    [clientToWorld, worldCenter, applyTransform, cardWidth],
   );
 
   // Native wheel listener (passive:false) for zoom-to-cursor.
@@ -400,7 +440,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           return (
             <div
               key={c.id}
-              className="board-card"
+              className={"board-card" + (flashId === c.id ? " board-card-flash" : "")}
               style={{ left: p.x, top: p.y }}
               onPointerDown={(e) => startCardDrag(e, c)}
               onDoubleClick={(e) => {

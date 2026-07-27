@@ -81,3 +81,50 @@ export function parseLinkCapture(text: string): LinkCapture | null {
 
   return { url, comment: comment.length > 0 ? comment : null };
 }
+
+/**
+ * v0.18.3: the comparison key for "have I already got this link?".
+ *
+ * Lives beside `parseLinkCapture` for the same reason that does: the desktop's
+ * paste handler is the first caller, but the phone's Capture Stream will want the
+ * identical answer the day it dedupes too — two devices disagreeing about whether
+ * two URLs are the same link is the v0.18.1 bug class again.
+ *
+ * Folded together, because they are the same page in practice:
+ *   - scheme — `http` and `https` both key as `web`
+ *   - a `www.` prefix, letter case in the host, and a default port
+ *   - a trailing `/` on the path, and a `#fragment`
+ *
+ * Deliberately NOT folded: the query string. `?utm_source=` is noise, but
+ * `?v=abc123` *is* the identity of a YouTube video and `?page=2` is a different
+ * page — there is no rule that strips one without eating the other, and wrongly
+ * merging two links is a silent data loss, while wrongly keeping two is visible
+ * and one drag away from fixed.
+ *
+ * A string this can't parse as an http(s) URL keys as its own lowercased self, so
+ * it only ever equals an identical string.
+ */
+export function linkKey(raw: string): string {
+  const noFragment = raw.trim().split('#')[0];
+  const m = /^https?:\/\/(.*)$/i.exec(noFragment);
+  if (!m) return noFragment.toLowerCase();
+
+  const rest = m[1];
+  const cut = rest.search(/[/?]/);
+  const host = (cut === -1 ? rest : rest.slice(0, cut))
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .replace(/:(80|443)$/, '');
+  const tail = cut === -1 ? '' : rest.slice(cut);
+
+  const q = tail.indexOf('?');
+  const path = (q === -1 ? tail : tail.slice(0, q)).replace(/\/+$/, '');
+  const query = q === -1 ? '' : tail.slice(q);
+
+  return `web://${host}${path}${query === '?' ? '' : query}`;
+}
+
+/** True when two URLs are the same link by `linkKey`'s rules. */
+export function sameLink(a: string, b: string): boolean {
+  return linkKey(a) === linkKey(b);
+}

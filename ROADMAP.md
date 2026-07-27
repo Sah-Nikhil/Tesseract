@@ -346,3 +346,56 @@ Mobile's Capture Stream had no URL detection at all — `onSendText` created `ty
 - [ ] iOS feasibility re-check (still far-future, per ADR-0011 — not scoped for v1.0) — feasibility re-checked 2026-07-20, plan parked at `docs/plans/ios-eas-lane.md` (deferred: Android not soak-tested, no Mac for on-device debugging, single friend-tester utility vs. $99 + attention cost)
 
 **Exit criteria:** this is your actual daily note-taking, canvas, and voice-memo tool — no more parallel use of Apple Notes/Obsidian/Excalidraw needed.
+
+---
+
+## v0.18.3 — Paste dedupe + no-stack card placement
+
+**Goal:** two reported papercuts on the same surface. Ctrl+V on a link you already
+have made another copy of it, every time you pressed it; and every create path
+spawned at one point, so new cards buried the ones already there.
+
+- [x] **Spiral placement** (`apps/desktop/src/lib/spawn.ts`, pure + unit-tested): a
+  create/paste starts at the viewport centre and, if a card is already there, walks
+  outward on a card-sized grid to the nearest free slot. Nearest-first (axes before
+  diagonals), so a card still lands where you're looking; self-healing, because the
+  occupied set is recomputed per spawn — drag a pile apart and the next card drops
+  into the hole
+- [x] `useSpawnPoint` remembers the last 10 seconds of spawn points, because `cards`
+  comes from a React-Query cache that only catches up after the create round-trips —
+  without it three fast Ctrl+V presses each see the same "empty" board and pick the
+  same slot, which is the bug wearing a hat
+- [x] Wired through **every** create path on both canvases (note, drawing, todo, file
+  picker, bookmark, nested canvas, paste) plus the off-canvas fallbacks in `App.tsx`
+  and `Notes.tsx`, which were `100 + Math.random()*120` — a 120px box for 240×160
+  cards, i.e. "random" that overlapped every time. **Box creation is deliberately
+  unchanged**: a Collection box is a 480×360 container you place, not a card
+- [x] **Link dedupe on paste:** `linkKey`/`sameLink` in `packages/shared` (beside
+  `parseLinkCapture` — the phone will want the same answer), folding scheme,
+  `www.`, case, default port, trailing slash and `#fragment`. The query string is
+  **not** folded: `?v=abc` is a YouTube video's identity and `?page=2` is a different
+  page, and wrongly merging two links loses data silently while keeping two is
+  visible and one drag from fixed
+- [x] Scope is **the canvas, not the vault** (two canvases are two workspaces; a
+  reference link belongs on both), read live rather than from the screen's cache so a
+  card the phone just pushed still counts
+- [x] A duplicate paste creates nothing, pans to the existing card and pulses it
+  (`CanvasSurface.revealCard`) — "nothing happened" would read as broken
+- [x] A duplicate paste that carries **new words** updates the existing Bookmark's
+  `object_ext_bookmark.comment` (undoable), which is the one thing re-pasting a link
+  you already have can usefully mean
+- [x] The duplicate branch **must not** push the delete-undo every other paste
+  pushes: `result.id` is a card the user has had for weeks, and Ctrl+Z after a
+  refused paste soft-deleting it is exactly the silent loss undo exists to prevent
+
+**Deliberately not done:** image/note dedupe (a pasted image needs a content hash;
+identical prose pasted twice is plausible intent), dedupe on the phone's capture
+(shared `sameLink` is ready for it), and dedupe in the manual Add-bookmark dialog —
+typing a URL by hand is an explicit act.
+
+**Exit criteria:** three Ctrl+N presses give three visible cards; pasting the same
+link twice gives one card and a toast that points at it; pasting it again with a
+remark annotates that card; Ctrl+Z after a refused paste never removes anything.
+
+**Code complete** (`typecheck`/`lint` green; cargo 231 / bun 108 / jest 82) and
+**GUI-unverified** — see KNOWN_ISSUES.md § v0.18.3, `user_test.md` § v0.18.3.

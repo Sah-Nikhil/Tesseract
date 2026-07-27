@@ -16,6 +16,7 @@ import {
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
 import { pasteToInbox } from "../lib/inbox-paste";
+import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { useFileDrop } from "../lib/use-file-drop";
@@ -174,6 +175,11 @@ export default function Board({
     () => surfaceRef.current?.worldCenter() ?? { x: 100, y: 100 },
     [],
   );
+  // v0.18.3: the viewport centre, nudged to the nearest slot no card is already
+  // occupying. Every create path on this screen spawns through this rather than
+  // through `worldCenter()` directly — that's what stopped three new notes from
+  // landing on the same pixel.
+  const spawnPoint = useSpawnPoint(cards, worldCenter);
 
   const refresh = () => invalidateObjectViews(qc);
 
@@ -321,7 +327,7 @@ export default function Board({
 
   // --- create actions ---
   const newNote = async () => {
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "note",
       title: null,
@@ -337,7 +343,7 @@ export default function Board({
     onOpenNote(o.id);
   };
   const newDrawing = async () => {
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "canvas_drawing",
       title: "Drawing",
@@ -367,13 +373,13 @@ export default function Board({
           : [{ name: "PDF", extensions: ["pdf"] }],
     });
     if (!selected || typeof selected !== "string" || !inboxId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     await api.importFilesToVault([selected], inboxId, c.x, c.y);
     refresh();
   };
   const addBookmark = () => setBookmarkDialogOpen(true);
   const confirmAddBookmark = async (url: string) => {
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "bookmark",
       title: null,
@@ -393,7 +399,7 @@ export default function Board({
   const newCanvas = () => setNewCanvasDialogOpen(true);
   const confirmNewCanvas = async (name: string) => {
     if (!inboxId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     try {
       const o = await api.createCustomCanvas(name, inboxId, c.x, c.y);
       refresh();
@@ -432,9 +438,14 @@ export default function Board({
     newBookmark: addBookmark,
     pasteAt: async (data) => {
       if (!inboxId) return null;
-      const c = worldCenter();
+      const c = spawnPoint();
       const r = await pasteToInbox(data, { canvasId: inboxId, x: c.x, y: c.y });
-      if (r) await fileIfInsideBox(r.id, c.x, c.y);
+      // v0.18.3: a duplicate link created nothing — `r.id` is a card that is
+      // already filed somewhere. Re-filing it by the spawn point would silently
+      // move it into whatever box the viewport happens to be over; point at it
+      // instead, which is the whole answer to "where did my paste go?".
+      if (r?.duplicate) surfaceRef.current?.revealCard(r.id);
+      else if (r) await fileIfInsideBox(r.id, c.x, c.y);
       return r;
     },
   };

@@ -138,14 +138,17 @@ export default function App() {
   // Fallback create paths, used when the Board isn't the live screen (it has a
   // better one — viewport-centred, auto-filing into a box under the spawn point).
   const createNoteAnywhere = async () => {
+    // v0.18.3: `defaultSpot` spirals to a slot no card is on, replacing the
+    // random-jitter-in-a-120px-box that guaranteed overlap between 240px cards.
+    const spot = inboxId ? await defaultSpot(inboxId) : null;
     const o = await api.createObject({
       type: "note",
       title: null,
       content: JSON.stringify(EMPTY_DOC),
       source: "note_editor",
       canvasId: inboxId,
-      canvasX: 100 + Math.random() * 120,
-      canvasY: 100 + Math.random() * 120,
+      canvasX: spot?.x ?? 100,
+      canvasY: spot?.y ?? 100,
     });
     invalidateObjectViews(qc);
     pushUndo({
@@ -161,14 +164,15 @@ export default function App() {
   };
 
   const createDrawingAnywhere = async () => {
+    const spot = inboxId ? await defaultSpot(inboxId) : null;
     const o = await api.createObject({
       type: "canvas_drawing",
       title: "Drawing",
       content: "[]",
       source: "inbox",
       canvasId: inboxId,
-      canvasX: 100 + Math.random() * 120,
-      canvasY: 100 + Math.random() * 120,
+      canvasX: spot?.x ?? 100,
+      canvasY: spot?.y ?? 100,
     });
     invalidateObjectViews(qc);
     openFromDrawing(o.id);
@@ -238,7 +242,9 @@ export default function App() {
       const board = boardActions();
       let result;
       try {
-        result = board ? await board.pasteAt(data) : await pasteToInbox(data, defaultSpot(inboxId));
+        result = board
+          ? await board.pasteAt(data)
+          : await pasteToInbox(data, await defaultSpot(inboxId));
       } catch (err) {
         toast.error(`Paste failed: ${err}`);
         return;
@@ -246,6 +252,35 @@ export default function App() {
       if (!result) return; // nothing usable on the clipboard — leave the native paste alone
       e.preventDefault();
       invalidateObjectViews(qc);
+
+      // v0.18.3: the link was already on the target canvas, so nothing was
+      // created and `result.id` is a card the user already owns. The undo below
+      // MUST NOT run for it — soft-deleting a pre-existing Bookmark because
+      // Ctrl+V was pressed twice is exactly the kind of silent loss undo exists
+      // to prevent. The only thing that can need undoing here is the comment.
+      if (result.duplicate) {
+        const { commentUpdated, previousComment } = result.duplicate;
+        if (commentUpdated) {
+          pushUndo({
+            route: route.kind,
+            label: "Link comment",
+            objectId: result.id,
+            undo: async () => {
+              await api.setBookmarkComment(result.id, previousComment);
+              invalidateObjectViews(qc);
+            },
+          });
+        }
+        const where = board ? "already here" : "already in the Inbox";
+        toast(
+          commentUpdated ? `Link ${where} — comment updated` : `Link ${where}`,
+          board
+            ? undefined
+            : { action: { label: "View", onClick: () => reset({ kind: "board" }) } },
+        );
+        return;
+      }
+
       pushUndo({
         route: route.kind,
         label: `Paste ${result.label}`,

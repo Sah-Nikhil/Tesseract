@@ -6,9 +6,10 @@
 // plain prose on the clipboard was silently dropped. It now becomes a Note, which
 // is what "paste whatever I have into the Inbox" has to mean.
 
-import { parseLinkCapture } from "@tesseract/shared";
+import { parseLinkCapture, sameLink } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import * as api from "./api";
+import { freeSpot } from "./spawn";
 
 export type PastedKind = "image" | "bookmark" | "note";
 
@@ -17,6 +18,20 @@ export interface PasteResult {
   kind: PastedKind;
   /// Human label for the toast / undo entry, e.g. "image", "bookmark", "note".
   label: string;
+  /**
+   * v0.18.3: the pasted link was already on this canvas, so **nothing was
+   * created** and `id` is the Object that was already there. The caller must not
+   * push a delete-undo for it — that would trash a card the user has had for
+   * weeks because they pressed Ctrl+V twice.
+   */
+  duplicate?: DuplicateInfo;
+}
+
+export interface DuplicateInfo {
+  /** The paste carried a new remark, which replaced the existing one. */
+  commentUpdated: boolean;
+  /** What the comment was before, so that replacement can be undone. */
+  previousComment: string | null;
 }
 
 /** Where a pasted Object lands. Board passes world coords under the viewport centre. */
@@ -27,12 +42,37 @@ export interface PasteSpot {
 }
 
 /**
- * Default spawn point for a paste that didn't come from the Board — there is no
- * viewport to centre on. Small random offset so repeated pastes don't stack
- * pixel-perfectly (same idiom as Notes.tsx's `newNote`).
+ * Spawn point for a create/paste that didn't come from a canvas screen — there is
+ * no viewport to centre on, so it starts at the canvas's top-left working area.
+ *
+ * v0.18.3: this used to be `100 + Math.random()*120` on both axes, which is a
+ * 120px box — with cards 240×160, "random" meant every card overlapped every
+ * other one, just untidily. It now reads the canvas and spirals to a free slot,
+ * which costs one IPC call on a keystroke the user just pressed. Async for that
+ * reason; callers await it.
  */
-export function defaultSpot(canvasId: string): PasteSpot {
-  return { canvasId, x: 100 + Math.random() * 120, y: 100 + Math.random() * 120 };
+export async function defaultSpot(canvasId: string): Promise<PasteSpot> {
+  let occupied: PasteSpot[] = [];
+  try {
+    const objects = await api.listCanvasObjects(canvasId);
+    occupied = objects.map((o) => ({ canvasId, x: o.canvasX ?? 0, y: o.canvasY ?? 0 }));
+  } catch {
+    // Placement is a nicety; a failed read must not block the paste itself.
+  }
+  const p = freeSpot({ x: 100, y: 100 }, occupied);
+  return { canvasId, x: p.x, y: p.y };
+}
+
+/**
+ * The Bookmark on `canvasId` pointing at the same link as `url`, if any.
+ * `sameLink` (shared) decides what "same" means — see its note on why the query
+ * string is not folded away.
+ */
+async function findLinkOnCanvas(canvasId: string, url: string): Promise<CanvasObject | null> {
+  const objects = await api.listCanvasObjects(canvasId);
+  return (
+    objects.find((o) => o.type === "bookmark" && !!o.content && sameLink(o.content, url)) ?? null
+  );
 }
 
 /** A tiptap doc holding one paragraph of the pasted text. */
@@ -93,6 +133,27 @@ export async function pasteToInbox(
   // a link with anything around it — silently became a Note here too.
   const link = parseLinkCapture(text);
   if (link) {
+    // v0.18.3: same link already on this canvas ⇒ don't make a second card.
+    // Canvas-scoped, not vault-wide, on purpose: two canvases are two different
+    // workspaces, and a reference link belongs on both. Read live rather than
+    // from the screen's React-Query cache, so a card created a moment ago (or by
+    // the phone) still counts.
+    const existing = await findLinkOnCanvas(spot.canvasId, link.url);
+    if (existing) {
+      const previousComment = existing.extBookmark?.comment ?? null;
+      // A re-paste that says something new annotates the card you already have —
+      // the one thing a duplicate paste can usefully mean. A bare re-paste leaves
+      // the existing comment alone rather than clearing it.
+      const commentUpdated = !!link.comment && link.comment !== previousComment;
+      if (commentUpdated) await api.setBookmarkComment(existing.id, link.comment);
+      return {
+        id: existing.id,
+        kind: "bookmark",
+        label: "bookmark",
+        duplicate: { commentUpdated, previousComment },
+      };
+    }
+
     const o = await api.createObject({
       type: "bookmark",
       // v0.18.2: `title` stays null so the fetched og:title (v0.17.2) can fill it.

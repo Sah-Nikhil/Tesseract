@@ -15,6 +15,7 @@ import {
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
 import { pasteToInbox } from "../lib/inbox-paste";
+import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { useFileDrop } from "../lib/use-file-drop";
@@ -132,6 +133,9 @@ export default function CustomCanvas({
     (cx: number, cy: number) => surfaceRef.current?.clientToWorld(cx, cy) ?? { x: 0, y: 0 },
     [],
   );
+  // v0.18.3: same free-slot spawn the Inbox uses — every create path here goes
+  // through it instead of `worldCenter()`, so nothing lands on top of a card.
+  const spawnPoint = useSpawnPoint(cards, worldCenter);
 
   const navigateFromInspector = useCallback(
     (peer: { id: string; type: string }) => {
@@ -174,7 +178,7 @@ export default function CustomCanvas({
 
   const newNote = async () => {
     if (!canvasId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "note",
       title: null,
@@ -192,7 +196,7 @@ export default function CustomCanvas({
 
   const newTodo = async (title: string) => {
     if (!canvasId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "task",
       title,
@@ -209,7 +213,7 @@ export default function CustomCanvas({
 
   const newDrawing = async () => {
     if (!canvasId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "canvas_drawing",
       title: "Drawing",
@@ -239,14 +243,14 @@ export default function CustomCanvas({
           : [{ name: "PDF", extensions: ["pdf"] }],
     });
     if (!selected || typeof selected !== "string") return;
-    const c = worldCenter();
+    const c = spawnPoint();
     await api.importFilesToVault([selected], canvasId, c.x, c.y);
     refresh();
   };
 
   const confirmAddBookmark = async (url: string) => {
     if (!canvasId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     const o = await api.createObject({
       type: "bookmark",
       title: null,
@@ -262,7 +266,7 @@ export default function CustomCanvas({
 
   const confirmNewCanvas = async (name: string) => {
     if (!canvasId) return;
-    const c = worldCenter();
+    const c = spawnPoint();
     try {
       const o = await api.createCustomCanvas(name, canvasId, c.x, c.y);
       refresh();
@@ -318,8 +322,11 @@ export default function CustomCanvas({
     newBookmark: () => setBookmarkDialogOpen(true),
     pasteAt: async (data) => {
       if (!canvasId) return null;
-      const c = worldCenter();
-      return pasteToInbox(data, { canvasId, x: c.x, y: c.y });
+      const c = spawnPoint();
+      const r = await pasteToInbox(data, { canvasId, x: c.x, y: c.y });
+      // v0.18.3: a link already on this canvas creates nothing — say where it is.
+      if (r?.duplicate) surfaceRef.current?.revealCard(r.id);
+      return r;
     },
   };
   useEffect(

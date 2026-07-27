@@ -656,3 +656,24 @@ behaviour that has never run on Android.
 | **`keyboardVerticalOffset` is a hardcoded 58** | 🟡 Partial | It is `TAB_BAR_HEIGHT`, now exported from `(tabs)/_layout.tsx` and used by both. The right answer is `useBottomTabBarHeight()`, but `@react-navigation/bottom-tabs` is not a declared dependency of `apps/mobile` — it arrives transitively through expo-router, and bun's flattened `node_modules/.bun/` layout makes reaching for it directly fragile. If the tab bar's height ever changes in one place only, the input bar will sit wrong by the difference. |
 | **`behavior="padding"` on Android is unusual** | 🟡 Partial | The common recipe is `padding` on iOS and `height`/undefined on Android. Under edge-to-edge with an **inverted** FlatList, `height` fights the list's content offset, so both platforms use `padding` here. Deliberate, and the most likely thing to need adjusting once someone actually types on a device. |
 | **Only the Stream was fixed** | 🔍 Open | Search, Browse and the note title field are also tab screens with text inputs and no `KeyboardAvoidingView`. They were not reported and are not touched. If the edge-to-edge diagnosis is right, they have the same latent bug — worth checking on the same device pass rather than assuming the Stream was special. |
+
+---
+
+## v0.18.3 — Paste dedupe + card placement
+
+`typecheck`/`lint` green; cargo 231 / bun 108 / jest 82 (+10 bun: 6 `freeSpot`,
+4 `linkKey`/`sameLink`). **GUI-unverified** — no interactive run happened in the
+environment this was built in, and both halves are things you only believe by
+watching a card land.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **Card height is a guess** | ⚪ Deliberate | `freeSpot` assumes 240×160. Real heights vary (a bookmark with a thumbnail and a comment is taller; a bare task is shorter), and the true height isn't knowable until after layout — one frame too late to choose a spawn point. So a tall card can still be clipped by the card below it. Generous by ~20px rather than tight, which biases toward a visible gap instead of an overlap. The measured alternative (spawn, measure, re-place) trades a one-off nudge for a visible jump. |
+| **The 10s spawn memory can block a slot** | 🟡 Partial | `useSpawnPoint` remembers points it handed out for 10s because the `cards` query lags the create. If you create a card and immediately drag it away, its ghost keeps that slot reserved for the remainder of the 10s and the next card lands one slot over. Harmless and self-clearing; the alternative (no memory) is the stacking bug this phase exists to fix. |
+| **Dedupe is canvas-scoped, and that is a choice** | ⚪ Deliberate | Decided with the user. The same link on the Inbox and on a Custom Canvas is two cards, on purpose. If "I already saved this anywhere" turns out to be what's wanted, the change is a new Rust query (`find_bookmark_by_url`), not a redesign — `sameLink` is already the shared rule. |
+| **A trashed bookmark doesn't count as a duplicate** | ⚪ Deliberate | `list_canvas_objects_core` filters `deleted_at IS NULL`, so re-pasting a link you trashed makes a fresh card rather than silently pointing at a card in the Trash. That is the right default; worth knowing it is a consequence of the read path, not an explicit rule. |
+| **Query strings are never folded** | 🔍 Open, by design | `?utm_source=…` makes a link distinct from its clean twin, so pasting the shared version and then the clean version gives two cards. Deliberate: no rule strips tracking params without also eating `?v=` and `?page=`. If this proves annoying in daily use, the fix is a small explicit denylist (`utm_*`, `fbclid`, `gclid`) in `linkKey`, not a general "drop the query". |
+| **The dedupe costs an extra IPC read per link paste** | ⚪ Documented | `findLinkOnCanvas` lists the canvas's objects before creating. On a keystroke the user just pressed, on a local SQLite read — not worth optimising, but it is why `pasteToInbox` is no longer a pure "create" path. `defaultSpot` does the same for off-canvas creates. |
+| **`revealCard` pans; it does not zoom** | ⚪ Deliberate | If the existing card is off-screen at 0.2× zoom, the board pans to it at that zoom — the card is centred but small. Changing zoom under the user is more disorienting than a small card. |
+| **The pulse is CSS-only and untested** | 🔍 Open | `.board-card-flash` is a 1.6s keyframe on `box-shadow` using `--ring`. Nothing asserts it renders, and the pan (`revealCard`'s arithmetic) has no unit test either — it reads `getBoundingClientRect`, so it would need the DOM the rest of `CanvasSurface` deliberately keeps out of `canvasView.ts`. First thing to look at if a duplicate paste seems to do nothing. |
+| **Mobile is untouched** | 🔍 Open | The phone still creates a Bookmark per captured link with no dedupe, and its Stream has no canvas placement to stack. `sameLink` is exported from `packages/shared` and ready; nothing calls it there yet. |

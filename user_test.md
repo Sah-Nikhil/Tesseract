@@ -647,3 +647,57 @@ became a Bookmark. Shared with the phone, so both apps agree.
     card.
 13. **Trash round-trip.** Trash a commented bookmark → Restore it → the comment is
     still there.
+
+---
+
+## v0.18.3 — No duplicate links, no stacked cards
+
+Both halves are Inbox/Canvas-only and need no phone. Start on the Inbox with a few
+cards already on it.
+
+**(a) Cards never land on top of each other**
+
+1. **Repeated notes.** Press Ctrl+N (or the toolbar's New note) three times without
+   moving anything, then go back to the Inbox. Three separate cards, side by side —
+   not one card with two hidden under it. Drag the top one to be sure.
+2. **Repeated pastes.** Copy an image, then press Ctrl+V three times. Three cards,
+   none covering another.
+3. **It stays near where you're looking.** Pan the board to an empty area, press
+   Ctrl+N → the card appears in view (at the centre), not back at the origin.
+4. **It fills holes.** Drag one card out of a tight cluster, then press Ctrl+N with
+   the gap in the centre of your viewport → the new card drops into the gap.
+5. **Off-canvas creates too.** From the Notes screen press Ctrl+N twice, then open
+   the Inbox → the two new note cards are in different places.
+6. **On a Custom Canvas.** Repeat 1–2 inside a Custom Canvas — same behaviour.
+7. **Boxes are unchanged.** Ctrl+B (new box) still centres the box on the viewport,
+   and a card created on top of a box still files into it (v0.15.3).
+
+**(b) The same link only lands once**
+
+8. **Second paste is refused.** Copy `https://example.com/article` and press Ctrl+V.
+   Press Ctrl+V again → **no second card**; a toast reads "Link already here" and the
+   board pans to the existing card, which pulses once.
+9. **Near-misses count as the same link.** With that card on the board, paste each of
+   these in turn — every one should be recognised as a duplicate, no new card:
+   `http://example.com/article`, `https://www.example.com/article`,
+   `https://example.com/article/`, `https://example.com/article#section`.
+10. **A different query string is a different link.** Paste
+    `https://example.com/article?page=2` → this one **does** create a new card. Same
+    for `https://example.com/other`.
+11. **Re-pasting with a remark annotates.** Paste `must read https://example.com/article`
+    → still no new card, but the toast reads "comment updated" and the existing
+    card's comment becomes "must read". Ctrl+Z restores the previous comment (and
+    must NOT delete the card).
+12. **A bare re-paste doesn't wipe a comment.** With that comment in place, paste the
+    bare URL again → comment untouched.
+13. **Undo can't eat an old card.** After step 8's refused paste, press Ctrl+Z → the
+    original bookmark must still be there ("Nothing to undo here" is the correct
+    outcome).
+14. **Per-canvas, not per-vault.** Open a Custom Canvas and paste the same URL → it
+    **does** create a card there. Paste it a second time on that canvas → refused.
+15. **Pasting from another screen.** On the Timeline, paste a URL already in the
+    Inbox → toast "Link already in the Inbox" with a View action that takes you
+    there; no new card.
+16. **The manual Add bookmark dialog is unchanged.** Toolbar → Add bookmark → type a
+    URL already on the board → it still creates a card (typing a URL by hand is an
+    explicit act; only paste dedupes).

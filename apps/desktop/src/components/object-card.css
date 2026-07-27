@@ -17,6 +17,21 @@
 .board-card:active {
   cursor: grabbing;
 }
+/* v0.18.3: `CanvasSurface.revealCard` pans to a card the user didn't just create
+   (pasting a link that is already on the canvas) — the pulse is what says "this
+   one", since the pan alone looks like the board drifted. */
+.board-card-flash {
+  animation: board-card-flash 1.6s ease-out;
+}
+@keyframes board-card-flash {
+  0%,
+  60% {
+    box-shadow: 0 0 0 3px var(--ring);
+  }
+  100% {
+    box-shadow: var(--shadow-sm);
+  }
+}
 .board-card .card-body {
   padding: 10px 12px;
 }
