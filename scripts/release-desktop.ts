@@ -27,9 +27,14 @@ const tauriConf = JSON.parse(readFileSync(join(ROOT, "apps/desktop/src-tauri/tau
 const version = tauriConf.version as string;
 
 const nsisDir = join(ROOT, "apps/desktop/src-tauri/target/release/bundle/nsis");
-const installers = readdirSync(nsisDir).filter((f) => f.endsWith("-setup.exe"));
+// Match this build's version explicitly: the bundle dir accumulates every release
+// ever built locally, and a bare "exactly one *-setup.exe" check both fails on the
+// second local release and could copy an older installer if it sorted first.
+const installerName = `Tesseract_${version}_x64-setup.exe`;
+const installers = readdirSync(nsisDir).filter((f) => f === installerName);
 if (installers.length !== 1) {
-  console.error(`Expected exactly 1 NSIS installer in ${nsisDir}, found ${installers.length}: ${installers.join(", ")}`);
+  const found = readdirSync(nsisDir).filter((f) => f.endsWith("-setup.exe"));
+  console.error(`Expected ${installerName} in ${nsisDir}, found: ${found.join(", ") || "(none)"}`);
   process.exit(1);
 }
 

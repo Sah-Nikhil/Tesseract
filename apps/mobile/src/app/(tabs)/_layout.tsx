@@ -6,12 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCSSVariable } from '@/tw';
 
-// v0.18.2: exported because the Stream screen needs it as its
-// `KeyboardAvoidingView` offset — a tab screen's keyboard-avoiding container has to
-// know how much chrome sits below it, and `useBottomTabBarHeight()` would mean
-// importing @react-navigation/bottom-tabs directly (not a declared dependency here;
-// it arrives transitively through expo-router, and bun's flattened layout makes
-// that a fragile thing to reach for). One constant, two readers, no new dep.
+// The tab bar's own height, excluding the bottom safe-area inset added below.
+// Exported (v0.18.2) rather than inlined so a screen that needs to reason about the
+// chrome beneath it doesn't have to reach for `useBottomTabBarHeight()` — that would
+// mean importing @react-navigation/bottom-tabs directly (not a declared dependency
+// here; it arrives transitively through expo-router, and bun's flattened layout
+// makes that a fragile thing to reach for).
+//
+// v0.19.2: the Stream no longer reads it. It was being passed as that screen's
+// `keyboardVerticalOffset`, which is exactly the surplus that showed up as a black
+// band under the composer — see the algebra in `(tabs)/index.tsx`.
 export const TAB_BAR_HEIGHT = 58;
 const TAB_ICON_SIZE = 24;
 

@@ -58,8 +58,11 @@ Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY, Env:\TAURI_SIGNING_PRIVATE_KEY_PASSW
 if ($desktopExit -ne 0) { Fail "release:desktop exited $desktopExit" }
 
 $nsisDir = Join-Path $Root "apps\desktop\src-tauri\target\release\bundle\nsis"
-$sigFile = Get-ChildItem $nsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
-if (-not $sigFile) { Fail "No .sig file found in $nsisDir" }
+# Match $Version exactly. The bundle dir keeps every locally-built release, and a
+# "-First 1" pick sorts alphabetically — it would happily pair this release's
+# installer with an OLDER release's signature, which the updater then rejects.
+$sigFile = Get-ChildItem $nsisDir -Filter "Tesseract_${Version}_x64-setup.exe.sig" | Select-Object -First 1
+if (-not $sigFile) { Fail "No Tesseract_${Version}_x64-setup.exe.sig found in $nsisDir" }
 Copy-Item $sigFile.FullName $releaseDir
 Write-Host "Copied $($sigFile.Name) -> $releaseDir"
 

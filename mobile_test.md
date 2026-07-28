@@ -316,3 +316,71 @@ opens and syncs.**
 - [ ] **A preview doesn't eat it.** Once the desktop fetches the link's title/thumbnail,
       sync back → the bubble should show the **fetched title** as the heading *and* your
       comment below. Both, not one.
+
+---
+
+## v0.19.2 — Composer + pausable recorder
+
+**What changed:** the Stream's capture bar only. The black band between the input and
+the keyboard, the caret that ran edge-to-edge in the text pill, the composer's colors,
+and a recording you can now pause. No migration — nothing to back up.
+
+**Note on the keyboard fix:** it was derived from RN's source, not seen working. If
+step 1 fails, say *how* it fails (still a gap / now hidden under the keyboard) — those
+two point at opposite corrections.
+
+**The keyboard**
+
+- [ ] **No band.** Stream tab → tap the text box → the input bar rises and sits
+      **directly on top of the keyboard**. No black strip between them.
+- [ ] **Still reachable.** With the keyboard up, the camera, photo and mic buttons are
+      all visible and tappable.
+- [ ] **Closing is clean.** Dismiss the keyboard → the bar drops flush onto the tab bar,
+      no leftover blank strip, no jump.
+- [ ] **The list doesn't flip.** With the keyboard up the newest bubble is still the one
+      just above the input bar.
+
+**The text pill**
+
+- [ ] **The caret is inset.** Tap the box → the blinking cursor sits **inside** the
+      pill with clear space above and below it, not touching the rounded edges.
+- [ ] **It's the right color.** The caret and the text-selection handles are the pale
+      warm `--primary`, not Android's stock teal.
+- [ ] **Growing works.** Type four or five lines → the pill grows to about four lines
+      then scrolls internally; it does not push the bar off-screen or clip the last
+      line.
+- [ ] **The composer looks like a surface.** In the dark theme the bar is slightly
+      lighter than the message list, and the pill has a visible grey outline. Compare
+      against the screenshot that prompted this — the old one had neither.
+- [ ] **Light theme too.** Settings → flip the theme → the same separation holds and
+      nothing washes out.
+
+**Pause / resume (the new feature)**
+
+- [ ] **The bar becomes a transport.** Tap the mic → the whole bar changes to:
+      **X · elapsed time · live meter · pause · stop**. The meter moves when you speak.
+- [ ] **Pause holds.** Speak, tap **pause** → the timer stops, the meter freezes and
+      dims, the pause icon becomes a play triangle. The bar does **not** fall back to
+      the mic button (that would mean it started a second recording — the exact bug
+      this was written to avoid).
+- [ ] **Resume continues the same memo.** Tap play → the timer picks up where it
+      stopped, the meter moves again. Speak a distinguishable second half.
+- [ ] **One memo, both halves.** Tap **stop** → **one** bubble appears, and playing it
+      back contains what you said before *and* after the pause, with no restart.
+- [ ] **The duration is honest.** The memo's stated length matches how long the audio
+      actually is — paused time should not be counted.
+- [ ] **Stop from paused works.** Record → pause → tap **stop** without resuming first.
+      Still one memo, still playable.
+- [ ] **Discard leaves nothing.** Record a few seconds → tap **X** → the bar returns to
+      the idle composer and **no bubble appears**. Sync, then check the desktop: nothing
+      new there either.
+- [ ] **Transcription still runs.** The memo saved after a pause should still get a
+      transcript and a title from the on-device pipeline, same as before.
+
+**Regression check (not changed, but worth a glance)**
+
+- [ ] **Text and photos still capture.** Send a note, a photo from the library, and a
+      link — all three still work from the rebuilt bar.
+- [ ] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
+      input — if it hides under the keyboard, say so; that's the same fix, one screen
+      over, and it's the next thing to do.

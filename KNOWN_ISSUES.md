@@ -738,3 +738,23 @@ rules the user rejected on sight. Tests here certify arithmetic, not judgement �
 | **Un-pinning a card inside a box also clears `pinned`** | 🔍 Open | `set_pinned(false)` writes both flags, so un-pinning to let the box arrange a card also hands its membership back to Sync, which may re-file it elsewhere on the next run. Probably not what "let the box arrange it" should mean. Not fixed here because the honest fix — keeping `pinned = 1` while a card has a `primary_collection_id` — changes what un-pin means for every other surface too. |
 | **`MIN_BOX_W/H` no longer matches `Board.tsx`'s `BOX_W/BOX_H`** | ⚪ Deliberate | A hand-made box is still created at 480×360 (a comfortable drop target) but now shrinks to 288×208 on its first layout pass. That is intended — an empty box you just made and never filled will visibly shrink the first time you use it. |
 | **No test drives the Board's pin toggle** | 🔍 Open | `set_pinned` writing both flags and re-laying the box is covered in Rust, but the "which flag does this card's menu read" logic is a TSX expression with no test. It is the one place where getting `pinned` vs `boxPlaced` backwards would look exactly like v0.18.4's bug again. |
+
+---
+
+## v0.19.2 — Mobile composer + pausable recorder
+
+`typecheck`/`lint` green; jest 82 (no new tests — see the first row). **GUI-unverified,
+and unverifiable here:** no Android device or emulator has been attached in any
+environment since v0.11, and every item below is a visual or gesture claim.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **Nothing here is unit-testable, and nothing here is tested** | 🔍 Open | The whole change is layout arithmetic inside RN's renderer, Android caret metrics, and a native recorder's state machine. There is no pure-logic seam to isolate (the `moldParse.ts` trick doesn't apply), so `mobile_test.md` § v0.19.2 is the only verification that exists. Read that as the repo's usual warning: a green suite has certified a wrong feature here three times (ADR-0023). |
+| **The keyboard offset fix is derived, not measured** | 🔍 Open, most likely to be wrong | `keyboardVerticalOffset = 0` comes from reading RN 0.85's `KeyboardAvoidingView.js:110` and reasoning about what `frame` and `endCoordinates.screenY` mean under Android edge-to-edge — not from watching it on a phone. If the band is still there, the next value to try is the *negative* of the tab bar; if the composer now hides *under* the keyboard, `frame` is full-window after all and the original `TAB_BAR_HEIGHT` was right for the wrong reason. Either way the algebra at the call site says which assumption failed. |
+| **Search and Browse were not touched** | 🔴 Open | Only the Stream has any keyboard handling. Search's input almost certainly sits under the keyboard for the same edge-to-edge reason the Stream did before v0.18.2; it was out of scope and is untested. |
+| **`includeFontPadding: false` is Android-only** | ⚪ Deliberate | It is ignored on iOS, where the caret was never the problem. The explicit `lineHeight` and the wrapper's padding do the work on both. |
+| **The level meter allocates a fresh 26-element array per amplitude bucket** | 🟡 Partial | `intervalAnalysis: 100` means ~10 re-renders a second while recording, each rebuilding the bar array and 26 Views. Cheap in absolute terms, but it is real work on the JS thread for the whole length of a memo. If a long recording gets janky, throttle the slice rather than dropping the meter. |
+| **A discarded recording is silent** | 🔍 Open | X stops and deletes with no confirmation and no toast. Correct for a mis-tap you noticed immediately, wrong for a ten-minute memo. No undo exists for it — the files are gone. |
+| **Pause has no time limit, and neither does recording** | 🔴 Open | A recording left paused holds the mic session (and the audio focus) indefinitely; nothing here stops it, warns, or auto-finalises. `MEMO_TARGET_MS` (2 min) has been declared in `useMemoRecorder` since v0.11 and is still enforced by nothing. |
+| **Backgrounding the app mid-recording is undefined** | 🔍 Open | Untested before this change and untested now, but pause makes it much more likely to happen — a paused recording is exactly the state you leave the app in. Whether audio-studio survives the app going to background, and whether the strip comes back showing the right elapsed time, is unknown. |
+| **`durationMs` across a pause is the recorder's, unverified** | 🔍 Open | The strip and the stored column both read `studio.durationMs`. Whether that excludes paused time (it should) has not been checked against a real clock. If a memo's stored duration is longer than its audio, this is why. |

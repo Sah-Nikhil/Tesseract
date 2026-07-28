@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { formatDuration } from '@tesseract/shared';
 
 import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
@@ -13,6 +14,35 @@ export interface InputBarHandlers {
   onVoiceMemoRecorded: (localAudioPath: string, wavPath: string, durationMs: number) => void;
 }
 
+/** Bars in the live meter. The recorder keeps the last 64 buckets (~6.4s at
+ *  100ms/bucket); this many fits the strip without each bar going sub-pixel. */
+const METER_BARS = 26;
+const METER_HEIGHT = 22;
+
+/** Live amplitude meter for the recording strip. Right-aligned (newest at the
+ *  right edge) and left-padded with silence so the bars don't shuffle sideways
+ *  during the first couple of seconds. */
+function LevelMeter({ amplitudes, muted }: { amplitudes: number[]; muted: boolean }) {
+  const tail = amplitudes.slice(-METER_BARS);
+  const bars = [...Array<number>(Math.max(0, METER_BARS - tail.length)).fill(0), ...tail];
+  return (
+    <View
+      className="flex-1 flex-row items-center"
+      // Dimmed rather than recolored while paused: the meter is frozen, not off.
+      style={{ height: METER_HEIGHT, gap: 2, opacity: muted ? 0.35 : 1 }}
+    >
+      {bars.map((a, i) => (
+        <View
+          key={i}
+          className="flex-1 rounded-full bg-primary"
+          // Floor of 2px so silence still reads as a baseline rather than a gap.
+          style={{ height: Math.max(2, a * METER_HEIGHT) }}
+        />
+      ))}
+    </View>
+  );
+}
+
 // v0.11 D7: text/camera/mic capture, all offline-capable — nothing here blocks on
 // connectivity, the sync engine's push loop uploads whenever the desktop is next
 // reachable (ADR-0009: capture never depends on the laptop being on).
@@ -22,6 +52,12 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
   const dangerColor = useCSSVariable('--destructive');
+
+  // `isRecording` goes FALSE while paused (audio-studio's reducer sets
+  // `{isPaused: true, isRecording: false}`) — so neither boolean alone answers "is
+  // a capture session open?". Reading only `isRecording` is what would make the
+  // paused strip fall back to the idle mic button and start a *second* recording.
+  const inSession = recorder.isRecording || recorder.isPaused;
 
   const send = () => {
     const trimmed = text.trim();
@@ -46,42 +82,134 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
     if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
   };
 
-  const toggleRecording = async () => {
-    if (recorder.isRecording) {
-      const memo = await recorder.stop();
-      if (memo) onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs);
-    } else {
-      await recorder.start();
-    }
+  const finish = async () => {
+    // `stop` un-pauses itself (see useMemoRecorder), so this is the same call
+    // whether the strip was running or paused when the user hit it.
+    const memo = await recorder.stop();
+    if (memo) onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs);
   };
 
+  const togglePause = async () => {
+    if (recorder.isPaused) await recorder.resume();
+    else await recorder.pause();
+  };
+
+  // v0.19.2: while recording, the whole bar becomes a transport — elapsed time, a
+  // live meter, pause/resume and stop. Pause is the point: an interruption
+  // mid-memo used to force stop-and-restart, which produced two Objects for one
+  // thought. Discard (X) is here too, because a recorder you can pause needs a way
+  // out that isn't "save a memo you didn't want".
+  if (inSession) {
+    return (
+      <View className="flex-row items-center gap-2 px-3 py-2 border-t border-border bg-card">
+        <Pressable
+          onPress={() => void recorder.cancel()}
+          hitSlop={8}
+          className="p-2"
+          accessibilityLabel="Discard recording"
+        >
+          <Ionicons name="close" size={22} color={iconColor} />
+        </Pressable>
+
+        <View
+          className="flex-1 flex-row items-center gap-3 rounded-3xl border border-input bg-muted px-4"
+          style={{ minHeight: 44 }}
+        >
+          <Text
+            className="text-foreground text-sm font-medium"
+            // Tabular figures so the digits don't jitter the meter sideways once
+            // per second. `minWidth` covers the 0:00 → 10:00 jump.
+            style={{ minWidth: 44, fontVariant: ['tabular-nums'] }}
+          >
+            {formatDuration(recorder.durationMillis) ?? '0:00'}
+          </Text>
+          <LevelMeter amplitudes={recorder.amplitudes} muted={recorder.isPaused} />
+        </View>
+
+        <Pressable
+          onPress={() => void togglePause()}
+          hitSlop={8}
+          className="p-2"
+          accessibilityLabel={recorder.isPaused ? 'Resume recording' : 'Pause recording'}
+        >
+          <Ionicons
+            name={recorder.isPaused ? 'play-circle' : 'pause-circle'}
+            size={30}
+            color={primaryColor}
+          />
+        </Pressable>
+        <Pressable
+          onPress={() => void finish()}
+          hitSlop={8}
+          className="p-2"
+          accessibilityLabel="Finish recording"
+        >
+          <Ionicons name="stop-circle" size={30} color={dangerColor} />
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
-    <View className="flex-row items-end gap-2 px-3 py-2 border-t border-border bg-background">
+    // v0.19.2 colors: the bar is `bg-card`, not `bg-background`. In the dark theme
+    // `--border` is #201e18 on a #111111 ground — a divider you cannot see — so the
+    // composer read as an unbounded continuation of the list. A surface one step up
+    // from the background separates it without relying on that hairline, and the
+    // pill inside gets `border-input` (#484848), the one token in the palette that
+    // is actually meant to outline a field.
+    <View className="flex-row items-end gap-1 px-3 py-2 border-t border-border bg-card">
       <Pressable onPress={() => void pickFromCamera()} className="p-2" accessibilityLabel="Take photo">
         <Ionicons name="camera-outline" size={24} color={iconColor} />
       </Pressable>
       <Pressable onPress={() => void pickFromLibrary()} className="p-2" accessibilityLabel="Choose photo">
         <Ionicons name="image-outline" size={24} color={iconColor} />
       </Pressable>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        placeholder="Capture a thought…"
-        placeholderTextColor={iconColor}
-        className="flex-1 bg-muted rounded-full px-4 py-2 text-foreground max-h-24"
-        multiline
-      />
+      {/* The pill is a wrapper View, and the TextInput inside carries NO vertical
+          padding. On Android the caret is drawn over the full line box *including*
+          font padding, so a `py-2` directly on a multiline TextInput makes a caret
+          taller than the pill's inner height — it ran edge to edge and looked
+          sheared off. `includeFontPadding: false` shrinks that box to the glyphs
+          and the wrapper's own padding then guarantees clearance above and below.
+          `minHeight` keeps the empty composer from collapsing to one cramped line;
+          `maxHeight` caps growth at ~4 lines before the input scrolls itself. */}
+      <View
+        className="flex-1 justify-center rounded-3xl border border-input bg-muted px-4"
+        style={{ minHeight: 44, maxHeight: 120 }}
+      >
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder="Capture a thought…"
+          placeholderTextColor={iconColor}
+          className="text-foreground"
+          style={{
+            paddingTop: 8,
+            paddingBottom: 8,
+            paddingHorizontal: 0,
+            fontSize: 15,
+            lineHeight: 20,
+            includeFontPadding: false,
+            textAlignVertical: 'center',
+          }}
+          multiline
+          // Android draws the caret and selection handles in a system accent
+          // (a stock teal) unless told otherwise — the one bit of chrome in this
+          // bar that was off-palette.
+          cursorColor={primaryColor}
+          selectionColor={primaryColor}
+        />
+      </View>
       {text.trim() ? (
         <Pressable onPress={send} className="p-2" accessibilityLabel="Send">
           <Ionicons name="arrow-up-circle" size={28} color={primaryColor} />
         </Pressable>
       ) : (
-        <Pressable onPress={() => void toggleRecording()} className="p-2" accessibilityLabel="Record voice memo">
-          <Ionicons
-            name={recorder.isRecording ? 'stop-circle' : 'mic'}
-            size={28}
-            color={recorder.isRecording ? dangerColor : primaryColor}
-          />
+        <Pressable
+          onPress={() => void recorder.start()}
+          className="p-2"
+          accessibilityLabel="Record voice memo"
+        >
+          <Ionicons name="mic" size={28} color={primaryColor} />
         </Pressable>
       )}
       {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}

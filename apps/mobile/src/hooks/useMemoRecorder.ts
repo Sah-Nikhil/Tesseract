@@ -73,8 +73,22 @@ export function useMemoRecorder() {
     }
   }, [studio])
 
+  /** Leave the paused state before finalising. `stopRecording` straight from a
+   *  paused recorder isn't a transition audio-studio documents; resuming first is,
+   *  and the extra few ms of silence at the tail is harmless. Both stop paths
+   *  (keep and discard) go through this. */
+  const unpause = useCallback(async (): Promise<void> => {
+    if (!studio.isPaused) return
+    try {
+      await studio.resumeRecording()
+    } catch {
+      // Best-effort — if it won't resume, still attempt the stop below.
+    }
+  }, [studio])
+
   const stop = useCallback(async (): Promise<CapturedMemo | null> => {
     try {
+      await unpause()
       const rec = await studio.stopRecording()
       if (!rec) {
         setError('Recording produced no audio.')
@@ -109,7 +123,7 @@ export function useMemoRecorder() {
       setError(e instanceof Error ? e.message : 'Failed to save recording.')
       return null
     }
-  }, [studio])
+  }, [studio, unpause])
 
   const pause = useCallback(async (): Promise<void> => {
     try {
@@ -130,6 +144,7 @@ export function useMemoRecorder() {
   /** Stop recording and discard the audio (the "X" / cancel action). */
   const cancel = useCallback(async (): Promise<void> => {
     try {
+      await unpause()
       const rec = await studio.stopRecording()
       if (rec) {
         try {
@@ -146,7 +161,7 @@ export function useMemoRecorder() {
       // Best-effort: discarding shouldn't surface an error.
     }
     clientIdRef.current = null
-  }, [studio])
+  }, [studio, unpause])
 
   // Normalised (0..1) live amplitudes for the waveform. The library accumulates
   // every analysis bucket for the session; the UI only needs a recent window.

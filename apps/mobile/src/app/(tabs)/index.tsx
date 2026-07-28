@@ -23,7 +23,6 @@ import { formatSyncStatusLine } from '@/lib/sync-state';
 import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
 import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBubble';
 import { InputBar } from '@/components/stream/InputBar';
-import { TAB_BAR_HEIGHT } from './_layout';
 import { Marker } from '@/components/ui/marker';
 
 const STREAM_QUERY_KEY = ['captureStream'];
@@ -213,15 +212,21 @@ export default function StreamScreen() {
     // where the window no longer resizes for the keyboard — the app is expected to
     // inset itself. So this needs to be explicit on both platforms now.
     //
-    // `keyboardVerticalOffset` is the tab bar's height: this screen's bottom edge is
-    // that far above the window's, and without it KAV over-pads by exactly that
-    // amount and leaves a gap. `behavior: padding` on both platforms (not the usual
-    // iOS-only split) because under edge-to-edge `height` fights the inverted list.
-    <KeyboardAvoidingView
-      behavior="padding"
-      keyboardVerticalOffset={TAB_BAR_HEIGHT}
-      className="flex-1 bg-background"
-    >
+    // v0.19.2: `keyboardVerticalOffset` must be 0 here, not the tab bar's height —
+    // it was the wrong sign, and it left a tab-bar-sized black band between the
+    // composer and the keyboard. KAV's arithmetic (RN 0.85
+    // `KeyboardAvoidingView.js:110`) is
+    //     padding = frame.y + frame.height - (keyboard.screenY - offset)
+    // where `frame` is this view's own **onLayout** box, i.e. already relative to
+    // the tab navigator's screen container — so `frame.height` is the window height
+    // *minus* the tab bar, and `keyboard.screenY` is `windowHeight - keyboardHeight`.
+    // That reduces to `keyboardHeight - tabBar + offset`, and `keyboardHeight -
+    // tabBar` is exactly the padding wanted: the tab bar's own strip of the keyboard
+    // is already below this view. Any non-zero offset is pure surplus gap.
+    //
+    // `behavior: padding` on both platforms (not the usual iOS-only split) because
+    // under edge-to-edge `height` fights the inverted list.
+    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background">
       <TabHeader
         title="Stream"
         right={

@@ -563,3 +563,49 @@ Sync leaves boxes in the same shape a drag-and-drop would.
 
 **Code complete** (`typecheck`/`lint`/`clippy` green; cargo 248 / bun 114 / jest 82)
 and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.1, `user_test.md` § v0.19.1.
+
+---
+
+## v0.19.2 — Mobile composer + a pausable recorder
+
+**Goal:** three things the user hit on the phone's Stream, all in the capture bar.
+
+- [x] **The keyboard gap.** `keyboardVerticalOffset` on the Stream's
+  `KeyboardAvoidingView` was `TAB_BAR_HEIGHT`; it is now 0. KAV's padding reduces to
+  `keyboardHeight - tabBar + offset`, and its `frame` is the view's own onLayout box —
+  already excluding the tab bar — so any non-zero offset was surplus, showing up as a
+  tab-bar-sized black band between the composer and the keyboard. The algebra is
+  written out at the call site so the sign doesn't get flipped back
+- [x] **The clipped caret.** The pill is now a wrapper `View`; the `TextInput` inside
+  carries no vertical padding, `includeFontPadding: false` and an explicit
+  `lineHeight`. Android draws the caret over the full line box *including* font
+  padding, so `py-2` on a multiline input made a caret taller than the pill's inner
+  height. `minHeight: 44` / `maxHeight: 120` replace `max-h-24`
+- [x] **Composer colors.** The bar is `bg-card`, not `bg-background`: in the dark theme
+  `--border` is `#201e18` on a `#111111` ground, a divider you cannot see, so the
+  composer read as an unbounded continuation of the list. The pill takes
+  `border-input` (`#484848`) — the one token in the palette meant to outline a field —
+  and the caret/selection take `--primary` instead of Android's stock teal
+- [x] **Pause/resume while recording.** The bar becomes a transport for the duration of
+  a capture: discard (X), elapsed time, a live level meter off the amplitudes the
+  recorder was already producing, pause/resume, stop. `useMemoRecorder` had `pause`,
+  `resume` and `cancel` since v0.11 with nothing wired to them
+- [x] **The `isRecording` trap.** audio-studio's reducer sets
+  `{isPaused: true, isRecording: false}` on pause, so the old `recorder.isRecording`
+  test would have dropped back to the idle mic button mid-pause and started a *second*
+  recording. The strip keys off `isRecording || isPaused`
+- [x] `stop` and `cancel` un-pause before finalising — stopping straight from a paused
+  recorder isn't a transition audio-studio documents
+
+**Scope:** `apps/mobile` only. No schema change, no migration, no desktop change, no
+new dependency. Search and Browse have the same untested keyboard question and were
+deliberately left alone (`mobile_test.md` § v0.19.2 asks about them).
+
+**Exit criteria:** the composer sits directly on the keyboard with no band between
+them; the caret is visibly inset in the pill and on-palette; the composer reads as a
+distinct surface in the dark theme; a recording can be paused, resumed and finished as
+one memo, and discarded without creating an Object.
+
+**Code complete** (`typecheck`/`lint` green; jest 82) and **GUI-unverified** — no
+Android device has been attached in any environment since v0.11. See KNOWN_ISSUES.md
+§ v0.19.2, `mobile_test.md` § v0.19.2.
