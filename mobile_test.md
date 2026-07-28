@@ -377,6 +377,20 @@ two point at opposite corrections.
 - [ ] **Transcription still runs.** The memo saved after a pause should still get a
       transcript and a title from the on-device pipeline, same as before.
 
+**Double-tap (the reported crash)**
+
+- [ ] **Hammer the stop button.** Record ~5s, then tap **stop** three or four times as
+      fast as you can. Expect: the strip dims for a moment, **one** memo appears, and
+      **no red error** next to the mic. Before the fix this threw *"FileSystemFile.move
+      has been rejected → Destination already exists"* and produced no memo at all.
+- [ ] **Hammer discard.** Same thing with **X** — no error, no bubble.
+- [ ] **Stop then X.** Tap stop and immediately tap X. Whichever lands first should
+      win cleanly: either one memo and no error, or no memo and no error. Never an
+      error, and never two bubbles.
+- [ ] **Then record again.** After any of the above, a normal record → stop still
+      saves a playable memo. (The recording id is now cleared on finalise, so this is
+      the check that clearing it didn't break the next one.)
+
 **Regression check (not changed, but worth a glance)**
 
 - [ ] **Text and photos still capture.** Send a note, a photo from the library, and a
@@ -384,3 +398,58 @@ two point at opposite corrections.
 - [ ] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
       input — if it hides under the keyboard, say so; that's the same fix, one screen
       over, and it's the next thing to do.
+
+---
+
+## v0.19.3 — Sync status dot
+
+**What changed:** the "Sync failed — tap for details" row under the Stream header is
+gone. The sync state is now a coloured dot immediately to the right of the word
+**Stream**, and tapping it opens a details sheet. No migration.
+
+**Colours:** blue = syncing right now (and breathing) · red = last attempt failed ·
+amber = items waiting, last attempt was fine · green = all clear · grey = never synced.
+
+**The dot**
+
+- [ ] **It's there and it's green.** With the desktop running and paired, open the
+      Stream → a green dot sits next to the title, and there is **no banner row**
+      under the header any more.
+- [ ] **It goes blue and pulses.** Tap the dot → **Sync now** → the dot turns blue and
+      visibly breathes while the sync runs, then settles back to green. (If the sync
+      is too fast to see, capture a few things first so it has work to do.)
+- [ ] **It goes red.** Quit the desktop app (or turn off its Wi-Fi) → wait for the
+      next sync, or hit **Sync now** → the dot turns red.
+- [ ] **It goes amber.** With the desktop **running**, capture a note and watch the
+      moment right after — the dot should be amber (queued) before it goes blue and
+      then green. This is the fastest state to miss; if you can never catch it, say so.
+- [ ] **Grey on a fresh install.** Only checkable on a clean install — before the
+      first ever sync the dot is grey and the sheet says "Not synced yet".
+
+**The details sheet**
+
+- [ ] **Tap opens it.** The dot is small; check it's actually easy to hit (it has a
+      12px hit-slop around it).
+- [ ] **Last attempt reads sensibly.** "just now" right after a sync, "3m ago" later.
+      Leave the sheet open a minute — it should tick, not freeze.
+- [ ] **The counts are right and split.** Capture two notes and a photo with the
+      desktop off → the sheet says 3 items, broken down as "2 notes · 1 file".
+- [ ] **The error is verbatim.** With the desktop off, the sheet shows a red **Last
+      error** block with the actual transport error, and you can long-press to select
+      and copy it. That text is the only diagnostic the phone has — if it's vague or
+      truncated, say what it said.
+- [ ] **Sync now works and shows itself.** Tap it with the desktop back on → the
+      sheet's own dot goes blue, the button reads "Syncing…" and is disabled, then the
+      counts drop to "Nothing" and the dot goes green **without closing the sheet**.
+- [ ] **Closing.** Both the **Close** button and tapping the dark area outside the card
+      dismiss it. Tapping *inside* the card (on the text) must NOT dismiss it.
+
+**Regressions**
+
+- [ ] **The Stream still fills the space.** With the banner row gone the list should
+      start directly under the header — no leftover gap or double border.
+- [ ] **Capture still syncs.** Send a note → it reaches the desktop as before. The dot
+      is a readout; it should have changed nothing about the sync itself.
+- [ ] **Light theme.** Flip the theme → all four colours still read as distinct, and
+      the blue doesn't look out of place against the warm palette. Say if it does —
+      it's a new token and this is the first thing it's ever been used for.

@@ -596,6 +596,12 @@ and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.1, `user_test.md` § v0.
   recording. The strip keys off `isRecording || isPaused`
 - [x] `stop` and `cancel` un-pause before finalising — stopping straight from a paused
   recorder isn't a transition audio-studio documents
+- [x] **Finalisation is de-duped** (fix, after device testing). A double-tap on stop
+  threw *"FileSystemFile.move ... Destination already exists"* and lost the memo:
+  audio-studio de-dupes the native stop and hands both callers the identical `rec`,
+  but nothing de-duped the file moves that follow. `finalizeRef` in `useMemoRecorder`
+  now makes a second caller join the first; `moveOnce` treats "destination exists,
+  source gone" as success; and the strip disables + dims while writing to disk
 
 **Scope:** `apps/mobile` only. No schema change, no migration, no desktop change, no
 new dependency. Search and Browse have the same untested keyboard question and were
@@ -609,3 +615,41 @@ one memo, and discarded without creating an Object.
 **Code complete** (`typecheck`/`lint` green; jest 82) and **GUI-unverified** — no
 Android device has been attached in any environment since v0.11. See KNOWN_ISSUES.md
 § v0.19.2, `mobile_test.md` § v0.19.2.
+
+---
+
+## v0.19.3 — Sync status as a dot
+
+**Goal:** the Stream carried a permanently-parked red banner ("Sync failed — tap for
+details") in a full row under the header. A strip that is always there stops being
+read, and it spent a row of the capture surface on one word.
+
+- [x] **A dot beside the title**, not a banner. `components/stream/SyncStatusDot.tsx`,
+  slotted into `TabHeader`'s new `accessory` prop. The banner row is gone
+- [x] **Five states, four colors:** blue `syncing` · red `failed` · amber `pending`
+  (queued, last run was clean) · green `ok` · grey `never`. Amber is the state the
+  request didn't name — a green dot while twelve captures sit unsent would be a lie
+- [x] **`--info` joins the palette** (`packages/shared/src/tokens.ts`, both themes,
+  `bun run tokens` regenerated). The warm-taupe palette had nothing that reads as
+  "working, wait"; `warn` and `success` already mean something else. Desktop has no
+  consumer yet, but the token is generated for both apps
+- [x] **The blue dot breathes, the others don't.** At 10px a static blue dot is
+  indistinguishable from a static green one; motion is what "in progress" means
+- [x] **"Syncing now" is observable at all.** `runSync` already coalesced overlapping
+  triggers into one promise but nothing could see it. `subscribeSyncActivity` +
+  `isSyncing` (a `useSyncExternalStore` pair, `hooks/use-sync-activity.ts`) — a
+  subscription, not a poll, because most runs finish well inside the status query's
+  4s refetch and would otherwise never show as blue
+- [x] **Tap opens the detail sheet:** last attempt as "3m ago", how many items are
+  waiting **split into notes vs files** (`countPendingBreakdown` — a large attachment
+  on a slow link and a broken connection look identical when summed), the last error
+  verbatim and selectable, and a **Sync now** button
+- [x] `deriveSyncHealth` is pure and unit-tested (9 new cases, jest 82 → 91) — the
+  precedence is the part with actual judgement in it: `syncing` outranks a stale
+  failure, and an error outranks the backlog it caused
+
+**Exit criteria:** the Stream's header row is the only chrome above the list; the dot
+tells you the state at a glance and the sheet answers "why" without leaving the tab.
+
+**Code complete** (`typecheck`/`lint` green; `tokens:check` ok; jest 91 / bun 114) and
+**GUI-unverified** — see KNOWN_ISSUES.md § v0.19.3, `mobile_test.md` § v0.19.3.

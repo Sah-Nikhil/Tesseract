@@ -33,10 +33,29 @@ function makeClientId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+/**
+ * Move `src` to `dest`, tolerating the move having already happened.
+ *
+ * expo-file-system's `File.move` defaults to `overwrite: false` and throws
+ * "Destination already exists" rather than clobbering — right default, but it makes
+ * the call non-idempotent, and finalising a recording is exactly the operation that
+ * can arrive twice (see `finalizeRef` below). If the destination is there and the
+ * source is gone, the earlier attempt already did this; that is success, not a
+ * failure. `overwrite: true` would be the wrong fix — it would let a genuine second
+ * recording quietly destroy the first one's audio.
+ */
+async function moveOnce(src: File, dest: File): Promise<void> {
+  if (!src.exists && dest.exists) return
+  await src.move(dest)
+}
+
 export function useMemoRecorder() {
   const studio = useStudioRecorder()
   const [error, setError] = useState<string | null>(null)
   const clientIdRef = useRef<string | null>(null)
+  /** In-flight finalisation (keep or discard), so a second call joins the first
+   *  instead of running the file moves again — see `stop`. */
+  const finalizeRef = useRef<Promise<CapturedMemo | null> | null>(null)
 
   const start = useCallback(async (): Promise<boolean> => {
     setError(null)
@@ -86,42 +105,75 @@ export function useMemoRecorder() {
     }
   }, [studio])
 
+  /**
+   * Finalise and keep the recording.
+   *
+   * **Must not run twice for one recording.** audio-studio de-dupes the *native*
+   * stop — two concurrent `stopRecording()` calls get handed the identical promise
+   * and therefore the identical `rec` — but nothing de-dupes the JS work after it.
+   * So two callers would both try to move the same file to the same destination:
+   * one wins, the other throws "Call to function 'FileSystemFile.move' has been
+   * rejected → Destination already exists". That is reachable from the UI the moment
+   * a recording has a dedicated stop button that stays live during the ~100-500ms
+   * the native stop plus two file moves take (v0.19.2 — the old single mic toggle
+   * couldn't produce it, because a second tap started a new recording instead).
+   *
+   * `finalizeRef` holds the in-flight run so a second caller joins it and gets the
+   * same memo back. `moveOnce` is the second line of defence for the case where the
+   * two calls aren't concurrent at all.
+   */
   const stop = useCallback(async (): Promise<CapturedMemo | null> => {
-    try {
-      await unpause()
-      const rec = await studio.stopRecording()
-      if (!rec) {
-        setError('Recording produced no audio.')
+    if (finalizeRef.current) return finalizeRef.current
+
+    const run = (async (): Promise<CapturedMemo | null> => {
+      try {
+        await unpause()
+        const rec = await studio.stopRecording()
+        if (!rec) {
+          setError('Recording produced no audio.')
+          return null
+        }
+        const clientId = clientIdRef.current ?? makeClientId()
+
+        // Move the raw WAV into permanent storage (audio-studio writes to its own
+        // working dir; those files can be evicted).
+        const wavDest = new File(MEMOS_DIR, `${clientId}.wav`)
+        await moveOnce(new File(rec.fileUri), wavDest)
+
+        // Move the compressed copy too (kept + listenable).
+        let localAudioPath = wavDest.uri
+        const compressedUri = rec.compression?.compressedFileUri
+        if (compressedUri) {
+          const src = new File(compressedUri)
+          const ext = src.extension || '.m4a'
+          const compressedDest = new File(MEMOS_DIR, `${clientId}${ext}`)
+          await moveOnce(src, compressedDest)
+          localAudioPath = compressedDest.uri
+        }
+
+        // Retire the id with the recording it belongs to. Leaving it set meant a
+        // later finalisation that ran without a `start()` would aim at the files
+        // this one just wrote.
+        clientIdRef.current = null
+
+        return {
+          clientId,
+          localAudioPath,
+          wavPath: wavDest.uri,
+          durationMs: rec.durationMs,
+          recordedAt: Date.now(),
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Failed to save recording.')
         return null
       }
-      const clientId = clientIdRef.current ?? makeClientId()
+    })()
 
-      // Move the raw WAV into permanent storage (audio-studio writes to its own
-      // working dir; those files can be evicted).
-      const wavDest = new File(MEMOS_DIR, `${clientId}.wav`)
-      await new File(rec.fileUri).move(wavDest)
-
-      // Move the compressed copy too (kept + listenable).
-      let localAudioPath = wavDest.uri
-      const compressedUri = rec.compression?.compressedFileUri
-      if (compressedUri) {
-        const src = new File(compressedUri)
-        const ext = src.extension || '.m4a'
-        const compressedDest = new File(MEMOS_DIR, `${clientId}${ext}`)
-        await src.move(compressedDest)
-        localAudioPath = compressedDest.uri
-      }
-
-      return {
-        clientId,
-        localAudioPath,
-        wavPath: wavDest.uri,
-        durationMs: rec.durationMs,
-        recordedAt: Date.now(),
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save recording.')
-      return null
+    finalizeRef.current = run
+    try {
+      return await run
+    } finally {
+      finalizeRef.current = null
     }
   }, [studio, unpause])
 
@@ -141,26 +193,45 @@ export function useMemoRecorder() {
     }
   }, [studio])
 
-  /** Stop recording and discard the audio (the "X" / cancel action). */
+  /** Stop recording and discard the audio (the "X" / cancel action). Shares
+   *  `finalizeRef` with `stop` for the same reason: two finalisations of one
+   *  recording must not both run. If a keep is already in flight it wins — the memo
+   *  is saved and this call just waits for it rather than issuing a second native
+   *  stop and deleting files the keep is mid-way through moving. */
   const cancel = useCallback(async (): Promise<void> => {
-    try {
-      await unpause()
-      const rec = await studio.stopRecording()
-      if (rec) {
-        try {
-          new File(rec.fileUri).delete()
-        } catch {}
-        const compressed = rec.compression?.compressedFileUri
-        if (compressed) {
-          try {
-            new File(compressed).delete()
-          } catch {}
-        }
-      }
-    } catch {
-      // Best-effort: discarding shouldn't surface an error.
+    if (finalizeRef.current) {
+      await finalizeRef.current
+      return
     }
-    clientIdRef.current = null
+
+    const run = (async (): Promise<CapturedMemo | null> => {
+      try {
+        await unpause()
+        const rec = await studio.stopRecording()
+        if (rec) {
+          try {
+            new File(rec.fileUri).delete()
+          } catch {}
+          const compressed = rec.compression?.compressedFileUri
+          if (compressed) {
+            try {
+              new File(compressed).delete()
+            } catch {}
+          }
+        }
+      } catch {
+        // Best-effort: discarding shouldn't surface an error.
+      }
+      clientIdRef.current = null
+      return null
+    })()
+
+    finalizeRef.current = run
+    try {
+      await run
+    } finally {
+      finalizeRef.current = null
+    }
   }, [studio, unpause])
 
   // Normalised (0..1) live amplitudes for the waveform. The library accumulates

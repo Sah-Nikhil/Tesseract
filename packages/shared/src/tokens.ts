@@ -67,6 +67,11 @@ export interface Palette {
   // palette above rather than carried over from the old indigo scheme.
   warn: string;
   success: string;
+  /** "In progress", as distinct from `warn` (something needs attention) and
+   *  `success` (done). Blue on purpose: it is the one status that means *wait*,
+   *  and the warm palette has nothing that reads that way. Added v0.19.3 for
+   *  mobile's sync dot; desktop has no consumer yet. */
+  info: string;
   'accent-subtle': string;
   'accent-text': string;
   'accent-border': string;
@@ -123,6 +128,7 @@ export const LIGHT: Palette = {
   // Extras, derived on the same warm hue family (~42-75) as primary/secondary.
   warn: 'oklch(0.5800 0.1100 70)',
   success: 'oklch(0.5500 0.1100 155)',
+  info: 'oklch(0.5500 0.1200 250)', // same L/C band as success, blue hue
   'accent-subtle': 'oklch(0.9600 0.0300 74.3695)', // a paler secondary
   'accent-text': 'oklch(0.4341 0.0392 41.9938)', // == primary, for text-on-subtle
   'accent-border': 'oklch(0.8700 0.0550 74.3695)',
@@ -175,6 +181,7 @@ export const DARK: Palette = {
   // Extras — same roles, lifted for a dark ground.
   warn: 'oklch(0.8000 0.1000 75)',
   success: 'oklch(0.7500 0.1300 155)',
+  info: 'oklch(0.7500 0.1200 250)',
   'accent-subtle': 'oklch(0.3163 0.0190 63.6992)', // == dark secondary
   'accent-text': 'oklch(0.9247 0.0524 66.1732)', // == dark primary
   'accent-border': 'oklch(0.4000 0.0300 66.1732)',

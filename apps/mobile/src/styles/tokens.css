@@ -40,6 +40,7 @@
   --sidebar-ring: #b5b5b5;
   --warn: #a36d24;
   --success: #318454;
+  --info: #3275b4;
   --accent-subtle: #feefdc;
   --accent-text: #644a40;
   --accent-border: #ead0ad;
@@ -93,6 +94,7 @@
     --sidebar-ring: #d4d4d8;
     --warn: #e4b572;
     --success: #62c689;
+    --info: #70b3f7;
     --accent-subtle: #393028;
     --accent-text: #ffe0c2;
     --accent-border: #534537;
@@ -144,6 +146,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-warn: var(--warn);
   --color-success: var(--success);
+  --color-info: var(--info);
   --color-accent-subtle: var(--accent-subtle);
   --color-accent-text: var(--accent-text);
   --color-accent-border: var(--accent-border);

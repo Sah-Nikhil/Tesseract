@@ -1,14 +1,13 @@
 import { useCallback } from 'react';
-import { Alert, FlatList, KeyboardAvoidingView } from 'react-native';
+import { FlatList, KeyboardAvoidingView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseLinkCapture } from '@tesseract/shared';
 
-import { View, Text, Pressable } from '@/tw';
+import { View, Text } from '@/tw';
 import { IconButton, TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import {
-  countPendingPush,
   createCapture,
   createLocalAttachment,
   listCaptureStream,
@@ -17,48 +16,15 @@ import {
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { wrapPlainText } from '@/lib/tiptap';
 import { uuidv7 } from '@/lib/uuid';
-import { getLastSyncInfo, runSync } from '@/api/sync';
+import { runSync } from '@/api/sync';
 import { runPipelineQueue } from '@/ai/pipeline';
-import { formatSyncStatusLine } from '@/lib/sync-state';
 import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
 import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBubble';
 import { InputBar } from '@/components/stream/InputBar';
+import { SyncStatusDot, SYNC_STATUS_QUERY_KEY } from '@/components/stream/SyncStatusDot';
 import { Marker } from '@/components/ui/marker';
 
 const STREAM_QUERY_KEY = ['captureStream'];
-const SYNC_STATUS_QUERY_KEY = ['syncStatus'];
-
-/** One-line sync summary under the header — the answer to "did my capture reach
- * the desktop?". Tap surfaces the last error verbatim when the last run failed. */
-function SyncStatusLine() {
-  const { data } = useQuery({
-    queryKey: SYNC_STATUS_QUERY_KEY,
-    queryFn: async () => {
-      const db = await getDb();
-      const [pendingCount, last] = await Promise.all([countPendingPush(db), getLastSyncInfo()]);
-      return { pendingCount, last };
-    },
-    refetchInterval: 4000, // cheap local reads, same cadence as the stream query
-  });
-  if (!data) return null;
-
-  const failed = data.last.status !== null && data.last.status !== 'ok';
-  const line = formatSyncStatusLine({
-    pendingCount: data.pendingCount,
-    lastSyncAt: data.last.at,
-    lastSyncStatus: data.last.status,
-  });
-  return (
-    <Pressable
-      disabled={!failed}
-      onPress={() => Alert.alert('Sync error', data.last.status ?? '')}
-      accessibilityLabel="Sync status"
-      className="px-4 py-1 border-b border-border"
-    >
-      <Text className={`text-xs ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>{line}</Text>
-    </Pressable>
-  );
-}
 
 export default function StreamScreen() {
   const qc = useQueryClient();
@@ -101,7 +67,7 @@ export default function StreamScreen() {
 
   const syncThenRefresh = useCallback(() => {
     // Fire-and-forget — sync.ts records the outcome in sync_meta (surfaced by
-    // SyncStatusLine) and unpushed rows retry on the automatic triggers
+    // the header's SyncStatusDot) and unpushed rows retry on the automatic triggers
     // (use-sync-trigger.ts); the UI already reflects the local write immediately.
     void runSync()
       .catch(() => {})
@@ -229,6 +195,10 @@ export default function StreamScreen() {
     <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background">
       <TabHeader
         title="Stream"
+        // v0.19.3: the sync state is a dot beside the title, not a banner under it —
+        // a permanently-parked red strip costs a row of the Stream and stops being
+        // read. `SyncStatusDot` owns the SYNC_STATUS_QUERY_KEY query now.
+        accessory={<SyncStatusDot />}
         right={
           <IconButton
             icon="settings-outline"
@@ -237,7 +207,6 @@ export default function StreamScreen() {
           />
         }
       />
-      <SyncStatusLine />
       <FlatList<StreamRow<StreamObject>>
         // listCaptureStream returns newest-first (created_at DESC); an inverted list
         // renders data[0] at the bottom, so passing it straight through puts the

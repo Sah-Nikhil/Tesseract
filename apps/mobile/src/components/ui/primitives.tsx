@@ -81,10 +81,14 @@ export function Avatar({
  *  tab navigator, so each screen owns its own top padding). `right` holds actions. */
 export function TabHeader({
   title,
+  accessory,
   right,
   className,
 }: {
   title: string
+  /** Sits immediately after the title — for a status glyph that belongs to the
+   *  screen's name rather than to its actions (v0.19.3: the Stream's sync dot). */
+  accessory?: React.ReactNode
   right?: React.ReactNode
   className?: string
 }) {
@@ -94,7 +98,10 @@ export function TabHeader({
       className={`flex-row items-center justify-between px-4 pb-3 border-b border-border ${className ?? ''}`}
       style={{ paddingTop: insets.top + 12 }}
     >
-      <Text className="text-foreground text-lg font-semibold">{title}</Text>
+      <View className="flex-row items-center gap-2">
+        <Text className="text-foreground text-lg font-semibold">{title}</Text>
+        {accessory}
+      </View>
       {right ? <View className="flex-row items-center gap-1">{right}</View> : null}
     </View>
   )

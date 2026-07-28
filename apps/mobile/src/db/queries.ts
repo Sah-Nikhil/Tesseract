@@ -103,6 +103,23 @@ export async function countPendingPush(db: DB): Promise<number> {
   return (r.rows[0]?.n as number) ?? 0;
 }
 
+/** The same backlog `countPendingPush` sums, split by what is actually stuck
+ *  (v0.19.3). A queued row and a queued binary fail for different reasons — a
+ *  large attachment on a slow link looks identical to a broken connection unless
+ *  the two are reported apart. */
+export async function countPendingBreakdown(
+  db: DB,
+): Promise<{ objects: number; attachments: number }> {
+  const r = await db.execute(
+    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) AS objects, ' +
+      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS attachments',
+  );
+  return {
+    objects: (r.rows[0]?.objects as number) ?? 0,
+    attachments: (r.rows[0]?.attachments as number) ?? 0,
+  };
+}
+
 export async function getObject(db: DB, id: string): Promise<TesseractObject | null> {
   const r = await db.execute(
     `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE id = ?`,

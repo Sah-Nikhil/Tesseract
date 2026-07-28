@@ -75,11 +75,42 @@ export async function getLastSyncInfo(): Promise<LastSyncInfo> {
 // `needs_push` rows.
 let inFlight: Promise<SyncResult> | null = null;
 
+// v0.19.3: `inFlight` also answers "is it syncing right now?" for the Stream's
+// status dot. A subscription rather than a poll because a sync is often over in
+// well under a second — the status query's 4s refetch would miss most runs, and the
+// blue "working" state is the one the user is most likely to be staring at.
+type SyncActivityListener = () => void;
+const activityListeners = new Set<SyncActivityListener>();
+
+/** Whether a sync run is in flight. Together with `subscribeSyncActivity` this is
+ *  a `useSyncExternalStore` pair — see `hooks/use-sync-activity.ts`. */
+export function isSyncing(): boolean {
+  return inFlight !== null;
+}
+
+export function subscribeSyncActivity(listener: SyncActivityListener): () => void {
+  activityListeners.add(listener);
+  return () => {
+    activityListeners.delete(listener);
+  };
+}
+
+function emitSyncActivity(): void {
+  // `.forEach`, not `for…of`: iterating a Set makes babel emit a runtime helper,
+  // and `@babel/runtime` isn't hoisted into apps/mobile under bun's flattened
+  // layout (see CLAUDE.md § Testing).
+  activityListeners.forEach((listener) => {
+    listener();
+  });
+}
+
 export function runSync(): Promise<SyncResult> {
   if (inFlight) return inFlight;
   inFlight = runSyncRecorded().finally(() => {
     inFlight = null;
+    emitSyncActivity();
   });
+  emitSyncActivity();
   return inFlight;
 }
 

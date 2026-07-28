@@ -1,4 +1,10 @@
-import { deriveSyncState, formatAgo, formatSyncStatusLine } from './sync-state';
+import {
+  deriveSyncHealth,
+  deriveSyncState,
+  formatAgo,
+  formatSyncStatusLine,
+  syncHealthLabel,
+} from './sync-state';
 
 describe('v0_12 deriveSyncState', () => {
   it('pending while the object row itself is unpushed', () => {
@@ -70,5 +76,59 @@ describe('v0_12 formatAgo', () => {
 
   it('clock skew (future timestamp) clamps to just now', () => {
     expect(formatAgo(NOW + 10_000, NOW)).toBe('just now');
+  });
+});
+
+describe('v0_19_3 deriveSyncHealth', () => {
+  const NOW = new Date(2026, 6, 28, 12, 0, 0).getTime();
+  const base = { syncing: false, pendingCount: 0, lastSyncAt: NOW, lastSyncStatus: 'ok' };
+
+  it('syncing outranks a stale failure', () => {
+    // The dot must not stay red over a run that is at this moment fixing it.
+    expect(deriveSyncHealth({ ...base, syncing: true, lastSyncStatus: 'boom' })).toBe('syncing');
+  });
+
+  it('syncing outranks a backlog', () => {
+    expect(deriveSyncHealth({ ...base, syncing: true, pendingCount: 12 })).toBe('syncing');
+  });
+
+  it('an error outranks the backlog it caused', () => {
+    // Items stuck *because* sync is failing is one problem, not two.
+    expect(deriveSyncHealth({ ...base, pendingCount: 12, lastSyncStatus: 'boom' })).toBe('failed');
+  });
+
+  it('failed even when nothing is queued', () => {
+    // A pull can fail with an empty push queue — still red.
+    expect(deriveSyncHealth({ ...base, pendingCount: 0, lastSyncStatus: 'boom' })).toBe('failed');
+  });
+
+  it('never, before the first attempt', () => {
+    expect(deriveSyncHealth({ ...base, lastSyncAt: null, lastSyncStatus: null })).toBe('never');
+  });
+
+  it('never beats a backlog', () => {
+    // Freshly installed with captures already queued: "not synced yet" is the
+    // honest story, not "waiting" as if a working link were in place.
+    expect(
+      deriveSyncHealth({ ...base, pendingCount: 3, lastSyncAt: null, lastSyncStatus: null }),
+    ).toBe('never');
+  });
+
+  it('pending when the last run was clean and work arrived after it', () => {
+    expect(deriveSyncHealth({ ...base, pendingCount: 2 })).toBe('pending');
+  });
+
+  it('ok when clean and empty', () => {
+    expect(deriveSyncHealth(base)).toBe('ok');
+  });
+});
+
+describe('v0_19_3 syncHealthLabel', () => {
+  it('names every health', () => {
+    expect(syncHealthLabel('syncing')).toBe('Syncing…');
+    expect(syncHealthLabel('failed')).toBe('Sync failed');
+    expect(syncHealthLabel('pending')).toBe('Waiting to sync');
+    expect(syncHealthLabel('ok')).toBe('Connected');
+    expect(syncHealthLabel('never')).toBe('Not synced yet');
   });
 });

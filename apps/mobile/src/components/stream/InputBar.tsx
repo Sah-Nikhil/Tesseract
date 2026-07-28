@@ -48,6 +48,11 @@ function LevelMeter({ amplitudes, muted }: { amplitudes: number[]; muted: boolea
 // reachable (ADR-0009: capture never depends on the laptop being on).
 export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: InputBarHandlers) {
   const [text, setText] = useState('');
+  // Finalising a recording is a native stop plus two file moves — 100-500ms during
+  // which the strip is still on screen. Without this the buttons stay live and a
+  // second tap issues a second finalisation; `useMemoRecorder` de-dupes that too,
+  // but not letting it happen is the better half of the fix.
+  const [finalizing, setFinalizing] = useState(false);
   const recorder = useMemoRecorder();
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
@@ -83,10 +88,26 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   };
 
   const finish = async () => {
-    // `stop` un-pauses itself (see useMemoRecorder), so this is the same call
-    // whether the strip was running or paused when the user hit it.
-    const memo = await recorder.stop();
-    if (memo) onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs);
+    if (finalizing) return;
+    setFinalizing(true);
+    try {
+      // `stop` un-pauses itself (see useMemoRecorder), so this is the same call
+      // whether the strip was running or paused when the user hit it.
+      const memo = await recorder.stop();
+      if (memo) onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs);
+    } finally {
+      setFinalizing(false);
+    }
+  };
+
+  const discard = async () => {
+    if (finalizing) return;
+    setFinalizing(true);
+    try {
+      await recorder.cancel();
+    } finally {
+      setFinalizing(false);
+    }
   };
 
   const togglePause = async () => {
@@ -101,9 +122,15 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   // out that isn't "save a memo you didn't want".
   if (inSession) {
     return (
-      <View className="flex-row items-center gap-2 px-3 py-2 border-t border-border bg-card">
+      <View
+        className="flex-row items-center gap-2 px-3 py-2 border-t border-border bg-card"
+        // The whole strip dims while the recording is being written to disk, so the
+        // controls visibly stop accepting taps rather than silently ignoring them.
+        style={{ opacity: finalizing ? 0.5 : 1 }}
+      >
         <Pressable
-          onPress={() => void recorder.cancel()}
+          onPress={() => void discard()}
+          disabled={finalizing}
           hitSlop={8}
           className="p-2"
           accessibilityLabel="Discard recording"
@@ -128,6 +155,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
 
         <Pressable
           onPress={() => void togglePause()}
+          disabled={finalizing}
           hitSlop={8}
           className="p-2"
           accessibilityLabel={recorder.isPaused ? 'Resume recording' : 'Pause recording'}
@@ -140,6 +168,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
         </Pressable>
         <Pressable
           onPress={() => void finish()}
+          disabled={finalizing}
           hitSlop={8}
           className="p-2"
           accessibilityLabel="Finish recording"

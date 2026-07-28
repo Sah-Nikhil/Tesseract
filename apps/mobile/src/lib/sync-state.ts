@@ -35,6 +35,53 @@ export function formatSyncStatusLine({ pendingCount, lastSyncAt, lastSyncStatus,
   return `Synced · ${formatAgo(lastSyncAt, now ?? Date.now())}`;
 }
 
+/**
+ * What the Stream header's status dot shows (v0.19.3).
+ *
+ * `syncing` outranks everything: while a run is in flight the previous attempt's
+ * error is stale, and reporting red over a sync that is at this moment fixing it is
+ * the wrong story. After that, an error outranks a backlog — items pending *because*
+ * sync is failing is one problem, not two. `pending` on its own is the benign case:
+ * the last run succeeded and these were captured since, so they go on the next tick.
+ */
+export type SyncHealth = 'syncing' | 'failed' | 'pending' | 'ok' | 'never';
+
+export interface SyncHealthInput {
+  syncing: boolean;
+  pendingCount: number;
+  lastSyncAt: number | null;
+  lastSyncStatus: string | null;
+}
+
+export function deriveSyncHealth({
+  syncing,
+  pendingCount,
+  lastSyncAt,
+  lastSyncStatus,
+}: SyncHealthInput): SyncHealth {
+  if (syncing) return 'syncing';
+  if (lastSyncStatus !== null && lastSyncStatus !== 'ok') return 'failed';
+  if (lastSyncAt === null) return 'never';
+  if (pendingCount > 0) return 'pending';
+  return 'ok';
+}
+
+/** One-word label for the detail sheet's heading. */
+export function syncHealthLabel(health: SyncHealth): string {
+  switch (health) {
+    case 'syncing':
+      return 'Syncing…';
+    case 'failed':
+      return 'Sync failed';
+    case 'pending':
+      return 'Waiting to sync';
+    case 'ok':
+      return 'Connected';
+    case 'never':
+      return 'Not synced yet';
+  }
+}
+
 export function formatAgo(then: number, now: number): string {
   const s = Math.max(0, Math.floor((now - then) / 1000));
   if (s < 60) return 'just now';
