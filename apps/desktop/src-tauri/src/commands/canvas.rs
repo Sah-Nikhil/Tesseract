@@ -22,8 +22,58 @@ const GRID_COLS: i64 = 6;
 const GRID_X0: f64 = 100.0;
 const GRID_Y0: f64 = 100.0;
 
+// v0.19.4 spawn geometry. Mirrors `src/lib/spawn.ts` — a card's real height varies
+// and the true one is only known after layout, so both sides share one generous
+// assumption. Keep these in step with that file.
+const SPAWN_CARD_W: f64 = 240.0;
+const SPAWN_CARD_H: f64 = 160.0;
+const SPAWN_GAP: f64 = 16.0;
+const SPAWN_MAX_RING: i64 = 12;
+
+/// Grid offsets making up ring `r` of a square spiral, nearest-first.
+fn spawn_ring(r: i64) -> Vec<(i64, i64)> {
+    if r == 0 {
+        return vec![(0, 0)];
+    }
+    let mut cells: Vec<(i64, i64)> = Vec::new();
+    for dx in -r..=r {
+        for dy in -r..=r {
+            if dx.abs().max(dy.abs()) == r {
+                cells.push((dx, dy));
+            }
+        }
+    }
+    // Straight up/down/left/right before the diagonals, so one occupied slot pushes
+    // the card one step sideways rather than off on a diagonal.
+    cells.sort_by_key(|(dx, dy)| dx * dx + dy * dy);
+    cells
+}
+
+/// The nearest point to `desired`, on a card-sized grid, that no card in `occupied`
+/// overlaps. Returns `desired` when nothing is in the way — and also when the search
+/// area is somehow full, where not hanging matters more than a perfect answer.
+pub(crate) fn free_spot(desired: (f64, f64), occupied: &[(f64, f64)]) -> (f64, f64) {
+    let (step_x, step_y) = (SPAWN_CARD_W + SPAWN_GAP, SPAWN_CARD_H + SPAWN_GAP);
+    let free = |x: f64, y: f64| {
+        !occupied
+            .iter()
+            .any(|p| (p.0 - x).abs() < SPAWN_CARD_W && (p.1 - y).abs() < SPAWN_CARD_H)
+    };
+    for r in 0..=SPAWN_MAX_RING {
+        for (dx, dy) in spawn_ring(r) {
+            let x = desired.0 + dx as f64 * step_x;
+            let y = desired.1 + dy as f64 * step_y;
+            if free(x, y) {
+                return (x, y);
+            }
+        }
+    }
+    desired
+}
+
 /// Idempotent: ensure an `inbox` canvas exists and every canvas-less Object is laid
-/// out on it in a grid (D2). Returns the inbox id.
+/// out on it in a grid (D2), each in a slot no existing card occupies. Returns the
+/// inbox id.
 pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
     let existing: Option<String> = conn
         .query_row(
@@ -53,11 +103,33 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+
+    // v0.19.4: the grid index restarts at 0 on every call, so without this the
+    // second batch of canvas-less Objects lands on GRID_X0/GRID_Y0 again — exactly
+    // on top of the first batch. That is the phone's normal case: each push is its
+    // own `ensure_inbox` run, so every synced memo/note stacked on the previous one.
+    // Same fix as the UI's `lib/spawn.ts` (v0.18.3), and deliberately the same
+    // geometry: the grid slot is only the *desired* point, `free_spot` spirals out
+    // from it to a slot nothing already occupies.
+    let mut occupied: Vec<(f64, f64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT canvas_x, canvas_y FROM objects \
+             WHERE canvas_id = ?1 AND deleted_at IS NULL \
+             AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([&inbox_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
     for (i, id) in ids.iter().enumerate() {
         let col = (i as i64) % GRID_COLS;
         let row = (i as i64) / GRID_COLS;
-        let x = GRID_X0 + col as f64 * config::CELL_W;
-        let y = GRID_Y0 + row as f64 * config::CELL_H;
+        let desired = (
+            GRID_X0 + col as f64 * config::CELL_W,
+            GRID_Y0 + row as f64 * config::CELL_H,
+        );
+        let (x, y) = free_spot(desired, &occupied);
+        occupied.push((x, y));
         conn.execute(
             "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
             params![inbox_id, x, y, id],
@@ -1519,6 +1591,62 @@ mod tests {
         let obj = fetch_one(&v.conn, &id).unwrap();
         assert_eq!(obj.canvas_id.as_deref(), Some(inbox.as_str()));
         assert!(obj.canvas_x.is_some() && obj.canvas_y.is_some());
+    }
+
+    /// v0.19.4: the grid index restarts every call, so successive backfills used to
+    /// re-place at GRID_X0/GRID_Y0 — one card exactly under the other. This is the
+    /// phone's push path (one `ensure_inbox` per synced Object).
+    #[test]
+    fn v0_19_4_ensure_inbox_does_not_stack_later_backfills() {
+        let v = TestVault::new();
+        let mut spots: Vec<(f64, f64)> = Vec::new();
+        for i in 0..5 {
+            let id = make_object(&v.conn, "note", &format!("synced {i}"));
+            ensure_inbox(&v.conn).unwrap();
+            let o = fetch_one(&v.conn, &id).unwrap();
+            spots.push((o.canvas_x.unwrap(), o.canvas_y.unwrap()));
+        }
+        for a in 0..spots.len() {
+            for b in (a + 1)..spots.len() {
+                assert!(
+                    (spots[a].0 - spots[b].0).abs() >= SPAWN_CARD_W
+                        || (spots[a].1 - spots[b].1).abs() >= SPAWN_CARD_H,
+                    "cards {a} and {b} overlap: {:?} vs {:?}",
+                    spots[a],
+                    spots[b]
+                );
+            }
+        }
+    }
+
+    /// A single batch still lays out as the tidy grid — `free_spot` only moves a
+    /// card when something is genuinely in the way.
+    #[test]
+    fn v0_19_4_first_backfill_keeps_the_grid() {
+        let v = TestVault::new();
+        let first = make_object(&v.conn, "note", "a");
+        let second = make_object(&v.conn, "note", "b");
+        ensure_inbox(&v.conn).unwrap();
+        let a = fetch_one(&v.conn, &first).unwrap();
+        let b = fetch_one(&v.conn, &second).unwrap();
+        assert_eq!((a.canvas_x, a.canvas_y), (Some(GRID_X0), Some(GRID_Y0)));
+        assert_eq!(
+            (b.canvas_x, b.canvas_y),
+            (Some(GRID_X0 + config::CELL_W), Some(GRID_Y0))
+        );
+    }
+
+    #[test]
+    fn v0_19_4_free_spot_returns_desired_when_clear() {
+        assert_eq!(free_spot((400.0, 300.0), &[]), (400.0, 300.0));
+        assert_eq!(free_spot((400.0, 300.0), &[(4000.0, 3000.0)]), (400.0, 300.0));
+    }
+
+    #[test]
+    fn v0_19_4_free_spot_steps_off_an_occupied_slot() {
+        let p = free_spot((400.0, 300.0), &[(400.0, 300.0)]);
+        assert_ne!(p, (400.0, 300.0));
+        assert!((p.0 - 400.0).abs() >= SPAWN_CARD_W || (p.1 - 300.0).abs() >= SPAWN_CARD_H);
     }
 
     #[test]

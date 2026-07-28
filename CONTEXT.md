@@ -19,14 +19,16 @@ One of a fixed, code-defined set (Note, Voice Memo, PDF, Image, Video, Bookmark,
 An Object type: a rich-text document in the Apple Notes mold. Content embedded inside a Note's body (inline images, drawings, tables) is part of the Note's content, not an independent Object.
 _Avoid_: Document, page
 
-**Content Format** (v0.13):
+**Content Format**:
+<!-- (v0.13) -->
 A per-Note choice of how that Note's body is stored and edited — Tiptap-JSON (default) or markdown. Both are edited through the same rich-text editor; the difference is purely storage and load/save mechanics, chosen once at creation and never changed afterward. Doesn't change what a Note *is*, only how its content is encoded (ADR-0016).
 _Avoid_: File type, format (too generic — this is specifically the stored-content mechanic, not a document's export type)
 
 **Canvas**:
 A freeform, infinite spatial surface (Excalidraw-*like* — it resembles an infinite canvas with pan/zoom and free placement, but is a bulletin board for Objects, **not** a drawing tool). Every item placed directly on a Canvas — including a Note, image, drawing, or bookmark — is a first-class Object in its own right, independently tagged and movable by Sync. Actual sketching (shapes, freehand, text) is not done *on* the Canvas; it happens inside a **Canvas Drawing** Object, which is the one place the Excalidraw editor is used (ADR-0010 refinement). There are two kinds of Canvas: the **Inbox** (one per Vault, the only Sync-managed one) and a **Custom Canvas** (v0.17, any number, each hosted by an Object).
 
-**Custom Canvas** (v0.17):
+**Custom Canvas**:
+<!-- (v0.17) -->
 A named, user-created **Canvas** that is itself an **Object** (`custom_canvas`), hosted as a card on the **Inbox** or on another Custom Canvas (at most one level deeper). Everything on it is a real Object like anything on the Inbox — searchable, taggable, in the graph — but **Sync never touches it**: it neither moves what's on it nor grows an Inbox box because of it. Created and arranged by hand; it has no Collection boxes and no Sync button, because both are Inbox concepts (ADR-0020).
 _Avoid_: Sub-canvas, board, page (it's a Canvas, one of two kinds — the other is the Inbox; "board" is how the Inbox is described visually, not a second concept)
 
@@ -48,7 +50,8 @@ The one Collection an Object is spatially placed under when Sync renders the Can
 Once a user manually places an Object in a Canvas box or manually edits its Tags, that Object's classification is pinned — Sync will never silently re-categorize it again. Sync only acts on Objects still in an AI-classified (unpinned) state.
 _Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the first sync reaches desktop) do **not** pin the Object — molding is part of *creating* the Object's first state, not a *user* re-editing an already-settled one. The moment a person actually touches its Tags, the normal rule above applies immediately.
 
-**Placement** (v0.19.1, ADR-0023):
+**Placement**:
+<!-- (v0.19.1, ADR-0023) -->
 Where an Object sits *inside* the Canvas box it belongs to — as opposed to **Pinning**'s original question, *which* Collection it belongs to. A box arranges its members into a grid and resizes itself to fit them, automatically, on every add, removal, pin and Sync. Dropping a card in therefore pins its membership but hands its position to the box.
 **Pinning a card that is in a box is what claims its spot**: a pinned member is never re-arranged and the box sizes around it. Un-pinning hands it back to the grid; dragging it out drops the claim entirely. A plain drag inside the box makes no claim at all.
 _Avoid_: placed, held, locked (as separate user-facing ideas — there is one control, Pin, whose meaning inside a box is "hold this here"). Note that a card can be pinned for *membership* without its position being pinned — that is the internal `box_placed` distinction, deliberately invisible in the UI.
@@ -61,11 +64,13 @@ _Avoid_: Organize, categorize (as a name for the process — use Sync)
 A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "this voice memo belongs to Startup X"). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
 _Avoid_: Suggestions (fine as a description, but "Insights" is the product name)
 
-**Obsidian Import** (v0.13):
+**Obsidian Import**:
+<!-- (v0.13) -->
 A one-time bulk copy of an external Obsidian vault's notes, tags, folders, wikilinks, and image embeds into the current Vault as new Objects. Not a live sync and not two-way — the source vault is read once and left untouched; running it again against the same vault creates duplicates rather than reconciling.
 _Avoid_: Sync, import sync (this has nothing to do with the mobile/desktop **Sync** mechanism — the shared word is coincidental)
 
-**Import Review** (v0.13):
+**Import Review**:
+ <!-- (v0.13) -->
 The Insights-tab step where a user confirms — or defers to a later **Sync** pass to re-decide — the folder→Collection placement an **Obsidian Import** proposed for a batch of newly-imported Notes. Surfaced as one `import_placement` Insight per imported Collection per import batch, following the normal approve/dismiss Insight mechanism (ADR-0003): approving pins the batch's Notes in place, dismissing leaves them unpinned but marks the batch reviewed.
 
 **Capture Stream**:
