@@ -702,3 +702,220 @@ claims to.
 
 **Code complete** (`typecheck`/`lint`/clippy green; cargo 258 / bun 114 / jest 91) and
 **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.4, `user_test.md` § v0.19.4.
+
+---
+
+## v0.19.5 — The silent drain (ADR-0025)
+
+*Reported as "sync isn't creating containers, and this note never got tagged". It
+wasn't the clustering. Sync had been structurally blind to two thirds of the vault
+for ten days, and every layer under it was returning `Ok`.*
+
+What the vault actually contained on 2026-07-29: 21 Objects, **7** text embeddings —
+all of them from the original 07-19 import — and 15 `embed_text` jobs `pending` since.
+`algorithmic_pass` INNER JOINs `object_embeddings_text`, so those 14 Objects were not
+merely unclustered; they were absent from the query. `suggest_tags_pass_scoped` joins
+the same table, which is the whole of the "untagged note" half of the report.
+
+Underneath: **twelve orphaned `llama-server.exe` processes**, one per app launch since
+07-25, the oldest still holding `127.0.0.1:51737`. Every launch after it spawned a
+child that could not bind, then asked `/health`, then believed the orphan.
+
+- [x] **`INSERT OR REPLACE` never worked on a `vec0` table — the actual blocker.**
+  sqlite-vec does not honour SQLite's conflict-resolution clause, so the statement
+  behaves as a plain `INSERT` and fails with `UNIQUE constraint failed ... primary
+  key`. **Re-embedding an Object that already had an embedding has therefore never
+  succeeded, in any release since v0.4.** Edit a note → the D9 hash guard enqueues a
+  fresh `embed_text` job → that job sits at the head of the claim queue → its write
+  fails → `?` aborted the whole drain. All three vec0 writers (text, image, tag) now
+  delete-then-insert via `write_vec_row`
+- [x] **One job's failure is that job's failure.** The per-row writes in the embed
+  phase were `?`, so a single un-writable embedding left the other 14 jobs in the
+  batch unmarked *and* skipped phases 1b–5 entirely — which is why 12 `title_summary`,
+  1 `caption`, 1 `embed_image`, 1 `insight_scan` and 1 `purge_trash` job had also been
+  stuck since 07-19. Failures now mark that job and continue; a `seen` set stops the
+  re-claim loop that the old abort was accidentally preventing
+- [x] **`models_host::supervisor::LlamaServer`** — one supervisor for all three model
+  slots (embedding/generative/captioning), replacing three copies of the same unsafe
+  `ensure_started`. ADR-0025's three rules: never spawn onto a port we could not bind
+  (`pick_port` falls back to ephemeral), a health `200` counts only while `try_wait()`
+  says our own child is alive, and every kill is bounded
+- [x] **Startup orphan sweep** — `sweep_orphans` reaps leftover llama-servers by exact
+  executable path. `kill_on_drop` misses a crash or a force-quit; ten days of that is
+  where twelve processes came from
+- [x] **`jobs::FlagGuard`** — the `draining` flag now releases on every exit path
+  including panic and cancellation. It used to be cleared on the line *after* the
+  drain, so one wedged pass disabled all background work for the rest of the session
+  and made every later Sync a sub-second no-op
+- [x] **A drain timeout** (`DRAIN_TIMEOUT_MS`, 10 min) as a backstop; cancelled jobs
+  stay `pending` and retry
+- [x] **`SyncSummary.awaiting_embedding`** — the count of Inbox Objects the pass could
+  not see. Without it, `embedded: 0 · 0 loose · 0 new` reads identically to a clean
+  idle vault, which is exactly how this hid. Shown in the Board's toast when non-zero
+- [x] **Voice Memo transcripts are flattened before embedding.** Since v0.18 a memo's
+  `content` is phone-written Tiptap JSON; `embed_input_for` was passing it raw, so the
+  embedder saw `{"type":"doc","content":[...]}` instead of the words
+
+**Exit criteria:** an Object can be re-embedded; one bad job cannot starve the queue
+or the phases behind it; an orphaned model process cannot take a slot out of service;
+a drain that dies cannot disable the next one; and a Sync that couldn't see your cards
+says so. Verified: cargo 267 / bun 114 / jest 91, typecheck + lint + clippy green.
+
+**Not verified:** the end-to-end recovery on the real vault — the 15 stuck jobs
+draining, embeddings appearing, and a Collection forming out of the tesseract memos.
+That needs the app relaunched against `D:\Tesseract Vault`. See `user_test.md`
+§ v0.19.5.
+
+---
+
+## v0.19.6 — Similarity that means something
+
+*Reported as "everything is suddenly getting the same hackerhut tags irrespective of it
+being a note, a link or a voice memo, and none of it is even related to the hackerhut
+box — the tesseract box isn't even being made". v0.19.5 unblocked the pipeline; this is
+what the pipeline turned out to be saying once it could speak.*
+
+Both halves of that report are one measurement. With all 21 Objects finally embedded,
+the **raw** pairwise cosine distribution over the real Vault is median **0.467**, p75
+**0.542** — EmbeddingGemma puts a large common-mode component in every vector, so two
+documents with nothing to do with each other still score ~0.47. The four Tesseract
+Objects that should have formed a box scored **0.525–0.714**: real signal, sitting
+*inside* the noise band. No threshold can separate those two populations, which is why
+`DBSCAN_EPS = 0.35` found nothing and `ASSIGN_THRESHOLD = 0.60` was one job-hunting
+bookmark (0.635 against a project centroid) away from filing it into the wrong box.
+
+- [x] **Mean-centred similarity** (`sync::mean_center`) — subtract the corpus mean from
+  every vector and renormalise, once per pass, before centroids/assignment/DBSCAN all
+  read it. The classic "all-but-the-top" preprocessing step. Measured on the same 21
+  Objects: unrelated pairs drop to median **−0.106**, p75 **0.040**; the Tesseract group
+  holds **0.250–0.508**. The signal didn't get stronger — the floor got removed
+- [x] **Both constants re-measured in the new space, not converted** — `ASSIGN_THRESHOLD`
+  0.60 → **0.35** (centred, the HackerHut Collection's real members sit at +0.577..+0.723
+  and every outsider is *negative*, worst −0.219: ~0.55 of margin on both sides) and
+  `DBSCAN_EPS` 0.35 → **0.70**. The eps value is a swept optimum with its failure modes
+  bracketing it: at 0.65 the target group under-clusters to 3 of 4 members, at 0.75 a
+  junk cluster appears (`Goal Setting` + `Power Rangers` + `Remote Job Sites`). 0.70 was
+  the only value that recovered the whole real group and produced nothing else
+- [x] **The tag shortlist is now actually short** (`tag_shortlist_len`) — `TAG_TOP_K = 15`
+  against a 20-tag vocabulary handed the model **75% of every tag in the Vault** under
+  the heading "Existing tags nearest to this note", which necessarily included every tag
+  of the one big Collection. That is the whole of "everything is getting the same
+  hackerhut tags": a bookmark called *Creative Problem-Solving Demo* came back tagged
+  `hh-essentials, social-network, hackerhut`. The list is now capped at `TAG_TOP_K` **and**
+  at a third of the vocabulary (`TAG_SHORTLIST_DIVISOR`), whichever is tighter
+- [x] **A relevance floor under the shortlist** (`TAG_MIN_SIM = 0.45`) — a cap alone still
+  hands over the top 6 of 20 no matter how unrelated they are. An Object whose nearest
+  tag is below the floor now gets an **empty** shortlist, which is the correct answer for
+  something unlike anything filed so far. Deliberately raw cosine, not centred: it
+  compares a *document* embedding against a *tag-name* embedding, and a mean computed
+  over documents does not apply to the other population
+- [x] **`strip_ai_tags_core(conn, scope)` generalised to the whole Vault**, plus a
+  `retag_vault` command and a **"Rebuild AI tags"** card in Settings → Job queue. The
+  forward fix does not repair existing damage: `TAG_SPARSE_THRESHOLD = 2` means an Object
+  left carrying two wrong tags is excluded from re-tagging **forever**. `source='user'`
+  and `source='import'` rows are never touched at either scope
+- [x] Four `v0_19_6_*` tests: centring widens the margin between a real group and the
+  baseline, centring survives a one-Object and a zero-Object corpus without NaNs, the
+  shortlist is always a minority of the vocabulary, and the strip targets the Vault
+
+**Exit criteria:** the four Tesseract Objects form a Collection on a plain Sync, and an
+unrelated bookmark stops being handed the vocabulary of the largest box.
+
+**Not verified:** any of it, on the real Vault. Every number above comes from read-only
+probes run against `D:\Tesseract Vault` — the arithmetic is measured, the *outcome*
+(a box appearing, better tags coming back from the generative model) is not. See
+`user_test.md` § v0.19.6. Suite: cargo 271 / bun 114 / jest 91, typecheck + lint + clippy
+green.
+
+**Expected side effect, not a regression:** `hackerhut_logo.png` scores only **+0.144**
+against the HackerHut centroid once centred, under the 0.35 threshold, so the next Sync
+will unfile it. Drag it back in once — that sets `filed_by_user` and it sticks
+permanently (ADR-0024).
+
+**Deferred with the measurement kept:** `docs/plans/tags-as-a-clustering-signal.md` —
+using user Tags as a clustering signal, which CONTEXT.md's definition of a Collection has
+implied the whole time. Deferred because the Vault has nine user tags and all nine are on
+exactly one Object: it would have produced zero Collections and could not have fixed
+this.
+
+---
+
+## v0.19.7 — Launch at startup, and staying alive (Windows first, ADR-0026)
+
+*Plan: `docs/plans/launch-at-startup.md`. Not a convenience feature — since v0.10 the
+desktop app **is** the backend (ADR-0009), and the REST server the phone syncs against
+only exists while this process does. v0.19.3 built a status dot to make that backlog
+visible; this phase attacks the two things that cause it.*
+
+They are genuinely two, and either alone is undone by the other: **"I never opened
+it"** (→ launch at login) and **"I closed the window at lunch"** (→ close to tray).
+Autostart alone is undone by the first ✕, which is most days.
+
+- [x] **A tray icon, built in this phase and not a later one** (D1) — Open and Quit
+  in the menu, left-click restores. Every other decision here degrades without it:
+  close-to-tray with no icon is an unkillable invisible process. If the tray fails to
+  build, ✕ refuses to hide and quits as usual rather than stranding the app
+- [x] **`close_to_tray`, default off** (D2) — ✕ hides the window; the REST server, the
+  job drain and the model slots keep running. Off means the behaviour only ever
+  appears because someone asked for it
+- [x] **A one-time OS notification the first time ✕ hides** (D4) — it must be an OS
+  notification, not a `toast()`: the window is already gone. Windows parks a new tray
+  icon behind the overflow chevron, so without this, close-to-tray is
+  indistinguishable from the app having vanished. Fires once, ever
+  (`close_to_tray_notice_shown`)
+- [x] **The tray's Quit is the same exit path as today's** (D5) — `app.exit(0)`, not a
+  second teardown route. v0.19.5 exists because leaked `llama-server` processes
+  accumulated one per launch
+- [x] **The choice is offered at first run too** (D2b) — a switch beside the Vault
+  folder picker, written via `update_settings` right after `choose_vault`. Still ships
+  off unless ticked; this changes *where the question is asked*, not what happens if
+  it isn't answered
+- [x] **`tauri-plugin-autostart` v2**, `MacosLauncher::LaunchAgent`, `--minimized` arg
+  (D6/D15), plus `autostart:default` in `capabilities/default.json` — without the
+  grant the frontend calls fail at *runtime*, not at build, so there is a test for it
+- [x] **Launch-at-startup is NOT a config field. The OS is the source of truth**
+  (D7, **ADR-0026**) — Task Manager → Startup apps and System Settings → Login Items
+  both flip it behind the app's back with no event to observe, so a mirrored bool
+  would confidently display the wrong state. Settings re-reads `isEnabled()` on every
+  mount. `close_to_tray`/`start_minimized` *are* config fields (D8): nothing outside
+  Tesseract can change what ✕ does
+- [x] **`start_minimized`** (D9/D10) — labelled "Start hidden in the tray", visible
+  but disabled with a reason when autostart is off. `--minimized` only says the launch
+  came from login; this preference decides whether the window is actually withheld
+- [x] **Dev builds never register autostart** (D11) — the switch is disabled with a
+  reason, and the startup self-heal is a no-op under `debug_assertions`. Otherwise a
+  Run key points at `target\debug\desktop.exe` and outlives an uninstall of the real
+  app
+- [x] **Startup self-heal of the recorded path** (D12) — ADR-0018's updater replaces
+  the binary; a per-user → per-machine install leaves a Run key pointing at nothing,
+  and it fails *silently at boot*. Re-registers only when already enabled, so it can
+  never re-enable what the user turned off
+- [x] **`tauri-plugin-single-instance`** (D13) — registered first in the builder
+  chain. Autostart makes "one from login, one double-clicked" routine, and two
+  processes on one SQLite file each run `sweep_orphans` and kill the other's model
+  subprocesses. The second instance focuses the first window and exits
+- [x] **NSIS uninstall hook** (D14) — deletes both the `Run` value and its
+  `StartupApproved` companion. Without it, uninstalling with autostart on leaves an
+  error dialog at every login on a machine that no longer has the app
+- [x] **`close_to_tray` is a Windows-only switch** (D17, revised at build time) — on
+  macOS an app surviving its last window closing *is* the platform default, so the
+  switch would be explaining the OS to its own users. The Rust side stays
+  platform-agnostic; only the UI knows. Phase 3 decides what macOS does instead
+
+**Corrected from the plan:** §6's 🔴 top risk said `auto-launch` reads the Run key only
+and so could report "on" while Windows silently refused to launch. **It doesn't** —
+0.5.0 ANDs the Run key against the `StartupApproved` flag and `enable()` writes the
+approving value, so a Task Manager disable reads as off. The probe the plan declined
+to build is not needed. Risk table amended in place.
+
+**Exit criteria:** the app starts with the machine and stays running, there is always
+an obvious way to bring the window back and an obvious way to actually quit, and the
+switch reflects the real OS state including changes made outside the app.
+
+**Phase 3 (macOS) is not in this release** and its arm is compiled but unverified
+(D16) — an unsigned/un-notarized `.app` in a LaunchAgent is stopped by Gatekeeper at
+login, which is ADR-0019 territory.
+
+**Code complete** and **GUI-unverified** — none of this has been clicked, and the tray,
+the notification, the reboot behaviour and the uninstall hook are all things only a
+real install can settle. See KNOWN_ISSUES.md § v0.19.7, `user_test.md` § v0.19.7.

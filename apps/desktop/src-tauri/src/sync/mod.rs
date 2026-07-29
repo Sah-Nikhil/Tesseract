@@ -36,6 +36,13 @@ pub struct SyncSummary {
     pub new_clusters: usize,
     pub loose: usize,
     pub pinned_untouched: usize,
+    /// v0.19.5: Inbox Objects Sync **could not see** — they have an `embed_text` job
+    /// still `pending` or `failed`, and every query in the pass INNER JOINs
+    /// `object_embeddings_text`, so they are absent from `filed`/`loose`/the
+    /// clustering input alike. Without this number a wedged drain reads as
+    /// `embedded: 0 · 0 loose · 0 new` — indistinguishable from a clean, idle vault,
+    /// which is exactly how 14 of 21 Objects stayed invisible for ten days.
+    pub awaiting_embedding: usize,
     /// v0.5 generative tail (0 + skipped=true when the model isn't installed).
     pub named: usize,
     pub tagged: usize,
@@ -64,6 +71,45 @@ impl Obj {
     /// and the tag pass tests `pinned` alone.
     fn membership_is_users(&self) -> bool {
         self.pinned || self.filed
+    }
+}
+
+/// v0.19.6: subtract the corpus mean from every vector, then re-normalize.
+///
+/// EmbeddingGemma's output space is not centred — every vector carries a large
+/// common-mode component, so **two unrelated documents already score ~0.47 cosine**.
+/// Measured on a real 21-Object vault: pairwise cosine median 0.467, p75 0.542. A
+/// genuinely related group (four notes about this app) scored 0.525–0.714 — *inside*
+/// the noise band. No threshold can separate signal from baseline in that space: a cut
+/// low enough to catch the real group also links a quarter of all unrelated pairs.
+///
+/// Removing the mean ("all-but-the-top") fixes it. Same vault, same vectors, after
+/// centring: unrelated pairs drop to median −0.106 / p75 0.040, while the related
+/// group holds 0.250–0.508 — roughly 6× the p75 instead of below it. Collection
+/// centroid separation goes from "nearest outsider 0.635 vs a 0.60 threshold" to
+/// "members +0.577..+0.723, every outsider negative".
+///
+/// The mean is recomputed per pass over exactly the Objects being clustered, so it
+/// tracks the Vault as it grows. That also means it is **least stable when the Vault
+/// is small** — a 21-document mean is itself noisy. See KNOWN_ISSUES § v0.19.6.
+fn mean_center(vecs: &mut [Vec<f32>]) {
+    let Some(dim) = vecs.first().map(|v| v.len()) else {
+        return;
+    };
+    let mut mean = vec![0.0f32; dim];
+    for v in vecs.iter() {
+        for (m, x) in mean.iter_mut().zip(v) {
+            *m += *x;
+        }
+    }
+    for m in mean.iter_mut() {
+        *m /= vecs.len() as f32;
+    }
+    for v in vecs.iter_mut() {
+        for (x, m) in v.iter_mut().zip(&mean) {
+            *x -= *m;
+        }
+        normalize(v);
     }
 }
 
@@ -191,6 +237,7 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         pinned_untouched,
         new_collection_ids,
         collections_cleaned,
+        awaiting_embedding,
     } = {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
@@ -222,6 +269,7 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         tagged,
         generative_skipped,
         collections_cleaned,
+        awaiting_embedding,
     })
 }
 
@@ -233,6 +281,27 @@ pub(crate) struct PassOutcome {
     pub pinned_untouched: usize,
     pub new_collection_ids: Vec<String>,
     pub collections_cleaned: usize,
+    /// v0.19.5 — see `SyncSummary::awaiting_embedding`.
+    pub awaiting_embedding: usize,
+}
+
+/// v0.19.5: Inbox Objects with an `embed_text` job that hasn't succeeded, i.e. the
+/// ones this pass is structurally blind to.
+///
+/// Counting jobs rather than "Objects with no embedding row" is deliberate: several
+/// Object Types never produce a text embedding at all (`embed_input_for` returns
+/// `None` and the job is marked done), and counting those would make the number
+/// alarming forever. A job still `pending`/`failed` is both accurate and actionable —
+/// it names work the drain owes, not a permanent property of the Object.
+pub(crate) fn awaiting_embedding_count(conn: &Connection, canvas_id: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT o.id) FROM objects o \
+         JOIN sync_jobs j ON j.object_id = o.id \
+         WHERE o.deleted_at IS NULL AND o.canvas_id = ?1 \
+           AND j.job_type = 'embed_text' AND j.status IN ('pending', 'failed')",
+        [canvas_id],
+        |r| r.get(0),
+    )
 }
 
 /// Sync steps 2..8 — centroid assignment, DBSCAN discovery, application,
@@ -282,6 +351,17 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
         out
     };
+
+    // v0.19.6: centre the corpus before anything compares two vectors. Every
+    // similarity below — centroids, assignment, DBSCAN — reads these vectors, so this
+    // must happen exactly once, here, before any of them. See `mean_center`.
+    {
+        let mut vecs: Vec<Vec<f32>> = objs.iter().map(|o| o.vec.clone()).collect();
+        mean_center(&mut vecs);
+        for (o, v) in objs.iter_mut().zip(vecs) {
+            o.vec = v;
+        }
+    }
 
     // v0.19.4: the Sync summary's "N pinned untouched" counts everything whose
     // Collection Sync was not allowed to touch, which is both flags — reporting only
@@ -441,6 +521,8 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         pinned_untouched,
         new_collection_ids,
         collections_cleaned,
+        awaiting_embedding: awaiting_embedding_count(conn, &inbox).map_err(|e| e.to_string())?
+            as usize,
     })
 }
 
@@ -586,6 +668,16 @@ struct TagCandidate {
     /// v0.14 D8: the candidate's Collection, if any — grounds the tag prompt in that
     /// Collection's existing vocabulary, and is what `scope` (below) filters on.
     collection_id: Option<String>,
+}
+
+/// v0.19.6: how many tags may appear in one Object's grounding shortlist, given a
+/// vocabulary of `vocab_size`. `TAG_TOP_K` is the ceiling; a third of the vocabulary
+/// is the other, and the tighter one wins — so the list is always a minority of what
+/// exists. Always at least 1: a one-tag Vault should still be able to reuse that tag.
+pub(crate) fn tag_shortlist_len(vocab_size: usize) -> usize {
+    config::TAG_TOP_K
+        .min(vocab_size / config::TAG_SHORTLIST_DIVISOR)
+        .max(1)
 }
 
 /// v0.14 D8: `(collection name, top-5 dominant tags)` for one Collection, computed
@@ -746,7 +838,16 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             .filter_map(|(_, name, v)| v.as_ref().map(|v| (name.as_str(), dot(&cand.vec, v))))
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let nearest: Vec<&str> = scored.iter().take(config::TAG_TOP_K).map(|(n, _)| *n).collect();
+        // v0.19.6: a shortlist, not the vocabulary. Capped relative to how many tags
+        // exist AND floored by similarity, so a small Vault can't have 75% of its
+        // tags presented as "nearest" and an unrelated Object gets an empty list.
+        let keep = tag_shortlist_len(scored.len());
+        let nearest: Vec<&str> = scored
+            .iter()
+            .take(keep)
+            .filter(|(_, sim)| *sim >= config::TAG_MIN_SIM)
+            .map(|(n, _)| *n)
+            .collect();
 
         // v0.14 D8: Collection prefix, only when the candidate belongs to one.
         let mut prefix = String::new();
@@ -912,23 +1013,42 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
 /// tag now at zero memberships vault-wide (+ its `tag_embeddings`) so the strip
 /// actually de-pollutes the grounding vocabulary rather than leaving orphaned tags
 /// behind. Pure/testable — no `AppHandle` needed.
-pub(crate) fn strip_ai_tags_core(conn: &Connection, collection_id: &str) -> Result<(usize, usize), String> {
+/// v0.19.6: `scope = None` widens this to the whole Vault — every `source='ai'` row on
+/// every live Object. Needed because a bad tag pass pollutes across Collections and
+/// beyond them (loose Objects have no Collection to scope to), and because
+/// `TAG_SPARSE_THRESHOLD = 2` means an Object left carrying two wrong tags is excluded
+/// from re-tagging **forever** — fixing the pass forward does not repair it.
+/// `source='user'` and `source='import'` rows are never touched at either scope.
+pub(crate) fn strip_ai_tags_core(
+    conn: &Connection,
+    scope: Option<&str>,
+) -> Result<(usize, usize), String> {
+    let owned = scope.map(|c| c.to_string());
+    let (where_sql, bind): (&str, Vec<&dyn rusqlite::ToSql>) = match &owned {
+        Some(cid) => ("o.primary_collection_id = ?1", vec![cid]),
+        None => ("1 = 1", vec![]),
+    };
+
     let affected_tag_ids: Vec<String> = {
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT DISTINCT ot.tag_id FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
-                 WHERE ot.source = 'ai' AND o.primary_collection_id = ?1 AND o.deleted_at IS NULL",
-            )
+                 WHERE ot.source = 'ai' AND {where_sql} AND o.deleted_at IS NULL",
+            ))
             .map_err(|e| e.to_string())?;
-        let rows = stmt.query_map([collection_id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(bind.as_slice(), |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
     };
 
     let stripped = conn
         .execute(
-            "DELETE FROM object_tags WHERE source = 'ai' AND object_id IN \
-             (SELECT id FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL)",
-            [collection_id],
+            &format!(
+                "DELETE FROM object_tags WHERE source = 'ai' AND object_id IN \
+                 (SELECT o.id FROM objects o WHERE {where_sql} AND o.deleted_at IS NULL)",
+            ),
+            bind.as_slice(),
         )
         .map_err(|e| e.to_string())?;
 
@@ -947,12 +1067,28 @@ pub async fn retag_collection(app: AppHandle, collection_id: String) -> Result<R
     if state.sync_running.swap(true, Ordering::SeqCst) {
         return Err("sync already running".into());
     }
-    let result = do_retag_collection(&app, &collection_id).await;
+    let result = do_retag_collection(&app, Some(collection_id.as_str())).await;
     app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
     result
 }
 
-async fn do_retag_collection(app: &AppHandle, collection_id: &str) -> Result<RetagSummary, String> {
+/// v0.19.6: the same action over the whole Vault. Exists because v0.19.6 corrects a
+/// tag pass that had been grounding itself in 75% of the vocabulary — the wrong tags
+/// it wrote are spread across Collections and loose Objects alike, and
+/// `TAG_SPARSE_THRESHOLD` means an Object carrying two of them will never be
+/// reconsidered. Destructive to `source='ai'` rows only, and explicitly user-triggered.
+#[tauri::command]
+pub async fn retag_vault(app: AppHandle) -> Result<RetagSummary, String> {
+    let state = app.state::<AppState>();
+    if state.sync_running.swap(true, Ordering::SeqCst) {
+        return Err("sync already running".into());
+    }
+    let result = do_retag_collection(&app, None).await;
+    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn do_retag_collection(app: &AppHandle, collection_id: Option<&str>) -> Result<RetagSummary, String> {
     let (stripped, tags_removed) = {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
@@ -974,7 +1110,11 @@ async fn do_retag_collection(app: &AppHandle, collection_id: &str) -> Result<Ret
     }
     crate::jobs::make_room_for(app, "generative").await;
 
-    let tagged = suggest_tags_pass_scoped(app, Some(collection_id)).await.unwrap_or(0);
+    // v0.19.6: `None` here means "the whole Vault", which is exactly what
+    // `suggest_tags_pass_scoped`'s `scope` parameter already meant — but note it also
+    // re-applies MAX_TAG_OBJECTS_PER_SYNC in that branch, so a vault-wide re-tag is
+    // capped per run and may need a second press on a large Vault.
+    let tagged = suggest_tags_pass_scoped(app, collection_id).await.unwrap_or(0);
 
     Ok(RetagSummary { stripped, tags_removed, tagged })
 }
@@ -1004,12 +1144,9 @@ async fn embed_missing_tags(app: &AppHandle, tags: &mut [(String, String, Option
     let Some(conn) = guard.as_ref() else { return };
     for ((idx, _), vec) in missing.iter().zip(vectors.iter()) {
         let tag_id = tags[*idx].0.clone();
-        if let Ok(json) = serde_json::to_string(vec) {
-            let _ = conn.execute(
-                "INSERT OR REPLACE INTO tag_embeddings(tag_id, embedding) VALUES (?1, ?2)",
-                params![tag_id, json],
-            );
-        }
+        // v0.19.5: goes through `write_tag_embedding` — `INSERT OR REPLACE` is not
+        // honoured by vec0 tables and silently fails on any row that already exists.
+        let _ = crate::jobs::write_tag_embedding(conn, &tag_id, vec);
         let mut v = vec.clone();
         normalize(&mut v);
         tags[*idx].2 = Some(v);
@@ -1121,7 +1258,7 @@ fn materialize(conn: &Connection, inbox: &str, objs: &[Obj]) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{make_object, TestVault};
+    use crate::test_support::{embedding_vec, make_object, TestVault};
     use rusqlite::OptionalExtension;
 
     #[test]
@@ -1130,6 +1267,176 @@ mod tests {
         assert_eq!(normalize_tag("Grocery List"), "grocery-list");
         assert_eq!(normalize_tag("  Project Idea!! "), "project-idea");
         assert_eq!(normalize_tag("---"), "", "punctuation-only input normalizes to empty");
+    }
+
+
+
+    #[test]
+    fn v0_19_5_awaiting_embedding_counts_what_the_pass_cannot_see() {
+        // The v0.19.5 bug, reduced: an Inbox card whose embed_text job never
+        // succeeded is absent from every query in `algorithmic_pass` (they all INNER
+        // JOIN object_embeddings_text), so it lands in neither `filed` nor `loose`.
+        // Before this counter, that read as an empty, healthy Inbox.
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+
+        let seen = make_object(&v.conn, "note", "embedded");
+        let blind = make_object(&v.conn, "note", "never embedded");
+        for id in [&seen, &blind] {
+            v.conn
+                .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, id])
+                .unwrap();
+        }
+        crate::test_support::seed_embedding(
+            &v.conn,
+            &seen,
+            &crate::test_support::embedding_vec(&[(0, 1.0)]),
+        );
+        // `seen` finished its job; `blind` is still owed one.
+        crate::jobs::enqueue_embed(&v.conn, &seen).unwrap();
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'done' WHERE object_id = ?1",
+                [&seen],
+            )
+            .unwrap();
+        crate::jobs::enqueue_embed(&v.conn, &blind).unwrap();
+
+        let out = algorithmic_pass(&v.conn).unwrap();
+        assert_eq!(out.filed + out.loose, 1, "only the embedded Object is visible to the pass");
+        assert_eq!(out.awaiting_embedding, 1, "the invisible Object must still be reported");
+
+        // A failed job counts too — it is work still owed, not work declined.
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'failed' WHERE object_id = ?1",
+                [&blind],
+            )
+            .unwrap();
+        assert_eq!(awaiting_embedding_count(&v.conn, &inbox).unwrap(), 1);
+
+        // Once it drains, the number goes to zero rather than lingering.
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'done' WHERE object_id = ?1",
+                [&blind],
+            )
+            .unwrap();
+        assert_eq!(awaiting_embedding_count(&v.conn, &inbox).unwrap(), 0);
+    }
+
+    #[test]
+    fn v0_19_6_mean_centring_separates_a_real_group_from_the_baseline() {
+        // The v0.19.6 measurement, reduced to arithmetic. Simulates EmbeddingGemma's
+        // uncentred space: every vector carries a big shared component, so two
+        // UNRELATED documents already score high cosine. A related pair scores only
+        // a little higher — which is why no threshold worked on the raw vectors.
+        let common = embedding_vec(&[(0, 1.0)]); // the common-mode direction
+        let mk = |topic: usize, jitter: usize| {
+            let mut v = common.clone();
+            v[topic] = 0.9;
+            v[jitter] = 0.3;
+            let mut v = v;
+            normalize(&mut v);
+            v
+        };
+        // Two "tesseract" docs (same topic dim) and two unrelated ones.
+        let a = mk(10, 100);
+        let b = mk(10, 101);
+        let c = mk(20, 102);
+        let d = mk(30, 103);
+
+        let raw_related = dot(&a, &b);
+        let raw_unrelated = dot(&c, &d);
+        assert!(
+            raw_unrelated > 0.4,
+            "precondition: uncentred space gives unrelated docs a high floor ({raw_unrelated:.3})"
+        );
+        let raw_margin = raw_related - raw_unrelated;
+
+        let mut vecs = vec![a, b, c, d];
+        mean_center(&mut vecs);
+        let centred_margin = dot(&vecs[0], &vecs[1]) - dot(&vecs[2], &vecs[3]);
+
+        assert!(
+            centred_margin > raw_margin,
+            "centring must widen the gap between a real group and the baseline \
+             (raw {raw_margin:.3} -> centred {centred_margin:.3})"
+        );
+        assert!(
+            dot(&vecs[2], &vecs[3]) < dot(&vecs[0], &vecs[1]),
+            "unrelated pairs must fall below related ones after centring"
+        );
+    }
+
+    #[test]
+    fn v0_19_6_mean_centring_is_a_no_op_shape_wise_and_survives_one_object() {
+        // A one-Object Vault centres to the zero vector, which `normalize` leaves
+        // alone (its 1e-8 guard). Must not panic or produce NaN — Sync runs on Vaults
+        // of every size, including brand new ones.
+        let mut one = vec![embedding_vec(&[(0, 1.0)])];
+        mean_center(&mut one);
+        assert!(one[0].iter().all(|x| x.is_finite()), "no NaNs from a single-Object corpus");
+
+        let mut none: Vec<Vec<f32>> = Vec::new();
+        mean_center(&mut none); // must not panic
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn v0_19_6_tag_shortlist_is_always_a_minority_of_the_vocabulary() {
+        // The bug: 15 of 20 tags handed to the model as "nearest to this note".
+        assert_eq!(tag_shortlist_len(20), 6, "a 20-tag vocabulary yields a shortlist, not 75% of it");
+        assert_eq!(tag_shortlist_len(60), 15, "a mature vocabulary is still capped by TAG_TOP_K");
+        assert_eq!(tag_shortlist_len(1), 1, "a one-tag Vault can still reuse its one tag");
+        assert_eq!(tag_shortlist_len(0), 1, "never zero — the floor filter handles emptiness");
+        for vocab in [3usize, 9, 20, 45, 100] {
+            assert!(
+                tag_shortlist_len(vocab) <= vocab.max(1),
+                "shortlist can never exceed the vocabulary itself"
+            );
+        }
+    }
+
+    #[test]
+    fn v0_19_6_strip_ai_tags_can_target_the_whole_vault() {
+        // Loose Objects have no Collection to scope to, so the per-Collection strip
+        // could never reach them — and TAG_SPARSE_THRESHOLD means an Object left with
+        // two wrong tags is excluded from re-tagging forever. Hence the None scope.
+        let v = TestVault::new();
+        let coll = "c-1";
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES (?1,'C','sync',0)", [coll])
+            .unwrap();
+        let filed = make_object(&v.conn, "note", "filed");
+        let loose = make_object(&v.conn, "note", "loose");
+        v.conn
+            .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, filed])
+            .unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-ai','junk')", []).unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-user','mine')", []).unwrap();
+        for obj in [&filed, &loose] {
+            v.conn
+                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-ai','ai')", [obj])
+                .unwrap();
+            v.conn
+                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-user','user')", [obj])
+                .unwrap();
+        }
+
+        // Collection scope reaches only the filed one — the old behaviour, unchanged.
+        let (scoped, _) = strip_ai_tags_core(&v.conn, Some(coll)).unwrap();
+        assert_eq!(scoped, 1, "collection scope must not touch loose Objects");
+
+        // Vault scope reaches the rest.
+        let (all, _) = strip_ai_tags_core(&v.conn, None).unwrap();
+        assert_eq!(all, 1, "vault scope picks up the loose Object's ai tag");
+
+        let user_rows: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM object_tags WHERE source = 'user'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_rows, 2, "a user's own tags are never stripped at either scope");
     }
 
     #[test]
@@ -1738,7 +2045,7 @@ mod tests {
         add_tag_with_source(&v.conn, &obj, "user-tag", "user");
         add_tag_with_source(&v.conn, &obj, "import-tag", "import");
 
-        let (stripped, _tags_removed) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        let (stripped, _tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
         assert_eq!(stripped, 1, "only the source='ai' row should be removed");
 
         let remaining: Vec<String> = {
@@ -1761,7 +2068,7 @@ mod tests {
             .unwrap();
         add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
 
-        let (stripped, _) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        let (stripped, _) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
         assert_eq!(stripped, 1, "D10: pinned members are still stripped — this is an explicit user action");
     }
 
@@ -1779,7 +2086,7 @@ mod tests {
             )
             .unwrap();
 
-        let (_, tags_removed) = strip_ai_tags_core(&v.conn, &coll).unwrap();
+        let (_, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
         assert_eq!(tags_removed, 1);
 
         let tag_gone: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
@@ -1802,7 +2109,7 @@ mod tests {
         let tag_id = add_tag_with_source(&v.conn, &obj_a, "shared-tag", "ai");
         add_tag_with_source(&v.conn, &obj_b, "shared-tag", "ai"); // same tag, different Collection
 
-        let (stripped, tags_removed) = strip_ai_tags_core(&v.conn, &coll_a).unwrap();
+        let (stripped, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll_a)).unwrap();
         assert_eq!(stripped, 1, "only coll_a's membership row is stripped");
         assert_eq!(tags_removed, 0, "the tag survives — still used by coll_b's member");
 

@@ -918,3 +918,212 @@ a drag-out are live again, which is the point.
     unfiled and Sync picks them up again.
 20. **Box layout is unchanged** — re-run v0.19.1's checklist above; none of it should
     behave differently.
+
+---
+
+## v0.19.5 — The silent drain (ADR-0025)
+
+**Context:** this release exists because Sync had been ignoring two thirds of the real
+vault for ten days without ever reporting an error. The checks below are mostly about
+*noticing*, not about a new feature.
+
+**Before you start:** take a backup snapshot. Nothing here migrates data, but step (a)
+is a recovery run on a Vault whose job queue has been stuck since 07-19.
+
+**(a) The recovery — the whole point of the release**
+
+1. **Close the app completely.** Then check no `llama-server` survives:
+   `Get-Process llama-server -ErrorAction SilentlyContinue` → expect nothing. (If any
+   are left, that is itself a finding: the sweep only runs at startup, so they should
+   die on the *next* launch, not this one.)
+2. **Launch the app.** If orphans existed, the console prints
+   `[tesseract] reaped N orphaned llama-server process(es)`.
+3. **Wait ~60s** (the drain loop ticks every 20s), then check
+   `http://127.0.0.1:7414/health` → `pendingJobs` must be **falling**. It sat at 31
+   for ten days. If it doesn't move, stop and report — that is the bug recurring.
+4. **Confirm the embeddings landed.** `object_embeddings_text` should go from 7 rows
+   to ~21. The 15 `embed_text` jobs move `pending → done`.
+5. **Press Sync.** It should now take *seconds*, not 0.4s, and report a non-zero
+   `embedded`. A sub-second Sync reporting `0 embedded` is the failure signature.
+
+**(b) The honest summary**
+
+6. **Read the Sync toast while jobs are still pending** (easiest right after step 2,
+   before the drain catches up) → it must end with **"N still waiting to be embedded"**.
+   That clause is the entire early-warning system; if it never appears while
+   `pendingJobs` is non-zero, the counter is wrong.
+7. **Once everything has drained, Sync again** → the clause must be gone. A number
+   that never reaches zero is as useless as no number.
+
+**(c) The original report**
+
+8. **Look for a Collection containing the tesseract memos.** Three voice memos
+   ("Tesseract P2P Security Update", "Tesseract's multiple paste shortcut",
+   "Tesseract spelling mistakes") plus the "tesseract feature issue" note are four
+   candidates against `MIN_CLUSTER_SIZE = 3`. **A box is not guaranteed** — clustering
+   is on embeddings, not on the shared tag, and `DBSCAN_EPS = 0.35` may or may not pull
+   them together. If they stay loose, that is a *tuning* question and a genuinely
+   different bug from this one; note which of the four ended up where before touching
+   any constant.
+9. **Check the untagged note.** "tesseract feature issue" had 0 tags because the tag
+   pass joins the same embeddings table. After a full drain it should receive tags.
+10. **Open a voice memo's card after re-embedding.** Nothing visible changes, but this
+    is the release that stopped feeding the embedder raw Tiptap JSON — if memo
+    clustering looks better than the notes' does, that is why.
+
+**(d) The failure modes are supposed to be loud now**
+
+11. **Occupy the embedding port before launching:** hold `127.0.0.1:51737` with any
+    listener, then start the app and Sync. It must work anyway (the supervisor takes
+    an ephemeral port). Before this release this was the exact state that killed it.
+12. **Kill `llama-server` mid-Sync.** The pass should fail with a real error message,
+    and the *next* Sync must work — not return `0 embedded` forever. That "next one
+    still works" is the `FlagGuard`, and it is the part that was broken.
+
+---
+
+## v0.19.6 — Similarity that means something
+
+**Context:** v0.19.5 got the pipeline running; this release fixes what it was saying.
+Two symptoms to kill: no Tesseract box, and every Object getting HackerHut's tags.
+
+**Before you start:** take a backup snapshot — step (c) deletes every AI-applied tag in
+the Vault and there is no undo. Steps (a) and (b) are read-only and can be done first.
+
+**(a) The box that never formed — do this before touching tags**
+
+1. **Press Sync** on the Inbox. Nothing else, no re-tag yet.
+2. **Look for a new Collection holding the four Tesseract Objects** — three voice memos
+   ("Tesseract P2P Security Update", "Tesseract's multiple paste shortcut", "Tesseract
+   spelling mistakes") plus the "tesseract feature issue" note. This is the release's
+   headline claim. If they stay loose, the mean-centring did not do what the probe said
+   it would; report which of the four ended up where before changing any constant.
+3. **Check nothing junk appeared alongside it.** Specifically: `Goal Setting`,
+   `Power Rangers` and `Remote Job Sites` must **not** be in a box together — that is
+   the cluster `DBSCAN_EPS = 0.75` produced in the sweep, and seeing it means eps is
+   effectively too loose on your real data.
+4. **Check the HackerHut box survived.** Its real members should stay filed. One
+   exception is expected, next step.
+
+**(b) The expected casualty**
+
+5. **`hackerhut_logo.png` will have left the HackerHut box.** It scores +0.144 centred,
+   under the 0.35 threshold — the new metric disagreeing with the old one, not a bug.
+   **Drag it back in once.** That sets `filed_by_user` and Sync will never move it again
+   (ADR-0024). If any *other* card left a box, that is a finding worth reporting.
+
+**(c) The tag pollution**
+
+6. **Before rebuilding, look at one polluted Object** so you have a before/after. The
+   bookmark "Creative Problem-Solving Demo" carried `hh-essentials`, `social-network`,
+   `hackerhut` — none of which it has anything to do with.
+7. **Settings → Job queue → "Strip and rebuild AI tags".** It reports how many tag rows
+   were removed. Your own hand-applied tags are untouched — verify that first: the nine
+   `source='user'` tags (`power-rangers`, `agentic-development`, `app-ideas`,
+   `whisprflow`, `openai`, `job-board`, `remote-jobs`, `claude code`, `hackerhut`) must
+   all still be there afterwards. **If a user tag disappears, stop and restore the
+   snapshot.**
+8. **Wait for the drain, then re-check that bookmark.** It should have either sensible
+   tags or **none** — an empty result is a correct answer here and not a failure. What
+   must not happen is `hackerhut` coming back on something unrelated to HackerHut.
+9. **Spot-check three Objects of different types** (a note, a link, a voice memo). The
+   original complaint was that all three got identical tags. They should now differ.
+
+**(d) The new edge case**
+
+10. **Create a note about something unlike anything in the Vault** (`TAG_MIN_SIM = 0.45`
+    should give it an empty shortlist), Sync, and see what tags come back. This is the
+    one path with no observed behaviour behind it — the generative model has never been
+    given the "no nearby existing tags" prompt shape. Nonsense tags here are a finding.
+
+**Not covered by any of this:** whether the tags are *good*. There is no metric for
+that and nothing in the release claims one — only that they are no longer all the same.
+
+---
+
+## v0.19.7 — Launch at startup, and staying alive (ADR-0026)
+
+**Context:** the desktop app *is* the backend (ADR-0009), so the phone can only sync
+while it is running. This release makes it start with the machine and survive a ✕.
+Unit tests buy almost nothing here — the interesting behaviour is all OS state and
+window events — so this checklist is the verification, not a supplement to it.
+
+**This needs a real install, not `bun run dev`.** A dev build deliberately refuses to
+register autostart (D11), and the NSIS uninstall hook only exists in a built
+installer. Steps 1–4 work in dev; 5 onwards do not.
+
+**Before you start:** note whether `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+already has a `Tesseract` value — there should be none.
+
+**(a) The tray**
+
+1. **Tray icon exists.** Launch the app. Look in the notification area — expect it
+   behind the `^` overflow chevron, not pinned. That is Windows' default for a new
+   icon and it is the single biggest usability risk in this release. Drag it onto the
+   taskbar if you want it visible.
+2. **Left-click the tray icon** → the window comes to the front. Do it again with the
+   window minimized → it un-minimizes, not just focuses.
+3. **Right-click** → menu with **Open Tesseract** and **Quit Tesseract**. Both work.
+
+**(b) Close to tray**
+
+4. **Default is off.** Settings → Phone sync → "Staying open". "Keep running in the
+   tray when I close the window" starts **off** on an existing Vault. Press ✕ →
+   the app quits, exactly as before. Confirm `http://127.0.0.1:7414/health` stops
+   answering.
+5. **Turn it on**, press ✕ → the window hides, the tray icon stays.
+   - A Windows notification appears **once**: "Tesseract is still running".
+   - `http://127.0.0.1:7414/health` **still answers** (Phone sync must be enabled).
+   - Bring it back from the tray, press ✕ again → **no second notification.** That
+     flag is written to `config.json` (`closeToTrayNoticeShown`), so it survives a
+     relaunch too — check that by relaunching and closing again.
+6. **Capture on the phone with the desktop window closed** → it syncs. This is the
+   whole point of the release; if this doesn't work nothing else matters.
+7. **Quit from the tray menu**, then `Get-Process llama-server -ErrorAction
+   SilentlyContinue` → **nothing**. This is the v0.19.5 regression check: the tray's
+   Quit must not become a second exit route that skips teardown.
+
+**(c) First run** — needs a fresh Vault, so do this last or in a throwaway location.
+
+8. Move `config.json` aside (`%APPDATA%\com.v3sper.tesseract\config.json`) and
+   relaunch → the welcome screen shows a **"Keep Tesseract running in the tray"**
+   switch beside the folder buttons. Tick it, finish setup, then check Settings →
+   Phone sync: the switch is **on**. Leave it unticked on a second run and it is
+   **off**. Restore your real `config.json` afterwards.
+
+**(d) Launch at startup** — installed build only.
+
+9. **Turn "Start Tesseract when I log in" on** → `HKCU\Software\Microsoft\Windows\
+   CurrentVersion\Run` gains a `Tesseract` value pointing at the installed exe with
+   `--minimized`:
+   `Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name Tesseract`
+10. **Reboot with "Start hidden in the tray" OFF** → the window appears at login.
+11. **Reboot with it ON** → only the tray icon; no window, no flash of a window
+    appearing and vanishing. `http://127.0.0.1:7414/health` answers without touching
+    the window. Left-click the tray icon → the window appears.
+12. **Capture on the phone while the laptop sits at the login screen**, then log in →
+    it syncs with no interaction. (Running while *logged out* is explicitly out of
+    scope — that would be a Windows Service.)
+13. **Disable it from Task Manager → Startup apps**, then reopen Settings → the switch
+    must read **off**. This is the `StartupApproved` case. The crate source says
+    `is_enabled()` accounts for it; this step is what turns that into an observation.
+    If it reads **on**, that is a real bug — record it, KNOWN_ISSUES § v0.19.7 has the
+    background.
+14. **Turn the switch off** → the registry value is gone. Reboot → no launch.
+15. **Double-click the desktop icon while the app is already running in the tray** →
+    the existing window focuses; **no second process** in Task Manager (D13).
+16. **Uninstall with autostart still on** → no `Tesseract` value survives under either
+    `...\Run` or `...\Explorer\StartupApproved\Run`. Reboot → no error dialog at
+    login.
+
+**(e) Dev-build guard**
+
+17. `bun run dev` → the "Start Tesseract when I log in" switch is **disabled**, with
+    "Not available in a development build" underneath, and no registry value appears.
+
+**(f) The thing no test covers**
+
+18. Leave the app running in the tray for a full day, then check its memory in Task
+    Manager. ADR-0009's RAM budget assumed a work session, not all-day residency; the
+    model slots still unload on idle, but the base process no longer goes away.
+    Record the number — nobody has one yet.

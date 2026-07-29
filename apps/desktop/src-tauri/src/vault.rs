@@ -133,6 +133,30 @@ pub struct VaultConfig {
     /// (`src/lib/shortcuts.ts`) and the Rust core never interprets these.
     #[serde(default)]
     pub shortcuts: HashMap<String, String>,
+    /// v0.19.7 D2/D8 (ADR-0026): does ✕ hide the window to the tray instead of
+    /// quitting? Default **false** — an app that doesn't quit when told to quit is
+    /// user-hostile as a silent default, so the behaviour only ever appears because
+    /// someone asked for it (at FirstRun, or in Settings → Phone sync).
+    ///
+    /// A `VaultConfig` field and not OS state, unlike `launch_at_startup`: nothing
+    /// outside Tesseract can change what ✕ does, so there is nothing to drift
+    /// against. **Windows-only in the UI** (D17 revision) — on macOS the last window
+    /// closing already leaves the app running, so the switch would be explaining the
+    /// operating system to its own users. The Rust side is deliberately
+    /// platform-agnostic: it reads this bool wherever it runs, and phase 3 decides
+    /// what sets it on macOS.
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// v0.19.7 D9/D10: the login launch goes straight to the tray instead of showing
+    /// the window. Inert unless autostart is on — the flag is only consulted when the
+    /// process was started with `--minimized`, which only the login registration
+    /// passes.
+    #[serde(default)]
+    pub start_minimized: bool,
+    /// v0.19.7 D4: has the one-time "still running in the tray" notification fired?
+    /// Not user-facing. Set once, ever, the first time ✕ hides the window.
+    #[serde(default)]
+    pub close_to_tray_notice_shown: bool,
 }
 
 fn default_server_port() -> u16 {
@@ -244,6 +268,17 @@ pub struct SettingsPatch {
     /// `import_tag_keys`) — an empty map is valid and means "all defaults".
     #[serde(default)]
     pub shortcuts: Option<HashMap<String, String>>,
+    /// v0.19.7 D8: ✕ hides to the tray. See `VaultConfig::close_to_tray`.
+    #[serde(default)]
+    pub close_to_tray: Option<bool>,
+    /// v0.19.7 D9: the login launch starts hidden in the tray.
+    #[serde(default)]
+    pub start_minimized: Option<bool>,
+    /// v0.19.7 D4: the one-time notification's fired flag. Written by the close
+    /// handler itself, not by a user control — it goes through the patch so there is
+    /// still exactly one config write path.
+    #[serde(default)]
+    pub close_to_tray_notice_shown: Option<bool>,
 }
 
 #[tauri::command]
@@ -279,6 +314,15 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
         // v0.16: whole-map replace. The frontend sends only the rows that differ
         // from the shipped default (`toOverrides`), so "reset all" is an empty map.
         cfg.shortcuts = v;
+    }
+    if let Some(v) = patch.close_to_tray {
+        cfg.close_to_tray = v;
+    }
+    if let Some(v) = patch.start_minimized {
+        cfg.start_minimized = v;
+    }
+    if let Some(v) = patch.close_to_tray_notice_shown {
+        cfg.close_to_tray_notice_shown = v;
     }
     write_config(&app, &cfg)?;
 
@@ -392,6 +436,12 @@ pub fn choose_vault(
         ai_data_dir: ai_dir,
         // v0.16: no overrides on a fresh Vault — every shortcut is at its default.
         shortcuts: HashMap::new(),
+        // v0.19.7 D2: ✕ quits, exactly as it always has. FirstRun's checkbox writes
+        // this immediately afterwards via `update_settings` if the user ticked it —
+        // `choose_vault` has enough jobs already (plan §4 item 6).
+        close_to_tray: false,
+        start_minimized: false,
+        close_to_tray_notice_shown: false,
     };
     write_config(&app, &cfg)?;
 
@@ -621,6 +671,71 @@ mod tests {
         let back: VaultConfig = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(back.shortcuts.get("nav.notes").unwrap(), "Ctrl+Shift+2");
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// v0.19.7 (ADR-0026): a config written before this phase must upgrade in place
+    /// to today's behaviour — ✕ quits, nothing starts hidden, the one-time notice
+    /// has not been shown. Same additive pattern as `fetchLinkPreviews` and
+    /// `suggestTagsForFiled`.
+    #[test]
+    fn v0_19_7_tray_fields_default_off_on_old_config() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert!(!cfg.close_to_tray, "an old config must keep ✕ quitting");
+        assert!(!cfg.start_minimized);
+        assert!(!cfg.close_to_tray_notice_shown);
+    }
+
+    /// v0.19.7: both switches round-trip through `SettingsPatch`, and an absent
+    /// field stays `None` so a patch for one never silently resets the other.
+    #[test]
+    fn v0_19_7_tray_fields_roundtrip_through_settings_patch() {
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"closeToTray":true,"startMinimized":true}"#).unwrap();
+        assert_eq!(patch.close_to_tray, Some(true));
+        assert_eq!(patch.start_minimized, Some(true));
+        assert!(patch.close_to_tray_notice_shown.is_none());
+
+        let empty: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(empty.close_to_tray.is_none());
+        assert!(empty.start_minimized.is_none());
+    }
+
+    /// v0.19.7 D4: the one-time notice flag survives a write/read round-trip. It is
+    /// written by the ✕ handler rather than by a control, so nothing in the UI would
+    /// reveal it silently failing to persist — the notification would just fire on
+    /// every close, which is exactly the behaviour D4 exists to prevent.
+    #[test]
+    fn v0_19_7_close_to_tray_notice_flag_persists() {
+        let tmp = std::env::temp_dir().join(format!("tsr_tray_cfg_{}", Uuid::now_v7()));
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("config.json");
+
+        let mut cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        cfg.close_to_tray = true;
+        cfg.close_to_tray_notice_shown = true;
+        write_config_to(&path, &cfg).unwrap();
+
+        let back: VaultConfig = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(back.close_to_tray);
+        assert!(back.close_to_tray_notice_shown);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// v0.19.7 D7 (ADR-0026): launch-at-startup is deliberately NOT a config field —
+    /// the OS owns it. This test is the guard against a future session "completing"
+    /// the set by adding one, which would then confidently display the wrong state
+    /// after any change made from Task Manager or System Settings.
+    #[test]
+    fn v0_19_7_launch_at_startup_is_not_a_config_field() {
+        let cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(
+            json.get("launchAtStartup").is_none(),
+            "autostart state belongs to the OS (ADR-0026), not to config.json"
+        );
     }
 
     /// v0.14.5: `move_ai_tree` relocates both `models/` and `bin/`, leaving

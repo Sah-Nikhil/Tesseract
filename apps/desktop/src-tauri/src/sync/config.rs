@@ -5,15 +5,32 @@
 #[allow(dead_code)] // used for validation in v0.5
 pub const EMBED_DIM: usize = 768;
 
+// --- v0.19.6: both of these are now read in MEAN-CENTRED space ---
+//
+// `sync::mean_center` removes the corpus mean before any comparison, so these two
+// constants moved with it and the old values are meaningless against the new metric.
+// They were measured on a real 21-Object vault, not guessed — see KNOWN_ISSUES
+// § v0.19.6 for the sweep. If you change `mean_center`, both must be re-measured.
+
 /// Cosine similarity required to join an existing Collection's centroid (D7).
-pub const ASSIGN_THRESHOLD: f32 = 0.60;
+///
+/// Was 0.60 against raw cosine, where the nearest *unrelated* Object scored 0.635 —
+/// a job-hunting bookmark was one pass from being filed into a project Collection.
+/// Centred, that Collection's real members sit at +0.577..+0.723 and every outsider
+/// is **negative** (worst −0.219), so 0.35 has ~0.55 of margin on both sides.
+pub const ASSIGN_THRESHOLD: f32 = 0.35;
 
 /// Minimum members for a discovered cluster to become a Collection (D6).
 pub const MIN_CLUSTER_SIZE: usize = 3;
 
 /// DBSCAN neighborhood radius in **cosine distance** (1 - cosine similarity).
-/// eps = 0.35 ⇒ points within ~0.65 cosine similarity are neighbors.
-pub const DBSCAN_EPS: f32 = 0.35;
+/// eps = 0.70 ⇒ points within 0.30 centred-cosine similarity are neighbors.
+///
+/// A measured optimum, with the failure modes bracketing it on both sides: at 0.65
+/// the target group under-clusters (3 of 4 members), at 0.75 a spurious cluster
+/// appears (goal-setting + a TV show + job sites). 0.70 was the only value that
+/// recovered the whole real group and produced nothing else.
+pub const DBSCAN_EPS: f32 = 0.70;
 
 /// Kill the llama-server subprocess after this long idle (ADR-0009 RAM budget).
 pub const IDLE_KILL_MS: u64 = 60_000;
@@ -29,9 +46,20 @@ pub const MAX_ATTEMPTS: i64 = 3;
 /// so a big batch just means a long stretch of the drain spent on the network.
 pub const LINK_PREVIEW_BATCH: usize = 4;
 
-/// llama-server bind host/port. Fixed high port; change if it collides.
-pub const LLAMA_HOST: &str = "127.0.0.1";
+/// llama-server bind port for the embedding slot.
+///
+/// v0.19.5 (ADR-0025): a *preference*, not a requirement. If something already holds
+/// it — almost always an orphaned llama-server from an earlier run — the supervisor
+/// takes an ephemeral port instead of spawning a child that cannot bind. The host is
+/// `supervisor::HOST`; it was never configurable and doesn't belong in this file.
 pub const LLAMA_PORT: u16 = 51737;
+
+/// Hard ceiling on one job-drain pass (v0.19.5). A backstop, not a schedule: the
+/// RAII guard in `jobs::drain_embeddings` is what actually guarantees the `draining`
+/// flag is released, and this only bounds a drain that has stopped making progress
+/// without erroring. Generous enough for a cold 8B model plus a full
+/// `MAX_TAG_OBJECTS_PER_SYNC` batch; jobs it cancels stay `pending` and retry.
+pub const DRAIN_TIMEOUT_MS: u64 = 600_000;
 
 /// Bundled llama-server binary name (resolved from the app's resources/bin).
 #[cfg(windows)]
@@ -89,8 +117,29 @@ pub const TAG_SPARSE_THRESHOLD: i64 = 2;
 /// Cap on tag-suggestion calls per Sync (bounds Sync duration; §7 risk note).
 pub const MAX_TAG_OBJECTS_PER_SYNC: usize = 40;
 
-/// How many nearest existing tags ground the suggestion prompt (D7).
+/// Upper bound on how many nearest existing tags ground the suggestion prompt (D7).
+///
+/// v0.19.6: an *upper* bound now, not a fixed count — see `tag_shortlist_len`. A flat
+/// 15 was fine against a mature vocabulary and actively harmful against a small one:
+/// with 20 tags in the Vault it handed the model 75% of everything under the heading
+/// "Existing tags nearest to this note", which necessarily included every tag of the
+/// one big Collection. A bookmark called "Creative Problem-Solving Demo" came back
+/// tagged `hh-essentials, social-network, hackerhut`. The list was not a shortlist; it
+/// was the vocabulary with a misleading label.
 pub const TAG_TOP_K: usize = 15;
+
+/// v0.19.6: the shortlist may never exceed this fraction of the whole vocabulary
+/// (1/3), so "nearest" always means a genuine minority of what exists.
+pub const TAG_SHORTLIST_DIVISOR: usize = 3;
+
+/// v0.19.6: raw-cosine floor for a tag to appear in the shortlist at all.
+///
+/// Deliberately raw, not centred: this compares a *document* embedding against a
+/// *tag-name* embedding — two different populations, so the corpus mean computed over
+/// documents does not apply. The floor is the cruder tool that does work across
+/// populations. An Object whose nearest tag is below this gets an **empty** shortlist,
+/// which is the correct answer for something genuinely unlike anything filed so far.
+pub const TAG_MIN_SIM: f32 = 0.45;
 
 /// Member samples fed to the cluster-naming prompt.
 pub const NAME_SAMPLE_MEMBERS: usize = 8;

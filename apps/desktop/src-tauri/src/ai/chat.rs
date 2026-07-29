@@ -1,25 +1,26 @@
 //! llama-server chat host (v0.5). One struct serves both the generative slot
 //! (Qwen3, JSON-constrained completions) and the captioning slot (SmolVLM2 with
-//! --mmproj, image messages). Same subprocess pattern as v0.4's TextEmbedder:
-//! spawn on demand, health-poll, kill-on-drop, idle-kill (ADR-0009/0010).
+//! --mmproj, image messages).
+//!
+//! v0.19.5 (ADR-0025): the subprocess half — spawn, port choice, readiness, kill —
+//! moved to `models_host::supervisor`, shared with the embedding slot. This file is
+//! now only the chat/caption request shapes. See that module for why "poll /health
+//! until something answers" was never a safe readiness check.
 
+use crate::models_host::supervisor::LlamaServer;
 use base64::Engine;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
-use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use std::time::Duration;
 
 /// Generation batches are chattier than embedding — longer idle window (D5 note).
 const IDLE_KILL_MS: u64 = 120_000;
 
+/// An 8B model can take a while to load from disk (was 240 × 500ms).
+const READY_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct LlamaChat {
-    server_bin: PathBuf,
-    model_path: PathBuf,
-    mmproj_path: Option<PathBuf>,
-    port: u16,
+    server: LlamaServer,
     client: reqwest::Client,
-    child: Mutex<Option<Child>>,
-    last_used: Mutex<Instant>,
 }
 
 impl LlamaChat {
@@ -29,73 +30,36 @@ impl LlamaChat {
         mmproj_path: Option<PathBuf>,
         port: u16,
     ) -> Self {
+        let mut args = vec![
+            "-m".to_string(),
+            model_path.to_string_lossy().into_owned(),
+            "-ngl".to_string(),
+            "99".to_string(),
+            "-c".to_string(),
+            "4096".to_string(),
+        ];
+        // The captioning slot is the same binary plus a projector; the generative
+        // slot has none. That is the only difference between the two hosts.
+        let label = match &mmproj_path {
+            Some(mm) => {
+                args.push("--mmproj".to_string());
+                args.push(mm.to_string_lossy().into_owned());
+                "captioning"
+            }
+            None => "generative",
+        };
         Self {
-            server_bin,
-            model_path,
-            mmproj_path,
-            port,
+            server: LlamaServer::new(server_bin, args, port, label, READY_TIMEOUT),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(300))
                 .build()
                 .expect("reqwest client"),
-            child: Mutex::new(None),
-            last_used: Mutex::new(Instant::now()),
         }
-    }
-
-    async fn ensure_started(&self) -> Result<(), String> {
-        {
-            let mut guard = self.child.lock().await;
-            let alive = match guard.as_mut() {
-                Some(ch) => matches!(ch.try_wait(), Ok(None)),
-                None => false,
-            };
-            if !alive {
-                let mut cmd = Command::new(&self.server_bin);
-                cmd.args([
-                    "-m",
-                    &self.model_path.to_string_lossy(),
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    &self.port.to_string(),
-                    "-ngl",
-                    "99",
-                    "-c",
-                    "4096",
-                ]);
-                if let Some(mm) = &self.mmproj_path {
-                    cmd.args(["--mmproj", &mm.to_string_lossy()]);
-                }
-                cmd.kill_on_drop(true);
-                cmd.stdout(std::process::Stdio::null());
-                cmd.stderr(std::process::Stdio::null());
-                // Windows: llama-server.exe is a console-subsystem binary — without
-                // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
-                #[cfg(windows)]
-                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-                let child = cmd
-                    .spawn()
-                    .map_err(|e| format!("failed to spawn llama-server (chat): {e}"))?;
-                *guard = Some(child);
-            }
-        }
-        let health = format!("http://127.0.0.1:{}/health", self.port);
-        for _ in 0..240 {
-            // an 8B model can take a while to load from disk
-            if let Ok(resp) = self.client.get(&health).send().await {
-                if resp.status().is_success() {
-                    return Ok(());
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        Err("llama-server (chat) did not become ready in time".into())
     }
 
     async fn chat(&self, messages: serde_json::Value, schema: Option<&str>) -> Result<String, String> {
-        self.ensure_started().await?;
-        *self.last_used.lock().await = Instant::now();
+        let base = self.server.endpoint().await?;
+        self.server.touch().await;
 
         let mut body = serde_json::json!({
             "messages": messages,
@@ -112,7 +76,7 @@ impl LlamaChat {
             body["json_schema"] = schema_val;
         }
 
-        let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.port);
+        let url = format!("{base}/v1/chat/completions");
         let resp = self
             .client
             .post(&url)
@@ -160,16 +124,13 @@ impl LlamaChat {
     }
 
     pub async fn kill_if_idle(&self) {
-        let idle = self.last_used.lock().await.elapsed();
-        if idle > Duration::from_millis(IDLE_KILL_MS) {
-            self.shutdown().await;
-        }
+        self.server
+            .kill_if_idle(Duration::from_millis(IDLE_KILL_MS))
+            .await;
     }
 
     pub async fn shutdown(&self) {
-        if let Some(mut ch) = self.child.lock().await.take() {
-            let _ = ch.kill().await;
-        }
+        self.server.shutdown().await;
     }
 }
 

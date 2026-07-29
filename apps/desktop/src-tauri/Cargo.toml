@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -74,4 +74,16 @@ walkdir = "2"
 # plugin provides relaunch() after the NSIS installer runs.
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# v0.19.7 (launch-at-startup, ADR-0026): the OS-level login registration lives in
+# the OS, not in config.json — this plugin wraps `auto-launch`, which owns the HKCU
+# Run key / LaunchAgent plist per platform. D13's single-instance guard is not
+# optional alongside it: autostart makes "one from login, one double-clicked"
+# routine, and two processes on one SQLite file each run `sweep_orphans` and kill
+# the other's model subprocesses (KNOWN_ISSUES § v0.19.5).
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+# D4's one-time "Tesseract is still running" message must be an OS notification,
+# not a toast: the window is already hidden by the time it fires, so anything
+# rendered inside the app is invisible by construction.
+tauri-plugin-notification = "2"
 

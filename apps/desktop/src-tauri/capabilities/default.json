@@ -10,6 +10,7 @@
     "opener:allow-open-path",
     "dialog:default",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    "autostart:default"
   ]
 }

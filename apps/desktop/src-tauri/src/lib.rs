@@ -23,6 +23,7 @@ mod sync;
 #[cfg(test)]
 mod test_support;
 mod trash;
+mod tray;
 mod vault;
 
 use std::sync::atomic::Ordering;
@@ -32,7 +33,19 @@ use vault::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // v0.19.7 D13: single-instance must be the FIRST plugin registered — its whole
+    // job is to hand the argv to the running instance and exit before this process
+    // touches anything else. Two Tesseracts on one SQLite file is a pre-existing
+    // hazard that autostart turns from rare into routine, and each would run
+    // `sweep_orphans` and kill the other's model subprocesses (KNOWN_ISSUES
+    // § v0.19.5). Focusing the existing window is also the right answer to "I
+    // double-clicked the icon and nothing happened" while it sits in the tray.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        tray::show_main_window(app);
+    }));
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
     // Auto-update (ADR-0018) is desktop-only — the updater/process plugins don't
@@ -40,10 +53,72 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
+        // v0.19.7 D6/D15: the official plugin, not a hand-rolled registry write — it
+        // wraps `auto-launch`, which already owns the HKCU Run key, the LaunchAgent
+        // plist and the XDG autostart entry. `LaunchAgent` (not AppleScript) is set
+        // now so phase 3 is a verification pass rather than a code change: the
+        // AppleScript path drives System Events and needs an automation permission
+        // prompt the first time, which is a terrible thing to hit when the user just
+        // clicked a switch.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::MINIMIZED_ARG]),
+        ));
     builder
         .manage(AppState::new())
         .setup(|app| {
+            // v0.19.7: the window is `"visible": false` in tauri.conf.json so a
+            // start-hidden login launch never flashes a window before hiding it.
+            // Everything else must therefore show it, and this runs before anything
+            // fallible below so a later error can't leave the app with no window.
+            //
+            // D9/D10: `--minimized` alone is not enough — it only says the launch came
+            // from login. The preference is `start_minimized`, so turning it off takes
+            // effect on the next login without re-registering autostart.
+            let start_hidden = tray::wants_minimized(std::env::args())
+                && vault::read_config(&app.handle().clone())
+                    .map(|c| c.start_minimized)
+                    .unwrap_or(false);
+            if let Some(win) = app.get_webview_window("main") {
+                if !start_hidden {
+                    let _ = win.show();
+                }
+            }
+
+            // D1: the tray is built here, in the same phase as the toggles that
+            // depend on it. If it fails, `tray_ok` is false and the ✕ handler below
+            // refuses to hide — an app with no tray icon and no window would be a
+            // Task Manager job.
+            let tray_ok = match tray::build(&app.handle().clone()) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("[tesseract] tray icon unavailable ({e}); ✕ will quit as usual");
+                    false
+                }
+            };
+
+            // D2: ✕ hides to the tray when the user asked for it, and quits exactly
+            // as it always has when they didn't.
+            if let Some(win) = app.get_webview_window("main") {
+                let close_handle = app.handle().clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if !tray_ok || !tray::should_hide_on_close(&close_handle) {
+                            return;
+                        }
+                        api.prevent_close();
+                        if let Some(w) = close_handle.get_webview_window("main") {
+                            let _ = w.hide();
+                        }
+                        // D4, after the hide: the window is gone, so this has to be an
+                        // OS notification. Once, ever.
+                        tray::maybe_notify_hidden(&close_handle);
+                    }
+                });
+            }
+
             // v0.7.5 (v0.4 D2): register DirectML for the in-process SigLIP2 session;
             // ort falls back to CPU automatically if DirectML init fails, so this is
             // safe on machines without a DX12 GPU. Process-global, once.
@@ -58,6 +133,23 @@ pub fn run() {
             // v0.4: opportunistic embedding drain + idle model unload (ADR-0009).
             let bg = handle.clone();
             tauri::async_runtime::spawn(async move {
+                // v0.19.5 (ADR-0025): reap llama-servers that outlived the run that
+                // spawned them. `kill_on_drop` misses a crash or a force-quit, and
+                // the leak compounds — twelve of them, the oldest four days old, were
+                // found holding ~300MB in a real vault. Runs once, inside this task
+                // rather than in `setup`, so a ~10ms process scan can't delay the
+                // window. Orphans are already harmless to the *port* (the supervisor
+                // falls back to an ephemeral one); this is about the RAM.
+                if let Some(bin) = models_host::llama_server_path(&bg) {
+                    let killed = models_host::supervisor::sweep_orphans(&bin);
+                    if killed > 0 {
+                        eprintln!("[tesseract] reaped {killed} orphaned llama-server process(es)");
+                    }
+                }
+                // v0.19.7 D12: same "off the startup path" reasoning as the sweep —
+                // a stale Run key fails silently at boot, where nobody is watching,
+                // so it is repaired on every launch. No-op in a dev build (D11).
+                tray::self_heal_autostart(&bg);
                 loop {
                     tokio::time::sleep(Duration::from_secs(20)).await;
                     {
@@ -149,6 +241,7 @@ pub fn run() {
             commands::system::model_status,
             sync::run_sync,
             sync::retag_collection,
+            sync::retag_vault,
             commands::system::list_slots,
             ai::download::download_model,
             ai::download::download_llama_server,

@@ -4,6 +4,9 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { ArrowLeft, FolderOpen, HardDrive, Sparkles } from "lucide-react";
 import { useChooseVault } from "../lib/queries";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import * as api from "../lib/api";
+import { supportsCloseToTray } from "../lib/platform";
 import {
   Empty,
   EmptyContent,
@@ -25,6 +28,12 @@ export default function FirstRun() {
   const [step, setStep] = useState<Step>("vault");
   const [vaultPath, setVaultPath] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  // v0.19.7 D2b: close-to-tray still *defaults* off — this only changes where the
+  // question is asked. Default-off's real cost is discoverability: the switch lives
+  // in Settings → Phone sync, and nobody visits Settings to solve a problem they
+  // don't know they have. First run is the one moment the user is already making
+  // setup decisions. Windows-only, like the Settings row (D17).
+  const [keepRunning, setKeepRunning] = useState(false);
 
   const pickVaultFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
@@ -46,7 +55,18 @@ export default function FirstRun() {
   };
 
   const finish = (aiDir: string | null) => {
-    chooseVault.mutate({ path: vaultPath, aiDir });
+    chooseVault.mutate(
+      { path: vaultPath, aiDir },
+      {
+        // D2b: written straight after `choose_vault` rather than threaded through it
+        // — that command already creates the Vault, the attachments folder, the AI
+        // folder, opens the DB and writes the first config; it has enough jobs. The
+        // config it just wrote is on disk by the time this runs.
+        onSuccess: () => {
+          if (keepRunning) void api.updateSettings({ closeToTray: true });
+        },
+      },
+    );
   };
 
   const pickCustomAiFolder = async () => {
@@ -96,6 +116,22 @@ export default function FirstRun() {
                 Use default
               </Button>
             </div>
+            {supportsCloseToTray && (
+              <label className="mt-4 flex items-start gap-3 text-left text-sm">
+                <Switch
+                  checked={keepRunning}
+                  onCheckedChange={setKeepRunning}
+                  className="mt-0.5 shrink-0"
+                />
+                <span>
+                  Keep Tesseract running in the tray when I close the window
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Closing the window would otherwise quit the app, and your phone can only
+                    sync while it's running. You can change this later in Settings.
+                  </span>
+                </span>
+              </label>
+            )}
           </EmptyContent>
         </Empty>
       </main>

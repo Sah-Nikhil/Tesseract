@@ -1,0 +1,340 @@
+//! Shared llama-server process supervision (v0.19.5, ADR-0025).
+//!
+//! v0.4's `TextEmbedder` and v0.5's `LlamaChat` each grew their own copy of the same
+//! `ensure_started`: spawn a llama-server on a **fixed** port, then poll `/health`
+//! until something answers `200` and call that "ready". Neither half is safe.
+//!
+//! * A llama-server orphaned by a previous run still owns the fixed port, so the
+//!   child we spawn can never bind it.
+//! * That orphan answers `/health` with `200`, so `ensure_started` returns `Ok` and
+//!   we spend the rest of the session sending requests to a process we do not own,
+//!   cannot restart, and did not configure — while our own child sits dead or hung.
+//!
+//! Measured in a real vault on 2026-07-29: **twelve** orphaned llama-server
+//! processes, the oldest four days old, still holding `127.0.0.1:51737`, and 15
+//! `embed_text` jobs `pending` since 07-19 behind them. Sync reported success the
+//! whole time. See KNOWN_ISSUES § v0.19.5.
+//!
+//! Three rules stop it recurring, and every one of them is enforced here rather
+//! than in the two callers — a fourth slot added later inherits them for free:
+//!
+//! 1. **Never spawn onto a port we could not just bind ourselves** (`pick_port`).
+//!    The configured port is a *preference*; an occupied one falls back to an
+//!    ephemeral port. An orphan can waste RAM but can no longer block a slot.
+//! 2. **A health `200` only counts while our own child is alive.** Every poll tick
+//!    calls `try_wait()` first, so "something else answered" surfaces as the spawn
+//!    failure it is instead of a silent misroute.
+//! 3. **Every kill is bounded** (`KILL_TIMEOUT`). An unbounded `kill().await`
+//!    holding the child mutex is what wedged the drain loop for ten days.
+
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+
+/// Everything binds loopback — these servers are never reachable off-machine
+/// (ADR-0009: the desktop app is the backend, the models are its private detail).
+pub const HOST: &str = "127.0.0.1";
+
+/// How long a `kill()` may take before we stop waiting for it. Exceeding this
+/// leaks a process, which is recoverable; blocking forever is not.
+const KILL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Readiness poll cadence. Tighter than the old 500ms because `try_wait()` is the
+/// thing we actually want to notice quickly — a doomed child dies in milliseconds.
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Health-probe timeout. Deliberately short and separate from the caller's request
+/// client (120s for embeddings, 300s for generation): a probe that takes seconds to
+/// fail turns readiness polling into a stall.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A llama-server child **we own**, plus the port it was actually given. Storing the
+/// port next to the child is the point: it is the only way a caller can be sure the
+/// URL it is about to use belongs to this process and not to whatever else once
+/// claimed the configured port.
+struct Running {
+    child: Child,
+    port: u16,
+}
+
+/// One supervised llama-server slot. Owns the spawn, the port, the readiness
+/// handshake and the kill; the caller owns only the HTTP requests it makes against
+/// [`LlamaServer::endpoint`].
+pub struct LlamaServer {
+    bin: PathBuf,
+    /// Model-specific arguments — everything *except* `--host`/`--port`, which this
+    /// type owns because it owns the port decision.
+    args: Vec<String>,
+    preferred_port: u16,
+    /// Slot name for error messages ("embedding" / "generative" / "captioning").
+    label: &'static str,
+    ready_timeout: Duration,
+    health: reqwest::Client,
+    running: Mutex<Option<Running>>,
+    last_used: Mutex<Instant>,
+}
+
+impl LlamaServer {
+    pub fn new(
+        bin: PathBuf,
+        args: Vec<String>,
+        preferred_port: u16,
+        label: &'static str,
+        ready_timeout: Duration,
+    ) -> Self {
+        Self {
+            bin,
+            args,
+            preferred_port,
+            label,
+            ready_timeout,
+            health: reqwest::Client::builder()
+                .timeout(HEALTH_TIMEOUT)
+                .build()
+                .expect("reqwest client"),
+            running: Mutex::new(None),
+            last_used: Mutex::new(Instant::now()),
+        }
+    }
+
+    /// Base URL (`http://127.0.0.1:PORT`) of a live server this process owns,
+    /// spawning one if needed. The `running` lock is held across the whole spawn on
+    /// purpose — the old code released it before the health poll, which let two
+    /// concurrent callers each spawn a server and race for the same port.
+    pub async fn endpoint(&self) -> Result<String, String> {
+        let mut guard = self.running.lock().await;
+
+        if let Some(r) = guard.as_mut() {
+            match r.child.try_wait() {
+                Ok(None) => return Ok(base_url(r.port)),
+                // Exited behind our back (OOM-killed, crashed, killed by hand).
+                // Drop the handle and start clean rather than keep answering with a
+                // URL nothing is listening on.
+                _ => *guard = None,
+            }
+        }
+
+        let port = pick_port(self.preferred_port)?;
+        let mut cmd = Command::new(&self.bin);
+        cmd.args(&self.args);
+        cmd.args(["--host", HOST, "--port", &port.to_string()]);
+        cmd.kill_on_drop(true);
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::null());
+        // Windows: llama-server.exe is a console-subsystem binary — without
+        // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn llama-server ({}): {e}", self.label))?;
+
+        let url = base_url(port);
+        let health = format!("{url}/health");
+        let deadline = Instant::now() + self.ready_timeout;
+        loop {
+            // Rule 2. Liveness gates the health check, never the reverse: a dead
+            // child means whatever is answering on that port is not ours, however
+            // healthy it claims to be.
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return Err(format!(
+                        "llama-server ({}) exited before becoming ready ({status}) — \
+                         port {port} may be held by another process",
+                        self.label
+                    ));
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "llama-server ({}) could not be watched: {e}",
+                        self.label
+                    ));
+                }
+                Ok(None) => {}
+            }
+
+            if let Ok(resp) = self.health.get(&health).send().await {
+                if resp.status().is_success() {
+                    *guard = Some(Running { child, port });
+                    return Ok(url);
+                }
+            }
+
+            if Instant::now() >= deadline {
+                let _ = kill_bounded(&mut child).await;
+                return Err(format!(
+                    "llama-server ({}) did not become ready within {}s",
+                    self.label,
+                    self.ready_timeout.as_secs()
+                ));
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    /// Mark the slot as used *now* — the idle-unload clock (ADR-0009) reads this.
+    pub async fn touch(&self) {
+        *self.last_used.lock().await = Instant::now();
+    }
+
+    /// Drop the subprocess once it has been idle longer than `idle_after`.
+    ///
+    /// Uses `try_lock`, not `lock`: a slot that is mid-spawn or mid-request is by
+    /// definition not idle, and blocking here is precisely how one slow kill turns
+    /// into a stalled background loop.
+    pub async fn kill_if_idle(&self, idle_after: Duration) {
+        if self.last_used.lock().await.elapsed() <= idle_after {
+            return;
+        }
+        let Ok(mut guard) = self.running.try_lock() else {
+            return;
+        };
+        if let Some(mut r) = guard.take() {
+            let _ = kill_bounded(&mut r.child).await;
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        let mut guard = self.running.lock().await;
+        if let Some(mut r) = guard.take() {
+            let _ = kill_bounded(&mut r.child).await;
+        }
+    }
+}
+
+fn base_url(port: u16) -> String {
+    format!("http://{HOST}:{port}")
+}
+
+/// Rule 1: the configured port if we can bind it *right now*, else an ephemeral one.
+///
+/// Binding and immediately dropping a listener leaves a microscopic race against
+/// another process claiming the port before llama-server does — acceptable, because
+/// `endpoint`'s `try_wait()` check turns losing that race into a clean error instead
+/// of a silent misroute. What it buys is that the common case (an orphan sitting on
+/// the configured port) stops being fatal at all.
+pub fn pick_port(preferred: u16) -> Result<u16, String> {
+    if let Ok(l) = TcpListener::bind((HOST, preferred)) {
+        drop(l);
+        return Ok(preferred);
+    }
+    let l = TcpListener::bind((HOST, 0))
+        .map_err(|e| format!("no local port available for llama-server: {e}"))?;
+    let port = l
+        .local_addr()
+        .map_err(|e| format!("could not read the ephemeral port: {e}"))?
+        .port();
+    drop(l);
+    Ok(port)
+}
+
+async fn kill_bounded(child: &mut Child) -> Result<(), String> {
+    match tokio::time::timeout(KILL_TIMEOUT, child.kill()).await {
+        Ok(r) => r.map_err(|e| e.to_string()),
+        Err(_) => Err("kill timed out".to_string()),
+    }
+}
+
+/// Kill llama-server processes left over from a previous run of this app, matched by
+/// **exact executable path** — our own `{ai_root}/bin/llama-server`, never a
+/// llama.cpp the user runs from anywhere else.
+///
+/// `kill_on_drop` only fires when the `Child` is actually dropped, which a crash, a
+/// force-quit or a hung kill all skip; ten days of that produced twelve orphans.
+/// Rule 1 already makes them harmless, but they still hold hundreds of MB, so sweep
+/// them once at startup. Returns how many were killed.
+///
+/// Caveat: a second instance of Tesseract sharing this vault would have its servers
+/// killed here. Single-instance is the normal case for a single-user local app, and
+/// the alternative (tracking PIDs in a file) has its own staleness problems.
+pub fn sweep_orphans(bin: &Path) -> usize {
+    let target = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::Always),
+    );
+    let me = std::process::id();
+    sys.processes()
+        .values()
+        .filter(|p| p.pid().as_u32() != me)
+        .filter(|p| {
+            p.exe()
+                .map(|e| {
+                    std::fs::canonicalize(e).map(|c| c == target).unwrap_or_else(|_| e == target)
+                })
+                .unwrap_or(false)
+        })
+        .filter(|p| p.kill())
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v0_19_5_pick_port_prefers_the_configured_port_when_it_is_free() {
+        // Ask the OS for a port, release it, then confirm `pick_port` takes it.
+        let probe = TcpListener::bind((HOST, 0)).unwrap();
+        let free = probe.local_addr().unwrap().port();
+        drop(probe);
+        assert_eq!(pick_port(free).unwrap(), free);
+    }
+
+    #[test]
+    fn v0_19_5_pick_port_falls_back_when_the_configured_port_is_held() {
+        // This is the orphaned-llama-server case: something already owns the port we
+        // would like. The old code spawned onto it anyway and then trusted whatever
+        // answered /health.
+        let squatter = TcpListener::bind((HOST, 0)).unwrap();
+        let taken = squatter.local_addr().unwrap().port();
+
+        let got = pick_port(taken).unwrap();
+        assert_ne!(got, taken, "must not hand back a port it could not bind");
+
+        // And the fallback must be usable, not merely different.
+        let usable = TcpListener::bind((HOST, got));
+        assert!(usable.is_ok(), "fallback port {got} was not bindable");
+        drop(usable);
+        drop(squatter);
+    }
+
+    #[tokio::test]
+    async fn v0_19_5_endpoint_reports_a_child_that_dies_instead_of_trusting_the_port() {
+        // The whole bug in one test: something healthy-looking is listening on the
+        // slot's configured port, and the binary we spawn exits immediately. The old
+        // ensure_started returned Ok here (a 200 is a 200) and misrouted every later
+        // request. The new one must fail.
+        let squatter = TcpListener::bind((HOST, 0)).unwrap();
+        let taken = squatter.local_addr().unwrap().port();
+
+        // A binary that exits at once, whatever arguments it is handed.
+        #[cfg(windows)]
+        let (bin, args) = (
+            PathBuf::from("cmd"),
+            vec!["/C".to_string(), "exit".to_string(), "0".to_string()],
+        );
+        #[cfg(not(windows))]
+        let (bin, args) = (PathBuf::from("true"), Vec::<String>::new());
+
+        let server = LlamaServer::new(bin, args, taken, "test", Duration::from_secs(5));
+        let err = server.endpoint().await.unwrap_err();
+        assert!(
+            err.contains("exited before becoming ready"),
+            "expected the dead child to be reported, got: {err}"
+        );
+        drop(squatter);
+    }
+
+    #[test]
+    fn v0_19_5_sweep_orphans_ignores_paths_that_are_not_ours() {
+        // A path nothing is running from must never match — the sweep is exact-path,
+        // so it can't reach a llama.cpp the user runs from their own directory.
+        let nowhere = std::env::temp_dir().join("tesseract-no-such-llama-server");
+        assert_eq!(sweep_orphans(&nowhere), 0);
+    }
+}

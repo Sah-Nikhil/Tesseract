@@ -491,8 +491,13 @@ export default function Board({
         ? " · AI naming/tags skipped (model not installed)"
         : ` · ${s.named} named · ${s.tagged} tagged`;
       const cleaned = s.collectionsCleaned > 0 ? ` · ${s.collectionsCleaned} empty collection cleaned up` : "";
+      // v0.19.5: the one number that says "this pass was blind to N cards". It is
+      // NOT part of `loose`/`filed` — those only count what Sync could see — so it
+      // goes last and only when non-zero, which is the state that needs explaining.
+      const waiting =
+        s.awaitingEmbedding > 0 ? ` · ${s.awaitingEmbedding} still waiting to be embedded` : "";
       showToast(
-        `${s.embedded} embedded · ${s.filed} filed · ${s.newClusters} new · ${s.loose} loose · ${s.pinnedUntouched} pinned untouched${gen}${cleaned}`,
+        `${s.embedded} embedded · ${s.filed} filed · ${s.newClusters} new · ${s.loose} loose · ${s.pinnedUntouched} pinned untouched${gen}${cleaned}${waiting}`,
       );
       refresh();
     } catch (e) {

@@ -11,6 +11,7 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
@@ -231,9 +232,18 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
             format!("{t}\n{body}\n{}", extra.join("\n"))
         }
         "bookmark" | "website" => format!("{t} {}", content.as_deref().unwrap_or("").trim()),
+        // v0.19.5: a Voice Memo's `content` is the phone-written **Tiptap JSON**
+        // transcript (v0.18), not plain text — embedding it raw fed the model
+        // `{"type":"doc","content":[{"type":"paragraph"...` and buried the words in
+        // structure. Flatten it like a Note's body. The other three types here do
+        // store plain text (captions, PDF extraction), so they stay as they were.
+        "voice_memo" => format!(
+            "{t}\n{}",
+            content.as_deref().map(flatten_tiptap).unwrap_or_default()
+        ),
         // v0.5: image captions and PDF extracted text land in `content`, unifying
         // these types into text space (D4/D12).
-        "image" | "canvas_drawing" | "pdf" | "voice_memo" => {
+        "image" | "canvas_drawing" | "pdf" => {
             format!("{t}\n{}", content.as_deref().unwrap_or("").trim())
         }
         _ => return Ok(None),
@@ -389,26 +399,59 @@ pub fn enqueue_backlog(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Store a text embedding (JSON array form — sqlite-vec parses it).
-pub fn write_embedding(conn: &Connection, object_id: &str, vec: &[f32]) -> Result<(), String> {
+/// v0.19.5: **`INSERT OR REPLACE` does not work on a `vec0` table.** sqlite-vec's
+/// virtual-table implementation does not honour SQLite's conflict-resolution clause,
+/// so re-writing an existing row fails with
+/// `UNIQUE constraint failed on object_embeddings_text primary key` — the `OR REPLACE`
+/// reads as though it were a plain `INSERT`. Delete first, then insert.
+///
+/// This is not a hypothetical. Every embedding write in v0.4–v0.19.4 used
+/// `INSERT OR REPLACE`, so **re-embedding an Object that already had an embedding has
+/// never once succeeded.** Editing a note enqueues a fresh `embed_text` job (the D9
+/// hash guard), that job lands at the head of the claim queue, and its failure
+/// propagated out of the whole drain — starving every other job behind it and every
+/// later phase. One edited note stalled a real vault's entire AI pipeline for ten
+/// days. See KNOWN_ISSUES § v0.19.5.
+///
+/// The two statements are deliberately not wrapped in a transaction: callers run
+/// inside the shared `state.db` lock, several already hold an enclosing transaction,
+/// and a torn write here is self-healing — the row is simply re-embedded next drain.
+fn write_vec_row(
+    conn: &Connection,
+    table: &str,
+    key_column: &str,
+    key: &str,
+    vec: &[f32],
+) -> Result<(), String> {
     let json = serde_json::to_string(vec).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT OR REPLACE INTO object_embeddings_text(object_id, embedding) VALUES (?1, ?2)",
-        params![object_id, json],
+        &format!("DELETE FROM {table} WHERE {key_column} = ?1"),
+        params![key],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        &format!("INSERT INTO {table}({key_column}, embedding) VALUES (?1, ?2)"),
+        params![key, json],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
+/// Store a text embedding (JSON array form — sqlite-vec parses it).
+pub fn write_embedding(conn: &Connection, object_id: &str, vec: &[f32]) -> Result<(), String> {
+    write_vec_row(conn, "object_embeddings_text", "object_id", object_id, vec)
+}
+
 /// Store an image embedding (v0.7.5 — same JSON-array convention as text).
 pub fn write_image_embedding(conn: &Connection, object_id: &str, vec: &[f32]) -> Result<(), String> {
-    let json = serde_json::to_string(vec).map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO object_embeddings_image(object_id, embedding) VALUES (?1, ?2)",
-        params![object_id, json],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    write_vec_row(conn, "object_embeddings_image", "object_id", object_id, vec)
+}
+
+/// Store a tag embedding (v0.5). Same vec0 constraint as the two above — this one is
+/// hit less often only because `embed_missing_tags` filters to tags with no embedding
+/// yet, which made it a latent copy of the same bug rather than a second symptom.
+pub fn write_tag_embedding(conn: &Connection, tag_id: &str, vec: &[f32]) -> Result<(), String> {
+    write_vec_row(conn, "tag_embeddings", "tag_id", tag_id, vec)
 }
 
 /// v0.10 D6a/D11: shared by the desktop IPC command and `GET /health`'s `pendingJobs`.
@@ -508,16 +551,55 @@ fn mark(conn: &Connection, job_id: &str, ok: bool) {
     }
 }
 
+/// v0.19.5: claims an `AtomicBool` and releases it on **every** exit path.
+///
+/// `draining` used to be cleared on the line after `drain_inner` returned, which
+/// meant any exit that wasn't a return — a panic, a cancelled future, a task dropped
+/// at shutdown, an await that never finishes — left it stuck `true` for the life of
+/// the process. From then on every drain, including the one the Sync button runs,
+/// took the "someone else is draining" early return and did nothing. Silently,
+/// reporting `embedded: 0` as success. It cost ten days of embeddings in a real
+/// vault before anyone looked at the job table.
+///
+/// `Drop` runs in all of those cases, which is the entire reason this type exists.
+/// Take it with [`FlagGuard::claim`]; `None` means someone else holds the flag.
+pub(crate) struct FlagGuard<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl<'a> FlagGuard<'a> {
+    pub(crate) fn claim(flag: &'a std::sync::atomic::AtomicBool) -> Option<Self> {
+        if flag.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(Self(flag))
+        }
+    }
+}
+
+impl Drop for FlagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Drain all pending jobs, slot-grouped. Returns count of embeddings written (the
 /// number Sync's summary reports). Guarded to a single concurrent drain.
 pub async fn drain_embeddings(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
-    if state.draining.swap(true, Ordering::SeqCst) {
+    let Some(_guard) = FlagGuard::claim(&state.draining) else {
         return Ok(0);
+    };
+
+    // Belt to the guard's braces: a drain that stops making progress without
+    // erroring gets cancelled instead of holding the slot until the app restarts.
+    // Cancelled jobs stay `pending` and are retried on the next pass.
+    let timeout = Duration::from_millis(config::DRAIN_TIMEOUT_MS);
+    match tokio::time::timeout(timeout, drain_inner(app)).await {
+        Ok(res) => res,
+        Err(_) => Err(format!(
+            "job drain exceeded {}s and was cancelled",
+            timeout.as_secs()
+        )),
     }
-    let res = drain_inner(app).await;
-    app.state::<AppState>().draining.store(false, Ordering::SeqCst);
-    res
 }
 
 async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
@@ -640,7 +722,14 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     }
 
     // Phase 1 — embed_text.
+    //
+    // v0.19.5: `seen` closes a head-of-line hole. A job that fails stays `pending`
+    // until it burns MAX_ATTEMPTS, so re-claiming within the same pass would hand
+    // back the same failing job forever. The old code avoided that only by aborting
+    // the entire drain on the first failure — which is exactly what let one
+    // un-writable embedding starve every job behind it and every later phase.
     let mut total = 0usize;
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     if ensure_embedder(app).await {
         loop {
             let batch: Vec<(String, String, String)> = {
@@ -649,6 +738,9 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                 let claimed = claim(conn, "embed_text", config::EMBED_BATCH)?;
                 let mut out = Vec::new();
                 for (job_id, obj_id) in claimed {
+                    if !seen.insert(job_id.clone()) {
+                        continue; // already attempted this pass — leave it for the next drain
+                    }
                     match embed_input_for(conn, &obj_id).map_err(|e| e.to_string())? {
                         Some(input) => out.push((job_id, obj_id, input)),
                         None => mark(conn, &job_id, true),
@@ -670,16 +762,35 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
             match vectors {
                 Ok(vs) => {
                     for ((job_id, obj_id, input), vec) in batch.iter().zip(vs.iter()) {
-                        write_embedding(conn, obj_id, vec)?;
-                        conn.execute(
-                            "UPDATE objects SET embedded_hash = ?1 WHERE id = ?2",
-                            params![hash_input(input), obj_id],
-                        )
-                        .map_err(|e| e.to_string())?;
-                        mark(conn, job_id, true);
-                        total += 1;
+                        // v0.19.5: **one job's failure is that job's failure.** These
+                        // writes used to be `?`, so a single un-writable row aborted
+                        // the whole drain — leaving the other 14 jobs in the batch
+                        // unmarked and un-embedded, and phases 1b–5 unrun, on every
+                        // pass forever. The job is marked failed and the loop moves
+                        // on; three strikes and `claim` stops offering it.
+                        let written = write_embedding(conn, obj_id, vec).and_then(|()| {
+                            conn.execute(
+                                "UPDATE objects SET embedded_hash = ?1 WHERE id = ?2",
+                                params![hash_input(input), obj_id],
+                            )
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                        });
+                        match written {
+                            Ok(()) => {
+                                mark(conn, job_id, true);
+                                total += 1;
+                            }
+                            Err(e) => {
+                                eprintln!("[tesseract] embed write failed for {obj_id}: {e}");
+                                mark(conn, job_id, false);
+                            }
+                        }
                     }
                 }
+                // A failure of the embedding *call* is different: it takes out the
+                // whole batch at once and is almost always the model being down, so
+                // there is nothing to be gained by continuing this phase.
                 Err(e) => {
                     for (job_id, _, _) in &batch {
                         mark(conn, job_id, false);
@@ -996,6 +1107,121 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
 mod tests {
     use super::*;
     use crate::test_support::{embedding_vec, make_note, make_object, TestVault};
+
+    #[test]
+    fn v0_19_5_re_embedding_an_object_overwrites_instead_of_failing() {
+        // The bug that stalled a real vault for ten days. `INSERT OR REPLACE` is not
+        // honoured by sqlite-vec's vec0 tables — it behaves as a plain INSERT and
+        // fails with "UNIQUE constraint failed ... primary key" — so re-embedding an
+        // Object that already had an embedding had NEVER worked, in any release.
+        // Edit a note, and its re-enqueued job sits at the head of the claim queue
+        // failing forever.
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+
+        write_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)])).expect("first write");
+        write_embedding(&v.conn, &id, &embedding_vec(&[(1, 1.0)]))
+            .expect("re-embedding an already-embedded Object must succeed");
+
+        // Overwritten, not duplicated — a second row would corrupt every centroid
+        // and every nearest-neighbour search that reads this table.
+        let rows: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM object_embeddings_text_rowids WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "re-embedding must replace the row, not add one");
+
+        // And the value is the new vector, not the old one.
+        let json: String = v
+            .conn
+            .query_row(
+                "SELECT vec_to_json(embedding) FROM object_embeddings_text WHERE object_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let got: Vec<f32> = serde_json::from_str(&json).unwrap();
+        assert_eq!(got[1], 1.0, "the newer vector must win");
+        assert_eq!(got[0], 0.0, "the older vector must be gone");
+    }
+
+    #[test]
+    fn v0_19_5_image_and_tag_embeddings_are_rewritable_too() {
+        // Same vec0 constraint, same fix, two more tables. `write_tag_embedding` was
+        // a latent copy of the bug: `embed_missing_tags` only writes tags that have
+        // no embedding yet, so it never hit the failing path — until something else
+        // re-embedded a tag.
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "image", "photo.png");
+        write_image_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)])).unwrap();
+        write_image_embedding(&v.conn, &id, &embedding_vec(&[(2, 1.0)]))
+            .expect("image embeddings must be rewritable");
+
+        v.conn
+            .execute("INSERT INTO tags (id, name) VALUES ('tag-1', 'tesseract')", [])
+            .unwrap();
+        write_tag_embedding(&v.conn, "tag-1", &embedding_vec(&[(0, 1.0)])).unwrap();
+        write_tag_embedding(&v.conn, "tag-1", &embedding_vec(&[(3, 1.0)]))
+            .expect("tag embeddings must be rewritable");
+    }
+
+    #[test]
+    fn v0_19_5_flag_guard_releases_on_panic_and_early_return() {
+        use std::sync::atomic::AtomicBool;
+        let flag = AtomicBool::new(false);
+
+        // Normal claim/release.
+        {
+            let g = FlagGuard::claim(&flag);
+            assert!(g.is_some(), "an unheld flag must be claimable");
+            assert!(flag.load(Ordering::SeqCst));
+            assert!(
+                FlagGuard::claim(&flag).is_none(),
+                "a held flag must refuse a second claim"
+            );
+        }
+        assert!(!flag.load(Ordering::SeqCst), "dropping the guard releases the flag");
+
+        // The case that actually bit: the holder dies without returning. The old
+        // code cleared the flag on the line *after* the work, so this left it stuck
+        // `true` forever and every later drain silently no-opped.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = FlagGuard::claim(&flag).expect("claimable");
+            panic!("drain blew up");
+        }));
+        assert!(
+            !flag.load(Ordering::SeqCst),
+            "a panicking holder must not leave the flag claimed"
+        );
+        assert!(FlagGuard::claim(&flag).is_some(), "and the next drain can still run");
+    }
+
+    #[test]
+    fn v0_19_5_voice_memo_embeds_its_transcript_not_its_json() {
+        // A Voice Memo's `content` is the phone-written Tiptap JSON transcript
+        // (v0.18). Embedding it raw fed EmbeddingGemma more punctuation than prose.
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "voice_memo", "Tesseract spelling mistakes");
+        v.conn
+            .execute(
+                "UPDATE objects SET content = ?1 WHERE id = ?2",
+                params![
+                    r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"the search box mangles accented words"}]}]}"#,
+                    id
+                ],
+            )
+            .unwrap();
+
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert!(input.contains("the search box mangles accented words"), "transcript text survives");
+        assert!(input.contains("Tesseract spelling mistakes"), "title still leads the input");
+        assert!(!input.contains("\"type\""), "no Tiptap scaffolding reaches the embedder: {input}");
+        assert!(!input.contains("paragraph"), "no node names reach the embedder: {input}");
+    }
 
     #[test]
     fn v0_4_hash_input_stable_and_content_sensitive() {

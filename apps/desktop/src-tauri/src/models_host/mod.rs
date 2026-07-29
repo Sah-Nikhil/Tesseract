@@ -3,12 +3,13 @@
 //! captioning slots). The llama-server child is spawned on demand and killed on
 //! idle / app exit (ADR-0009 RAM budget).
 
+pub mod supervisor;
+
 use crate::sync::config;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use supervisor::LlamaServer;
 use tauri::{AppHandle, Manager};
-use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
 
 /// Runtime-downloaded llama-server location ({ai_root}/bin) — where the Settings
 /// "Download all" button places the binary it fetches (vs. the build-time bundle).
@@ -62,78 +63,39 @@ pub fn text_slot_installed(app: &AppHandle) -> bool {
     llama_server_path(app).is_some() && text_model_path(app).is_some()
 }
 
+/// The embedding slot. v0.19.5 (ADR-0025): the subprocess, its port and its kill all
+/// belong to `supervisor::LlamaServer` now — this type is just the `/v1/embeddings`
+/// request shape on top of it.
 pub struct TextEmbedder {
-    server_bin: PathBuf,
-    model_path: PathBuf,
+    server: LlamaServer,
     client: reqwest::Client,
-    child: Mutex<Option<Child>>,
-    last_used: Mutex<Instant>,
 }
 
 impl TextEmbedder {
     pub fn new(server_bin: PathBuf, model_path: PathBuf) -> Self {
         Self {
-            server_bin,
-            model_path,
+            server: LlamaServer::new(
+                server_bin,
+                vec![
+                    "-m".into(),
+                    model_path.to_string_lossy().into_owned(),
+                    "--embedding".into(),
+                    "--pooling".into(),
+                    "mean".into(),
+                    "-c".into(),
+                    "2048".into(),
+                    "-ngl".into(),
+                    "99".into(),
+                ],
+                config::LLAMA_PORT,
+                "embedding",
+                Duration::from_secs(30),
+            ),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
                 .build()
                 .expect("reqwest client"),
-            child: Mutex::new(None),
-            last_used: Mutex::new(Instant::now()),
         }
-    }
-
-    async fn ensure_started(&self) -> Result<(), String> {
-        {
-            let mut guard = self.child.lock().await;
-            let alive = match guard.as_mut() {
-                Some(ch) => matches!(ch.try_wait(), Ok(None)),
-                None => false,
-            };
-            if alive {
-                return Ok(());
-            }
-            let mut cmd = Command::new(&self.server_bin);
-            cmd.args([
-                "-m",
-                &self.model_path.to_string_lossy(),
-                "--embedding",
-                "--pooling",
-                "mean",
-                "-c",
-                "2048",
-                "--host",
-                config::LLAMA_HOST,
-                "--port",
-                &config::LLAMA_PORT.to_string(),
-                "-ngl",
-                "99",
-            ]);
-            cmd.kill_on_drop(true);
-            cmd.stdout(std::process::Stdio::null());
-            cmd.stderr(std::process::Stdio::null());
-            // Windows: llama-server.exe is a console-subsystem binary — without
-            // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
-            #[cfg(windows)]
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-            let child = cmd
-                .spawn()
-                .map_err(|e| format!("failed to spawn llama-server: {e}"))?;
-            *guard = Some(child);
-        }
-
-        // Poll /health until ready (~30s max).
-        let health = format!("http://{}:{}/health", config::LLAMA_HOST, config::LLAMA_PORT);
-        for _ in 0..60 {
-            if let Ok(resp) = self.client.get(&health).send().await {
-                if resp.status().is_success() {
-                    return Ok(());
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        Err("llama-server did not become ready in time".into())
     }
 
     /// Embed a batch of already-built input strings (caller applies D12 extraction).
@@ -150,14 +112,13 @@ impl TextEmbedder {
     }
 
     async fn embed_with_prefix(&self, texts: &[String], prefix: &str) -> Result<Vec<Vec<f32>>, String> {
-        self.ensure_started().await?;
-        *self.last_used.lock().await = Instant::now();
+        // v0.19.5: the URL comes back from the supervisor rather than being rebuilt
+        // from a constant — it names the port *our* child actually bound, which is
+        // the whole difference between talking to our server and to an orphan's.
+        let base = self.server.endpoint().await?;
+        self.server.touch().await;
 
-        let url = format!(
-            "http://{}:{}/v1/embeddings",
-            config::LLAMA_HOST,
-            config::LLAMA_PORT
-        );
+        let url = format!("{base}/v1/embeddings");
         let mut out = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(config::EMBED_BATCH) {
             let inputs: Vec<String> = chunk
@@ -195,19 +156,14 @@ impl TextEmbedder {
     }
 
     pub async fn kill_if_idle(&self) {
-        let idle = self.last_used.lock().await.elapsed();
-        if idle > Duration::from_millis(config::IDLE_KILL_MS) {
-            if let Some(mut ch) = self.child.lock().await.take() {
-                let _ = ch.kill().await;
-            }
-        }
+        self.server
+            .kill_if_idle(Duration::from_millis(config::IDLE_KILL_MS))
+            .await;
     }
 
     #[allow(dead_code)] // wired to an explicit exit handler in v0.5; kill_on_drop covers normal exit
     pub async fn shutdown(&self) {
-        if let Some(mut ch) = self.child.lock().await.take() {
-            let _ = ch.kill().await;
-        }
+        self.server.shutdown().await;
     }
 }
 

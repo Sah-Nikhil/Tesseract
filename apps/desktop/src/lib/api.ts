@@ -170,6 +170,13 @@ export interface SyncSummary {
   tagged: number;             // v0.5: objects that gained tags
   generativeSkipped: boolean; // v0.5: generative model not installed
   collectionsCleaned: number; // v0.8 D6: empty sync-created Collections swept
+  /**
+   * v0.19.5: Inbox Objects Sync could not see, because their text embedding hasn't
+   * been written yet. They are counted in NONE of the numbers above — not `loose`,
+   * not `filed` — so without this one a stalled embedding drain is indistinguishable
+   * from an empty vault.
+   */
+  awaitingEmbedding: number;
 }
 
 export interface ModelStatus {
@@ -360,6 +367,15 @@ export interface RetagSummary {
 export const retagCollection = (collectionId: string) =>
   invoke<RetagSummary>("retag_collection", { collectionId });
 
+/**
+ * v0.19.6: the same thing over the whole Vault. Deletes every `source='ai'` tag —
+ * user-typed and imported tags are untouched — then re-runs the corrected grounded
+ * pass. Exists because v0.19.6 fixes a tag pass that was grounding itself in most of
+ * the vocabulary, and `TAG_SPARSE_THRESHOLD = 2` means an Object left holding two of
+ * its bad suggestions would never be reconsidered otherwise.
+ */
+export const retagVault = () => invoke<RetagSummary>("retag_vault");
+
 // --- Trash (v0.8.5) ---
 
 export const listTrash = () => invoke<TesseractObject[]>("list_trash");
@@ -413,6 +429,17 @@ export interface VaultConfig {
   // v0.16 D1: keyboard-shortcut OVERRIDES only (action id → combo). Absent rows
   // fall back to `SHORTCUTS`' defaults in src/lib/shortcuts.ts; `{}` = all defaults.
   shortcuts: Record<string, string>;
+  // v0.19.7 D2/D8 (ADR-0026): does ✕ hide to the tray instead of quitting? Default
+  // false. Windows-only in the UI (D17) — on macOS the app already survives its last
+  // window closing. NOTE the asymmetry with launch-at-startup, which is deliberately
+  // NOT here: that one is OS state and lives in the registry / LaunchAgent, read via
+  // `@tauri-apps/plugin-autostart`. See ADR-0026.
+  closeToTray: boolean;
+  // v0.19.7 D9/D10: start hidden in the tray at login. Inert unless autostart is on.
+  startMinimized: boolean;
+  // v0.19.7 D4: has the one-time "still running in the tray" notification fired?
+  // Written by the Rust close handler, not by any control.
+  closeToTrayNoticeShown: boolean;
 }
 
 export interface SettingsPatch {
@@ -425,12 +452,23 @@ export interface SettingsPatch {
   importTagKeys?: string[];
   // v0.16: replaces the whole override map — `{}` means "reset all to defaults".
   shortcuts?: Record<string, string>;
+  closeToTray?: boolean; // v0.19.7 D2, ADR-0026
+  startMinimized?: boolean; // v0.19.7 D9
+  closeToTrayNoticeShown?: boolean; // v0.19.7 D4
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
 
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<VaultConfig>("update_settings", { patch });
+
+// Launch at startup (v0.19.7, ADR-0026) deliberately has NO entry in this file.
+// It is not a Tauri command of ours and not a `SettingsPatch` field: the OS owns
+// that state, and `StartupSection.tsx` calls `@tauri-apps/plugin-autostart`'s
+// `isEnabled`/`enable`/`disable` directly. Windows' Task Manager → Startup apps and
+// macOS' System Settings → Login Items both change it behind the app's back with no
+// event to observe, so anything cached here would confidently display the wrong
+// state. Always ask; never mirror.
 
 // --- AI storage location (v0.14.5) ---
 

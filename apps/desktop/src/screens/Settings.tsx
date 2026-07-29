@@ -48,6 +48,7 @@ import { useSetAiDataDir } from "../lib/queries";
 // future section big enough to warrant its own file) can use them without a cycle.
 import { PageHeader, cardStyle } from "../components/settings-ui";
 import KeyboardSection from "../components/KeyboardSection";
+import StartupSection from "../components/StartupSection";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -824,6 +825,9 @@ function PhoneSyncSection() {
           )}
         </div>
       )}
+
+      {/* v0.19.7: the app has to be running for anything above to work at all. */}
+      <StartupSection />
     </>
   );
 }
@@ -960,6 +964,22 @@ function QueueInspectorSection() {
     }
   };
 
+  const [retagBusy, setRetagBusy] = useState(false);
+  const doRetagVault = async () => {
+    setRetagBusy(true);
+    try {
+      const s = await api.retagVault();
+      toast.success(
+        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
+      );
+      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
+    } catch (e) {
+      toast.error(`Re-tag failed: ${String(e)}`);
+    } finally {
+      setRetagBusy(false);
+    }
+  };
+
   const hasFailed = summary.data?.some((r) => r.status === "failed" && r.count > 0);
 
   return (
@@ -997,6 +1017,27 @@ function QueueInspectorSection() {
           )}
         </div>
       )}
+
+      {/* v0.19.6: recovery for the tag pass corrected in this release. Destructive to
+          AI-applied tags only, so it lives behind its own confirm rather than in the
+          normal Sync path. */}
+      <div style={{ ...cardStyle, marginTop: 12 }}>
+        <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>Rebuild AI tags</h3>
+        <p style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "0 0 10px" }}>
+          Deletes every tag Tesseract applied itself and suggests them again with the current
+          model. Tags you typed by hand, and tags from an Obsidian import, are kept. Worth doing
+          once after upgrading to v0.19.6 — an Object left holding two bad suggestions is
+          otherwise never reconsidered.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={retagBusy}
+          onClick={() => void doRetagVault()}
+        >
+          <RefreshCw /> {retagBusy ? "Rebuilding…" : "Strip and rebuild AI tags"}
+        </Button>
+      </div>
     </>
   );
 }
