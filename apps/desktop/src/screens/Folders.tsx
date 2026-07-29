@@ -189,6 +189,7 @@ function FolderTreeItem({
     rename: () => void;
     merge: () => void;
     retag: () => void;
+    toggleSuggestTags: () => void;
     del: () => void;
   };
 }) {
@@ -231,6 +232,12 @@ function FolderTreeItem({
           <ContextMenuItem onSelect={actions.rename}>Rename</ContextMenuItem>
           <ContextMenuItem onSelect={actions.merge}>Merge into…</ContextMenuItem>
           <ContextMenuItem onSelect={actions.retag}>Re-tag with AI</ContextMenuItem>
+          {/* v0.19.4 (ADR-0024): per-Collection override of the Vault-wide setting.
+              `suggestTags` is optional on the type, so an older row reads as on —
+              which matches the column's DEFAULT 1. */}
+          <ContextMenuItem onSelect={actions.toggleSuggestTags}>
+            {c.suggestTags === false ? "Resume tag suggestions" : "Stop suggesting tags here"}
+          </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem variant="destructive" onSelect={actions.del}>
             Delete
@@ -351,7 +358,12 @@ export default function Folders({
   const move = (objectId: string, collectionId: string | null) =>
     moveTo.mutate(
       { objectId, collectionId },
-      { onSuccess: () => showToast(collectionId ? "Moved · pinned" : "Moved to Unfiled · pinned") },
+      // v0.19.4 (ADR-0024): "Moved to Unfiled" no longer strands the Object — it goes
+      // back to being Sync-managed, which is the opposite of what "pinned" said.
+      {
+        onSuccess: () =>
+          showToast(collectionId ? "Moved · filed here" : "Moved to Unfiled · Sync manages it again"),
+      },
     );
 
   // --- Folder tree drag/drop targets ---
@@ -378,6 +390,16 @@ export default function Folders({
     return { title: `#${t?.name ?? "…"}`, count: t?.count ?? 0, badge: null };
   };
   const header = contentHeaderLabel();
+
+  // v0.19.4 (ADR-0024): silence (or resume) Sync's tag proposals for this Collection
+  // alone. `suggestTags` is optional on the type and undefined reads as on, matching
+  // the column's DEFAULT 1.
+  const toggleSuggestTags = async (c: CollectionSummary) => {
+    const next = c.suggestTags === false;
+    await api.setCollectionSuggestTags(c.id, next);
+    await qc.invalidateQueries({ queryKey: ["folders"] });
+    showToast(next ? "Tag suggestions resumed here" : "Tag suggestions stopped here");
+  };
 
   const renameCollection = (c: CollectionSummary) => setRenameCollDialog(c);
   const confirmRenameCollection = async (name: string) => {
@@ -555,6 +577,7 @@ export default function Folders({
                   rename: () => void renameCollection(c),
                   merge: () => startMerge(c),
                   retag: () => startRetag(c),
+                  toggleSuggestTags: () => void toggleSuggestTags(c),
                   del: () => startDelete(c),
                 }}
               />

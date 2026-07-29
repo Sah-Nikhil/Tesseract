@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseLinkCapture } from '@tesseract/shared';
 
-import { View, Text } from '@/tw';
+import { View, Text, useCSSVariable } from '@/tw';
 import { IconButton, TabHeader } from '@/components/ui/primitives';
 import { getDb } from '@/db';
 import {
@@ -29,6 +29,9 @@ const STREAM_QUERY_KEY = ['captureStream'];
 export default function StreamScreen() {
   const qc = useQueryClient();
   const router = useRouter();
+  // KeyboardAvoidingView is a raw RN component (see the note at the JSX below) —
+  // it takes `style`, never `className`, so the background token is read here.
+  const background = useCSSVariable('--background');
 
   const { data: objects = [] } = useQuery({
     queryKey: STREAM_QUERY_KEY,
@@ -192,7 +195,15 @@ export default function StreamScreen() {
     //
     // `behavior: padding` on both platforms (not the usual iOS-only split) because
     // under edge-to-edge `height` fights the inverted list.
-    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background">
+    // v0.19.4: `style`, NOT `className`. Only the components wrapped in `src/tw`
+    // (View/Text/Pressable/TextInput/...) go through react-native-css's
+    // `useCssElement`; KeyboardAvoidingView is imported raw from react-native, so a
+    // `className` on it is silently dropped — no `flex: 1`, no background. Without
+    // `flex: 1` the KAV sized to its *content* instead of the screen, so once the
+    // stream grew past one screen it overflowed the bottom and took the InputBar
+    // (composer, camera, mic) off-screen entirely. It looked fine while the stream
+    // was short, which is why it survived v0.18.2 → v0.19.3.
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: background }}>
       <TabHeader
         title="Stream"
         // v0.19.3: the sync state is a dot beside the title, not a banner under it —

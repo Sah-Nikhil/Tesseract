@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Redirect, usePathname } from 'expo-router';
-import { View, ActivityIndicator } from 'react-native';
+import { ActivityIndicator } from 'react-native';
+
+// The `@/tw` View, not react-native's: `className` is only honoured by the
+// components wrapped in react-native-css's `useCssElement` (see `src/tw`).
+import { View } from '@/tw';
 
 import { loadPairing } from '@/lib/pairing-store';
 

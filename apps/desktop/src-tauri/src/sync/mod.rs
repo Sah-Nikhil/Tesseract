@@ -47,9 +47,24 @@ pub struct SyncSummary {
 
 struct Obj {
     id: String,
+    /// The user pressed Pin. Sync ignores this Object entirely (ADR-0024).
     pinned: bool,
+    /// v0.19.4 (ADR-0024): the user put this Object in `coll` by hand. Narrower than
+    /// `pinned` — it forbids re-filing and nothing else. The Object still feeds
+    /// centroids, still gets tag suggestions, still gets laid out by its box.
+    filed: bool,
     coll: Option<String>,
     vec: Vec<f32>,
+}
+
+impl Obj {
+    /// "Is this Object's Collection the user's decision?" — the guard for every write
+    /// of `primary_collection_id` in a Sync pass. Both flags answer yes; they differ
+    /// only in what *else* they suppress, which is why the assignment pass tests this
+    /// and the tag pass tests `pinned` alone.
+    fn membership_is_users(&self) -> bool {
+        self.pinned || self.filed
+    }
 }
 
 fn normalize(v: &mut [f32]) {
@@ -236,7 +251,8 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
     let mut objs: Vec<Obj> = {
         let mut stmt = conn
             .prepare(
-                "SELECT o.id, o.pinned, o.primary_collection_id, vec_to_json(e.embedding) \
+                "SELECT o.id, o.pinned, o.filed_by_user, o.primary_collection_id, \
+                 vec_to_json(e.embedding) \
                  FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
                  WHERE o.deleted_at IS NULL AND o.canvas_id = ?1",
             )
@@ -245,19 +261,21 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
             .query_map([&inbox], |r| {
                 let id: String = r.get(0)?;
                 let pinned: i64 = r.get(1)?;
-                let coll: Option<String> = r.get(2)?;
-                let json: String = r.get(3)?;
-                Ok((id, pinned != 0, coll, json))
+                let filed: i64 = r.get(2)?;
+                let coll: Option<String> = r.get(3)?;
+                let json: String = r.get(4)?;
+                Ok((id, pinned != 0, filed != 0, coll, json))
             })
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, pinned, coll, json) = row.map_err(|e| e.to_string())?;
+            let (id, pinned, filed, coll, json) = row.map_err(|e| e.to_string())?;
             let mut vec: Vec<f32> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
             normalize(&mut vec);
             out.push(Obj {
                 id,
                 pinned,
+                filed,
                 coll,
                 vec,
             });
@@ -265,7 +283,10 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         out
     };
 
-    let pinned_untouched = objs.iter().filter(|o| o.pinned).count();
+    // v0.19.4: the Sync summary's "N pinned untouched" counts everything whose
+    // Collection Sync was not allowed to touch, which is both flags — reporting only
+    // explicit pins would make the numbers not add up against `filed`/`loose`.
+    let pinned_untouched = objs.iter().filter(|o| o.membership_is_users()).count();
 
     // Centroids of existing Collections (include pinned members — ground truth).
     let mut centroids: HashMap<String, Vec<f32>> = HashMap::new();
@@ -293,11 +314,13 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
     }
 
-    // Assignment: recompute every UNPINNED object against centroids.
+    // Assignment: recompute every object whose Collection is NOT the user's against
+    // centroids (v0.19.4 — hand-filed objects are skipped here just as pinned ones
+    // are; that is the "a card you drag into a box stays in that box" rule).
     let mut assigned: HashMap<String, Option<String>> = HashMap::new();
     let mut unassigned_idx: Vec<usize> = Vec::new();
     for (i, o) in objs.iter().enumerate() {
-        if o.pinned {
+        if o.membership_is_users() {
             continue;
         }
         let mut best: Option<(&String, f32)> = None;
@@ -359,11 +382,13 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
     }
 
-    // Apply assignments (Sync writes primary_collection_id but NOT pinned).
+    // Apply assignments. Sync writes `primary_collection_id` and nothing else — never
+    // `pinned` (only `set_pinned` writes that) and never `filed_by_user`, which by
+    // definition records a *user* filing (ADR-0024).
     let mut filed = 0usize;
     let mut loose = 0usize;
     for o in &objs {
-        if o.pinned {
+        if o.membership_is_users() {
             continue;
         }
         let target = assigned.get(&o.id).cloned().flatten();
@@ -379,7 +404,7 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         // reflect in the in-memory copy for materialization
     }
     for o in objs.iter_mut() {
-        if !o.pinned {
+        if !o.membership_is_users() {
             o.coll = assigned.get(&o.id).cloned().flatten();
         }
     }
@@ -526,6 +551,30 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
     Ok(named)
 }
 
+/// v0.19.4 (ADR-0024): the single write path for an AI-sourced tag.
+///
+/// Skips any (object, tag) pair the user has explicitly removed before. Before this
+/// release that protection came from `remove_tag_core` setting `pinned = 1`, which
+/// bought it at the cost of excluding the Object from Sync entirely — the trade this
+/// release exists to undo. The opt-out row is the narrow version of the same promise:
+/// *this* tag stays off *this* Object until the user puts it back by hand.
+///
+/// Returns whether a row was actually written, so callers don't count a suppressed
+/// tag against their per-Object cap.
+pub(crate) fn insert_ai_tag(
+    conn: &Connection,
+    object_id: &str,
+    tag_id: &str,
+) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
+         SELECT ?1, ?2, 'ai' WHERE NOT EXISTS ( \
+            SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
+        params![object_id, tag_id],
+    )?;
+    Ok(n > 0)
+}
+
 struct TagCandidate {
     id: String,
     text: String,
@@ -568,6 +617,13 @@ fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(Str
 async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Result<usize, String> {
     let state = app.state::<AppState>();
 
+    // v0.19.4 (ADR-0024): the global half of the "stop suggesting tags for things I
+    // filed myself" switch. Read here rather than at Sync entry so flipping it takes
+    // effect on the very next pass. Defaults on — a missing/unreadable config must
+    // not silently disable suggestions, so `unwrap_or(true)`.
+    let suggest_for_filed =
+        crate::vault::read_config(app).map(|c| c.suggest_tags_for_filed).unwrap_or(true);
+
     // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
     // each candidate's Collection context.
     let (candidates, mut tags, collection_ctx): (
@@ -588,9 +644,23 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
              FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
              WHERE o.deleted_at IS NULL AND o.pinned = 0 \
              AND (o.ai_enriched_by = 'mobile_draft' \
-                  OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?)",
+                  OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?) \
+             AND (o.primary_collection_id IS NULL \
+                  OR (? = 1 AND COALESCE(( \
+                        SELECT c.suggest_tags FROM collections c \
+                        WHERE c.id = o.primary_collection_id), 1) = 1))",
         );
-        let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(config::TAG_SPARSE_THRESHOLD)];
+        // v0.19.4 (ADR-0024): `o.pinned = 0` above is unchanged and still means an
+        // explicit Pin silences suggestions outright. The clause just added is the
+        // separate, softer control for *filed* Objects: an Object in no Collection is
+        // never affected, and one in a Collection needs BOTH the global switch and
+        // that Collection's own `suggest_tags` to be on. `COALESCE` covers a dangling
+        // `primary_collection_id` — treat an unknown Collection as permissive rather
+        // than silently dropping the Object from tagging forever.
+        let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
+            Box::new(config::TAG_SPARSE_THRESHOLD),
+            Box::new(suggest_for_filed as i64),
+        ];
         match scope {
             Some(cid) => {
                 sql.push_str(" AND o.primary_collection_id = ?");
@@ -719,8 +789,16 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             // delete, so they can be swept if that was their last membership — the
             // draft's ungrounded tags otherwise linger as dead, never-cleaned
             // vocabulary the tag-suggestion prompt could keep surfacing.
+            //
+            // v0.19.4 (ADR-0024): scoped to `source <> 'user'`. This delete was safe
+            // only because `add_tag_core` used to set `pinned = 1`, which kept any
+            // user-tagged Object out of the candidate query entirely. Now that tagging
+            // doesn't pin, an unscoped wipe here would destroy tags the user typed by
+            // hand onto a mobile-drafted memo. The draft's own tags are `'ai'`
+            // provenance (see `update_object`), so replacing only those keeps D5's
+            // intent — ungrounded drafts are replaced, humans are not overruled.
             let affected_tag_ids: Vec<String> = conn
-                .prepare("SELECT tag_id FROM object_tags WHERE object_id = ?1")
+                .prepare("SELECT tag_id FROM object_tags WHERE object_id = ?1 AND source <> 'user'")
                 .ok()
                 .and_then(|mut stmt| {
                     stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))
@@ -728,7 +806,10 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                         .map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<String>>())
                 })
                 .unwrap_or_default();
-            let _ = conn.execute("DELETE FROM object_tags WHERE object_id = ?1", params![cand.id]);
+            let _ = conn.execute(
+                "DELETE FROM object_tags WHERE object_id = ?1 AND source <> 'user'",
+                params![cand.id],
+            );
             let _ = sweep_orphaned_tags(conn, &affected_tag_ids);
         }
 
@@ -750,11 +831,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             // Verified against the tags table (case-insensitive), D7 second defense.
             if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
                 // v0.14 D7: AI-sourced provenance.
-                let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
-                    params![cand.id, tid],
-                );
-                applied += 1;
+                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                    applied += 1;
+                }
             }
         }
         // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
@@ -770,11 +849,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             }
             // Near-duplicate guard: exact/case-insensitive match ⇒ reuse existing.
             if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
-                let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
-                    params![cand.id, tid],
-                );
-                applied += 1;
+                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                    applied += 1;
+                }
                 continue;
             }
             let tid = Uuid::now_v7().to_string();
@@ -782,12 +859,10 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
                 .is_ok()
             {
-                let _ = conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
-                    params![cand.id, tid],
-                );
+                if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
+                    applied += 1;
+                }
                 tags.push((tid, name, None)); // embedded on the next pass
-                applied += 1;
             }
         }
         if applied > 0 {
@@ -1126,7 +1201,7 @@ mod tests {
         v.conn
             .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_id, id])
             .unwrap();
-        let objs = vec![Obj { id: id.clone(), pinned: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] }];
+        let objs = vec![Obj { id: id.clone(), pinned: false, filed: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] }];
         materialize(&v.conn, &inbox, &objs).unwrap();
 
         let (x, y, w, h): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = v
@@ -1167,7 +1242,13 @@ mod tests {
             v.conn
                 .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_id, id])
                 .unwrap();
-            objs.push(Obj { id, pinned: false, coll: Some(coll_id.clone()), vec: vec![1.0, 0.0] });
+            objs.push(Obj {
+                id,
+                pinned: false,
+                filed: false,
+                coll: Some(coll_id.clone()),
+                vec: vec![1.0, 0.0],
+            });
         }
 
         materialize(&v.conn, &inbox, &objs).unwrap();
@@ -1297,6 +1378,173 @@ mod tests {
         );
     }
 
+    /// v0.19.4 (ADR-0024): the behaviour the whole release is about, at the Sync
+    /// level rather than the command level.
+    ///
+    /// Three objects with the SAME embedding, all strongly matching `c2`'s centroid,
+    /// differing only in what claim the user has made:
+    ///   * `filed`    — hand-filed into `c1`. Stays in `c1`.
+    ///   * `pinned`   — explicitly pinned, loose. Stays loose.
+    ///   * `free`     — untouched. Gets filed into `c2` by Sync.
+    ///
+    /// Before this release the first two were the same column, so there was no way to
+    /// express "I chose this box" without also meaning "never look at this again" —
+    /// and `free` was the only reachable state for a card that had never been dragged.
+    #[test]
+    fn v0_19_4_sync_respects_user_filing_without_freezing_everything_else() {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        for (id, name) in [("c1", "Filed"), ("c2", "Magnet")] {
+            v.conn
+                .execute(
+                    "INSERT INTO collections (id, name, created_by, created_at) \
+                     VALUES (?1, ?2, 'user', 0)",
+                    params![id, name],
+                )
+                .unwrap();
+        }
+
+        // `c2` gets a member on the same axis as the three test objects, so it is the
+        // best match for all of them.
+        let anchor = make_object(&v.conn, "note", "anchor");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c2' WHERE id = ?2",
+                params![inbox, anchor],
+            )
+            .unwrap();
+        seed_embedding(&v.conn, &anchor, &embedding_vec(&[(0, 1.0)]));
+
+        // `c1` gets ballast on a DIFFERENT axis. Without this, c1's only member would
+        // be `filed` itself, making c1's centroid identical to c2's — the two would tie
+        // and the winner would come down to HashMap iteration order. The ballast pulls
+        // c1's centroid ~45° off the shared axis so c2 is unambiguously the better
+        // match for all three, which is what the assertions below actually mean.
+        let ballast = make_object(&v.conn, "note", "ballast");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c1' WHERE id = ?2",
+                params![inbox, ballast],
+            )
+            .unwrap();
+        seed_embedding(&v.conn, &ballast, &embedding_vec(&[(1, 1.0)]));
+
+        let mk = |label: &str, coll: Option<&str>, pinned: i64, filed: i64| {
+            let id = make_object(&v.conn, "note", label);
+            v.conn
+                .execute(
+                    "UPDATE objects SET canvas_id = ?1, primary_collection_id = ?2, \
+                     pinned = ?3, filed_by_user = ?4 WHERE id = ?5",
+                    params![inbox, coll, pinned, filed, id],
+                )
+                .unwrap();
+            seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+            id
+        };
+        let filed = mk("filed", Some("c1"), 0, 1);
+        let pinned = mk("pinned", None, 1, 0);
+        let free = mk("free", None, 0, 0);
+
+        algorithmic_pass(&v.conn).unwrap();
+
+        let coll_of = |id: &str| -> Option<String> {
+            v.conn
+                .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            coll_of(&filed).as_deref(),
+            Some("c1"),
+            "a hand-filed card stays in its box even though c2 matches it better"
+        );
+        assert_eq!(coll_of(&pinned), None, "an explicitly pinned card is left alone");
+        assert_eq!(
+            coll_of(&free).as_deref(),
+            Some("c2"),
+            "an untouched card is still filed by Sync — the feature must keep working"
+        );
+
+        // And Sync never writes either claim itself.
+        let (p, f): (i64, i64) = v
+            .conn
+            .query_row("SELECT pinned, filed_by_user FROM objects WHERE id = ?1", [&free], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((p, f), (0, 0), "Sync filing a card must not pin it or claim it as user-filed");
+    }
+
+    /// The round trip: file a card, then drag it out. It must come back under Sync's
+    /// control. This is the exact sequence that used to strand a card permanently.
+    #[test]
+    fn v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync() {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        for (id, name) in [("c1", "Filed"), ("c2", "Magnet")] {
+            v.conn
+                .execute(
+                    "INSERT INTO collections (id, name, created_by, created_at) \
+                     VALUES (?1, ?2, 'user', 0)",
+                    params![id, name],
+                )
+                .unwrap();
+        }
+        let anchor = make_object(&v.conn, "note", "anchor");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c2' WHERE id = ?2",
+                params![inbox, anchor],
+            )
+            .unwrap();
+        seed_embedding(&v.conn, &anchor, &embedding_vec(&[(0, 1.0)]));
+
+        // Ballast on a different axis, for the same reason as the test above: it keeps
+        // c1's centroid distinct from c2's. Without it both Collections sit on the same
+        // axis, the anchor itself is eligible to be re-filed into c1 by the first pass,
+        // and the second pass's outcome comes down to HashMap iteration order.
+        let ballast = make_object(&v.conn, "note", "ballast");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, primary_collection_id = 'c1', \
+                 filed_by_user = 1 WHERE id = ?2",
+                params![inbox, ballast],
+            )
+            .unwrap();
+        seed_embedding(&v.conn, &ballast, &embedding_vec(&[(1, 1.0)]));
+
+        let obj = make_object(&v.conn, "note", "wanderer");
+        v.conn
+            .execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, obj])
+            .unwrap();
+        seed_embedding(&v.conn, &obj, &embedding_vec(&[(0, 1.0)]));
+
+        // Drag into c1, Sync leaves it there.
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
+        algorithmic_pass(&v.conn).unwrap();
+        let coll: Option<String> = v
+            .conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&obj], |r| r.get(0))
+            .unwrap();
+        assert_eq!(coll.as_deref(), Some("c1"));
+
+        // Drag back out — and Sync files it where it actually belongs.
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &obj, None).unwrap();
+        algorithmic_pass(&v.conn).unwrap();
+        let coll: Option<String> = v
+            .conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&obj], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            coll.as_deref(),
+            Some("c2"),
+            "leaving a box hands the card back to Sync — it must not be stranded unfiled forever"
+        );
+    }
+
     /// `materialize`'s existing-box branch calls `ensure_box_fits` directly — the
     /// specific statement the plan wrongly marked safe. Exercised on its own so a
     /// regression here can't hide behind the clustering pass above.
@@ -1339,7 +1587,7 @@ mod tests {
                 params![inbox, inbox_note],
             )
             .unwrap();
-        let objs = vec![Obj { id: inbox_note, pinned: false, coll: Some("c1".to_string()), vec: vec![1.0, 0.0] }];
+        let objs = vec![Obj { id: inbox_note, pinned: false, filed: false, coll: Some("c1".to_string()), vec: vec![1.0, 0.0] }];
 
         materialize(&v.conn, &inbox, &objs).unwrap();
 

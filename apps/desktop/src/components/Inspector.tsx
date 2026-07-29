@@ -294,7 +294,10 @@ export default function Inspector({
   const handleAddTag = () => {
     const name = tagInput.trim();
     if (!name) return;
-    addTag.mutate(name, { onSuccess: () => showToast("Tag added · pinned") });
+    // v0.19.4 (ADR-0024): tagging no longer pins, so the toast no longer claims it
+    // does — that copy was the only warning the user got that curating tags had just
+    // opted the Object out of Sync.
+    addTag.mutate(name, { onSuccess: () => showToast("Tag added") });
     setTagInput("");
   };
 
@@ -334,6 +337,14 @@ export default function Inspector({
         <button onClick={togglePin} style={{ marginTop: 8 }}>
           {object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
         </button>
+        {/* v0.19.4 (ADR-0024): filing and pinning are separate claims now, so the
+            Inspector says which one is in force. Without this the two states are
+            indistinguishable — the card sits in a box either way. */}
+        {object.filedByUser && !object.pinned && (
+          <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 6 }}>
+            Filed here by you — Sync won't move it, but still suggests tags.
+          </div>
+        )}
         {hasPendingInsight && onOpenInsights && (
           <button
             onClick={() => onOpenInsights(object.id)}
@@ -382,7 +393,12 @@ export default function Inspector({
               {t.name}
               <button
                 onClick={() =>
-                  removeTag.mutate(t.id, { onSuccess: () => showToast("Tag removed · pinned") })
+                  // v0.19.4 (ADR-0024): the removal is remembered so Sync can't
+                  // re-add this tag to this Object — worth saying, because it is the
+                  // one lasting effect of the click.
+                  removeTag.mutate(t.id, {
+                    onSuccess: () => showToast("Tag removed · won't be suggested again"),
+                  })
                 }
                 title="Remove tag"
                 style={{ fontSize: 10, lineHeight: 1, display: "inline-flex", alignItems: "center" }}

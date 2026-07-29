@@ -37,6 +37,7 @@ const MIGRATION_0006: &str = include_str!("migrations/0006_duration.sql");
 const MIGRATION_0007: &str = include_str!("migrations/0007_custom_canvas.sql");
 const MIGRATION_0008: &str = include_str!("migrations/0008_bookmark_comment.sql");
 const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
+const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -49,10 +50,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, MIGRATION_0007),
     (8, MIGRATION_0008),
     (9, MIGRATION_0009),
+    (10, MIGRATION_0010),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 9;
+pub(crate) const LATEST_VERSION: i64 = 10;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -257,12 +259,94 @@ mod tests {
             columns_of(&v.conn, "objects")
         };
         let after = {
-            let v = TestVault::new();
+            let v = TestVault::at_version(9);
             columns_of(&v.conn, "objects")
         };
         assert_eq!(after.len(), before.len() + 1);
         assert_eq!(after[..before.len()], before[..], "existing columns keep name, type and order");
         assert_eq!(after[before.len()].0, "box_placed");
+    }
+
+    /// v0.19.4 (ADR-0024): 0010 is additive in the same way 0009 was — one appended
+    /// column on `objects`, one on `collections`, one new table. Pinned to version 9
+    /// -> 10 rather than "head", so a future migration adding a column doesn't quietly
+    /// make this assertion vacuous the way the 0009 test's `TestVault::new()` did.
+    #[test]
+    fn v0_19_4_migration_0010_appends_filing_columns_only() {
+        let before = {
+            let v = TestVault::at_version(9);
+            columns_of(&v.conn, "objects")
+        };
+        let v = TestVault::at_version(10);
+        let after = columns_of(&v.conn, "objects");
+
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after[..before.len()], before[..], "existing columns keep name, type and order");
+        assert_eq!(after[before.len()].0, "filed_by_user");
+
+        let colls = columns_of(&v.conn, "collections");
+        assert_eq!(colls.last().unwrap().0, "suggest_tags");
+    }
+
+    /// The backfill is the whole risk of 0010: it rewrites `pinned` for every row.
+    /// `pinned = box_placed` is only correct because `box_placed` has had exactly one
+    /// writer since 0009 (`set_pinned`), so it is the sole surviving record of an
+    /// *explicit* pin. This asserts each of the four populations lands where the
+    /// migration header says it should.
+    #[test]
+    fn v0_19_4_migration_0010_backfill_separates_filing_from_pinning() {
+        let mut v = TestVault::at_version(9);
+        v.conn
+            .execute(
+                "INSERT INTO canvases (id, kind, name, created_at) VALUES ('cv', 'inbox', 'Inbox', 0)",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) \
+                 VALUES ('c1', 'F1', 'user', 0)",
+                [],
+            )
+            .unwrap();
+        for (id, coll, pinned, box_placed) in [
+            // Explicitly pinned by the user: the only population that stays pinned.
+            ("explicit", Some("c1"), 1, 1),
+            // Dropped into a box: pinned as a side effect of filing.
+            ("filed", Some("c1"), 1, 0),
+            // Pinned by a tag edit while sitting loose on the Inbox.
+            ("tagged", None, 1, 0),
+            // Dragged out of a box — the stranded "pinned-loose" population.
+            ("stranded", None, 1, 0),
+            // Never touched.
+            ("untouched", None, 0, 0),
+        ] {
+            v.conn
+                .execute(
+                    "INSERT INTO objects (id, type, source, created_at, modified_at, canvas_id, \
+                     primary_collection_id, pinned, box_placed) \
+                     VALUES (?1, 'note', 'desktop', 0, 0, 'cv', ?2, ?3, ?4)",
+                    rusqlite::params![id, coll, pinned, box_placed],
+                )
+                .unwrap();
+        }
+
+        v.migrate_to(10);
+
+        let state = |id: &str| -> (i64, i64) {
+            v.conn
+                .query_row(
+                    "SELECT pinned, filed_by_user FROM objects WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(state("explicit"), (1, 1), "an explicit Pin survives, and its filing is recorded");
+        assert_eq!(state("filed"), (0, 1), "a dropped card keeps its box but rejoins Sync");
+        assert_eq!(state("tagged"), (0, 0), "a tag edit must no longer cost Sync");
+        assert_eq!(state("stranded"), (0, 0), "the pinned-loose population is freed");
+        assert_eq!(state("untouched"), (0, 0), "an untouched object is unchanged");
     }
 
     fn columns_of(conn: &Connection, table: &str) -> Vec<(String, String)> {
@@ -498,7 +582,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 9);
+        assert_eq!(uv, 10);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -507,6 +591,15 @@ mod tests {
         // v0.19: migration 0009's layout-ownership flag
         conn.query_row("SELECT count(*) FROM objects WHERE box_placed = 0", [], |r| r.get::<_, i64>(0))
             .unwrap();
+        // v0.19.4: migration 0010's membership-ownership flag, tag opt-out table and
+        // per-Collection suggestion switch (ADR-0024).
+        conn.query_row("SELECT count(*) FROM objects WHERE filed_by_user = 0", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        conn.query_row("SELECT count(*) FROM object_tag_optouts", [], |r| r.get::<_, i64>(0)).unwrap();
+        conn.query_row("SELECT count(*) FROM collections WHERE suggest_tags = 1", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
         conn.query_row("SELECT count(*) FROM object_embeddings_text", [], |r| r.get::<_, i64>(0)).unwrap();
 
         // v0.9: FTS5 index + search history are usable

@@ -160,7 +160,15 @@ pub fn delete_tag(state: State<AppState>, id: String) -> Result<(), String> {
     conn!(state, c => { delete_tag_core(c, &id) })
 }
 
-/// D6: manually adding a tag is a manual edit → `pinned = 1` (CONTEXT.md/ADR-0002).
+/// v0.19.4 (ADR-0024): adding a tag no longer pins.
+///
+/// D6 used to set `pinned = 1` here, so curating tags — the most ordinary thing a
+/// user does to an Object — silently opted it out of AI filing forever. Tagging is
+/// now just data.
+///
+/// What it *does* do is clear any opt-out on this (object, tag) pair: the user has
+/// changed their mind about a tag they previously removed, so the AI is allowed an
+/// opinion about it again.
 pub(crate) fn add_tag_core(conn: &Connection, object_id: &str, name: &str) -> Result<Tag, String> {
     let normalized = normalize(name);
     if normalized.is_empty() {
@@ -185,8 +193,11 @@ pub(crate) fn add_tag_core(conn: &Connection, object_id: &str, name: &str) -> Re
         params![object_id, tag_id],
     )
     .map_err(|e| e.to_string())?;
-    conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", params![object_id])
-        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2",
+        params![object_id, tag_id],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(Tag { id: tag_id, name: normalized })
 }
 
@@ -195,15 +206,27 @@ pub fn add_tag(state: State<AppState>, object_id: String, name: String) -> Resul
     conn!(state, c => { add_tag_core(c, &object_id, &name) })
 }
 
-/// D6: removal is also a manual edit → `pinned = 1` too.
+/// v0.19.4 (ADR-0024): removal no longer pins either — it records an opt-out instead.
+///
+/// Once a tag edit stops pinning, the Object stays a normal Sync candidate, and
+/// `suggest_tags_pass_scoped` would be free to put the tag the user just deleted
+/// straight back on the next pass. That loop is worse than the pin it replaces, so
+/// the removal is remembered and every `source='ai'` tag write honours it.
+///
+/// Scoped to this (object, tag) pair on purpose: taking `#ferrari` off one note says
+/// nothing about the next one.
 pub(crate) fn remove_tag_core(conn: &Connection, object_id: &str, tag_id: &str) -> Result<(), String> {
     conn.execute(
         "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
         params![object_id, tag_id],
     )
     .map_err(|e| e.to_string())?;
-    conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", params![object_id])
-        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR IGNORE INTO object_tag_optouts (object_id, tag_id, created_at) \
+         VALUES (?1, ?2, ?3)",
+        params![object_id, tag_id, crate::commands::objects::now_ms()],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -240,7 +263,59 @@ mod tests {
         assert_eq!(tag.name, "formula 1".trim().to_lowercase());
 
         let after = crate::commands::objects::fetch_one(&v.conn, &obj).unwrap();
-        assert!(after.pinned, "D6: manually adding a tag pins the object");
+        assert!(
+            !after.pinned,
+            "ADR-0024: tagging is curation, not a decision to opt out of Sync (was D6)"
+        );
+    }
+
+    /// v0.19.4 (ADR-0024): removing a tag no longer pins, so the Object stays a Sync
+    /// candidate — which means the next tag pass would happily put the tag straight
+    /// back. The opt-out row is what stops that loop, and adding the tag again by hand
+    /// clears it (the user changed their mind).
+    #[test]
+    fn v0_19_4_removing_a_tag_records_an_optout_and_re_adding_clears_it() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        let tag = add_tag_core(&v.conn, &obj, "ferrari").unwrap();
+
+        remove_tag_core(&v.conn, &obj, &tag.id).unwrap();
+        assert!(!crate::commands::objects::fetch_one(&v.conn, &obj).unwrap().pinned);
+        assert_eq!(optouts(&v.conn, &obj), 1, "the removal is remembered");
+
+        // An AI-sourced write must now refuse this exact pair.
+        let wrote = crate::sync::insert_ai_tag(&v.conn, &obj, &tag.id).unwrap();
+        assert!(!wrote, "Sync must not re-add a tag the user deleted");
+
+        add_tag_core(&v.conn, &obj, "ferrari").unwrap();
+        assert_eq!(optouts(&v.conn, &obj), 0, "re-adding by hand lifts the opt-out");
+        assert!(
+            crate::sync::insert_ai_tag(&v.conn, &obj, &tag.id).is_ok(),
+            "and the AI is allowed an opinion again"
+        );
+    }
+
+    /// The opt-out is per (object, tag): taking a tag off one note says nothing about
+    /// any other note.
+    #[test]
+    fn v0_19_4_tag_optout_is_scoped_to_one_object() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let tag = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+        remove_tag_core(&v.conn, &a, &tag.id).unwrap();
+
+        assert!(!crate::sync::insert_ai_tag(&v.conn, &a, &tag.id).unwrap());
+        assert!(crate::sync::insert_ai_tag(&v.conn, &b, &tag.id).unwrap(), "B is unaffected");
+    }
+
+    fn optouts(conn: &Connection, object_id: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM object_tag_optouts WHERE object_id = ?1",
+            [object_id],
+            |r| r.get(0),
+        )
+        .unwrap()
     }
 
     /// v0.14 D7: a manual `add_tag` is always `source='user'` provenance.

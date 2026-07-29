@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
-    box_placed";
+    box_placed, filed_by_user";
 
 /// ADR-0004's fixed Object Type enum. **This list is the enforcement point.**
 ///
@@ -93,6 +93,10 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         // v0.19.1: read by the card menu, which shows "Pin"/"Unpin" for a card in a
         // box based on whether the box is holding its position (ADR-0023).
         box_placed: row.get::<_, i64>(19)? != 0,
+        // v0.19.4 (ADR-0024): the user chose this Object's Collection, so Sync leaves
+        // the membership alone. Read by the card menu and Inspector to distinguish
+        // "you filed this" from "you pinned this" — two claims the UI showed as one.
+        filed_by_user: row.get::<_, i64>(20)? != 0,
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -579,8 +583,14 @@ pub(crate) fn upsert_object_core(
                 };
                 // v0.14 D7: mobile-drafted tags are AI-sourced provenance (ungrounded,
                 // per D4/D6, but still AI-originated, not human-authored).
+                //
+                // v0.19.4 (ADR-0024): skipped if the user has removed this exact tag
+                // from this Object before — an AI write never overrides a human's
+                // deletion, on any path.
                 conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'ai')",
+                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
+                     SELECT ?1, ?2, 'ai' WHERE NOT EXISTS ( \
+                        SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
                     params![input.id, tag_id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -671,6 +681,13 @@ pub fn delete_object(state: State<AppState>, id: String) -> Result<(), String> {
 ///
 /// `set_box_placed` re-lays the card's box, so un-pinning returns the card to the grid
 /// immediately rather than at some later membership change.
+///
+/// **v0.19.4 (ADR-0024): this is the ONLY writer of `pinned` in the codebase**, and
+/// the only gesture that excludes an Object from Sync. Filing and tagging used to
+/// write it as a side effect; both now record their own narrower claim instead
+/// (`filed_by_user` and `object_tag_optouts`). If a future call site needs "Sync
+/// should skip this", check whether it actually means one of those two first — the
+/// whole point of this release is that `pinned` stopped being the catch-all.
 #[tauri::command]
 pub fn set_pinned(state: State<AppState>, id: String, pinned: bool) -> Result<(), String> {
     with_conn!(state, conn => {

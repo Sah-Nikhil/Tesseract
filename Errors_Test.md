@@ -6,7 +6,7 @@ is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-07-28T01:55:50.319Z — 444/444 passed, 0 failed
+**Last run:** 2026-07-28T22:34:34.765Z — 463/463 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -71,3 +71,28 @@ script overwrites — it always reflects the most recent run, pass or fail.
     ```
   - Triage:
 
+## Run 2026-07-28T22:28:16.375Z — 1 failed / 462 passed (cargo 1/258, bun 0/114, jest 0/91)
+
+- [x] **[v0.19]** `sync::tests::v0_19_4_sync_respects_user_filing_without_freezing_everything_else` (cargo)
+  - Error:
+    ```text
+    thread 'sync::tests::v0_19_4_sync_respects_user_filing_without_freezing_everything_else' (37372) panicked at src\sync\mod.rs:1449:9:
+    assertion `left == right` failed: an untouched card is still filed by Sync — the feature must keep working
+      left: Some("c1")
+     right: Some("c2")
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ```
+  - Triage: **Resolved — bad test fixture, not a product bug.** Both Collections were seeded on the same embedding axis, so their centroids were identical and the winner came down to HashMap iteration order. Fixed by giving c1 ballast on a different axis so c2 is unambiguously the better match. Passes 3/3 full-suite runs since.
+
+## Run 2026-07-28T22:29:16.509Z — 1 failed / 462 passed (cargo 1/258, bun 0/114, jest 0/91)
+
+- [x] **[v0.19]** `sync::tests::v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync` (cargo)
+  - Error:
+    ```text
+    thread 'sync::tests::v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync' (11076) panicked at src\sync\mod.rs:1527:9:
+    assertion `left == right` failed: leaving a box hands the card back to Sync — it must not be stranded unfiled forever
+      left: Some("c1")
+     right: Some("c2")
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    ```
+  - Triage: **Resolved — same bad-fixture cause as the run above** (identical centroids on one axis); the second test needed the same ballast, because the first pass was otherwise free to re-file the c2 anchor into c1. Passes 3/3 full-suite runs since.

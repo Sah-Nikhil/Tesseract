@@ -261,7 +261,11 @@ export default function Board({
       if (collChanged) {
         await api.assignToCollection(id, newColl);
         setMember((prev) => new Map(prev).set(id, newColl));
-        showToast(newColl ? "Moved · pinned" : "Removed from box · still pinned");
+        // v0.19.4 (ADR-0024): the old copy said "still pinned" on the way out, which
+        // was both true and the bug — the card was stranded. Leaving a box now hands
+        // it back to Sync, and the toast says so, because that is a real change in
+        // what happens to the card next.
+        showToast(newColl ? "Moved · filed here" : "Removed from box · Sync manages it again");
         // v0.18.4: the box the card left has just been re-packed server-side, and the
         // Collections query has no poll of its own — without this the board keeps
         // drawing the old bounds (and the old member positions) indefinitely. Only on
@@ -308,7 +312,8 @@ export default function Board({
   );
 
   // v0.15.3: auto-file-on-create — a new object spawned over a box files into it
-  // (pinned, ADR-0002/D7), mirroring the drag-drop flow's own assign call + toast.
+  // (v0.19.4: `filed_by_user`, not pinned — ADR-0024), mirroring the drag-drop flow's
+  // own assign call + toast.
   //
   // v0.19: measured as an overlap, like a dragged card, using the card size the
   // spawn grid assumes — the object has no rendered card yet, so its future footprint
@@ -319,7 +324,7 @@ export default function Board({
       const coll = hitTestCard(x, y, CARD_W, CARD_H);
       if (coll) {
         await api.assignToCollection(objectId, coll);
-        showToast("Moved · pinned");
+        showToast("Moved · filed here");
       }
     },
     [hitTestCard, showToast],
@@ -505,10 +510,13 @@ export default function Board({
   };
 
   // v0.19.1: for a card in a box, "pinned" as far as the user is concerned means
-  // `boxPlaced` — the box is holding its position. `pinned` itself is 1 for every
-  // filed card (membership, ADR-0002/D7), so toggling off that would read as
-  // "already pinned" the moment you dropped a card in, and the hold could never be
-  // switched on. `set_pinned` writes both, so one call still does the right thing.
+  // `boxPlaced` — the box is holding its position.
+  //
+  // v0.19.4 (ADR-0024): `pinned` and `boxPlaced` now always agree, because
+  // `set_pinned` is the only writer of either. The branch is kept because it is still
+  // the clearer statement of intent — inside a box the question is "is the box
+  // holding it?", outside one it is "is Sync excluded?" — and because reading
+  // `boxPlaced` for a filed card is what the menu label below keys off too.
   const togglePin = async (o: CanvasObject) => {
     const held = o.primaryCollectionId ? !!o.boxPlaced : o.pinned;
     await api.setPinned(o.id, !held);

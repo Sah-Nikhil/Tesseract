@@ -99,6 +99,20 @@ pub struct VaultConfig {
     /// switching it back on later previews everything pasted in the meantime.
     #[serde(default = "default_fetch_link_previews")]
     pub fetch_link_previews: bool,
+    /// v0.19.4 (ADR-0024): may a Sync pass suggest tags for an Object the user has
+    /// filed into a Collection by hand? Defaults **on** — filing something should not
+    /// cost you the AI, which is the whole premise of separating `filed_by_user` from
+    /// `pinned`. Off silences tag suggestions for every filed Object in the Vault.
+    ///
+    /// Narrower than it reads: `TAG_SPARSE_THRESHOLD` already excludes anything with
+    /// 2+ tags from the candidate query, so this governs the remaining 0- and
+    /// 1-tag filed Objects. Objects not in any Collection are unaffected either way,
+    /// and an explicit Pin still silences suggestions on its own.
+    ///
+    /// Per-Collection override lives in `collections.suggest_tags`; this is the
+    /// global gate and both must be on.
+    #[serde(default = "default_suggest_tags_for_filed")]
+    pub suggest_tags_for_filed: bool,
     /// v0.14 D2: frontmatter keys the Obsidian importer also mints as tags (beyond
     /// the literal `tags:` key) — Obsidian's common grouping convention
     /// (`group: [[hackerhut]]`) otherwise vanishes on import. Empty list disables
@@ -134,6 +148,10 @@ fn default_theme() -> String {
 }
 
 fn default_fetch_link_previews() -> bool {
+    true
+}
+
+fn default_suggest_tags_for_filed() -> bool {
     true
 }
 
@@ -215,6 +233,9 @@ pub struct SettingsPatch {
     /// v0.17.2: the Settings switch for automatic link previews.
     #[serde(default)]
     pub fetch_link_previews: Option<bool>,
+    /// v0.19.4: the Settings switch for tag suggestions on hand-filed Objects.
+    #[serde(default)]
+    pub suggest_tags_for_filed: Option<bool>,
     /// v0.14 D2: replaces the whole list. Lowercased/trimmed, empties dropped —
     /// an empty list is valid (disables mapped-key import entirely).
     #[serde(default)]
@@ -243,6 +264,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.fetch_link_previews {
         cfg.fetch_link_previews = v;
+    }
+    if let Some(v) = patch.suggest_tags_for_filed {
+        cfg.suggest_tags_for_filed = v;
     }
     if let Some(v) = patch.import_tag_keys {
         cfg.import_tag_keys = v
@@ -363,6 +387,7 @@ pub fn choose_vault(
         backup_retention: default_backup_retention(),
         theme: default_theme(),
         fetch_link_previews: default_fetch_link_previews(),
+        suggest_tags_for_filed: default_suggest_tags_for_filed(),
         import_tag_keys: default_import_tag_keys(),
         ai_data_dir: ai_dir,
         // v0.16: no overrides on a fresh Vault — every shortcut is at its default.

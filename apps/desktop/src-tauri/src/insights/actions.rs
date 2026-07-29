@@ -171,10 +171,17 @@ fn apply_tag_duplicate(tx: &Transaction, payload: &serde_json::Value, options: &
     merge_tags(tx, &loser, &survivor).map_err(|e| e.to_string())
 }
 
-/// D8: fully payload-driven, no `ApproveOptions` input — "keep placement" just pins
-/// every Object the import batch placed into this Collection. No array-bind in
-/// rusqlite (SQLite has none either); a plain loop of individual UPDATEs matches this
-/// codebase's simple-over-clever SQL style (`commands::objects.rs`).
+/// D8: fully payload-driven, no `ApproveOptions` input — "keep placement" confirms
+/// the folder→Collection placement the import proposed for every Object in the batch.
+/// No array-bind in rusqlite (SQLite has none either); a plain loop of individual
+/// UPDATEs matches this codebase's simple-over-clever SQL style
+/// (`commands::objects.rs`).
+///
+/// v0.19.4 (ADR-0024): writes `filed_by_user`, not `pinned`. Approving an Import
+/// Review says "yes, this Collection is right for these notes" — a filing decision.
+/// It never meant "and never let the AI look at them again", but `pinned` was the
+/// only column available, so that is what it did. Sync now leaves their Collection
+/// alone and everything else about them stays live.
 fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Result<(), String> {
     let ids = payload
         .get("objectIds")
@@ -182,12 +189,12 @@ fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Resu
         .ok_or("malformed insight payload")?;
     for id in ids {
         let id = id.as_str().ok_or("malformed insight payload")?;
-        tx.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [id])
+        tx.execute("UPDATE objects SET filed_by_user = 1 WHERE id = ?1", [id])
             .map_err(|e| e.to_string())?;
     }
     // v0.15.3: safety net — the import batch already filed these into
-    // `collectionId`'s box; "keep placement" just pins them, but grow the box in
-    // case it hasn't caught up (no-op if the Collection has no bounds yet).
+    // `collectionId`'s box; "keep placement" only confirms the membership, but grow
+    // the box in case it hasn't caught up (no-op if the Collection has no bounds yet).
     if let Some(collection_id) = payload.get("collectionId").and_then(|v| v.as_str()) {
         crate::commands::canvas::ensure_box_fits(tx, collection_id)?;
     }
@@ -432,6 +439,11 @@ mod tests {
         conn.query_row("SELECT pinned FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
     }
 
+    fn filed(conn: &Connection, id: &str) -> i64 {
+        conn.query_row("SELECT filed_by_user FROM objects WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
     #[test]
     fn v0_13_approve_import_placement_pins_only_listed_objects() {
         let mut v = TestVault::new();
@@ -458,9 +470,13 @@ mod tests {
         let status: String =
             v.conn.query_row("SELECT status FROM insights WHERE id = 'ins-import'", [], |r| r.get(0)).unwrap();
         assert_eq!(status, "approved");
-        assert_eq!(pinned(&v.conn, &a), 1, "objectIds member must be pinned");
-        assert_eq!(pinned(&v.conn, &b), 1, "objectIds member must be pinned");
-        assert_eq!(pinned(&v.conn, &c), 0, "object outside the batch must stay unpinned");
+        // v0.19.4 (ADR-0024): approving confirms the *placement*, so it writes
+        // `filed_by_user`. It must NOT pin — that would silence tag suggestions on a
+        // freshly imported note, which is the opposite of what an import wants.
+        assert_eq!(filed(&v.conn, &a), 1, "objectIds member must be marked user-filed");
+        assert_eq!(filed(&v.conn, &b), 1, "objectIds member must be marked user-filed");
+        assert_eq!(filed(&v.conn, &c), 0, "object outside the batch must be untouched");
+        assert_eq!(pinned(&v.conn, &a), 0, "approving a placement is filing, not pinning");
     }
 
     #[test]
@@ -489,5 +505,6 @@ mod tests {
         assert_eq!(status, "dismissed");
         assert_eq!(pinned(&v.conn, &a), 0, "dismiss must not pin — left unpinned, counts as reviewed (D8)");
         assert_eq!(pinned(&v.conn, &b), 0);
+        assert_eq!(filed(&v.conn, &a), 0, "nor claim the placement it declined to confirm");
     }
 }

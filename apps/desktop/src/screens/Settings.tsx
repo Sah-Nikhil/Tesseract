@@ -246,6 +246,7 @@ function AppearanceSection() {
       </ToggleGroup>
 
       <LinkPreviewRow />
+      <FiledTagSuggestionsRow />
     </>
   );
 }
@@ -282,6 +283,41 @@ function LinkPreviewRow() {
         pasted. Turn it off and bookmarks stay plain URLs until you right-click one
         and choose <strong>Fetch preview</strong>; turning it back on picks up
         everything pasted in the meantime.
+      </p>
+    </div>
+  );
+}
+
+// v0.19.4 (ADR-0024): the global half of the tag-suggestion switch for hand-filed
+// Objects. The per-Collection override lives on the Folder, not here — one noisy box
+// shouldn't need a Vault-wide setting to silence.
+function FiledTagSuggestionsRow() {
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  const cfg = settings.data;
+
+  const set = async (checked: boolean) => {
+    await api.updateSettings({ suggestTagsForFiled: checked });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
+  return (
+    <div style={{ ...cardStyle, marginTop: 16 }}>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+        <Switch
+          checked={cfg?.suggestTagsForFiled ?? true}
+          disabled={!cfg}
+          onCheckedChange={(c) => void set(c)}
+        />
+        Suggest tags for objects you filed yourself
+      </label>
+      <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted-foreground)" }}>
+        Filing something into a Collection by hand stops Sync moving it, but by default
+        Sync still proposes tags for it. Turn this off to leave hand-filed objects
+        entirely alone. Narrower than it sounds: only objects with fewer than two tags
+        are ever considered, a tag you delete is never suggested again, and pinning an
+        object silences suggestions on its own. Individual Collections can opt out
+        without changing this.
       </p>
     </div>
   );

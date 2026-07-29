@@ -47,17 +47,30 @@ _Avoid_: Category, folder (these are views of a Collection, not separate concept
 The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement, chosen by Sync as the strongest match.
 
 **Pinning**:
-Once a user manually places an Object in a Canvas box or manually edits its Tags, that Object's classification is pinned — Sync will never silently re-categorize it again. Sync only acts on Objects still in an AI-classified (unpinned) state.
-_Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the first sync reaches desktop) do **not** pin the Object — molding is part of *creating* the Object's first state, not a *user* re-editing an already-settled one. The moment a person actually touches its Tags, the normal rule above applies immediately.
+<!-- (rewritten v0.19.4, ADR-0024) -->
+An explicit user action — the Pin item in a card's right-click menu, or the Inspector's Pin button — meaning *Sync, leave this Object alone entirely*: never re-file it, never re-arrange it, never propose Tags for it. It is the strongest claim a user can make about an Object, and it is deliberately the **only** thing that makes it: no other gesture pins.
+_Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the first sync reaches desktop) do not pin the Object — molding is part of *creating* the Object's first state, not a *user* re-editing an already-settled one.
+_Avoid_: filed, held (see **Filing** and **Placement** — those are the weaker, more common claims; conflating them with Pinning is exactly the error ADR-0024 corrects)
+
+**Filing**:
+<!-- (v0.19.4, ADR-0024) -->
+The user choosing an Object's **Primary Collection** by hand — dragging a card into a Canvas box, moving it in the Folder view, **File as Collection**, or approving an **Import Review**. Sync will not re-file a filed Object, and that is *all* Filing stops: the Object still contributes to Collection centroids, still receives Tag suggestions, and is still arranged by its box.
+Filing is **not Pinning**. Until v0.19.4 it set the same flag, which meant dragging a card *out* of a box left it in no Collection and permanently invisible to Sync — the bug ADR-0024 exists to fix. Filing now follows the membership exactly: putting an Object in a Collection claims it, taking it out **releases it back to Sync**.
+_Avoid_: pinning, placing (Pinning is the stronger separate claim; Placement is about position inside a box)
+
+**Tag opt-out**:
+<!-- (v0.19.4, ADR-0024) -->
+The record that a user removed a specific Tag from a specific Object, so **Sync** never re-applies that Tag to that Object. Necessary because editing Tags no longer pins: without it, deleting an AI-applied Tag would simply invite the next Sync pass to put it back. Adding the same Tag again by hand lifts the opt-out. Scoped to one (Object, Tag) pair — removing a Tag from one Object says nothing about any other.
 
 **Placement**:
-<!-- (v0.19.1, ADR-0023) -->
-Where an Object sits *inside* the Canvas box it belongs to — as opposed to **Pinning**'s original question, *which* Collection it belongs to. A box arranges its members into a grid and resizes itself to fit them, automatically, on every add, removal, pin and Sync. Dropping a card in therefore pins its membership but hands its position to the box.
+<!-- (v0.19.1, ADR-0023; terminology updated v0.19.4, ADR-0024) -->
+Where an Object sits *inside* the Canvas box it belongs to — as opposed to **Filing**'s question, *which* Collection it belongs to. A box arranges its members into a grid and resizes itself to fit them, automatically, on every add, removal, pin and Sync. Dropping a card in therefore **files** it and hands its position to the box.
 **Pinning a card that is in a box is what claims its spot**: a pinned member is never re-arranged and the box sizes around it. Un-pinning hands it back to the grid; dragging it out drops the claim entirely. A plain drag inside the box makes no claim at all.
-_Avoid_: placed, held, locked (as separate user-facing ideas — there is one control, Pin, whose meaning inside a box is "hold this here"). Note that a card can be pinned for *membership* without its position being pinned — that is the internal `box_placed` distinction, deliberately invisible in the UI.
+_Avoid_: placed, held, locked (as separate user-facing ideas — there is one control, Pin, whose meaning inside a box is "hold this here"). Note that a card's *membership* can be the user's without its position being the user's — that is the ordinary hand-filed card, `filed_by_user = 1, box_placed = 0`.
 
 **Sync**:
-The explicit, user-triggered process that re-scans the Inbox and Canvas, assigns Primary Collections to unpinned Objects, draws/labels Canvas boxes, and creates new Collections when it notices a cluster. The only process that mutates an Object's Primary Collection or Tags.
+The explicit, user-triggered process that re-scans the Inbox and Canvas, assigns Primary Collections to Objects whose Collection the user has not chosen, draws/labels Canvas boxes, and creates new Collections when it notices a cluster. The only process that mutates an Object's Primary Collection or Tags.
+_Note (v0.19.4, ADR-0024):_ Sync skips an Object's Primary Collection if it is **Pinned** or **Filed**. It skips the Object entirely only if it is Pinned — a Filed Object still feeds centroids and still receives Tag suggestions.
 _Avoid_: Organize, categorize (as a name for the process — use Sync)
 
 **Insights** (aka Nudges):
@@ -71,7 +84,7 @@ _Avoid_: Sync, import sync (this has nothing to do with the mobile/desktop **Syn
 
 **Import Review**:
  <!-- (v0.13) -->
-The Insights-tab step where a user confirms — or defers to a later **Sync** pass to re-decide — the folder→Collection placement an **Obsidian Import** proposed for a batch of newly-imported Notes. Surfaced as one `import_placement` Insight per imported Collection per import batch, following the normal approve/dismiss Insight mechanism (ADR-0003): approving pins the batch's Notes in place, dismissing leaves them unpinned but marks the batch reviewed.
+The Insights-tab step where a user confirms — or defers to a later **Sync** pass to re-decide — the folder→Collection placement an **Obsidian Import** proposed for a batch of newly-imported Notes. Surfaced as one `import_placement` Insight per imported Collection per import batch, following the normal approve/dismiss Insight mechanism (ADR-0003): approving **files** the batch's Notes in place (v0.19.4: it does not Pin them — an imported Note is exactly the kind that benefits from Tag suggestions), dismissing leaves them unfiled but marks the batch reviewed.
 
 **Capture Stream**:
 Mobile's chat-styled rendering of the Inbox capture flow — a text/voice input bar plus a permanent scrollback of bubbles. Not a separate data concept: each bubble is a live view into a real Object, filtered to Objects created via this surface (so rendering fidelity is guaranteed — it never has to display a desktop-pasted PDF or Canvas drawing). An AI reply bubble following a capture is the same Sync outcome or Insight suggestion surfaced elsewhere in the app, not a special chat-only interaction. Functionally: Timeline, filtered to stream-of-origin, bubble-rendered, with an input bar attached.
@@ -104,9 +117,9 @@ _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault i
 - An **Object** may belong to many **Collections** (via shared **Tags**), but has exactly one **Primary Collection** for Canvas placement
 - An Object on a **Custom Canvas** may still have a **Primary Collection** — it appears in that **Folder** like any other member, it just isn't rendered inside that Collection's box on the **Inbox** (boxes are an Inbox concept). Deliberate asymmetry: refusing the assignment instead would make Folders lie about what they contain
 - A **Folder** (filing-system view) and a bordered Canvas box are both renderings of a **Collection**, not separate concepts
-- A **Pinned** **Object**'s **Primary Collection** and **Tags** are excluded from future **Sync** re-categorization
+- A **Pinned** **Object** is excluded from **Sync** entirely; a **Filed** Object only has its **Primary Collection** protected, and a **Tag opt-out** protects one Tag on one Object (ADR-0024)
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
-- A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Pinned members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it
+- A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Filed members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it
 - The **Capture Stream** (mobile) is a bubble-rendered, origin-filtered view of the same **Objects** shown elsewhere — Search and **Timeline** remain separate, non-chat surfaces on mobile
 
 ## Example dialogue

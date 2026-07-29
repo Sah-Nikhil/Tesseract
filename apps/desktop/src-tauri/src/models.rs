@@ -21,6 +21,11 @@ pub struct TesseractObject {
     /// the box holds its position and sizes around it instead of flowing it into the
     /// grid. Set only by `set_pinned`; cleared by any membership write.
     pub box_placed: bool,
+    /// v0.19.4 (ADR-0024): the user put this Object in its Primary Collection by
+    /// hand. Sync must not change its `primary_collection_id` — but unlike `pinned`
+    /// that is the *only* thing it stops. Cleared the moment the Object leaves the
+    /// Collection, which is what hands it back to Sync.
+    pub filed_by_user: bool,
     pub canvas_id: Option<String>,
     pub canvas_x: Option<f64>,
     pub canvas_y: Option<f64>,
@@ -230,6 +235,10 @@ pub struct Collection {
     pub created_by: String,
     pub created_at: i64,
     pub canvas_box: Option<CanvasBox>,
+    /// v0.19.4 (ADR-0024): may Sync propose tags for Objects filed into this
+    /// Collection? Per-Collection override of `VaultConfig.suggest_tags_for_filed`;
+    /// both must be on. Defaults true.
+    pub suggest_tags: bool,
 }
 
 /// An Object rendered on a Canvas: the row + its primary attachment path (v0.3).

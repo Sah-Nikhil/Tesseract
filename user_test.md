@@ -849,3 +849,72 @@ once on their first layout pass.
     in the box's grid (not at its old spot — it wasn't pinned).
 17. **The box never moves.** Its top-left corner stays put through all of the above.
 18. **Custom Canvas cards are untouched** by any of it.
+
+---
+
+## v0.19.4 — Filing is not pinning (ADR-0024)
+
+**Before you start:** this release ships migration 0010, which rewrites `pinned` for
+every row in the Vault. Take a backup snapshot first. Expect the first Sync after
+upgrading to move more than usual — Objects that were silently frozen by a tag edit or
+a drag-out are live again, which is the point.
+
+**(a) The bug that started this**
+
+1. **Drag a card out of a box.** Take a card that is inside a Collection box and drag
+   it onto empty canvas → toast reads **"Removed from box · Sync manages it again"**.
+2. **Run Sync.** That card must get filed somewhere (or stay loose because nothing
+   matches) — it must NOT sit there permanently ignored. Before this release it was
+   invisible to Sync forever.
+3. **Repeat the round trip.** Drag it back into a box, Sync (it stays put), drag it
+   out again, Sync (it is re-filed). Both directions must keep working.
+
+**(b) Tagging no longer costs you Sync**
+
+4. **Add a tag** to a loose, unfiled card via the Inspector → toast reads **"Tag
+   added"**, with no mention of pinning. No pin glyph appears on the card.
+5. **Run Sync** → that card is still an ordinary candidate and gets filed normally.
+6. **Remove an AI-applied tag** → toast reads **"Tag removed · won't be suggested
+   again"**.
+7. **Run Sync twice more** → the removed tag must NOT come back on that Object. This
+   is the opt-out record doing its job.
+8. **Add the same tag back by hand, then remove it from a *different* object.** The
+   first Object may be suggested that tag again (you changed your mind); the second is
+   protected independently.
+
+**(c) Pin means something now**
+
+9. **Pin a loose card** (right-click → "Pin (keep here)") → pin glyph appears, and Sync
+   leaves it entirely alone: not re-filed, and no new tags appear on it.
+10. **Un-pin it** → it rejoins Sync on the next pass.
+11. **A card you merely dropped into a box shows no pin glyph** (unchanged from
+    v0.19.1, but verify — it is the visible difference between filing and pinning).
+12. **Inspector distinguishes the two.** Select a card you dragged into a box → it
+    shows **"Filed here by you — Sync won't move it, but still suggests tags."** A
+    card you actually pinned does not show that line.
+
+**(d) The suggestion switches**
+
+13. **Settings → "Suggest tags for objects you filed yourself"** → toggle off, run
+    Sync → no new tags appear on filed Objects. Toggle back on → they can again.
+    (Only affects filed Objects carrying 0 or 1 tags — anything with 2+ was never a
+    candidate.)
+14. **Folder right-click → "Stop suggesting tags here"** → toast confirms, the menu
+    item flips to "Resume tag suggestions", and Sync stops proposing tags for that
+    Collection's members while leaving every other Collection alone.
+15. **Both must be on** for a filed Object to get suggestions — turning either off is
+    enough to silence it.
+
+**(e) Nothing else regressed**
+
+16. **Import Review.** Approve an `import_placement` Insight → the batch stays in its
+    Collection through a Sync, and its notes can still receive tag suggestions.
+17. **File as Collection** from a Search Results Canvas → members land filed, Sync
+    doesn't move them out, and the Collection can still gain new members later.
+18. **Move to… from Folders** → toast reads "Moved · filed here"; "Move to Unfiled"
+    reads "Moved to Unfiled · Sync manages it again" and the Object is genuinely
+    re-filed on the next Sync.
+19. **Delete a Collection** (both with and without "unpin members") → members end up
+    unfiled and Sync picks them up again.
+20. **Box layout is unchanged** — re-run v0.19.1's checklist above; none of it should
+    behave differently.

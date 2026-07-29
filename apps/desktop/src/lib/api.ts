@@ -192,6 +192,11 @@ export const runSync = (allowUnreviewedImports?: boolean) =>
 export const setPinned = (id: string, pinned: boolean) =>
   invoke<void>("set_pinned", { id, pinned });
 
+// v0.19.4 (ADR-0024): per-Collection tag-suggestion switch, ANDed with the Vault-wide
+// `suggestTagsForFiled` setting.
+export const setCollectionSuggestTags = (id: string, suggest: boolean) =>
+  invoke<void>("set_collection_suggest_tags", { id, suggest });
+
 // v0.17.2 (ADR-0022): fetch a Bookmark's og:title + og:image NOW, rather than
 // queueing a `fetch_link_preview` job — the card menu's "Refresh preview" wants a
 // result (or an error) from the click that was just made. Also the retry path when
@@ -395,6 +400,10 @@ export interface VaultConfig {
   // Default true. Off leaves queued jobs pending rather than cancelling them, so
   // switching it back on previews everything pasted meanwhile.
   fetchLinkPreviews: boolean;
+  // v0.19.4 (ADR-0024): may Sync suggest tags for Objects the user filed by hand?
+  // Default true — filing shouldn't cost you the AI. Per-Collection override lives on
+  // the Collection itself (`suggestTags`).
+  suggestTagsForFiled: boolean;
   // v0.14 D2: frontmatter keys mapped to tags on import (default ["group",
   // "project","area","category","topic"]); empty list disables mapping.
   importTagKeys: string[];
@@ -412,6 +421,7 @@ export interface SettingsPatch {
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
+  suggestTagsForFiled?: boolean; // v0.19.4, ADR-0024
   importTagKeys?: string[];
   // v0.16: replaces the whole override map — `{}` means "reset all to defaults".
   shortcuts?: Record<string, string>;

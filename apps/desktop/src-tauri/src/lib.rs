@@ -162,6 +162,7 @@ pub fn run() {
             commands::relationships::list_relationships,
             commands::relationships::reconcile_wikilinks,
             commands::tags::list_tags,
+            commands::canvas::set_collection_suggest_tags,
             commands::tags::list_object_tags,
             commands::tags::add_tag,
             commands::tags::remove_tag,

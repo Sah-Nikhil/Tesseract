@@ -653,3 +653,52 @@ tells you the state at a glance and the sheet answers "why" without leaving the 
 
 **Code complete** (`typecheck`/`lint` green; `tokens:check` ok; jest 91 / bun 114) and
 **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.3, `mobile_test.md` § v0.19.3.
+
+## v0.19.4 — Filing is not pinning (ADR-0024)
+
+The reported bug: *"if the user moves any object in the main inbox canvas it will
+never be added to sync ever again... this renders the 'pin here' completely useless."*
+
+Root cause: `objects.pinned` answered two different questions with one bit — "who
+chose this Object's Collection?" and "may Sync look at this Object at all?" — and
+every manual gesture wrote it. So no one could claim a Collection without also banning
+the AI, and the explicit Pin control asserted nothing that hadn't already happened by
+accident.
+
+- [x] **`pinned` now means one thing: the user pressed Pin.** `set_pinned` is its only
+  writer, in the whole codebase. It excludes the Object from Sync entirely — re-filing,
+  re-layout and tag suggestions
+- [x] **`objects.filed_by_user` (migration 0010)** carries the membership claim. Set by
+  every filing path (canvas drop, Folder move, File as Collection, Import Review
+  approval); blocks re-filing and **nothing else** — the Object still feeds centroids,
+  still gets tag suggestions, still gets arranged by its box
+- [x] **Dragging a card out of a box returns it to Sync.** `filed_by_user` follows the
+  membership exactly, so clearing a Collection releases the card instead of stranding
+  it `pinned = 1` with nowhere to live. This is the headline fix
+- [x] **Tag edits no longer pin.** Curating tags was opting Objects out of AI filing
+  forever, warned only by a toast reading "Tag added · pinned"
+- [x] **`object_tag_optouts` (migration 0010)** replaces the pin that protected a
+  deleted tag: `remove_tag` records the (object, tag) pair and `sync::insert_ai_tag` —
+  now the single write path for every `source='ai'` tag — skips it. Re-adding by hand
+  lifts it. Without this, deleting a tag would just invite the next pass to re-add it
+- [x] **The mobile-draft tag wipe is scoped to `source <> 'user'`.** v0.12 D5's
+  unscoped `DELETE FROM object_tags` was only safe because tagging used to pin; it
+  would now destroy tags typed by hand onto a voice memo
+- [x] **Approving an Import Review files rather than pins** — an imported batch is
+  exactly the population that wants tag suggestions
+- [x] **Two off switches for tag suggestions on filed Objects**, ANDed and both
+  defaulting on: `VaultConfig.suggest_tags_for_filed` (Settings) and
+  `collections.suggest_tags` (Folder right-click → "Stop suggesting tags here")
+- [x] **Migration 0010 backfills `pinned = box_placed`.** Since ADR-0023 `box_placed`
+  has had exactly one writer, so it is the only durable record of an *explicit* human
+  pin — filed cards keep their box and rejoin Sync, tag-pinned and stranded Objects
+  are freed
+- [x] Docs: ADR-0024 written; CONTEXT.md gains **Filing** and **Tag opt-out** and
+  rewrites **Pinning**; IMPLEMENTATION_PLAN.md schema amended
+
+**Exit criteria:** filing, tagging and moving an Object are all reversible and none of
+them costs you Sync; Pin is the only thing that does, and it is the only thing that
+claims to.
+
+**Code complete** (`typecheck`/`lint`/clippy green; cargo 258 / bun 114 / jest 91) and
+**GUI-unverified** — see KNOWN_ISSUES.md § v0.19.4, `user_test.md` § v0.19.4.

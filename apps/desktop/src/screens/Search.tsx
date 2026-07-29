@@ -379,7 +379,7 @@ export default function Search({
           <DialogHeader>
             <DialogTitle>File as Collection</DialogTitle>
             <DialogDescription>
-              {includedCount} object(s) will be pinned into this new Collection, visible immediately on the Inbox board.
+              {includedCount} object(s) will be filed into this new Collection, visible immediately on the Inbox board. Sync won't move them out, but it can still add new members later.
             </DialogDescription>
           </DialogHeader>
           <input

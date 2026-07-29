@@ -71,9 +71,10 @@ CREATE TABLE objects (
   created_at            INTEGER NOT NULL,   -- unix ms
   modified_at           INTEGER NOT NULL,
   primary_collection_id TEXT REFERENCES collections(id),  -- ADR-0002
-  pinned                INTEGER NOT NULL DEFAULT 0,        -- ADR-0002: manual edits set this to 1
+  pinned                INTEGER NOT NULL DEFAULT 0,        -- ADR-0002, NARROWED v0.19.4 (migration 0010, ADR-0024): 1 = the user pressed Pin. Sync ignores the Object entirely — no re-filing, no re-layout, no tag suggestions. `set_pinned` is the ONLY writer. Until 0010 every manual gesture wrote it (filing, un-filing, adding a tag, removing a tag, approving an import), which meant a person could never claim a Collection without also banning the AI, and dragging a card OUT of a box left it `pinned = 1` with no Collection — stranded and invisible to Sync forever. If a new call site wants "Sync should skip this", it almost certainly wants `filed_by_user` or an `object_tag_optouts` row instead
   list_pinned           INTEGER NOT NULL DEFAULT 0,        -- v0.2 "pin note to top of list" (Apple Notes-style UI affordance) — deliberately a separate column from `pinned`, which is the Sync-classification pin (ADR-0002); overloading one column would make a list-pin silently freeze Sync classification
   box_placed            INTEGER NOT NULL DEFAULT 0,        -- v0.19.1 (migration 0009, ADR-0023): 1 = the user PINNED this card inside its Collection box, so the box's auto-layout leaves it alone and sizes around it. Written only by `set_pinned`, alongside `pinned`; cleared by any membership write. The third pin-shaped flag and, like `list_pinned`, deliberately not `pinned` itself: `pinned` is membership (which box), this is layout (where in it), and every filed card is `pinned` — reading it for layout is what made a hand-filled box unable to arrange itself. Desktop-only: a box is an Inbox rendering (D14), mobile has no canvas, and this never crosses the sync payload
+  filed_by_user         INTEGER NOT NULL DEFAULT 0,        -- v0.19.4 (migration 0010, ADR-0024): 1 = the USER chose this Object's `primary_collection_id` (canvas drop, Folder move, File as Collection, approved Import Review). Sync will not re-file it — and that is ALL this stops: the Object still feeds Collection centroids, still gets tag suggestions, still gets arranged by its box. Follows the membership exactly: set when filing into a Collection, cleared when the membership is cleared, which is what hands a card dragged out of a box back to Sync. Desktop-only, like `box_placed` — filing is a canvas/Folder gesture and mobile has neither
   canvas_id             TEXT REFERENCES canvases(id),      -- NULL if this Object never sits on a Canvas directly (e.g. content embedded inside a Note body, per ADR-0001)
   canvas_x              REAL,
   canvas_y              REAL,
@@ -139,6 +140,19 @@ CREATE TABLE object_tags (
   PRIMARY KEY (object_id, tag_id)
 );
 
+-- v0.19.4 (migration 0010, ADR-0024): "the user removed this Tag from this Object, so Sync must never re-apply it."
+-- Necessary because tag edits stopped setting `objects.pinned`: before 0010, deleting a tag opted the whole Object
+-- out of Sync, which is what made curating tags cost you the AI. Without a record, the very next tag pass would put
+-- the deleted tag straight back — a worse loop than the pin it replaced. Honoured by `sync::insert_ai_tag`, the
+-- single write path for every `source='ai'` tag row. Adding the same tag back by hand deletes the row (the user
+-- changed their mind). Scoped per (object, tag): removing a tag from one Object says nothing about any other.
+CREATE TABLE object_tag_optouts (
+  object_id  TEXT    NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+  tag_id     TEXT    NOT NULL REFERENCES tags(id)    ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (object_id, tag_id)
+);
+
 -- A Collection is the one concept behind "categories"/"folders"/"canvas boxes" (CONTEXT.md)
 CREATE TABLE collections (
   id               TEXT PRIMARY KEY,
@@ -148,7 +162,8 @@ CREATE TABLE collections (
   canvas_box_x     REAL,      -- bordered-box position on the Canvas, if rendered there
   canvas_box_y     REAL,
   canvas_box_w     REAL,
-  canvas_box_h     REAL
+  canvas_box_h     REAL,
+  suggest_tags     INTEGER NOT NULL DEFAULT 1  -- v0.19.4 (migration 0010, ADR-0024): may Sync propose tags for Objects filed into this Collection? Per-Collection override of `VaultConfig.suggest_tags_for_filed`; both must be on. Exists so one noisy box can be silenced without a Vault-wide setting. Narrower than it reads — `TAG_SPARSE_THRESHOLD = 2` already excludes any Object with 2+ tags from the candidate query
 );
 
 -- Canvas kinds: 'inbox' is the one persistent, Sync-managed Canvas — everything lands here AND Sync draws/labels
@@ -305,7 +320,8 @@ export interface TesseractObject {
   createdAt: number;
   modifiedAt: number;
   primaryCollectionId: string | null;
-  pinned: boolean;        // Sync-classification pin (ADR-0002)
+  pinned: boolean;        // v0.19.4 (ADR-0024): the user pressed Pin — Sync ignores the Object entirely. `setPinned` is its only writer
+  filedByUser?: boolean;  // v0.19.4 (ADR-0024): the user chose this Object's Collection. Blocks re-filing and nothing else. Desktop-only, like boxPlaced
   listPinned: boolean;    // UI pin-to-top in the note list (v0.2) — unrelated to Sync
   canvasId: string | null;
   canvasX: number | null;
@@ -498,6 +514,7 @@ interface VaultConfig {
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
   fetchLinkPreviews: boolean;   // v0.17.2 (ADR-0022): fetch a pasted Bookmark's og:title/og:image once and cache them locally. Default true. Gates the `fetch_link_preview` DRAIN, not the enqueue — jobs queued while off run when it's switched on
+  suggestTagsForFiled: boolean; // v0.19.4 (ADR-0024): may Sync propose tags for Objects the user filed into a Collection by hand? Default true — filing shouldn't cost you the AI, which is the premise of splitting `filed_by_user` off `pinned`. ANDed with the per-Collection `collections.suggest_tags`. Narrower than it reads: `TAG_SPARSE_THRESHOLD = 2` already excludes any Object with 2+ tags, and an explicit Pin silences suggestions on its own
   importTagKeys: string[];      // v0.14: frontmatter keys mapped to tags at Obsidian import, default ["group","project","area","category","topic"]; empty list disables mapping
   aiDataDir: string | null;     // v0.14.5: root for AI artifacts (models/, bin/); null = app_data_dir default. Set by first-run's AI-storage step or Settings' "Change…"/"Reset to default" (`set_ai_data_dir`, which moves the existing files rather than requiring a re-download)
   shortcuts: Record<string, string>; // v0.16: keyboard-shortcut OVERRIDES only (action id → combo, e.g. {"nav.settings":"Ctrl+9"}); {} = every shortcut at its shipped default

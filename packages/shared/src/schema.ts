@@ -31,7 +31,15 @@ export interface TesseractObject {
   createdAt: number;
   modifiedAt: number;
   primaryCollectionId: string | null;
-  pinned: boolean;        // Sync-classification pin (ADR-0002)
+  // v0.19.4 (ADR-0024): the user pressed Pin. Sync ignores this Object entirely.
+  // Narrowed in v0.19.4 — filing and tagging used to write it too, which is what made
+  // it unavoidable. `setPinned` is now its only writer.
+  pinned: boolean;
+  // v0.19.4 (ADR-0024): the user chose this Object's Collection by hand. Sync won't
+  // re-file it, and that is ALL this stops — it still feeds centroids, still gets tag
+  // suggestions, still gets arranged by its box. Cleared when the Object leaves the
+  // Collection, which is what hands it back to Sync. Desktop-only, like `boxPlaced`.
+  filedByUser?: boolean;
   // v0.19.1 (ADR-0023): the user pinned this card inside its Collection box, so the
   // box holds its position and sizes around it instead of flowing it into the grid.
   // Desktop-only — a box is an Inbox rendering (D14) and mobile has no canvas, so
@@ -99,6 +107,10 @@ export interface Collection {
   createdBy: 'user' | 'sync';
   createdAt: number;
   canvasBox: { x: number; y: number; w: number; h: number } | null;
+  // v0.19.4 (ADR-0024): may Sync propose tags for Objects filed into this Collection?
+  // Per-Collection override of the Vault-wide `suggestTagsForFiled`; both must be on.
+  // Optional so mobile rows, which never carry it, still satisfy the type.
+  suggestTags?: boolean;
 }
 
 // v0.9 D7/D8 revision: 'search_results'/'saved_search' never became real rows —

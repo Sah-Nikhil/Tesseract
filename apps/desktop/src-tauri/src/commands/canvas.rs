@@ -201,6 +201,7 @@ fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
         created_by: row.get(2)?,
         created_at: row.get(3)?,
         canvas_box,
+        suggest_tags: row.get::<_, i64>(8)? != 0,
     })
 }
 
@@ -321,7 +322,7 @@ pub(crate) fn list_collections_core(conn: &Connection) -> Result<Vec<Collection>
     let mut stmt = conn
         .prepare(
             "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h FROM collections",
+             canvas_box_w, canvas_box_h, suggest_tags FROM collections",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -407,7 +408,7 @@ pub fn create_collection(
         .map_err(|e| e.to_string())?;
         c.query_row(
             "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h FROM collections WHERE id = ?1",
+             canvas_box_w, canvas_box_h, suggest_tags FROM collections WHERE id = ?1",
             [&id],
             row_to_collection,
         )
@@ -440,6 +441,27 @@ pub fn rename_collection(state: State<AppState>, id: String, name: String) -> Re
     conn!(state, c => {
         c.execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, id])
             .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+/// v0.19.4 (ADR-0024): the per-Collection half of the tag-suggestion switch.
+///
+/// Silences Sync's tag proposals for Objects filed into this Collection without
+/// touching the Vault-wide setting — one busy box shouldn't force a global choice.
+/// ANDed with `VaultConfig.suggest_tags_for_filed`; both must be on.
+#[tauri::command]
+pub fn set_collection_suggest_tags(
+    state: State<AppState>,
+    id: String,
+    suggest: bool,
+) -> Result<(), String> {
+    conn!(state, c => {
+        c.execute(
+            "UPDATE collections SET suggest_tags = ?1 WHERE id = ?2",
+            params![suggest as i64, id],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -660,8 +682,14 @@ pub(crate) fn layout_box(conn: &Connection, collection_id: &str) -> Result<(), S
 }
 
 /// The single write path for canvas membership: set (or clear) the Primary Collection
-/// and ALWAYS pin (ADR-0002 / D7 — manual intent opts out of future Sync, even when
-/// dragged out of a box).
+/// and record that the *user* chose it (`filed_by_user`), so Sync leaves the
+/// membership alone (ADR-0024).
+///
+/// v0.19.4: this used to write `pinned = 1` unconditionally, which was the bug.
+/// Clearing a membership — dragging a card OUT of a box — went through here too, so
+/// it produced `pinned = 1, primary_collection_id = NULL`: an Object in no box that
+/// Sync was permanently forbidden from touching. There was no way back short of
+/// finding it and un-pinning it by hand. `pinned` now moves only in `set_pinned`.
 pub(crate) fn assign_to_collection_core(
     conn: &Connection,
     object_id: &str,
@@ -683,17 +711,19 @@ pub(crate) fn assign_to_collection_core(
     let changed = previous.as_deref() != collection_id;
 
     // v0.19.1: filing hands the card's LAYOUT to the box (`box_placed = 0`), so the
-    // pass below can flow it into the grid. `pinned` stays 1 for membership - it is
-    // what stops the next Sync re-filing the card straight back out of the box you
-    // just dropped it in (ADR-0002/D7).
+    // pass below can flow it into the grid. Only ONE gesture sets `box_placed`:
+    // pinning (`set_pinned`). v0.19 also set it from any drag that ended inside the
+    // box, which the user rejected - a drag is how you move a card, not how you make
+    // a claim about it.
     //
-    // The two are separate columns because they answer different questions, but only
-    // ONE gesture now sets `box_placed`: pinning (`set_pinned`). v0.19 also set it
-    // from any drag that ended inside the box, which the user rejected - a drag is
-    // how you move a card, not how you make a claim about it.
+    // v0.19.4 (ADR-0024): `filed_by_user` tracks membership and follows the
+    // membership exactly - 1 when filing into a Collection, 0 when clearing it. That
+    // symmetry is the whole fix: dragging a card out of a box now RESTORES it to
+    // Sync's control instead of stranding it. `pinned` is not touched here at all.
     conn.execute(
-        "UPDATE objects SET primary_collection_id = ?1, pinned = 1, box_placed = 0 WHERE id = ?2",
-        params![collection_id, object_id],
+        "UPDATE objects SET primary_collection_id = ?1, filed_by_user = ?2, box_placed = 0 \
+         WHERE id = ?3",
+        params![collection_id, collection_id.is_some() as i64, object_id],
     )
     .map_err(|e| e.to_string())?;
 
@@ -806,7 +836,7 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
     let mut stmt = conn
         .prepare(
             "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h FROM collections \
+             canvas_box_w, canvas_box_h, suggest_tags FROM collections \
              ORDER BY (created_by != 'user'), name",
         )
         .map_err(|e| e.to_string())?;
@@ -912,18 +942,27 @@ pub fn merge_collections(state: State<AppState>, loser_id: String, survivor_id: 
     conn!(state, c => { merge_collections_core(c, &loser_id, &survivor_id) })
 }
 
-/// v0.8 D3: delete a Collection. `unpin_members` ON (default) clears both
-/// `primary_collection_id` and `pinned` so the next Sync re-files them; OFF clears
-/// only the membership, leaving members pinned-loose (Sync will never touch them).
+/// v0.8 D3: delete a Collection. `unpin_members` ON (default) also clears the members'
+/// explicit `pinned`, so a card the user had pinned inside this box goes back to being
+/// fully Sync-managed; OFF leaves each member's own Pin as they set it.
+///
+/// v0.19.4 (ADR-0024): `filed_by_user` is cleared in BOTH branches. It means "the user
+/// filed this Object into *this* Collection", and the Collection is being deleted — the
+/// claim has nothing left to refer to. Keeping it would recreate the pinned-loose
+/// stranding this release exists to remove, just under a different column. `unpin_members`
+/// therefore now only governs `pinned`, which is the one thing that is genuinely the
+/// user's separate decision.
 pub(crate) fn delete_collection_core(conn: &Connection, id: &str, unpin_members: bool) -> Result<(), String> {
     if unpin_members {
         conn.execute(
-            "UPDATE objects SET primary_collection_id = NULL, pinned = 0 WHERE primary_collection_id = ?1",
+            "UPDATE objects SET primary_collection_id = NULL, filed_by_user = 0, pinned = 0, \
+             box_placed = 0 WHERE primary_collection_id = ?1",
             [id],
         )
     } else {
         conn.execute(
-            "UPDATE objects SET primary_collection_id = NULL WHERE primary_collection_id = ?1",
+            "UPDATE objects SET primary_collection_id = NULL, filed_by_user = 0 \
+             WHERE primary_collection_id = ?1",
             [id],
         )
     }
@@ -1665,18 +1704,35 @@ mod tests {
 
         let obj = fetch_one(&v.conn, &object_id).unwrap();
         assert_eq!(obj.primary_collection_id.as_deref(), Some(coll_id.as_str()));
-        assert!(obj.pinned, "ADR-0002/D7: manual assignment always pins");
+        assert!(obj.filed_by_user, "ADR-0024: manual assignment claims the membership");
+        assert!(!obj.pinned, "ADR-0024: ...but filing is not pinning — only set_pinned pins");
     }
 
+    /// v0.19.4 (ADR-0024): the headline fix. Dragging a card out of a box used to
+    /// leave it `pinned = 1` with no Collection — in no box and permanently invisible
+    /// to Sync, with no way back except finding it and un-pinning it by hand. Clearing
+    /// a membership now RESTORES the card to Sync's control.
     #[test]
-    fn v0_3_assign_to_collection_none_clears_membership_but_still_pins() {
+    fn v0_19_4_assign_to_collection_none_returns_the_card_to_sync() {
         let v = TestVault::new();
         let object_id = make_object(&v.conn, "note", "A");
+        let coll_id = Uuid::now_v7().to_string();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, 'Box', 'user', 0)",
+                [&coll_id],
+            )
+            .unwrap();
+
+        assign_to_collection_core(&v.conn, &object_id, Some(&coll_id)).unwrap();
+        assert!(fetch_one(&v.conn, &object_id).unwrap().filed_by_user);
+
         assign_to_collection_core(&v.conn, &object_id, None).unwrap();
 
         let obj = fetch_one(&v.conn, &object_id).unwrap();
         assert_eq!(obj.primary_collection_id, None);
-        assert!(obj.pinned, "dragging out of a box is still manual intent — pins (D7)");
+        assert!(!obj.filed_by_user, "leaving the box drops the user's claim on the membership");
+        assert!(!obj.pinned, "and it must NOT be left pinned-loose — that was the bug");
     }
 
     #[test]
@@ -2333,10 +2389,14 @@ mod tests {
         assert_eq!(box_wh(&v.conn, "c1"), (config::MIN_BOX_W, config::MIN_BOX_H));
     }
 
-    /// Filing pins MEMBERSHIP (so Sync can't re-file it) but leaves LAYOUT to the box.
-    /// That combination is why the two flags are separate columns.
+    /// Filing claims MEMBERSHIP (so Sync can't re-file it) but leaves LAYOUT to the
+    /// box. That combination is why the flags are separate columns.
+    ///
+    /// v0.19.4 (ADR-0024): the membership claim is `filed_by_user`, not `pinned` —
+    /// filing must not also silence tag suggestions or strand the card if it later
+    /// leaves the box.
     #[test]
-    fn v0_19_1_filing_pins_membership_but_not_position() {
+    fn v0_19_1_filing_claims_membership_but_not_position() {
         let v = TestVault::new();
         ensure_inbox(&v.conn).unwrap();
         make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
@@ -2347,9 +2407,14 @@ mod tests {
 
         assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
 
-        let pinned: i64 =
-            v.conn.query_row("SELECT pinned FROM objects WHERE id = ?1", [&obj], |r| r.get(0)).unwrap();
-        assert_eq!(pinned, 1, "Sync must not re-file a hand-placed card (ADR-0002/D7)");
+        let (pinned, filed): (i64, i64) = v
+            .conn
+            .query_row("SELECT pinned, filed_by_user FROM objects WHERE id = ?1", [&obj], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(filed, 1, "Sync must not re-file a hand-placed card (ADR-0002/D7)");
+        assert_eq!(pinned, 0, "ADR-0024: but filing alone never pins");
         assert_eq!(placed_flag(&v.conn, &obj), 0, "but the box owns where it sits");
         assert_eq!(
             pos_of(&v.conn, &obj),
