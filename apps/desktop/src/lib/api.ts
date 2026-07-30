@@ -440,6 +440,11 @@ export interface VaultConfig {
   // v0.19.7 D4: has the one-time "still running in the tray" notification fired?
   // Written by the Rust close handler, not by any control.
   closeToTrayNoticeShown: boolean;
+  // v0.19.7 D2b: has the user been *asked* whether ✕ should keep the app running?
+  // Set by FirstRun either way it was left, or by the prompt on the first Phone sync
+  // enable — whichever comes first. Distinct from closeToTrayNoticeShown: this one
+  // records the question, that one records the after-the-fact explanation.
+  closeToTrayPromptShown: boolean;
 }
 
 export interface SettingsPatch {
@@ -455,6 +460,7 @@ export interface SettingsPatch {
   closeToTray?: boolean; // v0.19.7 D2, ADR-0026
   startMinimized?: boolean; // v0.19.7 D9
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
+  closeToTrayPromptShown?: boolean; // v0.19.7 D2b
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");

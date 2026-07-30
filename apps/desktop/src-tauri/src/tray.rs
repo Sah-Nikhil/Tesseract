@@ -8,9 +8,9 @@
 //! toggles, never later. Close-to-tray without a tray icon is an unkillable
 //! invisible process, and start-hidden without one is worse.
 
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The argument the login registration passes (`tauri-plugin-autostart`'s
 /// convention). Its *presence* only means "this launch came from login" — whether
@@ -59,8 +59,16 @@ pub fn show_main_window(app: &AppHandle) {
 /// skipped `RunEvent::Exit` would re-create exactly that.
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "tray_open", "Open Tesseract", true, None::<&str>)?;
+    // Run Sync from the tray (v0.19.7 follow-up). The point of the tray is that the
+    // app is useful with no window; a Sync you can only trigger from the Board is a
+    // reason to open one. Deliberately between Open and Quit, and separated from
+    // Quit so the destructive item isn't adjacent to a routine one.
+    let sync = MenuItem::with_id(app, "tray_sync", "Run Sync", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "tray_quit", "Quit Tesseract", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &sync, &PredefinedMenuItem::separator(app)?, &quit],
+    )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Tesseract")
@@ -70,6 +78,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_open" => show_main_window(app),
+            "tray_sync" => run_sync_from_tray(app),
             "tray_quit" => app.exit(0),
             _ => {}
         })
@@ -92,6 +101,122 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
     builder.build(app)?;
     Ok(())
+}
+
+/// The event the frontend listens for after a tray-triggered Sync.
+///
+/// It exists for **cache invalidation**, not for the message: a Sync files cards into
+/// boxes, renames Collections and adds tags, so an open Board that didn't hear about
+/// it is showing a stale canvas with no indication. Every other Sync entry point
+/// invalidates the query cache from the caller; this one has no caller in the
+/// frontend, so it has to say so.
+pub const SYNC_FINISHED_EVENT: &str = "tray-sync-finished";
+
+/// Payload for [`SYNC_FINISHED_EVENT`].
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraySyncResult {
+    /// Human-readable one-liner — the same summary the Board's toast shows.
+    pub message: String,
+    /// Did an OS notification already deliver `message`? The window being hidden is
+    /// exactly when the frontend can't, so the two routes are mutually exclusive and
+    /// the frontend skips its toast when this is true. Without it, running Sync from
+    /// the tray with the window open would say the same thing twice, and running it
+    /// with the window hidden would say it zero times.
+    pub notified: bool,
+}
+
+/// The one-line Sync summary, worded to match `Board.tsx`'s toast.
+///
+/// Pure so it can be tested without a Vault, a model or a window. Two Sync surfaces
+/// disagreeing about what a pass did is the kind of drift that makes a report
+/// unreadable — if the Board's wording changes, this is the other half.
+pub fn sync_summary_line(s: &crate::sync::SyncSummary) -> String {
+    let gen = if s.generative_skipped {
+        " · AI naming/tags skipped (model not installed)".to_string()
+    } else {
+        format!(" · {} named · {} tagged", s.named, s.tagged)
+    };
+    let cleaned = if s.collections_cleaned > 0 {
+        format!(" · {} empty collection cleaned up", s.collections_cleaned)
+    } else {
+        String::new()
+    };
+    // v0.19.5: the one number that says "this pass was blind to N cards". Last, and
+    // only when non-zero — that is the state that needs explaining.
+    let waiting = if s.awaiting_embedding > 0 {
+        format!(" · {} still waiting to be embedded", s.awaiting_embedding)
+    } else {
+        String::new()
+    };
+    format!(
+        "{} embedded · {} filed · {} new · {} loose · {} pinned untouched{gen}{cleaned}{waiting}",
+        s.embedded, s.filed, s.new_clusters, s.loose, s.pinned_untouched
+    )
+}
+
+/// Turn a `run_sync` error into something worth reading in a notification.
+///
+/// Pure, and deliberately only special-cases the two failures the *tray* can actually
+/// provoke — everything else passes through verbatim rather than being flattened into
+/// a friendly lie. The unreviewed-imports gate (v0.13 D9) matters most: the Board
+/// answers it with a dialog offering to override, and the tray has nowhere to put
+/// one, so the only useful thing it can say is "open the app".
+pub fn sync_error_line(err: &str) -> String {
+    if err.contains("vault not initialized") {
+        "No Vault is open yet — open Tesseract to set one up.".into()
+    } else if err.contains("sync already running") {
+        "Sync is already running.".into()
+    } else if err.contains("unreviewed import") {
+        "Sync is waiting on an import review — open Tesseract to approve it.".into()
+    } else {
+        format!("Sync failed: {err}")
+    }
+}
+
+/// Tray → Run Sync. Spawns onto the async runtime because the menu handler is sync
+/// and a full pass can take minutes (a cold model, a full embedding drain); blocking
+/// here would freeze the menu and, with it, the Quit item.
+///
+/// `allow_unreviewed_imports: None` on purpose — the override is a decision that needs
+/// a dialog, and `sync_error_line` redirects the user to the window for it rather than
+/// silently choosing on their behalf.
+pub fn run_sync_from_tray(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let message = match crate::sync::run_sync(app.clone(), None).await {
+            Ok(summary) => sync_summary_line(&summary),
+            Err(e) => sync_error_line(&e),
+        };
+        report_sync(&app, message);
+    });
+}
+
+/// Deliver a tray Sync's outcome by whichever route the user can actually see.
+///
+/// Same reasoning as D4: a `toast()` drawn inside a hidden window is not a message.
+/// So the OS notification fires only when the window isn't visible, and the event
+/// always fires — because the cache needs invalidating either way.
+fn report_sync(app: &AppHandle, message: String) {
+    use tauri_plugin_notification::NotificationExt;
+
+    let visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+
+    let mut notified = false;
+    if !visible {
+        notified = app
+            .notification()
+            .builder()
+            .title("Tesseract — Sync finished")
+            .body(&message)
+            .show()
+            .is_ok();
+    }
+
+    let _ = app.emit(SYNC_FINISHED_EVENT, TraySyncResult { message, notified });
 }
 
 /// The ✕ handler (D2). Returns `true` when the window should be hidden instead of
@@ -199,6 +324,70 @@ mod tests {
     fn v0_19_7_wants_minimized_does_not_match_a_longer_flag() {
         assert!(!wants_minimized(["--minimized-window"]));
         assert!(!wants_minimized(["--not-minimized"]));
+    }
+
+    fn summary(embedded: usize, filed: usize, awaiting: usize) -> crate::sync::SyncSummary {
+        crate::sync::SyncSummary {
+            embedded,
+            filed,
+            new_clusters: 0,
+            loose: 0,
+            pinned_untouched: 0,
+            awaiting_embedding: awaiting,
+            named: 2,
+            tagged: 3,
+            generative_skipped: false,
+            collections_cleaned: 0,
+        }
+    }
+
+    /// The tray's summary must read the same as the Board's toast — two Sync surfaces
+    /// describing the same pass differently is how a report stops being trustworthy.
+    #[test]
+    fn v0_19_7_tray_sync_summary_matches_the_board_wording() {
+        let line = sync_summary_line(&summary(5, 2, 0));
+        assert_eq!(
+            line,
+            "5 embedded · 2 filed · 0 new · 0 loose · 0 pinned untouched · 2 named · 3 tagged"
+        );
+    }
+
+    /// v0.19.5's blind-spot counter is appended only when non-zero — that is the
+    /// state that needs explaining, and a trailing "· 0 still waiting" on every
+    /// healthy pass would train the reader to skip the end of the line.
+    #[test]
+    fn v0_19_7_tray_sync_summary_appends_awaiting_only_when_nonzero() {
+        assert!(!sync_summary_line(&summary(1, 1, 0)).contains("waiting to be embedded"));
+        assert!(sync_summary_line(&summary(1, 1, 4)).ends_with("· 4 still waiting to be embedded"));
+    }
+
+    #[test]
+    fn v0_19_7_tray_sync_summary_reports_a_missing_generative_model() {
+        let mut s = summary(0, 0, 0);
+        s.generative_skipped = true;
+        let line = sync_summary_line(&s);
+        assert!(line.contains("AI naming/tags skipped"));
+        assert!(!line.contains("named"), "the counts are meaningless when it was skipped");
+    }
+
+    /// The tray cannot offer the import-review override dialog the Board does, so the
+    /// only honest thing it can say is "open the app" — not a silent override, and
+    /// not a raw error the user can't act on.
+    #[test]
+    fn v0_19_7_tray_sync_errors_point_at_the_window_when_it_cannot_ask() {
+        assert!(sync_error_line("2 unreviewed import placements").contains("open Tesseract"));
+        assert!(sync_error_line("vault not initialized").contains("open Tesseract"));
+        assert_eq!(sync_error_line("sync already running"), "Sync is already running.");
+    }
+
+    /// Anything unrecognised passes through verbatim. A friendly catch-all would turn
+    /// a real failure into a shrug.
+    #[test]
+    fn v0_19_7_tray_sync_passes_unknown_errors_through() {
+        assert_eq!(
+            sync_error_line("database is locked"),
+            "Sync failed: database is locked"
+        );
     }
 
     /// Plan §7: the autostart permission is granted in the capability file.

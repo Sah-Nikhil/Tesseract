@@ -69,15 +69,34 @@ pub fn run() {
     builder
         .manage(AppState::new())
         .setup(|app| {
+            // D1: the tray is built before anything decides whether to show a window,
+            // because **every** way of withholding the window depends on it existing.
+            // Its failure is caught, never propagated — `tray_ok` then disarms both
+            // the start-hidden path below and the ✕ handler further down. An app with
+            // no window and no tray icon is a Task Manager job, which is the exact
+            // outcome D1 exists to prevent.
+            let tray_ok = match tray::build(&app.handle().clone()) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("[tesseract] tray icon unavailable ({e}); ✕ will quit as usual");
+                    false
+                }
+            };
+
             // v0.19.7: the window is `"visible": false` in tauri.conf.json so a
             // start-hidden login launch never flashes a window before hiding it.
-            // Everything else must therefore show it, and this runs before anything
-            // fallible below so a later error can't leave the app with no window.
+            // Everything else must therefore show it.
             //
             // D9/D10: `--minimized` alone is not enough — it only says the launch came
             // from login. The preference is `start_minimized`, so turning it off takes
             // effect on the next login without re-registering autostart.
-            let start_hidden = tray::wants_minimized(std::env::args())
+            //
+            // `&& tray_ok`: a start-hidden launch with no tray icon would leave the
+            // user with a running process they cannot see, reach, or quit. Showing the
+            // window instead is a visible failure, which is the better one — and the
+            // console line above says why.
+            let start_hidden = tray_ok
+                && tray::wants_minimized(std::env::args())
                 && vault::read_config(&app.handle().clone())
                     .map(|c| c.start_minimized)
                     .unwrap_or(false);
@@ -86,18 +105,6 @@ pub fn run() {
                     let _ = win.show();
                 }
             }
-
-            // D1: the tray is built here, in the same phase as the toggles that
-            // depend on it. If it fails, `tray_ok` is false and the ✕ handler below
-            // refuses to hide — an app with no tray icon and no window would be a
-            // Task Manager job.
-            let tray_ok = match tray::build(&app.handle().clone()) {
-                Ok(()) => true,
-                Err(e) => {
-                    eprintln!("[tesseract] tray icon unavailable ({e}); ✕ will quit as usual");
-                    false
-                }
-            };
 
             // D2: ✕ hides to the tray when the user asked for it, and quits exactly
             // as it always has when they didn't.

@@ -62,8 +62,21 @@ export default function FirstRun() {
         // — that command already creates the Vault, the attachments folder, the AI
         // folder, opens the DB and writes the first config; it has enough jobs. The
         // config it just wrote is on disk by the time this runs.
+        //
+        // `closeToTrayPromptShown` is set whichever way the switch was left: the
+        // question *was* asked here, and leaving it off is an answer. That is what
+        // stops the first-Phone-sync-enable prompt asking the same thing a second
+        // time — D2b is "whichever comes first, once", not "both".
+        //
+        // Only on the platforms where the switch is rendered (D17). On macOS nothing
+        // was asked, so nothing is recorded.
         onSuccess: () => {
-          if (keepRunning) void api.updateSettings({ closeToTray: true });
+          if (supportsCloseToTray) {
+            void api.updateSettings({
+              closeToTray: keepRunning,
+              closeToTrayPromptShown: true,
+            });
+          }
         },
       },
     );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Lightbulb, Pin, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Lightbulb, Link2, Pin, PinOff, X } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,14 +22,117 @@ import * as api from "../lib/api";
 import { setPinned as apiSetPinned } from "../lib/api";
 import { objectLabel, searchObjects } from "../lib/search";
 import AudioPlayer from "./AudioPlayer";
+import TypeIcon from "./TypeIcon";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
+import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
+import { cn, nativeControl } from "../lib/utils";
 
-const RELATIONSHIP_TYPES: RelationshipType[] = [
-  "relatedTo",
-  "partOf",
-  "blocks",
-  "duplicateOf",
-  "mentions",
-];
+// The five <SelectItem>s both dropdowns in this file offer. Identical in each, so
+// they are built once — the difference between the two is only the trigger.
+const relationshipItems = RELATIONSHIP_TYPES.map((t) => (
+  <SelectItem key={t} value={t} className="text-[12.5px]">
+    {relationshipLabel(t)}
+  </SelectItem>
+));
+
+/* ------------------------------------------------------------------ panel kit
+
+   The Inspector's own miniature layout system, modelled on t3code's
+   `settingsLayout.tsx` (SettingsSection / SettingsRow) and scaled down one step
+   because this is a 320px rail, not a 1024px settings page.
+
+   The rule it encodes, and the reason the panel used to read as flat: a section
+   is a *foreground-weight heading* with a count and an action beside it — not an
+   11px uppercase micro-label. Uppercase muted labels give every level of the
+   hierarchy the same visual weight, so nothing looks like a heading and nothing
+   looks like a control. `.section-label` (global.css) is still right for the
+   screens that use it as a column caption; it was wrong as this panel's only
+   structural device. */
+
+// A card is the panel's one unit of depth: border + card fill + hairline shadow.
+// Everything else sits flat on the rail, so a card actually means something.
+const panelCard = "rounded-xl border bg-card shadow-xs";
+
+// Absent content is muted *and* smaller than real content — an empty state should
+// not compete with a filled one for attention.
+const emptyNote = "text-[11.5px] text-muted-foreground/70";
+
+// Icon-only affordance small enough to sit inside a tag pill or a relationship row,
+// where even Button's `icon-xs` (24px) would stretch the line.
+const miniButton =
+  "inline-flex items-center justify-center rounded-sm text-muted-foreground outline-none " +
+  "transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+// Destructive affordances hide until the row is hovered (or the button itself is
+// focused, so the keyboard path is unaffected). With four relationships on screen,
+// always-on ✕ glyphs were most of the panel's visual noise.
+//
+// Only for a **full-width** row, where the hidden button still has its own column at
+// the right edge and hiding it leaves no visible hole. A shrink-to-fit element (the tag
+// pill) must NOT use this: `opacity-0` still occupies layout, so the pill renders with
+// ~20px of dead space after the tag name. That was the first cut, and it looked broken.
+const revealOnRowHover =
+  "opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100";
+
+// SelectTrigger's height is variant-scoped (`data-[size=sm]:h-8`), which compiles to a
+// two-class selector — a plain `h-7` in className loses on specificity and is silently
+// dropped, leaving a 32px control next to a 28px Input. Override the *variant*, not the
+// utility. Same story for the chevron: it ships a hardcoded `size-4`, so shrinking it
+// needs `!` (twMerge can't reconcile classes on two different elements).
+const triggerH7 = "data-[size=sm]:h-7 w-full rounded-lg py-0 text-[12.5px] [&>svg]:size-3.5!";
+
+// A list row that is itself a target: bleeds into the panel's padding so the
+// highlight reads as full-width, the way the reference sidebars do.
+const listRow =
+  "group/row -mx-2 flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60";
+
+function Section({
+  title,
+  count,
+  action,
+  children,
+}: {
+  title: string;
+  /** Rendered as a pill beside the heading. Pass only when a total is meaningful. */
+  count?: number;
+  /** Top-right slot — where a section's own verb lives (cf. "Folders  +"). */
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex min-h-6 items-center gap-2">
+        <h3 className="text-[13px] font-semibold tracking-[-0.01em]">{title}</h3>
+        {count !== undefined && count > 0 && (
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-medium text-muted-foreground tabular-nums">
+            {count}
+          </span>
+        )}
+        {action && <div className="ms-auto flex items-center">{action}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+// Label left, value right — the properties-table shape. `tabular-nums` keeps the
+// two dates' digits in the same columns, which is most of why it reads as a table.
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-3 py-2">
+      <span className="shrink-0 text-[11.5px] text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-[12px] font-medium tabular-nums">{children}</span>
+    </div>
+  );
+}
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -38,7 +141,6 @@ function fmtDate(ts: number): string {
     year: "numeric",
   });
 }
-
 
 /**
  * v0.16.1: playback for a Voice Memo's audio, the AAC copy the phone recorded and
@@ -56,18 +158,20 @@ function AudioSection({ object }: { object: TesseractObject }) {
   const audio = (attachmentsQ.data ?? []).find((a) => a.mimeType?.startsWith("audio/"));
   const duration = formatDuration(object.durationMs);
   return (
-    <div>
-      <div className="section-label" style={{ marginBottom: 6 }}>
-        Audio {duration && <span style={{ color: "var(--muted-foreground)" }}>· {duration}</span>}
-      </div>
+    <Section
+      title="Audio"
+      action={
+        duration && <span className="text-[11px] text-muted-foreground tabular-nums">{duration}</span>
+      }
+    >
       {audio ? (
         <AudioPlayer filePath={audio.filePath} fallbackMs={object.durationMs} />
       ) : (
-        <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+        <div className={emptyNote}>
           {attachmentsQ.isLoading ? "Loading…" : "No audio synced for this memo yet."}
         </div>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -106,26 +210,31 @@ function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved:
   };
 
   return (
-    <div>
-      <div className="section-label" style={{ marginBottom: 6 }}>
-        Comment{saving && <span style={{ color: "var(--muted-foreground)" }}> · saving…</span>}
-      </div>
+    <Section
+      title="Comment"
+      action={saving && <span className="text-[11px] text-muted-foreground">Saving…</span>}
+    >
       <textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={save}
         placeholder="Your notes on this link…"
-        rows={4}
-        style={{
-          width: "100%",
-          boxSizing: "border-box",
-          resize: "vertical",
-          fontFamily: "inherit",
-          fontSize: 13,
-          lineHeight: 1.5,
-        }}
+        rows={3}
+        className={cn(
+          nativeControl,
+          // font-sans, not inherit: preflight gives a textarea `font: inherit`, but the
+          // old inline `fontFamily: inherit` was doing that job explicitly. Naming the
+          // token keeps it true if a parent ever sets a different family.
+          //
+          // field-sizing-content grows the box with the text instead of leaving four
+          // empty rows under a one-line remark. Unsupported in WebKit (so macOS keeps
+          // the fixed `rows` + resize handle) — a progressive enhancement, not a
+          // dependency.
+          "field-sizing-content min-h-16 w-full resize-y rounded-lg px-2.5 py-2 font-sans",
+          "text-[12.5px] leading-relaxed placeholder:text-muted-foreground",
+        )}
       />
-    </div>
+    </Section>
   );
 }
 
@@ -142,43 +251,53 @@ function RelRow({
   onDelete: () => void;
   onRetype: (type: RelationshipType) => void;
 }) {
+  const peerTitle = rel.peer.title ?? rel.peer.aiTitle ?? "Untitled";
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "4px 0",
-        fontSize: 13,
-      }}
-    >
+    <div className={listRow}>
       <span
         title={direction === "out" ? "Outgoing" : "Incoming (backlink)"}
-        style={{ display: "inline-flex", color: "var(--muted-foreground)" }}
+        className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
       >
-        {direction === "out" ? <ArrowRight size={13} /> : <ArrowLeft size={13} />}
+        {direction === "out" ? <ArrowUpRight size={12} /> : <ArrowDownLeft size={12} />}
       </span>
-      <select
-        value={rel.type}
-        onChange={(e) => onRetype(e.target.value as RelationshipType)}
-        style={{ fontSize: 11 }}
-      >
-        {RELATIONSHIP_TYPES.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </select>
-      <span
-        onClick={() => onNavigate({ id: rel.peer.id, type: rel.peer.type })}
-        style={{ flex: 1, cursor: "pointer", textDecoration: "underline", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-      >
-        {rel.peer.title ?? rel.peer.aiTitle ?? "Untitled"}
-      </span>
+      <div className="min-w-0 flex-1">
+        <button
+          onClick={() => onNavigate({ id: rel.peer.id, type: rel.peer.type })}
+          title={peerTitle}
+          className="block w-full truncate text-left text-[12.5px] font-medium transition-colors hover:text-accent-text hover:underline"
+        >
+          {peerTitle}
+        </button>
+        {/* The type is data first and editable second, so this trigger wears no
+            permanent frame — it gains one when the pointer enters the *row*, which is
+            what keeps it discoverable without putting a bordered 60px control on every
+            line. `h-auto` and the small text override SelectTrigger's h-8/text-sm;
+            everything else (the themed popup, keyboard nav, the checkmark) is the
+            vendored component's. */}
+        <Select value={rel.type} onValueChange={(v) => onRetype(v as RelationshipType)}>
+          <SelectTrigger
+            size="sm"
+            title="Change relationship type"
+            aria-label="Relationship type"
+            className={cn(
+              // `data-[size=sm]:h-4` and `[&>svg]:size-2.5!`, not `h-4`/`size-2.5` —
+              // see triggerH7 for why the plain utilities are dropped.
+              "-ml-1 mt-px gap-0.5 rounded-sm px-1 py-0 data-[size=sm]:h-4 [&>svg]:size-2.5!",
+              "border-transparent bg-transparent text-[10.5px] text-muted-foreground shadow-none",
+              "transition-colors group-hover/row:border-input hover:text-foreground",
+              "dark:bg-transparent dark:hover:bg-transparent",
+            )}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>{relationshipItems}</SelectContent>
+        </Select>
+      </div>
       <button
         onClick={onDelete}
         title="Remove relationship"
-        style={{ fontSize: 11, display: "inline-flex", alignItems: "center" }}
+        aria-label={`Remove relationship to ${peerTitle}`}
+        className={cn(miniButton, revealOnRowHover, "size-5 shrink-0")}
       >
         <X size={11} />
       </button>
@@ -280,16 +399,30 @@ export default function Inspector({
     if (e.target === e.currentTarget && state === "closed") onExited?.();
   };
 
+  const shell = (children: React.ReactNode) => (
+    <aside
+      aria-label="Inspector"
+      className={cn(inspectorChrome, inspectorAnim)}
+      data-state={state}
+      onAnimationEnd={handleAnimEnd}
+    >
+      {children}
+    </aside>
+  );
+
   if (!object) {
-    return (
-      <aside className={inspectorAnim} data-state={state} onAnimationEnd={handleAnimEnd} style={inspectorStyle}>
-        <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Loading…</div>
-      </aside>
-    );
+    return shell(<div className="p-4 text-[12.5px] text-muted-foreground">Loading…</div>);
   }
 
+  // `invalidateObjectViews`, not `objectQ.refetch()`: pinning is one flag with several
+  // renderings. `set_pinned` also writes `box_placed` (canvas.rs), which changes the
+  // card's pin glyph, whether its box re-grids around it, and whether Sync's next pass
+  // counts it — none of which live in this panel's `["object", id]` query. Refetching
+  // only that left the Inbox card behind the panel showing the old state until its own
+  // 15s poll caught up; every other pin entry point (Board's context menu, Folders)
+  // has always invalidated broadly.
   const togglePin = () =>
-    void apiSetPinned(object.id, !object.pinned).then(() => objectQ.refetch());
+    void apiSetPinned(object.id, !object.pinned).then(() => invalidateObjectViews(qc));
 
   const handleAddTag = () => {
     const name = tagInput.trim();
@@ -301,214 +434,266 @@ export default function Inspector({
     setTagInput("");
   };
 
+  const closeLinker = () => {
+    setLinking(false);
+    setLinkQuery("");
+  };
+
   const linkResults: TesseractObject[] = linking
     ? searchObjects(allObjectsQ.data ?? [], linkQuery, { excludeId: object.id, limit: 8 })
     : [];
 
-  return (
-    <aside className={inspectorAnim} data-state={state} onAnimationEnd={handleAnimEnd} style={inspectorStyle}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <strong className="section-label">Inspector</strong>
-        <button onClick={onClose} title="Close" style={{ display: "inline-flex", alignItems: "center" }}>
-          <X size={13} />
-        </button>
-      </div>
+  const title = object.title ?? object.aiTitle ?? "Untitled";
+  const duration = formatDuration(object.durationMs);
+  const tags = tagsQ.data ?? [];
+  const outgoing = relQ.data?.outgoing ?? [];
+  const incoming = relQ.data?.incoming ?? [];
 
-      <div>
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 600,
-            wordBreak: "break-word",
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-          }}
-        >
-          {object.pinned && <Pin size={13} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
-          <span>{object.title ?? object.aiTitle ?? "Untitled"}</span>
-        </div>
-        <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
-          {object.type}
-          {/* v0.16.1: voice memos only — null for every other type, so nothing renders. */}
-          {formatDuration(object.durationMs) && ` · ${formatDuration(object.durationMs)}`}
-          {" · "}Created {fmtDate(object.createdAt)} · Modified {fmtDate(object.modifiedAt)}
-        </div>
-        <button onClick={togglePin} style={{ marginTop: 8 }}>
-          {object.pinned ? "Un-pin (let Sync manage)" : "Pin (keep here)"}
-        </button>
-        {/* v0.19.4 (ADR-0024): filing and pinning are separate claims now, so the
-            Inspector says which one is in force. Without this the two states are
-            indistinguishable — the card sits in a box either way. */}
-        {object.filedByUser && !object.pinned && (
-          <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 6 }}>
-            Filed here by you — Sync won't move it, but still suggests tags.
+  // v0.19.4 (ADR-0024): filing and pinning are separate claims, so the panel says
+  // which one is in force — without this the two states are indistinguishable, since
+  // the card sits in a box either way. Stated as one sentence under the control
+  // rather than as a second notice below the button (t3code's SettingsRow shape:
+  // the explanation belongs beside the switch, not inside its label).
+  const pinExplainer = object.pinned
+    ? "Pinned — Sync won't move this Object."
+    : object.filedByUser
+      ? "Filed here by you — Sync won't move it, but still suggests tags."
+      : "Sync may re-file this Object.";
+
+  return shell(
+    <>
+      {/* Identity stays put while the rest scrolls: at 320px the metadata below can
+          easily outrun the viewport, and losing "which Object am I editing?" is how
+          you retype a tag onto the wrong card. */}
+      <header className="sticky top-0 z-10 flex items-start gap-2.5 border-b bg-background/95 px-4 py-3 backdrop-blur-sm">
+        <span className="mt-px grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/60 bg-accent-subtle">
+          <TypeIcon type={object.type} size={15} color="var(--accent-text)" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2
+            title={title}
+            className="line-clamp-3 text-[14.5px] leading-snug font-semibold tracking-[-0.015em] wrap-break-word"
+          >
+            {object.pinned && (
+              <Pin size={11} className="mr-1 mb-px inline-block align-baseline text-accent-text" />
+            )}
+            {title}
+          </h2>
+          <div className="mt-0.5 text-[11px] text-muted-foreground capitalize">
+            {object.type.replace(/_/g, " ")}
+            {/* v0.16.1: voice memos only — null for every other type. */}
+            {duration && ` · ${duration}`}
           </div>
-        )}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          onClick={onClose}
+          title="Close"
+          aria-label="Close inspector"
+          className="-mr-1 shrink-0"
+        >
+          <X size={13} />
+        </Button>
+      </header>
+
+      <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
+        {/* Dates and pinning share one card because they answer the same question —
+            "what is the state of this Object?" — and a 320px rail cannot afford a
+            heading over every two rows. */}
+        <div className={cn(panelCard, "divide-y")}>
+          <DetailRow label="Created">{fmtDate(object.createdAt)}</DetailRow>
+          <DetailRow label="Modified">{fmtDate(object.modifiedAt)}</DetailRow>
+          <div className="flex items-start justify-between gap-3 px-3 py-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-[12px] font-medium">Pinning</div>
+              <p className="text-[11.5px] leading-[1.45] text-muted-foreground/80">
+                {pinExplainer}
+              </p>
+            </div>
+            <Button
+              variant={object.pinned ? "secondary" : "outline"}
+              size="xs"
+              onClick={togglePin}
+              className="mt-px shrink-0"
+            >
+              {object.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+              {object.pinned ? "Un-pin" : "Pin"}
+            </Button>
+          </div>
+        </div>
+
         {hasPendingInsight && onOpenInsights && (
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => onOpenInsights(object.id)}
-            style={{
-              marginTop: 8,
-              marginLeft: 8,
-              color: "var(--accent-text)",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-            }}
+            className="w-full justify-start rounded-xl border-accent-border bg-accent-subtle text-[12.5px] text-accent-text hover:bg-accent-subtle/70 dark:bg-accent-subtle"
           >
             <Lightbulb size={13} /> Suggestions available
-          </button>
-        )}
-      </div>
-
-      <AudioSection object={object} />
-
-      <CommentSection
-        object={object}
-        onSaved={() => {
-          void objectQ.refetch();
-          // The card on whichever canvas is behind the panel renders the comment too.
-          invalidateObjectViews(qc);
-        }}
-      />
-
-      <div>
-        <div className="section-label" style={{ marginBottom: 6 }}>Tags</div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
-          {(tagsQ.data ?? []).map((t) => (
-            <span
-              key={t.id}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                background: "var(--secondary)",
-                border: "1px solid var(--border)",
-                borderRadius: 999,
-                padding: "2px 8px",
-                fontSize: 12,
-              }}
-            >
-              {t.name}
-              <button
-                onClick={() =>
-                  // v0.19.4 (ADR-0024): the removal is remembered so Sync can't
-                  // re-add this tag to this Object — worth saying, because it is the
-                  // one lasting effect of the click.
-                  removeTag.mutate(t.id, {
-                    onSuccess: () => showToast("Tag removed · won't be suggested again"),
-                  })
-                }
-                title="Remove tag"
-                style={{ fontSize: 10, lineHeight: 1, display: "inline-flex", alignItems: "center" }}
-              >
-                <X size={10} />
-              </button>
-            </span>
-          ))}
-          {(tagsQ.data ?? []).length === 0 && (
-            <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>No tags.</span>
-          )}
-        </div>
-        <div style={{ display: "flex", gap: 4 }}>
-          <input
-            value={tagInput}
-            onChange={(e) => setTagInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
-            placeholder="Add tag…"
-            style={{ flex: 1, minWidth: 0 }}
-          />
-          <button onClick={handleAddTag}>Add</button>
-        </div>
-      </div>
-
-      <div>
-        <div className="section-label" style={{ marginBottom: 6 }}>Relationships</div>
-        {(relQ.data?.outgoing ?? []).map((r) => (
-          <RelRow
-            key={r.id}
-            rel={r}
-            direction="out"
-            onNavigate={onNavigate}
-            onDelete={() => deleteRel.mutate(r.id)}
-            onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
-          />
-        ))}
-        {(relQ.data?.outgoing.length ?? 0) === 0 && (
-          <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>None.</div>
+          </Button>
         )}
 
-        <div className="section-label" style={{ marginTop: 12, marginBottom: 6 }}>Backlinks</div>
-        {(relQ.data?.incoming ?? []).map((r) => (
-          <RelRow
-            key={r.id}
-            rel={r}
-            direction="in"
-            onNavigate={onNavigate}
-            onDelete={() => deleteRel.mutate(r.id)}
-            onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
-          />
-        ))}
-        {(relQ.data?.incoming.length ?? 0) === 0 && (
-          <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>None.</div>
-        )}
-      </div>
+        <AudioSection object={object} />
 
-      <div>
-        {!linking ? (
-          <button onClick={() => setLinking(true)}>Link to…</button>
-        ) : (
-          <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 8 }}>
-            <input
-              autoFocus
-              value={linkQuery}
-              onChange={(e) => setLinkQuery(e.target.value)}
-              placeholder="Search objects…"
-              style={{ width: "100%", marginBottom: 6, boxSizing: "border-box" }}
-            />
-            <select
-              value={linkType}
-              onChange={(e) => setLinkType(e.target.value as RelationshipType)}
-              style={{ marginBottom: 6, width: "100%" }}
-            >
-              {RELATIONSHIP_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-            <div style={{ maxHeight: 160, overflowY: "auto" }}>
-              {linkResults.map((o) => (
-                <div
-                  key={o.id}
-                  onClick={() => {
-                    createRel.mutate({
-                      from: object.id,
-                      to: o.id,
-                      type: linkType,
-                      origin: "manual_picker",
-                    });
-                    setLinking(false);
-                    setLinkQuery("");
-                  }}
-                  style={{ padding: "4px 6px", cursor: "pointer", fontSize: 13 }}
+        <CommentSection
+          object={object}
+          onSaved={() => {
+            void objectQ.refetch();
+            // The card on whichever canvas is behind the panel renders the comment too.
+            invalidateObjectViews(qc);
+          }}
+        />
+
+        <Section title="Tags" count={tags.length}>
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {tags.map((t) => (
+                <span
+                  key={t.id}
+                  className="group/tag inline-flex items-center gap-1 rounded-md border border-accent-border/60 bg-accent-subtle py-0.5 pr-1 pl-2 text-[11.5px] font-medium text-accent-text"
                 >
-                  {objectLabel(o)}{" "}
-                  <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>{o.type}</span>
-                </div>
+                  {t.name}
+                  <button
+                    onClick={() =>
+                      // v0.19.4 (ADR-0024): the removal is remembered so Sync can't
+                      // re-add this tag to this Object — worth saying, because it is the
+                      // one lasting effect of the click.
+                      removeTag.mutate(t.id, {
+                        onSuccess: () => showToast("Tag removed · won't be suggested again"),
+                      })
+                    }
+                    title="Remove tag"
+                    aria-label={`Remove tag ${t.name}`}
+                    // Always present, just quiet — see revealOnRowHover's note for why
+                    // a pill can't hide it. Muted → full on pill hover, so it stays
+                    // legible as a target without reading as a row of ✕s.
+                    className={cn(
+                      "grid size-3.5 place-items-center rounded-full text-accent-text/50 outline-none",
+                      "transition-colors group-hover/tag:text-accent-text/80",
+                      "hover:bg-accent-border/60 hover:text-accent-text!",
+                      "focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    )}
+                  >
+                    <X size={10} />
+                  </button>
+                </span>
               ))}
-              {linkResults.length === 0 && (
-                <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>No matches.</div>
-              )}
             </div>
-            <button onClick={() => setLinking(false)} style={{ marginTop: 6 }}>
-              Cancel
-            </button>
+          )}
+          <div className="flex gap-1.5">
+            <Input
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
+              placeholder={tags.length ? "Add tag…" : "No tags yet — add one…"}
+              className="h-7 flex-1 rounded-lg text-[12.5px]"
+            />
+            <Button size="xs" onClick={handleAddTag} className="h-7 px-2.5">
+              Add
+            </Button>
           </div>
-        )}
+        </Section>
+
+        <Section
+          title="Relationships"
+          count={outgoing.length}
+          action={
+            !linking && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setLinking(true)}
+                title="Link to another Object"
+                className="-mr-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <Link2 size={12} /> Link
+              </Button>
+            )
+          }
+        >
+          {/* The picker opens under its own section heading rather than at the bottom
+              of the panel, so the verb and its result are in the same place. */}
+          {linking && (
+            <div className={cn(panelCard, "space-y-1.5 p-2 shadow-md")}>
+              <Input
+                autoFocus
+                value={linkQuery}
+                onChange={(e) => setLinkQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && closeLinker()}
+                placeholder="Search objects…"
+                className="h-7 rounded-lg text-[12.5px]"
+              />
+              <Select value={linkType} onValueChange={(v) => setLinkType(v as RelationshipType)}>
+                <SelectTrigger size="sm" aria-label="Relationship type" className={triggerH7}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>{relationshipItems}</SelectContent>
+              </Select>
+              <div className="max-h-44 overflow-y-auto">
+                {linkResults.map((o) => (
+                  <button
+                    key={o.id}
+                    onClick={() => {
+                      createRel.mutate({
+                        from: object.id,
+                        to: o.id,
+                        type: linkType,
+                        origin: "manual_picker",
+                      });
+                      closeLinker();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent"
+                  >
+                    <TypeIcon type={o.type} size={13} />
+                    <span className="min-w-0 flex-1 truncate text-[12.5px]">{objectLabel(o)}</span>
+                    <span className="shrink-0 text-[10.5px] text-muted-foreground capitalize">
+                      {o.type.replace(/_/g, " ")}
+                    </span>
+                  </button>
+                ))}
+                {linkResults.length === 0 && (
+                  <div className={cn(emptyNote, "px-1.5 py-1.5")}>
+                    {linkQuery ? "No matches." : "Type to search."}
+                  </div>
+                )}
+              </div>
+              <Button variant="ghost" size="xs" onClick={closeLinker} className="h-7 w-full">
+                Cancel
+              </Button>
+            </div>
+          )}
+
+          {outgoing.map((r) => (
+            <RelRow
+              key={r.id}
+              rel={r}
+              direction="out"
+              onNavigate={onNavigate}
+              onDelete={() => deleteRel.mutate(r.id)}
+              onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
+            />
+          ))}
+          {outgoing.length === 0 && !linking && (
+            <div className={emptyNote}>Not linked to anything yet.</div>
+          )}
+        </Section>
+
+        <Section title="Backlinks" count={incoming.length}>
+          {incoming.map((r) => (
+            <RelRow
+              key={r.id}
+              rel={r}
+              direction="in"
+              onNavigate={onNavigate}
+              onDelete={() => deleteRel.mutate(r.id)}
+              onRetype={(type) => updateRelType.mutate({ id: r.id, type })}
+            />
+          ))}
+          {incoming.length === 0 && <div className={emptyNote}>Nothing links here.</div>}
+        </Section>
       </div>
-    </aside>
+    </>,
   );
 }
 
@@ -521,15 +706,11 @@ const inspectorAnim =
   "data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-right-4 " +
   "data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:slide-out-to-right-4";
 
-const inspectorStyle: React.CSSProperties = {
-  width: 320,
-  flexShrink: 0,
-  borderLeft: "1px solid var(--border)",
-  padding: 16,
-  overflowY: "auto",
-  display: "flex",
-  flexDirection: "column",
-  gap: 16,
-  height: "100vh",
-  boxSizing: "border-box",
-};
+// w-80 is the 320px the AudioSection comment calls "a 320px metadata rail" — keep the
+// two in step. h-screen + overflow-y-auto makes the panel scroll independently of the
+// screen behind it, which is why it is a fixed height and not h-full.
+//
+// No padding here: the header is sticky and full-bleed, so padding lives on the
+// header and the scrolling body separately.
+const inspectorChrome =
+  "flex h-screen w-80 shrink-0 flex-col overflow-y-auto border-l bg-background";

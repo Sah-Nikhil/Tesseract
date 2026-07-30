@@ -38,6 +38,13 @@ import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -100,11 +107,13 @@ type RetagCollDialog = { collection: CollectionSummary } | null; // v0.14 D10
 function ContentRow({
   object,
   overview,
+  onInspect,
   onOpen,
   onMove,
 }: {
   object: ObjectWithTags;
   overview: { collections: CollectionSummary[]; unfiledCount: number } | undefined;
+  onInspect: () => void;
   onOpen: () => void;
   onMove: (collectionId: string | null) => void;
 }) {
@@ -116,8 +125,15 @@ function ContentRow({
           className="content-row"
           draggable
           onDragStart={(e) => e.dataTransfer.setData(DND_MIME, object.id)}
-          onClick={onOpen}
-          title="Drag to a folder, or right-click to move"
+          // Single click inspects, double click opens — the same split every canvas
+          // card uses (`CanvasSurface`'s `onCardDoubleClick`) and Search's result
+          // cards. Until now this row called `openObject` on the *first* click, so
+          // clicking a Note, Drawing, Voice Memo or Custom Canvas navigated straight
+          // out of the Folder view while clicking any other type opened the Inspector
+          // in place — the same gesture did two different things depending on type.
+          onClick={onInspect}
+          onDoubleClick={onOpen}
+          title="Click to inspect · double-click to open · drag to a folder, or right-click to move"
         >
           <span className="content-row-glyph">
             <TypeIcon type={object.type} />
@@ -170,6 +186,7 @@ function FolderTreeItem({
   onDragOver,
   onDragLeave,
   onDrop,
+  onInspect,
   onOpen,
   onDragStartMember,
   actions,
@@ -183,6 +200,7 @@ function FolderTreeItem({
   onDragOver: (e: React.DragEvent) => void;
   onDragLeave: () => void;
   onDrop: (e: React.DragEvent) => void;
+  onInspect: (o: TesseractObject) => void;
   onOpen: (o: TesseractObject) => void;
   onDragStartMember: (e: React.DragEvent, id: string) => void;
   actions: {
@@ -251,8 +269,12 @@ function FolderTreeItem({
             className="folder-row subfolder"
             draggable
             onDragStart={(e) => onDragStartMember(e, o.id)}
-            onClick={() => onOpen(o)}
-            title="Drag to another folder, or click to open"
+            // Same click split as ContentRow — a nested member row is the third place
+            // this screen renders an Object, and it had the same first-click-navigates
+            // behaviour.
+            onClick={() => onInspect(o)}
+            onDoubleClick={() => onOpen(o)}
+            title="Click to inspect · double-click to open · drag to another folder"
           >
             <span className="folder-glyph">
               <TypeIcon type={o.type} />
@@ -571,6 +593,7 @@ export default function Folders({
                 }}
                 onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
                 onDrop={(e) => dropOnCollection(e, c.id)}
+                onInspect={(o) => setInspectorId(o.id)}
                 onOpen={openObject}
                 onDragStartMember={(e, id) => e.dataTransfer.setData(DND_MIME, id)}
                 actions={{
@@ -673,6 +696,7 @@ export default function Folders({
               key={o.id}
               object={o}
               overview={overview}
+              onInspect={() => setInspectorId(o.id)}
               onOpen={() => openObject(o)}
               onMove={(collectionId) => move(o.id, collectionId)}
             />
@@ -691,15 +715,22 @@ export default function Folders({
               Members move to the survivor; "{mergeCollDialog?.loser.name}" is deleted. Pins are untouched.
             </DialogDescription>
           </DialogHeader>
-          <select value={mergeSurvivorId} onChange={(e) => setMergeSurvivorId(e.target.value)} style={{ width: "100%" }}>
-            {(overview?.collections ?? [])
-              .filter((c) => c.id !== mergeCollDialog?.loser.id)
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-          </select>
+          {/* Default (h-9) trigger, not the dense sm one, to line up with the dialog's
+              default-size Buttons. */}
+          <Select value={mergeSurvivorId} onValueChange={setMergeSurvivorId}>
+            <SelectTrigger aria-label="Survivor Collection" className="w-full">
+              <SelectValue placeholder="Choose a Collection…" />
+            </SelectTrigger>
+            <SelectContent>
+              {(overview?.collections ?? [])
+                .filter((c) => c.id !== mergeCollDialog?.loser.id)
+                .map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
           <DialogFooter>
             <Button variant="outline" onClick={() => setMergeCollDialog(null)}>
               Cancel

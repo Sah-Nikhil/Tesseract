@@ -18,18 +18,18 @@ import {
   useObject,
   useRescanInsights,
 } from "../lib/queries";
+import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
 import { objectLabel } from "../lib/search";
 import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
 import { Button } from "../components/ui/button";
-
-const RELATIONSHIP_TYPES: RelationshipType[] = [
-  "relatedTo",
-  "partOf",
-  "blocks",
-  "duplicateOf",
-  "mentions",
-];
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -229,13 +229,18 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
         ))}
       </div>
       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <select value={type} onChange={(e) => setType(e.target.value as RelationshipType)} style={{ fontSize: 12 }}>
-          {RELATIONSHIP_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+        <Select value={type} onValueChange={(v) => setType(v as RelationshipType)}>
+          <SelectTrigger size="sm" aria-label="Relationship type" className="text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {RELATIONSHIP_TYPES.map((t) => (
+              <SelectItem key={t} value={t} className="text-xs">
+                {relationshipLabel(t)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
           Link
         </Button>

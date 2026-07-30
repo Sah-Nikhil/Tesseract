@@ -157,6 +157,20 @@ pub struct VaultConfig {
     /// Not user-facing. Set once, ever, the first time ✕ hides the window.
     #[serde(default)]
     pub close_to_tray_notice_shown: bool,
+    /// v0.19.7 D2b (second half): has the user been *asked* whether ✕ should keep the
+    /// app running? Distinct from `close_to_tray_notice_shown`, which records the
+    /// notification fired *after* the behaviour was already on — this one records the
+    /// question, and the two fire in opposite orders (ask, then behave; behave, then
+    /// explain).
+    ///
+    /// Set by FirstRun whichever way the switch was left — the question was asked, and
+    /// "no" is an answer — and by the prompt that appears the first time Phone sync is
+    /// enabled. Whichever comes first; never both. D2b's point is that default-off
+    /// costs discoverability, and at FirstRun `server_enabled` is still false, so
+    /// "keep running so your phone can sync" is describing a feature the user hasn't
+    /// set up yet. Enabling Phone sync is the moment that sentence becomes true.
+    #[serde(default)]
+    pub close_to_tray_prompt_shown: bool,
 }
 
 fn default_server_port() -> u16 {
@@ -279,6 +293,9 @@ pub struct SettingsPatch {
     /// still exactly one config write path.
     #[serde(default)]
     pub close_to_tray_notice_shown: Option<bool>,
+    /// v0.19.7 D2b: written by FirstRun and by the first-Phone-sync-enable prompt.
+    #[serde(default)]
+    pub close_to_tray_prompt_shown: Option<bool>,
 }
 
 #[tauri::command]
@@ -323,6 +340,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.close_to_tray_notice_shown {
         cfg.close_to_tray_notice_shown = v;
+    }
+    if let Some(v) = patch.close_to_tray_prompt_shown {
+        cfg.close_to_tray_prompt_shown = v;
     }
     write_config(&app, &cfg)?;
 
@@ -442,6 +462,12 @@ pub fn choose_vault(
         close_to_tray: false,
         start_minimized: false,
         close_to_tray_notice_shown: false,
+        // FirstRun sets this immediately after, on the platforms where the switch is
+        // rendered. A fresh Vault on macOS therefore stays `false` and will get the
+        // prompt on first Phone-sync enable — except the prompt is Windows-only too,
+        // so in practice macOS is never asked. Correct for now: ✕ there still quits
+        // (ADR-0026), so there is nothing to ask about until phase 3.
+        close_to_tray_prompt_shown: false,
     };
     write_config(&app, &cfg)?;
 
@@ -684,6 +710,52 @@ mod tests {
         assert!(!cfg.close_to_tray, "an old config must keep ✕ quitting");
         assert!(!cfg.start_minimized);
         assert!(!cfg.close_to_tray_notice_shown);
+        // D2b: a Vault that predates this phase has never been asked, so it is
+        // eligible for the prompt the next time Phone sync is enabled. Defaulting
+        // this to *true* would silently swallow the only ask an existing install
+        // ever gets.
+        assert!(!cfg.close_to_tray_prompt_shown);
+    }
+
+    /// v0.19.7 D2b: the "asked" flag and the "explained" flag are separate, and
+    /// setting one must not set the other. They fire in opposite orders — the prompt
+    /// asks *before* the behaviour is on, the notification explains *after* it has
+    /// already happened — so collapsing them into one bool would mean either the
+    /// prompt suppresses the notification for someone who said yes, or the
+    /// notification suppresses the prompt for someone who was never asked.
+    #[test]
+    fn v0_19_7_prompt_and_notice_flags_are_independent() {
+        let asked: SettingsPatch =
+            serde_json::from_str(r#"{"closeToTrayPromptShown":true}"#).unwrap();
+        assert_eq!(asked.close_to_tray_prompt_shown, Some(true));
+        assert!(asked.close_to_tray_notice_shown.is_none());
+
+        let explained: SettingsPatch =
+            serde_json::from_str(r#"{"closeToTrayNoticeShown":true}"#).unwrap();
+        assert_eq!(explained.close_to_tray_notice_shown, Some(true));
+        assert!(explained.close_to_tray_prompt_shown.is_none());
+    }
+
+    /// v0.19.7 D2b: declining the prompt still records that it was asked. Otherwise
+    /// "Not now" means "ask me again every time I toggle Phone sync", which is the
+    /// behaviour a one-time prompt exists to avoid.
+    #[test]
+    fn v0_19_7_declining_the_prompt_still_marks_it_asked() {
+        let mut cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"closeToTrayPromptShown":true}"#).unwrap();
+
+        // The shape `update_settings` applies, without needing an AppHandle.
+        if let Some(v) = patch.close_to_tray_prompt_shown {
+            cfg.close_to_tray_prompt_shown = v;
+        }
+        if let Some(v) = patch.close_to_tray {
+            cfg.close_to_tray = v;
+        }
+
+        assert!(cfg.close_to_tray_prompt_shown, "declining is still an answer");
+        assert!(!cfg.close_to_tray, "declining must not turn the behaviour on");
     }
 
     /// v0.19.7: both switches round-trip through `SettingsPatch`, and an absent

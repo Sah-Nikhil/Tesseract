@@ -853,8 +853,21 @@ Autostart alone is undone by the first ✕, which is most days.
 
 - [x] **A tray icon, built in this phase and not a later one** (D1) — Open and Quit
   in the menu, left-click restores. Every other decision here degrades without it:
-  close-to-tray with no icon is an unkillable invisible process. If the tray fails to
-  build, ✕ refuses to hide and quits as usual rather than stranding the app
+  close-to-tray with no icon is an unkillable invisible process. **The tray is built
+  before anything decides whether to show a window**, and `tray_ok` disarms *both*
+  ways of withholding one: ✕ quits as usual, and a `--minimized` login launch shows
+  the window anyway. (The first cut only guarded ✕ — a start-hidden launch with a
+  failed tray would have left a process the user could not see, reach or quit, which
+  is precisely what D1 exists to prevent. Caught in the post-build audit.)
+- [x] **The tray menu can Run Sync** — added after the phase, on the same premise as
+  the rest of it: if the app is useful with no window, a Sync you can only reach from
+  the Board is a reason to open one. Reported by OS notification when the window is
+  hidden and by a toast when it isn't, never both (`TraySyncResult.notified`), and it
+  emits `tray-sync-finished` **either way** so an open Board doesn't keep rendering
+  the pre-Sync canvas — every other Sync entry point invalidates the query cache from
+  its own caller, and this one has none. The import-review gate (v0.13 D9) needs a
+  dialog the tray can't show, so that error redirects to the window rather than
+  silently overriding
 - [x] **`close_to_tray`, default off** (D2) — ✕ hides the window; the REST server, the
   job drain and the model slots keep running. Off means the behaviour only ever
   appears because someone asked for it
@@ -866,10 +879,16 @@ Autostart alone is undone by the first ✕, which is most days.
 - [x] **The tray's Quit is the same exit path as today's** (D5) — `app.exit(0)`, not a
   second teardown route. v0.19.5 exists because leaked `llama-server` processes
   accumulated one per launch
-- [x] **The choice is offered at first run too** (D2b) — a switch beside the Vault
-  folder picker, written via `update_settings` right after `choose_vault`. Still ships
-  off unless ticked; this changes *where the question is asked*, not what happens if
-  it isn't answered
+- [x] **The choice is asked once, at whichever moment comes first** (D2b, both
+  halves) — a switch beside the Vault folder picker at first run, **and** a dialog the
+  first time Phone sync is enabled. `close_to_tray_prompt_shown` guarantees exactly
+  one of them ever fires; FirstRun sets it whichever way the switch was left, because
+  the question was asked and "no" is an answer. Still ships off unless chosen — this
+  changes *where the question is asked*, not what happens if it isn't answered. The
+  second half exists because at first run `server_enabled` is still false, so "keep
+  running so your phone can sync" describes a feature the user hasn't set up yet;
+  enabling Phone sync is the moment that sentence becomes true. Declining (including
+  Esc) records the answer, so "Not now" never means "ask me on every toggle"
 - [x] **`tauri-plugin-autostart` v2**, `MacosLauncher::LaunchAgent`, `--minimized` arg
   (D6/D15), plus `autostart:default` in `capabilities/default.json` — without the
   grant the frontend calls fail at *runtime*, not at build, so there is a test for it

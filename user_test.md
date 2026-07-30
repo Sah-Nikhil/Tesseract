@@ -1063,7 +1063,18 @@ already has a `Tesseract` value — there should be none.
    taskbar if you want it visible.
 2. **Left-click the tray icon** → the window comes to the front. Do it again with the
    window minimized → it un-minimizes, not just focuses.
-3. **Right-click** → menu with **Open Tesseract** and **Quit Tesseract**. Both work.
+3. **Right-click** → menu with **Open Tesseract**, **Run Sync**, and (below a
+   separator) **Quit Tesseract**. All three work.
+3b. **Run Sync with the window open** → a toast reports the pass, worded exactly like
+   the Board's own Sync toast, and **no** Windows notification appears. If Sync filed
+   anything, the Board updates without you touching it — that is the stale-canvas
+   check, and it is the part most likely to be wrong.
+3c. **Run Sync with the window hidden** (close-to-tray on, ✕ pressed) → a **Windows
+   notification** reports the pass. Open the window afterwards → no duplicate toast
+   arrives, and the canvas already reflects the pass.
+3d. **Run Sync twice quickly** → the second says "Sync is already running." Run it with
+   no Vault configured → "No Vault is open yet". Run it with an import awaiting review
+   → it points you at the window instead of overriding the gate.
 
 **(b) Close to tray**
 
@@ -1083,13 +1094,28 @@ already has a `Tesseract` value — there should be none.
    SilentlyContinue` → **nothing**. This is the v0.19.5 regression check: the tray's
    Quit must not become a second exit route that skips teardown.
 
-**(c) First run** — needs a fresh Vault, so do this last or in a throwaway location.
+**(c) Being asked once** (D2b) — the FirstRun steps need a fresh Vault, so do these
+last or in a throwaway location. `close_to_tray_prompt_shown` is the flag under test:
+**exactly one** of the two moments below may ever ask.
 
 8. Move `config.json` aside (`%APPDATA%\com.v3sper.tesseract\config.json`) and
    relaunch → the welcome screen shows a **"Keep Tesseract running in the tray"**
    switch beside the folder buttons. Tick it, finish setup, then check Settings →
    Phone sync: the switch is **on**. Leave it unticked on a second run and it is
-   **off**. Restore your real `config.json` afterwards.
+   **off**.
+8b. **Having been asked at first run, you are not asked again.** With that same fresh
+   Vault, enable Phone sync → **no dialog appears**, either way you left the switch.
+   Check `config.json` shows `"closeToTrayPromptShown": true`.
+8c. **The Phone sync prompt** — the path an existing install takes. In `config.json`,
+   set `closeToTrayPromptShown` to `false`, `closeToTray` to `false` and
+   `serverEnabled` to `false`, relaunch, then enable Phone sync → a dialog asks
+   "Keep Tesseract running when you close it?".
+   - **"Keep it running"** → the Staying-open switch is now on.
+   - Repeat with **"No, ✕ should quit"** → switch stays off, and
+     `closeToTrayPromptShown` is **still set to true**. Toggle Phone sync off and on
+     again → **no second dialog.** "Not now" must not mean "ask me every time".
+   - Repeat once more and dismiss with **Esc** → same result as declining.
+8d. Restore your real `config.json` afterwards.
 
 **(d) Launch at startup** — installed build only.
 
@@ -1121,9 +1147,147 @@ already has a `Tesseract` value — there should be none.
 17. `bun run dev` → the "Start Tesseract when I log in" switch is **disabled**, with
     "Not available in a development build" underneath, and no registry value appears.
 
-**(f) The thing no test covers**
+**(f) The audit's open questions** — these are the interactions found by re-reading
+the phase after it was built (KNOWN_ISSUES § v0.19.7 post-build audit). None has ever
+been observed either way.
+
+19. **The update prompt while start-hidden.** With autostart + start-hidden on and an
+    update actually available, reboot → expect **no visible prompt at all**, because
+    the toast renders inside the hidden window. Confirm that is what happens; it is
+    the known gap, and confirming it is what decides whether the fix (a tray menu
+    entry, or an OS notification) gets built.
+20. **Install an update over a tray-resident app** — window closed, app in the tray.
+    The NSIS installer has to close a process with no window. Confirm the update
+    completes and the app comes back (it will come back **visible**, not hidden — the
+    installer's relaunch does not pass `--minimized`).
+21. **Shut down / log off Windows with close-to-tray on and the window hidden.** It
+    should shut down normally. If Windows complains that an app is preventing
+    shutdown, that is a finding — `prevent_close()` is the suspect.
+22. **A tray icon that fails to build** is hard to force deliberately; if you ever see
+    the console line `tray icon unavailable`, check that the window appears anyway and
+    that ✕ quits. Both guards depend on it.
+
+**(g) The thing no test covers**
 
 18. Leave the app running in the tray for a full day, then check its memory in Task
     Manager. ADR-0009's RAM budget assumed a work session, not all-day residency; the
     model slots still unload on idle, but the base process no longer goes away.
     Record the number — nobody has one yet.
+
+---
+
+## Inspector redesign (2026-07-30, no version — UI only)
+
+Two passes landed the same day, both **entirely unverified in a GUI**: (1) every bare
+`<button>/<input>/<select>/<textarea>` in the Inspector migrated to `Button`/`Input`/
+`nativeControl`, which Tailwind's preflight had been rendering as unframed text; then
+(2) a structural redesign against t3code's `settingsLayout.tsx` and two dark sidebar
+references. No unit test covers any of it — `bun test` cannot see a border.
+
+**The multiplier: six screens host this panel.** Board, CustomCanvas, Timeline, Search,
+Folders, Insights. Do (a) on all six; (b) onwards only need one host.
+
+**(a) It exists and is framed, on every host and in both themes**
+
+1. Open the Inspector from each of the six screens, in light **and** dark. Every control
+   — Pin/Un-pin, Add, Link, the tag ✕, the relationship type dropdown, the comment box
+   — must have a visible edge or fill. Anything that reads as plain text is the original
+   bug back again.
+2. The header (type icon tile, title, `type · duration`, ✕) stays pinned while the body
+   scrolls. Select an Object with many tags and relationships to force a scrollbar.
+3. Insights hosts the panel next to its own `nativeSelect` relationship dropdown — check
+   the two do not disagree about what a select looks like.
+
+**(b) The hover-revealed affordances**
+
+4. Tag ✕ and relationship ✕ are **invisible until the row is hovered**. Tab to one with
+   the keyboard: it must become visible on focus. If it stays hidden, `focus-visible`
+   lost to `opacity-0` and the keyboard path is broken.
+5. Hovering anywhere in a relationship row reveals the frame on its **type** dropdown.
+   Change a type from there and confirm it persists (it is a real `<select>`, styled to
+   hide until hovered — the one documented exception to the framed-control rule).
+
+**(c) The content that used to be a run-on string**
+
+6. Created / Modified read as a two-row table with aligned digits. Edit the Object, then
+   re-open: Modified must have moved.
+7. **Pinning row, all three states** (ADR-0024): unpinned+unfiled → "Sync may re-file
+   this Object."; unpinned+`filedByUser` → "Filed here by you — Sync won't move it, but
+   still suggests tags."; pinned → "Pinned — Sync won't move this Object." plus the pin
+   glyph in the title and the button flipped to `secondary` + "Un-pin".
+8. A voice memo shows its duration in the header **and** beside the Audio heading, and
+   the `AudioPlayer` still plays (this is the shared transport — check MemoView too).
+9. A bookmark's Comment box: type a multi-line remark, click away, re-open. On Windows
+   (WebView2) the box should have grown with the text (`field-sizing-content`); on macOS
+   it will not — that is expected, not a bug.
+
+**(d) Relationships and the picker**
+
+10. "Link" now lives in the Relationships section header. Click it → the picker opens
+    **under that heading**, not at the bottom of the panel. Escape closes it. Each result
+    row shows a type icon, a label and a type name.
+11. Count pills beside "Tags" / "Relationships" / "Backlinks" match the rows below, and
+    disappear at zero.
+12. Empty states are per-section: "Not linked to anything yet." vs "Nothing links here."
+13. Click a relationship's title → it navigates, on all six hosts.
+
+**(e) Long content**
+
+14. An Object whose title is a long URL: the header clamps at three lines and does not
+    push the ✕ off the panel. A very long tag name must not widen the 320px rail.
+
+**(f) Dropdowns — every native `<select>` is gone (2026-07-30)**
+
+A native `<select>`'s popup is drawn by the platform and cannot be themed: in a dark
+Vault it opened as a light-grey list with near-invisible text. All four became the
+vendored Radix `Select`. `nativeSelect` was deleted, so there is no shared class left
+to reintroduce one with.
+
+15. **Open all four dropdowns in dark mode and confirm the popup is dark** — panel-
+    coloured with a visible checkmark on the current item: (a) the Inspector's link
+    picker, (b) a relationship row's type, (c) Insights → a "relationship suggestion"
+    card, (d) Folders → right-click a Collection → Merge into…, (e) Settings → Backup
+    (needs a removable drive plugged in). Any grey OS-looking list is a regression.
+16. Keyboard: focus a trigger, `Space`/`Enter` opens, arrows move, `Enter` selects,
+    `Escape` closes without changing the value. Typing a letter should jump to a
+    matching item. None of this worked with the native control in a way we controlled.
+17. The Folders one lives **inside a Dialog** and the Inspector ones inside a
+    **scrolling panel** — confirm each popup escapes its container instead of being
+    clipped, and that dismissing the popup does not also close the dialog.
+18. Relationship types now read as words ("Related to", "Part of", "Duplicate of").
+    Change a type on a relationship row, re-open the Inspector, confirm it stuck — the
+    stored value is still camelCase, the label is display-only.
+19. **Pinning propagates both ways now.** Pin from the Inspector → the Inbox card behind
+    it grows its pin glyph **immediately** (it used to wait up to 15s for its own poll).
+    Pin from the card's right-click menu → the Inspector's Pinning row flips. Also check
+    a card **inside a box**: pinning from the Inspector must claim its spot in the grid
+    (`set_pinned` writes `box_placed` too), so the box may re-grid around it.
+
+**(g) Dropdown sizing and the tag pill (2026-07-30, second pass)**
+
+20. The link picker's type dropdown must be the **same height as the search Input above
+    it** (28px). It was 36px: `SelectTrigger`'s height is variant-scoped
+    (`data-[size=sm]:h-8`), so a plain `h-7` in className loses on CSS specificity and
+    is silently dropped — the override has to be `data-[size=sm]:h-7`. Verified in the
+    compiled CSS, never on screen.
+21. A relationship row's type control is a ~16px-tall borderless trigger with a tiny
+    chevron. If either the chevron or the trigger looks full-size, the `!`-suffixed
+    overrides lost — the chevron ships a hardcoded `size-4` that only `!` can beat.
+22. **A tag pill has no dead space after its name.** The ✕ is always present and muted
+    (brightens on pill hover) — deliberately NOT hidden, because `opacity-0` still
+    occupies layout and reserved ~20px of empty pill. Relationship rows keep the
+    hover-reveal: they are full-width, so the hidden button leaves no hole.
+
+**(h) Folders: click to inspect, double-click to open (2026-07-30)**
+
+23. Folder view → click a **Note**: the Inspector opens and you **stay in Folders**. It
+    used to jump straight to the Notes view. Double-click → Notes view opens.
+24. Same for the other three types with an `openObject` branch: **Drawing**, **Voice
+    Memo**, **Custom Canvas**. Single click inspects, double click opens the editor /
+    memo view / canvas.
+25. A type with no branch (bookmark, image, pdf, task…) must behave exactly as before —
+    single click opens the Inspector, double click does nothing new.
+26. Both row kinds: the **content list** on the right, and the **nested member rows**
+    under an expanded folder in the tree. Both had the bug.
+27. Dragging a row to another folder still works (the click handlers must not swallow the
+    drag), and right-click still opens the move menu.

@@ -33,6 +33,13 @@ import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Switch } from "@/components/ui/switch";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -49,6 +56,8 @@ import { useSetAiDataDir } from "../lib/queries";
 import { PageHeader, cardStyle } from "../components/settings-ui";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
+import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
+import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -709,13 +718,28 @@ function PhoneSyncSection() {
   });
   const [portDraft, setPortDraft] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  // v0.19.7 D2b: asked at most once, on the *transition* into Phone sync being on.
+  const [trayPromptOpen, setTrayPromptOpen] = useState(false);
 
   const enable = async (enabled: boolean) => {
     setBusy(true);
     try {
-      await api.updateSettings({ serverEnabled: enabled });
+      // `updateSettings` returns the written config, so the decision below reads the
+      // post-write state rather than racing the query invalidation underneath it.
+      const cfg = await api.updateSettings({ serverEnabled: enabled });
       await qc.invalidateQueries({ queryKey: ["settings"] });
       await qc.invalidateQueries({ queryKey: ["pairingInfo"] });
+      // D2b: the moment "keep running so your phone can sync" becomes a true
+      // sentence. Only on the way ON, only where the switch exists (D17), only if
+      // the behaviour isn't already on, and only if nobody has asked before.
+      if (
+        enabled &&
+        supportsCloseToTray &&
+        !cfg.closeToTray &&
+        !cfg.closeToTrayPromptShown
+      ) {
+        setTrayPromptOpen(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -828,6 +852,7 @@ function PhoneSyncSection() {
 
       {/* v0.19.7: the app has to be running for anything above to work at all. */}
       <StartupSection />
+      <CloseToTrayPrompt open={trayPromptOpen} onOpenChange={setTrayPromptOpen} />
     </>
   );
 }
@@ -893,17 +918,18 @@ function BackupSection() {
         <div style={cardStyle}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
             <span style={{ color: "var(--muted-foreground)" }}>Drive</span>
-            <select
-              value={drive}
-              onChange={(e) => setSelectedDrive(e.target.value)}
-              className="h-8 rounded-md border bg-background px-2 text-sm"
-            >
-              {drives.data.map((d) => (
-                <option key={d.mountPoint} value={d.mountPoint}>
-                  {d.name || d.mountPoint} ({d.mountPoint})
-                </option>
-              ))}
-            </select>
+            <Select value={drive} onValueChange={setSelectedDrive}>
+              <SelectTrigger size="sm" aria-label="Backup drive">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {drives.data.map((d) => (
+                  <SelectItem key={d.mountPoint} value={d.mountPoint}>
+                    {d.name || d.mountPoint} ({d.mountPoint})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Button variant="outline" size="sm" onClick={() => void runBackup()} disabled={busy}>
               {busy ? "Backing up…" : "Back up now"}
             </Button>

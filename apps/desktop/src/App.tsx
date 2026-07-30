@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import {
   Folder,
   History,
@@ -95,6 +96,23 @@ export default function App() {
   useEffect(() => {
     void checkForUpdatesOnLaunch();
   }, []);
+
+  // v0.19.7: Sync run from the tray menu. Every other Sync entry point invalidates
+  // the query cache from its own caller; this one has no caller here, so without
+  // this listener a Board left open would keep showing the pre-Sync canvas — cards
+  // still loose that are now filed, boxes at their old size — with no indication.
+  //
+  // The toast is conditional on Rust NOT having sent an OS notification: it notifies
+  // only when the window is hidden, which is exactly when a toast would be invisible.
+  // So the outcome is reported exactly once, whichever state the window is in.
+  useEffect(() => {
+    const un = listen<{ message: string; notified: boolean }>("tray-sync-finished", (e) => {
+      invalidateObjectViews(qc);
+      void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+      if (!e.payload.notified) toast(e.payload.message);
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
