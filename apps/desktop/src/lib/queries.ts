@@ -414,6 +414,28 @@ export const useDeleteCollection = () => {
   });
 };
 
+// v0.20: Quick Open touches only `collections.quick_open_rank` — no Object's
+// membership, tags or position change — so these invalidate the folder overview
+// alone rather than going through `invalidateObjectViews`.
+const invalidateFolders = (qc: ReturnType<typeof useQueryClient>) =>
+  qc.invalidateQueries({ queryKey: ["collections", "withCounts"] });
+
+export const useSetQuickOpen = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.setCollectionQuickOpen(id, on),
+    onSuccess: () => invalidateFolders(qc),
+  });
+};
+
+export const useReorderQuickOpen = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (orderedIds: string[]) => api.reorderQuickOpen(orderedIds),
+    onSuccess: () => invalidateFolders(qc),
+  });
+};
+
 export const useRenameTag = () => {
   const qc = useQueryClient();
   return useMutation({

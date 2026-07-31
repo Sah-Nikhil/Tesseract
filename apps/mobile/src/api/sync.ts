@@ -118,14 +118,24 @@ export function runSync(): Promise<SyncResult> {
  * unreachable) is an outcome too, not just a rejection to swallow. */
 async function runSyncRecorded(): Promise<SyncResult> {
   const db = await getDb();
+  // 2026-07-31: the errors array is owned here, not inside `runSyncInner`, so a
+  // throw further down still reports what was already caught-and-continued above
+  // it. Steps 1-3 swallow their failures by design (a failed push retries next
+  // cycle), and for a full release that meant the phone displayed a downstream
+  // `FOREIGN KEY constraint failed` while the `UNIQUE constraint failed: tags.name`
+  // that actually caused it was never written anywhere — see KNOWN_ISSUES.md
+  // § "Mobile sync wedged permanently on a re-created tag id". This string is the
+  // only diagnostic the phone has.
+  const errors: string[] = [];
   try {
-    const result = await runSyncInner();
+    const result = await runSyncInner(errors);
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     await setMeta(db, LAST_SYNC_STATUS_KEY, result.errors[0] ?? 'ok');
     return result;
   } catch (e) {
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
-    await setMeta(db, LAST_SYNC_STATUS_KEY, String(e));
+    const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
+    await setMeta(db, LAST_SYNC_STATUS_KEY, `${String(e)}${swallowed}`);
     throw e;
   }
 }
@@ -156,9 +166,8 @@ async function runSyncRecorded(): Promise<SyncResult> {
  *     server-side rule).
  * A failed push retries next cycle (its `needs_push` flag is simply still set).
  */
-async function runSyncInner(): Promise<SyncResult> {
+async function runSyncInner(errors: string[]): Promise<SyncResult> {
   const db = await getDb();
-  const errors: string[] = [];
   let pushed = 0;
 
   // 1. Push.

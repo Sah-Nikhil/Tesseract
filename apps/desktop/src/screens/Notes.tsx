@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -43,15 +50,20 @@ function NoteRow({
 }) {
   const { title, snippet } = summarize(note.content, note.contentFormat);
   return (
-    <div
-      onClick={onSelect}
-      style={{
-        padding: "8px 10px",
-        borderRadius: 8,
-        cursor: "pointer",
-        background: selected ? "var(--accent-subtle)" : "transparent",
-      }}
-    >
+    // v0.20: the row's two hover buttons, also on right-click. This list had no
+    // context menu at all, so once the WebView's own menu was suppressed
+    // (`lib/native-menu.ts`) right-clicking a note did nothing whatsoever.
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          onClick={onSelect}
+          style={{
+            padding: "8px 10px",
+            borderRadius: 8,
+            cursor: "pointer",
+            background: selected ? "var(--accent-subtle)" : "transparent",
+          }}
+        >
       <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
         <strong
           style={{
@@ -119,7 +131,19 @@ function NoteRow({
         {fmtDate(note.modifiedAt)}
         {snippet ? ` · ${snippet}` : ""}
       </div>
-    </div>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={onPin}>
+          {note.listPinned ? <PinOff size={14} /> : <Pin size={14} />}
+          {note.listPinned ? "Unpin from top" : "Pin to top"}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem variant="destructive" onSelect={onDelete}>
+          <Trash2 size={14} /> Move to Trash
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

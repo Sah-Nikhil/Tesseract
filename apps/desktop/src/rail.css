@@ -1,34 +1,60 @@
-.rail {
-  width: 68px;
-  flex-shrink: 0;
-  background: var(--background);
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-}
-.rail button {
-  border: none;
-  background: none;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 8px 0;
-  margin: 0 6px;
-  border-radius: calc(var(--radius) - 2px);
-  color: var(--muted-foreground);
-}
-.rail button span {
-  font-size: 10px;
-}
-.rail button:hover {
-  background: var(--secondary);
-  color: var(--foreground);
-}
-.rail button.active {
-  background: var(--accent-subtle);
-  color: var(--accent-text);
-}
+/* SUPERSEDED 2026-07-31 — converted to Tailwind utilities in App.tsx (the
+   `railButton` / `railButtonActive` / `railButtonIdle` / `railLabel` consts above
+   the component). Kept commented out rather than deleted, on request, until the GUI
+   pass confirms the conversion. Nothing imports this file any more.
+
+   Do NOT re-add the import to "fix" a rail styling bug. Fix it in App.tsx; two
+   sources for one nav is how a specificity conflict hides (plan §4.5). Once the GUI
+   pass is ticked, delete this file.
+
+   The original rules, and where each one went. The two state rules are the reason
+   this conversion was not mechanical — see the comment in App.tsx.
+
+   .rail                             -> flex w-[68px] shrink-0 flex-col gap-1
+                                        border-r border-border bg-background px-0 py-2
+     width: 68px;
+     flex-shrink: 0;
+     background: var(--background);
+     border-right: 1px solid var(--border);
+     display: flex;
+     flex-direction: column;
+     gap: 4px;
+     padding: 8px 0;
+
+   .rail button                      -> railButton
+     border: none;
+     background: none;
+     cursor: pointer;
+     display: flex;
+     flex-direction: column;
+     align-items: center;
+     gap: 3px;
+     padding: 8px 0;
+     margin: 0 6px;
+     border-radius: calc(var(--radius) - 2px);   <- exactly Tailwind's rounded-md;
+                                                    tokens.css defines --radius-md
+                                                    as this same calc().
+     color: var(--muted-foreground);
+
+   .rail button span                 -> railLabel, applied to all 8 label spans
+     font-size: 10px;
+     NOTE: this also matched the Insights unread badge, which carries its own
+     inline fontSize: 10 — so the badge is unaffected by the rule going away.
+     Applied to 8 buttons: Inbox, Notes, Folders, Timeline, Search, Insights,
+     Settings, Trash. (The plan says "six rail entries"; it is eight.)
+
+   .rail button:hover                -> railButtonIdle (hover:bg-secondary hover:text-foreground)
+     background: var(--secondary);
+     color: var(--foreground);
+
+   .rail button.active               -> railButtonActive (bg-accent-subtle text-accent-text)
+     background: var(--accent-subtle);
+     color: var(--accent-text);
+
+   THE ORDERING TRAP, recorded because it is invisible in a diff: these last two
+   rules had equal specificity (0,2,1), so the later-declared .active won and an
+   ACTIVE rail entry showed no hover feedback at all. Tailwind sorts hover: variants
+   after base utilities, so emitting both classes together would have inverted that
+   and greyed out the highlighted entry under the cursor. Hence idle-or-active as
+   mutually exclusive branches rather than active layered over a shared hover.
+*/

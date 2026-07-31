@@ -13,6 +13,42 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transition: width 140ms ease;
+}
+/* v0.20: collapse to nothing rather than unmounting — the tree's expand state and
+   the filter text survive a collapse/expand round trip. */
+.folders-sidebar.collapsed {
+  width: 0;
+  border-right: none;
+}
+
+.folders-sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 6px 12px;
+}
+.folders-sidebar-heading {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders-search {
+  position: relative;
+  padding: 8px 8px 4px;
+}
+.folders-search-icon {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-40%);
+  color: var(--muted-foreground);
+  pointer-events: none;
 }
 
 .folders-tree {
@@ -37,8 +73,51 @@
   background: var(--accent-subtle);
   color: var(--accent-text);
 }
+/* v0.20: the cascading guide lines. Pure CSS on the existing markup — a nested row
+   draws a vertical rule down its left gutter (::before) and an elbow into its own
+   glyph (::after). The tree is still FLAT: one level of member Objects under a
+   Collection, per CONTEXT.md ("a Folder and a bordered Canvas box are both
+   renderings of a Collection, not separate hierarchies"). These lines make the
+   parent/child relation legible; they do not imply folder-in-folder. */
 .folder-row.subfolder {
+  position: relative;
   padding-left: 28px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.folder-row.subfolder::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+/* The last child stops its rule at the elbow instead of running past it. */
+.folder-row.subfolder:last-child::before {
+  bottom: 50%;
+}
+.folder-row.subfolder::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  width: 8px;
+  height: 1px;
+  background: var(--border);
+}
+
+.folder-star {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+.folder-row.selected .folder-star {
+  color: currentColor;
+}
+
+.folders-empty-hint {
+  padding: 12px 14px;
   font-size: 12px;
   color: var(--muted-foreground);
 }
@@ -166,4 +245,138 @@
   border-radius: 999px;
   padding: 1px 7px;
   font-size: 10px;
+}
+
+/* --- v0.20: the root view (Quick Open shelf + All Collections grid) --- */
+
+.folders-section-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 14px 4px 8px;
+}
+
+.collection-grid {
+  display: grid;
+  /* A FIXED track, not `minmax(…, 1fr)`. With 1fr the tracks stretch to fill the row,
+     and since the folder art is aspect-ratio'd its height follows — three cards on a
+     wide pane became three oversized folders. Fixed width + `start` keeps them
+     card-sized and lets the row end where the cards do. */
+  grid-template-columns: repeat(auto-fill, 136px);
+  justify-content: start;
+  gap: 12px;
+  /* Top pad: nothing sits above the shelf grid, so it would otherwise be flush
+     against the content header. */
+  padding: 4px 0;
+}
+
+/* The card carries no chrome of its own — the drawn folder IS the object, exactly as
+   in the reference. A bordered box around a picture of a box read as two containers.
+   Height is content-driven (the art has the aspect ratio, not the card), so there is
+   no leftover space to distribute and nothing to clip. */
+.collection-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.collection-card:hover {
+  background: var(--box-fill);
+  border-color: var(--border);
+}
+.collection-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Drop an Object here to file it — the same affordance the tree rows use. */
+.collection-card.drag-over {
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+}
+/* The card being dragged along the shelf; the others shift under it. */
+.collection-card.dragging {
+  opacity: 0.4;
+}
+
+/* --- the drawn folder ---
+   Two spans: a back tab and a front body. `--border` for the tab and `--secondary`
+   for the body works in both themes — border is darker than secondary in the dark
+   palette AND in the light one, so the tab always sits behind. */
+.collection-card-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+.collection-card-tab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 46%;
+  height: 26%;
+  border-radius: 5px 5px 0 0;
+  background: var(--border);
+}
+.collection-card-body {
+  position: absolute;
+  inset: 13% 0 0 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 7px;
+  border-radius: 7px;
+  background: var(--secondary);
+}
+/* Sits inside the folder, bottom-left — where the reference puts its app icons. */
+.collection-card-origin {
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+}
+.collection-card:hover .collection-card-body {
+  background: var(--accent-subtle);
+}
+
+.collection-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+/* Same TypeIcon+count chip as a Custom Canvas card's preview
+   (components/canvas-card.css) — one histogram idiom, two surfaces. */
+.collection-card-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.collection-card-chip-empty {
+  border-style: dashed;
+}
+
+.collection-card-name {
+  /* min-width:0 is what actually lets the clamp happen — a flex item's default
+     min-width:auto refuses to shrink below its text and would widen the card. */
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  /* Two lines, then ellipsis. A one-line clamp truncated most real folder names at
+     this column width. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }

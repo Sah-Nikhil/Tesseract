@@ -1349,3 +1349,224 @@ first if it doesn't already have them.
     centre as before, and the view does **not** jump — auto-fit is once per arrival.
 13. **Drag a card far out**, then switch view and come back → the new fit includes it.
 14. **Custom Canvas** (open any): same behaviour, same shared surface. Check one.
+
+## Tailwind consolidation — Phase 1 (the `settings-ui.tsx` seam)
+
+Pass condition for every row: **it must look exactly as it did before.** This is a
+maintainability refactor with no intended visual output (`docs/plans/tailwind-consolidation-desktop.md`
+§1), so anything that moved is a regression even if it looks better. One exception is
+listed in row 5 and is deliberate.
+
+Check each row in **both** themes (Settings › Appearance → Dark, then Light).
+
+1. **Settings › every nav page renders its cards** — Models, Phone sync, Backup, Import,
+   Queue inspector, Appearance, Keyboard, About. A card is a 12px-radius rounded box,
+   1px border, card background, 14px/16px padding. No card should be flush against text
+   or missing its frame.
+2. **Settings › Models** — the four stacked cards keep their 12px gaps; the "Rebuild AI
+   tags" and AI-storage cards keep their top/bottom margins; `TailscaleWalkthrough`'s
+   collapsible card is still full-bleed inside (padding 0, contents clipped to the
+   rounded corners).
+3. **Settings › Models with `llama-server` missing** (rename the binary to force it) —
+   the warning card is red-tinted with a destructive border, not the ordinary card
+   colours. This is the one place a card overrides both background and border.
+4. **Settings › Keyboard** — `Kbd` glyphs are still key-shaped: thicker bottom border
+   than the other three sides, mono font, ~11.5px, vertically centred in the row. Flat
+   chips or a taller/shorter row means the `border-b-2` or `leading-[1.5]` was lost.
+   Check `Ctrl+/`'s shortcuts overlay too — `ShortcutsHelp.tsx` uses the same `Kbd` and
+   is a consumer the plan did not list.
+5. **Insights › cards** — Insights now uses the shared card instead of its own near-copy,
+   so these are **deliberately** 2px less rounded and 2px/4px more padded than before.
+   Everything else (12px gap between cards, section labels, buttons) must be unchanged.
+6. **Settings › any page header** — title 20px semibold, description 13px muted with a
+   620px max width, 24px gap down to the first control.
+7. **Narrow the window** on Settings and Insights. Inline flex hid no breakpoints and the
+   utilities add none; nothing should reflow differently than before.
+
+## Tailwind consolidation — Phase 2 (`Settings.tsx`, all 8 sections)
+
+Same pass condition: **identical to before.** `Settings.tsx` now holds exactly one
+inline style (the progress-bar fill width), so every number on this screen is a
+utility class and a wrong one is a silent few-px shift. Both themes for each row.
+
+1. **Sidebar** — 220px wide, hairline right border, "SETTINGS" caption. The **active**
+   item is accent-subtle background + accent text + semibold. **Hover an inactive item**:
+   it takes a `secondary` background. **Hover the active item**: it must NOT change —
+   the old JS handlers were guarded on `isActive` and the new class is on the inactive
+   branch only. This is the phase's one behavioural change.
+2. **Content pane** — 32px top / 48px sides / 64px bottom padding, 860px max width, and
+   it scrolls independently of the sidebar (scroll a long page; the sidebar stays put).
+3. **Appearance** — theme toggle group, then the two switch cards (link previews, filed
+   tag suggestions): switch and label on one baseline, 12px explainer below.
+4. **AI models** — AI-storage card (mono path, breaks mid-path on a long one), the
+   "Download all defaults" row, one card per slot with `SectionHeading` + rows split by
+   hairline top-borders. **Start a download**: the progress bar is 6px, fully rounded,
+   animates its width smoothly, and the filename line below truncates with an ellipsis
+   rather than wrapping. **With no llama-server**: the red card, and its own progress
+   bar + Abort.
+5. **Phone sync** — enable it, then: port row, the **Tailscale card** (collapsed header
+   with a pill reading Connected/Not detected; the chevron rotates 180° on open, ~150ms,
+   not instantly), the numbered steps (22px circles, ticks on steps 1–2 when connected),
+   and the QR block — QR is exactly 180×180 with a 1px border and stays square.
+6. **Backup** — with no drive plugged in (icon + sentence), then **with one plugged in**:
+   drive select, snapshot table, retention row.
+7. **Job queue** — empty state, then the table, then the "Rebuild AI tags" card.
+8. **Import** — the import button card, the frontmatter-keys card. Run an import if you
+   have a vault handy: the progress bar and phase line are the same `ProgressBar` as
+   Models.
+9. **About** — version line + Check for updates.
+10. **Narrow the window** across all eight pages. The `flex-wrap` rows (download-all,
+    AI-storage buttons, QR block) should wrap where they always did; nothing else should
+    reflow.
+
+## v0.20 — The Folder view's front door (Quick Open)
+
+Nine `v0_20_` Rust tests settle the rank arithmetic and the type histogram. **None of the
+screen has been clicked.** Do these on a Vault with at least four Collections and a mix of
+Object types in them.
+
+**The root view**
+
+1. **Open Folders** (`Ctrl+3` or the rail). It lands on **Quick Open**, not on Unfiled. The
+   header says "N collections", not "N object(s)". On a Vault where nothing is on the shelf yet
+   the pane is a single hint line, **not** a grid of every folder — the sidebar is the full list.
+   There is **no "Quick Open" row in the tree**; select a folder, then click the **Folders tab**
+   (the already-active one) — it must return you to the shelf. Same from the **Tags** tab: click
+   Folders and you land on the shelf, not on whatever was selected before. Then leave the screen
+   (rail → Board) and come back — it lands on the shelf again.
+2. Each shelf Collection is a **drawn folder** — a tab and a body, with the user/bot badge inside
+   it, bottom-left — then the name centred underneath, then up to three type chips. The tab must
+   read as sitting *behind* the body; **check this in both light and dark** (Settings → theme),
+   since the two use the same two tokens. The chips must match what's actually inside — a folder
+   of bookmarks shouldn't show a note glyph. A folder with nothing in it shows a dashed "empty"
+   chip, not a blank gap. Check a **long** folder name: it wraps to two lines, then ellipsises,
+   and never widens its card. Hovering shows the card's background and lifts the folder body.
+3. **Click a card.** It opens that Collection — one click, not two — and the pane becomes the
+   old object list. Single-click still inspects and double-click still opens *inside* that list.
+4. **Recent** below the shelf lists the last few Objects you touched, newest first, and clicking
+   one inspects it. With an empty shelf, Recent still renders under the hint.
+
+**Quick Open**
+
+5. **Right-click a row in the sidebar tree → Add to Quick Open.** The card appears on the shelf
+   and the tree row gains a star. No card carries a star — every card on this pane is on the
+   shelf, so a badge on all of them would say nothing.
+6. **Right-click a card → Remove from Quick Open, then re-add it from the tree.** The two menus
+   must not disagree.
+7. Add three more, in a deliberate order. They append to the **end** each time, never to the front.
+8. **Add one that's already on the shelf again.** Nothing moves. (If it jumps to the end, D7
+   regressed.)
+9. **Drag the last card to the first position.** The others shift under it as you drag, and it
+   stays put on drop.
+10. **Relaunch the app**, open Folders. The order is exactly as you left it. This is the step
+    that proves the rank is persisted and dense, and no unit test replaces it.
+11. **Remove the middle one** (right-click → Remove from Quick Open). The remaining cards close
+    up with no gap, in the same relative order. Relaunch and confirm it's still right.
+
+**The three ways a shelf member can vanish**
+
+12. **Delete a shelf member** from the sidebar (right-click → Delete). It leaves the shelf; the
+    survivors stay contiguous. Relaunch and confirm.
+13. **Merge a shelf member into another Collection.** Same — the loser leaves, no gap, no ghost
+    card. Relaunch and confirm.
+14. After 12, the view lands on **Quick Open**, not on Unfiled.
+
+**No native right-click menu, anywhere**
+
+The WebView's own menu must never appear. Right-click each of these and confirm **our** menu opens:
+a Collection card; a folder row and a tree member row; a row in the **Notes sidebar** (Pin/Unpin +
+Move to Trash — new in v0.20; it had no menu before); the Board's background, a card and a box
+(hand-rolled menus); a Search result. This is the regression to watch for: if a **Radix** menu
+anywhere stops opening while the canvas ones still work, the suppression listener has been moved
+to the capture phase — see `KNOWN_ISSUES` § v0.20.
+
+**The text-field menu** (`TextContextMenu`), which replaces the WebView's editing menu:
+
+- Right-click **inside a note** and **inside a text input** (the notes search box, the Folders
+  filter, a rename dialog). A menu appears with **Select all** at minimum.
+- With **nothing selected**: no Cut, no Copy.
+- **Select some text, then right-click it** — Cut and Copy appear, and the selection must still be
+  highlighted when the menu opens. Copy, then paste elsewhere with `Ctrl+V`: the right text.
+- Cut removes the selection **and** the field's own state updates (type after it — nothing should
+  jump back). Same inside the note editor, and `Ctrl+Z` must undo it.
+- **Paste appears only when the clipboard holds text.** Copy something, right-click: Paste is
+  there. Then copy an *image* (or clear the clipboard) and right-click again: Paste is gone.
+- A **read-only** field offers Copy and Select all but never Cut or Paste.
+- **Spellcheck suggestions do not exist here** — misspelled words still underline, right-click
+  offers no correction. That is the accepted cost, not a bug (`KNOWN_ISSUES` § v0.20).
+
+**Filing still works, and the two drags don't collide**
+
+15. **Drag an Object from the Recent list onto a shelf card** — the same card is simultaneously a
+    reorder source. It **files**: the toast says so, the card's count goes up, its type chips
+    update, and the shelf order does not change.
+16. The shelf has **no heading and no hint text** above it — the grid starts directly under the
+    "Quick Open" content header. Hovering a card surfaces "drag to reorder" in its tooltip.
+17. **Drag a shelf card over a tree row, and over Unfiled.** Nothing files, nothing moves — a
+    Collection drag must be inert everywhere except the shelf.
+18. The tree's own drag-to-file (row → folder) still works exactly as before.
+
+**Sidebar chrome**
+
+19. **Type in the search box** on the Folders tab. The tree filters to matching names. Clear it;
+    everything returns. Switch to Tags and confirm it filters tag names there.
+20. Type something that matches nothing — you get "No folder matches …", not an empty panel.
+21. **The guide lines.** Expand a Collection with several members. The nested rows show a
+    vertical rule and an elbow, and the **last** row's rule stops at its elbow rather than
+    running past it. It should read as a tree, not as stray vertical rules.
+22. **Collapse the sidebar.** It slides away and a "show sidebar" button appears in the content
+    header. Re-expand: the tree's expand state and your filter text are still there. Check the
+    tab bar isn't clipped mid-animation.
+23. **＋ → name it → Create.** The folder is created and selected. Open the Board and confirm
+    the same Collection is there as a box (a Folder and a box are one Collection). Note it lands
+    at the world origin — expected, see KNOWN_ISSUES.
+24. **Dark and light.** Cards, chips, stars, guide lines and the collapsed sidebar all read
+    correctly in both — no hardcoded colour crept in (`tokens:check` passes, but it can't see
+    a wrong *token* choice).
+
+## Tailwind consolidation — Phase 3 (`KeyboardSection`, `StartupSection`, `Insights`)
+
+Pure CSS refactor: 65 inline `style` objects became Tailwind classes across three files.
+No handler, query or `disabled` expression changed. Any visual difference is a regression.
+Check every row in **both** light and dark.
+
+| # | What to do | Expected |
+|---|---|---|
+| 1 | Settings -> Keyboard. Look at a group card. | Rows separated by hairline dividers, label 13.5px above its grey 11.5px hint. Group heading is small-caps grey, indented 4px from the card edge. |
+| 2 | Click a shortcut's combo button. | Button gains a **dashed** accent border + faint accent fill; text reads "Press a key..." in accent colour. Button must NOT change height or width when it swaps between the combo and that text. |
+| 3 | Press a combo already in use (e.g. rebind something to Ctrl+K). | Hint line under the label turns **amber/warn**, not red, and says which action owns it. |
+| 4 | Look at the row for the fixed "Paste" shortcut. | Padlock icon grey, keys visibly dimmed (55%), reset button on that row dimmed to 30% and unclickable. |
+| 5 | Compare a reset button on a **customised** row vs a default row. | Customised: full opacity, clickable. Default: 30% opacity. (Not 50% — that would mean the cascade fix regressed.) |
+| 6 | Settings -> Phone sync -> "Staying open". | Heading 14px, grey paragraph under it. Each switch row's hint sentence starts level with the switch **label**, not the switch. |
+| 7 | Toggle "Start Tesseract when I log in" **off**. | "Start hidden in the tray" row greys to 60% and disables; its hint indents further right than the others (68px) and stays aligned. |
+| 8 | Toggle it back **on**, and toggle "Keep running in the tray". | Both switches still work and persist across a Settings reopen. (If one misbehaves, check v0.19.7's section first — this phase changed no logic.) |
+| 9 | Insights screen with at least one duplicate suggestion. | Two preview boxes side by side, equal width, each with a 10px-radius hairline border. Long titles truncate with an ellipsis on one line, never wrap. |
+| 10 | Click "Merge..." on a duplicate card. | Inner box matches the preview boxes' radius; the Trash warning line is **amber/warn**, not red. |
+| 11 | A "Related notes" card. | Evidence chips are grey pills, fully rounded, wrapping to a second line if there are many. Type dropdown and Link button sit on one row, vertically centred. |
+| 12 | An "Imported placement" card. | Bulleted list of up to 3 notes, indented, grey, each clickable; "and N more..." last. |
+| 13 | Resize the window narrow. | Insights column stays centred, max 640px, and the page never scrolls sideways. |
+
+## Tailwind consolidation — Phase 4 (bookmark-card.css, rail.css, audio-player.css)
+
+Three CSS files converted to utilities. The files still exist but are **commented out**
+(rail.css, bookmark-card.css entirely; audio-player.css keeps only `.ap-seek`).
+Nothing imports the commented parts. Any visual difference is a regression.
+Check every row in **both** light and dark. Delete the three files once this is ticked.
+
+| # | What to do | Expected |
+|---|---|---|
+| 1 | Look at the left rail. | Eight entries, 68px wide, hairline right border, 10px caption under each icon. Nothing shifted a pixel. |
+| 2 | **Hover an INACTIVE rail entry.** | Grey background, text brightens to full foreground. |
+| 3 | **Hover the ACTIVE rail entry.** | **Nothing happens.** It keeps its accent tint. This is the regression most likely to have been introduced — the old CSS gave active priority over hover by source order, and Tailwind reverses that by default. |
+| 4 | Press `Ctrl+1` .. `Ctrl+6`, then click Trash and Settings. | Highlight follows every time. Open a Custom Canvas from the Inbox: **Inbox stays highlighted** (a canvas lives "inside" the Inbox). |
+| 5 | With unapproved Insights pending, look at the Insights rail icon. | Small round count badge, top-right of the icon, still 10px text and still positioned over the icon (not pushed below it). |
+| 6 | Look at the Trash entry. | Sits at the very bottom of the rail, slightly faded. |
+| 7 | A Bookmark card **with** a cached thumbnail. | Thumbnail 120px tall, full card width, cropped not squashed, grey placeholder behind it while loading. |
+| 8 | A Bookmark **without** a preview (no og:image/og:title yet). | Raw URL as the title, wrapping mid-string if needed, max 2 lines, and it must NOT widen the card. No host line under it. |
+| 9 | A Bookmark **with** a v0.18.2 comment. | Remark under the link with a 2px accent-coloured left rule, normal foreground text, max 3 lines. |
+| 10 | A Bookmark with a very long title. | Clamps to exactly 2 lines with no ellipsis-less overflow; host line below truncates to one line with "...". |
+| 11 | Open a voice memo in **Memo View**. Play, pause, skip ±10s, cycle the speed. | Transport unchanged: 26px buttons, play button filled with the primary colour, time readout right-aligned and not jittering as digits change. |
+| 12 | **Hover the play button vs a skip button.** | Skip buttons go grey on hover. Play button stays its primary colour and just dims slightly — it must NOT turn grey. |
+| 13 | Open the **Inspector's** audio section on the same memo (the second consumer). | Identical transport at 320px wide, seek bar full width on its own row above the buttons. |
+| 14 | Drag the seek bar; then open a memo with no duration yet. | Seek bar is 4px tall, accent-coloured, draggable. When disabled it is half-faded with a normal cursor. (This is the one rule still in CSS — if it looks unstyled, the selector rewrite broke.) |
+| 15 | Play a memo in Memo View, then navigate away mid-play. | Audio stops. Play in two places at once: only one plays. |

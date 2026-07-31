@@ -2,7 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
+import { cn } from "../lib/utils";
+// Trimmed to `.ap-seek` only — the seek bar keeps plain CSS, see the file's header.
 import "./audio-player.css";
+
+// v0.18 transport chrome, converted from audio-player.css. One layout for both
+// hosts: it has to survive the 320px Inspector and the wide Memo View, so the seek
+// bar gets its own full-width row and the transport sits under it, not beside it.
+//
+// `[&:hover:not(:disabled)]:` is deliberate rather than Tailwind's `not-disabled:`
+// variant — it reproduces the old selector exactly, and a disabled transport that
+// still lights up on hover is the failure this guards.
+const apBtn =
+  "inline-flex h-[26px] min-w-[26px] cursor-pointer items-center justify-center rounded-lg border border-border bg-card px-1.5 py-0 text-foreground disabled:cursor-default disabled:opacity-[0.45]";
+
+// Hover is a branch, not a layer: `.ap-play:hover` set its own background and beat
+// `.ap-btn:hover` on source order. Emitting both classes on the play button would
+// leave that to tailwind-merge; splitting them means it isn't a question.
+const apBtnHover = "[&:hover:not(:disabled)]:bg-secondary";
+const apPlay =
+  "border-primary bg-primary text-primary-foreground [&:hover:not(:disabled)]:opacity-90";
 
 /**
  * v0.18: the one audio transport in the desktop app — the Memo View's player and
@@ -100,7 +119,7 @@ export default function AudioPlayer({
   const cycleSpeed = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
   return (
-    <div className="audio-player">
+    <div className="flex w-full flex-col gap-1.5">
       <audio
         ref={ref}
         src={convertFileSrc(filePath)}
@@ -136,9 +155,9 @@ export default function AudioPlayer({
         onChange={(e) => seekTo(Number(e.target.value))}
       />
 
-      <div className="ap-row">
+      <div className="flex items-center gap-1">
         <button
-          className="ap-btn"
+          className={cn(apBtn, apBtnHover)}
           onClick={() => seekTo(positionMs - SKIP_MS)}
           disabled={!seekable || failed}
           title="Back 10 seconds"
@@ -146,7 +165,7 @@ export default function AudioPlayer({
           <RotateCcw size={14} />
         </button>
         <button
-          className="ap-btn ap-play"
+          className={cn(apBtn, apPlay)}
           onClick={toggle}
           disabled={failed}
           title={playing ? "Pause" : "Play"}
@@ -154,7 +173,7 @@ export default function AudioPlayer({
           {playing ? <Pause size={15} /> : <Play size={15} />}
         </button>
         <button
-          className="ap-btn"
+          className={cn(apBtn, apBtnHover)}
           onClick={() => seekTo(positionMs + SKIP_MS)}
           disabled={!seekable || failed}
           title="Forward 10 seconds"
@@ -162,7 +181,9 @@ export default function AudioPlayer({
           <RotateCw size={14} />
         </button>
 
-        <span className="ap-time">
+        {/* flex-1 absorbs the slack, so the transport doesn't reflow as the digits
+            change width; tabular-nums stops the digits themselves jittering. */}
+        <span className="ml-1 flex-1 truncate text-[11px] tabular-nums text-muted-foreground">
           {failed ? (
             "Couldn't play this file"
           ) : (
@@ -174,7 +195,9 @@ export default function AudioPlayer({
         </span>
 
         <button
-          className="ap-btn ap-speed"
+          // `.ap-speed` re-stated the colour after `.ap-btn` and won on source
+          // order; here tailwind-merge resolves the two text-* utilities the same way.
+          className={cn(apBtn, apBtnHover, "text-[11px] tabular-nums text-muted-foreground")}
           onClick={cycleSpeed}
           disabled={failed}
           title="Playback speed"

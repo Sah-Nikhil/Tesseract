@@ -47,7 +47,8 @@ pub fn run() {
     }));
     let builder = builder
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init());
     // Auto-update (ADR-0018) is desktop-only — the updater/process plugins don't
     // build for mobile targets, so gate them behind cfg(desktop).
     #[cfg(desktop)]
@@ -236,6 +237,8 @@ pub fn run() {
             commands::canvas::list_collection_members,
             commands::canvas::merge_collections,
             commands::canvas::delete_collection,
+            commands::canvas::set_collection_quick_open,
+            commands::canvas::reorder_quick_open,
             commands::canvas::place_object_in_box,
             commands::canvas::create_custom_canvas,
             commands::canvas::get_custom_canvas,

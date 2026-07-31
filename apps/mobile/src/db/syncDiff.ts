@@ -14,3 +14,29 @@ export function staleIds(localIds: string[], serverIds: string[]): string[] {
   const server = new Set(serverIds);
   return localIds.filter((id) => !server.has(id));
 }
+
+export interface NamedRow {
+  id: string;
+  name: string;
+}
+
+/**
+ * v0.20: pairs of `{ oldId, newId }` where the phone holds a tag under a name the
+ * server now serves under a **different** id — the tag was recreated on the desktop
+ * (`sweep_orphaned_tags` drops a tag the moment its last `object_tags` row goes, and
+ * the next AI tag pass re-creates the same name with a fresh UUIDv7; `merge_tags`
+ * and `delete_tag_core` do the same). `tags.name` is UNIQUE on both sides, so the
+ * old row must get out of the way before the new id can be inserted — see
+ * `replaceTags` for what that costs if it doesn't.
+ */
+export function supersededTags(local: NamedRow[], server: NamedRow[]): { oldId: string; newId: string }[] {
+  const byName = new Map(local.map((t) => [t.name, t.id]));
+  const out: { oldId: string; newId: string }[] = [];
+  for (const t of server) {
+    const localId = byName.get(t.name);
+    if (localId !== undefined && localId !== t.id) {
+      out.push({ oldId: localId, newId: t.id });
+    }
+  }
+  return out;
+}

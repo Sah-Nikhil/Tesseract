@@ -163,8 +163,12 @@ CREATE TABLE collections (
   canvas_box_y     REAL,
   canvas_box_w     REAL,
   canvas_box_h     REAL,
-  suggest_tags     INTEGER NOT NULL DEFAULT 1  -- v0.19.4 (migration 0010, ADR-0024): may Sync propose tags for Objects filed into this Collection? Per-Collection override of `VaultConfig.suggest_tags_for_filed`; both must be on. Exists so one noisy box can be silenced without a Vault-wide setting. Narrower than it reads — `TAG_SPARSE_THRESHOLD = 2` already excludes any Object with 2+ tags from the candidate query
+  suggest_tags     INTEGER NOT NULL DEFAULT 1, -- v0.19.4 (migration 0010, ADR-0024): may Sync propose tags for Objects filed into this Collection? Per-Collection override of `VaultConfig.suggest_tags_for_filed`; both must be on. Exists so one noisy box can be silenced without a Vault-wide setting. Narrower than it reads — `TAG_SPARSE_THRESHOLD = 2` already excludes any Object with 2+ tags from the candidate query
+  quick_open_rank  INTEGER                     -- v0.20 (migration 0011): position on the Folder view's **Quick Open** shelf. NULL = not on the shelf; otherwise DENSE and 0-based. Quick Open is about *access*, not a claim on data — it is deliberately not a fourth sibling of Pinning/Filing/Tag opt-out, and unlike all three it is scoped to a Collection rather than an Object. Density is an invariant: `set_collection_quick_open`, `reorder_quick_open`, `delete_collection_core` and `merge_collections_core` all funnel through `densify_quick_open`, because a gap left by a delete still *sorts* correctly and so is invisible until something reads a rank as a position. Desktop-only — mobile has no `collections` table
 );
+-- Partial index: the only read is `WHERE quick_open_rank IS NOT NULL ORDER BY quick_open_rank`,
+-- so the index holds shelf members (a handful) rather than one entry per Collection.
+CREATE INDEX idx_collections_quick_open ON collections(quick_open_rank) WHERE quick_open_rank IS NOT NULL;
 
 -- Canvas kinds: 'inbox' is the one persistent, Sync-managed Canvas — everything lands here AND Sync draws/labels
 -- boxes directly on this same surface, in place. There is no separate "main" canvas (an earlier draft of this
@@ -355,6 +359,16 @@ export interface Collection {
   createdBy: 'user' | 'sync';
   createdAt: number;
   canvasBox: { x: number; y: number; w: number; h: number } | null;
+  suggestTags?: boolean;          // v0.19.4, ADR-0024 — optional: mobile rows never carry it
+  quickOpenRank?: number | null;  // v0.20 — position on the Folder view's Quick Open shelf; null/absent = not on it. Optional for the same reason
+}
+
+// v0.20: one bar of an Object-Type histogram. Shared by v0.17's Custom Canvas preview
+// (`CanvasPreview.typeCounts`) and v0.20's Collection card (`CollectionSummary.typeCounts`),
+// which render it as the same TypeIcon+count chip. Was `CanvasTypeCount`; wire shape unchanged.
+export interface TypeCount {
+  type: ObjectType;
+  count: number;
 }
 
 export interface Canvas {
@@ -649,6 +663,16 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - **Scoping is the invariant to hold** (ADR-0020): no automatic process may read a Custom Canvas child's geometry or write its `canvas_x/y`, `canvas_id`, or `primary_collection_id`. Enforced at the geometry call sites via `commands/canvas.rs`'s `inbox_id`/`is_on_inbox` helpers — `ensure_box_fits`'s member count and position-bounding floor both filter on the Inbox id, and `place_object_in_box_core` early-returns for a non-Inbox object. `materialize`'s call into `ensure_box_fits` is covered by the same fix (the plan's §7.2 table wrongly marked it already-scoped). Insights stays deliberately unscoped (ADR-0003: it only suggests); a Custom Canvas child *may* have a Primary Collection, and filing one from Folders is allowed.
 - New Tauri commands (`commands/canvas.rs`): `create_custom_canvas` (one transaction — `canvases` row, host Object, `object_ext_canvas` row; rejects `depth > MAX_CANVAS_DEPTH` with `CANVAS_DEPTH_LIMIT`), `get_custom_canvas` (server-computed breadcrumb, walking upward with cycle/truncation guards so a deep link from Search always lands rooted at "Inbox"), `rename_custom_canvas` (writes `objects.title` **and** `canvases.name` in one transaction — they must never diverge), `canvas_previews` (one batched query, never stored), `set_task_status`. Deletion reuses soft-delete (ADR-0014) but recurses into children in one transaction via the new `delete_object_core`; `purge_one` deletes the hosted `canvases` row explicitly, since nothing cascades in the `objects → canvases` direction.
 - Not built: sub-phase **(b)** ink/arrows (ADR-0021, reserved) and **(c)** cached link previews (ADR-0022, reserved). Nothing in v0.17 has been GUI-verified — see `KNOWN_ISSUES.md` § v0.17.
+
+### v0.20 — The Folder view's front door (Quick Open)
+- Schema: `0011_quick_open.sql` (`user_version` 10 → 11) — one nullable `collections.quick_open_rank` plus a partial index. Plain `ADD COLUMN`, no table rebuild, so the FK/implicit-DELETE trap above does not apply. **Mobile deliberately unmirrored**: `apps/mobile/src/db/index.ts` has no `collections` table at all, so unlike v0.17 there is no same-release obligation.
+- New Tauri commands (`commands/canvas.rs`): `set_collection_quick_open(id, on)` (append on add, `NULL` + re-densify on remove; idempotent both ways so a double-click can't reorder the shelf) and `reorder_quick_open(ordered_ids)` (commits a whole drag at once, on drop). Ids not already on the shelf are ignored by the reorder — ordering must never be a membership back door — and shelf members missing from a truncated payload keep their membership and land on the end.
+- **`densify_quick_open` is the single writer of the dense invariant**, and `delete_collection_core`/`merge_collections_core` both call it. Both `DELETE FROM collections`, which takes the rank with the row and leaves the survivors sparse; nothing looks broken because the `ORDER BY` still sorts, which is exactly why the tests assert rank values rather than rendered order.
+- `row_to_collection` reads by index and now needs ten columns, so its three callers were consolidated onto a `COLLECTION_COLS` constant — previously each spelled its own list, and a missed column is an `InvalidColumnIndex` at *runtime*, not a compile error.
+- `list_collections_with_counts_core` gains a per-Collection `GROUP BY objects.type` beside its existing tag histogram, under the same `deleted_at IS NULL` guard, so `typeCounts` always sums to `memberCount`.
+- Shared types: `Collection.quickOpenRank?: number | null` (optional for the same reason as `suggestTags` — mobile never carries it), `CollectionSummary.typeCounts`, and `CanvasTypeCount` renamed to a shared `TypeCount` now that two surfaces render the same TypeIcon+count chip. Wire shape unchanged.
+- UI: `screens/Folders.tsx` gains a `{ kind: 'root' }` Selection — the new default — whose main pane is the Quick Open shelf, an All Collections grid and a Recent list (`useTimeline({}, null, 8)`, no new query). `components/CollectionCard.tsx` is the card for both grids; a **single click opens** it, because the single-click-inspects rule is about Objects and a Collection has no Inspector. Shelf reordering uses a second DnD mime (`application/x-tesseract-collection-id`) so a Collection drag can never be read as an Object drag by the filing drop targets.
+- **The tree stays flat.** Guide lines are CSS pseudo-elements on the existing `.folder-row.subfolder` markup; they make the parent/child relation legible and do **not** introduce folder-in-folder, which CONTEXT.md and v0.8 D1 both forbid.
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.

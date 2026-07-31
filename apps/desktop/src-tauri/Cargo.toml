@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.5.3"
+version = "0.5.4"
 description = "Tesseract - local-first knowledge canvas (desktop)"
 authors = ["Nikhil Sah <sah.nikhil11@gmail.com>"]
 edition = "2021"
@@ -21,6 +21,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# v0.20: the app's own right-click menu for text fields needs to READ the clipboard
+# to decide whether Paste is offered at all — `navigator.clipboard.readText()` is
+# permission-gated in the WebView, this is not.
+tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }

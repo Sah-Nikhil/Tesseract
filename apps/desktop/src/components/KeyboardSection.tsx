@@ -20,11 +20,12 @@ import {
   type Keymap,
   type ShortcutAction,
 } from "../lib/shortcuts";
-import { PageHeader, Kbd, cardStyle } from "./settings-ui";
+import { PageHeader, Kbd, settingsCard } from "./settings-ui";
+import { cn } from "../lib/utils";
 
 function ComboDisplay({ combo, dim }: { combo: string; dim?: boolean }) {
   return (
-    <span style={{ display: "inline-flex", gap: 4, alignItems: "center", opacity: dim ? 0.55 : 1 }}>
+    <span className={cn("inline-flex items-center gap-1", dim && "opacity-[0.55]")}>
       {comboParts(combo).map((p, i) => (
         <Kbd key={`${p}-${i}`}>{p}</Kbd>
       ))}
@@ -51,24 +52,15 @@ function ShortcutRow({
   const isDefault = combo === def.defaultCombo;
 
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "10px 4px",
-        borderBottom: "1px solid var(--border)",
-      }}
-    >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13.5, fontWeight: 500 }}>{def.label}</div>
+    <div className="flex items-center gap-3 border-b border-border px-1 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] font-medium">{def.label}</div>
         {(def.hint || def.boardOnly || error) && (
           <div
-            style={{
-              fontSize: 11.5,
-              marginTop: 2,
-              color: error ? "var(--warn, var(--destructive))" : "var(--muted-foreground)",
-            }}
+            className={cn(
+              "mt-0.5 text-[11.5px]",
+              error ? "text-warn" : "text-muted-foreground",
+            )}
           >
             {error ?? def.hint ?? "Only on the Inbox board"}
           </div>
@@ -78,27 +70,24 @@ function ShortcutRow({
       {def.fixed ? (
         <span
           title="Not rebindable — uses the system paste gesture"
-          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          className="inline-flex items-center gap-1.5"
         >
-          <Lock size={13} strokeWidth={1.9} style={{ color: "var(--muted-foreground)" }} />
+          <Lock size={13} strokeWidth={1.9} className="text-muted-foreground" />
           <ComboDisplay combo={combo} dim />
         </span>
       ) : (
         <button
           onClick={onStartCapture}
-          style={{
-            border: capturing ? "1px dashed var(--accent-text)" : "1px solid transparent",
-            background: capturing ? "var(--accent-subtle)" : "transparent",
-            borderRadius: 8,
-            padding: "4px 8px",
-            cursor: "pointer",
-            minWidth: 132,
-            textAlign: "right",
-          }}
+          className={cn(
+            "min-w-[132px] cursor-pointer rounded-lg border px-2 py-1 text-right",
+            capturing
+              ? "border-dashed border-accent-text bg-accent-subtle"
+              : "border-transparent bg-transparent",
+          )}
           title="Click, then press the new combination (Esc to cancel)"
         >
           {capturing ? (
-            <span style={{ fontSize: 12, color: "var(--accent-text)" }}>Press a key…</span>
+            <span className="text-[12px] text-accent-text">Press a key…</span>
           ) : (
             <ComboDisplay combo={combo} />
           )}
@@ -111,7 +100,10 @@ function ShortcutRow({
         onClick={onReset}
         disabled={def.fixed || isDefault}
         title={isDefault ? "Already the default" : `Reset to ${def.defaultCombo}`}
-        style={{ opacity: def.fixed || isDefault ? 0.3 : 1 }}
+        // Was `opacity: fixed || isDefault ? 0.3 : 1` inline, which is exactly the
+        // disabled condition — as a class it has to be `disabled:` or shadcn's own
+        // `disabled:opacity-50` would win the cascade and dim it to the wrong value.
+        className="disabled:opacity-30"
       >
         <RotateCcw size={14} />
       </Button>
@@ -184,7 +176,7 @@ export default function KeyboardSection() {
     return (
       <div>
         <PageHeader title="Keyboard" />
-        <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Loading…</p>
+        <p className="text-[13px] text-muted-foreground">Loading…</p>
       </div>
     );
   }
@@ -202,20 +194,11 @@ export default function KeyboardSection() {
         const rows = SHORTCUTS.filter((s) => s.group === group);
         if (!rows.length) return null;
         return (
-          <section key={group} style={{ marginBottom: 24 }}>
-            <h2
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-                color: "var(--muted-foreground)",
-                margin: "0 0 8px 4px",
-              }}
-            >
+          <section key={group} className="mb-6">
+            <h2 className="m-0 mb-2 ml-1 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
               {group}
             </h2>
-            <div style={{ ...cardStyle, padding: "4px 16px" }}>
+            <div className={cn(settingsCard, "px-4 py-1")}>
               {rows.map((s) => (
                 <ShortcutRow
                   key={s.id}
@@ -235,7 +218,7 @@ export default function KeyboardSection() {
         );
       })}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      <div className="flex items-center gap-3">
         <Button
           variant="outline"
           disabled={customCount === 0}
@@ -244,7 +227,7 @@ export default function KeyboardSection() {
           <RotateCcw size={14} />
           Reset all to defaults
         </Button>
-        <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+        <span className="text-[12px] text-muted-foreground">
           {customCount === 0
             ? "All shortcuts are at their defaults."
             : `${customCount} customised.`}

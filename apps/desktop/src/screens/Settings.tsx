@@ -51,9 +51,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import { checkForUpdatesManual } from "../lib/updater";
 import { useSetAiDataDir } from "../lib/queries";
-// v0.16: PageHeader/cardStyle live in their own module so KeyboardSection (and any
+// v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
 // future section big enough to warrant its own file) can use them without a cycle.
-import { PageHeader, cardStyle } from "../components/settings-ui";
+import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
+import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
@@ -76,24 +77,15 @@ function fmtMb(mb: number): string {
 // Thin determinate progress bar on tokens (no shadcn primitive for this yet).
 function ProgressBar({ pct }: { pct: number | null }) {
   return (
-    <div
-      style={{
-        height: 6,
-        borderRadius: 999,
-        background: "var(--secondary)",
-        overflow: "hidden",
-      }}
-    >
+    <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
       <div
         // Indeterminate (unknown total): animate-pulse so it reads as "working".
-        className={pct == null ? "animate-pulse" : undefined}
-        style={{
-          height: "100%",
-          width: pct == null ? "35%" : `${pct}%`,
-          borderRadius: 999,
-          background: "var(--accent-text, var(--primary))",
-          transition: "width 200ms ease",
-        }}
+        // The width is the one thing that stays inline (plan §4.4) — it is state.
+        className={cn(
+          "h-full rounded-full bg-accent-text [transition:width_200ms_ease]",
+          pct == null && "animate-pulse",
+        )}
+        style={{ width: pct == null ? "35%" : `${pct}%` }}
       />
     </div>
   );
@@ -150,16 +142,16 @@ function ModelRow({
   };
 
   return (
-    <div style={{ padding: "8px 0", fontSize: 13, borderTop: "1px solid var(--border)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ flex: 1, minWidth: 0 }}>
+    <div className="border-t border-border py-2 text-[13px]">
+      <div className="flex items-center gap-2.5">
+        <span className="min-w-0 flex-1">
           {model.label}
-          <span style={{ color: "var(--muted-foreground)" }}> · {fmtMb(model.sizeMb)}</span>
-          {err && <div style={{ color: "var(--destructive)", fontSize: 12 }}>{err}</div>}
+          <span className="text-muted-foreground"> · {fmtMb(model.sizeMb)}</span>
+          {err && <div className="text-xs text-destructive">{err}</div>}
         </span>
         {model.installed ? (
           <>
-            <span style={{ color: "var(--success)", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+            <span className="inline-flex items-center gap-1 text-xs text-success">
               <Check size={13} /> Installed
             </span>
             <Button
@@ -173,8 +165,8 @@ function ModelRow({
             </Button>
           </>
         ) : downloading ? (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <span style={{ color: "var(--muted-foreground)", fontSize: 12, whiteSpace: "nowrap" }}>
+          <span className="inline-flex items-center gap-1">
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
               {pct != null ? `${pct}%` : "…"}
             </span>
             <Button
@@ -194,18 +186,9 @@ function ModelRow({
         )}
       </div>
       {downloading && (
-        <div style={{ marginTop: 8 }}>
+        <div className="mt-2">
           <ProgressBar pct={pct} />
-          <div
-            style={{
-              fontSize: 11,
-              color: "var(--muted-foreground)",
-              marginTop: 4,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
+          <div className="mt-1 truncate text-[11px] text-muted-foreground">
             {progress?.file}
             {progress && progress.total > 0
               ? ` — ${fmtMb(Math.round(progress.downloaded / (1024 * 1024)))} / ${fmtMb(Math.round(progress.total / (1024 * 1024)))}`
@@ -278,8 +261,8 @@ function LinkPreviewRow() {
   };
 
   return (
-    <div style={{ ...cardStyle, marginTop: 16 }}>
-      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+    <div className={cn(settingsCard, "mt-4")}>
+      <label className="flex items-center gap-2.5 text-[13px]">
         <Switch
           checked={cfg?.fetchLinkPreviews ?? true}
           disabled={!cfg}
@@ -287,7 +270,7 @@ function LinkPreviewRow() {
         />
         Fetch link previews automatically
       </label>
-      <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted-foreground)" }}>
+      <p className="mt-2 mb-0 text-xs text-muted-foreground">
         When you paste a link, fetch that page once to store its title and thumbnail
         locally — the card then renders offline. This is a request to the site you
         pasted. Turn it off and bookmarks stay plain URLs until you right-click one
@@ -312,8 +295,8 @@ function FiledTagSuggestionsRow() {
   };
 
   return (
-    <div style={{ ...cardStyle, marginTop: 16 }}>
-      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+    <div className={cn(settingsCard, "mt-4")}>
+      <label className="flex items-center gap-2.5 text-[13px]">
         <Switch
           checked={cfg?.suggestTagsForFiled ?? true}
           disabled={!cfg}
@@ -321,7 +304,7 @@ function FiledTagSuggestionsRow() {
         />
         Suggest tags for objects you filed yourself
       </label>
-      <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted-foreground)" }}>
+      <p className="mt-2 mb-0 text-xs text-muted-foreground">
         Filing something into a Collection by hand stops Sync moving it, but by default
         Sync still proposes tags for it. Turn this off to leave hand-filed objects
         entirely alone. Narrower than it sounds: only objects with fewer than two tags
@@ -381,21 +364,14 @@ function AiStorageRow({
   const busy = disabled || setAiDataDir.isPending;
 
   return (
-    <div style={{ ...cardStyle, marginBottom: 16 }}>
-      <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 6px", display: "flex", alignItems: "center", gap: 6 }}>
+    <div className={cn(settingsCard, "mb-4")}>
+      <SectionHeading className="mb-1.5">
         <HardDrive size={14} /> AI storage location
-      </h3>
-      <div
-        style={{
-          fontSize: 12.5,
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-mono)",
-          wordBreak: "break-all",
-        }}
-      >
+      </SectionHeading>
+      <div className="font-mono text-[12.5px] break-all text-muted-foreground">
         {aiRootDir ?? "…"}
       </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+      <div className="mt-2.5 flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={() => void change()} disabled={busy}>
           {setAiDataDir.isPending ? "Moving…" : "Change…"}
         </Button>
@@ -489,7 +465,7 @@ function ModelsSection() {
         disabled={anyDownloading}
       />
 
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <Button
           size="sm"
           onClick={() => void downloadAllDefaults()}
@@ -503,15 +479,15 @@ function ModelsSection() {
               : `Download all defaults (${missingDefaults.length}${serverMissing ? " + server" : ""} · ${fmtMb(missingSizeMb)})`}
         </Button>
         {!nothingToGet && !bulkBusy && (
-          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+          <span className="text-xs text-muted-foreground">
             One default model per slot{serverMissing ? " plus the llama-server runtime" : ""} — fallbacks excluded.
           </span>
         )}
       </div>
 
       {typeof jobs.data === "number" && jobs.data > 0 && (
-        <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", margin: "0 0 12px" }}>
-          <strong style={{ color: "var(--foreground)" }}>
+        <p className="m-0 mb-3 text-[12.5px] text-muted-foreground">
+          <strong className="text-foreground">
             {jobs.data} enrichment job{jobs.data === 1 ? "" : "s"} pending
           </strong>{" "}
           — processed in the background while the app runs.
@@ -519,17 +495,9 @@ function ModelsSection() {
       )}
 
       {serverMissing && (
-        <div
-          style={{
-            ...cardStyle,
-            background: "var(--danger-subtle)",
-            borderColor: "var(--destructive)",
-            marginBottom: 12,
-            fontSize: 13,
-          }}
-        >
-          <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-            <TriangleAlert size={15} style={{ flexShrink: 0, color: "var(--destructive)", marginTop: 1 }} />
+        <div className={cn(settingsCard, "mb-3 border-destructive bg-danger-subtle text-[13px]")}>
+          <div className="flex items-start gap-2">
+            <TriangleAlert size={15} className="mt-px shrink-0 text-destructive" />
             <span>
               <code>{status.data?.serverFilename}</code> not found — all slots need it.{" "}
               {serverProgress && !serverProgress.done
@@ -543,7 +511,7 @@ function ModelsSection() {
             </span>
           </div>
           {serverProgress && !serverProgress.done && (
-            <div style={{ marginTop: 10 }}>
+            <div className="mt-2.5">
               <ProgressBar
                 pct={serverProgress.total > 0 ? Math.min(100, Math.round((serverProgress.downloaded / serverProgress.total) * 100)) : null}
               />
@@ -560,12 +528,10 @@ function ModelsSection() {
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="flex flex-col gap-3">
         {slots.data?.map((s) => (
-          <div key={s.slot} style={cardStyle}>
-            <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>
-              {SLOT_LABEL[s.slot] ?? s.slot}
-            </h3>
+          <div key={s.slot} className={settingsCard}>
+            <SectionHeading>{SLOT_LABEL[s.slot] ?? s.slot}</SectionHeading>
             {s.models.map((m) => (
               <ModelRow
                 key={m.id}
@@ -581,11 +547,11 @@ function ModelsSection() {
         {/* Transcription runs on the phone (whisper.rn), not the desktop — the
             desktop only receives finished transcripts, so there's nothing to
             download here. Informational card, not a disabled/"coming soon" one. */}
-        <div style={cardStyle}>
-          <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 6px", display: "flex", alignItems: "center", gap: 6 }}>
+        <div className={settingsCard}>
+          <SectionHeading className="mb-1.5">
             <Smartphone size={14} /> Transcription (Whisper) — runs on your phone
-          </h3>
-          <div style={{ fontSize: 13, color: "var(--muted-foreground)", lineHeight: 1.55 }}>
+          </SectionHeading>
+          <div className="text-[13px] leading-[1.55] text-muted-foreground">
             Voice memos are transcribed on-device by the mobile app (Whisper large-v3-turbo) as part
             of the voice-memo pipeline. The desktop receives finished transcripts over Phone sync, so
             there is no transcription model to download here — manage it from the phone app instead.
@@ -622,76 +588,56 @@ function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
   ];
 
   return (
-    <div style={{ ...cardStyle, marginBottom: 14, padding: 0, overflow: "hidden" }}>
+    <div className={cn(settingsCard, "mb-3.5 overflow-hidden p-0")}>
       <button
         onClick={() => setOpen((v) => !v)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          width: "100%",
-          padding: "12px 14px",
-          border: "none",
-          background: "transparent",
-          cursor: "pointer",
-          textAlign: "left",
-        }}
+        className="flex w-full cursor-pointer items-center gap-2.5 border-none bg-transparent px-3.5 py-3 text-left"
       >
-        <ShieldCheck size={16} style={{ flexShrink: 0, color: connected ? "var(--success)" : "var(--muted-foreground)" }} />
-        <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
-          Tailscale <span style={{ fontWeight: 400, color: "var(--muted-foreground)" }}>— sync away from home</span>
+        <ShieldCheck size={16} className={cn("shrink-0", connected ? "text-success" : "text-muted-foreground")} />
+        <span className="flex-1 text-[13px] font-semibold">
+          Tailscale <span className="font-normal text-muted-foreground">— sync away from home</span>
         </span>
         <span
-          style={{
-            fontSize: 11.5,
-            fontFamily: "var(--font-mono)",
-            padding: "2px 8px",
-            borderRadius: 999,
-            background: "var(--secondary)",
-            color: connected ? "var(--success)" : "var(--warn)",
-            whiteSpace: "nowrap",
-          }}
+          className={cn(
+            "rounded-full bg-secondary px-2 py-0.5 font-mono text-[11.5px] whitespace-nowrap",
+            connected ? "text-success" : "text-warn",
+          )}
         >
           {connected ? `Connected · ${tsAddr}` : "Not detected"}
         </span>
         <ChevronDown
           size={16}
-          style={{ color: "var(--muted-foreground)", transition: "transform 150ms", transform: open ? "rotate(180deg)" : "none" }}
+          // Arbitrary `transition` rather than `transition-transform duration-150`:
+          // Tailwind's default timing function is cubic-bezier(.4,0,.2,1), CSS's bare
+          // `transition: transform 150ms` is `ease`. Same duration, different curve.
+          className={cn("text-muted-foreground [transition:transform_150ms]", open && "rotate-180")}
         />
       </button>
 
       {open && (
-        <div style={{ padding: "0 14px 14px", borderTop: "1px solid var(--border)" }}>
-          <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.55, margin: "12px 0 14px" }}>
+        <div className="border-t border-border px-3.5 pt-0 pb-3.5">
+          <p className="mt-3 mb-3.5 text-[12.5px] leading-[1.55] text-muted-foreground">
             The app can't set Tailscale up for you — it needs your Tailscale login. It's a one-time,
             two-device setup. On the same WiFi as the laptop, sync also works without it (local-network fallback).
           </p>
-          <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+          <ol className="m-0 flex list-none flex-col gap-3 p-0">
             {steps.map((s, i) => {
               // First two steps are the install/sign-in actions; a detected address proves
               // both were done, so tick them once connected.
               const doneStep = connected && i < 2;
               return (
-                <li key={i} style={{ display: "flex", gap: 10 }}>
+                <li key={i} className="flex gap-2.5">
                   <span
-                    style={{
-                      flexShrink: 0,
-                      width: 22,
-                      height: 22,
-                      borderRadius: 999,
-                      display: "grid",
-                      placeItems: "center",
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      background: "var(--secondary)",
-                      color: doneStep ? "var(--success)" : "var(--foreground)",
-                    }}
+                    className={cn(
+                      "grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-[11.5px] font-semibold",
+                      doneStep ? "text-success" : "text-foreground",
+                    )}
                   >
                     {doneStep ? <Check size={13} /> : i + 1}
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500 }}>{s.title}</div>
-                    <div style={{ fontSize: 12.5, color: "var(--muted-foreground)", lineHeight: 1.5, margin: "2px 0 0" }}>{s.body}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium">{s.title}</div>
+                    <div className="mt-0.5 text-[12.5px] leading-[1.5] text-muted-foreground">{s.body}</div>
                     {s.action && (
                       <Button variant="outline" size="xs" className="mt-2" onClick={() => void openUrl(s.action!.url)}>
                         {s.action.label} <ExternalLink />
@@ -772,7 +718,7 @@ function PhoneSyncSection() {
         title="Phone sync"
         description="Lets a phone (v0.11+) pull changes from this Vault over Tailscale, or the local network as a fallback. Off by default — no exposure until you turn it on."
       />
-      <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+      <label className="flex items-center gap-2.5 text-[13px]">
         <Switch
           checked={!!cfg?.serverEnabled}
           disabled={busy || !cfg}
@@ -782,9 +728,9 @@ function PhoneSyncSection() {
       </label>
 
       {cfg?.serverEnabled && (
-        <div style={{ ...cardStyle, marginTop: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 13 }}>
-            <span style={{ color: "var(--muted-foreground)" }}>Port</span>
+        <div className={cn(settingsCard, "mt-3")}>
+          <div className="mb-3.5 flex items-center gap-2 text-[13px]">
+            <span className="text-muted-foreground">Port</span>
             <Input
               type="number"
               placeholder={String(cfg.serverPort)}
@@ -800,16 +746,9 @@ function PhoneSyncSection() {
           <TailscaleWalkthrough tsAddr={pairing.data?.tsAddr ?? null} />
 
           {pairing.data && (
-            <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
+            <div className="flex flex-wrap items-start gap-5">
               <div
-                style={{
-                  width: 180,
-                  height: 180,
-                  flexShrink: 0,
-                  borderRadius: 8,
-                  overflow: "hidden",
-                  border: "1px solid var(--border)",
-                }}
+                className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
                 // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
                 // to fill this 180px box — CSS width beats the width="240" attribute,
                 // and the SVG's viewBox keeps it square + crisp instead of clipping.
@@ -817,26 +756,26 @@ function PhoneSyncSection() {
                   __html: pairing.data.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
                 }}
               />
-              <div style={{ fontSize: 12, lineHeight: 1.7, minWidth: 220, flex: 1 }}>
-                <div style={{ fontFamily: "var(--font-mono)" }}>
+              <div className="min-w-[220px] flex-1 text-xs leading-[1.7]">
+                <div className="font-mono">
                   <div>
-                    <span style={{ color: "var(--muted-foreground)" }}>Tailscale </span>
+                    <span className="text-muted-foreground">Tailscale </span>
                     {pairing.data.tsAddr ?? "(not detected — is Tailscale running?)"}
                   </div>
                   <div>
-                    <span style={{ color: "var(--muted-foreground)" }}>LAN </span>
+                    <span className="text-muted-foreground">LAN </span>
                     {pairing.data.lanAddr ?? "(not detected)"}
                   </div>
                   <div>
-                    <span style={{ color: "var(--muted-foreground)" }}>Port </span>
+                    <span className="text-muted-foreground">Port </span>
                     {pairing.data.port}
                   </div>
                   <div>
-                    <span style={{ color: "var(--muted-foreground)" }}>Vault </span>
+                    <span className="text-muted-foreground">Vault </span>
                     {pairing.data.vaultId}
                   </div>
                 </div>
-                <p style={{ margin: "10px 0 0", color: "var(--muted-foreground)" }}>
+                <p className="mt-2.5 mb-0 text-muted-foreground">
                   Scan from the phone app's pairing screen. If Windows prompts for Firewall access
                   when you enable this, allow it — otherwise the local-network fallback won't reach
                   the app.
@@ -911,13 +850,13 @@ function BackupSection() {
         description="Manual, one-click, offered whenever an external drive is plugged in — never automatic. Snapshots are timestamped folders you can copy anywhere."
       />
       {!drives.data?.length ? (
-        <p style={{ fontSize: 13, color: "var(--muted-foreground)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+        <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <HardDrive size={14} /> No removable drive detected.
         </p>
       ) : (
-        <div style={cardStyle}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-            <span style={{ color: "var(--muted-foreground)" }}>Drive</span>
+        <div className={settingsCard}>
+          <div className="flex items-center gap-2 text-[13px]">
+            <span className="text-muted-foreground">Drive</span>
             <Select value={drive} onValueChange={setSelectedDrive}>
               <SelectTrigger size="sm" aria-label="Backup drive">
                 <SelectValue />
@@ -934,7 +873,7 @@ function BackupSection() {
               {busy ? "Backing up…" : "Back up now"}
             </Button>
           </div>
-          {result && <div style={{ fontSize: 12, marginTop: 10, color: "var(--muted-foreground)" }}>{result}</div>}
+          {result && <div className="mt-2.5 text-xs text-muted-foreground">{result}</div>}
 
           {!!snapshots.data?.length && (
             <table className="mt-3 w-full border-collapse text-xs">
@@ -957,8 +896,8 @@ function BackupSection() {
         </div>
       )}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 13 }}>
-        <span style={{ color: "var(--muted-foreground)" }}>Keep last</span>
+      <div className="mt-3 flex items-center gap-2 text-[13px]">
+        <span className="text-muted-foreground">Keep last</span>
         <Input
           type="number"
           placeholder={String(settings.data?.backupRetention ?? 3)}
@@ -966,7 +905,7 @@ function BackupSection() {
           onChange={(e) => setRetentionDraft(e.target.value)}
           className="h-8 w-16"
         />
-        <span style={{ color: "var(--muted-foreground)" }}>snapshots</span>
+        <span className="text-muted-foreground">snapshots</span>
         <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
           Apply
         </Button>
@@ -1015,9 +954,9 @@ function QueueInspectorSection() {
         description="Background enrichment work (embeddings, titles, captions) queued for this Vault."
       />
       {!summary.data?.length ? (
-        <p style={{ fontSize: 13, color: "var(--muted-foreground)", margin: 0 }}>Nothing queued.</p>
+        <p className="m-0 text-[13px] text-muted-foreground">Nothing queued.</p>
       ) : (
-        <div style={cardStyle}>
+        <div className={settingsCard}>
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="text-left text-muted-foreground">
@@ -1047,9 +986,9 @@ function QueueInspectorSection() {
       {/* v0.19.6: recovery for the tag pass corrected in this release. Destructive to
           AI-applied tags only, so it lives behind its own confirm rather than in the
           normal Sync path. */}
-      <div style={{ ...cardStyle, marginTop: 12 }}>
-        <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>Rebuild AI tags</h3>
-        <p style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "0 0 10px" }}>
+      <div className={cn(settingsCard, "mt-3")}>
+        <SectionHeading>Rebuild AI tags</SectionHeading>
+        <p className="m-0 mb-2.5 text-xs text-muted-foreground">
           Deletes every tag Tesseract applied itself and suggests them again with the current
           model. Tags you typed by hand, and tags from an Obsidian import, are kept. Worth doing
           once after upgrading to v0.19.6 — an Object left holding two bad suggestions is
@@ -1138,15 +1077,15 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
         title="Import"
         description="Bring an existing Obsidian vault in — notes, folders (as Collections), tags, wikilinks, and image embeds. Your original vault is never modified; imported notes land unpinned for review in Insights."
       />
-      <div style={cardStyle}>
+      <div className={settingsCard}>
         <Button size="sm" onClick={() => void pickAndImport()} disabled={busy}>
           <FolderInput /> {busy ? "Importing…" : "Import Obsidian Vault…"}
         </Button>
 
         {busy && (
-          <div style={{ marginTop: 12 }}>
+          <div className="mt-3">
             <ProgressBar pct={pct} />
-            <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 6 }}>
+            <div className="mt-1.5 text-xs text-muted-foreground">
               {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
               {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
               {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
@@ -1155,9 +1094,9 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
         )}
       </div>
 
-      <div style={{ ...cardStyle, marginTop: 12 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Frontmatter keys mapped to tags</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div className={cn(settingsCard, "mt-3")}>
+        <SectionHeading className="mb-2">Frontmatter keys mapped to tags</SectionHeading>
+        <div className="flex items-center gap-2">
           <Input
             type="text"
             placeholder={(settings.data?.importTagKeys ?? []).join(", ")}
@@ -1174,7 +1113,7 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
             Apply
           </Button>
         </div>
-        <p style={{ fontSize: 12, color: "var(--muted-foreground)", margin: "8px 0 0" }}>
+        <p className="mt-2 mb-0 text-xs text-muted-foreground">
           Frontmatter values under these keys become tags at import (e.g. group: [[hackerhut]]).
         </p>
       </div>
@@ -1228,8 +1167,8 @@ function AboutSection() {
 
   return (
     <div>
-      <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px" }}>About</h3>
-      <p style={{ fontSize: 12.5, color: "var(--muted-foreground)", margin: "0 0 16px" }}>
+      <SectionHeading>About</SectionHeading>
+      <p className="m-0 mb-4 text-[12.5px] text-muted-foreground">
         Tesseract{version ? ` v${version}` : ""} · desktop. Updates install in place — no
         need to uninstall the old version.
       </p>
@@ -1284,30 +1223,10 @@ export default function Settings({ onNavigateToInsights }: { onNavigateToInsight
   const active = NAV.find((n) => n.id === page) ?? NAV[0];
 
   return (
-    <div style={{ display: "flex", height: "100vh", minWidth: 0 }}>
+    <div className="flex h-screen min-w-0">
       {/* Settings-local sidebar — distinct from the app's icon rail. */}
-      <nav
-        style={{
-          width: 220,
-          flexShrink: 0,
-          borderRight: "1px solid var(--border)",
-          padding: "20px 12px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-          overflowY: "auto",
-        }}
-      >
-        <h2
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            color: "var(--muted-foreground)",
-            margin: "0 8px 10px",
-          }}
-        >
+      <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-3 py-5">
+        <h2 className="mx-2 mt-0 mb-2.5 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
           Settings
         </h2>
         {NAV.map((n) => {
@@ -1317,27 +1236,15 @@ export default function Settings({ onNavigateToInsights }: { onNavigateToInsight
             <button
               key={n.id}
               onClick={() => setPage(n.id)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                width: "100%",
-                textAlign: "left",
-                padding: "8px 10px",
-                borderRadius: "calc(var(--radius) - 2px)",
-                border: "none",
-                cursor: "pointer",
-                fontSize: 13.5,
-                fontWeight: isActive ? 600 : 500,
-                background: isActive ? "var(--accent-subtle)" : "transparent",
-                color: isActive ? "var(--accent-text)" : "var(--foreground)",
-              }}
-              onMouseEnter={(e) => {
-                if (!isActive) e.currentTarget.style.background = "var(--secondary)";
-              }}
-              onMouseLeave={(e) => {
-                if (!isActive) e.currentTarget.style.background = "transparent";
-              }}
+              // The hover was a pair of onMouseEnter/onMouseLeave handlers writing
+              // `style.background` directly; `hover:` on the inactive branch is the
+              // same effect without React holding the mouse state.
+              className={cn(
+                "flex w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 py-2 text-left text-[13.5px]",
+                isActive
+                  ? "bg-accent-subtle font-semibold text-accent-text"
+                  : "bg-transparent font-medium text-foreground hover:bg-secondary",
+              )}
             >
               <Icon size={16} strokeWidth={1.9} />
               {n.label}
@@ -1347,8 +1254,8 @@ export default function Settings({ onNavigateToInsights }: { onNavigateToInsight
       </nav>
 
       {/* Content pane owns its own scroll so the sidebar stays fixed. */}
-      <div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-        <main style={{ padding: "32px 48px 64px", maxWidth: 860, boxSizing: "border-box" }}>
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        <main className="max-w-[860px] px-12 pt-8 pb-16">
           {active.render()}
         </main>
       </div>

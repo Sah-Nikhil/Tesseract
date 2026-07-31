@@ -4,8 +4,9 @@ use crate::commands::attachments::{
 use crate::commands::objects::{fetch_one, insert_object, now_ms, row_to_object, COLS};
 use crate::commands::tags::with_tags;
 use crate::models::{
-    Canvas, CanvasBox, CanvasCrumb, CanvasObject, CanvasPreview, CanvasTypeCount, Collection,
+    Canvas, CanvasBox, CanvasCrumb, CanvasObject, CanvasPreview, Collection,
     CollectionSummary, CustomCanvasView, FolderOverview, NewObject, ObjectWithTags, TagCount,
+    TypeCount,
 };
 use crate::sync::config;
 use crate::vault::AppState;
@@ -186,6 +187,14 @@ fn row_to_canvas(row: &Row) -> rusqlite::Result<Canvas> {
     })
 }
 
+/// The column list every `row_to_collection` caller must select, in order. The
+/// helper reads by **index**, so a caller that spells its own list and forgets a
+/// column fails at runtime with `InvalidColumnIndex`, not at compile time —
+/// v0.20 added a tenth column and this constant exists so there is one place to
+/// add the eleventh.
+const COLLECTION_COLS: &str = "id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
+     canvas_box_w, canvas_box_h, suggest_tags, quick_open_rank";
+
 fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
     let x: Option<f64> = row.get(4)?;
     let y: Option<f64> = row.get(5)?;
@@ -202,6 +211,7 @@ fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
         created_at: row.get(3)?,
         canvas_box,
         suggest_tags: row.get::<_, i64>(8)? != 0,
+        quick_open_rank: row.get(9)?,
     })
 }
 
@@ -320,10 +330,7 @@ pub fn list_canvas_objects(
 /// v0.10 D11: shared by the desktop IPC command and `GET /collections`.
 pub(crate) fn list_collections_core(conn: &Connection) -> Result<Vec<Collection>, String> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h, suggest_tags FROM collections",
-        )
+        .prepare(&format!("SELECT {COLLECTION_COLS} FROM collections"))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], row_to_collection)
@@ -407,8 +414,7 @@ pub fn create_collection(
         )
         .map_err(|e| e.to_string())?;
         c.query_row(
-            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h, suggest_tags FROM collections WHERE id = ?1",
+            &format!("SELECT {COLLECTION_COLS} FROM collections WHERE id = ?1"),
             [&id],
             row_to_collection,
         )
@@ -834,11 +840,9 @@ fn classify(ext: &str) -> Option<(&'static str, &'static str)> {
 /// alphabetically within each group.
 pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<FolderOverview, String> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-             canvas_box_w, canvas_box_h, suggest_tags FROM collections \
-             ORDER BY (created_by != 'user'), name",
-        )
+        .prepare(&format!(
+            "SELECT {COLLECTION_COLS} FROM collections ORDER BY (created_by != 'user'), name"
+        ))
         .map_err(|e| e.to_string())?;
     let colls: Vec<Collection> = stmt
         .query_map([], row_to_collection)
@@ -872,7 +876,28 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
-        out.push(CollectionSummary { collection, member_count, tags });
+        drop(tag_stmt);
+
+        // v0.20: the type histogram behind a Collection card's glyphs. Same
+        // membership and the same `deleted_at IS NULL` guard as `member_count`
+        // above, so these always sum to it — a trashed Object must not keep
+        // contributing a glyph to a card.
+        let mut type_stmt = conn
+            .prepare(
+                "SELECT o.type, COUNT(*) FROM objects o \
+                 WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+                 GROUP BY o.type ORDER BY COUNT(*) DESC, o.type",
+            )
+            .map_err(|e| e.to_string())?;
+        let type_counts = type_stmt
+            .query_map([&collection.id], |r| {
+                Ok(TypeCount { r#type: r.get(0)?, count: r.get(1)? })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+
+        out.push(CollectionSummary { collection, member_count, tags, type_counts });
     }
 
     let unfiled_count: i64 = conn
@@ -889,6 +914,124 @@ pub(crate) fn list_collections_with_counts_core(conn: &Connection) -> Result<Fol
 #[tauri::command]
 pub fn list_collections_with_counts(state: State<AppState>) -> Result<FolderOverview, String> {
     conn!(state, c => { list_collections_with_counts_core(c) })
+}
+
+// ---------------------------------------------------------------------------
+// v0.20 — Quick Open (the Folder view's root shelf)
+// ---------------------------------------------------------------------------
+
+/// The shelf's members, in shelf order. `quick_open_rank IS NOT NULL` is the
+/// membership test; the ORDER BY is what makes the sequence meaningful.
+fn quick_open_ids(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id FROM collections WHERE quick_open_rank IS NOT NULL \
+             ORDER BY quick_open_rank, name",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ids)
+}
+
+/// Rewrite the given ids' ranks as a dense `0..n`. The one writer of
+/// `quick_open_rank` for anything already on the shelf — add, remove, reorder,
+/// Collection delete and Collection merge all funnel through it, so the dense
+/// invariant has a single place it can be broken.
+///
+/// Sparse ranks would still *sort* correctly, which is exactly the hazard: a gap
+/// left by a delete is invisible until someone writes code that reads a rank as a
+/// position (e.g. "insert at index 2"). The tests assert density directly rather
+/// than assert on rendered order, for that reason.
+fn write_dense_ranks(conn: &Connection, ordered_ids: &[String]) -> Result<(), String> {
+    for (i, id) in ordered_ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE collections SET quick_open_rank = ?1 WHERE id = ?2",
+            params![i as i64, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Re-densify whatever is currently on the shelf, preserving relative order.
+/// Called after any path that can remove a row from the middle of the sequence.
+pub(crate) fn densify_quick_open(conn: &Connection) -> Result<(), String> {
+    let ids = quick_open_ids(conn)?;
+    write_dense_ranks(conn, &ids)
+}
+
+/// v0.20: put a Collection on the Quick Open shelf, or take it off.
+///
+/// On → appended at the end (rank = current length), because the user is saying
+/// "I want this reachable", not "I want this first"; ordering is the drag's job.
+/// Off → `NULL`, then re-densify the survivors.
+///
+/// Idempotent both ways: adding something already on the shelf leaves its position
+/// alone rather than moving it to the end, which would make a double-click on the
+/// menu item silently reorder the shelf.
+pub(crate) fn set_collection_quick_open_core(
+    conn: &Connection,
+    id: &str,
+    on: bool,
+) -> Result<(), String> {
+    let mut ids = quick_open_ids(conn)?;
+    let already = ids.iter().any(|existing| existing == id);
+    if on {
+        if already {
+            return Ok(());
+        }
+        // Verify the Collection exists before granting it a rank — an unknown id
+        // would otherwise no-op silently and the caller would report success.
+        let exists: i64 = conn
+            .query_row("SELECT COUNT(*) FROM collections WHERE id = ?1", [id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if exists == 0 {
+            return Err(format!("no such collection: {id}"));
+        }
+        ids.push(id.to_string());
+    } else {
+        if !already {
+            return Ok(());
+        }
+        conn.execute("UPDATE collections SET quick_open_rank = NULL WHERE id = ?1", [id])
+            .map_err(|e| e.to_string())?;
+        ids.retain(|existing| existing != id);
+    }
+    write_dense_ranks(conn, &ids)
+}
+
+#[tauri::command]
+pub fn set_collection_quick_open(state: State<AppState>, id: String, on: bool) -> Result<(), String> {
+    conn!(state, c => { set_collection_quick_open_core(c, &id, on) })
+}
+
+/// v0.20: commit a drag-reorder of the shelf. The frontend sends the full ordered
+/// list once, on drop — not one move per hover.
+///
+/// Ids that are not currently on the shelf are ignored rather than joining it: this
+/// command's job is ordering, and a stale frontend list (a Collection deleted in
+/// another window) must not resurrect anything. Conversely, a shelf member missing
+/// from the list keeps its membership and is re-densified onto the end, so a
+/// truncated payload can never silently empty the shelf.
+pub(crate) fn reorder_quick_open_core(conn: &Connection, ordered_ids: &[String]) -> Result<(), String> {
+    let current = quick_open_ids(conn)?;
+    let mut next: Vec<String> =
+        ordered_ids.iter().filter(|id| current.contains(id)).cloned().collect();
+    for id in current {
+        if !next.contains(&id) {
+            next.push(id);
+        }
+    }
+    write_dense_ranks(conn, &next)
+}
+
+#[tauri::command]
+pub fn reorder_quick_open(state: State<AppState>, ordered_ids: Vec<String>) -> Result<(), String> {
+    conn!(state, c => { reorder_quick_open_core(c, &ordered_ids) })
 }
 
 /// v0.8 D1: the folder content query — a Collection's members (`collection_id = None`
@@ -934,6 +1077,10 @@ pub(crate) fn merge_collections_core(conn: &Connection, loser_id: &str, survivor
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM collections WHERE id = ?1", [loser_id])
         .map_err(|e| e.to_string())?;
+    // v0.20: the loser may have been on the Quick Open shelf, and its row is gone
+    // — which leaves the survivors' ranks sparse. Nothing *looks* broken (the
+    // ORDER BY still sorts) which is precisely why this is easy to omit.
+    densify_quick_open(conn)?;
     Ok(())
 }
 
@@ -969,6 +1116,9 @@ pub(crate) fn delete_collection_core(conn: &Connection, id: &str, unpin_members:
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM collections WHERE id = ?1", [id])
         .map_err(|e| e.to_string())?;
+    // v0.20: same as `merge_collections_core` — a deleted shelf member leaves a
+    // gap in the rank sequence.
+    densify_quick_open(conn)?;
     Ok(())
 }
 
@@ -1369,7 +1519,7 @@ fn canvas_previews_counted(
         canvas_ids.iter().map(|i| i as &dyn rusqlite::ToSql).collect();
 
     // 2. child count + type histogram, one grouped query.
-    let mut counts: HashMap<String, Vec<CanvasTypeCount>> = HashMap::new();
+    let mut counts: HashMap<String, Vec<TypeCount>> = HashMap::new();
     {
         let sql = format!(
             "SELECT canvas_id, type, COUNT(*) FROM objects \
@@ -1385,7 +1535,7 @@ fn canvas_previews_counted(
             .map_err(|e| e.to_string())?;
         for row in rows {
             let (cid, ty, n) = row.map_err(|e| e.to_string())?;
-            counts.entry(cid).or_default().push(CanvasTypeCount { r#type: ty, count: n });
+            counts.entry(cid).or_default().push(TypeCount { r#type: ty, count: n });
         }
     }
 
@@ -1894,6 +2044,192 @@ mod tests {
         let after = fetch_one(&v.conn, &obj).unwrap();
         assert_eq!(after.primary_collection_id, None);
         assert!(after.pinned, "unpin_members=false should leave the member pinned-loose (Sync never touches it)");
+    }
+
+    // --- v0.20: Quick Open (the Folder view's root shelf) ---
+
+    fn make_collection(conn: &Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', 0)",
+            params![id, name],
+        )
+        .unwrap();
+    }
+
+    /// The whole point of the invariant: ranks are `0..n` with no gaps. Read back
+    /// directly rather than through `quick_open_ids`, which sorts and would hide a
+    /// gap behind a correct-looking order.
+    fn assert_dense(conn: &Connection, expected: &[&str]) {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, quick_open_rank FROM collections \
+                 WHERE quick_open_rank IS NOT NULL ORDER BY quick_open_rank",
+            )
+            .unwrap();
+        let rows: Vec<(String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, expected, "shelf membership/order");
+        let ranks: Vec<i64> = rows.iter().map(|(_, r)| *r).collect();
+        let dense: Vec<i64> = (0..expected.len() as i64).collect();
+        assert_eq!(ranks, dense, "ranks must be dense 0..n, not merely sorted");
+    }
+
+    #[test]
+    fn v0_20_collection_starts_off_the_shelf() {
+        let v = TestVault::new();
+        make_collection(&v.conn, "c1", "A");
+        let overview = list_collections_with_counts_core(&v.conn).unwrap();
+        let c = overview.collections.iter().find(|c| c.collection.id == "c1").unwrap();
+        assert_eq!(
+            c.collection.quick_open_rank, None,
+            "a Collection nobody added must round-trip as not-on-the-shelf, not rank 0"
+        );
+    }
+
+    #[test]
+    fn v0_20_add_appends_and_remove_redensifies() {
+        let v = TestVault::new();
+        for (id, name) in [("c1", "A"), ("c2", "B"), ("c3", "C")] {
+            make_collection(&v.conn, id, name);
+        }
+
+        set_collection_quick_open_core(&v.conn, "c1", true).unwrap();
+        set_collection_quick_open_core(&v.conn, "c2", true).unwrap();
+        set_collection_quick_open_core(&v.conn, "c3", true).unwrap();
+        assert_dense(&v.conn, &["c1", "c2", "c3"]);
+
+        // Removing from the MIDDLE is the case that leaves a gap.
+        set_collection_quick_open_core(&v.conn, "c2", false).unwrap();
+        assert_dense(&v.conn, &["c1", "c3"]);
+    }
+
+    #[test]
+    fn v0_20_add_is_idempotent_and_does_not_reorder() {
+        let v = TestVault::new();
+        make_collection(&v.conn, "c1", "A");
+        make_collection(&v.conn, "c2", "B");
+        set_collection_quick_open_core(&v.conn, "c1", true).unwrap();
+        set_collection_quick_open_core(&v.conn, "c2", true).unwrap();
+
+        // Adding something already on the shelf must not move it to the end — a
+        // double-click on the menu item would otherwise silently reorder the shelf.
+        set_collection_quick_open_core(&v.conn, "c1", true).unwrap();
+        assert_dense(&v.conn, &["c1", "c2"]);
+
+        // Removing something that was never on it is a no-op, not an error.
+        make_collection(&v.conn, "c3", "C");
+        set_collection_quick_open_core(&v.conn, "c3", false).unwrap();
+        assert_dense(&v.conn, &["c1", "c2"]);
+    }
+
+    #[test]
+    fn v0_20_add_unknown_collection_is_an_error() {
+        let v = TestVault::new();
+        let res = set_collection_quick_open_core(&v.conn, "nope", true);
+        assert!(res.is_err(), "an unknown id must fail loudly, not no-op as success");
+    }
+
+    #[test]
+    fn v0_20_reorder_rewrites_dense_and_ignores_strangers() {
+        let v = TestVault::new();
+        for (id, name) in [("c1", "A"), ("c2", "B"), ("c3", "C"), ("c4", "D")] {
+            make_collection(&v.conn, id, name);
+        }
+        for id in ["c1", "c2", "c3"] {
+            set_collection_quick_open_core(&v.conn, id, true).unwrap();
+        }
+
+        // Drag the last to the front, and include an id that is NOT on the shelf
+        // plus one that doesn't exist at all — a stale frontend list must not be
+        // able to add members through the ordering command.
+        reorder_quick_open_core(
+            &v.conn,
+            &["c3".into(), "c4".into(), "c1".into(), "ghost".into(), "c2".into()],
+        )
+        .unwrap();
+        assert_dense(&v.conn, &["c3", "c1", "c2"]);
+    }
+
+    #[test]
+    fn v0_20_reorder_with_a_truncated_list_keeps_the_missing_members() {
+        let v = TestVault::new();
+        for (id, name) in [("c1", "A"), ("c2", "B"), ("c3", "C")] {
+            make_collection(&v.conn, id, name);
+        }
+        for id in ["c1", "c2", "c3"] {
+            set_collection_quick_open_core(&v.conn, id, true).unwrap();
+        }
+
+        // A partial payload must never silently empty the shelf; the omitted
+        // member keeps its membership and lands on the end.
+        reorder_quick_open_core(&v.conn, &["c2".into(), "c1".into()]).unwrap();
+        assert_dense(&v.conn, &["c2", "c1", "c3"]);
+    }
+
+    #[test]
+    fn v0_20_deleting_a_shelf_member_leaves_no_rank_gap() {
+        let v = TestVault::new();
+        for (id, name) in [("c1", "A"), ("c2", "B"), ("c3", "C")] {
+            make_collection(&v.conn, id, name);
+        }
+        for id in ["c1", "c2", "c3"] {
+            set_collection_quick_open_core(&v.conn, id, true).unwrap();
+        }
+
+        delete_collection_core(&v.conn, "c2", true).unwrap();
+        assert_dense(&v.conn, &["c1", "c3"]);
+    }
+
+    #[test]
+    fn v0_20_merging_a_shelf_member_leaves_no_rank_gap() {
+        let v = TestVault::new();
+        for (id, name) in [("c1", "A"), ("c2", "B"), ("c3", "C")] {
+            make_collection(&v.conn, id, name);
+        }
+        for id in ["c1", "c2", "c3"] {
+            set_collection_quick_open_core(&v.conn, id, true).unwrap();
+        }
+
+        // The loser row is DELETEd by the merge, taking its rank with it.
+        merge_collections_core(&v.conn, "c2", "c3").unwrap();
+        assert_dense(&v.conn, &["c1", "c3"]);
+    }
+
+    #[test]
+    fn v0_20_type_counts_sum_to_member_count_and_skip_trashed() {
+        let v = TestVault::new();
+        make_collection(&v.conn, "c1", "A");
+        let n1 = make_object(&v.conn, "note", "n1");
+        let n2 = make_object(&v.conn, "note", "n2");
+        let b1 = make_object(&v.conn, "bookmark", "b1");
+        let gone = make_object(&v.conn, "task", "trashed");
+        for id in [&n1, &n2, &b1, &gone] {
+            v.conn
+                .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [id])
+                .unwrap();
+        }
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone])
+            .unwrap();
+
+        let overview = list_collections_with_counts_core(&v.conn).unwrap();
+        let c = overview.collections.iter().find(|c| c.collection.id == "c1").unwrap();
+
+        assert_eq!(c.member_count, 3, "the trashed Object must not be counted");
+        let total: i64 = c.type_counts.iter().map(|t| t.count).sum();
+        assert_eq!(total, c.member_count, "type_counts must sum to member_count");
+        // Ordered by count DESC — the card shows the top few, so the busiest type
+        // must be first.
+        assert_eq!(c.type_counts[0].r#type, "note");
+        assert_eq!(c.type_counts[0].count, 2);
+        assert!(
+            !c.type_counts.iter().any(|t| t.r#type == "task"),
+            "a trashed Object must not keep contributing a glyph"
+        );
     }
 
     // --- v0.15.3: ensure_box_fits (auto-grow) ---

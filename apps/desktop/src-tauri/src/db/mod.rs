@@ -38,6 +38,7 @@ const MIGRATION_0007: &str = include_str!("migrations/0007_custom_canvas.sql");
 const MIGRATION_0008: &str = include_str!("migrations/0008_bookmark_comment.sql");
 const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
+const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -51,10 +52,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, MIGRATION_0008),
     (9, MIGRATION_0009),
     (10, MIGRATION_0010),
+    (11, MIGRATION_0011),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 10;
+pub(crate) const LATEST_VERSION: i64 = 11;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -582,7 +584,7 @@ mod tests {
 
         // migrations applied
         let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(uv, 10);
+        assert_eq!(uv, LATEST_VERSION);
 
         // core table and a vec0 virtual table are both usable
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -599,6 +601,14 @@ mod tests {
         conn.query_row("SELECT count(*) FROM collections WHERE suggest_tags = 1", [], |r| {
             r.get::<_, i64>(0)
         })
+        .unwrap();
+        // v0.20: migration 0011's Quick Open rank. NULL for every existing row, so
+        // the count of shelf members on a fresh Vault is zero, not an error.
+        conn.query_row(
+            "SELECT count(*) FROM collections WHERE quick_open_rank IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
         .unwrap();
         conn.query_row("SELECT count(*) FROM object_embeddings_text", [], |r| r.get::<_, i64>(0)).unwrap();
 

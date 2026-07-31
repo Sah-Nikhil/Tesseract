@@ -7,7 +7,8 @@ import {
 } from "@tauri-apps/plugin-autostart";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
-import { cardStyle } from "./settings-ui";
+import { settingsCard } from "./settings-ui";
+import { cn } from "../lib/utils";
 import * as api from "../lib/api";
 import { isDevBuild, supportsCloseToTray } from "../lib/platform";
 
@@ -27,18 +28,11 @@ import { isDevBuild, supportsCloseToTray } from "../lib/platform";
 //     confidently display the wrong thing. `isEnabled()` is re-read on every mount.
 const AUTOSTART_KEY = ["autostart"] as const;
 
-const rowStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  fontSize: 13,
-};
-
-const hintStyle: React.CSSProperties = {
-  margin: "4px 0 0 44px",
-  fontSize: 12,
-  color: "var(--muted-foreground)",
-};
+// A switch row and its explanation. The hint's 44px left margin is the switch's
+// width plus the row gap — it aligns the sentence with the label above it, so it
+// moves whenever a row is indented (the two `ml-` overrides below).
+const rowClass = "flex items-center gap-2.5 text-[13px]";
+const hintClass = "mt-1 mr-0 mb-0 ml-11 text-[12px] text-muted-foreground";
 
 export default function StartupSection() {
   const qc = useQueryClient();
@@ -85,16 +79,16 @@ export default function StartupSection() {
   };
 
   return (
-    <div style={{ ...cardStyle, marginTop: 16 }}>
-      <h3 style={{ margin: "0 0 4px", fontSize: 14, fontWeight: 600 }}>Staying open</h3>
-      <p style={{ margin: "0 0 14px", fontSize: 12, color: "var(--muted-foreground)" }}>
+    <div className={cn(settingsCard, "mt-4")}>
+      <h3 className="m-0 mb-1 text-[14px] font-semibold">Staying open</h3>
+      <p className="m-0 mb-3.5 text-[12px] text-muted-foreground">
         Your phone can only sync while Tesseract is running on this machine. Anything you
         capture while it's closed waits in the phone's queue until you open it again.
       </p>
 
       {supportsCloseToTray && (
         <>
-          <label style={rowStyle}>
+          <label className={rowClass}>
             <Switch
               checked={!!cfg?.closeToTray}
               disabled={busy || !cfg}
@@ -102,14 +96,14 @@ export default function StartupSection() {
             />
             Keep running in the tray when I close the window
           </label>
-          <p style={hintStyle}>
+          <p className={hintClass}>
             Off, ✕ quits Tesseract as usual. On, ✕ hides the window and leaves it in the
             system tray — click the tray icon to bring it back, or right-click it to quit.
           </p>
         </>
       )}
 
-      <label style={{ ...rowStyle, marginTop: 14 }}>
+      <label className={cn(rowClass, "mt-3.5")}>
         <Switch
           checked={autostartOn}
           disabled={busy || isDevBuild || autostart.isLoading}
@@ -120,10 +114,10 @@ export default function StartupSection() {
       {isDevBuild ? (
         // D11: a dev build must never register itself — the entry would point at
         // `target\debug\desktop.exe` and outlive an uninstall of the real app.
-        <p style={hintStyle}>Not available in a development build — install Tesseract to use this.</p>
+        <p className={hintClass}>Not available in a development build — install Tesseract to use this.</p>
       ) : (
         autostart.isError && (
-          <p style={{ ...hintStyle, color: "var(--destructive)" }}>
+          <p className={cn(hintClass, "text-destructive")}>
             Couldn't read the current setting: {String(autostart.error)}
           </p>
         )
@@ -132,7 +126,7 @@ export default function StartupSection() {
       {/* D9: visible but disabled when autostart is off, with the reason. A control
           that vanishes reads as a feature the app lost, and it hides the relationship
           between the two switches right when the user is deciding about both. */}
-      <label style={{ ...rowStyle, marginTop: 12, marginLeft: 24 }}>
+      <label className={cn(rowClass, "mt-3 ml-6")}>
         <Switch
           checked={!!cfg?.startMinimized}
           disabled={busy || !cfg || !autostartOn}
@@ -140,9 +134,9 @@ export default function StartupSection() {
         />
         {/* D10: named for where the window goes. Once a tray exists, "minimized" is
             ambiguous — taskbar or tray? The mechanism still passes `--minimized`. */}
-        <span style={{ opacity: autostartOn ? 1 : 0.6 }}>Start hidden in the tray</span>
+        <span className={cn(!autostartOn && "opacity-60")}>Start hidden in the tray</span>
       </label>
-      <p style={{ ...hintStyle, marginLeft: 68 }}>
+      <p className={cn(hintClass, "ml-[68px]")}>
         {autostartOn
           ? "At login Tesseract goes straight to the tray — it syncs without a window appearing."
           : "Available once “Start Tesseract when I log in” is on."}

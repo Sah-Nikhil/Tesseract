@@ -43,6 +43,12 @@ _Avoid_: Category, label (when a more specific term applies)
 A named grouping of Objects, usually defined by one or more shared Tags — sometimes AI-inferred (e.g. "Formula 1"), sometimes user-defined. The single underlying concept behind what the user casually calls "categories," "folders," and "collections."
 _Avoid_: Category, folder (these are views of a Collection, not separate concepts)
 
+**Quick Open**:
+<!-- (v0.20) -->
+A short, user-ordered shelf of **Collections** shown in the Folder view when nothing is open — the ones the user wants one click away, arranged by dragging. Membership and order are the user's alone; nothing infers them and nothing else reads them.
+Quick Open is about **access**, not about the data. It is deliberately *not* a fourth sibling of **Pinning**, **Filing** and **Tag opt-out**: those are three claims a user makes about an **Object** and **Sync** must respect, and a fourth claim-word would read like a fifth thing Sync has to honour. Quick Open says nothing to Sync at all, and it is scoped to a Collection rather than an Object. Putting a Collection on the shelf changes no Object's Primary Collection, Tags or Placement.
+_Avoid_: Favourite, starred, bookmarked, pinned folder (especially "pinned" — see **Pinning**, which means something much stronger and applies to Objects)
+
 **Primary Collection**:
 The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement, chosen by Sync as the strongest match.
 
@@ -117,6 +123,8 @@ _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault i
 - An **Object** may belong to many **Collections** (via shared **Tags**), but has exactly one **Primary Collection** for Canvas placement
 - An Object on a **Custom Canvas** may still have a **Primary Collection** — it appears in that **Folder** like any other member, it just isn't rendered inside that Collection's box on the **Inbox** (boxes are an Inbox concept). Deliberate asymmetry: refusing the assignment instead would make Folders lie about what they contain
 - A **Folder** (filing-system view) and a bordered Canvas box are both renderings of a **Collection**, not separate concepts
+- **Folders do not nest.** A "subfolder" is a **Tag**-filtered view of a **Collection**, never a second hierarchy — there is no parent Collection and no child Collection (v0.8 D1; v0.20's tree guide lines are a legibility device over a flat tree, not a claim of nesting). **Canvases** nest, Collections do not
+- **Quick Open** is a user-ordered shelf of **Collections** and makes no claim on any **Object** — unlike **Pinning**, **Filing** and **Tag opt-out**, **Sync** neither reads nor respects it
 - A **Pinned** **Object** is excluded from **Sync** entirely; a **Filed** Object only has its **Primary Collection** protected, and a **Tag opt-out** protects one Tag on one Object (ADR-0024)
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
 - A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Filed members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it

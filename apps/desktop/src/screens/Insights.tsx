@@ -22,6 +22,8 @@ import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
 import { objectLabel } from "../lib/search";
 import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
+import { settingsCard } from "../components/settings-ui";
+import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import {
   Select,
@@ -43,14 +45,6 @@ function snippetOf(o: TesseractObject): string {
   return o.aiSummary ?? summarize(o.content, o.contentFormat).snippet;
 }
 
-const cardStyle: React.CSSProperties = {
-  border: "1px solid var(--border)",
-  borderRadius: 14,
-  padding: 12,
-  marginBottom: 12,
-  background: "var(--card)",
-};
-
 const kindLabel: Record<string, string> = {
   duplicate: "Possible duplicate",
   relationship_suggestion: "Related notes",
@@ -58,38 +52,27 @@ const kindLabel: Record<string, string> = {
   import_placement: "Imported placement",
 };
 
-const previewBox: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  border: "1px solid var(--border)",
-  borderRadius: 10,
-  padding: 8,
-};
+// Two of these sit side by side in a duplicate/relationship card, so each takes
+// half the width and truncates rather than wrapping. The 10px radius is one step
+// inside the card's own — `rounded-lg`/`rounded-xl` are 8 and 12.
+const previewBox = "min-w-0 flex-1 rounded-[10px] border border-border p-2";
 
 function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate: (id: string) => void }) {
   const q = useObject(objectId);
   const o = q.data;
-  if (!o) return <div style={previewBox}>Loading…</div>;
+  if (!o) return <div className={previewBox}>Loading…</div>;
   return (
-    <div style={previewBox}>
+    <div className={previewBox}>
       <div
-        style={{
-          fontWeight: 600,
-          fontSize: 13,
-          cursor: "pointer",
-          textDecoration: "underline",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
+        className="cursor-pointer truncate text-[13px] font-semibold underline"
         onClick={() => onNavigate(o.id)}
       >
         {objectLabel(o)}
       </div>
-      <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+      <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
         {snippetOf(o) || <em>No preview</em>}
       </div>
-      <div style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 4 }}>
+      <div className="mt-1 text-[11px] text-muted-foreground">
         {o.type} · Created {fmtDate(o.createdAt)} · Modified {fmtDate(o.modifiedAt)}
       </div>
     </div>
@@ -108,15 +91,15 @@ function CardShell({
   error: string | null;
 }) {
   return (
-    <div style={cardStyle}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+    <div className={cn(settingsCard, "mb-3")}>
+      <div className="mb-2 flex items-center justify-between">
         <span className="section-label">{kindLabel[kind] ?? kind}</span>
         <Button variant="ghost" size="xs" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>
       {children}
-      {error && <div style={{ color: "var(--destructive)", fontSize: 12, marginTop: 6 }}>{error}</div>}
+      {error && <div className="mt-1.5 text-[12px] text-destructive">{error}</div>}
     </div>
   );
 }
@@ -141,15 +124,15 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="flex gap-2">
         <ObjectPreview objectId={a} onNavigate={onNavigate} />
         <ObjectPreview objectId={b} onNavigate={onNavigate} />
       </div>
-      <div style={{ fontSize: 11, color: "var(--muted-foreground)", margin: "6px 0" }}>
+      <div className="my-1.5 text-[11px] text-muted-foreground">
         {Math.round(payload.similarity * 100)}% similar ({payload.space} space)
       </div>
       {!merging ? (
-        <div style={{ display: "flex", gap: 6 }}>
+        <div className="flex gap-1.5">
           <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
             Link as duplicates
           </Button>
@@ -158,18 +141,18 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
           </Button>
         </div>
       ) : (
-        <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 8 }}>
-          <div style={{ fontSize: 12, marginBottom: 6 }}>Keep which one?</div>
-          <label style={{ display: "block", fontSize: 12 }}>
+        <div className="rounded-[10px] border border-border p-2">
+          <div className="mb-1.5 text-[12px]">Keep which one?</div>
+          <label className="block text-[12px]">
             <input type="radio" checked={survivor === a} onChange={() => setSurvivor(a)} /> <ObjectRadioLabel id={a} />
           </label>
-          <label style={{ display: "block", fontSize: 12 }}>
+          <label className="block text-[12px]">
             <input type="radio" checked={survivor === b} onChange={() => setSurvivor(b)} /> <ObjectRadioLabel id={b} />
           </label>
-          <div style={{ fontSize: 11, color: "var(--warn)", margin: "6px 0" }}>
+          <div className="my-1.5 text-[11px] text-warn">
             The other object moves to Trash (15 days to restore it if this was a mistake).
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div className="flex gap-1.5">
             <Button
               size="sm"
               onClick={() =>
@@ -208,27 +191,21 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="flex gap-2">
         <ObjectPreview objectId={payload.from} onNavigate={onNavigate} />
         <ObjectPreview objectId={payload.to} onNavigate={onNavigate} />
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, margin: "6px 0" }}>
+      <div className="my-1.5 flex flex-wrap gap-1">
         {payload.evidence.map((e) => (
           <span
             key={e}
-            style={{
-              background: "var(--secondary)",
-              border: "1px solid var(--border)",
-              borderRadius: 999,
-              padding: "2px 8px",
-              fontSize: 11,
-            }}
+            className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px]"
           >
             {e}
           </span>
         ))}
       </div>
-      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      <div className="flex items-center gap-1.5">
         <Select value={type} onValueChange={(v) => setType(v as RelationshipType)}>
           <SelectTrigger size="sm" aria-label="Relationship type" className="text-xs">
             <SelectValue />
@@ -266,9 +243,9 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
       {[a, b].map((id) => (
-        <label key={id} style={{ display: "block", fontSize: 13, marginBottom: 4 }}>
+        <label key={id} className="mb-1 block text-[13px]">
           <input type="radio" checked={survivor === id} onChange={() => setSurvivor(id)} />{" "}
-          {nameOf(id)} <span style={{ color: "var(--muted-foreground)", fontSize: 11 }}>({payload.counts[id] ?? 0} uses)</span>
+          {nameOf(id)} <span className="text-[11px] text-muted-foreground">({payload.counts[id] ?? 0} uses)</span>
         </label>
       ))}
       <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
@@ -290,25 +267,25 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
   const remaining = payload.objectIds.length - previewIds.length;
 
   return (
-    <div style={cardStyle}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+    <div className={cn(settingsCard, "mb-3")}>
+      <div className="mb-2 flex items-center justify-between">
         <span className="section-label">{kindLabel.import_placement}</span>
       </div>
-      <div style={{ fontSize: 13, marginBottom: 6 }}>
+      <div className="mb-1.5 text-[13px]">
         <strong>{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
         <strong>{payload.collectionName}</strong>
       </div>
       {previewIds.length > 0 && (
-        <ul style={{ margin: "0 0 8px", paddingLeft: 18, fontSize: 12, color: "var(--muted-foreground)" }}>
+        <ul className="m-0 mb-2 pl-[18px] text-[12px] text-muted-foreground">
           {previewIds.map((id) => (
-            <li key={id} style={{ cursor: "pointer" }} onClick={() => onNavigate(id)}>
+            <li key={id} className="cursor-pointer" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
             </li>
           ))}
           {remaining > 0 && <li>and {remaining} more…</li>}
         </ul>
       )}
-      <div style={{ display: "flex", gap: 6 }}>
+      <div className="flex gap-1.5">
         <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Keep placement (pin)
         </Button>
@@ -317,7 +294,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </Button>
       </div>
       {approve.isError && (
-        <div style={{ color: "var(--destructive)", fontSize: 12, marginTop: 6 }}>Couldn't apply — try again.</div>
+        <div className="mt-1.5 text-[12px] text-destructive">Couldn't apply — try again.</div>
       )}
     </div>
   );
@@ -351,11 +328,11 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
   );
 
   return (
-    <div style={{ display: "flex", height: "100%" }}>
-      <div style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 24 }}>
-        <div style={{ maxWidth: 640, margin: "0 auto" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-            <h2 style={{ fontSize: 18 }}>Insights</h2>
+    <div className="flex h-full">
+      <div className="min-w-0 flex-1 overflow-y-auto p-6">
+        <div className="mx-auto max-w-[640px]">
+          <div className="mb-1 flex items-center justify-between">
+            <h2 className="text-[18px]">Insights</h2>
             <Button
               variant="outline"
               size="sm"
@@ -374,12 +351,12 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
               {rescan.isPending ? "Scanning…" : "Refresh"}
             </Button>
           </div>
-          <p style={{ fontSize: 12, color: "var(--muted-foreground)", marginBottom: 16 }}>
+          <p className="mb-4 text-[12px] text-muted-foreground">
             Suggestions only — nothing changes until you approve one.
           </p>
 
           {insights.length === 0 ? (
-            <div style={{ fontSize: 13, color: "var(--muted-foreground)" }}>
+            <div className="text-[13px] text-muted-foreground">
               No suggestions right now — Insights scans after each Sync, or hit Refresh to scan now.
             </div>
           ) : (

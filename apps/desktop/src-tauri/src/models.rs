@@ -239,6 +239,10 @@ pub struct Collection {
     /// Collection? Per-Collection override of `VaultConfig.suggest_tags_for_filed`;
     /// both must be on. Defaults true.
     pub suggest_tags: bool,
+    /// v0.20: position on the Folder view's Quick Open shelf, or `None` if this
+    /// Collection isn't on it. Dense and 0-based among shelf members — see
+    /// `0011_quick_open.sql` for why it is deliberately not called "favorite".
+    pub quick_open_rank: Option<i64>,
 }
 
 /// An Object rendered on a Canvas: the row + its primary attachment path (v0.3).
@@ -274,10 +278,17 @@ pub struct CustomCanvasView {
     pub depth: i64,
 }
 
-/// v0.17: one bar of a Custom Canvas preview's type histogram.
+/// One bar of an Object-Type histogram — v0.17's Custom Canvas preview
+/// (`CanvasPreview::type_counts`) and v0.20's Collection card
+/// (`CollectionSummary::type_counts`) both render it as the same TypeIcon+count
+/// chip, so it is deliberately one struct rather than two identical ones. Was
+/// `CanvasTypeCount` until v0.20; the wire shape is unchanged.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CanvasTypeCount {
+pub struct TypeCount {
+    /// `objects.type`. A plain String, not an enum: `0007_custom_canvas.sql`
+    /// removed that column's CHECK, and this is display data — a type this build
+    /// doesn't know should render as an unknown glyph, not fail the query.
     pub r#type: String,
     pub count: i64,
 }
@@ -291,7 +302,7 @@ pub struct CanvasTypeCount {
 pub struct CanvasPreview {
     pub object_id: String,
     pub child_count: i64,
-    pub type_counts: Vec<CanvasTypeCount>,
+    pub type_counts: Vec<TypeCount>,
     pub cover_attachment_path: Option<String>,
     pub sample_titles: Vec<String>,
 }
@@ -361,6 +372,9 @@ pub struct CollectionSummary {
     pub collection: Collection,
     pub member_count: i64,
     pub tags: Vec<TagCount>,
+    /// v0.20: the type histogram over the same members `member_count` counts, so
+    /// these always sum to it.
+    pub type_counts: Vec<TypeCount>,
 }
 
 /// v0.8: the whole Folder tree in one round trip — Collections plus the *Unfiled*

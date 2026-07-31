@@ -38,8 +38,30 @@ import Settings from "./screens/Settings";
 import Trash from "./screens/Trash";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
+import TextContextMenu from "./components/TextContextMenu";
 import { Toaster } from "@/components/ui/sonner";
-import "./rail.css";
+import { cn } from "./lib/utils";
+
+// The left navigation rail. Was `rail.css`, whose four rules were `.rail`,
+// `.rail button`, `.rail button span` and two states — expanded here per §4.3 of
+// docs/plans/tailwind-consolidation-desktop.md.
+//
+// `rounded-md` is not an approximation: tokens.css defines `--radius-md` as exactly
+// the `calc(var(--radius) - 2px)` the old rule used.
+const railButton =
+  "flex cursor-pointer flex-col items-center gap-[3px] rounded-md border-none bg-transparent px-0 py-2 mx-1.5 text-muted-foreground";
+
+// Hover lives on the INACTIVE branch only, and that is load-bearing. In the old
+// CSS, `.rail button:hover` and `.rail button.active` had equal specificity, so the
+// later-declared `.active` won and an active entry showed no hover feedback.
+// Tailwind sorts `hover:` variants *after* base utilities, so applying both would
+// invert that and grey out the highlighted entry under the cursor. Same trap as
+// Settings' sidebar in Phase 2.
+const railButtonActive = "bg-accent-subtle text-accent-text";
+const railButtonIdle = "hover:bg-secondary hover:text-foreground";
+
+/** The 10px caption under each rail icon. Was `.rail button span`. */
+const railLabel = "text-[10px]";
 
 /**
  * v0.17: routes carry their own parameters, and navigation is a STACK.
@@ -336,54 +358,62 @@ export default function App() {
     // horizontal scrollbar, whose appear/disappear shifted the whole layout (the
     // "bounce"). Clipped here, the panel just emerges cleanly from the edge.
     <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
-      <nav className="rail">
+      <nav className="flex w-[68px] shrink-0 flex-col gap-1 border-r border-border bg-background px-0 py-2">
         {/* v0.17: a Custom Canvas is reached from the Inbox and lives "inside" it,
             so the Inbox stays highlighted while you're on one. */}
         <button
-          className={route.kind === "board" || route.kind === "canvas" ? "active" : ""}
+          className={cn(
+            railButton,
+            route.kind === "board" || route.kind === "canvas" ? railButtonActive : railButtonIdle,
+          )}
           onClick={() => reset({ kind: "board" })}
           title="Inbox (bulletin board)"
         >
           <Inbox size={20} strokeWidth={1.75} />
-          <span>Inbox</span>
+          <span className={railLabel}>Inbox</span>
         </button>
         <button
-          className={route.kind === "notes" ? "active" : ""}
+          className={cn(railButton, route.kind === "notes" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "notes", noteId: null })}
           title="Notes"
         >
           <NotebookPen size={20} strokeWidth={1.75} />
-          <span>Notes</span>
+          <span className={railLabel}>Notes</span>
         </button>
         <button
-          className={route.kind === "folders" ? "active" : ""}
+          className={cn(railButton, route.kind === "folders" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "folders" })}
           title="Folders & Tags"
         >
           <Folder size={20} strokeWidth={1.75} />
-          <span>Folders</span>
+          <span className={railLabel}>Folders</span>
         </button>
         <button
-          className={route.kind === "timeline" ? "active" : ""}
+          className={cn(railButton, route.kind === "timeline" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "timeline" })}
           title="Timeline"
         >
           <History size={20} strokeWidth={1.75} />
-          <span>Timeline</span>
+          <span className={railLabel}>Timeline</span>
         </button>
-        <button onClick={() => setSearchOpen(true)} title={`Search (${keymap["search.open"]})`}>
+        {/* Search opens a popup and is never a route, so it has no active state. */}
+        <button
+          className={cn(railButton, railButtonIdle)}
+          onClick={() => setSearchOpen(true)}
+          title={`Search (${keymap["search.open"]})`}
+        >
           <SearchIcon size={20} strokeWidth={1.75} />
-          <span>Search</span>
+          <span className={railLabel}>Search</span>
         </button>
         <button
-          className={route.kind === "insights" ? "active" : ""}
+          className={cn(railButton, route.kind === "insights" ? railButtonActive : railButtonIdle)}
           // nav click ⇒ full feed, not a stale filter
           onClick={() => reset({ kind: "insights", filterObjectId: null })}
           title="Insights"
           style={{ position: "relative" }}
         >
           <Lightbulb size={20} strokeWidth={1.75} />
-          <span>Insights</span>
+          <span className={railLabel}>Insights</span>
           {/* D9: pending-count badge, no toasts/popups */}
           {!!pendingInsights.data && (
             <span
@@ -407,22 +437,23 @@ export default function App() {
           )}
         </button>
         <button
-          className={route.kind === "settings" ? "active" : ""}
+          className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
           title="Settings"
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
-          <span>Settings</span>
+          <span className={railLabel}>Settings</span>
         </button>
-        {/* v0.8.5 §5.2: small, bottom of the rail. */}
+        {/* v0.8.5 §5.2: small, bottom of the rail. `marginTop: auto` stays inline —
+            it is this button's own position in the flex column, not rail chrome. */}
         <button
-          className={route.kind === "trash" ? "active" : ""}
+          className={cn(railButton, route.kind === "trash" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "trash" })}
           title="Trash"
           style={{ marginTop: "auto", opacity: 0.75 }}
         >
           <Trash2 size={18} strokeWidth={1.75} />
-          <span>Trash</span>
+          <span className={railLabel}>Trash</span>
         </button>
       </nav>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -505,6 +536,9 @@ export default function App() {
         <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={openFromPopup} onSubmit={submitSearch} />
       )}
       <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} />
+      {/* v0.20: one global right-click menu for every text field and the note editor,
+          replacing the WebView menu `native-menu.ts` suppresses. */}
+      <TextContextMenu />
       <Toaster position="bottom-center" />
     </div>
   );

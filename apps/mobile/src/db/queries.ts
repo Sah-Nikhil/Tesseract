@@ -3,7 +3,7 @@ import type { DB, Scalar } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
-import { staleIds } from './syncDiff';
+import { staleIds, supersededTags } from './syncDiff';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -329,11 +329,22 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
 
   // v0.15 Part A2: tag membership — targeted per-object delete+reinsert, NOT the
   // wholesale `replaceTags` cascade risk (that only touches the `tags` vocabulary
-  // table). The tag ids themselves must already exist locally by this point —
+  // table). The tag ids themselves should already exist locally by this point —
   // Part A's reorder runs `replaceTags` before any object pull in the same cycle.
+  //
+  // v0.20: "should", not "must". If `replaceTags` failed this cycle its error is
+  // caught into the run's `errors[]` and the pull continues regardless, so an
+  // unknown tag id can still arrive here — and `INSERT OR IGNORE` does **not**
+  // suppress a foreign-key violation (SQLite: IGNORE behaves as ABORT for FK
+  // constraints), so it threw out of `runSyncInner` before the cursor commit and
+  // wedged every later sync. Skipping the link is the same defensive shape as the
+  // `primary_collection_id` guard above: the next cycle repairs it once the
+  // vocabulary genuinely lands. A pull must always be able to advance the cursor.
   if (obj.tags !== undefined) {
     await db.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
     for (const tag of obj.tags) {
+      const known = await db.execute('SELECT 1 FROM tags WHERE id = ?', [tag.id]);
+      if (known.rows.length === 0) continue;
       await db.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
     }
   }
@@ -599,9 +610,39 @@ export async function listTags(db: DB): Promise<Tag[]> {
  * moments earlier, in the very same sync cycle. A tag id genuinely gone from the
  * server's vocabulary is still deleted — its cascade to local `object_tags` is
  * correct in that case (the server no longer considers that tag valid at all).
+ *
+ * v0.20: **a tag name can change id, and `tags.name` is UNIQUE.** The desktop
+ * deletes and re-creates tag rows routinely — `sweep_orphaned_tags` drops a tag the
+ * instant its last `object_tags` row goes and the next AI tag pass re-creates the
+ * same name with a fresh UUIDv7; `merge_tags`/`delete_tag_core` do it too. Upserting
+ * that new id **by id** while the phone still holds the old row under the same name
+ * threw `UNIQUE constraint failed: tags.name`, which rolled the whole transaction
+ * back — so the vocabulary froze, and the object pull immediately afterwards hit
+ * `FOREIGN KEY constraint failed` inserting `object_tags` for the new id. That FK
+ * error escapes `runSyncInner`, so the cursor never advanced and every sync failed
+ * forever with a message that named the wrong table (KNOWN_ISSUES.md §v0.20).
+ *
+ * So a superseded row is moved out of the way **before** the upserts (its name is
+ * parked under a per-id sentinel), its `object_tags` memberships are re-pointed at
+ * the new id, and only then is it deleted. Re-pointing rather than letting the
+ * stale-delete cascade matters: the desktop does not bump `objects.modified_at`
+ * when it re-tags, so a cascaded-away membership would never come back on the pull.
  */
 export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
   await db.transaction(async (tx) => {
+    const before = await tx.execute('SELECT id, name FROM tags');
+    const superseded = supersededTags(
+      before.rows.map((r) => ({ id: r.id as string, name: r.name as string })),
+      tags,
+    );
+
+    // 1. Free the colliding names. The sentinel carries the row's own id, so two
+    //    superseded rows can never collide with each other either.
+    for (const { oldId } of superseded) {
+      await tx.execute('UPDATE tags SET name = ? WHERE id = ?', [`~superseded:${oldId}`, oldId]);
+    }
+
+    // 2. Upsert the server's vocabulary — no name can collide now.
     for (const t of tags) {
       await tx.execute(
         'INSERT INTO tags (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name',
@@ -609,6 +650,16 @@ export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
       );
     }
 
+    // 3. Carry membership across the id change, then drop the old row.
+    for (const { oldId, newId } of superseded) {
+      await tx.execute(
+        'INSERT OR IGNORE INTO object_tags (object_id, tag_id) SELECT object_id, ? FROM object_tags WHERE tag_id = ?',
+        [newId, oldId],
+      );
+      await tx.execute('DELETE FROM tags WHERE id = ?', [oldId]);
+    }
+
+    // 4. Stale delete, recomputed after step 3 (those ids are already gone).
     const existing = await tx.execute('SELECT id FROM tags');
     const stale = staleIds(
       existing.rows.map((r) => r.id as string),

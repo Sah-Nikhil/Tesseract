@@ -7,8 +7,13 @@ import {
   ChevronRight,
   Folder as FolderIcon,
   Inbox as InboxIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Pin,
+  Plus,
+  Search as SearchIcon,
+  Star,
   Tag as TagIcon,
   User as UserIcon,
   X,
@@ -30,13 +35,18 @@ import {
   useMergeTagsManual,
   useMoveToCollection,
   useRenameTag,
+  useReorderQuickOpen,
   useRetagCollection,
+  useSetQuickOpen,
   useTagMembers,
   useTagsWithCounts,
+  useTimeline,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
+import CollectionCard, { type CollectionCardActions } from "../components/CollectionCard";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -79,6 +89,14 @@ import "../folders.css";
 // can accept the drop; native file drags never carry it, so nothing else matches.
 const DND_MIME = "application/x-tesseract-object-id";
 
+// v0.20: a SECOND mime, for dragging a Collection card to reorder the Quick Open
+// shelf. Deliberately distinct from DND_MIME so a Collection drag can never be read
+// as an Object drag — every filing drop target reads DND_MIME and finds it empty.
+const COLLECTION_DND_MIME = "application/x-tesseract-collection-id";
+
+/** How many Objects the root view's Recent list shows. */
+const RECENT_LIMIT = 8;
+
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
@@ -94,6 +112,10 @@ function snippetFor(o: TesseractObject): string {
 }
 
 type Selection =
+  // v0.20: "nothing is open" — the screen's default. Before this, Folders opened on
+  // `unfiled`, so the first thing you ever saw was a list of what you had NOT
+  // organised, and there was no view answering "what Collections do I have?".
+  | { kind: "root" }
   | { kind: "unfiled" }
   | { kind: "collection"; id: string }
   | { kind: "tagInCollection"; collectionId: string; tagId: string }
@@ -111,13 +133,17 @@ function ContentRow({
   onOpen,
   onMove,
 }: {
-  object: ObjectWithTags;
+  // v0.20: the root view's Recent list reuses this row, and `list_timeline` returns
+  // plain `TesseractObject`s (no tag join). The union keeps one row renderer rather
+  // than forking a near-identical one just for the missing chips.
+  object: ObjectWithTags | TesseractObject;
   overview: { collections: CollectionSummary[]; unfiledCount: number } | undefined;
   onInspect: () => void;
   onOpen: () => void;
   onMove: (collectionId: string | null) => void;
 }) {
   const snippet = snippetFor(object);
+  const tags = ("tags" in object ? object.tags : undefined) ?? [];
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -148,7 +174,7 @@ function ContentRow({
             <div className="content-row-meta">
               <span>{fmtDate(object.modifiedAt)}</span>
               {snippet && <span>· {snippet}</span>}
-              {object.tags.map((t) => (
+              {tags.map((t) => (
                 <span key={t.id} className="tag-chip">
                   {t.name}
                 </span>
@@ -203,13 +229,8 @@ function FolderTreeItem({
   onInspect: (o: TesseractObject) => void;
   onOpen: (o: TesseractObject) => void;
   onDragStartMember: (e: React.DragEvent, id: string) => void;
-  actions: {
-    rename: () => void;
-    merge: () => void;
-    retag: () => void;
-    toggleSuggestTags: () => void;
-    del: () => void;
-  };
+  /** Shared with `CollectionCard` so the two context menus can't drift apart. */
+  actions: CollectionCardActions;
 }) {
   const membersQ = useCollectionMembers(c.id, null, isExpanded);
   const members = membersQ.data ?? [];
@@ -243,10 +264,17 @@ function FolderTreeItem({
               )}
             </span>
             <span className="folder-name">{c.name}</span>
+            {/* v0.20: a shelf member is marked in the tree too, so the two views
+                agree about what's on Quick Open without opening the root. */}
+            {c.quickOpenRank != null && <Star size={11} className="folder-star" />}
             <span className="folder-count">{c.memberCount}</span>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
+          <ContextMenuItem onSelect={actions.toggleQuickOpen}>
+            {c.quickOpenRank != null ? "Remove from Quick Open" : "Add to Quick Open"}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem onSelect={actions.rename}>Rename</ContextMenuItem>
           <ContextMenuItem onSelect={actions.merge}>Merge into…</ContextMenuItem>
           <ContextMenuItem onSelect={actions.retag}>Re-tag with AI</ContextMenuItem>
@@ -304,11 +332,22 @@ export default function Folders({
 }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"folders" | "tags">("folders");
-  const [selection, setSelection] = useState<Selection>({ kind: "unfiled" });
+  const [selection, setSelection] = useState<Selection>({ kind: "root" });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"
   const [dragOverUnfiled, setDragOverUnfiled] = useState(false);
+
+  // v0.20 sidebar chrome
+  const [filter, setFilter] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [newCollDialog, setNewCollDialog] = useState(false);
+
+  // v0.20 Quick Open shelf reordering. `shelfDragId` is the card being dragged;
+  // `shelfOrder` is the optimistic order during the drag, so hovering doesn't
+  // round-trip to the DB — only the drop commits.
+  const [shelfDragId, setShelfDragId] = useState<string | null>(null);
+  const [shelfOrder, setShelfOrder] = useState<string[] | null>(null);
 
   const [mergeCollDialog, setMergeCollDialog] = useState<MergeCollDialog>(null);
   const [mergeSurvivorId, setMergeSurvivorId] = useState<string>("");
@@ -334,6 +373,31 @@ export default function Folders({
   // render otherwise.
   const allTags = useMemo(() => tagsQ.data ?? [], [tagsQ.data]);
 
+  // v0.20: the root view's three sections. `collections` keeps the backend's order
+  // (user-created first, then alphabetical); the shelf is a separate ordering over
+  // the same objects.
+  const collections = useMemo(() => overview?.collections ?? [], [overview?.collections]);
+  const quickOpen = useMemo(() => {
+    const onShelf = collections.filter((c) => c.quickOpenRank != null);
+    onShelf.sort((a, b) => (a.quickOpenRank ?? 0) - (b.quickOpenRank ?? 0));
+    if (!shelfOrder) return onShelf;
+    // During a drag, render the optimistic order — but only over cards that are
+    // genuinely still on the shelf, so a concurrent removal can't resurrect one.
+    const byId = new Map(onShelf.map((c) => [c.id, c]));
+    return shelfOrder.map((id) => byId.get(id)).filter((c) => c != null);
+  }, [collections, shelfOrder]);
+
+  const q = filter.trim().toLowerCase();
+  const visibleCollections = useMemo(
+    () => (q ? collections.filter((c) => c.name.toLowerCase().includes(q)) : collections),
+    [collections, q],
+  );
+
+  // Reuses the Timeline query rather than adding a "recent objects" endpoint —
+  // an empty FilterSpec is already "everything, newest first".
+  const recentQ = useTimeline({}, null, RECENT_LIMIT);
+  const recent = useMemo(() => recentQ.data ?? [], [recentQ.data]);
+
   const collSel =
     selection.kind === "unfiled"
       ? { collectionId: null as string | null, tagId: null as string | null }
@@ -355,6 +419,8 @@ export default function Folders({
   const mergeColl = useMergeCollections();
   const deleteColl = useDeleteCollection();
   const retagColl = useRetagCollection(); // v0.14 D10
+  const setQuickOpen = useSetQuickOpen(); // v0.20
+  const reorderQuickOpenM = useReorderQuickOpen(); // v0.20
   const renameTagM = useRenameTag();
   const mergeTagsM = useMergeTagsManual();
   const deleteTagM = useDeleteTag();
@@ -398,6 +464,10 @@ export default function Folders({
   };
 
   const contentHeaderLabel = (): { title: string; count: number; badge: string | null } => {
+    // v0.20: the root state counts Collections, not Objects — it is the shelf, so
+    // the object count would be the wrong number. The sidebar is the full list of
+    // Collections; this pane is only the ones you put on Quick Open.
+    if (selection.kind === "root") return { title: "Quick Open", count: quickOpen.length, badge: null };
     if (selection.kind === "unfiled") return { title: "Unfiled", count: overview?.unfiledCount ?? 0, badge: null };
     if (selection.kind === "collection") {
       const c = overview?.collections.find((c) => c.id === selection.id);
@@ -421,6 +491,19 @@ export default function Folders({
     await api.setCollectionSuggestTags(c.id, next);
     await qc.invalidateQueries({ queryKey: ["folders"] });
     showToast(next ? "Tag suggestions resumed here" : "Tag suggestions stopped here");
+  };
+
+  // v0.20: matches Board.tsx's BOX_W/BOX_H so a folder made here and a box drawn on
+  // the Canvas are the same size. Origin-anchored: this screen has no viewport to
+  // derive a world position from, and Sync's layout moves it anyway.
+  const NEW_BOX_W = 480;
+  const NEW_BOX_H = 360;
+  const createFolder = async (name: string) => {
+    if (!name.trim()) return;
+    const c = await api.createCollection(name.trim(), 0, 0, NEW_BOX_W, NEW_BOX_H);
+    await qc.invalidateQueries({ queryKey: ["collections"] });
+    setSelection({ kind: "collection", id: c.id });
+    showToast("Folder created");
   };
 
   const renameCollection = (c: CollectionSummary) => setRenameCollDialog(c);
@@ -461,8 +544,10 @@ export default function Folders({
       { id: deleteCollDialog.collection.id, unpinMembers: unpinOnDelete },
       {
         onSuccess: () => {
+          // v0.20: after deleting what you were looking at, the overview is the
+          // honest landing place — Unfiled is a different folder, not "back".
           if (selection.kind === "collection" && selection.id === deleteCollDialog.collection.id)
-            setSelection({ kind: "unfiled" });
+            setSelection({ kind: "root" });
           showToast("Deleted");
           setDeleteCollDialog(null);
         },
@@ -491,12 +576,55 @@ export default function Folders({
     });
   };
 
+  // --- v0.20: Quick Open ---
+
+  const toggleQuickOpen = (c: CollectionSummary) => {
+    const on = c.quickOpenRank == null;
+    setQuickOpen.mutate(
+      { id: c.id, on },
+      { onSuccess: () => showToast(on ? "Added to Quick Open" : "Removed from Quick Open") },
+    );
+  };
+
+  // Reorder-by-drag over the shelf. The dragged card is spliced into the hovered
+  // card's slot as you move; only `onDrop` writes. `shelfOrder` is cleared on drop
+  // and on drag-end so the server's order takes over again once the query settles.
+  const shelfDragOver = (e: React.DragEvent, overId: string) => {
+    if (!shelfDragId || shelfDragId === overId) return;
+    e.preventDefault();
+    const current = shelfOrder ?? quickOpen.map((c) => c.id);
+    const from = current.indexOf(shelfDragId);
+    const to = current.indexOf(overId);
+    if (from === -1 || to === -1 || from === to) return;
+    const next = [...current];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setShelfOrder(next);
+  };
+
+  const commitShelfOrder = () => {
+    const next = shelfOrder;
+    setShelfDragId(null);
+    setShelfOrder(null);
+    if (next && next.length > 0) reorderQuickOpenM.mutate(next);
+  };
+
+  // One set of Collection actions, shared by the tree rows and the cards — the
+  // context menus must not drift apart.
+  const cardActions = (c: CollectionSummary): CollectionCardActions => ({
+    toggleQuickOpen: () => toggleQuickOpen(c),
+    rename: () => void renameCollection(c),
+    merge: () => startMerge(c),
+    retag: () => startRetag(c),
+    toggleSuggestTags: () => void toggleSuggestTags(c),
+    del: () => startDelete(c),
+  });
+
   // --- Tag view actions ---
   const sortedTags = useMemo(() => {
-    const t = [...allTags];
+    const t = q ? allTags.filter((t) => t.name.toLowerCase().includes(q)) : [...allTags];
     t.sort((a, b) => (tagSort === "name" ? a.name.localeCompare(b.name) : b.count - a.count));
     return t;
-  }, [allTags, tagSort]);
+  }, [allTags, tagSort, q]);
 
   const toggleTagSelected = (id: string) =>
     setTagSelected((prev) => {
@@ -518,7 +646,7 @@ export default function Folders({
     if (!deleteTagDialog) return;
     const t = deleteTagDialog;
     deleteTagM.mutate(t.id, { onSuccess: () => showToast("Tag deleted") });
-    if (selection.kind === "tag" && selection.tagId === t.id) setSelection({ kind: "unfiled" });
+    if (selection.kind === "tag" && selection.tagId === t.id) setSelection({ kind: "root" });
     setDeleteTagDialog(null);
   };
 
@@ -542,10 +670,43 @@ export default function Folders({
 
   return (
     <div className="folders-screen">
-      <aside className="folders-sidebar">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as "folders" | "tags")} className="px-2 pt-2">
+      <aside className={"folders-sidebar" + (sidebarOpen ? "" : " collapsed")}>
+        <div className="folders-sidebar-header">
+          <span className="folders-sidebar-heading">Vault</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title="New folder"
+            onClick={() => setNewCollDialog(true)}
+          >
+            <Plus size={14} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            title="Collapse sidebar"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <PanelLeftClose size={14} />
+          </Button>
+        </div>
+
+        {/* v0.20: the Folders tab IS the way back to the Quick Open root — there is no
+            root row in the tree. `onValueChange` alone isn't enough: Radix doesn't fire
+            it when you click the tab that's already active, which is exactly the click
+            that means "take me back to the shelf". Hence the `onClick` as well. */}
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as "folders" | "tags");
+            if (v === "folders") setSelection({ kind: "root" });
+          }}
+          className="px-2"
+        >
           <TabsList className="w-full">
-            <TabsTrigger value="folders">
+            <TabsTrigger value="folders" onClick={() => setSelection({ kind: "root" })}>
               <FolderIcon size={14} /> Folders
             </TabsTrigger>
             <TabsTrigger value="tags">
@@ -553,6 +714,17 @@ export default function Folders({
             </TabsTrigger>
           </TabsList>
         </Tabs>
+
+        {/* Client-side filter over data already in hand — no query, no round trip. */}
+        <div className="folders-search">
+          <SearchIcon size={13} className="folders-search-icon" />
+          <Input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={tab === "folders" ? "Search folders…" : "Search tags…"}
+            className="h-8 pl-7 text-[13px]"
+          />
+        </div>
 
         {tab === "folders" ? (
           <div className="folders-tree">
@@ -578,7 +750,7 @@ export default function Folders({
               <span className="folder-count">{overview?.unfiledCount ?? 0}</span>
             </div>
 
-            {(overview?.collections ?? []).map((c) => (
+            {visibleCollections.map((c) => (
               <FolderTreeItem
                 key={c.id}
                 collection={c}
@@ -596,15 +768,12 @@ export default function Folders({
                 onInspect={(o) => setInspectorId(o.id)}
                 onOpen={openObject}
                 onDragStartMember={(e, id) => e.dataTransfer.setData(DND_MIME, id)}
-                actions={{
-                  rename: () => void renameCollection(c),
-                  merge: () => startMerge(c),
-                  retag: () => startRetag(c),
-                  toggleSuggestTags: () => void toggleSuggestTags(c),
-                  del: () => startDelete(c),
-                }}
+                actions={cardActions(c)}
               />
             ))}
+            {q && visibleCollections.length === 0 && (
+              <div className="folders-empty-hint">No folder matches "{filter}".</div>
+            )}
           </div>
         ) : (
           <>
@@ -683,25 +852,122 @@ export default function Folders({
 
       <div className="folders-content">
         <div className="folders-content-header">
+          {!sidebarOpen && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title="Show sidebar"
+              onClick={() => setSidebarOpen(true)}
+            >
+              <PanelLeftOpen size={14} />
+            </Button>
+          )}
           <strong style={{ fontSize: 14 }}>{header.title}</strong>
-          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>{header.count} object(s)</span>
+          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+            {selection.kind === "root"
+              ? `${header.count} collection${header.count === 1 ? "" : "s"}`
+              : `${header.count} object(s)`}
+          </span>
           {header.badge && <span className="section-label">{header.badge}</span>}
         </div>
-        <div className="folders-content-list">
-          {content.length === 0 && (
-            <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
-          )}
-          {content.map((o) => (
-            <ContentRow
-              key={o.id}
-              object={o}
-              overview={overview}
-              onInspect={() => setInspectorId(o.id)}
-              onOpen={() => openObject(o)}
-              onMove={(collectionId) => move(o.id, collectionId)}
-            />
-          ))}
-        </div>
+
+        {selection.kind === "root" ? (
+          // v0.20: the root view is the Quick Open shelf and nothing else. The full
+          // list of Collections is the sidebar's job — repeating it as a second grid
+          // here made the shelf the smaller half of a screen that says the same thing
+          // twice. Shelf, then what you touched last.
+          <div className="folders-content-list">
+            {quickOpen.length === 0 ? (
+              <div className="folders-empty-hint">
+                {collections.length === 0
+                  ? "No folders yet. Run Sync from the Board, or make one with ＋."
+                  : "Nothing on Quick Open yet — right-click a folder in the sidebar to put it here."}
+              </div>
+            ) : (
+              <>
+                {/* No heading above the shelf at all — the content header already says
+                    "Quick Open", and this pane has nothing else to distinguish it from.
+                    Drag-to-reorder is discoverable from the cards themselves (they carry
+                    it in their `title`), so it doesn't need standing instructions. */}
+                <div className="collection-grid">
+                  {quickOpen.map((c) => (
+                    <CollectionCard
+                      key={c.id}
+                      collection={c}
+                      isQuickOpen
+                      draggable
+                      isDragging={shelfDragId === c.id}
+                      dragOver={dragOverId === c.id}
+                      onOpen={() => setSelection({ kind: "collection", id: c.id })}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(COLLECTION_DND_MIME, c.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        setShelfDragId(c.id);
+                        setShelfOrder(quickOpen.map((x) => x.id));
+                      }}
+                      onDragEnd={commitShelfOrder}
+                      onDragOver={(e) => {
+                        // Two different drags land here: reordering the shelf, and
+                        // filing an Object into this Collection.
+                        if (shelfDragId) {
+                          shelfDragOver(e, c.id);
+                          return;
+                        }
+                        e.preventDefault();
+                        setDragOverId(c.id);
+                      }}
+                      onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
+                      onDrop={(e) => {
+                        if (shelfDragId) {
+                          e.preventDefault();
+                          commitShelfOrder();
+                          return;
+                        }
+                        dropOnCollection(e, c.id);
+                      }}
+                      actions={cardActions(c)}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+
+            {recent.length > 0 && (
+              <>
+                <div className="folders-section-heading">
+                  <span className="section-label">Recent</span>
+                </div>
+                {recent.map((o) => (
+                  <ContentRow
+                    key={o.id}
+                    object={o}
+                    overview={overview}
+                    onInspect={() => setInspectorId(o.id)}
+                    onOpen={() => openObject(o)}
+                    onMove={(collectionId) => move(o.id, collectionId)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="folders-content-list">
+            {content.length === 0 && (
+              <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+            )}
+            {content.map((o) => (
+              <ContentRow
+                key={o.id}
+                object={o}
+                overview={overview}
+                onInspect={() => setInspectorId(o.id)}
+                onOpen={() => openObject(o)}
+                onMove={(collectionId) => move(o.id, collectionId)}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
@@ -818,6 +1084,18 @@ export default function Folders({
         </DialogContent>
       </Dialog>
 
+      {/* v0.20: ＋ in the sidebar header. Same `create_collection` the Board's box
+          tool calls, at the same default box size — a Collection made here is a real
+          Canvas box the moment you open the Inbox (CONTEXT.md: a Folder and a box
+          are two renderings of one Collection). */}
+      <TextPromptDialog
+        open={newCollDialog}
+        onOpenChange={setNewCollDialog}
+        title="New folder"
+        initialValue=""
+        confirmLabel="Create"
+        onConfirm={(name) => void createFolder(name)}
+      />
       <TextPromptDialog
         open={!!renameCollDialog}
         onOpenChange={(o) => !o && setRenameCollDialog(null)}

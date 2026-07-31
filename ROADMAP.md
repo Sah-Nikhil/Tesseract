@@ -978,3 +978,78 @@ taken away from you.
 
 **GUI-unverified.** The arithmetic is unit-tested; that a real Inbox frames itself
 correctly is `user_test.md` § v0.19.8.
+
+## v0.20 — The Folder view's front door (Quick Open)
+
+*Plan: [`docs/plans/v0.20-folder-front-door.md`](docs/plans/v0.20-folder-front-door.md). Prompted by
+a reference screenshot of a knowledge-base sidebar — a cascading tree with guide lines and counts,
+and a main pane that leads with folder cards.*
+
+- [x] **A root state: the Folder view now opens on "what have I got?"** — `Selection` gains
+  `{ kind: "root" }` and it is the default. Since v0.8 the screen opened on `Unfiled`, so the
+  first thing you ever saw was a list of the Objects you had **not** organised, and nothing in
+  the app answered "what Collections do I have?". The root pane is the **Quick Open shelf and a
+  Recent list** — deliberately *not* a grid of every Collection, because that is the sidebar
+  tree's job and a second copy of it made the shelf the smaller half of a screen saying the same
+  thing twice (D15). Unfiled is still the second row of the tree and still a drop target — only
+  the default moved
+- [x] **Only our own context menus open, anywhere** — `lib/native-menu.ts` cancels every
+  `contextmenu` in the WebView (bubble phase: a capture-phase listener marks the event
+  `defaultPrevented` before Radix's `composeEventHandlers` sees it, which silently disables every
+  Radix menu in the app). `components/TextContextMenu.tsx` replaces the editing half for text
+  fields and the note editor — Cut / Copy / Paste / Select all, with **Paste offered only when the
+  clipboard actually holds text**, which is why `tauri-plugin-clipboard-manager` is now a
+  dependency. The Notes sidebar gained the row menu it never had. **Spellcheck suggestions are
+  gone and cannot be rebuilt in JS** — see KNOWN_ISSUES
+- [x] **Quick Open: a user-ordered shelf of Collections** (`collections.quick_open_rank`,
+  migration 0011) — right-click any folder, in the tree or as a card, to put it on the shelf;
+  drag the cards to order it. `NULL` = not on the shelf, otherwise a **dense** 0-based position
+- [x] **It is called Quick Open, not "Favourite", and that is a decision** (D2) — ADR-0024
+  exists because Pinning and Filing were one flag and shouldn't have been. A fourth claim-word
+  beside Pinning / Filing / Tag opt-out would read like a fifth thing Sync has to respect. Quick
+  Open is about **access**: it says nothing to Sync, and it is scoped to a **Collection** where
+  all three of those are scoped to an **Object**. New CONTEXT.md term, with `_Avoid_: Favourite,
+  starred, pinned folder`
+- [x] **Density is an invariant with one writer** (D5) — `densify_quick_open` is called by
+  remove, by `delete_collection_core` **and** by `merge_collections_core`. Both of those
+  `DELETE FROM collections`, which takes the rank with the row and leaves the survivors sparse.
+  Nothing *looks* broken, because the `ORDER BY` still sorts — which is exactly why the tests
+  assert rank **values** read straight off the column, not rendered order
+- [x] **Reorder can't be a membership back door** (D6) — `reorder_quick_open` ignores ids that
+  aren't already on the shelf, so a stale frontend list can't resurrect a deleted Collection;
+  and a shelf member missing from a truncated payload keeps its membership rather than being
+  silently dropped. Adding something already present is a no-op, so a double-click on the menu
+  item can't quietly reorder the shelf (D7)
+- [x] **Cards show what's inside, not just how many** — `list_collections_with_counts_core`
+  gained a per-Collection `GROUP BY objects.type` beside its existing tag histogram, under the
+  same `deleted_at IS NULL` guard, so `typeCounts` always sums to `memberCount`. Rendered with
+  the same `TypeIcon`+count chip a Custom Canvas preview uses; `CanvasTypeCount` was renamed to
+  a shared `TypeCount` rather than adding a second identical struct (D11)
+- [x] **`row_to_collection`'s three callers consolidated onto `COLLECTION_COLS`** (D12) — the
+  helper reads by **index**, so a caller that spells its own column list and forgets the new one
+  fails at *runtime* with `InvalidColumnIndex`, not at compile time. There is now one place to
+  add the eleventh column
+- [x] **Two drags land on one card, kept apart by two mimes** (D9) — a Collection card is
+  simultaneously a reorder source and a drop target for filing an Object. Shelf drags carry
+  `application/x-tesseract-collection-id`; every filing target reads
+  `application/x-tesseract-object-id` and finds it empty
+- [x] **Sidebar chrome** — a client-side name filter (no query, no round trip), a collapse
+  toggle that relocates into the content header, ＋ for a new folder, and CSS guide lines on
+  the existing nested-row markup
+- [x] **The tree stays flat, deliberately** (D1) — the reference's third level
+  (`General Knowledge → Onboarding → Subfolder 1`) is folder-in-folder, which `CONTEXT.md`
+  ("a Folder and a bordered Canvas box are both renderings of a **Collection**, not separate
+  hierarchies"), v0.8 D1 and `IMPLEMENTATION_PLAN.md` all forbid. The guide lines are a
+  legibility device over a flat tree, not a claim of nesting — CONTEXT.md now says so in its
+  Relationships list so this isn't re-derived
+- [x] **Mobile is not mirrored** (D13) — unlike v0.17's `objects` rebuild there is no shared
+  table here; `apps/mobile/src/db/` has no `collections` at all
+
+**Exit criteria:** the Folder view opens on a list of what you have, the folders you use are one
+click away in an order you chose, that order survives a relaunch and a delete, and a card tells
+you what kind of thing is inside it.
+
+**Code complete** and **GUI-unverified.** `bun run test` is green (cargo 296 / bun 122 / jest 91,
+nine new `v0_20_` tests) and typecheck / lint / `tokens:check` all pass — but that settles the
+rank arithmetic and the type histogram, not the screen. Nothing here has been clicked. See
+`KNOWN_ISSUES.md` § v0.20, `user_test.md` § v0.20.

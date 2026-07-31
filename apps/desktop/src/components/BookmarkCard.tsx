@@ -1,6 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { CanvasObject } from "@tesseract/shared";
-import "./bookmark-card.css";
 
 /**
  * v0.17.2 (ADR-0022): a Bookmark card with its fetched title and locally cached
@@ -41,20 +40,35 @@ export default function BookmarkCard({ object: o }: { object: CanvasObject }) {
   const comment = o.extBookmark?.comment ?? null;
 
   return (
-    <div className="bookmark-card">
+    <div className="flex flex-col">
       {o.attachmentPath && (
+        // Same treatment as an image card's `.card-image`, but shorter: the thumbnail
+        // is supporting detail here, not the content itself.
         <img
-          className="bookmark-card-thumb"
+          className="block h-[120px] w-full bg-secondary object-cover"
           src={convertFileSrc(o.attachmentPath)}
           draggable={false}
           alt=""
         />
       )}
-      <div className="bookmark-card-body">
-        <div className="bookmark-card-title">{title}</div>
+      <div className="px-3 py-2.5">
+        {/* `wrap-anywhere`: a long un-spaced URL is this card's pre-preview state and
+            must not push the fixed-width card open. */}
+        <div className="line-clamp-2 text-[14px] leading-[1.3] font-semibold wrap-anywhere">
+          {title}
+        </div>
         {/* Don't repeat the URL as a subtitle when it's already the title. */}
-        {host && hasPreview && <div className="bookmark-card-host">{host}</div>}
-        {comment && <div className="bookmark-card-comment">{comment}</div>}
+        {host && hasPreview && (
+          <div className="mt-1 truncate text-[12px] text-muted-foreground">{host}</div>
+        )}
+        {/* v0.18.2: the user's own remark. Deliberately styled unlike the host line —
+            a left rule and normal foreground colour, so it reads as *your* words on
+            the card rather than more metadata about the site. */}
+        {comment && (
+          <div className="mt-2 line-clamp-3 border-l-2 border-accent-text pl-2 text-[12px] leading-[1.45] text-foreground wrap-anywhere">
+            {comment}
+          </div>
+        )}
       </div>
     </div>
   );

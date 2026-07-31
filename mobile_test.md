@@ -453,3 +453,44 @@ amber = items waiting, last attempt was fine · green = all clear · grey = neve
 - [ ] **Light theme.** Flip the theme → all four colours still read as distinct, and
       the blue doesn't look out of place against the warm palette. Say if it does —
       it's a new token and this is the first thing it's ever been used for.
+
+---
+
+## 2026-07-31 — Sync no longer wedges on a re-created tag
+
+The phone reported `[op-sqlite] statement execution error: FOREIGN KEY constraint
+failed` on every sync attempt, with nothing waiting to upload. Cause and fix:
+`KNOWN_ISSUES.md` § "Mobile sync wedged permanently on a re-created tag id". Both
+halves were reproduced and re-verified in real SQLite against this app's own
+migrations — **none of it has run on a phone.** The device stays broken until it
+runs a build containing the fix.
+
+**The fix itself**
+
+- [ ] **Install the new build over the broken one** (don't clear app data — the
+      poisoned local vocabulary is the thing being tested) and tap **Sync now**.
+      The sheet should go green: no error block, "Waiting to upload: Nothing".
+- [ ] **Nothing was lost.** Open a note the desktop had tagged → its tag chips are
+      still there, under the tag's *current* name. This is the re-point path: the
+      old tag row was deleted and its memberships were carried to the new id.
+- [ ] **The cursor actually advanced.** Edit a note on the desktop, sync again →
+      the edit arrives. Before the fix the cursor never moved, so nothing new could
+      ever land.
+
+**Provoke it again (optional, but it's the only real proof)**
+
+- [ ] Desktop → Settings → Job queue → **Strip and rebuild AI tags**. That deletes
+      every `source='ai'` tag row and re-creates the same names with fresh ids —
+      the exact condition that broke the phone.
+- [ ] Sync the phone → green, no FK error, and the notes carry the rebuilt tags.
+- [ ] Desktop → rename a tag to the name of another existing tag (a merge), sync →
+      still green.
+
+**Regressions**
+
+- [ ] **A brand-new tag still arrives.** Tag something on the desktop with a name
+      that has never existed, sync → the chip shows on the phone.
+- [ ] **A deleted tag still disappears.** Delete a tag on the desktop, sync → it's
+      gone from the phone's notes too, and nothing else lost its chips.
+- [ ] **A first-ever sync still works.** Clear app data, re-pair, sync → the whole
+      vault lands (this is the path that was never broken; check it still isn't).

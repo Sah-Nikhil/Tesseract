@@ -111,6 +111,17 @@ export interface Collection {
   // Per-Collection override of the Vault-wide `suggestTagsForFiled`; both must be on.
   // Optional so mobile rows, which never carry it, still satisfy the type.
   suggestTags?: boolean;
+  // v0.20: position on the Folder view's Quick Open shelf, or null/absent if this
+  // Collection isn't on it. Dense and 0-based among shelf members. Optional for the
+  // same reason as `suggestTags` — mobile has no `collections` table at all.
+  quickOpenRank?: number | null;
+}
+
+// One bar of an Object-Type histogram. Shared by v0.17's Custom Canvas preview and
+// v0.20's Collection card, which render it as the same TypeIcon+count chip.
+export interface TypeCount {
+  type: ObjectType;
+  count: number;
 }
 
 // v0.9 D7/D8 revision: 'search_results'/'saved_search' never became real rows —
@@ -182,6 +193,9 @@ export interface TagCount {
 export interface CollectionSummary extends Collection {
   memberCount: number;
   tags: TagCount[];
+  // v0.20: the type histogram over the same members `memberCount` counts, so these
+  // always sum to it. Drives a Collection card's glyphs.
+  typeCounts: TypeCount[];
 }
 
 // v0.8: the whole Folder tree in one round trip.
@@ -323,7 +337,7 @@ export interface CustomCanvasView {
 export interface CanvasPreview {
   objectId: string;
   childCount: number;
-  typeCounts: { type: ObjectType; count: number }[];
+  typeCounts: TypeCount[];
   /** Absolute path to the first child image's attachment, if any. */
   coverAttachmentPath: string | null;
   /** Up to 3 child titles, for the compact grid rendering. */

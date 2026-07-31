@@ -95,6 +95,15 @@ export const updateCollectionBounds = (
 export const renameCollection = (id: string, name: string) =>
   invoke<void>("rename_collection", { id, name });
 
+// v0.20: the Folder view's Quick Open shelf. Adding appends to the end — ordering is
+// the drag's job, not the menu item's. Both are idempotent.
+export const setCollectionQuickOpen = (id: string, on: boolean) =>
+  invoke<void>("set_collection_quick_open", { id, on });
+
+/** Commits a whole drag-reorder at once, on drop — not one move per hover. */
+export const reorderQuickOpen = (orderedIds: string[]) =>
+  invoke<void>("reorder_quick_open", { orderedIds });
+
 export const assignToCollection = (
   objectId: string,
   collectionId: string | null,

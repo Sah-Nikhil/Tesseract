@@ -1,81 +1,95 @@
-/* v0.18: owned by AudioPlayer.tsx. Plain CSS on tokens per CLAUDE.md — do not
-   Tailwind-ify. One layout for both hosts: it has to survive the 320px Inspector
-   and the wide Memo View, so the seek bar gets its own full-width row and the
-   transport sits under it rather than beside it. */
+/* v0.18: owned by AudioPlayer.tsx. TRIMMED 2026-07-31 — the layout half moved to
+   Tailwind utilities in the component; this file is now the seek bar only.
 
-.audio-player {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
+   Why the seek bar stayed CSS: `accent-color` is one line here instead of a set of
+   per-engine ::-webkit-slider-thumb rules, and it follows the .dark class for free
+   — the whole point of the generated token palette. Tailwind v4 does have
+   `accent-*`, so this could convert; it deliberately hasn't, because the payoff is
+   nil on a control the browser draws itself.
 
-.audio-player .ap-seek {
+   NOTE the selector change: these were `.audio-player .ap-seek`, but `.audio-player`
+   is no longer a class in the JSX (it is `flex w-full flex-col gap-1.5` now), so the
+   descendant selector would have matched nothing. Dropping the ancestor also drops
+   the specificity from 0,2,0 to 0,1,0 — the same as a Tailwind utility. That is
+   safe *only* because no utility is applied to this input; put one on it and the
+   winner comes down to stylesheet order. Style it here or there, not both. */
+
+.ap-seek {
   width: 100%;
   margin: 0;
   height: 4px;
   cursor: pointer;
-  /* One line instead of per-engine ::-webkit-slider-thumb rules, and it follows
-     the .dark class for free — the whole point of the generated token palette. */
   accent-color: var(--primary);
 }
-.audio-player .ap-seek:disabled {
+
+.ap-seek:disabled {
   cursor: default;
   opacity: 0.5;
 }
 
-.audio-player .ap-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
+/* SUPERSEDED — the layout rules, and where each one went.
+   Kept commented out rather than deleted, on request, until the GUI pass confirms
+   the conversion. Once it is ticked, delete this block (but NOT the rules above).
 
-.audio-player .ap-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  min-width: 26px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  color: var(--foreground);
-  cursor: pointer;
-}
-.audio-player .ap-btn:hover:not(:disabled) {
-  background: var(--secondary);
-}
-.audio-player .ap-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
+   .audio-player                     -> flex w-full flex-col gap-1.5
+     display: flex;
+     flex-direction: column;
+     gap: 6px;
+     width: 100%;
 
-.audio-player .ap-play {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-.audio-player .ap-play:hover:not(:disabled) {
-  background: var(--primary);
-  opacity: 0.9;
-}
+   .audio-player .ap-row             -> flex items-center gap-1
+     display: flex;
+     align-items: center;
+     gap: 4px;
 
-/* Pushes the speed control to the right edge and absorbs the slack, so the
-   transport doesn't reflow as the digits change width. */
-.audio-player .ap-time {
-  flex: 1;
-  margin-left: 4px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+   .audio-player .ap-btn             -> apBtn
+     display: inline-flex;
+     align-items: center;
+     justify-content: center;
+     height: 26px;
+     min-width: 26px;
+     padding: 0 6px;
+     border: 1px solid var(--border);
+     border-radius: var(--radius);      <- Tailwind rounded-lg; tokens.css defines
+                                           --radius-lg as var(--radius) exactly.
+     background: var(--card);
+     color: var(--foreground);
+     cursor: pointer;
 
-.audio-player .ap-speed {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-}
+   .audio-player .ap-btn:hover:not(:disabled)   -> apBtnHover
+     background: var(--secondary);
+   .audio-player .ap-btn:disabled               -> disabled:cursor-default disabled:opacity-[0.45]
+     opacity: 0.45;
+     cursor: default;
+
+   .audio-player .ap-play                       -> apPlay
+     background: var(--primary);
+     color: var(--primary-foreground);
+     border-color: var(--primary);
+   .audio-player .ap-play:hover:not(:disabled)
+     background: var(--primary);
+     opacity: 0.9;
+
+   ORDERING TRAP: .ap-play's hover rule and .ap-btn's hover rule had equal
+   specificity, so .ap-play won on source order and the play button kept its primary
+   background on hover instead of going secondary. In Tailwind both would be the same
+   variant on the same property, leaving the winner to tailwind-merge — so apBtnHover
+   is applied to the two skip buttons and the speed button, and NOT to play.
+
+   .audio-player .ap-time            -> ml-1 flex-1 truncate text-[11px] tabular-nums text-muted-foreground
+     Pushes the speed control to the right edge and absorbs the slack, so the
+     transport doesn't reflow as the digits change width.
+     flex: 1;
+     margin-left: 4px;
+     font-size: 11px;
+     font-variant-numeric: tabular-nums;
+     color: var(--muted-foreground);
+     white-space: nowrap;
+     overflow: hidden;
+     text-overflow: ellipsis;
+
+   .audio-player .ap-speed           -> text-[11px] tabular-nums text-muted-foreground
+     font-size: 11px;
+     font-variant-numeric: tabular-nums;
+     color: var(--muted-foreground);
+*/
