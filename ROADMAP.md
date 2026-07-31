@@ -938,3 +938,43 @@ login, which is ADR-0019 territory.
 **Code complete** and **GUI-unverified** — none of this has been clicked, and the tray,
 the notification, the reboot behaviour and the uninstall hook are all things only a
 real install can settle. See KNOWN_ISSUES.md § v0.19.7, `user_test.md` § v0.19.7.
+
+## v0.19.8 — A Canvas opens on its own content
+
+*No plan file — a one-behaviour correction to `CanvasSurface` (v0.17 Commit A/B),
+reported from use: the Inbox opened at the same coordinate and the same zoom every
+time, regardless of where the cards actually were.*
+
+- [x] **Arriving at a Canvas fits the view to everything on it** — every card and every
+  Collection box on screen at once, centred, zoomed out as far as needed. The old
+  behaviour was a hardcoded `{ x: 0, y: 0, zoom: 1 }` per mount, i.e. the **world
+  origin** — which is a meaningful place only until the first card is dragged or Sync
+  lays a box out. It fired on app launch, on every rail click back to the Inbox, and on
+  every remount, which is why it read as "it snaps back"
+- [x] **`fitView` / `contentBounds` are pure and unit-tested** (`lib/canvasView.ts`,
+  `v0_19_8` tests) — bounds over cards *and* boxes, centred, `FIT_PADDING` on whichever
+  axis binds, clamped to the surface's zoom range rather than escaping it, null for an
+  empty canvas so the caller keeps the view it has
+- [x] **It never zooms *in* past 1:1** — fitting out to show everything is the point;
+  fitting in would blow one card up to fill the window. `maxZoom` is an opt-in override
+- [x] **Card sizes are measured, not assumed** — `offsetWidth/offsetHeight` per rendered
+  card (layout px, which the world's `scale()` doesn't affect), because a bookmark card
+  with a thumbnail is several times a task's height. `data-card-id` is how a measured
+  element maps back to its card
+- [x] **The fit waits ~120ms for the load to settle** — cards and boxes come from two
+  independent queries, so fitting to whichever landed first would frame half the canvas.
+  Each arrival inside the window restarts the timer
+- [x] **A resize re-fits, but only while the view is untouched** — the second-display /
+  window-resize case. `viewAdjusted` is set by wheel-zoom, panning, `setView` and
+  `revealCard`, and any of them retires the auto-fit for that mount: a deliberate look
+  at one corner must survive a resize
+- [x] **`fitToContent()` on `CanvasSurfaceHandle`**, and `autoFit` (default true) to opt
+  out. Both Canvas screens get this from the shared surface — the Custom Canvas had the
+  identical bug and needed no change of its own
+
+**Exit criteria:** opening the Inbox — cold launch, rail click, or after a display
+change — shows all of its cards, and nothing you deliberately panned or zoomed to is
+taken away from you.
+
+**GUI-unverified.** The arithmetic is unit-tested; that a real Inbox frames itself
+correctly is `user_test.md` § v0.19.8.

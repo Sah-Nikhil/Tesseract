@@ -9,7 +9,9 @@ import {
 import {
   clientToWorld as clientToWorldPure,
   DEFAULT_ZOOM_RANGE,
+  fitView,
   zoomAtCursor,
+  type Rect,
 } from "../lib/canvasView";
 import "./canvas-surface.css";
 
@@ -70,6 +72,12 @@ export interface CanvasSurfaceHandle {
    * case it was added for. No-op for an id this surface isn't rendering.
    */
   revealCard(id: string): void;
+  /**
+   * v0.19.8: pan and zoom so every card and box is on screen at once. Called
+   * automatically on arrival (see `autoFit`); exposed so a screen can offer it
+   * as a deliberate action too. No-op on an empty canvas.
+   */
+  fitToContent(): void;
 }
 
 export interface CanvasSurfaceProps {
@@ -95,6 +103,12 @@ export interface CanvasSurfaceProps {
   zoomRange?: [number, number];
   /** default 240 — the `.board-card` width, used only as a measurement fallback */
   cardWidth?: number;
+  /**
+   * v0.19.8: fit the view to the content on arrival (and on a resize the user
+   * hasn't panned/zoomed since). Default true — an untouched canvas showing the
+   * world origin instead of its own cards is never what was wanted.
+   */
+  autoFit?: boolean;
 }
 
 const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(function CanvasSurface(
@@ -114,6 +128,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     chrome,
     zoomRange = DEFAULT_ZOOM_RANGE,
     cardWidth = 240,
+    autoFit = true,
   },
   ref,
 ) {
@@ -239,6 +254,93 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     );
   }, [clientToWorld]);
 
+  /**
+   * v0.19.8: has the user moved the view themselves since we last fitted it?
+   * Wheel-zoom, panning and `revealCard` all set it, and it is what stops the
+   * resize re-fit below from undoing a deliberate look at one corner.
+   */
+  const viewAdjusted = useRef(false);
+  /** Whether this mount has already fitted (auto-fit is once per arrival). */
+  const didFit = useRef(false);
+
+  /**
+   * Every card's and box's world rect. Card sizes are *measured* rather than
+   * assumed: a card's height depends on its type and content (a bookmark with a
+   * thumbnail is three times a task's), and `offsetHeight` is layout px, which
+   * the world's `scale()` transform does not affect. Falls back to the drag
+   * path's estimates for anything not in the DOM yet.
+   */
+  const contentRects = useCallback((): Rect[] => {
+    const measured = new Map<string, { w: number; h: number }>();
+    const els = worldRef.current?.querySelectorAll<HTMLElement>(".board-card[data-card-id]");
+    for (const el of els ?? []) {
+      const id = el.dataset.cardId;
+      if (id) measured.set(id, { w: el.offsetWidth, h: el.offsetHeight });
+    }
+    const rects: Rect[] = cardsRef.current.map((c) => {
+      const p = positionsRef.current.get(c.id) ?? { x: c.x, y: c.y };
+      const m = measured.get(c.id);
+      return { x: p.x, y: p.y, w: m?.w || cardWidth, h: m?.h || 120 };
+    });
+    for (const b of boxPosRef.current.values()) rects.push({ x: b.x, y: b.y, w: b.w, h: b.h });
+    return rects;
+  }, [cardWidth]);
+
+  const fitToContent = useCallback(() => {
+    const r = containerRef.current?.getBoundingClientRect();
+    const next = fitView(contentRects(), { w: r?.width ?? 800, h: r?.height ?? 600 }, {
+      range: zoomRange,
+    });
+    if (!next) return;
+    viewRef.current = next;
+    applyTransform();
+    viewAdjusted.current = false;
+    didFit.current = true;
+  }, [contentRects, applyTransform, zoomRange]);
+
+  /**
+   * Fit on arrival, once the content is actually there. The queries resolve after
+   * mount, so "on mount" is not a moment at which anything is known — this fires
+   * on the first render that has any card or box.
+   *
+   * The delay is the load being staggered, not a paint wait: cards and boxes come
+   * from two independent queries, so fitting to whichever lands first would frame
+   * half the canvas. The cleanup cancels a pending fit, so every arrival of more
+   * content inside the window restarts it and only the settled content is fitted.
+   * A canvas the user has already panned is left alone.
+   */
+  useEffect(() => {
+    if (!autoFit || didFit.current || viewAdjusted.current) return;
+    if (cards.length === 0 && (boxes?.length ?? 0) === 0) return;
+    const t = setTimeout(() => fitToContent(), 120);
+    return () => clearTimeout(t);
+  }, [autoFit, cards, boxes, fitToContent]);
+
+  /**
+   * Re-fit when the viewport itself changes size — the window being resized, the
+   * Inspector opening, or the laptop being plugged into a second display, which
+   * is where "everything is off screen now" is most jarring. Only while the view
+   * is still the fitted one: once the user has panned or zoomed, a resize must
+   * not throw their position away.
+   */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!autoFit || !el || typeof ResizeObserver === "undefined") return;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      // The observer fires once on observe() with the current size; that is not
+      // a resize and re-fitting on it would race the arrival fit above.
+      if (first) {
+        first = false;
+        return;
+      }
+      if (!didFit.current || viewAdjusted.current) return;
+      fitToContent();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [autoFit, fitToContent]);
+
   useImperativeHandle(
     ref,
     (): CanvasSurfaceHandle => ({
@@ -248,12 +350,17 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       setView: (v) => {
         viewRef.current = { ...v };
         applyTransform();
+        viewAdjusted.current = true;
       },
       getBoxes: () => [...boxPosRef.current.values()],
       setCardPosition: (id, x, y) => setPositions((prev) => new Map(prev).set(id, { x, y })),
+      fitToContent,
       revealCard: (id) => {
         const card = cardsRef.current.find((c) => c.id === id);
         if (!card) return;
+        // A deliberate look at one card outranks the fitted view — don't let a
+        // later resize re-fit it away.
+        viewAdjusted.current = true;
         const p = positionsRef.current.get(id) ?? { x: card.x, y: card.y };
         const r = containerRef.current?.getBoundingClientRect();
         const { zoom } = viewRef.current;
@@ -272,7 +379,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         flashTimer.current = setTimeout(() => setFlashId(null), 1600);
       },
     }),
-    [clientToWorld, worldCenter, applyTransform, cardWidth],
+    [clientToWorld, worldCenter, applyTransform, cardWidth, fitToContent],
   );
 
   // Native wheel listener (passive:false) for zoom-to-cursor.
@@ -291,6 +398,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
         [zMin, zMax],
       );
       applyTransform();
+      viewAdjusted.current = true;
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -308,6 +416,9 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
           y: d.vy + (e.clientY - d.sy),
         };
         applyTransform();
+        // A pan is the user placing the view themselves; a resize must not
+        // silently re-fit it away afterwards.
+        viewAdjusted.current = true;
         return;
       }
       const zoom = viewRef.current.zoom;
@@ -441,6 +552,9 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
             <div
               key={c.id}
               className={"board-card" + (flashId === c.id ? " board-card-flash" : "")}
+              // v0.19.8: how `contentRects` maps a measured element back to its
+              // card. Nothing else reads it.
+              data-card-id={c.id}
               style={{ left: p.x, top: p.y }}
               onPointerDown={(e) => startCardDrag(e, c)}
               onDoubleClick={(e) => {

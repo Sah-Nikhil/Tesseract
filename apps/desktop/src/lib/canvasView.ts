@@ -57,6 +57,82 @@ export function zoomAtCursor(
 }
 
 /**
+ * v0.19.8: the breathing room left around the content when fitting, in *client*
+ * px (so it doesn't shrink as you zoom out). Enough that a card's shadow and the
+ * toolbar don't sit flush against the edge.
+ */
+export const FIT_PADDING = 56;
+
+/**
+ * v0.19.8: the tightest bounding rect around everything on the canvas, or null
+ * when there is nothing to bound.
+ */
+export function contentBounds(rects: readonly Rect[]): Rect | null {
+  if (rects.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of rects) {
+    if (r.x < minX) minX = r.x;
+    if (r.y < minY) minY = r.y;
+    if (r.x + r.w > maxX) maxX = r.x + r.w;
+    if (r.y + r.h > maxY) maxY = r.y + r.h;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/**
+ * v0.19.8: the view that puts every rect on screen at once, centred.
+ *
+ * This is what a canvas should show when you arrive at it. Before this the Inbox
+ * opened at a hardcoded `{ x: 0, y: 0, zoom: 1 }` on every mount — so app launch,
+ * every rail click back to the Inbox, and every remount from a display change
+ * dropped you at the world origin, which is nowhere in particular once cards have
+ * been dragged or Sync has laid boxes out.
+ *
+ * `maxZoom` is capped at 1 by default and that is deliberate: fitting *out* to
+ * show everything is the point, but fitting *in* would blow a lone card up to
+ * fill the window, which reads as broken rather than helpful. Zooming past 1:1
+ * stays a thing the user asks for.
+ *
+ * Returns null when there is nothing to fit — the caller keeps whatever view it
+ * has rather than jumping to an arbitrary one.
+ */
+export function fitView(
+  rects: readonly Rect[],
+  viewport: { w: number; h: number },
+  opts: { padding?: number; range?: [number, number]; maxZoom?: number } = {},
+): View | null {
+  const b = contentBounds(rects);
+  if (!b) return null;
+
+  const padding = opts.padding ?? FIT_PADDING;
+  const [min, max] = opts.range ?? DEFAULT_ZOOM_RANGE;
+  const ceiling = Math.min(max, opts.maxZoom ?? 1);
+
+  // A viewport narrower than its own padding would otherwise ask for a negative
+  // zoom; the clamp below turns that into `min`, which is the sane floor.
+  const availW = viewport.w - padding * 2;
+  const availH = viewport.h - padding * 2;
+  const needed = Math.min(
+    b.w > 0 ? availW / b.w : Infinity,
+    b.h > 0 ? availH / b.h : Infinity,
+  );
+  // Both dimensions zero (a single degenerate rect) leaves `needed` Infinity ->
+  // ceiling, i.e. "centre it at 1:1", which is the only meaningful answer.
+  const zoom = Math.min(ceiling, Math.max(min, needed));
+
+  // Solve `world * zoom + offset = viewport centre` for the content's centre.
+  return {
+    x: viewport.w / 2 - (b.x + b.w / 2) * zoom,
+    y: viewport.h / 2 - (b.y + b.h / 2) * zoom,
+    zoom,
+  };
+}
+
+/**
  * The first rect containing the world point, or null.
  *
  * Inclusive on all four edges — a card dropped exactly on a box's boundary

@@ -1315,3 +1315,37 @@ to reintroduce one with.
     panel must show the new Object's real title, not your half-typed draft.
 34. A rename of 200 characters must not break the sticky header's layout (the title
     clamps at three lines, the ✕ stays reachable).
+
+## v0.19.8 — A Canvas opens on its own content
+
+The whole phase is one behaviour, and no unit test can settle it: `bun test` proves the
+arithmetic centres a set of rects, not that *your* Inbox looks right when you open it.
+Do these on an Inbox with cards spread well away from the origin — drag a few far out
+first if it doesn't already have them.
+
+1. **Cold launch → Inbox.** Every card and every Collection box is on screen, roughly
+   centred, with a margin around them. The old bug: the same fixed spot and zoom every
+   time, usually showing empty canvas because the cards were elsewhere.
+2. **Rail-click away and back** (Notes → Inbox, `Ctrl+1`). It fits again on every
+   arrival — this is the case that prompted the fix.
+3. **Two cards very far apart** (drag one a few thousand px out). Both must be visible,
+   zoomed out. If the spread exceeds what `0.2` zoom can show, it stays at 0.2 and
+   centres — content off screen at the floor is expected, not a bug.
+4. **One card only, or a nearly empty Inbox.** It is centred at **1:1**, not magnified to
+   fill the window.
+5. **Empty Inbox.** Nothing jumps; no flicker to a strange coordinate.
+6. **Tall vs wide content.** Cards in a vertical column, then a horizontal row: the
+   margin appears on the binding axis, and nothing is clipped at the edges.
+7. **The measurement is real.** Include a bookmark card with a thumbnail (much taller
+   than a task card) at the bottom edge of the spread — its bottom must not be cut off.
+8. **Pan or zoom, then resize the window.** Your view is kept, not re-fitted.
+9. **Arrive and resize without touching the canvas** (drag the window edge, or move the
+   window to an external display / undock the laptop). It re-fits to the new size.
+10. **Opening and closing the Inspector** changes the canvas width — same rule as 8/9:
+    re-fits if untouched, left alone if you had panned.
+11. **Paste a link that is already in the Inbox** → `revealCard` still pans to it and
+    flashes it, and a subsequent resize must **not** drag the view back to the fit.
+12. **Create a card** (note, box, paste) after arriving: it spawns near the viewport
+    centre as before, and the view does **not** jump — auto-fit is once per arrival.
+13. **Drag a card far out**, then switch view and come back → the new fit includes it.
+14. **Custom Canvas** (open any): same behaviour, same shared surface. Check one.

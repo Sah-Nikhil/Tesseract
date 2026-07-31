@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   clientToWorld,
+  contentBounds,
   DEFAULT_ZOOM_RANGE,
   BOX_CLAIM_FRACTION,
+  fitView,
+  FIT_PADDING,
   hitTestBox,
   hitTestBoxByOverlap,
   worldToClient,
@@ -167,5 +170,134 @@ describe("v0_19 hitTestBoxByOverlap", () => {
   test("v0_19 rejects a zero-area card rather than dividing by nothing", () => {
     expect(hitTestBoxByOverlap(boxes, { x: 100, y: 100, w: 0, h: 0 })).toBeNull();
     expect(BOX_CLAIM_FRACTION).toBe(1 / 8);
+  });
+});
+
+// v0.19.8: arriving at a Canvas frames its content instead of the world origin.
+describe("v0_19_8 fitView", () => {
+  const VIEWPORT = { w: 1200, h: 800 };
+  /** Every corner of every rect, in client px, under a given view. */
+  const corners = (rects: readonly Rect[], v: View) =>
+    rects.flatMap((r) => [
+      worldToClient(v, r.x, r.y),
+      worldToClient(v, r.x + r.w, r.y + r.h),
+    ]);
+
+  test("v0_19_8 contentBounds spans every rect", () => {
+    expect(contentBounds([])).toBeNull();
+    expect(contentBounds([{ x: 10, y: 20, w: 240, h: 160 }])).toEqual({
+      x: 10,
+      y: 20,
+      w: 240,
+      h: 160,
+    });
+    // Negative coordinates are ordinary here — cards get dragged left of origin.
+    expect(
+      contentBounds([
+        { x: 0, y: 0, w: 100, h: 100 },
+        { x: -500, y: 40, w: 240, h: 160 },
+        { x: 900, y: -300, w: 480, h: 360 },
+      ]),
+    ).toEqual({ x: -500, y: -300, w: 1880, h: 500 });
+  });
+
+  test("v0_19_8 puts every card on screen, whatever the spread", () => {
+    const spreads: Rect[][] = [
+      // The case that started this: cards scattered far from the origin, which is
+      // all the old fixed {0,0,zoom:1} view ever showed.
+      [
+        { x: 4000, y: 3000, w: 240, h: 160 },
+        { x: 5200, y: 3400, w: 240, h: 220 },
+        { x: 4600, y: 2400, w: 480, h: 360 },
+      ],
+      // Wider than tall, taller than wide, and straddling the origin. Both stay
+      // inside what 0.2 (the zoom floor) can actually show — content too big for
+      // the floor is the clamp test below, not this one.
+      [
+        { x: -2000, y: 0, w: 240, h: 160 },
+        { x: 2000, y: 80, w: 240, h: 160 },
+      ],
+      [
+        { x: 0, y: -1500, w: 240, h: 160 },
+        { x: 60, y: 1500, w: 240, h: 160 },
+      ],
+    ];
+    for (const rects of spreads) {
+      const v = fitView(rects, VIEWPORT)!;
+      expect(v).not.toBeNull();
+      for (const c of corners(rects, v)) {
+        expect(c.x).toBeGreaterThanOrEqual(0);
+        expect(c.y).toBeGreaterThanOrEqual(0);
+        expect(c.x).toBeLessThanOrEqual(VIEWPORT.w);
+        expect(c.y).toBeLessThanOrEqual(VIEWPORT.h);
+      }
+    }
+  });
+
+  test("v0_19_8 centres the content", () => {
+    const rects = [
+      { x: 1000, y: 1000, w: 240, h: 160 },
+      { x: 2000, y: 1600, w: 240, h: 160 },
+    ];
+    const v = fitView(rects, VIEWPORT)!;
+    const b = contentBounds(rects)!;
+    const mid = worldToClient(v, b.x + b.w / 2, b.y + b.h / 2);
+    expect(mid.x).toBeCloseTo(VIEWPORT.w / 2, 9);
+    expect(mid.y).toBeCloseTo(VIEWPORT.h / 2, 9);
+  });
+
+  test("v0_19_8 leaves FIT_PADDING on the tight axis", () => {
+    // Wider than tall: width is what binds, so the left/right gap is the padding
+    // exactly and the vertical gap is larger.
+    const rects = [
+      { x: 0, y: 0, w: 4000, h: 200 },
+    ];
+    const v = fitView(rects, VIEWPORT)!;
+    const tl = worldToClient(v, 0, 0);
+    expect(tl.x).toBeCloseTo(FIT_PADDING, 6);
+    expect(tl.y).toBeGreaterThan(FIT_PADDING);
+  });
+
+  test("v0_19_8 never zooms IN past 1:1", () => {
+    // One small card in an empty Inbox must not be blown up to fill the window —
+    // fitting out to show everything is the point; fitting in is not.
+    const v = fitView([{ x: 0, y: 0, w: 240, h: 160 }], VIEWPORT)!;
+    expect(v.zoom).toBe(1);
+    // ...and a degenerate rect (nothing measurable) still centres at 1:1.
+    const z = fitView([{ x: 500, y: 500, w: 0, h: 0 }], VIEWPORT)!;
+    expect(z.zoom).toBe(1);
+    expect(worldToClient(z, 500, 500).x).toBeCloseTo(VIEWPORT.w / 2, 9);
+  });
+
+  test("v0_19_8 clamps to the zoom range rather than escaping it", () => {
+    const [min] = DEFAULT_ZOOM_RANGE;
+    // Content far too big to fit even at min zoom: honour the clamp, still centre.
+    const rects = [{ x: 0, y: 0, w: 100_000, h: 80_000 }];
+    const v = fitView(rects, VIEWPORT)!;
+    expect(v.zoom).toBe(min);
+    const mid = worldToClient(v, 50_000, 40_000);
+    expect(mid.x).toBeCloseTo(VIEWPORT.w / 2, 6);
+    expect(mid.y).toBeCloseTo(VIEWPORT.h / 2, 6);
+
+    // A custom range's ceiling wins over the default 1:1 cap only when asked for.
+    const zoomed = fitView([{ x: 0, y: 0, w: 240, h: 160 }], VIEWPORT, {
+      range: [0.5, 2],
+      maxZoom: 2,
+    })!;
+    expect(zoomed.zoom).toBeGreaterThan(1);
+  });
+
+  test("v0_19_8 returns null for an empty canvas", () => {
+    // Nothing to frame — the caller keeps whatever view it has instead of
+    // jumping to an arbitrary one.
+    expect(fitView([], VIEWPORT)).toBeNull();
+  });
+
+  test("v0_19_8 survives a viewport smaller than its own padding", () => {
+    // A pane dragged down to nothing must not produce a negative zoom.
+    const v = fitView([{ x: 0, y: 0, w: 240, h: 160 }], { w: 40, h: 30 })!;
+    expect(v.zoom).toBe(DEFAULT_ZOOM_RANGE[0]);
+    expect(Number.isFinite(v.x)).toBe(true);
+    expect(Number.isFinite(v.y)).toBe(true);
   });
 });
