@@ -55,6 +55,10 @@ function NoteRow({
       <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
         <strong
           style={{
+            // minWidth:0 — a flex child's default `min-width:auto` refuses to shrink
+            // below its content, so the ellipsis never engaged and a long title
+            // widened the whole list instead.
+            minWidth: 0,
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -96,7 +100,22 @@ function NoteRow({
           </Button>
         </span>
       </div>
-      <div style={{ fontSize: 12, color: "var(--muted-foreground)", marginTop: 2 }}>
+      {/* overflowWrap:anywhere — a snippet is raw note text, so it routinely holds an
+          unbreakable token (a pasted URL, a `[[wikilink]]`). Without this the line
+          can't wrap, sets the row's intrinsic width, and the sidebar grows a
+          horizontal scrollbar. Clamped to two lines so one link doesn't eat the row. */}
+      <div
+        style={{
+          fontSize: 12,
+          color: "var(--muted-foreground)",
+          marginTop: 2,
+          overflowWrap: "anywhere",
+          display: "-webkit-box",
+          WebkitBoxOrient: "vertical",
+          WebkitLineClamp: 2,
+          overflow: "hidden",
+        }}
+      >
         {fmtDate(note.modifiedAt)}
         {snippet ? ` · ${snippet}` : ""}
       </div>
@@ -270,7 +289,10 @@ export default function Notes({
             </DropdownMenu>
           </div>
         </div>
-        <div style={{ overflowY: "auto", flex: 1, padding: "0 5px 0 5px" }}>
+        {/* overflowX:hidden for the same reason as the editor pane below — `overflowY:auto`
+            promotes the other axis to `auto`, so any row that overflows by a pixel gives
+            the list a horizontal scrollbar. Rows are ellipsised/wrapped, never scrolled. */}
+        <div style={{ overflowX: "hidden", overflowY: "auto", flex: 1, padding: "0 5px 0 5px" }}>
           {filtered.length === 0 && (
             <p style={{ padding: 10, color: "var(--muted-foreground)" }}>No notes.</p>
           )}

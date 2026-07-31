@@ -1291,3 +1291,27 @@ to reintroduce one with.
     under an expanded folder in the tree. Both had the bug.
 27. Dragging a row to another folder still works (the click handlers must not swallow the
     drag), and right-click still opens the move menu.
+
+**(i) Renaming from the Inspector (2026-07-30)**
+
+28. **Double-click the Inspector title** → it becomes an input with the text selected.
+    `Enter` saves, `Escape` reverts, clicking away saves. The hover **pencil** beside the
+    title does the same thing (double-click alone is undiscoverable).
+29. Rename a **bookmark** → the card behind the panel re-titles **immediately**, and the
+    Folder/Timeline/Search rows agree. This is the only rename path bookmarks, images,
+    PDFs, tasks and contacts have.
+30. **Clear the box and save.** The Object must fall back to its next display name — for
+    a bookmark with a fetched og:title, back to that title; not blank, and not the raw
+    URL frozen into place. (`title` must be written as SQL `NULL`, not `''`.)
+31. Rename a **bookmark that has a fetched og:title**, then run a link-preview fetch
+    again: your name must **win**. og:title goes to `ai_title` only — this is the
+    v0.16.1 bug and the reason for the display chain.
+32. **Known limitation, confirm it behaves as described rather than worse.** Rename a
+    **note** from the Inspector → the toast warns that a note's title re-derives from its
+    first line. Now open that note and type a character: the title reverts to the first
+    line. That is expected until a "title is user-set" schema flag exists. An **imported**
+    note (`source = "import"`) should keep the rename through edits.
+33. Select a different Object **mid-rename** (start typing, then click another card): the
+    panel must show the new Object's real title, not your half-typed draft.
+34. A rename of 200 characters must not break the sticky header's layout (the title
+    clamps at three lines, the ✕ stays reachable).

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDownLeft, ArrowUpRight, Lightbulb, Link2, Pin, PinOff, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Lightbulb, Link2, Pencil, Pin, PinOff, X } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import {
   useObjects,
   useRelationships,
   useRemoveTag,
+  useUpdateObject,
   useUpdateRelationshipType,
 } from "../lib/queries";
 import * as api from "../lib/api";
@@ -238,6 +239,111 @@ function CommentSection({ object, onSaved }: { object: TesseractObject; onSaved:
   );
 }
 
+/**
+ * The Object's name, renamable in place — double-click the title, or use the pencil
+ * (double-click alone is invisible, and this panel is the only rename path for a
+ * bookmark, image, pdf, task or contact).
+ *
+ * Writes `objects.title` and nothing else. That matters for a Bookmark: the display
+ * chain is `title ?? aiTitle ?? content`, and v0.16.1's bug was a fetched og:title
+ * landing in `title` and masking exactly this rename. Clearing the field writes
+ * **null**, not `""`, so the Object falls back down that chain instead of displaying
+ * as blank.
+ *
+ * `useUpdateObject` invalidates the object views, so the card behind the panel
+ * re-titles immediately — the same reason `togglePin` had to stop using a bare
+ * `refetch()`.
+ */
+function TitleField({ object, pinned }: { object: TesseractObject; pinned: boolean }) {
+  const updateObject = useUpdateObject();
+  const [editing, setEditing] = useState(false);
+  // Seeded from `title ?? aiTitle`, deliberately not `?? content`: for a Bookmark with
+  // no name yet, `content` is the raw URL, and pre-filling the box with it means the
+  // first save freezes a URL into `title` where a real name should go.
+  const stored = object.title ?? object.aiTitle ?? "";
+  const [draft, setDraft] = useState(stored);
+
+  const shown = stored || "Untitled";
+
+  const commit = () => {
+    setEditing(false);
+    const next = draft.trim();
+    if (next === stored) return;
+    updateObject.mutate(
+      { id: object.id, patch: { title: next || null } },
+      {
+        onSuccess: () => {
+          // A note's title is re-derived from its first line on every autosave
+          // (`NoteEditor`'s `deriveTitle`, skipped only for imports), so a rename here
+          // survives exactly until the next keystroke in the editor. Say so at the
+          // moment it applies rather than letting it look like a lost save.
+          if (object.type === "note" && object.source !== "import") {
+            toast("Renamed · a note's title re-derives from its first line when you edit it");
+          } else {
+            toast(next ? "Renamed" : "Title cleared");
+          }
+        },
+        onError: (e) => toast.error(`Couldn't rename: ${e}`),
+      },
+    );
+  };
+
+  if (editing) {
+    return (
+      <Input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.currentTarget.select()}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") {
+            setDraft(stored);
+            setEditing(false);
+          }
+        }}
+        placeholder="Untitled"
+        aria-label="Object title"
+        className="h-7 rounded-lg text-[14px] font-semibold"
+      />
+    );
+  }
+
+  return (
+    <div className="group/title flex items-start gap-1">
+      <h2
+        onDoubleClick={() => {
+          setDraft(stored);
+          setEditing(true);
+        }}
+        title={`${shown}\n\nDouble-click to rename`}
+        className="line-clamp-3 flex-1 cursor-text rounded-sm text-[14.5px] leading-snug font-semibold tracking-[-0.015em] wrap-break-word"
+      >
+        {pinned && (
+          <Pin size={11} className="mr-1 mb-px inline-block align-baseline text-accent-text" />
+        )}
+        {shown}
+      </h2>
+      <button
+        onClick={() => {
+          setDraft(stored);
+          setEditing(true);
+        }}
+        title="Rename"
+        aria-label="Rename"
+        className={cn(
+          miniButton,
+          "mt-px size-4 shrink-0 opacity-0 transition-opacity",
+          "group-hover/title:opacity-100 focus-visible:opacity-100",
+        )}
+      >
+        <Pencil size={10} />
+      </button>
+    </div>
+  );
+}
+
 function RelRow({
   rel,
   direction,
@@ -443,7 +549,6 @@ export default function Inspector({
     ? searchObjects(allObjectsQ.data ?? [], linkQuery, { excludeId: object.id, limit: 8 })
     : [];
 
-  const title = object.title ?? object.aiTitle ?? "Untitled";
   const duration = formatDuration(object.durationMs);
   const tags = tagsQ.data ?? [];
   const outgoing = relQ.data?.outgoing ?? [];
@@ -470,15 +575,10 @@ export default function Inspector({
           <TypeIcon type={object.type} size={15} color="var(--accent-text)" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2
-            title={title}
-            className="line-clamp-3 text-[14.5px] leading-snug font-semibold tracking-[-0.015em] wrap-break-word"
-          >
-            {object.pinned && (
-              <Pin size={11} className="mr-1 mb-px inline-block align-baseline text-accent-text" />
-            )}
-            {title}
-          </h2>
+          {/* Keyed by id: <AnimatedInspector> reuses one mounted Inspector across
+              selections, so without this a half-typed rename would carry over to the
+              next Object you click. */}
+          <TitleField key={object.id} object={object} pinned={object.pinned} />
           <div className="mt-0.5 text-[11px] text-muted-foreground capitalize">
             {object.type.replace(/_/g, " ")}
             {/* v0.16.1: voice memos only — null for every other type. */}
