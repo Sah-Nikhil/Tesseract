@@ -2,6 +2,7 @@ import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  CollectionTagPayload,
   DuplicatePayload,
   ImportPlacementPayload,
   Insight,
@@ -50,6 +51,7 @@ const kindLabel: Record<string, string> = {
   relationship_suggestion: "Related notes",
   tag_duplicate: "Duplicate tags",
   import_placement: "Imported placement",
+  collection_tag: "Tag from Collection",
 };
 
 // Two of these sit side by side in a duplicate/relationship card, so each takes
@@ -300,6 +302,55 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
   );
 }
 
+// v0.20.3 (ADR-0029): one card per Collection Sync filed into, offering its name as a
+// Tag on the members. Standalone rather than a CardShell variant for the same reason
+// ImportPlacementCard is — both need their own Approve/Dismiss wording, and CardShell's
+// Dismiss label is fixed. The dismiss wording matters here: it is not "not now", it
+// writes a Tag opt-out per Object, so the button has to say something that survives
+// being taken literally.
+function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNavigate: (id: string) => void }) {
+  const payload = insight.payload as CollectionTagPayload;
+  const approve = useApproveInsight();
+  const dismiss = useDismissInsight();
+  const previewIds = payload.objectIds.slice(0, 3);
+  const remaining = payload.objectIds.length - previewIds.length;
+  const count = payload.objectIds.length;
+
+  return (
+    <div className={cn(settingsCard, "mb-3")}>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="section-label">{kindLabel.collection_tag}</span>
+      </div>
+      <div className="mb-1.5 text-[13px]">
+        Sync filed <strong>{count}</strong> item{count === 1 ? "" : "s"} into{" "}
+        <strong>{payload.collectionName}</strong>. Tag {count === 1 ? "it" : "them"}{" "}
+        <strong>{payload.collectionName.trim().toLowerCase()}</strong>?
+      </div>
+      {previewIds.length > 0 && (
+        <ul className="m-0 mb-2 pl-[18px] text-[12px] text-muted-foreground">
+          {previewIds.map((id) => (
+            <li key={id} className="cursor-pointer" onClick={() => onNavigate(id)}>
+              <ObjectRadioLabel id={id} />
+            </li>
+          ))}
+          {remaining > 0 && <li>and {remaining} more…</li>}
+        </ul>
+      )}
+      <div className="flex gap-1.5">
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+          Add tag
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+          Never for these
+        </Button>
+      </div>
+      {approve.isError && (
+        <div className="mt-1.5 text-[12px] text-destructive">Couldn't apply — try again.</div>
+      )}
+    </div>
+  );
+}
+
 // Top-level Insights feed (v0.7 §5.3). Suggest-only: nothing here mutates an Object
 // or tag except through an explicit approve action (ADR-0003, D2). Owns its own
 // Inspector instance (same self-contained pattern as Board.tsx) so a card's preview
@@ -319,6 +370,9 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
     }
     if (insight.kind === "import_placement") {
       return (insight.payload as ImportPlacementPayload).objectIds.includes(objectId);
+    }
+    if (insight.kind === "collection_tag") {
+      return (insight.payload as CollectionTagPayload).objectIds.includes(objectId);
     }
     return false;
   };
@@ -370,6 +424,8 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
                   return <TagDuplicateCard key={insight.id} insight={insight} />;
                 case "import_placement":
                   return <ImportPlacementCard key={insight.id} insight={insight} onNavigate={setInspectorId} />;
+                case "collection_tag":
+                  return <CollectionTagCard key={insight.id} insight={insight} onNavigate={setInspectorId} />;
                 default:
                   return null; // collection_suggestion never fires this phase (out of scope)
               }

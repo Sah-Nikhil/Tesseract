@@ -138,7 +138,7 @@ CREATE TABLE tags (
 CREATE TABLE object_tags (
   object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
   tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  source    TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','import','ai')), -- v0.14: tag provenance (re-tag action)
+  source    TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','import','ai')), -- v0.14: tag provenance (re-tag action). v0.20.3: a Collection Tag is written as 'user' and carries NO distinguishing marker — that indistinguishability is the design (ADR-0029), and it is what lets rename/merge/strip/opt-out stay ignorant of the feature.
   PRIMARY KEY (object_id, tag_id)
 );
 
@@ -242,9 +242,9 @@ CREATE UNIQUE INDEX idx_relationships_unique ON relationships(from_object_id, to
 -- Insights never mutate Objects directly (ADR-0003) — they sit here until approved/dismissed
 CREATE TABLE insights (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate','import_placement')),  -- v0.13: 'import_placement' = Obsidian Import's per-Collection review Insight (ADR-0016)
+  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate','import_placement','collection_tag')),  -- v0.13: 'import_placement' = Obsidian Import's per-Collection review Insight (ADR-0016). v0.20.3: 'collection_tag' = Sync asking to stamp a Collection's name as a Tag on the Objects it filed there (ADR-0029) — user filing writes that Tag outright and raises no Insight.
   payload    TEXT NOT NULL,     -- JSON: subject object id(s) or tag ids + suggested action, shape depends on kind
-  dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag.
+  dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag. v0.20.3 exception: 'collection_tag' batches a whole Collection, so its key carries an FNV-1a digest of the object-id set and is unstable by construction — dismissing it writes `object_tag_optouts` rows instead of relying on the key (ADR-0029).
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
   created_at INTEGER NOT NULL
 );

@@ -62,7 +62,26 @@ pub fn pending_insights_count(state: State<AppState>) -> Result<i64, String> {
 }
 
 /// v0.10 D11: shared by the desktop IPC command and `POST /insights/:id/dismiss`.
+///
+/// v0.20.3 (ADR-0029): dismissal is no longer uniformly a status flip. `collection_tag`
+/// has to record *what* was declined, because its `dedupe_key` covers a set of Objects
+/// that changes every time Sync files another one — see `dismiss_collection_tag`. Every
+/// other kind still dismisses by status alone, and a kind added later gets the plain
+/// path unless it opts in here.
 pub(crate) fn dismiss_core(conn: &Connection, id: &str) -> Result<(), String> {
+    let row: Option<(String, String)> = conn
+        .query_row("SELECT kind, payload FROM insights WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some((kind, payload_text)) = row {
+        if kind == "collection_tag" {
+            let payload: serde_json::Value =
+                serde_json::from_str(&payload_text).map_err(|e| e.to_string())?;
+            dismiss_collection_tag(conn, &payload)?;
+        }
+    }
     conn.execute("UPDATE insights SET status = 'dismissed' WHERE id = ?1", [id])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -102,6 +121,7 @@ pub(crate) fn approve_core(
         "relationship_suggestion" => apply_relationship_suggestion(&tx, &payload, options)?,
         "tag_duplicate" => apply_tag_duplicate(&tx, &payload, options)?,
         "import_placement" => apply_import_placement(&tx, &payload)?,
+        "collection_tag" => apply_collection_tag(&tx, &payload)?,
         other => return Err(format!("unsupported insight kind: {other}")),
     }
     tx.execute("UPDATE insights SET status = 'approved' WHERE id = ?1", [id])
@@ -187,16 +207,89 @@ fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Resu
         .get("objectIds")
         .and_then(|v| v.as_array())
         .ok_or("malformed insight payload")?;
+    let collection_id = payload.get("collectionId").and_then(|v| v.as_str());
     for id in ids {
         let id = id.as_str().ok_or("malformed insight payload")?;
         tx.execute("UPDATE objects SET filed_by_user = 1 WHERE id = ?1", [id])
             .map_err(|e| e.to_string())?;
+        // v0.20.3 (ADR-0029): approving an Import Review IS a user filing — it is one
+        // of the four gestures CONTEXT.md lists under **Filing** — so it stamps the
+        // Collection Tag like any other. Dismissing does not, because dismissing
+        // declines to claim the placement at all (see the v0_13 dismiss test).
+        if let Some(cid) = collection_id {
+            crate::commands::tags::apply_collection_tag(tx, id, cid)?;
+        }
     }
     // v0.15.3: safety net — the import batch already filed these into
     // `collectionId`'s box; "keep placement" only confirms the membership, but grow
     // the box in case it hasn't caught up (no-op if the Collection has no bounds yet).
-    if let Some(collection_id) = payload.get("collectionId").and_then(|v| v.as_str()) {
+    if let Some(collection_id) = collection_id {
         crate::commands::canvas::ensure_box_fits(tx, collection_id)?;
+    }
+    Ok(())
+}
+
+/// v0.20.3 (ADR-0029): approve a `collection_tag` suggestion — Sync noticed it had
+/// filed these Objects into a Collection whose name is not yet a Tag on them.
+///
+/// This is the entire reason Sync does not stamp the Tag itself. A Collection is
+/// "usually defined by one or more shared Tags" (CONTEXT.md), so if Sync both chose
+/// the Collection *and* wrote its name back as a Tag, the next pass would read a
+/// label Sync itself invented as evidence for the grouping that produced it — the
+/// centroid would reinforce its own guess with no user input anywhere in the loop.
+/// Routing it through an approval keeps ADR-0003's line intact: Sync mutates
+/// placement, Insights only suggest, and vocabulary changes hands only on a yes.
+fn apply_collection_tag(tx: &Transaction, payload: &serde_json::Value) -> Result<(), String> {
+    let collection_id = payload
+        .get("collectionId")
+        .and_then(|v| v.as_str())
+        .ok_or("malformed insight payload")?;
+    let ids = payload
+        .get("objectIds")
+        .and_then(|v| v.as_array())
+        .ok_or("malformed insight payload")?;
+    for id in ids {
+        let id = id.as_str().ok_or("malformed insight payload")?;
+        // Re-reads the Collection's current name rather than trusting the payload's
+        // `collectionName`: the card may have sat in the feed across a rename, and the
+        // Tag the user is agreeing to is the one the box says today.
+        crate::commands::tags::apply_collection_tag(tx, id, collection_id)?;
+    }
+    Ok(())
+}
+
+/// v0.20.3 (ADR-0029): dismissing a `collection_tag` suggestion writes a Tag opt-out
+/// per (Object, Tag) pair instead of only flipping the row's status.
+///
+/// Every other kind can dismiss by status alone because its detector re-derives the
+/// same `dedupe_key` next scan and `INSERT OR IGNORE` swallows it. This one cannot:
+/// the key covers the *set* of Objects proposed, so the moment Sync files one more
+/// Object into that Collection the set changes, the key changes, and a fresh card
+/// would re-ask about every Object the user just said no to. An opt-out is the
+/// answer the schema already has for "not this Tag on this Object" — it is what the
+/// Inspector's tag ✕ writes — and the detector filters on it, so a dismissal is
+/// durable, scoped to the pairs shown, and liftable by typing the tag by hand.
+fn dismiss_collection_tag(conn: &Connection, payload: &serde_json::Value) -> Result<(), String> {
+    let Some(collection_id) = payload.get("collectionId").and_then(|v| v.as_str()) else {
+        return Ok(());
+    };
+    let name: Option<String> = conn
+        .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    // A Collection deleted while the card sat in the feed leaves nothing to opt out of.
+    let Some(name) = name else { return Ok(()) };
+    let Some(tag) = crate::commands::tags::tag_for_name(conn, &name)? else { return Ok(()) };
+
+    let Some(ids) = payload.get("objectIds").and_then(|v| v.as_array()) else { return Ok(()) };
+    for id in ids {
+        let Some(id) = id.as_str() else { continue };
+        conn.execute(
+            "INSERT OR IGNORE INTO object_tag_optouts (object_id, tag_id, created_at) \
+             VALUES (?1, ?2, ?3)",
+            params![id, tag.id, now_ms()],
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -477,6 +570,136 @@ mod tests {
         assert_eq!(filed(&v.conn, &b), 1, "objectIds member must be marked user-filed");
         assert_eq!(filed(&v.conn, &c), 0, "object outside the batch must be untouched");
         assert_eq!(pinned(&v.conn, &a), 0, "approving a placement is filing, not pinning");
+    }
+
+    fn seed_collection_tag_insight(conn: &Connection, id: &str, objects: &[&str]) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Formula 1', 'sync', 0)",
+            [],
+        )
+        .unwrap();
+        let payload = serde_json::json!({
+            "collectionId": "c1",
+            "collectionName": "Formula 1",
+            "objectIds": objects,
+        });
+        conn.execute(
+            "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+             VALUES (?1, 'collection_tag', ?2, ?1, 'pending', 0)",
+            params![id, payload.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn tag_names(conn: &Connection, object_id: &str) -> Vec<String> {
+        crate::commands::tags::tags_for_object(conn, object_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    /// v0.20.3 (ADR-0029): Sync's filings ask before they tag. Approving is what
+    /// finally writes the Collection Tag onto every listed Object.
+    #[test]
+    fn v0_20_3_approve_collection_tag_stamps_every_member() {
+        let mut v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let c = make_object(&v.conn, "note", "C"); // not in this card
+        seed_collection_tag_insight(&v.conn, "ins-ct", &[&a, &b]);
+
+        approve_core(&mut v.conn, "ins-ct", &ApproveOptions { action: None, survivor_id: None, r#type: None })
+            .unwrap();
+
+        assert_eq!(tag_names(&v.conn, &a), vec!["formula 1".to_string()]);
+        assert_eq!(tag_names(&v.conn, &b), vec!["formula 1".to_string()]);
+        assert!(tag_names(&v.conn, &c).is_empty(), "an Object outside the card is untouched");
+        let status: String =
+            v.conn.query_row("SELECT status FROM insights WHERE id = 'ins-ct'", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "approved");
+    }
+
+    /// The reason `dismiss_core` is no longer a plain status flip. This card's
+    /// `dedupe_key` covers the *set* of Objects proposed, so it changes the moment Sync
+    /// files one more into the Collection — relying on the key would re-ask about every
+    /// Object the user just declined. An opt-out row is scoped to the pair and is what
+    /// the detector filters on.
+    #[test]
+    fn v0_20_3_dismiss_collection_tag_writes_an_optout_per_pair() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        seed_collection_tag_insight(&v.conn, "ins-ct2", &[&a, &b]);
+
+        dismiss_core(&v.conn, "ins-ct2").unwrap();
+
+        let status: String =
+            v.conn.query_row("SELECT status FROM insights WHERE id = 'ins-ct2'", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "dismissed");
+        assert!(tag_names(&v.conn, &a).is_empty(), "dismissing writes no tag");
+
+        let optouts: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM object_tag_optouts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(optouts, 2, "one per (Object, Tag) pair shown on the card");
+
+        // And the refusal actually holds: a later filing into the same Collection must
+        // not resurrect the tag.
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &a, Some("c1")).unwrap();
+        assert!(tag_names(&v.conn, &a).is_empty(), "the opt-out outranks a subsequent filing");
+    }
+
+    /// Every other kind still dismisses by status alone — the new branch is opt-in.
+    #[test]
+    fn v0_20_3_dismiss_of_another_kind_writes_no_optout() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let payload = serde_json::json!({ "objectIds": [a], "collectionId": "c1", "collectionName": "X" });
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+                 VALUES ('ins-imp', 'import_placement', ?1, 'dk-imp', 'pending', 0)",
+                [payload.to_string()],
+            )
+            .unwrap();
+
+        dismiss_core(&v.conn, "ins-imp").unwrap();
+
+        let optouts: i64 =
+            v.conn.query_row("SELECT COUNT(*) FROM object_tag_optouts", [], |r| r.get(0)).unwrap();
+        assert_eq!(optouts, 0);
+    }
+
+    /// v0.20.3 (ADR-0029): approving an Import Review is one of the four gestures
+    /// CONTEXT.md lists under **Filing**, so it stamps the Collection Tag too.
+    #[test]
+    fn v0_20_3_approve_import_placement_stamps_the_collection_tag() {
+        let mut v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('col1', 'Work Notes', 'user', 0)",
+                [],
+            )
+            .unwrap();
+        let payload = serde_json::json!({
+            "batchId": "batch1", "collectionId": "col1",
+            "collectionName": "Work Notes", "objectIds": [a],
+        });
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) \
+                 VALUES ('ins-i3', 'import_placement', ?1, 'dk-i3', 'pending', 0)",
+                [payload.to_string()],
+            )
+            .unwrap();
+
+        approve_core(&mut v.conn, "ins-i3", &ApproveOptions { action: None, survivor_id: None, r#type: None })
+            .unwrap();
+
+        assert_eq!(tag_names(&v.conn, &a), vec!["work notes".to_string()]);
     }
 
     #[test]

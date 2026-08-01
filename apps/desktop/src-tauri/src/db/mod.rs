@@ -40,6 +40,7 @@ const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
+const MIGRATION_0013: &str = include_str!("migrations/0013_collection_tag.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -55,10 +56,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, MIGRATION_0010),
     (11, MIGRATION_0011),
     (12, MIGRATION_0012),
+    (13, MIGRATION_0013),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 12;
+pub(crate) const LATEST_VERSION: i64 = 13;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -792,6 +794,119 @@ mod tests {
         assert_eq!(count, 2, "pre-existing kind still inserts and the new kind is accepted");
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v0.20.3 (ADR-0029): migration 0013's one-time backfill, verified against real
+    /// pre-migration state — every filed Object gains its Collection's name as a Tag.
+    ///
+    /// Covers the four cases that make it more than a JOIN: a Collection whose name is
+    /// not yet a Tag at all (the row has to be created), one that already is, an Object
+    /// with an existing opt-out (never re-tagged, even by an upgrade), and a trashed
+    /// Object (skipped).
+    #[test]
+    fn v0_20_3_migration_0013_backfills_collection_tags() {
+        let mut v = crate::test_support::TestVault::at_version(12);
+        let c = &v.conn;
+        c.execute(
+            "INSERT INTO collections (id, name, created_by, created_at) VALUES \
+             ('c1', 'Formula 1', 'user', 0), ('c2', 'Rally', 'sync', 0), ('c3', 'Empty', 'user', 0)",
+            [],
+        )
+        .unwrap();
+        // 'rally' already exists as a Tag; 'formula 1' does not.
+        c.execute("INSERT INTO tags (id, name) VALUES ('t-rally', 'rally')", []).unwrap();
+        for (id, coll) in [("o1", "c1"), ("o2", "c1"), ("o3", "c2"), ("o4", "c2")] {
+            c.execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, primary_collection_id) \
+                 VALUES (?1, 'note', 'inbox', 100, 100, ?2)",
+                rusqlite::params![id, coll],
+            )
+            .unwrap();
+        }
+        // o4 was explicitly opted out of 'rally'; o5 is unfiled; o6 is in the Trash.
+        c.execute(
+            "INSERT INTO object_tag_optouts (object_id, tag_id, created_at) VALUES ('o4', 't-rally', 0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO objects (id, type, source, created_at, modified_at) \
+             VALUES ('o5', 'note', 'inbox', 100, 100)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO objects (id, type, source, created_at, modified_at, primary_collection_id, deleted_at) \
+             VALUES ('o6', 'note', 'inbox', 100, 100, 'c1', 500)",
+            [],
+        )
+        .unwrap();
+
+        v.migrate_to(13);
+        let c = &v.conn;
+
+        let names = |id: &str| -> Vec<String> {
+            let mut stmt = c
+                .prepare(
+                    "SELECT t.name FROM tags t JOIN object_tags ot ON ot.tag_id = t.id \
+                     WHERE ot.object_id = ?1 ORDER BY t.name",
+                )
+                .unwrap();
+            let rows = stmt.query_map([id], |r| r.get::<_, String>(0)).unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(names("o1"), vec!["formula 1".to_string()], "a name that was not yet a Tag is created");
+        assert_eq!(names("o2"), vec!["formula 1".to_string()]);
+        assert_eq!(names("o3"), vec!["rally".to_string()], "an existing Tag row is reused, not duplicated");
+        assert!(names("o4").is_empty(), "an opt-out outranks the backfill");
+        assert!(names("o5").is_empty(), "an unfiled Object gains nothing");
+        assert!(names("o6").is_empty(), "a trashed Object is skipped");
+
+        let rally_rows: i64 =
+            c.query_row("SELECT COUNT(*) FROM tags WHERE name = 'rally'", [], |r| r.get(0)).unwrap();
+        assert_eq!(rally_rows, 1, "tags.name is UNIQUE — a second row would be a runtime error");
+        let empty_named: i64 = c
+            .query_row("SELECT COUNT(*) FROM tags WHERE name = 'empty'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(empty_named, 0, "a Collection holding nothing contributes no Tag");
+
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM object_tags WHERE source <> 'user'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "the backfill writes user-sourced rows, so 'Strip and rebuild AI tags' cannot eat them"
+        );
+
+        // ADR-0028: tags ride the pull, so the rows that gained one must re-enter the
+        // phone's window — and each needs a DISTINCT watermark, because a phone build
+        // that sends no `sinceId` pages on a strictly-exclusive `since`.
+        let bumped: i64 = c
+            .query_row("SELECT COUNT(*) FROM objects WHERE synced_at > 0", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bumped, 3, "o1, o2, o3 gained a Tag; o4/o5/o6 did not");
+        let distinct: i64 = c
+            .query_row("SELECT COUNT(DISTINCT synced_at) FROM objects WHERE synced_at > 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(distinct, 3, "no two backfilled rows share a watermark");
+        let above_existing: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM objects WHERE synced_at > 0 AND synced_at <= 100",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(above_existing, 0, "and every one leads the highest pre-existing watermark");
+
+        // Part 1 of the same migration: the rebuilt CHECK accepts the new kind.
+        c.execute(
+            "INSERT INTO insights (id, kind, payload, dedupe_key, created_at) \
+             VALUES ('i1', 'collection_tag', '{}', 'dk1', 0)",
+            [],
+        )
+        .unwrap();
     }
 
     /// v0.14 D7: `object_tags.source` defaults `'user'` for a plain insert (the

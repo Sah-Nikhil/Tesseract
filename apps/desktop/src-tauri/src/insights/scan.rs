@@ -126,6 +126,45 @@ impl<'a> InsightScanCtx<'a> {
             .map(|o| o.flatten())
     }
 
+    /// v0.20.3 (ADR-0029): Objects that **Sync** filed into a Collection whose name is
+    /// not yet a Tag on them — the candidates for a `collection_tag` suggestion.
+    /// Returns `(collection_id, collection_name, object_id)` ordered so the caller can
+    /// group by Collection in one sweep.
+    ///
+    /// Three exclusions, each load-bearing:
+    ///   * `filed_by_user = 0` — a hand-filed Object was stamped at the moment it was
+    ///     filed (`assign_to_collection_core`). Proposing a tag it already carries, or
+    ///     re-proposing one the user removed afterward, is noise.
+    ///   * `pinned = 0` — Pinning means "never re-file it, **never propose Tags for
+    ///     it**" (CONTEXT.md). It is the strongest claim a user can make and this
+    ///     detector is exactly the kind of thing it exists to silence.
+    ///   * an existing `object_tag_optouts` row — the user already said no to this
+    ///     exact pair, whether by removing the tag or by dismissing this same card.
+    ///
+    /// The `LEFT JOIN` is deliberate: a Collection whose name has never been used as a
+    /// Tag has no `tags` row at all, and every Object in it is a candidate. The Tag is
+    /// created on approval (`tag_for_name`), never by the scan — this module writes
+    /// nothing but `insights` rows (D2).
+    pub fn collection_tag_candidates(&self) -> rusqlite::Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.name, o.id FROM objects o \
+             JOIN collections c ON c.id = o.primary_collection_id \
+             LEFT JOIN tags t ON t.name = lower(trim(c.name)) \
+             WHERE o.deleted_at IS NULL AND o.filed_by_user = 0 AND o.pinned = 0 \
+               AND trim(c.name) <> '' \
+               AND (t.id IS NULL OR ( \
+                     NOT EXISTS (SELECT 1 FROM object_tags ot \
+                                 WHERE ot.object_id = o.id AND ot.tag_id = t.id) \
+                 AND NOT EXISTS (SELECT 1 FROM object_tag_optouts x \
+                                 WHERE x.object_id = o.id AND x.tag_id = t.id))) \
+             ORDER BY c.id, o.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?;
+        rows.collect()
+    }
+
     /// The scan's only write (D2). Returns whether a new row was inserted (false ⇒
     /// `dedupe_key` collision, i.e. already pending/approved/dismissed — D3).
     pub fn insert_insight(
@@ -180,7 +219,59 @@ pub fn run(conn: &Connection) -> Result<usize, String> {
     inserted += detect_duplicates(&ctx, "image", config::DUPLICATE_THRESHOLD_IMAGE).map_err(|e| e.to_string())?;
     inserted += detect_relationships(&ctx).map_err(|e| e.to_string())?;
     inserted += detect_tag_duplicates(&ctx).map_err(|e| e.to_string())?;
+    inserted += detect_collection_tags(&ctx).map_err(|e| e.to_string())?;
     Ok(inserted)
+}
+
+/// v0.20.3 (ADR-0029). One card per Collection, never one per Object: a Sync pass
+/// files dozens at a time and thirty identical cards is not a feed, it is a chore.
+/// Same batching decision as v0.13's `import_placement` (D8), for the same reason.
+///
+/// The `dedupe_key` carries a hash of the *set* of Objects proposed, so re-running
+/// the scan over an unchanged Vault re-derives the same key and inserts nothing,
+/// while a Collection that has since gained a member produces a genuinely new card.
+/// That is also why dismissal writes opt-outs rather than relying on the key
+/// (`actions::dismiss_collection_tag`) — the key is by construction unstable across
+/// exactly the event that should not re-ask.
+fn detect_collection_tags(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
+    let rows = ctx.collection_tag_candidates()?;
+    let mut inserted = 0usize;
+    let mut i = 0usize;
+    while i < rows.len() {
+        let (cid, name) = (rows[i].0.clone(), rows[i].1.clone());
+        let mut object_ids = Vec::new();
+        while i < rows.len() && rows[i].0 == cid {
+            object_ids.push(rows[i].2.clone());
+            i += 1;
+        }
+        // `collection_tag_candidates` already orders by object id within a Collection,
+        // so the digest is stable without a re-sort.
+        let key = format!("collection_tag:{cid}:{}", digest(&object_ids));
+        let payload = serde_json::json!({
+            "collectionId": cid,
+            "collectionName": name,
+            "objectIds": object_ids,
+        });
+        if ctx.insert_insight("collection_tag", &payload, &key)? {
+            inserted += 1;
+        }
+    }
+    Ok(inserted)
+}
+
+/// FNV-1a over the joined ids. Deliberately not `DefaultHasher`: these digests are
+/// persisted in `insights.dedupe_key`, and `DefaultHasher`'s output is explicitly not
+/// guaranteed stable across Rust releases — a toolchain bump would silently re-open
+/// every card the user had already dismissed.
+fn digest(ids: &[String]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for id in ids {
+        for byte in id.as_bytes().iter().chain(std::iter::once(&b',')) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
 }
 
 /// D4.
@@ -308,6 +399,99 @@ mod tests {
     use super::*;
     use crate::test_support::{embedding_vec, make_object, seed_embedding, TestVault};
 
+    /// v0.20.3 (ADR-0029). One card per Collection covering every Object Sync filed
+    /// there, and only those: a hand-filed Object was already stamped at filing time,
+    /// and a Pinned one is off limits to tag suggestions entirely (CONTEXT.md).
+    #[test]
+    fn v0_20_3_collection_tag_detector_batches_per_collection() {
+        let v = TestVault::new();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Formula 1', 'sync', 0)",
+                [],
+            )
+            .unwrap();
+        let sync_filed_a = make_object(&v.conn, "note", "A");
+        let sync_filed_b = make_object(&v.conn, "note", "B");
+        let hand_filed = make_object(&v.conn, "note", "C");
+        let pinned = make_object(&v.conn, "note", "D");
+        for id in [&sync_filed_a, &sync_filed_b, &hand_filed, &pinned] {
+            v.conn
+                .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [id])
+                .unwrap();
+        }
+        v.conn.execute("UPDATE objects SET filed_by_user = 1 WHERE id = ?1", [&hand_filed]).unwrap();
+        v.conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [&pinned]).unwrap();
+
+        let rows = InsightScanCtx::new(&v.conn).collection_tag_candidates().unwrap();
+        let ids: Vec<&str> = rows.iter().map(|(_, _, o)| o.as_str()).collect();
+        assert_eq!(ids.len(), 2, "only Sync's own unpinned filings are candidates");
+        assert!(ids.contains(&sync_filed_a.as_str()) && ids.contains(&sync_filed_b.as_str()));
+
+        assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 1, "one card, not two");
+        let (kind, payload): (String, String) = v
+            .conn
+            .query_row("SELECT kind, payload FROM insights", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(kind, "collection_tag");
+        let payload: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(payload["collectionName"], "Formula 1");
+        assert_eq!(payload["objectIds"].as_array().unwrap().len(), 2);
+
+        // Re-running over an unchanged Vault re-derives the same dedupe_key and inserts
+        // nothing — the scan is idempotent (D3).
+        assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 0);
+    }
+
+    /// An Object already carrying the tag, or one carrying an opt-out for it, is not a
+    /// candidate — otherwise a dismissed card would come straight back.
+    #[test]
+    fn v0_20_3_collection_tag_detector_skips_tagged_and_opted_out() {
+        let v = TestVault::new();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Formula 1', 'sync', 0)",
+                [],
+            )
+            .unwrap();
+        let tagged = make_object(&v.conn, "note", "A");
+        let opted_out = make_object(&v.conn, "note", "B");
+        let fresh = make_object(&v.conn, "note", "C");
+        for id in [&tagged, &opted_out, &fresh] {
+            v.conn
+                .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [id])
+                .unwrap();
+        }
+        let tag = crate::commands::tags::add_tag_core(&v.conn, &tagged, "Formula 1").unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_tag_optouts (object_id, tag_id, created_at) VALUES (?1, ?2, 0)",
+                params![opted_out, tag.id],
+            )
+            .unwrap();
+
+        let rows = InsightScanCtx::new(&v.conn).collection_tag_candidates().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].2, fresh);
+    }
+
+    /// The digest is persisted in `insights.dedupe_key`, so it has to be a fixed
+    /// function of the id list forever — order-sensitive (the query supplies a stable
+    /// order) and not a `DefaultHasher`, whose output Rust does not promise to keep
+    /// stable across releases.
+    #[test]
+    fn v0_20_3_digest_is_stable_and_order_sensitive() {
+        let a = vec!["one".to_string(), "two".to_string()];
+        assert_eq!(digest(&a), digest(&a.clone()));
+        assert_ne!(digest(&a), digest(&["two".to_string(), "one".to_string()]));
+        assert_ne!(digest(&a), digest(&["one".to_string()]));
+        // A separator is what stops ["ab","c"] and ["a","bc"] colliding.
+        assert_ne!(
+            digest(&["ab".to_string(), "c".to_string()]),
+            digest(&["a".to_string(), "bc".to_string()])
+        );
+    }
+
     #[test]
     fn v0_7_scan_detects_duplicate_pair() {
         let v = TestVault::new();
@@ -387,9 +571,18 @@ mod tests {
             .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id IN (?1, ?2)", params![a, b])
             .unwrap();
 
+        // v0.20.3 (ADR-0029): two now, not one. Filing the pair into 'Box' is also the
+        // trigger for a `collection_tag` suggestion — Sync put them there (`filed_by_user`
+        // is 0) and 'box' is not yet a Tag on either. The relationship detector's own
+        // behaviour is unchanged; the fixture simply satisfies two detectors at once.
         let inserted = run(&v.conn).unwrap();
-        assert_eq!(inserted, 1);
-        let kind: String = v.conn.query_row("SELECT kind FROM insights LIMIT 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(kind, "relationship_suggestion");
+        assert_eq!(inserted, 2);
+        let mut kinds: Vec<String> = {
+            let mut stmt = v.conn.prepare("SELECT kind FROM insights ORDER BY kind").unwrap();
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        kinds.sort();
+        assert_eq!(kinds, vec!["collection_tag".to_string(), "relationship_suggestion".to_string()]);
     }
 }

@@ -1631,3 +1631,31 @@ Have the phone paired and synced before you start.
 | 10 | Same on the **Tags** tab, and on the **Recent** list on the Folders root pane. | Identical thumbnails — all three render the same `ContentRow`. A screen showing glyphs where another shows pictures means a read path missed `attach_thumbnails`. |
 | 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
 | 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |
+
+## v0.20.3 — A Collection stamps its name as a Tag (ADR-0029)
+
+Back up the Vault before step 1 — this release runs a migration that **writes tags to existing
+Objects**. It is additive (no tag is deleted) but it is not reversible by un-installing.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Launch the new build against an existing Vault. Open Folders → **Tags** tab. | Every Collection that holds at least one Object now appears as a tag, lowercased, with a count matching that Collection's non-trashed members. An empty Collection contributes no tag. This is migration 0013's backfill; if the Tags tab looks unchanged, it did not run. |
+| 2 | Pick an Object you had previously removed a tag from, where that tag's name matches its Collection. | It did **not** get the tag back. An opt-out outranks the backfill — that is the one case the migration deliberately skips. |
+| 3 | Check the Timeline's top rows and their dates against before the upgrade. | **Unchanged.** The backfill bumps `synced_at`, never `modified_at`, so it must not re-date or reshuffle Timeline / Notes / Recent / Search. If the order moved, the wrong clock was written. |
+| 4 | Drag a loose card on the Inbox into a Collection box. Open its Inspector. | The Collection's name is now one of its tags, lowercased. |
+| 5 | With that card still selected, go to Search → **Tag** chip → pick that name. | The card is in the results. This is the whole point of the release: a filing decision is now reachable from a Tag filter. Repeat on Timeline — same chip, same result. |
+| 6 | Drag the card **out** of the box, back onto open canvas. | The tag **stays**. The card is unfiled again (Sync manages it), but vocabulary is a separate axis and nothing silently deletes a tag on a drag. |
+| 7 | Drag it into a *different* box. | It now carries **both** names. Expected — it was in both. |
+| 8 | Remove one of those tags with the Inspector's tag ✕. Drag the card back into that same box. | The tag does **not** come back. Removing it recorded an opt-out, and a filing never lifts one (only typing the tag by hand does). This is the permanent escape hatch. |
+| 9 | Right-click a row in Folders → "Move to…" → another folder. | Same stamp as a canvas drop — all four filing gestures behave identically. |
+| 10 | Run a Search, then **File as Collection**. | Every filed result carries the new Collection's name as a tag. |
+| 11 | Now the Sync half. Run **Sync** on the desktop so it files some loose Objects, then open **Insights**. | One card per Collection Sync filed into, headed "Tag from Collection", reading "Sync filed N items into X. Tag them x?" — with up to 3 named, then "and N more…". **One card per Collection, never one per Object.** |
+| 12 | Click a listed item's name on the card. | The Inspector opens on that Object without leaving the feed. |
+| 13 | Press **Add tag**. | Every Object listed on that card gains the tag; the card leaves the feed. Verify on two of them in the Inspector. |
+| 14 | Run Sync again, then hit **Refresh** in Insights. | No card reappears for those Objects — they now carry the tag, so they are no longer candidates. |
+| 15 | On a different card, press **Never for these**. Then run Sync and Refresh again. | The card does **not** come back, and no tag was written. Dismissing writes a per-Object opt-out rather than relying on the dedupe key. |
+| 16 | After step 15, drag one of those same Objects into that Collection's box by hand. | Still no tag — the dismissal was a real opt-out and it outranks a later filing. Consistent with step 8. |
+| 17 | **Pin** a loose Object (right-click → Pin), then run Sync and Refresh. | It never appears on a `collection_tag` card. Pinning means "never propose Tags for it" (CONTEXT.md), and this is exactly the kind of proposal it silences. |
+| 18 | Check that Sync itself never wrote a Collection name as a tag without a card. | A tag appearing with no approval means the detector was bypassed — that is the centroid feedback loop ADR-0029 exists to prevent. (Note: Sync's *separate* tag-suggestion pass does still write tags unattended; those are AI-chosen words, not Collection names.) |
+| 19 | Sync the phone. | The tags written in steps 1, 4 and 13 are present on mobile. If the backfilled ones are missing but the new ones are there, the migration's `synced_at` bump did not land. |
+| 20 | Rename a Collection that holds Objects, then file a new Object into it. | **Known rough edge:** the new Object gets the *new* name; the existing members keep the *old* one. Members are now split across two tags with no warning. Merge them by hand from Folders → Tags. Recorded in KNOWN_ISSUES § v0.20.3. |

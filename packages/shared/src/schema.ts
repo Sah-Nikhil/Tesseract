@@ -218,7 +218,7 @@ export interface ObjectWithTags extends TesseractObject {
 
 export type InsightKind =
   | 'duplicate' | 'relationship_suggestion' | 'collection_suggestion' | 'tag_duplicate'
-  | 'import_placement';
+  | 'import_placement' | 'collection_tag';
 
 // Payload shapes per kind (v0.7 D4-D6). `collection_suggestion` never fires this
 // phase (detector deferred, see docs/plans/v0.7-insights.md scope) so it has none.
@@ -248,6 +248,21 @@ export interface TagDuplicatePayload {
 // unpinned but still counts as reviewed for the Sync gate (D9).
 export interface ImportPlacementPayload {
   batchId: string;
+  collectionId: string;
+  collectionName: string;
+  objectIds: string[];
+}
+
+// v0.20.3 (ADR-0029): Sync filed these Objects into a Collection whose name is not
+// yet a Tag on them. Batched one card per Collection, like `import_placement` and for
+// the same reason. Approving stamps the Collection Tag on every listed Object;
+// dismissing writes a Tag opt-out per pair, so the answer survives the next Sync run
+// (the dedupe key cannot — it covers the object set, which grows).
+//
+// User filing needs no payload and no card: it stamps the Tag outright. Only Sync's
+// own filings arrive here, because a Collection is defined by its shared Tags and
+// Sync writing that Tag back would let its next pass read its own guess as evidence.
+export interface CollectionTagPayload {
   collectionId: string;
   collectionName: string;
   objectIds: string[];
