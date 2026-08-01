@@ -141,7 +141,12 @@ async function request<T>(
 export const api = {
   health: () => request<HealthResponse>('/health'),
 
-  listObjectsSince: (since: number, limit = 500) => request<ObjectsPage>(`/objects?since=${since}&limit=${limit}`),
+  // v0.20.2 (ADR-0028): `sinceId` is the composite cursor's tiebreaker — omitted on
+  // the first page of a run, then echoed from the previous page's `nextCursorId`.
+  listObjectsSince: (since: number, sinceId = '', limit = 500) =>
+    request<ObjectsPage>(
+      `/objects?since=${since}&sinceId=${encodeURIComponent(sinceId)}&limit=${limit}`,
+    ),
   pushObject: (obj: IncomingObject) => request<TesseractObject>('/objects', { method: 'POST', body: obj }),
   patchObject: (id: string, patch: PatchRequest) =>
     request<TesseractObject>(`/objects/${id}`, { method: 'PATCH', body: patch }),

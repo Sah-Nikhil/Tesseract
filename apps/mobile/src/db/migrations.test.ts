@@ -144,11 +144,10 @@ describe('v0_17 MIGRATION_7 (objects rebuild without the type CHECK)', () => {
 const m8 = MIGRATIONS.find((m) => m[0] === 8)?.[1];
 
 describe('v0_18_2 MIGRATION_8 (bookmark comments)', () => {
-  it('v0_18_2 is registered at key 8, exactly once, and is now the highest', () => {
+  it('v0_18_2 is registered at key 8, exactly once', () => {
     expect(m8).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys.filter((n) => n === 8)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(8);
   });
 
   it('v0_18_2 only CREATEs a table — no rebuild, so none of MIGRATION_7 s landmines apply', () => {
@@ -167,5 +166,52 @@ describe('v0_18_2 MIGRATION_8 (bookmark comments)', () => {
     // Cascade is what makes Trash-purge clean the comment up with no new code.
     expect(sql8).toContain('object_id  TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE');
     expect(sql8).toContain('comment    TEXT');
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m9 = MIGRATIONS.find((m) => m[0] === 9)?.[1];
+
+describe('v0_20_1 MIGRATION_9 (Capture Stream deletion markers)', () => {
+  it('v0_20_1 is registered at key 9, exactly once, and is now the highest', () => {
+    expect(m9).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 9)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(9);
+  });
+
+  it('v0_20_1 has NO foreign key to objects — the marker must outlive the row', () => {
+    // The one assertion in this file that guards a real, silent, two-way failure.
+    // `PRAGMA foreign_keys` is ON (db/index.ts), so with `ON DELETE CASCADE` the
+    // tombstone step would delete the marker in the same breath as the row it exists
+    // to commemorate; without a cascade, the hard delete would instead ABORT on the
+    // constraint and wedge step 5 of every subsequent sync. Neither shows up as a
+    // test failure anywhere else — the first looks like "the feature does nothing".
+    const sql9 = (m9 ?? []).join('\n');
+    expect(sql9).toContain('CREATE TABLE IF NOT EXISTS stream_tombstones');
+    expect(sql9).not.toContain('REFERENCES');
+    expect(sql9).not.toContain('CASCADE');
+  });
+
+  it('v0_20_1 stores exactly what a marker needs and nothing that could leak content', () => {
+    const sql9 = (m9 ?? []).join('\n');
+    expect(sql9).toContain('object_id   TEXT PRIMARY KEY');
+    // Type drives the icon; created_at places the marker where the capture was.
+    expect(sql9).toContain('type        TEXT NOT NULL');
+    expect(sql9).toContain('created_at  INTEGER NOT NULL');
+    expect(sql9).toContain('purged_at   INTEGER NOT NULL');
+    // ADR-0027 D3: a marker is not a preview. A purged Object's words must not
+    // survive on the phone, so these columns must never appear here.
+    expect(sql9).not.toContain('title');
+    expect(sql9).not.toContain('content');
+  });
+
+  it('v0_20_1 is a plain CREATE — none of MIGRATION_7 s rebuild landmines apply', () => {
+    const sql9 = (m9 ?? []).join('\n');
+    expect(sql9).not.toContain('objects_new');
+    expect(sql9).not.toContain('DROP TABLE');
+    expect(sql9).not.toContain('DROP TRIGGER');
+    // The Stream re-reads this every 4s, ordered by created_at.
+    expect(sql9).toContain('CREATE INDEX IF NOT EXISTS idx_stream_tombstones_created_at');
   });
 });

@@ -84,13 +84,15 @@ CREATE TABLE objects (
   content_text          TEXT,                              -- v0.9: plain-text flattening of `content` (Tiptap JSON → text), maintained by the same code path that builds embedding input; what FTS5 indexes
   ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop')),  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
   content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')), -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
-  duration_ms           INTEGER             -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
+  duration_ms           INTEGER,            -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
+  synced_at             INTEGER NOT NULL DEFAULT 0  -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered
 );
 
 CREATE INDEX idx_objects_type ON objects(type);
 CREATE INDEX idx_objects_created_at ON objects(created_at);   -- Timeline (v0.9)
-CREATE INDEX idx_objects_modified_at ON objects(modified_at); -- note-list ordering (v0.2) + sync pull cursor (GET /objects?since=, v0.10)
+CREATE INDEX idx_objects_modified_at ON objects(modified_at); -- note-list ordering (v0.2). NO LONGER the sync pull cursor — see idx_objects_sync_watermark
 CREATE INDEX idx_objects_collection ON objects(primary_collection_id);
+CREATE INDEX idx_objects_sync_watermark ON objects(MAX(modified_at, synced_at), id);  -- v0.20.2 (ADR-0028): the mobile pull cursor (GET /objects?since=). An EXPRESSION index — `list_since_core` must spell `MAX(modified_at, synced_at)` identically (it holds the string in `commands::objects::SYNC_WATERMARK`) or the pull silently degrades to a full scan. `id` is the composite cursor's tiebreaker and must sort with it
 
 -- Per-type schema extensions (ADR-0004) — only for types that need extra fields
 CREATE TABLE object_ext_task (
@@ -440,11 +442,24 @@ export interface Tombstone {
 Plain REST/JSON over Tailscale-or-LAN (ADR-0009) — deliberately boring, since the two ends (Rust/Tauri, TS/Expo) don't share a language, so there's no benefit to anything fancier than HTTP+JSON. **Implemented as of v0.10** (`apps/desktop/src-tauri/src/server/handlers.rs`, mirrored in `packages/shared/src/api.ts`); the shapes below are the real ones, amended past the original sketch during implementation (see `docs/plans/v0.10-desktop-backend.md`'s "Revision" note for why).
 
 ```
-GET  /objects?since={ms}&limit={n}     -> ObjectsPage { objects: TesseractObject[], serverTime, nextCursor }
-                                            Pull cursor is `modified_at > since`, INCLUDING soft-deleted rows
-                                            (ADR-0014). Paginate on `nextCursor` while non-null; once null, the
-                                            client's next `since` is `serverTime` — never a client-computed
-                                            timestamp, to avoid clock-skew corrupting the cursor.
+GET  /objects?since={ms}&sinceId={id}&limit={n}
+                                       -> ObjectsPage { objects, serverTime, nextCursor, nextCursorId }
+                                            Pull cursor is `MAX(modified_at, synced_at) > since`, INCLUDING
+                                            soft-deleted rows (ADR-0014). v0.20.2 amendment (ADR-0028): it was
+                                            `modified_at > since`, which meant FILING never reached the phone —
+                                            filing is not a content edit, so no filing writer bumps the content
+                                            clock, and the row never re-entered this window. Paginate on
+                                            `nextCursor` while non-null; once null, the client's next `since` is
+                                            `serverTime` — never a client-computed timestamp, to avoid
+                                            clock-skew corrupting the cursor.
+                                            v0.20.2: the cursor is a COMPOSITE `(watermark, id)` pair. Echo
+                                            `nextCursorId` back as `sinceId` while paging, so a page ending
+                                            inside a group of rows sharing one watermark resumes within the
+                                            group instead of skipping its remainder (a latent row-loss bug since
+                                            v0.10 — a bulk import stamps hundreds of rows with one timestamp).
+                                            `sinceId` is intra-run state and is NEVER persisted; an absent one
+                                            keeps `since` strictly exclusive, which is what every stored cursor
+                                            means and what keeps an older client working unchanged.
                                             v0.15 Part A2 amendment: each object in this payload also carries
                                             `tags`/`extTask`/`extContact` (batched joins in `list_since_core`,
                                             not N+1) — the fields `TesseractObject` otherwise leaves absent
@@ -673,6 +688,13 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Shared types: `Collection.quickOpenRank?: number | null` (optional for the same reason as `suggestTags` — mobile never carries it), `CollectionSummary.typeCounts`, and `CanvasTypeCount` renamed to a shared `TypeCount` now that two surfaces render the same TypeIcon+count chip. Wire shape unchanged.
 - UI: `screens/Folders.tsx` gains a `{ kind: 'root' }` Selection — the new default — whose main pane is the Quick Open shelf, an All Collections grid and a Recent list (`useTimeline({}, null, 8)`, no new query). `components/CollectionCard.tsx` is the card for both grids; a **single click opens** it, because the single-click-inspects rule is about Objects and a Collection has no Inspector. Shelf reordering uses a second DnD mime (`application/x-tesseract-collection-id`) so a Collection drag can never be read as an Object drag by the filing drop targets.
 - **The tree stays flat.** Guide lines are CSS pseudo-elements on the existing `.folder-row.subfolder` markup; they make the parent/child relation legible and do **not** introduce folder-in-folder, which CONTEXT.md and v0.8 D1 both forbid.
+
+### v0.20.1 — Deletion Markers in the Capture Stream (mobile)
+- **First mobile-only *table*** (migration 9, `stream_tombstones (object_id, type, created_at, purged_at)`). The canonical schema above stays canonical for the Vault: this is not Vault data, it is what one device remembers about data that no longer exists anywhere. Mobile-local *columns* (`needs_push`, `pending_pipeline`, `wav_path`, `draft_tags`, `content_text`, attachments' `local_path`/`downloaded`) already established the precedent; ADR-0027 extends it to a table. **No desktop twin will ever be added** — the desktop has `object_tombstones` and a real Trash view.
+- **No `REFERENCES objects(id)`, and that is not an oversight.** `PRAGMA foreign_keys` is ON per connection, so `ON DELETE CASCADE` would destroy the marker in the same statement as the row it exists to outlive, and a non-cascading reference would abort `hardDeleteObject` and wedge step 5 of every subsequent sync (the same failure class as v0.15's FK crash and v0.20's `INSERT OR IGNORE` abort). The table is orphaned by construction; `migrations.test.ts` asserts the absence.
+- **Sync step 5 gains one ordered call**: `recordStreamTombstone` → `deleteCachedAttachmentFiles` → `hardDeleteObject`. The first copies `type` and `created_at` off the local row, because the wire tombstone is only `(objectId, purgedAt)` — enough to delete a row, not to draw a marker where it was. It is an `INSERT OR IGNORE ... SELECT ... WHERE id = ? AND source = 'capture_stream'`, so a replayed tombstone, an Object this phone never held, and a desktop-authored Object all no-op in SQL rather than in a branch.
+- **No schema, API, wire-format or Rust change.** Trashing already reaches the phone as `deleted_at` on the `?since=` pull (ADR-0014's field-update trick) and purging already reaches it via `GET /tombstones`. `TesseractObject`, `IncomingObject`, `Tombstone` and every endpoint are untouched — this phase is entirely read-side plus one local table.
+- Stream reads: `listCaptureStream` keeps its `deleted_at IS NULL` filter and two new queries select `(id, type, created_at)` only, so a deleted capture's content is never SELECTed (ADR-0027 D3 enforced at the query, not the component). `lib/stream-entries.ts` merges the three, `lib/object-display.ts` now owns mobile's single `TYPE_META` map.
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.

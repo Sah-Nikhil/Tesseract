@@ -10,6 +10,7 @@ import {
   hardDeleteObject,
   listPendingAttachmentPush,
   listPendingPush,
+  recordStreamTombstone,
   replaceCollections,
   replaceTags,
   upsertFromServer,
@@ -251,10 +252,14 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   // the vocabulary those tag ids reference.
   const cursor = await getCursor(db);
   let since = cursor;
+  // v0.20.2 (ADR-0028): the second half of the pull cursor. Empty on the first page
+  // and reset every run — only `serverTime` is durable (step 6), and that always sits
+  // above the watermarks this run just read.
+  let sinceId = '';
   let pulled = 0;
   let serverTime = cursor;
   for (;;) {
-    const page = await api.listObjectsSince(since);
+    const page = await api.listObjectsSince(since, sinceId);
     for (const obj of page.objects) {
       await upsertFromServer(db, obj);
       pulled += 1;
@@ -262,11 +267,19 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
     serverTime = page.serverTime;
     if (page.nextCursor == null) break;
     since = page.nextCursor;
+    sinceId = page.nextCursorId ?? '';
   }
 
   // 5. Tombstones — hard-delete the row AND its cached attachment files (D4 step 2/§5.7).
+  // v0.20.1 (ADR-0027): `recordStreamTombstone` runs FIRST and the order is
+  // load-bearing — it copies the type and capture time out of the row so the Capture
+  // Stream can keep a Deletion Marker where the bubble was, and both are unreachable
+  // once `hardDeleteObject` has run (desktop's tombstone carries only the id and the
+  // purge time). It writes nothing for an Object this phone never held or that never
+  // came from the Stream, so no branch is needed here.
   const tombstones = await api.listTombstonesSince(cursor);
   for (const t of tombstones) {
+    await recordStreamTombstone(db, t.objectId, t.purgedAt);
     await deleteCachedAttachmentFiles(db, t.objectId);
     await hardDeleteObject(db, t.objectId);
   }

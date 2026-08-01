@@ -4,6 +4,7 @@ import type { DB, Scalar } from '@op-engineering/op-sqlite';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { staleIds, supersededTags } from './syncDiff';
+import type { DeletedCapture } from '../lib/stream-entries';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -91,6 +92,47 @@ export async function listCaptureStream(
     [limit],
   );
   return r.rows.map((row) => ({ ...rowToObject(row), attachmentPending: !!row.attachment_pending }));
+}
+
+/** v0.20.1 (ADR-0027): the Stream's Deletion Markers for captures currently in the
+ * desktop's Trash — soft-deleted, so the row is still here (`deleted_at` rides the
+ * `?since=` pull as a plain field update, ADR-0014) and a restore on the desktop
+ * simply makes it a live bubble again on the next pull.
+ *
+ * Three columns and no more, on purpose. `listCaptureStream` above deliberately
+ * keeps its `deleted_at IS NULL` filter rather than widening to carry both states,
+ * so a deleted capture's title, content, transcript and draft tags are never even
+ * SELECTed — the renderer cannot leak what it was never handed. That is the
+ * ADR-0027 rule ("a marker is not a preview") enforced at the query, not by
+ * remembering to branch in the component. */
+export async function listTrashedStreamCaptures(db: DB, limit = 200): Promise<DeletedCapture[]> {
+  const r = await db.execute(
+    `SELECT id, type, created_at FROM objects ` +
+      `WHERE source = 'capture_stream' AND deleted_at IS NOT NULL ` +
+      'ORDER BY created_at DESC LIMIT ?',
+    [limit],
+  );
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    type: row.type as ObjectType,
+    createdAt: row.created_at as number,
+    state: 'trashed' as const,
+  }));
+}
+
+/** The Markers for captures the desktop has since purged for good — the `objects`
+ * row is gone, so this is the only surviving trace of them on the phone. */
+export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<DeletedCapture[]> {
+  const r = await db.execute(
+    'SELECT object_id, type, created_at FROM stream_tombstones ORDER BY created_at DESC LIMIT ?',
+    [limit],
+  );
+  return r.rows.map((row) => ({
+    id: row.object_id as string,
+    type: row.type as ObjectType,
+    createdAt: row.created_at as number,
+    state: 'purged' as const,
+  }));
 }
 
 /** Everything still waiting to reach the desktop — object rows and attachment
@@ -451,6 +493,29 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 /** After a successful `POST`/`PATCH`, clear the push flag for that row. */
 export async function clearNeedsPush(db: DB, id: string): Promise<void> {
   await db.execute('UPDATE objects SET needs_push = 0 WHERE id = ?', [id]);
+}
+
+/** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
+ * row **before** `hardDeleteObject` destroys it. Must be called first — after the
+ * delete there is nothing left to read, and desktop's tombstone payload carries only
+ * `(objectId, purgedAt)`.
+ *
+ * `INSERT ... SELECT` rather than a read-then-write so the guards live in SQL and
+ * the whole thing is one statement:
+ *  - no matching row (a tombstone for something this phone never pulled, or a
+ *    tombstone replayed after the marker already exists) inserts nothing;
+ *  - `source = 'capture_stream'` keeps desktop-authored Objects out — the Stream is
+ *    origin-filtered (ADR-0007), so an Object that was never a bubble must not
+ *    become a marker;
+ *  - `OR IGNORE` makes a repeated tombstone a no-op instead of a PK violation, which
+ *    matters because step 5 re-pulls from the *old* cursor and legitimately sees the
+ *    same tombstone twice. */
+export async function recordStreamTombstone(db: DB, id: string, purgedAt: number): Promise<void> {
+  await db.execute(
+    'INSERT OR IGNORE INTO stream_tombstones (object_id, type, created_at, purged_at) ' +
+      `SELECT id, type, created_at, ? FROM objects WHERE id = ? AND source = 'capture_stream'`,
+    [purgedAt, id],
+  );
 }
 
 /** D4 step 2: a tombstone pull hard-deletes the local row (idempotent — an

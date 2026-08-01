@@ -494,3 +494,97 @@ runs a build containing the fix.
       gone from the phone's notes too, and nothing else lost its chips.
 - [ ] **A first-ever sync still works.** Clear app data, re-pair, sync → the whole
       vault lands (this is the path that was never broken; check it still isn't).
+
+---
+
+## v0.20.1 — Deletion Markers in the Capture Stream
+
+**What changed:** deleting a capture on the desktop no longer erases it from the phone's
+stream — a marker (type icon + "Deleted on desktop") stays where the bubble was.
+See ADR-0027. Every box below is device-unverified: no Android device has been
+attached since v0.11, so this is the first time any of it has been seen.
+
+**The main path**
+
+- [ ] Capture a **voice memo** on the phone, sync, confirm it reached the desktop.
+- [ ] Desktop → move that memo to Trash. Phone → **Sync now**.
+      The bubble becomes a muted marker with the **mic icon** and "Deleted on desktop",
+      plus a second line "In Trash — restore on desktop".
+- [ ] **It is in the right place** — the marker sits exactly where the memo was in the
+      scrollback (its original capture time), not at the top, and under the correct day
+      separator.
+- [ ] **Nothing of the memo survives on it** — no title, no transcript, no player, no
+      duration, no tag chips. Tapping it does nothing at all.
+- [ ] Desktop → restore from Trash. Phone → sync → the marker becomes the **live memo
+      bubble again**, transcript and player intact.
+
+**Purge (the part that needs the backdate trick)**
+
+- [ ] Trash the memo again, then use `user_test.md` § v0.8.5's trick to backdate
+      `deleted_at` 16 days and let the desktop purge it (or "Delete now").
+- [ ] Phone → sync → the marker is **still there**, and the "In Trash — restore on
+      desktop" line is **gone**. This is the case the whole `stream_tombstones` table
+      exists for; if the marker disappears here, `recordStreamTombstone` is running
+      after `hardDeleteObject` instead of before.
+- [ ] **Sync stays healthy** — the header dot is green and a later desktop edit still
+      arrives. A foreign key on `stream_tombstones` would abort the tombstone step and
+      wedge every later sync; this is the symptom.
+- [ ] Sync **twice more**. The marker does not duplicate and no error appears (step 5
+      legitimately re-pulls the same tombstone from the old cursor).
+- [ ] Force-quit and reopen the app → the marker is still there (it is on disk, not in
+      the query cache).
+
+**Per type**
+
+- [ ] Repeat with a **photo** → `image` icon, no thumbnail, no upload veil.
+- [ ] Repeat with a **typed note** → `document-text` icon.
+- [ ] Repeat with a **link** → `bookmark` icon, no URL and no comment visible.
+
+**Regressions / it doesn't apply where it shouldn't**
+
+- [ ] **Live captures are untouched** — the stream still renders memos, photos, notes
+      and links exactly as before, sync glyphs and AI reply bubbles included.
+- [ ] **Timeline, Notes, Search and Browse show no markers** — delete something on the
+      desktop, sync, and it is simply absent from all four (D1). Browse counts drop.
+- [ ] **A desktop-authored Object never becomes a marker** — create a note on the
+      desktop, sync it to the phone, delete it on the desktop, sync → the Capture
+      Stream is unchanged (it was never a bubble; `source = 'capture_stream'` only).
+- [ ] **A first-ever sync into a fresh install works** — clear app data, re-pair, sync.
+      Markers only exist for deletions this install saw, so the stream should come back
+      with live captures and no markers at all.
+- [ ] **Timeline still renders its icons** — `TYPE_META` moved to `lib/object-display.ts`
+      this phase; the Timeline's coloured type circles must look identical.
+
+---
+
+## v0.20.2 — The pull cursor stops being the edit clock (ADR-0028)
+
+Desktop-side changes, phone-side symptom. Everything here needs the desktop running and paired.
+Start from a phone that has already synced at least once.
+
+- [ ] **Counts match the laptop** — Browse → Folders. Unfiled and every Collection show the same
+      number the desktop's sidebar does. This is the reported bug and the one check that settles
+      the release.
+- [ ] **Contents match too** — open two or three Collections and compare row for row. A count can
+      agree while the membership doesn't.
+- [ ] **If they start out disagreeing, run Sync on the DESKTOP once first**, then pull on the
+      phone. Objects filed before v0.20.2 have no watermark and are invisible to the pull until
+      something touches them; there is deliberately no backfill (KNOWN_ISSUES § v0.20.2).
+      Hand-filed Objects (`filed_by_user`) are skipped by Sync by design and only re-propagate
+      when re-filed or edited on the desktop — worth knowing before calling this a failure.
+- [ ] **File something on the desktop, pull on the phone** — drag a card into a box, or use
+      Folders → "Move to…". The phone's Folder view reflects it on the next pull.
+- [ ] **Delete a Collection on the desktop, pull** — its members appear under Unfiled on the
+      phone and the Collection is gone from the list.
+- [ ] **Merge two Collections on the desktop, pull** — members land under the survivor.
+- [ ] **Nothing in the Capture Stream re-dates or reorders** after any of the above. Filing must
+      not look like an edit on either device.
+- [ ] **A first-ever sync into a fresh install still works** — clear app data, re-pair, sync. The
+      first page carries no `sinceId`, so this exercises the exclusive-cursor path.
+- [ ] **Import a large Obsidian vault on the desktop, then pull** — hundreds of rows share one
+      `modified_at`, which is exactly the tie the composite `(watermark, id)` cursor exists for.
+      Count the Objects on both sides; **none may be missing**. This path silently dropped rows
+      before v0.20.2.
+- [ ] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
+      are deliberately out of scope this release (the phone only downloads attachment bytes from
+      the Capture Stream).

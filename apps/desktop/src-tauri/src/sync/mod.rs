@@ -476,9 +476,15 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
             Some(_) => filed += 1,
             None => loose += 1,
         }
+        // v0.20.2 (ADR-0028): `synced_at` per row, not `modified_at`. This loop is the
+        // reason the split exists — a Sync pass re-files dozens of Objects at once, so
+        // bumping the content clock here would re-date and reshuffle the Timeline, the
+        // Notes list, Folders' Recent and Search on every Sync run, for a change that
+        // is only about where the Object lives. `next_watermark` per row (not one for
+        // the batch) keeps the pull's watermarks strictly increasing.
         conn.execute(
-            "UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2",
-            params![target, o.id],
+            "UPDATE objects SET primary_collection_id = ?1, synced_at = ?2 WHERE id = ?3",
+            params![target, crate::commands::objects::next_watermark(conn)?, o.id],
         )
         .map_err(|e| e.to_string())?;
         // reflect in the in-memory copy for materialization

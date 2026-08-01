@@ -1053,3 +1053,111 @@ you what kind of thing is inside it.
 nine new `v0_20_` tests) and typecheck / lint / `tokens:check` all pass — but that settles the
 rank arithmetic and the type histogram, not the screen. Nothing here has been clicked. See
 `KNOWN_ISSUES.md` § v0.20, `user_test.md` § v0.20.
+
+## v0.20.1 — A deleted capture leaves a mark (mobile)
+
+Deleting on the desktop used to erase the phone's record of the capture too. Every mobile list
+filters `deleted_at IS NULL` and the tombstone step runs `DELETE FROM objects`, so a trashed or
+purged capture vanished from the Capture Stream on the next pull with no marker of any kind —
+indistinguishable, on the one surface where the phone is often the only witness, from a
+recording that failed or a sync that dropped something.
+
+- [x] **A Deletion Marker sits where the bubble was** (ADR-0027) — the Object Type's icon and
+  "Deleted on desktop", in the capture's original chronological position, day separator included
+- [x] **Trash and purge read differently** — a trashed capture adds "In Trash — restore on
+  desktop" (ADR-0014's 15-day window, stated only while it is actually open); a purged one drops
+  that line, because promising a restore for something that no longer exists is worse than saying
+  nothing
+- [x] **A restore on the desktop needs no mobile code** — `deleted_at = NULL` bumps `modified_at`,
+  the row rides the next `?since=` pull, the marker becomes a live bubble again
+- [x] **The marker survives the purge** (D4) — migration 9's mobile-only `stream_tombstones`
+  `(object_id, type, created_at, purged_at)`, written in the tombstone sync step *immediately
+  before* `hardDeleteObject`, since desktop's tombstone payload carries only the id and the purge
+  time. **No FK to `objects`, deliberately**: `PRAGMA foreign_keys` is ON, so a cascade would
+  delete the marker with the row it exists to outlive, and a non-cascading reference would abort
+  the hard delete and wedge step 5 of every later sync. Asserted in `migrations.test.ts`
+- [x] **A marker holds nothing of the Object** (D3) — no title, no transcript, no thumbnail, no
+  tap target. Enforced at the query, not in the component: the two deleted-capture queries select
+  `(id, type, created_at)` and `listCaptureStream` keeps its `deleted_at IS NULL` filter, so the
+  renderer is never handed content it could leak. A purged Object's words must not outlive it on
+  the phone
+- [x] **Capture Stream only** (D1) — Timeline, Notes, Search and Browse still omit deleted Objects
+  entirely. The argument is a scrollback's continuity and it does not transfer to a surface you
+  use to *find* things
+- [x] **Mobile now has one Object-Type icon map** — `TYPE_META` moved out of `timeline.tsx` into
+  `lib/object-display.ts`, matching desktop's `TypeIcon.tsx` rule. The marker needed the glyphs
+  the rest of the app already uses, which is exactly when a second private copy would have appeared
+- [x] **The merge is a pure, tested seam** — `lib/stream-entries.ts` folds the three queries into
+  one newest-first list (deletions sort by *original* capture time, not purge time; purged beats
+  trashed beats live on an id collision; the limit applies after the merge)
+
+**Exit criteria:** a capture deleted on the laptop leaves a visible, dated "Deleted on desktop"
+mark on the phone instead of a silent hole — enough to know something was there and what kind of
+thing it was, and never enough to try to get it back from the phone.
+
+**Code complete** and **device-unverified.** `bun run test` is green (cargo 296 / bun 122 /
+jest 108, eleven new `v0_20_1` tests) and typecheck / lint pass — but that settles the merge
+ordering and the migration's SQL, not the screen. No Android device has been attached since v0.11,
+so nothing here has been seen rendering. This does **not** tick v0.8.5's open mobile-tombstone box:
+that box wants an end-to-end check on real hardware, and the marker is now part of what it must
+confirm. See `KNOWN_ISSUES.md` § v0.20.1, `mobile_test.md` § v0.20.1.
+
+---
+
+## v0.20.2 — The pull cursor stops being the edit clock (ADR-0028)
+
+Reported as "the numbers don't match, and the content in the folders too": the phone's Folder
+view and the desktop's disagreed about how many Objects each Collection held, and about which
+ones, and no amount of re-syncing fixed it.
+
+- [x] **Filing now reaches the phone at all** — `GET /objects?since=` filtered on `modified_at`,
+  the *content* clock. Filing is not a content edit, so none of the four writers of
+  `primary_collection_id` bumped it (`assign_to_collection_core`, Sync's apply loop,
+  `merge_collections_core`, `delete_collection_core`) and every one of them was right not to.
+  The row therefore never re-entered the pull window: the phone kept whatever membership that
+  Object had the last time somebody edited its **text**, and every Sync run on the desktop
+  widened the gap. Not a race and not repairable by re-syncing — the rows were invisible to the
+  cursor by construction
+- [x] **A second clock, not a bumped first one** — migration 0012 adds `objects.synced_at`
+  ("mobile-visible state changed, content didn't") and the pull watermark becomes
+  `MAX(modified_at, synced_at)`. Bumping `modified_at` on a filing was the four-line fix and was
+  rejected: `commands/objects.rs` orders the Timeline, Notes list, Recent shelf and Search by
+  `modified_at DESC`, so a Sync pass filing dozens of Objects would reshuffle and re-date all
+  four surfaces on every run
+- [x] **The watermark is an expression, deliberately** — filtering `MAX(modified_at, synced_at)`
+  means every one of the ~20 existing `modified_at` write sites keeps working untouched. A
+  maintained third column would need all of them updated, and the one that got missed would be
+  invisible until a user noticed their phone was weeks stale — which is the exact failure being
+  fixed. Backed by `idx_objects_sync_watermark`, an expression index whose text must match
+  `commands::objects::SYNC_WATERMARK` character-for-character
+- [x] **Migration 0012 backfills nothing, on purpose** — `MAX(modified_at, 0)` is exactly
+  `modified_at`, so no existing row's watermark moves and no phone re-downloads the Vault on
+  upgrade. Asserted in `db/mod.rs`
+- [x] **A latent row-loss bug in the pull, closed on the way past** — the cursor is now a
+  composite `(watermark, id)` pair (`sinceId`/`nextCursorId`). Paging with an exclusive `>` on a
+  timestamp alone silently dropped the remainder of any group of rows sharing one value when a
+  page boundary landed inside it; a bulk Obsidian import stamps hundreds of rows with one
+  `modified_at`, so this has been reachable since v0.10. An absent `sinceId` keeps `since`
+  strictly exclusive, which is what every stored cursor means and what keeps an older phone
+  build behaving identically
+- [x] **Filing watermarks strictly increase** — `next_watermark` is `max(now_ms(), current_max + 1)`,
+  not `now_ms()`, so a Sync pass filing forty Objects inside one millisecond can't create the
+  tie above. It can lead wall clock during a burst, which is the safe direction: the phone's
+  durable cursor is `serverTime`, so those rows ride one extra pull and upsert idempotently
+- [x] **The desktop Folder view shows images as images** — `ContentRow` draws a 28px thumbnail
+  for an `image` Object instead of the type glyph, on the Folders tab, the Tags tab and the
+  Recent shelf (all three render the same row). New optional `TesseractObject.thumbnailPath`,
+  populated only by the three list paths that render it — the `tags`/`extTask` precedent — and
+  filtered to `mime_type LIKE 'image/%'` so a PDF can never land in an `<img>`
+- [ ] **Mobile folder-view thumbnails** — deliberately out of scope. The phone only downloads
+  attachment bytes from the Capture Stream, so this needs a new lazy-download pass with its own
+  offline and Wi-Fi-only (v0.12 D2) behaviour. It is not what makes the counts wrong
+
+**Exit criteria:** a Collection's contents and count read the same on both devices, and keep
+reading the same after a Sync run.
+
+**Code complete** and **device-unverified.** `bun run test` is green (cargo 302 / bun 122 /
+jest 108, six new `v0_20_2` tests) and typecheck / lint / clippy pass. That settles the cursor
+arithmetic and the migration's shape, not the two screens. **Already-drifted rows do not repair
+themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md` § v0.20.2,
+`user_test.md` § v0.20.2, `mobile_test.md` § v0.20.2.
