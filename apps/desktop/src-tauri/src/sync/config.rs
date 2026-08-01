@@ -38,6 +38,42 @@ pub const IDLE_KILL_MS: u64 = 60_000;
 /// Embedding request batch size to llama-server.
 pub const EMBED_BATCH: usize = 16;
 
+/// llama-server's **physical** batch (`-b`/`-ub`) for the embedding slot (v0.20.3).
+///
+/// This is the real ceiling on one embed input, and it is not `-c`. An embedding
+/// model is non-causal with pooling, so llama.cpp must hold the whole sequence in a
+/// single ubatch and rejects anything longer with a 500:
+/// `input (3983 tokens) is too large to process. increase the physical batch size
+/// (current batch size: 512)`. We passed `-c 2048` and left `-ub` at its default
+/// **512**, so three quarters of the context we asked for was unreachable and any
+/// Object over ~2000 characters could never be embedded. Keep this equal to the
+/// `-c` value passed in `TextEmbedder::new` — they are one number in two places.
+pub const EMBED_UBATCH: usize = 2048;
+
+/// Hard character cap on one embed input (v0.20.3), applied in
+/// `TextEmbedder::embed_with_prefix` — the single choke point every embedding call
+/// passes through.
+///
+/// **Not** applied in `jobs::embed_input_for`: that same string is also written to
+/// `objects.content_text` for FTS5 (v0.9 D1), and truncating there would quietly
+/// shorten the search index to match the embedder's limit.
+///
+/// 4000 chars is ~750 tokens of English against `EMBED_UBATCH`'s 2048 (measured:
+/// 4000 chars of real caption text tokenised to 765), leaving room for scripts that
+/// tokenise far denser than English. A tail that doesn't fit is dropped rather than
+/// chunked-and-averaged: one Object is one vector everywhere in this codebase, and
+/// mean-of-chunks is a different retrieval model, not a bigger limit.
+pub const EMBED_MAX_CHARS: usize = 4000;
+
+/// The cap only means anything relative to the batch it has to fit inside, so the
+/// relationship is checked at **compile** time rather than by a test: raising
+/// `EMBED_MAX_CHARS` past 2 chars/token of headroom fails the build, where a test
+/// would only fail if someone ran it.
+const _: () = assert!(
+    EMBED_MAX_CHARS <= EMBED_UBATCH * 2,
+    "EMBED_MAX_CHARS has no headroom against the physical batch ceiling"
+);
+
 /// Max embed-job attempts before giving up (retried on next drain).
 pub const MAX_ATTEMPTS: i64 = 3;
 

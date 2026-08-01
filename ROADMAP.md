@@ -1161,3 +1161,56 @@ jest 108, six new `v0_20_2` tests) and typecheck / lint / clippy pass. That sett
 arithmetic and the migration's shape, not the two screens. **Already-drifted rows do not repair
 themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md` § v0.20.2,
 `user_test.md` § v0.20.2, `mobile_test.md` § v0.20.2.
+
+## v0.20.3 — An Object too long to embed (2026-08-01)
+
+*Reported as "there is a failing embed text job on desktop, it keeps on failing". It did, and it
+always would have: nothing in the pipeline bounded either end of the text it handed the
+embedder. Diagnosed against the live Vault and reproduced against the real
+embeddinggemma-300M — the errors quoted here are the model's, not a guess.*
+
+- [x] **`-c` was never the limit — the physical batch was.** The embedding slot spawned with
+  `-c 2048` and left `-b`/`-ub` at llama.cpp's default **512**. A pooled embedding model is
+  non-causal, so the whole sequence has to sit in one physical batch, and anything longer comes
+  back `500 input (N tokens) is too large to process. increase the physical batch size (current
+  batch size: 512)`. Three quarters of the context we were asking for was unreachable, and
+  **any Object over ~2000 characters could never be embedded** — a long note, a PDF's extracted
+  text, a long transcript. Both flags now come from one `EMBED_UBATCH` constant so they cannot
+  drift apart again
+- [x] **A hard character cap at the one choke point** — `EMBED_MAX_CHARS` (4000) is applied in
+  `TextEmbedder::embed_with_prefix`, which every embedding call in the app passes through,
+  including `embed_query`. Deliberately **not** in `jobs::embed_input_for`: that same string is
+  also written to `objects.content_text` for FTS5 (v0.9 D1), so capping there would quietly
+  shorten the *search* index to the embedder's limit. A tail that doesn't fit is dropped, not
+  chunked-and-averaged — one Object is one vector everywhere in this codebase, and
+  mean-of-chunks is a different retrieval model, not a bigger ceiling
+- [x] **The caption that caused it is now bounded too** — `CAPTION_PROMPT` asks for "1-2 factual
+  sentences" and nothing enforced it, because llama-server's `n_predict` defaults to unbounded.
+  A screenshot in the live Vault came back as **21,493 characters: the same sentence 168 times**,
+  the model having generated until its 4096-token context filled. That caption became the
+  Object's embed input. `caption()` now sends `max_tokens: 256`; `complete_json` deliberately
+  sends none, because a grammar-constrained response cut mid-object is invalid JSON — a bounded
+  overrun would become a parse error
+- [x] **The error carries the model's own words now** — the 500 handler formatted only the status
+  code and discarded the body, which is the entire reason a permanently-failing job needed a
+  database dig instead of one log line
+- [x] **Not a new failure mode, a newly-*reached* one** — the guard rails from v0.19.5 all worked
+  exactly as designed: the job failed alone, marked itself failed, and the other phases ran. The
+  vault's next-largest Object is 1,021 characters, so this one image was the first thing ever to
+  cross the line
+
+**Exit criteria:** Settings → Job queue → Retry failed clears the failed `embed_text` job and it
+stays cleared, a note longer than 2000 characters embeds, and no caption is ever tens of
+thousands of characters again.
+
+**Code complete.** `cargo test --lib` is green (306, three new `v0_20_3` tests) and clippy adds no
+warning in the touched files. The TypeScript half of the gate — `bun run typecheck`, `bun run
+lint`, `bun test`, `jest` — was **not run**: this change is Rust and Markdown only, and the
+worktree it was made in has no `node_modules`. Run it from the main checkout before release.
+
+The *mechanism*, though, is verified end to end rather than by suite alone: the
+failing input was replayed against a live embeddinggemma-300M before the fix (500, `3983 tokens`)
+and after (HTTP 200, one 768-dim vector; a full 16-item batch containing it also 200; 8000
+uncapped characters, which used to fail, now 200). What is **not** verified is the app doing it —
+no Tesseract build has been launched, and the caption cap has not been watched producing a real
+caption. See `KNOWN_ISSUES.md` § v0.20.3, `user_test.md` § v0.20.3.

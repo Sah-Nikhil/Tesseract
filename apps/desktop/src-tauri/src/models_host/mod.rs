@@ -63,6 +63,17 @@ pub fn text_slot_installed(app: &AppHandle) -> bool {
     llama_server_path(app).is_some() && text_model_path(app).is_some()
 }
 
+/// Cut a string to at most `max` **characters**, on a char boundary (v0.20.3).
+///
+/// `&s[..max]` panics mid-codepoint on any non-ASCII text, which is not a hazard
+/// worth reintroducing on a path fed by arbitrary note bodies and OCR output.
+pub(crate) fn truncate_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((byte_idx, _)) => &s[..byte_idx],
+        None => s,
+    }
+}
+
 /// The embedding slot. v0.19.5 (ADR-0025): the subprocess, its port and its kill all
 /// belong to `supervisor::LlamaServer` now — this type is just the `/v1/embeddings`
 /// request shape on top of it.
@@ -83,7 +94,16 @@ impl TextEmbedder {
                     "--pooling".into(),
                     "mean".into(),
                     "-c".into(),
-                    "2048".into(),
+                    config::EMBED_UBATCH.to_string(),
+                    // v0.20.3: `-c` alone was never the limit. Pooled embedding is
+                    // non-causal, so llama.cpp needs the whole sequence in one
+                    // *physical* batch, and `-ub` defaults to 512 — a quarter of the
+                    // context we were asking for. Both are set from one constant so
+                    // they cannot drift apart again.
+                    "-b".into(),
+                    config::EMBED_UBATCH.to_string(),
+                    "-ub".into(),
+                    config::EMBED_UBATCH.to_string(),
                     "-ngl".into(),
                     "99".into(),
                 ],
@@ -123,7 +143,7 @@ impl TextEmbedder {
         for chunk in texts.chunks(config::EMBED_BATCH) {
             let inputs: Vec<String> = chunk
                 .iter()
-                .map(|t| format!("{prefix}{t}"))
+                .map(|t| format!("{prefix}{}", truncate_chars(t, config::EMBED_MAX_CHARS)))
                 .collect();
             let body = serde_json::json!({ "input": inputs, "model": "embeddinggemma" });
             let resp = self
@@ -134,9 +154,15 @@ impl TextEmbedder {
                 .await
                 .map_err(|e| e.to_string())?;
             if !resp.status().is_success() {
+                // v0.20.3: carry the body, not just the code. llama-server says
+                // exactly what went wrong ("input (3983 tokens) is too large to
+                // process…") and dropping it is why a permanently-failing embed job
+                // took a database dig to diagnose instead of reading one log line.
+                let status = resp.status();
+                let detail = resp.text().await.unwrap_or_default();
                 return Err(format!(
-                    "llama-server /v1/embeddings returned {}",
-                    resp.status()
+                    "llama-server /v1/embeddings returned {status}: {}",
+                    detail.trim()
                 ));
             }
             let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
@@ -265,6 +291,38 @@ impl ImageEmbedder {
         let idle = self.last_used.lock().unwrap().elapsed();
         if idle > Duration::from_millis(crate::sync::config::IDLE_KILL_MS) {
             *self.session.lock().unwrap() = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v0_20_3_truncate_chars_leaves_short_input_alone() {
+        assert_eq!(truncate_chars("short", config::EMBED_MAX_CHARS), "short");
+        assert_eq!(truncate_chars("", 10), "");
+    }
+
+    #[test]
+    fn v0_20_3_truncate_chars_caps_at_the_char_limit() {
+        let long = "a".repeat(config::EMBED_MAX_CHARS + 500);
+        assert_eq!(
+            truncate_chars(&long, config::EMBED_MAX_CHARS).chars().count(),
+            config::EMBED_MAX_CHARS
+        );
+    }
+
+    /// The reason this is `char_indices` and not `&s[..max]`: a note body is
+    /// arbitrary UTF-8, and slicing mid-codepoint panics rather than truncating.
+    #[test]
+    fn v0_20_3_truncate_chars_never_splits_a_codepoint() {
+        let s = "héllo→wörld";
+        for max in 0..=s.chars().count() + 2 {
+            let cut = truncate_chars(s, max);
+            assert!(s.starts_with(cut));
+            assert_eq!(cut.chars().count(), max.min(s.chars().count()));
         }
     }
 }

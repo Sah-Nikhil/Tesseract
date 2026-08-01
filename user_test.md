@@ -1631,3 +1631,19 @@ Have the phone paired and synced before you start.
 | 10 | Same on the **Tags** tab, and on the **Recent** list on the Folders root pane. | Identical thumbnails — all three render the same `ContentRow`. A screen showing glyphs where another shows pictures means a read path missed `attach_thumbnails`. |
 | 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
 | 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |
+
+## v0.20.3 — An Object too long to embed
+
+Needs the AI models installed and a Vault with the failing job in it. Steps 1–3 settle the
+report; 4–6 settle the ceiling that was actually raised; 7 settles the cause.
+
+| # | Step | Expect |
+|---|---|---|
+| 1 | Settings → Job queue, before anything else. | A `failed` `embed_text` row (1 in the reference Vault). Note the count. |
+| 2 | Click **Retry failed**, then **Sync**. | The failed count goes to 0 and **stays** 0 after the drain — previously it returned to 1 every time. |
+| 3 | Open the image that was failing (the folders/tags screenshot) → Inspector. | It now has an AI summary/tags where it had none. Its caption is still the old 21,493-character repetition — the fix is forward-only, see KNOWN_ISSUES § v0.20.3. |
+| 4 | Make a note of **more than 2000 characters** (paste a few pages of text), wait for the drain. | Job queue shows no new `failed` row. Before this version that note could never embed. |
+| 5 | Run **Sync** with that long note present. | It is counted in `embedded` and lands in a Collection or in `loose` — not silently absent. An un-embedded Object is invisible to Sync entirely (v0.19.5). |
+| 6 | Search for a phrase from **the first page** of that long note, then one from its **last** page. | First hits. Last may not — only the first 4000 characters are embedded. FTS5 still indexes the whole note, so a literal search should still find it; a *semantic* miss on the tail is expected. |
+| 7 | Capture a new screenshot to the Inbox and let it caption. | Caption is 1–2 sentences. Nothing near the old 21k. Check the Inspector rather than the card, which truncates for display anyway. |
+| 8 | Watch the console/log on any embedding failure you can provoke. | The line now carries llama-server's own message (`input (N tokens) is too large…`), not a bare `returned 500`. |
