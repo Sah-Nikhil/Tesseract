@@ -24,6 +24,7 @@ import CanvasSurface, { type CanvasSurfaceHandle } from "../components/CanvasSur
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import ObjectCard from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
+import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import BookmarkCard from "../components/BookmarkCard";
 import InlineNoteCard from "../components/InlineNoteCard";
 import TodoCard from "../components/TodoCard";
@@ -97,7 +98,7 @@ export default function CustomCanvas({
   );
 
   const [menu, setMenu] = useState<CardMenuState | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
   const [newCanvasDialogOpen, setNewCanvasDialogOpen] = useState(false);
@@ -152,7 +153,8 @@ export default function CustomCanvas({
       else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
       else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
-      else if (o.type === "image" && o.attachmentPath) setPreview(convertFileSrc(o.attachmentPath));
+      else if (o.type === "image" && o.attachmentPath)
+        setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
       else if (o.attachmentPath) await openPath(o.attachmentPath);
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
@@ -502,11 +504,7 @@ export default function CustomCanvas({
               />
             )}
 
-            {preview && (
-              <div className="board-lightbox" onClick={() => setPreview(null)}>
-                <img src={preview} alt="" />
-              </div>
-            )}
+            {preview && <ImageLightbox preview={preview} onClose={() => setPreview(null)} />}
           </>
         }
       />

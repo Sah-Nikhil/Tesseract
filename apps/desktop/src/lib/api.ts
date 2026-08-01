@@ -60,6 +60,12 @@ export const saveAttachment = (
 export const listAttachments = (objectId: string) =>
   invoke<Attachment[]>("list_attachments", { objectId });
 
+// v0.20 follow-up: "Copy image" in the lightbox's right-click menu. Takes the
+// *absolute file path*, not the `convertFileSrc` URL — Rust reads and decodes the
+// file itself, so no pixels cross the IPC boundary.
+export const copyImageToClipboard = (path: string) =>
+  invoke<void>("copy_image_to_clipboard", { path });
+
 // --- Canvas (v0.3) ---
 
 export const getInbox = () => invoke<Canvas>("get_inbox");

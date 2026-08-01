@@ -29,6 +29,7 @@ import CanvasSurface, {
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
+import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import BookmarkCard from "../components/BookmarkCard";
 import TextPromptDialog from "../components/TextPromptDialog";
 import TrashCanvasDialog from "../components/TrashCanvasDialog";
@@ -113,7 +114,7 @@ export default function Board({
 
   const [member, setMember] = useState<Map<string, string | null>>(new Map());
   const [menu, setMenu] = useState<CardMenuState | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [bookmarkDialogOpen, setBookmarkDialogOpen] = useState(false);
@@ -199,7 +200,7 @@ export default function Board({
       else if (o.type === "voice_memo") onOpenMemo(o.id);
       else if (o.type === "bookmark" && o.content) await openUrl(o.content);
       else if (o.type === "image" && o.attachmentPath)
-        setPreview(convertFileSrc(o.attachmentPath));
+        setPreview({ src: convertFileSrc(o.attachmentPath), path: o.attachmentPath });
       else if (o.attachmentPath) await openPath(o.attachmentPath);
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
@@ -639,11 +640,7 @@ export default function Board({
               />
             )}
 
-            {preview && (
-              <div className="board-lightbox" onClick={() => setPreview(null)}>
-                <img src={preview} alt="" />
-              </div>
-            )}
+            {preview && <ImageLightbox preview={preview} onClose={() => setPreview(null)} />}
           </>
         }
       />
