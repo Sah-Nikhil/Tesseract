@@ -1161,3 +1161,39 @@ jest 108, six new `v0_20_2` tests) and typecheck / lint / clippy pass. That sett
 arithmetic and the migration's shape, not the two screens. **Already-drifted rows do not repair
 themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md` § v0.20.2,
 `user_test.md` § v0.20.2, `mobile_test.md` § v0.20.2.
+
+---
+
+## v0.20.3 — A new card lands where the work is (ADR-0029)
+
+Reported as "when I add a new card, or when it comes via the mobile sync stream, it always gets
+attached to the origin location". Both halves were the same constant.
+
+- [x] **The two placements nobody aims at stop using the canvas corner** — `ensure_inbox`'s
+  backfill grid (every Capture Stream arrival) and `inbox-paste.ts`'s `defaultSpot` (Ctrl+N from
+  the Notes screen, the global paste handler) both started from `(100, 100)`. A Canvas is
+  unbounded, so its content migrates away from that corner within days: on this Vault the live
+  content sits at y 560–1710 with boxes spanning x 18–1086, and every phone capture was
+  materialising several hundred pixels above all of it. New rule is `spawn_anchor` — a fresh row
+  under the live content, left-aligned with it, measured over every card **and** every box
+- [x] **Placement can no longer imply filing** — the spiral avoided cards and knew nothing about
+  Collection **box rects**, so an unaimed card could land inside a box it is not a member of and
+  read as filed while `primary_collection_id` was NULL. `free_spot_avoiding` takes the box rects
+  as blocked area. The Board's own creates are deliberately untouched: there, landing in a box is
+  aimed, and `fileIfInsideBox` makes it true (v0.15.3)
+- [x] **One brain, not two** — the anchor lives only in Rust and the UI reaches it through the new
+  `next_spawn_spot` command, so a create from the Notes screen and an arrival from the phone
+  return the same coordinates. `lib/spawn.ts`'s viewport spiral is unchanged and still owns
+  case 1 (a Canvas screen, where the viewport is better information than any anchor)
+- [x] **The Board's own create paths were already correct** and are not part of this fix —
+  `useSpawnPoint` has spawned at the viewport centre since v0.18.3
+
+**Exit criteria:** a note made with Ctrl+N from another screen, and a capture pushed from the
+phone, both appear on the Board next to the existing work — in frame after the auto-fit, never
+overlapping a card, and never inside a Collection box they don't belong to.
+
+**Code complete** and **GUI-unverified.** `cargo test --lib` is green (308, five new `v0_20_3`
+tests) and clippy is clean. The TypeScript half — `api.ts`'s `nextSpawnSpot` and the rewritten
+`defaultSpot` — is **untypechecked and unlinted**: it was written in a worktree with no
+`node_modules`. Run `bun run typecheck && bun run lint && bun run test` before trusting it. See
+`KNOWN_ISSUES.md` § v0.20.3 and `user_test.md` § v0.20.3.

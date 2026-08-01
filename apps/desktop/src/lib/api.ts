@@ -73,6 +73,11 @@ export const getInbox = () => invoke<Canvas>("get_inbox");
 export const listCanvasObjects = (canvasId: string) =>
   invoke<CanvasObject[]>("list_canvas_objects", { canvasId });
 
+// v0.20.3: `[x, y]` for a card about to be created with no viewport to aim with.
+// Same Rust function the phone's own arrivals land through — see `defaultSpot`.
+export const nextSpawnSpot = (canvasId: string) =>
+  invoke<[number, number]>("next_spawn_spot", { canvasId });
+
 export const listCollections = () =>
   invoke<Collection[]>("list_collections");
 
