@@ -218,6 +218,19 @@
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+  /* v0.20.2: the glyph and the thumbnail must occupy the same box, or a folder
+     holding both images and notes gets ragged title alignment down the column. */
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+}
+.content-row-thumb {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--muted);
 }
 .content-row-body {
   flex: 1;

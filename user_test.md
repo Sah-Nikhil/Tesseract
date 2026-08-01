@@ -1570,3 +1570,25 @@ Check every row in **both** light and dark. Delete the three files once this is 
 | 13 | Open the **Inspector's** audio section on the same memo (the second consumer). | Identical transport at 320px wide, seek bar full width on its own row above the buttons. |
 | 14 | Drag the seek bar; then open a memo with no duration yet. | Seek bar is 4px tall, accent-coloured, draggable. When disabled it is half-faded with a normal cursor. (This is the one rule still in CSS — if it looks unstyled, the selector rewrite broke.) |
 | 15 | Play a memo in Memo View, then navigate away mid-play. | Audio stops. Play in two places at once: only one plays. |
+
+---
+
+## v0.20.2 — The pull cursor stops being the edit clock (ADR-0028)
+
+The count-parity check is what actually closes this release out; the rest is supporting evidence.
+Have the phone paired and synced before you start.
+
+| # | Step | Expected |
+|---|---|---|
+| 1 | Note the Folder view's sidebar counts (Unfiled + each Collection). Run **Sync** on the phone. Compare against mobile's Browse → Folders. | **Every number matches**, Unfiled included. This is the bug; if it still disagrees, nothing below matters. |
+| 2 | Before doing that, if the counts already disagree from a previous release: run **Sync on the desktop once**, then sync the phone. | They converge. Objects filed before this release need that one Sync run — there is no backfill (KNOWN_ISSUES § v0.20.2). |
+| 3 | Open a Collection on both. | Same Objects, same rows, both directions. |
+| 4 | Note the Timeline's top 5 rows and their dates. Run **Sync** on the desktop. Re-check. | **Order and dates unchanged.** This is the whole reason `synced_at` exists rather than bumping `modified_at` — a Sync run must not reshuffle or re-date the Timeline, Notes, Recent or Search. |
+| 5 | Drag one card into a Collection box on the Inbox. Sync the phone. | The phone's Folder view moves it. The desktop's Timeline does **not** re-date or reorder it. |
+| 6 | Right-click a row in Folders → "Move to…" → another folder. Sync the phone. | Same: membership moves, dates don't. |
+| 7 | Delete a Collection (members → Unfiled). Sync the phone. | The phone's Unfiled count rises by exactly that Collection's member count, and the Collection is gone from its list. |
+| 8 | Merge one Collection into another. Sync the phone. | Members land in the survivor on both devices; counts agree. |
+| 9 | Open a folder containing at least one **image**. | Each image row shows a **28px rounded thumbnail** where the type glyph was. Non-image rows keep their glyph, and every row's title starts at the same x — the glyph and thumbnail share one 28px box. |
+| 10 | Same on the **Tags** tab, and on the **Recent** list on the Folders root pane. | Identical thumbnails — all three render the same `ContentRow`. A screen showing glyphs where another shows pictures means a read path missed `attach_thumbnails`. |
+| 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
+| 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |

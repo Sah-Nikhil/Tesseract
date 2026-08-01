@@ -75,7 +75,15 @@ pub(crate) struct ObjectsPage {
     server_time: i64,
     /// D7: set while more rows exist beyond `limit`; the client re-pulls with
     /// `since = nextCursor` (not `serverTime`) until this comes back `null`.
+    ///
+    /// v0.20.2: this is a **watermark**, not `modified_at` — see `SYNC_WATERMARK`.
     next_cursor: Option<i64>,
+    /// v0.20.2: the other half of the composite cursor. Sent back as `sinceId` with
+    /// `nextCursor` so a page that ends inside a group of rows sharing one watermark
+    /// resumes within that group. Purely intra-run pagination state — a client never
+    /// persists it, because the stored cursor is `serverTime`, which is strictly
+    /// above every watermark the run just read.
+    next_cursor_id: Option<String>,
 }
 
 pub(crate) async fn list_objects(
@@ -83,20 +91,31 @@ pub(crate) async fn list_objects(
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<ObjectsPage>, ApiError> {
     let since = q.get("since").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    // Absent `sinceId` keeps `since` strictly exclusive — the contract every stored
+    // cursor depends on. A client that never sends it (an older phone build) behaves
+    // exactly as it did before v0.20.2.
+    let since_id = q.get("sinceId").map(String::as_str).unwrap_or("");
     let limit = q.get("limit").and_then(|s| s.parse::<i64>().ok()).unwrap_or(200).clamp(1, 500);
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    let objects = crate::commands::objects::list_since_core(conn, since, limit)?;
-    let next_cursor = if objects.len() as i64 >= limit {
-        objects.last().map(|o| o.modified_at)
+    let objects = crate::commands::objects::list_since_core(conn, since, since_id, limit)?;
+    let (next_cursor, next_cursor_id) = if objects.len() as i64 >= limit {
+        match objects.last() {
+            Some(last) => (
+                Some(crate::commands::objects::watermark_of(conn, &last.id)?),
+                Some(last.id.clone()),
+            ),
+            None => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
     Ok(Json(ObjectsPage {
         objects,
         server_time: crate::commands::objects::now_ms(),
         next_cursor,
+        next_cursor_id,
     }))
 }
 

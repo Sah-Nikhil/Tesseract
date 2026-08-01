@@ -64,6 +64,19 @@ pub struct TesseractObject {
     /// ticked. Don't narrow this without checking who renders it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext_bookmark: Option<BookmarkExt>,
+    /// v0.20.2: an absolute path to this Object's image attachment, for list rows
+    /// that draw a thumbnail instead of a type glyph (the Folder view's content rows
+    /// and its Recent shelf). Image-typed Objects only — `thumbnails_for_objects` is
+    /// the single populator and it filters on `mime_type LIKE 'image/%'`.
+    ///
+    /// Deliberately NOT the same thing as `CanvasObject::attachment_path`: that is
+    /// "the primary attachment, whatever it is" and a canvas card uses it to open a
+    /// PDF or play audio. This is narrower — "something safe to put in an `<img>`" —
+    /// so a list row can never try to render a PDF as a picture.
+    ///
+    /// `None` from `row_to_object`, like the three ext fields above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_path: Option<String>,
 }
 
 /// v0.18.2: mirrors `@tesseract/shared`'s `TesseractObject.extBookmark`.

@@ -7,7 +7,7 @@ import type { TesseractObject } from './schema';
 // Every route requires `Authorization: Bearer <token>` (D1/D2) — `/health` included.
 export const AUTH_HEADER = 'Authorization';
 
-// --- GET /objects?since=&limit= (D7) ---
+// --- GET /objects?since=&sinceId=&limit= (D7) ---
 
 export interface ObjectsPage {
   objects: TesseractObject[];
@@ -16,7 +16,18 @@ export interface ObjectsPage {
   serverTime: number;
   // Set while more rows exist beyond `limit`; re-pull with `since = nextCursor`
   // (not `serverTime`) until this comes back `null`.
+  //
+  // v0.20.2 (ADR-0028): the server filters on a *sync watermark*, `MAX(modified_at,
+  // synced_at)`, not on `modified_at` alone — filing an Object changes what the phone
+  // must render without changing its content. This value is that watermark.
   nextCursor: number | null;
+  // v0.20.2: the tiebreaker half of the cursor. Send it back as `sinceId` alongside
+  // `nextCursor`, so a page ending inside a group of rows that share one watermark
+  // resumes within the group instead of stepping over the rest of it. Pagination
+  // state only — never persist it; the durable cursor is `serverTime`, which is
+  // above every watermark the run just read. Optional so an older desktop that
+  // doesn't send it still parses.
+  nextCursorId?: string | null;
 }
 
 // --- POST /objects (D8) ---

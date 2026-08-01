@@ -329,6 +329,37 @@ const MIGRATION_8: string[] = [
   )`,
 ];
 
+// v0.20.1 (ADR-0027): the Capture Stream's Deletion Markers. Mobile-only — the
+// desktop has no twin for this table and never will, because it is not a record of
+// anything in the Vault: it is what the *phone* remembers about a capture whose
+// Object no longer exists anywhere. Desktop's `object_tombstones` carries only
+// `(object_id, purged_at)`, which is enough to delete a row but not enough to draw
+// a marker where it was, so the type and the capture time are copied out of the
+// local `objects` row in the same sync step, immediately before it is deleted.
+//
+// **No `REFERENCES objects(id)`, deliberately.** An FK here would be exactly wrong:
+// `PRAGMA foreign_keys` is ON (db/index.ts), so the row this table exists to outlive
+// would take the marker with it on `ON DELETE CASCADE`, and without a cascade the
+// hard delete would abort on the constraint instead — wedging the tombstone step of
+// every later sync (the same failure shape as KNOWN_ISSUES.md's re-created tag id).
+// This table is intentionally orphaned from birth.
+//
+// Cheap like MIGRATION_8: one CREATE, no rebuild, so none of MIGRATION_7's
+// rowid/FTS/trigger landmines apply.
+const MIGRATION_9: string[] = [
+  `CREATE TABLE IF NOT EXISTS stream_tombstones (
+    object_id   TEXT PRIMARY KEY,
+    -- Copied from objects.type before the delete: the marker's icon (ADR-0027 D3).
+    type        TEXT NOT NULL,
+    -- The ORIGINAL capture time, not the purge time — the marker has to sort into
+    -- the stream where the capture was, not at the top.
+    created_at  INTEGER NOT NULL,
+    purged_at   INTEGER NOT NULL
+  )`,
+  // The Stream reads this ORDER BY created_at DESC on every 4s refetch.
+  `CREATE INDEX IF NOT EXISTS idx_stream_tombstones_created_at ON stream_tombstones(created_at)`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -338,4 +369,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [6, MIGRATION_6],
   [7, MIGRATION_7],
   [8, MIGRATION_8],
+  [9, MIGRATION_9],
 ];

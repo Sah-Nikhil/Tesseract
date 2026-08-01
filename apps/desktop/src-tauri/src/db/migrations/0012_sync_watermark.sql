@@ -1,0 +1,94 @@
+-- Migration 0012 — The pull cursor stops being the edit clock (v0.20.2). user_version 11 -> 12.
+--
+-- ============================================================================
+-- The bug
+-- ============================================================================
+-- `GET /objects?since=` — the phone's only way of learning anything — was
+-- `WHERE modified_at > ?`. `modified_at` is the *content* clock: it moves when an
+-- Object is edited, trashed or restored. Filing is not a content edit, so not one
+-- of the four writers of `primary_collection_id` touched it:
+--
+--   commands/canvas.rs  assign_to_collection_core   drag / right-click "Move to…"
+--   sync/mod.rs         the materialize apply loop  Sync filing everything unfiled
+--   commands/canvas.rs  merge_collections_core      members repointed to survivor
+--   commands/canvas.rs  delete_collection_core      members returned to Unfiled
+--
+-- So filing an Object on the laptop moved no clock the phone reads, the row never
+-- re-entered the `?since=` window, and the phone kept whatever membership that row
+-- had the last time somebody edited its *text*. The Folder view's counts and its
+-- contents both drifted, permanently and in one direction: every Sync run on the
+-- desktop files more Objects and widens the gap. Re-syncing cannot repair it —
+-- the rows are invisible to the cursor by construction.
+--
+-- Same mechanism silently disabled the repair path in mobile's `upsertFromServer`,
+-- which nulls `primary_collection_id` when the Collection isn't local yet and says
+-- "the next cycle repairs it once the collection genuinely lands". No cycle ever
+-- could: repair needed a bump that was never coming. Rows nulled during the v0.15
+-- FK era have been Unfiled on the phone ever since.
+--
+-- ============================================================================
+-- Why not just bump `modified_at` when filing
+-- ============================================================================
+-- It is a four-line change and it is the wrong one. `commands/objects.rs`'s list
+-- query orders by `list_pinned DESC, modified_at DESC`, which is the Timeline, the
+-- Notes list, Folders' Recent shelf and Search results. Sync files dozens of
+-- Objects in one pass, so every Sync run would reshuffle all four surfaces to the
+-- top and re-date every row in the UI. The Object did not change. Only its filing
+-- did, and only the phone needs to hear about it.
+--
+-- ============================================================================
+-- What this migration adds
+-- ============================================================================
+-- `synced_at` — "mobile-visible state changed at this instant, without the content
+-- changing". Zero for every existing row and for every ordinary edit, forever; only
+-- the four filing writers above ever set it.
+--
+-- The pull watermark is therefore the LATER of the two clocks:
+--
+--     MAX(modified_at, synced_at)
+--
+-- and that expression, not either column, is what `list_since_core` filters and
+-- orders on. This shape is deliberate and is the reason the migration is one ADD
+-- COLUMN with no backfill:
+--
+--   * DEFAULT 0 is already correct for every row that exists — MAX(modified_at, 0)
+--     is modified_at, so no row's watermark moves and no phone re-pulls the Vault.
+--   * Every existing `modified_at` bump keeps working untouched. There are ~20 of
+--     them across captures, patches, imports, trash and restore; a design that
+--     needed each one to also write `synced_at` would have missed one, and a missed
+--     one is invisible until a user notices their phone is stale weeks later.
+--   * A future write that changes mobile-visible state without a content edit opts
+--     in by setting `synced_at`, and nothing else has to know.
+--
+-- ============================================================================
+-- Monotonicity, and why the index carries `id`
+-- ============================================================================
+-- `next_watermark` (commands/objects.rs) hands out strictly increasing values —
+-- `max(now_ms(), current_max + 1)` — so a Sync pass that files forty Objects inside
+-- one millisecond cannot give forty rows the same watermark. That matters because
+-- the pull pages with an exclusive `>`: a page boundary landing in the middle of a
+-- tied group would skip the remainder of that group permanently. The pagination is
+-- a composite `(watermark, id)` cursor as well, belt and braces, because
+-- `modified_at` ties are still reachable from a bulk import that predates this. The
+-- tiebreaker is opt-in per request: with no `sinceId`, `since` stays strictly
+-- exclusive, which is what every durably stored cursor already means.
+--
+-- Consequence worth knowing: a filing burst can push `synced_at` slightly ahead of
+-- wall-clock `now_ms()`. The phone stores `serverTime` as its cursor, so those rows
+-- ride one extra pull next cycle and upsert idempotently. Re-pulling a row is free;
+-- skipping one is the bug this migration exists to fix, so the skew leans the safe
+-- way on purpose.
+--
+-- ============================================================================
+-- Cheap, like 0008/0009/0010
+-- ============================================================================
+-- ADD COLUMN with a NOT NULL DEFAULT rewrites no rows. No DROP, so none of 0007's
+-- implicit-cascade hazards apply. The index is new, not a rebuild.
+
+ALTER TABLE objects ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0;
+
+-- The pull's covering index. The expression must be written EXACTLY as
+-- `list_since_core` writes it or SQLite will not use this index — see
+-- `SYNC_WATERMARK` in commands/objects.rs, which is the single source of the string.
+-- `id` is the composite cursor's tiebreaker and must sort with it here.
+CREATE INDEX idx_objects_sync_watermark ON objects(MAX(modified_at, synced_at), id);

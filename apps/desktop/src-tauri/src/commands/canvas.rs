@@ -726,10 +726,19 @@ pub(crate) fn assign_to_collection_core(
     // membership exactly - 1 when filing into a Collection, 0 when clearing it. That
     // symmetry is the whole fix: dragging a card out of a box now RESTORES it to
     // Sync's control instead of stranding it. `pinned` is not touched here at all.
+    // v0.20.2 (ADR-0028): `synced_at`, never `modified_at`. Filing is not a content
+    // edit — bumping the content clock would re-date the row and float it to the top
+    // of the Timeline, Notes, Recent and Search, all of which sort by `modified_at`.
+    // But the phone's Folder view renders membership, so the pull has to see it.
     conn.execute(
-        "UPDATE objects SET primary_collection_id = ?1, filed_by_user = ?2, box_placed = 0 \
-         WHERE id = ?3",
-        params![collection_id, collection_id.is_some() as i64, object_id],
+        "UPDATE objects SET primary_collection_id = ?1, filed_by_user = ?2, box_placed = 0, \
+         synced_at = ?3 WHERE id = ?4",
+        params![
+            collection_id,
+            collection_id.is_some() as i64,
+            crate::commands::objects::next_watermark(conn)?,
+            object_id
+        ],
     )
     .map_err(|e| e.to_string())?;
 
@@ -1043,6 +1052,8 @@ pub fn list_collection_members(
     collection_id: Option<String>,
     tag_id: Option<String>,
 ) -> Result<Vec<ObjectWithTags>, String> {
+    // Taken before the db lock, same order as `list_canvas_objects`.
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     conn!(state, c => {
         let sql = format!(
             "SELECT {COLS} FROM objects o WHERE o.deleted_at IS NULL \
@@ -1053,7 +1064,7 @@ pub fn list_collection_members(
              ORDER BY o.modified_at DESC"
         );
         let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map(
                 named_params! { ":collection_id": collection_id, ":tag_id": tag_id },
                 row_to_object,
@@ -1061,6 +1072,9 @@ pub fn list_collection_members(
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
+        // v0.20.2: the Folder view's rows draw a picture for an image instead of the
+        // type glyph, so this path has to carry one.
+        crate::commands::objects::attach_thumbnails(c, &vault, &mut rows)?;
         with_tags(c, rows).map_err(|e| e.to_string())
     })
 }
@@ -1070,9 +1084,14 @@ pub fn list_collection_members(
 /// Members' `pinned` state is untouched — merging is a rename-plus-union, not a
 /// re-classification.
 pub(crate) fn merge_collections_core(conn: &Connection, loser_id: &str, survivor_id: &str) -> Result<(), String> {
+    // v0.20.2 (ADR-0028): the members' membership changed, so the phone must re-pull
+    // them. One watermark for the whole batch is fine — the pull's cursor is a
+    // composite `(watermark, id)`, so a page boundary inside this group resumes
+    // inside it rather than skipping the remainder.
     conn.execute(
-        "UPDATE objects SET primary_collection_id = ?1 WHERE primary_collection_id = ?2",
-        params![survivor_id, loser_id],
+        "UPDATE objects SET primary_collection_id = ?1, synced_at = ?2 \
+         WHERE primary_collection_id = ?3",
+        params![survivor_id, crate::commands::objects::next_watermark(conn)?, loser_id],
     )
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM collections WHERE id = ?1", [loser_id])
@@ -1100,17 +1119,20 @@ pub fn merge_collections(state: State<AppState>, loser_id: String, survivor_id: 
 /// therefore now only governs `pinned`, which is the one thing that is genuinely the
 /// user's separate decision.
 pub(crate) fn delete_collection_core(conn: &Connection, id: &str, unpin_members: bool) -> Result<(), String> {
+    // v0.20.2 (ADR-0028): these members are becoming Unfiled, which is a membership
+    // change the phone renders — same batch-watermark reasoning as the merge above.
+    let watermark = crate::commands::objects::next_watermark(conn)?;
     if unpin_members {
         conn.execute(
             "UPDATE objects SET primary_collection_id = NULL, filed_by_user = 0, pinned = 0, \
-             box_placed = 0 WHERE primary_collection_id = ?1",
-            [id],
+             box_placed = 0, synced_at = ?1 WHERE primary_collection_id = ?2",
+            params![watermark, id],
         )
     } else {
         conn.execute(
-            "UPDATE objects SET primary_collection_id = NULL, filed_by_user = 0 \
-             WHERE primary_collection_id = ?1",
-            [id],
+            "UPDATE objects SET primary_collection_id = NULL, filed_by_user = 0, synced_at = ?1 \
+             WHERE primary_collection_id = ?2",
+            params![watermark, id],
         )
     }
     .map_err(|e| e.to_string())?;

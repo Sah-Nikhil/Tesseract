@@ -11,6 +11,8 @@ import {
   createCapture,
   createLocalAttachment,
   listCaptureStream,
+  listPurgedStreamCaptures,
+  listTrashedStreamCaptures,
   retryPipelineStage,
 } from '@/db/queries';
 import { ensureAttachmentDownloaded } from '@/api/attachments';
@@ -19,7 +21,9 @@ import { uuidv7 } from '@/lib/uuid';
 import { runSync } from '@/api/sync';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
+import { mergeStreamEntries, type StreamEntry } from '@/lib/stream-entries';
 import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBubble';
+import { DeletedBubble } from '@/components/stream/DeletedBubble';
 import { InputBar } from '@/components/stream/InputBar';
 import { SyncStatusDot, SYNC_STATUS_QUERY_KEY } from '@/components/stream/SyncStatusDot';
 import { Marker } from '@/components/ui/marker';
@@ -33,11 +37,21 @@ export default function StreamScreen() {
   // it takes `style`, never `className`, so the background token is read here.
   const background = useCSSVariable('--background');
 
-  const { data: objects = [] } = useQuery({
+  // v0.20.1 (ADR-0027): three reads, one list. The Stream shows live captures AND a
+  // Deletion Marker wherever a capture used to be — trashed ones still have an
+  // `objects` row (soft delete, ADR-0014), purged ones survive only as the local
+  // `stream_tombstones` stub the sync's tombstone step copied out before deleting
+  // the row. Kept as separate queries rather than one UNION because each selects a
+  // deliberately different column set: `listCaptureStream` alone reads content, and
+  // a deleted capture's content is never SELECTed at all.
+  const { data: entries = [] } = useQuery({
     queryKey: STREAM_QUERY_KEY,
     queryFn: async () => {
       const db = await getDb();
-      return listCaptureStream(db);
+      const live = await listCaptureStream(db);
+      const trashed = await listTrashedStreamCaptures(db);
+      const purged = await listPurgedStreamCaptures(db);
+      return mergeStreamEntries(live, trashed.concat(purged));
     },
     refetchInterval: 4000, // cheap local read; picks up sync-pulled state changes
   });
@@ -49,7 +63,12 @@ export default function StreamScreen() {
   // same lazily-downloaded primary-attachment path (the kept AAC copy). A memo
   // recorded on this phone already has it locally; one pulled from the desktop
   // downloads on first render, same as a photo.
-  const mediaIds = objects.filter((o) => o.type === 'image' || o.type === 'voice_memo').map((o) => o.id);
+  // v0.20.1: live entries only — asking for a deleted capture's attachment would
+  // hit `GET /objects/:id/attachments` for something the desktop has trashed or
+  // purged, once every 4 seconds, forever.
+  const mediaIds = entries
+    .filter((e) => e.kind === 'live' && (e.object.type === 'image' || e.object.type === 'voice_memo'))
+    .map((e) => e.id);
   const { data: attachmentPaths = {} } = useQuery({
     queryKey: [...STREAM_QUERY_KEY, 'attachments', mediaIds.join(',')],
     queryFn: async () => {
@@ -168,8 +187,11 @@ export default function StreamScreen() {
   );
 
   // Day Markers interleave with the bubbles; the helper emits them in
-  // inverted-list order (marker after its day's oldest item).
-  const rows = sectionCaptureStream(objects);
+  // inverted-list order (marker after its day's oldest item). It is generic over
+  // `{id, createdAt}`, which a StreamEntry satisfies at the top level — so a
+  // Deletion Marker gets a day separator exactly like a live capture, and a day
+  // whose only survivor is a deletion still gets its date.
+  const rows = sectionCaptureStream(entries);
 
   return (
     // v0.18.2: the Stream had NO keyboard handling at all — the input bar (and with
@@ -218,8 +240,8 @@ export default function StreamScreen() {
           />
         }
       />
-      <FlatList<StreamRow<StreamObject>>
-        // listCaptureStream returns newest-first (created_at DESC); an inverted list
+      <FlatList<StreamRow<StreamEntry<StreamObject>>>
+        // mergeStreamEntries returns newest-first (created_at DESC); an inverted list
         // renders data[0] at the bottom, so passing it straight through puts the
         // newest bubble at the bottom and older ones above — chat/inbox order. (An
         // extra .reverse() here was flipping it, stacking newest on top of older.)
@@ -227,17 +249,20 @@ export default function StreamScreen() {
         keyExtractor={(r) => r.key}
         inverted
         contentContainerStyle={{ padding: 12 }}
-        renderItem={({ item }) =>
-          item.kind === 'marker' ? (
-            <Marker label={item.label} separator />
-          ) : (
+        renderItem={({ item }) => {
+          if (item.kind === 'marker') return <Marker label={item.label} separator />;
+          // v0.20.1: two bubble kinds now. A deleted capture never reaches
+          // CaptureBubble at all — DeletedBubble is handed only a type and a
+          // timestamp, so there is no path by which its content could render.
+          if (item.object.kind === 'deleted') return <DeletedBubble deleted={item.object.deleted} />;
+          return (
             <CaptureBubble
-              object={item.object}
+              object={item.object.object}
               attachmentUri={attachmentPaths[item.object.id] ?? null}
               onRetryPipeline={onRetryPipeline}
             />
-          )
-        }
+          );
+        }}
         ListEmptyComponent={
           <View className="items-center justify-center py-20">
             <Text className="text-muted-foreground">Capture a note, photo, or voice memo to get started.</Text>

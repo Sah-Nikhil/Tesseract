@@ -96,6 +96,26 @@ The Insights-tab step where a user confirms — or defers to a later **Sync** pa
 Mobile's chat-styled rendering of the Inbox capture flow — a text/voice input bar plus a permanent scrollback of bubbles. Not a separate data concept: each bubble is a live view into a real Object, filtered to Objects created via this surface (so rendering fidelity is guaranteed — it never has to display a desktop-pasted PDF or Canvas drawing). An AI reply bubble following a capture is the same Sync outcome or Insight suggestion surfaced elsewhere in the app, not a special chat-only interaction. Functionally: Timeline, filtered to stream-of-origin, bubble-rendered, with an input bar attached.
 _Avoid_: Chat, Inbox chat, messages (the bubbles are Objects, not messages)
 
+**Trash**:
+<!-- (v0.8.5, ADR-0014) -->
+The state an **Object** enters when deleted: it keeps everything — Collection, Tags, relationships, embeddings, Canvas position — and is simply excluded from every browsing view, for 15 days. Deletion is never immediate and never destructive; restoring is a plain undo that puts the Object back exactly as it was. Only Objects have a Trash: deleting a **Collection** or a Tag is a membership/vocabulary operation, not a deletion.
+_Avoid_: Archive (nothing is filed away — a trashed Object is on a countdown), recycle bin, soft delete (an implementation word; the user-facing state is "in Trash")
+
+**Purge**:
+<!-- (v0.8.5, ADR-0014) -->
+The permanent removal of a trashed **Object** once its 15 days are up — the row and its Tags, relationships, embeddings and attachment files all go, and a **Tombstone** is written. Runs as an opportunistic background pass whenever the laptop is awake, or immediately via "Delete now". Irreversible, and the only irreversible operation in the Vault.
+_Avoid_: Hard delete, permanent delete (fine in code; "purge" is the term here)
+
+**Tombstone**:
+<!-- (v0.8.5, ADR-0014) -->
+The minimal record that a **Purge** happened — an Object id and a purge time, and deliberately nothing else. It exists so the other device can apply the same deletion: a pull that asks "what changed since X" has no way to express "this no longer exists", so without a Tombstone a purged Object would silently reappear on any device that was offline when it happened. Not a copy of the Object and not a recovery mechanism.
+_Avoid_: Gravestone, deletion record (it records that a purge occurred, not what was purged)
+
+**Deletion Marker**:
+<!-- (v0.20.1, ADR-0027) -->
+The trace a deleted capture leaves in the mobile **Capture Stream** — the Object Type's icon and the words "Deleted on desktop", sitting where the bubble was, plus "In Trash — restore on desktop" while it is still restorable. Its whole job is to distinguish *this was deleted* from *this never arrived*; it carries no title, no content and no action, because retrieval is a desktop operation. Every other mobile surface (Timeline, Notes, Search, Browse) continues to omit deleted Objects entirely — the Marker belongs to the scrollback, not to the surfaces you use to find things.
+_Avoid_: Deleted bubble, ghost, placeholder (a Marker is not a degraded rendering of the Object — it deliberately holds nothing of it)
+
 **Timeline**:
 A top-level browsing view, peer to Folder view, Tag view, and Canvas view, grouping Objects into date buckets (Today, Yesterday, This Week, then by year). Supports the same Tag/Collection/Object-Type filters as the rest of the Vault, so it can be narrowed (e.g. "F1 notes since 2024"). A time-bounded Search query is a shortcut into this same filtered Timeline, not a separate mechanism.
 
@@ -129,6 +149,8 @@ _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault i
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
 - A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Filed members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it
 - The **Capture Stream** (mobile) is a bubble-rendered, origin-filtered view of the same **Objects** shown elsewhere — Search and **Timeline** remain separate, non-chat surfaces on mobile
+- An Object in the **Trash** is still an Object: it keeps its Collection, Tags and relationships, and **Sync** and **Insights** both skip it. **Purge** is what actually ends it, and a **Tombstone** is all that is left
+- A **Deletion Marker** is the **Capture Stream**'s rendering of an Object that is in the **Trash** or has been **Purged** — a view like every other bubble, not a stored message (ADR-0007 still holds). Deletion and restoration happen on the desktop only; the phone shows the outcome and offers no action on it
 
 ## Example dialogue
 

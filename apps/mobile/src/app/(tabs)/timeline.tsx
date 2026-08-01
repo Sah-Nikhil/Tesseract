@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { SectionList, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -18,37 +18,12 @@ import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
-import { isOpenable, isRenamable } from '@/lib/object-display';
+// v0.20.1: `TYPE_META` moved to object-display.ts — the Capture Stream's Deletion
+// Markers need the same glyphs, and mobile now has one map like desktop's TypeIcon.
+import { isOpenable, isRenamable, TYPE_META } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
-
-type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
-
-// Per-type node: icon + human label. The tint comes from the shared palette
-// (`TYPE_TINTS_HEX`, packages/shared/src/tokens.ts) rather than a hex literal here,
-// so editing the palette restyles Timeline with everything else. Tints are mid-dark
-// so the near-white glyph reads in both themes.
-const TYPE_META: Record<ObjectType, { icon: IoniconName; label: string }> = {
-  note: { icon: 'document-text', label: 'Note' },
-  voice_memo: { icon: 'mic', label: 'Voice memo' },
-  pdf: { icon: 'document', label: 'PDF' },
-  image: { icon: 'image', label: 'Image' },
-  video: { icon: 'videocam', label: 'Video' },
-  bookmark: { icon: 'bookmark', label: 'Bookmark' },
-  website: { icon: 'globe', label: 'Website' },
-  canvas_drawing: { icon: 'brush', label: 'Drawing' },
-  task: { icon: 'checkbox', label: 'Task' },
-  project: { icon: 'briefcase', label: 'Project' },
-  contact: { icon: 'person', label: 'Contact' },
-  idea: { icon: 'bulb', label: 'Idea' },
-  code_snippet: { icon: 'code-slash', label: 'Code' },
-  research_paper: { icon: 'library', label: 'Paper' },
-  // v0.17: the 15th type. `TYPE_META` is a Record<ObjectType, …>, so this entry is a
-  // hard typecheck requirement, not a nicety. "Canvas" is CONTEXT.md's user-facing
-  // word for the surface; the type id stays `custom_canvas`.
-  custom_canvas: { icon: 'grid', label: 'Canvas' },
-};
 
 // `TYPE_TINTS_HEX` is a Record<string, string> keyed by type id; a type with no tint
 // of its own (v0.17's `custom_canvas`) falls back to the `note` tint rather than

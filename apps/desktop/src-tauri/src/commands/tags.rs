@@ -85,6 +85,9 @@ pub fn list_tags_with_counts(state: State<AppState>) -> Result<Vec<TagCount>, St
 /// v0.8 §5.2: a tag's member list, with tag chips per row.
 #[tauri::command]
 pub fn list_tag_members(state: State<AppState>, tag_id: String) -> Result<Vec<ObjectWithTags>, String> {
+    // v0.20.2: the Tags tab renders the same `ContentRow` as the Folders tab, so it
+    // needs the same thumbnail attach — see `attach_thumbnails`.
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     conn!(state, c => {
         let sql = format!(
             "SELECT {COLS} FROM objects o \
@@ -93,11 +96,12 @@ pub fn list_tag_members(state: State<AppState>, tag_id: String) -> Result<Vec<Ob
              ORDER BY o.modified_at DESC"
         );
         let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map([&tag_id], row_to_object)
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
+        crate::commands::objects::attach_thumbnails(c, &vault, &mut rows)?;
         with_tags(c, rows).map_err(|e| e.to_string())
     })
 }
