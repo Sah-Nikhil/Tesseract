@@ -40,6 +40,7 @@ const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
+const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -55,10 +56,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, MIGRATION_0010),
     (11, MIGRATION_0011),
     (12, MIGRATION_0012),
+    (13, MIGRATION_0013),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 12;
+pub(crate) const LATEST_VERSION: i64 = 13;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).

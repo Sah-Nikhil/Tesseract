@@ -1214,3 +1214,64 @@ and after (HTTP 200, one 768-dim vector; a full 16-item batch containing it also
 uncapped characters, which used to fail, now 200). What is **not** verified is the app doing it —
 no Tesseract build has been launched, and the caption cap has not been watched producing a real
 caption. See `KNOWN_ISSUES.md` § v0.20.3, `user_test.md` § v0.20.3.
+
+## v0.20.4 — A failed job says why, and says it unprompted (ADR-0029)
+
+*The follow-on from v0.20.3, and the more important half. That phase fixed one bug;
+this one is about the fact that the bug was invisible for days. Prompted by the
+observation that the only thing standing between that failure and never noticing it
+was the user happening to open a Settings sub-screen and read a table.*
+
+- [x] **A failure cannot be recorded without a reason** — `jobs::mark` takes
+  `Result<(), String>` instead of `ok: bool`, so there is no way to spell "this
+  failed" that doesn't carry the text. Every failure site already *had* the error:
+  eight of them read `Err(_) => mark(conn, &job_id, false)` and dropped it. Recovering
+  what llama-server had already told us cost a database dig and a replay against a
+  live model
+- [x] **One writer, not three** — `insights/mod.rs` and `trash.rs` each carried their
+  own copy of the attempts/`failed` SQL. Both now route through `jobs::mark`, so the
+  reason cannot be recorded in two places and forgotten in the third. Same shape as
+  `write_vec_row` (ADR-0025) and `densify_quick_open` (v0.20)
+- [x] **`sync_jobs.last_error` + `last_failed_at`** (migration 0013), capped at
+  `ERROR_MAX_CHARS` — the cap is the direct lesson of v0.20.3, where unbounded model
+  text reached somewhere that assumed it was short. No backfill: a job that failed
+  before this version reads "reason not recorded", which is true
+- [x] **Cleared by success, and only by success** — it deliberately survives the move
+  back to `pending` that "Retry failed" and the launch auto-retry perform. Wiping it
+  there blanks the badge and leaves the Job queue describing a job it can no longer
+  explain, which is the whole thing being fixed. There is a test
+- [x] **A badge on the Settings rail entry** — `--warn`, not `--primary`: the same
+  shape as the Insights badge but not the same meaning, since that one counts
+  suggestions waiting for you and this one means something is broken. Ungated by
+  design
+- [x] **A notification when a drain leaves new failures behind**, gated on the new
+  `notifyJobFailures` config field (default **on** — shipping it off would preserve
+  the exact silence being fixed). Follows `tray::report_sync`'s contract exactly: OS
+  notification when the window is hidden, in-app toast when it is visible, **never
+  both**, with a `notified` flag in the payload because a hidden window still runs its
+  webview and would otherwise leave a stale toast waiting
+- [x] **The count is new failures from that pass, never the running total** — a total
+  re-announces the same dead job every drain, which teaches you to ignore the channel
+- [x] **Settings → Job queue lists what failed and why**, with the Object's name and
+  the time. The existing table is `GROUP BY job_type, status` and structurally cannot
+  say more than `embed_text | failed | 1`
+- [x] **The Inspector says so on the Object itself** — this matters more than it
+  sounds: an Object with no embedding is absent from Sync's `INNER JOIN` entirely, so
+  it silently gets no tags and joins no Collection while looking perfectly normal
+- [x] **Failed jobs are retried once per launch** (D3) — argued against and then
+  adopted, because the objection ("re-running doomed work hides the symptom") holds
+  only while nothing can see the symptom. With the reason recorded and the badge
+  present, a job that fails again is loud. Once per Vault open, **never on a timer**
+
+**Exit criteria:** a job that fails for good produces a badge you can't miss and a
+sentence saying why, from the Job queue and from the Object's own Inspector; and the
+next v0.20.3 is diagnosed by reading one line rather than by copying the Vault out.
+
+**Code complete**, GUI-unverified, and this phase is *entirely* GUI. `cargo test --lib`
+is green (311, five new `v0_20_4` tests) and clippy adds no warning in the touched
+files — but that settles the `mark`/retry/cap arithmetic and nothing else. **The
+TypeScript gate was not run** (`typecheck`, `lint`, `bun test`, `jest`): the worktree
+has no `node_modules` and installing one there is off the table, so every frontend
+change here — the badge, the toast, the two Settings cards, the Inspector row — is
+unchecked by even a compiler. Run the TS half from the main checkout before trusting
+any of it. See `KNOWN_ISSUES.md` § v0.20.4, `user_test.md` § v0.20.4.

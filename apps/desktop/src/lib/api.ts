@@ -460,6 +460,10 @@ export interface VaultConfig {
   // enable — whichever comes first. Distinct from closeToTrayNoticeShown: this one
   // records the question, that one records the after-the-fact explanation.
   closeToTrayPromptShown: boolean;
+  // v0.20.4: notify when a background job fails for good. Defaults on — shipping it
+  // off would preserve the exact silence the phase exists to end. The rail badge is
+  // NOT gated on this: off means "stop interrupting me", not "stop telling me".
+  notifyJobFailures: boolean;
 }
 
 export interface SettingsPatch {
@@ -476,6 +480,7 @@ export interface SettingsPatch {
   startMinimized?: boolean; // v0.19.7 D9
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
   closeToTrayPromptShown?: boolean; // v0.19.7 D2b
+  notifyJobFailures?: boolean; // v0.20.4
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
@@ -556,6 +561,35 @@ export interface QueueRow {
 export const queueSummary = () => invoke<QueueRow[]>("queue_summary");
 
 export const retryFailedJobs = () => invoke<number>("retry_failed_jobs");
+
+// v0.20.4: one failed job, with the reason. `QueueRow` above is GROUP BY job_type,
+// status — it can say `embed_text | failed | 1` and nothing more, which is all it
+// could say while one job failed on every drain for days (v0.20.3).
+export interface FailedJob {
+  id: string;
+  jobType: string;
+  objectId: string | null;
+  objectTitle: string | null;
+  attempts: number;
+  /** Null for a job that failed before v0.20.4 — the reason genuinely wasn't kept. */
+  lastError: string | null;
+  lastFailedAt: number | null;
+}
+
+export const failedJobs = () => invoke<FailedJob[]>("failed_jobs");
+
+export const failedJobsForObject = (objectId: string) =>
+  invoke<FailedJob[]>("failed_jobs_for_object", { objectId });
+
+export interface JobsFailedEvent {
+  /** Failures from *this* drain, not the running total — a total would re-announce
+   *  the same dead job every pass, which teaches you to ignore it. */
+  count: number;
+  /** Rust already sent an OS notification (the window was hidden). Don't also toast. */
+  notified: boolean;
+}
+
+export const JOBS_FAILED_EVENT = "tesseract://jobs-failed";
 
 // --- Obsidian import (v0.13) ---
 
