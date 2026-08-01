@@ -4,7 +4,8 @@ use crate::vault::AppState;
 use rusqlite::{params, Connection};
 use std::fs;
 use std::path::Path;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use uuid::Uuid;
 
 fn ext_for_mime(mime: &str) -> &str {
@@ -289,10 +290,63 @@ pub fn list_attachments(state: State<AppState>, object_id: String) -> Result<Vec
     list_for_object_core(conn, &vault, &object_id)
 }
 
+/// Decode an image file on disk to raw RGBA + its dimensions.
+///
+/// The system clipboard takes uncompressed RGBA on every platform, so *something*
+/// has to decode the file. This is deliberately the Rust side: the `image` crate is
+/// already a dependency (v0.4 SigLIP2 captioning) with png/jpeg/webp/gif/bmp on, and
+/// the alternative — decoding in the WebView and shipping the pixels down — puts a
+/// 40MB `number[]` through the JSON IPC for an ordinary phone photo. Reading the file
+/// twice (once for `<img src>`, once for this) is far cheaper than that.
+pub(crate) fn decode_rgba(path: &Path) -> Result<(Vec<u8>, u32, u32), String> {
+    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Ok((img.into_raw(), width, height))
+}
+
+/// v0.20 follow-up: put an image attachment on the system clipboard. Reached only from the
+/// lightbox's right-click menu — `lib/native-menu.ts` suppresses the WebView's own
+/// menu app-wide, so "Copy image" has to be ours, and an Object card deliberately
+/// does not offer it (an image card's meaning there is the Object, not the pixels).
+#[tauri::command]
+pub fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(), String> {
+    let (rgba, width, height) = decode_rgba(Path::new(&path))?;
+    app.clipboard()
+        .write_image(&tauri::image::Image::new(&rgba, width, height))
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+
+    /// The clipboard's decode step is the whole reason this isn't
+    /// `tauri::image::Image::from_path` — that one is png/ico only (and needs a Cargo
+    /// feature we don't enable). A Vault is full of phone photos, so JPEG has to work.
+    #[test]
+    fn v0_20_decode_rgba_handles_png_and_jpeg() {
+        let dir = std::env::temp_dir().join(format!("tsr-decode-{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let png = dir.join("a.png");
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255])).save(&png).unwrap();
+        let (rgba, w, h) = decode_rgba(&png).unwrap();
+        assert_eq!((w, h), (3, 2));
+        assert_eq!(rgba.len(), 3 * 2 * 4, "raw RGBA, 4 bytes per pixel");
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
+
+        // JPEG is lossy and has no alpha channel — only the shape is worth asserting.
+        let jpg = dir.join("a.jpg");
+        image::RgbImage::from_pixel(4, 1, image::Rgb([0, 0, 255])).save(&jpg).unwrap();
+        let (rgba, w, h) = decode_rgba(&jpg).unwrap();
+        assert_eq!((w, h), (4, 1));
+        assert_eq!(rgba.len(), 4 * 4);
+        assert_eq!(rgba[3], 255, "an alpha-less format is filled in opaque");
+
+        assert!(decode_rgba(&dir.join("missing.png")).is_err());
+        fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn v0_2_ext_for_mime_mapping() {

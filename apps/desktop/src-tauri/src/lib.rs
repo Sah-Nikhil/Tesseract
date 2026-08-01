@@ -222,6 +222,7 @@ pub fn run() {
             commands::objects::delete_object,
             commands::attachments::save_attachment,
             commands::attachments::list_attachments,
+            commands::attachments::copy_image_to_clipboard,
             commands::canvas::get_inbox,
             commands::canvas::list_canvas_objects,
             commands::canvas::list_collections,

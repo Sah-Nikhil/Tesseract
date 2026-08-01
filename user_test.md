@@ -1570,3 +1570,23 @@ Check every row in **both** light and dark. Delete the three files once this is 
 | 13 | Open the **Inspector's** audio section on the same memo (the second consumer). | Identical transport at 320px wide, seek bar full width on its own row above the buttons. |
 | 14 | Drag the seek bar; then open a memo with no duration yet. | Seek bar is 4px tall, accent-coloured, draggable. When disabled it is half-faded with a normal cursor. (This is the one rule still in CSS — if it looks unstyled, the selector rewrite broke.) |
 | 15 | Play a memo in Memo View, then navigate away mid-play. | Audio stops. Play in two places at once: only one plays. |
+
+## Image preview — Copy image (v0.20 follow-up)
+
+Right-clicking anywhere in the app has done nothing since v0.20's
+`suppressNativeContextMenu()` unless the surface has a menu of its own; the image
+lightbox had none, so the WebView's "Copy image" disappeared with the rest of the
+native menu. Preview mode now carries its own one-item menu. **Never GUI-verified —
+this whole section is unrun.**
+
+| # | What to do | Expected |
+|---|---|---|
+| 1 | Inbox → double-click an **image** card. | Full-screen preview over a dark backdrop, same as before. |
+| 2 | **Right-click the image.** | A one-item menu, "Copy image", at the pointer — styled like the canvas card menu (popover background, hairline border). |
+| 3 | Click "Copy image", then paste into Paint / a chat box / Word. | The actual image pastes. Toast says "Image copied". |
+| 4 | Repeat 1–3 with a **JPEG** photo (phone camera), then a **PNG screenshot**. | Both copy. JPEG is the one at risk — the clipboard takes raw RGBA, so the file has to be decoded first. |
+| 5 | Right-click, then click the **dark backdrop**. | First click closes the menu only; the preview stays open. A second click closes the preview. |
+| 6 | Right-click, then press **Escape** twice. | First Escape closes the menu, second closes the preview. |
+| 7 | **Right-click an image card on the canvas** (not in preview). | The ordinary card menu — file/rename/trash. **No "Copy image".** That is deliberate: the card is about the Object, the preview is about the pixels. |
+| 8 | Repeat 1–3 inside a **Custom Canvas**. | Identical behaviour — both canvases render the same lightbox component now. |
+| 9 | Copy a very large image (10MP+). | Works, no visible freeze. The decode happens in Rust, so nothing crosses the IPC boundary. |
