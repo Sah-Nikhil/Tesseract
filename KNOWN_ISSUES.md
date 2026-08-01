@@ -999,6 +999,19 @@ until `user_test.md` § "Image preview — Copy image" is walked.
 
 ---
 
+## v0.20.3 — A new card lands where the work is (ADR-0029)
+
+| Issue | Status | Detail / resolution |
+|---|---|---|
+| A phone capture, or a Ctrl+N note made off-Canvas, landed at the canvas corner | ✅ Fixed | `ensure_inbox`'s grid and `defaultSpot` both aimed at `(100, 100)`. A Canvas is unbounded and its content drifts, so within days that corner is several hundred pixels away from anything the user can see. Replaced by `spawn_anchor`: a fresh row under the live content, measured over every card and box on the canvas. |
+| An unaimed card could be placed inside a Collection box it wasn't in | ✅ Fixed | The spiral only avoided cards. A card drawn inside a box frame with `primary_collection_id` NULL reads as filed on both screens, and nothing distinguishes it from one that is. `free_spot_avoiding` now treats box rects as blocked. Board creates keep the old behaviour on purpose — landing in a box there is aimed and gets filed (v0.15.3). |
+| **Existing cards are not moved** | 🟡 By design | The fix places *new* arrivals. Anything already sitting up at the old corner stays there — the repair is to drag it, or to let Sync file it. Retro-placing existing cards would move material the user may have positioned deliberately, which ADR-0023 forbids. |
+| The canvas grows downward, one arrivals row at a time | ⚪ Deliberate (ADR-0029) | The anchor never reuses gaps higher up. A gap above is where the user has stopped looking; the auto-fit (v0.19.8) follows the content down, so the growth costs nothing but coordinates. |
+| The spiral is still written twice, in two languages | 🔴 Open (latent) | `commands/canvas.rs`'s `free_spot_avoiding` and `lib/spawn.ts`'s `freeSpot` are the same algorithm with the same constants (`SPAWN_CARD_W/H`, `SPAWN_GAP`, ring order), kept in step by comments in both files. v0.20.3 narrowed the exposure — the *anchor* now exists only in Rust — but a constant changed on one side alone still drifts silently. |
+| A Custom Canvas gets the anchor but never the box rects | ⚪ Correct, worth knowing | Boxes are Inbox-only (D14), so `canvas_occupancy` returns an empty box list for a Custom Canvas. The anchor still works there (it measures cards). If boxes ever reach a Custom Canvas, that query's `inbox_id` check is the line to change. |
+| **The TypeScript half is untypechecked and unlinted** | 🔍 Needs verification | `api.ts`'s `nextSpawnSpot` and the rewritten `defaultSpot` were written in a worktree with no `node_modules`, so `bun run typecheck`, `bun run lint` and the bun/jest suites did not run. The Rust half is green (308 tests, five new `v0_20_3`) and clippy-clean. |
+| Everything here is 🔍 GUI-unverified | 🔍 Needs verification | No card has been watched landing. The claim is arithmetic — where the coordinates come out — not what the Board looks like. `user_test.md` § v0.20.3 is the script that settles it. |
+
 ## v0.20.3 — An Object too long to embed
 
 | Issue | Status | Detail / resolution |

@@ -1632,6 +1632,24 @@ Have the phone paired and synced before you start.
 | 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
 | 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |
 
+## v0.20.3 — A new card lands where the work is (ADR-0029)
+
+The whole release is one question: does a card you didn't place by hand show up next to your
+work? Have the phone paired before you start, and note roughly where your Inbox content sits.
+
+| # | Step | Expected |
+|---|---|---|
+| 1 | Open the Board and let it settle (it auto-fits to your content). Note what's in frame. | Baseline. |
+| 2 | Go to the **Notes** screen and press **Ctrl+N**. Go back to the Board. | The new note is **below your existing content**, left-aligned with it — in frame, not up at the top-left corner. This is the bug; if it lands off-screen, nothing below matters. |
+| 3 | Press **Ctrl+N** three more times from the Notes screen, then return to the Board. | Four notes in a row along the bottom, **none overlapping**. |
+| 4 | Send a capture from the **phone** (text, photo, or a voice memo). Sync. | Same place, same rules — it joins the arrivals row, not the corner. |
+| 5 | Send three more captures from the phone in quick succession. | Each one takes its own slot. Repeated pushes must not stack — each push is its own `ensure_inbox` run. |
+| 6 | Look at where all of those landed relative to your **Collection boxes**. | **No arrival is inside a box frame.** A card drawn inside a box it isn't a member of is the failure this release also fixes. |
+| 7 | Copy a URL, and paste with the **Board not open** (from Notes, Timeline, Settings — anywhere). Return to the Board. | The bookmark is in the arrivals row, with the boxes and cards avoided as above. |
+| 8 | Now open the Board and use its **own** toolbar (New note / New bookmark / add image). | Unchanged from before: it lands at the **centre of your current view**. Pan somewhere empty and create again to confirm it follows your viewport, not the anchor. |
+| 9 | On the Board, drag a card so it overlaps a Collection box. | Still files into that Collection (v0.15.3). The box-avoidance in this release must not have broken deliberate filing. |
+| 10 | On a **Custom Canvas**, create a card from its toolbar. | Unchanged — viewport-centred. Custom Canvases have no boxes, so only the card-avoidance applies. |
+| 11 | Empty-canvas sanity check, if you have a fresh Vault or can make one. | First card lands at the top-left working area, as it always did. |
 ## v0.20.3 — An Object too long to embed
 
 Needs the AI models installed and a Vault with the failing job in it. Steps 1–3 settle the

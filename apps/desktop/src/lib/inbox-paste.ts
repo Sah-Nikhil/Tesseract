@@ -43,24 +43,31 @@ export interface PasteSpot {
 
 /**
  * Spawn point for a create/paste that didn't come from a canvas screen — there is
- * no viewport to centre on, so it starts at the canvas's top-left working area.
+ * no viewport to centre on.
  *
  * v0.18.3: this used to be `100 + Math.random()*120` on both axes, which is a
  * 120px box — with cards 240×160, "random" meant every card overlapped every
- * other one, just untidily. It now reads the canvas and spirals to a free slot,
- * which costs one IPC call on a keystroke the user just pressed. Async for that
- * reason; callers await it.
+ * other one, just untidily. It became "spiral out from the canvas's top-left".
+ *
+ * v0.20.3: the top-left corner was the remaining half of the bug. It is where the
+ * work is on a Vault's first day and nowhere near it a month later, so a note made
+ * with Ctrl+N from the Notes screen landed hundreds of pixels above everything on
+ * the Board — the same complaint, and the same cause, as a phone capture doing it.
+ * The answer now comes from Rust (`next_spawn_spot`), which anchors under the live
+ * content and avoids Collection box rects as well as cards; the phone's arrivals go
+ * through that same function, so the two can't drift. Still one IPC call on a
+ * keystroke the user just pressed, and still async for that reason.
  */
 export async function defaultSpot(canvasId: string): Promise<PasteSpot> {
-  let occupied: PasteSpot[] = [];
   try {
-    const objects = await api.listCanvasObjects(canvasId);
-    occupied = objects.map((o) => ({ canvasId, x: o.canvasX ?? 0, y: o.canvasY ?? 0 }));
+    const [x, y] = await api.nextSpawnSpot(canvasId);
+    return { canvasId, x, y };
   } catch {
-    // Placement is a nicety; a failed read must not block the paste itself.
+    // Placement is a nicety; a failed read must not block the paste itself. The
+    // fallback is the pre-v0.20.3 behaviour rather than nothing — a card at the
+    // canvas corner is findable, a pile of cards on one pixel is not.
+    return { canvasId, ...freeSpot({ x: 100, y: 100 }, []) };
   }
-  const p = freeSpot({ x: 100, y: 100 }, occupied);
-  return { canvasId, x: p.x, y: p.y };
 }
 
 /**

@@ -51,14 +51,31 @@ fn spawn_ring(r: i64) -> Vec<(i64, i64)> {
 }
 
 /// The nearest point to `desired`, on a card-sized grid, that no card in `occupied`
-/// overlaps. Returns `desired` when nothing is in the way — and also when the search
-/// area is somehow full, where not hanging matters more than a perfect answer.
-pub(crate) fn free_spot(desired: (f64, f64), occupied: &[(f64, f64)]) -> (f64, f64) {
+/// overlaps and no rectangle in `blocked` covers. Returns `desired` when nothing is
+/// in the way — and also when the search area is somehow full, where not hanging
+/// matters more than a perfect answer.
+///
+/// v0.20.3 added `blocked`, which is always Collection **box** bounds. A spawn that
+/// ignores them can drop a card inside a box it is not a member of — the card then
+/// *reads* as filed (it is drawn inside the frame) while `primary_collection_id` is
+/// still NULL, and nothing on either screen explains the difference. Note that the
+/// UI's mirror of this spiral (`lib/spawn.ts`) deliberately has no such list: a card
+/// created on the Board lands where the user aimed, and `fileIfInsideBox` makes the
+/// appearance true (v0.15.3). This function serves the placements nobody aimed — a
+/// phone push, and a create made from a screen with no canvas in front of it.
+pub(crate) fn free_spot_avoiding(
+    desired: (f64, f64),
+    occupied: &[(f64, f64)],
+    blocked: &[(f64, f64, f64, f64)],
+) -> (f64, f64) {
     let (step_x, step_y) = (SPAWN_CARD_W + SPAWN_GAP, SPAWN_CARD_H + SPAWN_GAP);
     let free = |x: f64, y: f64| {
         !occupied
             .iter()
             .any(|p| (p.0 - x).abs() < SPAWN_CARD_W && (p.1 - y).abs() < SPAWN_CARD_H)
+            && !blocked.iter().any(|(bx, by, bw, bh)| {
+                x < bx + bw && x + SPAWN_CARD_W > *bx && y < by + bh && y + SPAWN_CARD_H > *by
+            })
     };
     for r in 0..=SPAWN_MAX_RING {
         for (dx, dy) in spawn_ring(r) {
@@ -70,6 +87,85 @@ pub(crate) fn free_spot(desired: (f64, f64), occupied: &[(f64, f64)]) -> (f64, f
         }
     }
     desired
+}
+
+/// Every card position on `canvas_id`, and every Collection box drawn on it.
+///
+/// Boxes are Inbox-only (D14), which is what the `inbox_id` check encodes: a Custom
+/// Canvas gets an empty box list, not the Inbox's boxes. That one line is the thing
+/// to change if a box ever reaches a second canvas.
+fn canvas_occupancy(
+    conn: &Connection,
+    canvas_id: &str,
+) -> rusqlite::Result<(Vec<(f64, f64)>, Vec<(f64, f64, f64, f64)>)> {
+    let cards: Vec<(f64, f64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT canvas_x, canvas_y FROM objects \
+             WHERE canvas_id = ?1 AND deleted_at IS NULL \
+             AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([canvas_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let boxes: Vec<(f64, f64, f64, f64)> = if inbox_id(conn)?.as_deref() == Some(canvas_id) {
+        let mut stmt = conn.prepare(
+            "SELECT canvas_box_x, canvas_box_y, canvas_box_w, canvas_box_h FROM collections \
+             WHERE canvas_box_x IS NOT NULL AND canvas_box_y IS NOT NULL \
+             AND canvas_box_w IS NOT NULL AND canvas_box_h IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    Ok((cards, boxes))
+}
+
+/// v0.20.3: where a card lands when **no viewport chose the spot** — a Capture Stream
+/// push from the phone, or a create made from a screen that isn't a Canvas.
+///
+/// Both used to start from the fixed `GRID_X0/GRID_Y0`, i.e. the canvas's top-left
+/// corner. That is only "where the work is" on a Vault's first day: a canvas grows
+/// downward and sideways as boxes are added and cards are dragged, so on a Vault a
+/// few weeks old every phone capture arrived hundreds of pixels above and left of
+/// everything the user could see — reliably off-screen, and reliably nowhere near
+/// what they were doing.
+///
+/// The anchor is a **fresh row under the existing content**: left-aligned with it, one
+/// card-height clear of its bottom edge. Arrivals therefore group together, in the one
+/// place on the canvas that is guaranteed empty, adjacent to the work rather than on
+/// top of it — and `fit_view` on arrival (v0.19.8) frames them with everything else.
+/// An empty canvas keeps `GRID_X0/GRID_Y0`, which is what it always meant.
+/// Pure half, so the rule is testable without a Vault and so callers that have
+/// already read the canvas don't read it twice.
+pub(crate) fn spawn_anchor_of(
+    cards: &[(f64, f64)],
+    boxes: &[(f64, f64, f64, f64)],
+) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in cards {
+        min_x = min_x.min(*x);
+        max_y = max_y.max(y + SPAWN_CARD_H);
+    }
+    for (x, y, _, h) in boxes {
+        min_x = min_x.min(*x);
+        max_y = max_y.max(y + h);
+    }
+    if !min_x.is_finite() || !max_y.is_finite() {
+        return (GRID_X0, GRID_Y0);
+    }
+    (min_x, max_y + SPAWN_CARD_H)
+}
+
+/// The spot one new card should take on `canvas_id`, with nothing to aim at.
+/// `spawn_anchor_of` picks the neighbourhood, `free_spot_avoiding` picks the slot.
+pub(crate) fn next_spawn_spot_core(
+    conn: &Connection,
+    canvas_id: &str,
+) -> rusqlite::Result<(f64, f64)> {
+    let (cards, boxes) = canvas_occupancy(conn, canvas_id)?;
+    Ok(free_spot_avoiding(spawn_anchor_of(&cards, &boxes), &cards, &boxes))
 }
 
 /// Idempotent: ensure an `inbox` canvas exists and every canvas-less Object is laid
@@ -106,30 +202,30 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
     };
 
     // v0.19.4: the grid index restarts at 0 on every call, so without this the
-    // second batch of canvas-less Objects lands on GRID_X0/GRID_Y0 again — exactly
-    // on top of the first batch. That is the phone's normal case: each push is its
-    // own `ensure_inbox` run, so every synced memo/note stacked on the previous one.
+    // second batch of canvas-less Objects lands on the same slot again — exactly on
+    // top of the first batch. That is the phone's normal case: each push is its own
+    // `ensure_inbox` run, so every synced memo/note stacked on the previous one.
     // Same fix as the UI's `lib/spawn.ts` (v0.18.3), and deliberately the same
-    // geometry: the grid slot is only the *desired* point, `free_spot` spirals out
-    // from it to a slot nothing already occupies.
-    let mut occupied: Vec<(f64, f64)> = {
-        let mut stmt = conn.prepare(
-            "SELECT canvas_x, canvas_y FROM objects \
-             WHERE canvas_id = ?1 AND deleted_at IS NULL \
-             AND canvas_x IS NOT NULL AND canvas_y IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([&inbox_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
+    // geometry: the grid slot is only the *desired* point, and the spiral walks out
+    // from it to a slot nothing already occupies. v0.20.3 adds the box rects to what
+    // "occupied" means — see `free_spot_avoiding`.
+    let (mut occupied, blocked) = canvas_occupancy(conn, &inbox_id)?;
+
+    // v0.20.3: the grid's origin is the spawn anchor, not the canvas's top-left corner.
+    // The corner is only where the work is on day one — see that function for why a
+    // phone capture kept landing off-screen on any Vault older than that. Read once,
+    // before the loop: the anchor is a fresh row *under the content*, so re-reading
+    // it per row would walk it downward as this very batch fills that row in.
+    let (anchor_x, anchor_y) = spawn_anchor_of(&occupied, &blocked);
 
     for (i, id) in ids.iter().enumerate() {
         let col = (i as i64) % GRID_COLS;
         let row = (i as i64) / GRID_COLS;
         let desired = (
-            GRID_X0 + col as f64 * config::CELL_W,
-            GRID_Y0 + row as f64 * config::CELL_H,
+            anchor_x + col as f64 * config::CELL_W,
+            anchor_y + row as f64 * config::CELL_H,
         );
-        let (x, y) = free_spot(desired, &occupied);
+        let (x, y) = free_spot_avoiding(desired, &occupied, &blocked);
         occupied.push((x, y));
         conn.execute(
             "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
@@ -233,6 +329,22 @@ pub fn get_inbox(state: State<AppState>) -> Result<Canvas, String> {
             row_to_canvas,
         )
         .map_err(|e| e.to_string())
+    })
+}
+
+/// v0.20.3: where the UI should put a card it is about to create on `canvas_id`,
+/// when no viewport picked the spot (`App.tsx`'s global create/paste, `Notes.tsx`).
+///
+/// Deliberately the same function the phone's own arrivals go through, rather than a
+/// second implementation in TypeScript: `lib/spawn.ts` and this file already carry
+/// two copies of the spiral, kept in step by a comment, and the anchor rule is the
+/// part with real Vault state in it (every card, every box). A Canvas screen does
+/// **not** call this — it has a viewport, and `useSpawnPoint` is the better answer
+/// there.
+#[tauri::command]
+pub fn next_spawn_spot(state: State<AppState>, canvas_id: String) -> Result<(f64, f64), String> {
+    conn!(state, c => {
+        next_spawn_spot_core(c, &canvas_id).map_err(|e| e.to_string())
     })
 }
 
@@ -1849,15 +1961,116 @@ mod tests {
 
     #[test]
     fn v0_19_4_free_spot_returns_desired_when_clear() {
-        assert_eq!(free_spot((400.0, 300.0), &[]), (400.0, 300.0));
-        assert_eq!(free_spot((400.0, 300.0), &[(4000.0, 3000.0)]), (400.0, 300.0));
+        assert_eq!(free_spot_avoiding((400.0, 300.0), &[], &[]), (400.0, 300.0));
+        assert_eq!(
+            free_spot_avoiding((400.0, 300.0), &[(4000.0, 3000.0)], &[]),
+            (400.0, 300.0)
+        );
     }
 
     #[test]
     fn v0_19_4_free_spot_steps_off_an_occupied_slot() {
-        let p = free_spot((400.0, 300.0), &[(400.0, 300.0)]);
+        let p = free_spot_avoiding((400.0, 300.0), &[(400.0, 300.0)], &[]);
         assert_ne!(p, (400.0, 300.0));
         assert!((p.0 - 400.0).abs() >= SPAWN_CARD_W || (p.1 - 300.0).abs() >= SPAWN_CARD_H);
+    }
+
+    /// v0.20.3: an arrival with no viewport behind it lands under the live content,
+    /// not at the canvas's top-left corner. On a Vault whose work has drifted down
+    /// the canvas, the corner is hundreds of pixels off-screen — which is what every
+    /// phone capture and every Ctrl+N-from-elsewhere note did until here.
+    #[test]
+    fn v0_20_3_arrival_lands_below_the_live_content() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, &Uuid::now_v7().to_string(), 20.0, 600.0, 1068.0, 480.0);
+
+        let (cards, boxes) = canvas_occupancy(&v.conn, &inbox).unwrap();
+        let (x, y) = spawn_anchor_of(&cards, &boxes);
+        assert_eq!(x, 20.0, "left-aligned with the content, not with the corner");
+        assert!(y >= 1080.0, "below the box's bottom edge, got {y}");
+
+        let id = make_object(&v.conn, "note", "from the phone");
+        ensure_inbox(&v.conn).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert!(
+            o.canvas_y.unwrap() > 600.0,
+            "the capture landed at {:?}, back up at the corner",
+            (o.canvas_x, o.canvas_y)
+        );
+    }
+
+    /// The spot must be outside every box, not merely off every card. A card drawn
+    /// inside a box it is not a member of reads as filed while `primary_collection_id`
+    /// is still NULL, and nothing on either screen explains the difference.
+    #[test]
+    fn v0_20_3_arrival_never_lands_inside_a_box() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        // A box far below the corner, so the pre-v0.20.3 anchor would have aimed at
+        // it only by accident — and one that straddles the new anchor row, so the
+        // spiral has to step around it.
+        let (bx, by, bw, bh) = (0.0, 200.0, 900.0, 400.0);
+        make_box(&v.conn, &Uuid::now_v7().to_string(), bx, by, bw, bh);
+
+        for i in 0..6 {
+            let id = make_object(&v.conn, "note", &format!("capture {i}"));
+            ensure_inbox(&v.conn).unwrap();
+            let o = fetch_one(&v.conn, &id).unwrap();
+            let (x, y) = (o.canvas_x.unwrap(), o.canvas_y.unwrap());
+            assert!(
+                !(x < bx + bw && x + SPAWN_CARD_W > bx && y < by + bh && y + SPAWN_CARD_H > by),
+                "capture {i} landed inside the box at {:?}",
+                (x, y)
+            );
+        }
+    }
+
+    /// An empty canvas has no content to anchor under, so the corner still means what
+    /// it always meant — and `v0_19_4_first_backfill_keeps_the_grid` still holds.
+    #[test]
+    fn v0_20_3_empty_canvas_keeps_the_corner() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let (cards, boxes) = canvas_occupancy(&v.conn, &inbox).unwrap();
+        assert_eq!(spawn_anchor_of(&cards, &boxes), (GRID_X0, GRID_Y0));
+        assert_eq!(next_spawn_spot_core(&v.conn, &inbox).unwrap(), (GRID_X0, GRID_Y0));
+    }
+
+    /// The UI's off-canvas create path (`defaultSpot` → `next_spawn_spot`) and the
+    /// phone's arrival path must agree — that is the whole reason the anchor lives in
+    /// Rust rather than in a second TypeScript copy.
+    #[test]
+    fn v0_20_3_next_spawn_spot_agrees_with_an_arrival() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, &Uuid::now_v7().to_string(), 40.0, 500.0, 600.0, 300.0);
+
+        let asked = next_spawn_spot_core(&v.conn, &inbox).unwrap();
+        let id = make_object(&v.conn, "note", "arrived instead");
+        ensure_inbox(&v.conn).unwrap();
+        let o = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!((o.canvas_x.unwrap(), o.canvas_y.unwrap()), asked);
+    }
+
+    /// And the spot it hands out is free: ask, place a card there, ask again.
+    #[test]
+    fn v0_20_3_next_spawn_spot_moves_off_what_it_just_handed_out() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let first = next_spawn_spot_core(&v.conn, &inbox).unwrap();
+        let id = make_object(&v.conn, "note", "placed");
+        v.conn
+            .execute(
+                "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
+                params![inbox, first.0, first.1, id],
+            )
+            .unwrap();
+        let second = next_spawn_spot_core(&v.conn, &inbox).unwrap();
+        assert!(
+            (first.0 - second.0).abs() >= SPAWN_CARD_W || (first.1 - second.1).abs() >= SPAWN_CARD_H,
+            "second spot {second:?} overlaps the first {first:?}"
+        );
     }
 
     #[test]

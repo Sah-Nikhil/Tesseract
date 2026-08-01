@@ -30,6 +30,13 @@ Loaded when working under `apps/desktop/src-tauri/`. Desktop UI rules are in `ap
 - **Migration 0012 backfills nothing and must stay that way.** `MAX(modified_at, 0)` is exactly `modified_at`, so no row's watermark moves on upgrade and no phone re-downloads the Vault. Seeding `synced_at = modified_at` looks tidy, is a no-op today, and destroys that equivalence. There is a test asserting the absence.
 - **`attach_thumbnails` is opt-in per read path.** `TesseractObject.thumbnail_path` is `None` from `row_to_object` (the `tags`/`ext_task` precedent); the three paths feeding the desktop Folder view — `list_collection_members`, `list_tag_members`, `list_timeline` — each call it, and each takes the **vault lock before the db lock**, matching `list_canvas_objects`. A fourth screen rendering `ContentRow` that forgets gets glyphs and no error.
 
+## An unaimed placement is anchored to content, not to the origin (v0.20.3, ADR-0029)
+
+- **`spawn_anchor_of` is the answer to "where does a card go when no viewport chose"**, and its two callers are `ensure_inbox` (every Capture Stream arrival — the phone doesn't know Canvas geometry, v0.11 D8) and the `next_spawn_spot` command (the UI's off-canvas creates). Both used a hardcoded `GRID_X0/GRID_Y0 = (100, 100)`; a Canvas is unbounded, so its content drifts away from that corner within days and every arrival was landing off-screen. The anchor is a fresh row under the live content, measured over **cards and box rects together**. A third caller inherits both properties for free — don't reintroduce a literal corner.
+- **`free_spot_avoiding`'s `blocked` list is Collection box rects, and the TS mirror deliberately has none.** `lib/spawn.ts` spawns where the user aimed and `fileIfInsideBox` makes an in-box landing true; here nobody aimed, so a card inside a box frame with a NULL `primary_collection_id` is a placement pretending to be a filing (ADR-0024). Keep the asymmetry.
+- **Read the anchor once, before a batch loop.** `ensure_inbox` backfills N rows; the anchor is defined as "under the content", so re-reading it per row walks it downward as the batch fills that row in. The per-row spiral is what keeps them apart, not the anchor.
+- **`canvas_occupancy` returns an empty box list for a Custom Canvas** because boxes are Inbox-only (D14). That `inbox_id(conn)? == canvas_id` check is the line to change if that ever stops being true.
+
 ## Two index-shaped traps in `commands/canvas.rs` (v0.20)
 
 - **`row_to_collection` reads by column index — always select `COLLECTION_COLS`.** Its three callers used to spell their own lists, so adding a column meant remembering all three, and a miss is an `InvalidColumnIndex` at **runtime**, not a compile error. The constant is the one place to add the next one.
