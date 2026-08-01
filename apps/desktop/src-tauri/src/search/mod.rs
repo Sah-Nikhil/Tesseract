@@ -245,9 +245,17 @@ pub fn list_timeline(
     before: Option<i64>,
     limit: i64,
 ) -> Result<Vec<TesseractObject>, String> {
+    let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
-    list_timeline_core(conn, &filter, before, limit)
+    let mut rows = list_timeline_core(conn, &filter, before, limit)?;
+    // v0.20.2: the Folder view's Recent shelf reuses this query and renders the same
+    // `ContentRow` as the folder contents, so it needs the same thumbnails or half
+    // the screen's image rows would draw a glyph and the other half a picture.
+    // Attached in the command rather than in `_core` because `_core` is pure-SQL and
+    // has no vault path — the same split `list_canvas_objects` uses.
+    crate::commands::objects::attach_thumbnails(conn, &vault, &mut rows)?;
+    Ok(rows)
 }
 
 // --- Search History (CONTEXT.md) ---

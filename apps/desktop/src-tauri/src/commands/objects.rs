@@ -13,6 +13,59 @@ pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, s
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
     box_placed, filed_by_user";
 
+/// v0.20.2 (ADR-0028, migration 0012): **the mobile pull cursor, and it is not
+/// `modified_at`.**
+///
+/// `modified_at` is the content clock — it moves when an Object's text changes, and
+/// the desktop's own lists sort by it. Filing does not change content, so no filing
+/// writer touches it, and for twelve versions that meant a filed Object never
+/// re-entered `GET /objects?since=` and the phone's Folder view drifted for good.
+/// `synced_at` is the second clock: "mobile-visible state changed here, without a
+/// content edit". The watermark is the later of the two.
+///
+/// This exact string is what migration 0012's expression index is built on. Write it
+/// any other way — reorder the arguments, add a space — and the pull silently falls
+/// back to a full table scan.
+pub(crate) const SYNC_WATERMARK: &str = "MAX(modified_at, synced_at)";
+
+/// A strictly-increasing value for `synced_at`, for the filing writers.
+///
+/// Not simply `now_ms()`: a Sync pass files dozens of Objects inside the same
+/// millisecond, and the pull pages with an exclusive `>`, so a page boundary landing
+/// in the middle of a tied group would drop the rest of that group forever. Handing
+/// out `max(now_ms(), current_max + 1)` makes ties unreachable among filing writes.
+///
+/// It can therefore run slightly ahead of wall clock during a burst. That is the
+/// safe direction: the phone stores `serverTime` as its cursor, so those rows ride
+/// one extra pull and upsert idempotently. Re-pulling a row costs nothing; skipping
+/// one is the bug this exists to prevent.
+/// One row's pull watermark, for the pagination cursor.
+///
+/// A separate lookup rather than a 22nd column on the page query on purpose:
+/// `row_to_object` reads strictly by column index, and appending a field only the
+/// HTTP handler wants is exactly the `row_to_collection` index trap this crate has
+/// already been bitten by (see `src-tauri/CLAUDE.md`). It runs once per *page*, not
+/// per row, and hits the primary key.
+pub(crate) fn watermark_of(conn: &Connection, id: &str) -> Result<i64, String> {
+    conn.query_row(
+        &format!("SELECT {SYNC_WATERMARK} FROM objects WHERE id = ?1"),
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn next_watermark(conn: &Connection) -> Result<i64, String> {
+    let current: i64 = conn
+        .query_row(
+            &format!("SELECT IFNULL(MAX({SYNC_WATERMARK}), 0) FROM objects"),
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(std::cmp::max(now_ms(), current + 1))
+}
+
 /// ADR-0004's fixed Object Type enum. **This list is the enforcement point.**
 ///
 /// Until v0.17 the only runtime guard was a CHECK constraint on `objects.type`.
@@ -103,7 +156,66 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         ext_task: None,
         ext_contact: None,
         ext_bookmark: None,
+        // v0.20.2: same rule — only the list paths that draw a thumbnail populate it.
+        thumbnail_path: None,
     })
+}
+
+/// v0.20.2: batched image-attachment lookup for list rows that draw a thumbnail.
+///
+/// Batched for the same reason `tags_for_objects` is: a folder holding forty images
+/// must cost one query, not forty. `mime_type LIKE 'image/%'` is the filter that
+/// keeps a PDF or an audio file out — a list row puts this straight into an `<img>`,
+/// so "the primary attachment" (what a canvas card uses) is the wrong set.
+pub(crate) fn thumbnails_for_objects(
+    conn: &Connection,
+    vault: &std::path::Path,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = vec!["?"; ids.len()].join(",");
+    let sql = format!(
+        "SELECT object_id, file_path FROM attachments \
+         WHERE object_id IN ({placeholders}) AND mime_type LIKE 'image/%' \
+         ORDER BY created_at"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
+    let rows = stmt.query_map(bind.as_slice(), |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (object_id, rel) = row?;
+        // ORDER BY created_at + `or_insert` = the oldest image wins, matching
+        // `list_canvas_objects_core`'s `LIMIT 1` choice of primary attachment.
+        out.entry(object_id)
+            .or_insert_with(|| crate::commands::attachments::resolve_attachment(vault, &rel));
+    }
+    Ok(out)
+}
+
+/// Attach `thumbnail_path` to every `image` row in a list. The two folder-content
+/// paths and the Recent shelf all call this — a screen that renders `ContentRow`
+/// must populate it or half its rows silently lose their picture.
+pub(crate) fn attach_thumbnails(
+    conn: &Connection,
+    vault: &std::path::Path,
+    rows: &mut [TesseractObject],
+) -> Result<(), String> {
+    let ids: Vec<String> = rows.iter().filter(|o| o.r#type == "image").map(|o| o.id.clone()).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut by_id = thumbnails_for_objects(conn, vault, &ids).map_err(|e| e.to_string())?;
+    for o in rows.iter_mut() {
+        if o.r#type == "image" {
+            o.thumbnail_path = by_id.remove(&o.id);
+        }
+    }
+    Ok(())
 }
 
 /// v0.18.2: the user's comment on a link, for one Object. Cheap single-row lookup —
@@ -413,17 +525,34 @@ pub(crate) fn ext_contacts_for_objects(
 /// (batched, not N+1) — this is the mobile pull payload's only consumer of these
 /// fields; `row_to_object` itself always leaves them `None` so every other caller
 /// (desktop UI list/get/create/update, canvas/tag listing) is unaffected.
+///
+/// v0.20.2 (ADR-0028): filters on `SYNC_WATERMARK`, not `modified_at` — see that
+/// constant for why the two clocks are separate. The cursor is also a composite
+/// `(watermark, id)` pair now: `since_id` breaks a watermark tie so a page boundary
+/// inside a group of equal watermarks resumes *within* the group instead of stepping
+/// over the rest of it. `next_watermark` makes ties unreachable for filing writes,
+/// but a bulk import can still stamp hundreds of rows with one `modified_at`, and
+/// that data already exists in every Vault.
+///
+/// **An empty `since_id` keeps `since` strictly exclusive**, which is the durable
+/// contract every stored cursor relies on (the phone persists `serverTime` and starts
+/// each run with no tiebreaker). The tie clause is opt-in, reached only while paging
+/// *within* one run — without that guard, a caught-up client re-pulls its whole
+/// newest watermark group on every sync.
 pub(crate) fn list_since_core(
     conn: &Connection,
     since: i64,
+    since_id: &str,
     limit: i64,
 ) -> Result<Vec<TesseractObject>, String> {
     let sql = format!(
-        "SELECT {COLS} FROM objects WHERE modified_at > ?1 ORDER BY modified_at ASC LIMIT ?2"
+        "SELECT {COLS} FROM objects \
+         WHERE {SYNC_WATERMARK} > ?1 OR (?2 <> '' AND {SYNC_WATERMARK} = ?1 AND id > ?2) \
+         ORDER BY {SYNC_WATERMARK} ASC, id ASC LIMIT ?3"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let mut rows: Vec<TesseractObject> = stmt
-        .query_map(params![since, limit], row_to_object)
+        .query_map(params![since, since_id, limit], row_to_object)
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
@@ -957,7 +1086,7 @@ mod tests {
         let since = now_ms() - 1;
         patch_object_core(&v.conn, &id, &ObjectPatch { deleted: Some(true), ..Default::default() }).unwrap();
 
-        let rows = list_since_core(&v.conn, since, 10).unwrap();
+        let rows = list_since_core(&v.conn, since, "", 10).unwrap();
         assert!(rows.iter().any(|o| o.id == id), "list_since must include soft-deleted rows (D7/ADR-0014)");
     }
 
@@ -971,13 +1100,147 @@ mod tests {
         v.conn.execute("UPDATE objects SET modified_at = 200 WHERE id = ?1", [&b]).unwrap();
         v.conn.execute("UPDATE objects SET modified_at = 300 WHERE id = ?1", [&c]).unwrap();
 
-        let rows = list_since_core(&v.conn, 100, 10).unwrap();
+        let rows = list_since_core(&v.conn, 100, "", 10).unwrap();
         let ids: Vec<&str> = rows.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, vec![b.as_str(), c.as_str()], "since is exclusive; results ascending by modified_at");
 
-        let capped = list_since_core(&v.conn, 100, 1).unwrap();
+        let capped = list_since_core(&v.conn, 100, "", 1).unwrap();
         assert_eq!(capped.len(), 1);
         assert_eq!(capped[0].id, b);
+    }
+
+    // --- v0.20.2 (ADR-0028): the pull cursor is not the edit clock ---
+
+    /// The reported bug, at its narrowest. An Object whose *filing* changed must
+    /// re-enter the `?since=` window even though its content clock never moved —
+    /// that is the whole reason the phone's Folder view drifted from the desktop's.
+    #[test]
+    fn v0_20_2_filing_alone_re_enters_the_pull_window() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) \
+                 VALUES ('c1', 'HackerHut', 'user', 1)",
+                [],
+            )
+            .unwrap();
+        // Pin the content clock somewhere in the past and pull past it, exactly as a
+        // phone that is already fully caught up would.
+        v.conn.execute("UPDATE objects SET modified_at = 100 WHERE id = ?1", [&id]).unwrap();
+        assert!(
+            list_since_core(&v.conn, 100, "", 10).unwrap().is_empty(),
+            "precondition: the phone is caught up on content"
+        );
+
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &id, Some("c1")).unwrap();
+
+        let rows = list_since_core(&v.conn, 100, "", 10).unwrap();
+        assert_eq!(rows.len(), 1, "filing must make the row visible to the pull again");
+        assert_eq!(rows[0].primary_collection_id.as_deref(), Some("c1"));
+        assert_eq!(
+            rows[0].modified_at, 100,
+            "and it must do so WITHOUT re-dating the Object — the desktop's lists sort on this"
+        );
+    }
+
+    /// The other half of the same rule: `synced_at` must stay out of the content
+    /// clock, or every Sync run reshuffles the Timeline, Notes, Recent and Search.
+    #[test]
+    fn v0_20_2_filing_does_not_reorder_the_desktop_lists() {
+        let v = TestVault::new();
+        let older = make_object(&v.conn, "note", "older");
+        let newer = make_object(&v.conn, "note", "newer");
+        v.conn.execute("UPDATE objects SET modified_at = 100 WHERE id = ?1", [&older]).unwrap();
+        v.conn.execute("UPDATE objects SET modified_at = 200 WHERE id = ?1", [&newer]).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) \
+                 VALUES ('c1', 'HackerHut', 'user', 1)",
+                [],
+            )
+            .unwrap();
+
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &older, Some("c1")).unwrap();
+
+        let ids: Vec<String> =
+            list_objects_core(&v.conn, None).unwrap().into_iter().map(|o| o.id).collect();
+        assert_eq!(
+            ids,
+            vec![newer.clone(), older.clone()],
+            "filing the older Object must not float it above the newer one"
+        );
+    }
+
+    /// Rows sharing one watermark must not be split across a page boundary and lost.
+    /// Before the composite cursor this silently dropped `b`: the page ended at
+    /// watermark 100, the next `since=100` was exclusive, and everything else at 100
+    /// was stepped over forever.
+    #[test]
+    fn v0_20_2_tied_watermarks_survive_a_page_boundary() {
+        let v = TestVault::new();
+        let mut ids = vec![
+            make_object(&v.conn, "note", "A"),
+            make_object(&v.conn, "note", "B"),
+            make_object(&v.conn, "note", "C"),
+        ];
+        ids.sort(); // the cursor's tiebreaker is `id ASC`
+        for id in &ids {
+            v.conn.execute("UPDATE objects SET modified_at = 100 WHERE id = ?1", [id]).unwrap();
+        }
+
+        // Page through at one row each, the way the phone does on `nextCursor`. The
+        // first page carries no tiebreaker, so `since = 0` stays exclusive.
+        let mut seen: Vec<String> = Vec::new();
+        let mut since = 0i64;
+        let mut since_id = String::new();
+        loop {
+            let page = list_since_core(&v.conn, since, &since_id, 1).unwrap();
+            let Some(last) = page.last() else { break };
+            since = watermark_of(&v.conn, &last.id).unwrap();
+            since_id = last.id.clone();
+            seen.extend(page.into_iter().map(|o| o.id));
+        }
+        assert_eq!(seen, ids, "every tied row must be delivered exactly once, in id order");
+    }
+
+    /// `next_watermark` is what keeps a bulk filing pass off a single millisecond.
+    #[test]
+    fn v0_20_2_next_watermark_is_strictly_increasing() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "A");
+        // Park the row far in the future: `now_ms()` cannot be the answer here, so
+        // this fails unless the max-based branch is doing the work.
+        let future = now_ms() + 60_000;
+        v.conn.execute("UPDATE objects SET synced_at = ?1 WHERE id = ?2", params![future, &id]).unwrap();
+
+        let first = next_watermark(&v.conn).unwrap();
+        assert!(first > future, "must clear the highest existing watermark, not just the clock");
+        v.conn.execute("UPDATE objects SET synced_at = ?1 WHERE id = ?2", params![first, &id]).unwrap();
+        assert!(next_watermark(&v.conn).unwrap() > first, "and keep climbing");
+    }
+
+    /// Deleting a Collection returns its members to Unfiled — a membership change the
+    /// phone renders, and one that also moves no content clock.
+    #[test]
+    fn v0_20_2_unfiling_by_collection_delete_reaches_the_pull() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) \
+                 VALUES ('c1', 'Tesseract', 'user', 1)",
+                [],
+            )
+            .unwrap();
+        crate::commands::canvas::assign_to_collection_core(&v.conn, &id, Some("c1")).unwrap();
+        let caught_up = watermark_of(&v.conn, &id).unwrap();
+
+        crate::commands::canvas::delete_collection_core(&v.conn, "c1", true).unwrap();
+
+        let rows = list_since_core(&v.conn, caught_up, "", 10).unwrap();
+        assert_eq!(rows.len(), 1, "a member returned to Unfiled must ride the next pull");
+        assert_eq!(rows[0].primary_collection_id, None);
     }
 
     #[test]
@@ -1334,7 +1597,7 @@ mod tests {
         crate::commands::tags::add_tag_core(&v.conn, &task_id, "ferrari").unwrap();
         let note_id = make_object(&v.conn, "note", "Untagged");
 
-        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+        let rows = list_since_core(&v.conn, -1, "", 10).unwrap();
 
         let task = rows.iter().find(|o| o.id == task_id).unwrap();
         let tags = task.tags.as_ref().expect("tags must be Some, even if empty");
@@ -1377,7 +1640,7 @@ mod tests {
             )
             .unwrap();
 
-        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+        let rows = list_since_core(&v.conn, -1, "", 10).unwrap();
         let contact = rows.iter().find(|o| o.id == contact_id).unwrap();
         let ext = contact.ext_contact.as_ref().expect("contact ext row must be attached");
         assert_eq!(ext.email.as_deref(), Some("jane@example.com"));
@@ -1397,7 +1660,7 @@ mod tests {
         crate::commands::tags::add_tag_core(&v.conn, &a, "alpha").unwrap();
         crate::commands::tags::add_tag_core(&v.conn, &b, "beta").unwrap();
 
-        let rows = list_since_core(&v.conn, -1, 10).unwrap();
+        let rows = list_since_core(&v.conn, -1, "", 10).unwrap();
         let obj_a = rows.iter().find(|o| o.id == a).unwrap();
         let obj_b = rows.iter().find(|o| o.id == b).unwrap();
         let names_a: Vec<&str> = obj_a.tags.as_ref().unwrap().iter().map(|t| t.name.as_str()).collect();

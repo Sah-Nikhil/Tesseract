@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -161,8 +162,20 @@ function ContentRow({
           onDoubleClick={onOpen}
           title="Click to inspect · double-click to open · drag to a folder, or right-click to move"
         >
+          {/* v0.20.2: an image shows itself. The glyph is a fallback, not a default —
+              `thumbnailPath` is absent for every non-image type and for an image whose
+              attachment hasn't landed yet, and both must still render a row. */}
           <span className="content-row-glyph">
-            <TypeIcon type={object.type} />
+            {object.thumbnailPath ? (
+              <img
+                className="content-row-thumb"
+                src={convertFileSrc(object.thumbnailPath)}
+                draggable={false}
+                alt=""
+              />
+            ) : (
+              <TypeIcon type={object.type} />
+            )}
           </span>
           <div className="content-row-body">
             <div className="content-row-title" style={{ display: "flex", alignItems: "center", gap: 5 }}>

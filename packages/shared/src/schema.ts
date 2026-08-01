@@ -72,6 +72,12 @@ export interface TesseractObject {
   // list_canvas_objects, the sync pull), because cards and the Inspector both show
   // it — see models.rs's note on the bug class that motivated it.
   extBookmark?: { comment: string | null } | null;
+  // v0.20.2: absolute path to this Object's image attachment, for list rows that
+  // draw a thumbnail rather than a type glyph. `image` Objects only, and only on the
+  // paths that feed the Folder view (collection members, tag members, timeline) —
+  // everywhere else it is absent. Pass it through `convertFileSrc` before using it as
+  // an `<img src>`; it is a filesystem path, not a URL.
+  thumbnailPath?: string | null;
 }
 
 // Input for create_object. The Rust core owns id/timestamps/defaults.

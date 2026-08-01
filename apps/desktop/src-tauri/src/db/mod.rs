@@ -39,6 +39,7 @@ const MIGRATION_0008: &str = include_str!("migrations/0008_bookmark_comment.sql"
 const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
+const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -53,10 +54,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, MIGRATION_0009),
     (10, MIGRATION_0010),
     (11, MIGRATION_0011),
+    (12, MIGRATION_0012),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 11;
+pub(crate) const LATEST_VERSION: i64 = 12;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -288,6 +290,45 @@ mod tests {
 
         let colls = columns_of(&v.conn, "collections");
         assert_eq!(colls.last().unwrap().0, "suggest_tags");
+    }
+
+    /// v0.20.2 (ADR-0028): 0012 is additive like 0009/0010, and — unlike 0010 — it
+    /// backfills **nothing**. That is load-bearing: `MAX(modified_at, synced_at)` with
+    /// `synced_at = 0` is exactly `modified_at`, so no existing row's pull watermark
+    /// moves and no phone re-downloads the Vault on upgrade. A migration that "helpfully"
+    /// seeded `synced_at = modified_at` would be a no-op today and would break that
+    /// equivalence the first time anything read the columns apart.
+    #[test]
+    fn v0_20_2_migration_0012_appends_synced_at_and_backfills_nothing() {
+        let before = {
+            let v = TestVault::at_version(11);
+            columns_of(&v.conn, "objects")
+        };
+        let mut v = TestVault::at_version(11);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at) \
+                 VALUES ('o1', 'note', 'capture_stream', 1, 4242)",
+                [],
+            )
+            .unwrap();
+        v.migrate_to(12);
+
+        let after = columns_of(&v.conn, "objects");
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after[..before.len()], before[..], "existing columns keep name, type and order");
+        assert_eq!(after[before.len()].0, "synced_at");
+
+        let (synced, watermark): (i64, i64) = v
+            .conn
+            .query_row(
+                "SELECT synced_at, MAX(modified_at, synced_at) FROM objects WHERE id = 'o1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(synced, 0, "a pre-existing row is not backfilled");
+        assert_eq!(watermark, 4242, "so its pull watermark is still exactly its modified_at");
     }
 
     /// The backfill is the whole risk of 0010: it rewrites `pinned` for every row.
@@ -610,6 +651,19 @@ mod tests {
             |r| r.get::<_, i64>(0),
         )
         .unwrap();
+        // v0.20.2: migration 0012's sync watermark. Zero on every row, and the pull's
+        // expression index must exist under the name `list_since_core` depends on.
+        conn.query_row("SELECT count(*) FROM objects WHERE synced_at = 0", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        let idx: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master \
+                 WHERE type = 'index' AND name = 'idx_objects_sync_watermark'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1, "0012's expression index backs every mobile pull");
         conn.query_row("SELECT count(*) FROM object_embeddings_text", [], |r| r.get::<_, i64>(0)).unwrap();
 
         // v0.9: FTS5 index + search history are usable

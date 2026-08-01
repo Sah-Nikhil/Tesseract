@@ -1590,3 +1590,44 @@ this whole section is unrun.**
 | 7 | **Right-click an image card on the canvas** (not in preview). | The ordinary card menu — file/rename/trash. **No "Copy image".** That is deliberate: the card is about the Object, the preview is about the pixels. |
 | 8 | Repeat 1–3 inside a **Custom Canvas**. | Identical behaviour — both canvases render the same lightbox component now. |
 | 9 | Copy a very large image (10MP+). | Works, no visible freeze. The decode happens in Rust, so nothing crosses the IPC boundary. |
+## Context menu placement (2026-08-01, no version — bug fix)
+
+The two hand-rolled menus (`CardContextMenu` on both Canvas screens, `TextContextMenu`
+in any text field) always opened down-and-right from the click, so one near the bottom
+of the window was drawn past the edge with its last entries unreachable. They now flip.
+`lib/menuPosition.ts`'s eight `v0_20_1` tests settle the arithmetic; **whether a real
+menu lands where it should is only settleable here.**
+
+| # | What to do | Expected |
+|---|---|---|
+| 1 | Right-click a card in the **middle** of the Inbox. | Unchanged: menu's top-left corner sits at the pointer, opening down and to the right. |
+| 2 | Drag a card so it sits near the **bottom** edge, then right-click it. | Menu flips **up**: its *bottom* edge is at the pointer, and every entry — including **Move to Trash** — is fully on screen with an 8px gap to the window edge. This is the reported bug. |
+| 3 | Right-click a card near the **right** edge. | Menu flips **left** — its right edge at the pointer. Vertical behaviour unaffected. |
+| 4 | Right-click a card in the **bottom-right corner**. | Both flips at once; the menu sits up-and-left of the pointer, nothing clipped. |
+| 5 | Repeat 1–4 on a **Custom Canvas** (fewer entries — no Pin). | Same behaviour, and the shorter menu flips at a point correspondingly closer to the edge. |
+| 6 | Select text in a note, right-click near the bottom of the window. | Cut / Copy / Paste / Select all menu flips up the same way. **The selection must survive** — Cut still cuts what was highlighted. |
+| 7 | In the same field, right-click near the bottom with **nothing** selected, then again **with** a selection, at the same spot. | The menu has different entries each time and is correctly positioned **both** times (it re-measures rather than reusing the first fit). |
+| 8 | Watch closely as any menu opens. | No flash of a menu appearing at the wrong place first, and no visible jump into position. |
+| 9 | Resize the window very short (~200px tall), then right-click a card. | Menu is capped to the window height and **scrolls internally** rather than being clipped; entries keep their normal height. |
+| 10 | Right-click a search-history dropdown open in **Search**, and any Folders row. | Untouched — Search's history list is anchored under the input (not pointer-positioned) and Folders uses Radix, which already handled collisions. |
+---
+
+## v0.20.2 — The pull cursor stops being the edit clock (ADR-0028)
+
+The count-parity check is what actually closes this release out; the rest is supporting evidence.
+Have the phone paired and synced before you start.
+
+| # | Step | Expected |
+|---|---|---|
+| 1 | Note the Folder view's sidebar counts (Unfiled + each Collection). Run **Sync** on the phone. Compare against mobile's Browse → Folders. | **Every number matches**, Unfiled included. This is the bug; if it still disagrees, nothing below matters. |
+| 2 | Before doing that, if the counts already disagree from a previous release: run **Sync on the desktop once**, then sync the phone. | They converge. Objects filed before this release need that one Sync run — there is no backfill (KNOWN_ISSUES § v0.20.2). |
+| 3 | Open a Collection on both. | Same Objects, same rows, both directions. |
+| 4 | Note the Timeline's top 5 rows and their dates. Run **Sync** on the desktop. Re-check. | **Order and dates unchanged.** This is the whole reason `synced_at` exists rather than bumping `modified_at` — a Sync run must not reshuffle or re-date the Timeline, Notes, Recent or Search. |
+| 5 | Drag one card into a Collection box on the Inbox. Sync the phone. | The phone's Folder view moves it. The desktop's Timeline does **not** re-date or reorder it. |
+| 6 | Right-click a row in Folders → "Move to…" → another folder. Sync the phone. | Same: membership moves, dates don't. |
+| 7 | Delete a Collection (members → Unfiled). Sync the phone. | The phone's Unfiled count rises by exactly that Collection's member count, and the Collection is gone from its list. |
+| 8 | Merge one Collection into another. Sync the phone. | Members land in the survivor on both devices; counts agree. |
+| 9 | Open a folder containing at least one **image**. | Each image row shows a **28px rounded thumbnail** where the type glyph was. Non-image rows keep their glyph, and every row's title starts at the same x — the glyph and thumbnail share one 28px box. |
+| 10 | Same on the **Tags** tab, and on the **Recent** list on the Folders root pane. | Identical thumbnails — all three render the same `ContentRow`. A screen showing glyphs where another shows pictures means a read path missed `attach_thumbnails`. |
+| 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
+| 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |
