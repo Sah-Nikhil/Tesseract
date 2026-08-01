@@ -1218,9 +1218,9 @@ is had already been made.
 FilterBar's **Tag** chip on both Search and Timeline, and on the Folders **Tags** tab; Sync
 filing produces a card in Insights rather than a silent tag write.
 
-**Code complete** and **GUI-unverified.** `cargo test --lib` is green (317, fourteen new
-`v0_20_3` tests) and clippy is clean. That settles the migration's shape, the opt-out precedence
-and the detector's exclusions — not one click of the Insights card, not one drag. **Desktop
-typecheck and lint have NOT been run** for this phase (worktree has no `node_modules`), so
-`packages/shared/src/schema.ts` and `screens/Insights.tsx` are compile-unverified. See
-`KNOWN_ISSUES.md` § v0.20.3 and `user_test.md` § v0.20.3.
+**Code complete** and **GUI-unverified.** Full gate green — cargo 317 (fourteen new `v0_20_3`)
+/ bun 130, clippy clean, tsc clean on `packages/shared`, `apps/desktop` and `apps/mobile`,
+eslint clean on desktop and shared. That settles the migration's shape, the opt-out precedence
+and the detector's exclusions — not one click of the Insights card, not one drag, and no
+backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.3 and `user_test.md`
+§ v0.20.3.
