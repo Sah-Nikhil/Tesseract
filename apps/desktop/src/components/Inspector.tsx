@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDownLeft, ArrowUpRight, Lightbulb, Link2, Pencil, Pin, PinOff, X } from "lucide-react";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Lightbulb,
+  Link2,
+  Pencil,
+  Pin,
+  PinOff,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,6 +21,7 @@ import {
   useCreateRelationship,
   useDeleteRelationship,
   useObject,
+  useObjectFailedJobs,
   useObjectHasPendingInsight,
   useObjectTags,
   useObjects,
@@ -484,6 +495,7 @@ export default function Inspector({
   const tagsQ = useObjectTags(objectId);
   const allObjectsQ = useObjects();
   const hasPendingInsight = useObjectHasPendingInsight(objectId);
+  const failedJobs = useObjectFailedJobs(objectId);
 
   const createRel = useCreateRelationship(objectId);
   const deleteRel = useDeleteRelationship(objectId);
@@ -598,6 +610,30 @@ export default function Inspector({
       </header>
 
       <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
+        {/* v0.20.4: first, because it explains behaviour the rest of the panel would
+            otherwise make look like a mystery — an Object whose embedding failed is
+            invisible to Sync entirely (it INNER JOINs object_embeddings_text), so it
+            gets no tags and lands in no Collection while appearing perfectly normal
+            here. Absent for the overwhelming majority of Objects. */}
+        {!!failedJobs.data?.length && (
+          <div className={cn(panelCard, "border-warn/40 bg-warn/5 p-3")}>
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-warn">
+              <TriangleAlert size={13} /> Background work failed
+            </div>
+            <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
+              {failedJobs.data.map((j) => (
+                <li key={j.id} className="text-[11.5px] leading-[1.45]">
+                  <span className="text-muted-foreground">{j.jobType}: </span>
+                  {j.lastError ?? "reason not recorded"}
+                </li>
+              ))}
+            </ul>
+            <p className="m-0 mt-1.5 text-[11px] text-muted-foreground/80">
+              Settings → Job queue can retry these.
+            </p>
+          </div>
+        )}
+
         {/* Dates and pinning share one card because they answer the same question —
             "what is the state of this Object?" — and a 320px rail cannot afford a
             heading over every two rows. */}

@@ -18,6 +18,20 @@ const IDLE_KILL_MS: u64 = 120_000;
 /// An 8B model can take a while to load from disk (was 240 × 500ms).
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Cap on a caption's generated length (v0.20.3).
+///
+/// `CAPTION_PROMPT` asks for "1-2 factual sentences" and nothing enforced it:
+/// llama-server's `n_predict` defaults to unbounded, so a VLM that falls into a
+/// repetition loop generates until the 4096-token context is full. One screenshot in
+/// a real Vault produced a **21,493-character** caption — the same sentence 168
+/// times — which then became that Object's embed input and made its `embed_text` job
+/// fail permanently. 256 tokens is several times the two sentences we ask for.
+///
+/// Deliberately **not** applied to `complete_json`: that path is grammar-constrained
+/// and a mid-object cut would produce invalid JSON, turning a bounded overrun into a
+/// parse error. The schema is what bounds it there.
+const CAPTION_MAX_TOKENS: u32 = 256;
+
 pub struct LlamaChat {
     server: LlamaServer,
     client: reqwest::Client,
@@ -57,7 +71,12 @@ impl LlamaChat {
         }
     }
 
-    async fn chat(&self, messages: serde_json::Value, schema: Option<&str>) -> Result<String, String> {
+    async fn chat(
+        &self,
+        messages: serde_json::Value,
+        schema: Option<&str>,
+        max_tokens: Option<u32>,
+    ) -> Result<String, String> {
         let base = self.server.endpoint().await?;
         self.server.touch().await;
 
@@ -68,6 +87,9 @@ impl LlamaChat {
             // /no_think prefix in the system prompts is the belt to this suspender.
             "chat_template_kwargs": { "enable_thinking": false }
         });
+        if let Some(n) = max_tokens {
+            body["max_tokens"] = serde_json::json!(n);
+        }
         if let Some(s) = schema {
             let schema_val: serde_json::Value =
                 serde_json::from_str(s).map_err(|e| format!("bad schema constant: {e}"))?;
@@ -106,7 +128,7 @@ impl LlamaChat {
             { "role": "system", "content": system },
             { "role": "user", "content": user }
         ]);
-        let text = self.chat(messages, Some(schema)).await?;
+        let text = self.chat(messages, Some(schema), None).await?;
         serde_json::from_str(text.trim())
             .map_err(|e| format!("model returned non-JSON despite schema: {e}: {text}"))
     }
@@ -120,7 +142,7 @@ impl LlamaChat {
                 { "type": "text", "text": prompt }
             ] }
         ]);
-        self.chat(messages, None).await
+        self.chat(messages, None, Some(CAPTION_MAX_TOKENS)).await
     }
 
     pub async fn kill_if_idle(&self) {

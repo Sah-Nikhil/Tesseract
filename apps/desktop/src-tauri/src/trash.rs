@@ -339,17 +339,15 @@ pub async fn drain_pending_purge(app: &AppHandle) -> Result<PurgeSummary, String
     let Some(job_id) = job_id else { return Ok(PurgeSummary::default()) };
     let Some(vault) = state.vault.lock().unwrap().clone() else { return Ok(PurgeSummary::default()) };
 
+    // v0.20.4: was a third copy of the attempts/`failed` SQL. Routed through the
+    // single writer so a purge that cannot delete a file says which one.
     match run_purge_pass(conn, &vault) {
         Ok(summary) => {
-            let _ = conn.execute("UPDATE sync_jobs SET status='done' WHERE id=?1", [&job_id]);
+            crate::jobs::mark(conn, &job_id, Ok(()));
             Ok(summary)
         }
         Err(e) => {
-            let _ = conn.execute(
-                "UPDATE sync_jobs SET attempts = attempts + 1, \
-                 status = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'pending' END WHERE id = ?1",
-                params![job_id, crate::sync::config::MAX_ATTEMPTS],
-            );
+            crate::jobs::mark(conn, &job_id, Err(format!("the Trash purge failed: {e}")));
             Err(e)
         }
     }

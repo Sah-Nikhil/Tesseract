@@ -277,6 +277,37 @@ export const usePendingInsightsCount = () =>
     refetchInterval: 30_000, // badge (D9) — cheap poll, no toast/push infra this phase
   });
 
+/**
+ * v0.20.4: the rail's failed-job badge. Deliberately NOT gated on the
+ * `notifyJobFailures` setting — switching notifications off means "stop
+ * interrupting me", not "stop telling me", and this is the passive half.
+ *
+ * Same 30s cadence as the Insights badge; the query is a partial-index count over
+ * the rare `failed` state, so it costs nothing on a healthy Vault.
+ */
+export const useFailedJobsCount = () =>
+  useQuery({
+    queryKey: ["failedJobsCount"],
+    queryFn: async () => (await api.failedJobs()).length,
+    refetchInterval: 30_000,
+  });
+
+/**
+ * v0.20.4: the failed jobs belonging to one Object — the Inspector's warning row.
+ *
+ * Its own query rather than a filter over `useFailedJobsCount`, because the Inspector
+ * needs the reason text and the badge needs only a number; making the badge fetch
+ * every error string on a 30s poll to serve a panel that is usually closed is the
+ * wrong trade. No polling here: the panel is opened deliberately, and the
+ * `JOBS_FAILED_EVENT` listener invalidates it when anything changes.
+ */
+export const useObjectFailedJobs = (objectId: string | null) =>
+  useQuery({
+    queryKey: ["failedJobsForObject", objectId],
+    queryFn: () => api.failedJobsForObject(objectId as string),
+    enabled: !!objectId,
+  });
+
 // §5.3: approving/dismissing removes the card optimistically; errors restore it.
 const optimisticallyRemove = async (qc: QueryClient, id: string) => {
   await qc.cancelQueries({ queryKey: ["insights"] });
