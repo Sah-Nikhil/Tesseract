@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { useMenuFit } from "../lib/menuPosition";
 import "../ctx-menu.css";
 
 /**
@@ -128,6 +129,11 @@ export default function TextContextMenu() {
     };
   }, [menu, close]);
 
+  // v0.20.1: same viewport-flip as the canvas card menu. Called before the early
+  // return below because it holds hooks — with the menu closed there is no element
+  // to measure, so it is inert until one is rendered.
+  const { ref, style } = useMenuFit(menu?.x ?? 0, menu?.y ?? 0);
+
   if (!menu) return null;
 
   // `execCommand` for every mutation, deliberately: it is the only way to edit a
@@ -158,8 +164,9 @@ export default function TextContextMenu() {
 
   return (
     <div
+      ref={ref}
       className="ctx-menu"
-      style={{ left: menu.x, top: menu.y }}
+      style={style}
       // preventDefault, not just stopPropagation: a pointerdown inside the menu would
       // otherwise blur the field and collapse the selection the menu is about to act
       // on, so Cut and Copy would silently operate on nothing.

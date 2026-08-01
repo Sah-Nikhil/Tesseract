@@ -1,4 +1,5 @@
 import type { CanvasObject } from "@tesseract/shared";
+import { useMenuFit } from "../lib/menuPosition";
 import "../ctx-menu.css";
 
 /**
@@ -52,12 +53,13 @@ export default function CardContextMenu({
     onClose();
   };
 
+  // v0.20.1: flips up/left rather than running off the window. A card near the
+  // bottom of the viewport is exactly where you right-click to trash it, and the
+  // raw click point put Inspector and Move to Trash below the edge.
+  const { ref, style } = useMenuFit(menu.x, menu.y);
+
   return (
-    <div
-      className="ctx-menu"
-      style={{ left: menu.x, top: menu.y }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <div ref={ref} className="ctx-menu" style={style} onPointerDown={(e) => e.stopPropagation()}>
       <button onClick={run(onOpen)}>{openLabel(o.type)}</button>
 
       {/* v0.19.1 (ADR-0023): pinning means two different things depending on where
