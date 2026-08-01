@@ -1161,3 +1161,117 @@ jest 108, six new `v0_20_2` tests) and typecheck / lint / clippy pass. That sett
 arithmetic and the migration's shape, not the two screens. **Already-drifted rows do not repair
 themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md` § v0.20.2,
 `user_test.md` § v0.20.2, `mobile_test.md` § v0.20.2.
+
+## v0.20.3 — An Object too long to embed (2026-08-01)
+
+*Reported as "there is a failing embed text job on desktop, it keeps on failing". It did, and it
+always would have: nothing in the pipeline bounded either end of the text it handed the
+embedder. Diagnosed against the live Vault and reproduced against the real
+embeddinggemma-300M — the errors quoted here are the model's, not a guess.*
+
+- [x] **`-c` was never the limit — the physical batch was.** The embedding slot spawned with
+  `-c 2048` and left `-b`/`-ub` at llama.cpp's default **512**. A pooled embedding model is
+  non-causal, so the whole sequence has to sit in one physical batch, and anything longer comes
+  back `500 input (N tokens) is too large to process. increase the physical batch size (current
+  batch size: 512)`. Three quarters of the context we were asking for was unreachable, and
+  **any Object over ~2000 characters could never be embedded** — a long note, a PDF's extracted
+  text, a long transcript. Both flags now come from one `EMBED_UBATCH` constant so they cannot
+  drift apart again
+- [x] **A hard character cap at the one choke point** — `EMBED_MAX_CHARS` (4000) is applied in
+  `TextEmbedder::embed_with_prefix`, which every embedding call in the app passes through,
+  including `embed_query`. Deliberately **not** in `jobs::embed_input_for`: that same string is
+  also written to `objects.content_text` for FTS5 (v0.9 D1), so capping there would quietly
+  shorten the *search* index to the embedder's limit. A tail that doesn't fit is dropped, not
+  chunked-and-averaged — one Object is one vector everywhere in this codebase, and
+  mean-of-chunks is a different retrieval model, not a bigger ceiling
+- [x] **The caption that caused it is now bounded too** — `CAPTION_PROMPT` asks for "1-2 factual
+  sentences" and nothing enforced it, because llama-server's `n_predict` defaults to unbounded.
+  A screenshot in the live Vault came back as **21,493 characters: the same sentence 168 times**,
+  the model having generated until its 4096-token context filled. That caption became the
+  Object's embed input. `caption()` now sends `max_tokens: 256`; `complete_json` deliberately
+  sends none, because a grammar-constrained response cut mid-object is invalid JSON — a bounded
+  overrun would become a parse error
+- [x] **The error carries the model's own words now** — the 500 handler formatted only the status
+  code and discarded the body, which is the entire reason a permanently-failing job needed a
+  database dig instead of one log line
+- [x] **Not a new failure mode, a newly-*reached* one** — the guard rails from v0.19.5 all worked
+  exactly as designed: the job failed alone, marked itself failed, and the other phases ran. The
+  vault's next-largest Object is 1,021 characters, so this one image was the first thing ever to
+  cross the line
+
+**Exit criteria:** Settings → Job queue → Retry failed clears the failed `embed_text` job and it
+stays cleared, a note longer than 2000 characters embeds, and no caption is ever tens of
+thousands of characters again.
+
+**Code complete.** `cargo test --lib` is green (306, three new `v0_20_3` tests) and clippy adds no
+warning in the touched files. The TypeScript half of the gate — `bun run typecheck`, `bun run
+lint`, `bun test`, `jest` — was **not run**: this change is Rust and Markdown only, and the
+worktree it was made in has no `node_modules`. Run it from the main checkout before release.
+
+The *mechanism*, though, is verified end to end rather than by suite alone: the
+failing input was replayed against a live embeddinggemma-300M before the fix (500, `3983 tokens`)
+and after (HTTP 200, one 768-dim vector; a full 16-item batch containing it also 200; 8000
+uncapped characters, which used to fail, now 200). What is **not** verified is the app doing it —
+no Tesseract build has been launched, and the caption cap has not been watched producing a real
+caption. See `KNOWN_ISSUES.md` § v0.20.3, `user_test.md` § v0.20.3.
+
+## v0.20.4 — A failed job says why, and says it unprompted (ADR-0029)
+
+*The follow-on from v0.20.3, and the more important half. That phase fixed one bug;
+this one is about the fact that the bug was invisible for days. Prompted by the
+observation that the only thing standing between that failure and never noticing it
+was the user happening to open a Settings sub-screen and read a table.*
+
+- [x] **A failure cannot be recorded without a reason** — `jobs::mark` takes
+  `Result<(), String>` instead of `ok: bool`, so there is no way to spell "this
+  failed" that doesn't carry the text. Every failure site already *had* the error:
+  eight of them read `Err(_) => mark(conn, &job_id, false)` and dropped it. Recovering
+  what llama-server had already told us cost a database dig and a replay against a
+  live model
+- [x] **One writer, not three** — `insights/mod.rs` and `trash.rs` each carried their
+  own copy of the attempts/`failed` SQL. Both now route through `jobs::mark`, so the
+  reason cannot be recorded in two places and forgotten in the third. Same shape as
+  `write_vec_row` (ADR-0025) and `densify_quick_open` (v0.20)
+- [x] **`sync_jobs.last_error` + `last_failed_at`** (migration 0013), capped at
+  `ERROR_MAX_CHARS` — the cap is the direct lesson of v0.20.3, where unbounded model
+  text reached somewhere that assumed it was short. No backfill: a job that failed
+  before this version reads "reason not recorded", which is true
+- [x] **Cleared by success, and only by success** — it deliberately survives the move
+  back to `pending` that "Retry failed" and the launch auto-retry perform. Wiping it
+  there blanks the badge and leaves the Job queue describing a job it can no longer
+  explain, which is the whole thing being fixed. There is a test
+- [x] **A badge on the Settings rail entry** — `--warn`, not `--primary`: the same
+  shape as the Insights badge but not the same meaning, since that one counts
+  suggestions waiting for you and this one means something is broken. Ungated by
+  design
+- [x] **A notification when a drain leaves new failures behind**, gated on the new
+  `notifyJobFailures` config field (default **on** — shipping it off would preserve
+  the exact silence being fixed). Follows `tray::report_sync`'s contract exactly: OS
+  notification when the window is hidden, in-app toast when it is visible, **never
+  both**, with a `notified` flag in the payload because a hidden window still runs its
+  webview and would otherwise leave a stale toast waiting
+- [x] **The count is new failures from that pass, never the running total** — a total
+  re-announces the same dead job every drain, which teaches you to ignore the channel
+- [x] **Settings → Job queue lists what failed and why**, with the Object's name and
+  the time. The existing table is `GROUP BY job_type, status` and structurally cannot
+  say more than `embed_text | failed | 1`
+- [x] **The Inspector says so on the Object itself** — this matters more than it
+  sounds: an Object with no embedding is absent from Sync's `INNER JOIN` entirely, so
+  it silently gets no tags and joins no Collection while looking perfectly normal
+- [x] **Failed jobs are retried once per launch** (D3) — argued against and then
+  adopted, because the objection ("re-running doomed work hides the symptom") holds
+  only while nothing can see the symptom. With the reason recorded and the badge
+  present, a job that fails again is loud. Once per Vault open, **never on a timer**
+
+**Exit criteria:** a job that fails for good produces a badge you can't miss and a
+sentence saying why, from the Job queue and from the Object's own Inspector; and the
+next v0.20.3 is diagnosed by reading one line rather than by copying the Vault out.
+
+**Code complete**, GUI-unverified, and this phase is *entirely* GUI. `cargo test --lib`
+is green (311, five new `v0_20_4` tests) and clippy adds no warning in the touched
+files — but that settles the `mark`/retry/cap arithmetic and nothing else. **The
+TypeScript gate was not run** (`typecheck`, `lint`, `bun test`, `jest`): the worktree
+has no `node_modules` and installing one there is off the table, so every frontend
+change here — the badge, the toast, the two Settings cards, the Inspector row — is
+unchecked by even a compiler. Run the TS half from the main checkout before trusting
+any of it. See `KNOWN_ISSUES.md` § v0.20.4, `user_test.md` § v0.20.4.

@@ -299,6 +299,8 @@ pub fn run() {
             backup::list_removable_drives,
             commands::system::queue_summary,
             commands::system::retry_failed_jobs,
+            commands::system::failed_jobs,
+            commands::system::failed_jobs_for_object,
             obsidian::import_obsidian_vault,
         ])
         .run(tauri::generate_context!())

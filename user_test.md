@@ -1631,3 +1631,45 @@ Have the phone paired and synced before you start.
 | 10 | Same on the **Tags** tab, and on the **Recent** list on the Folders root pane. | Identical thumbnails — all three render the same `ContentRow`. A screen showing glyphs where another shows pictures means a read path missed `attach_thumbnails`. |
 | 11 | An image whose file is missing or still importing. | Row still renders (falls back to the glyph). No broken-image icon, no blank row. |
 | 12 | A folder holding a PDF. | PDF keeps its glyph — the thumbnail is filtered to `image/*` so a PDF can never land in an `<img>`. |
+
+## v0.20.3 — An Object too long to embed
+
+Needs the AI models installed and a Vault with the failing job in it. Steps 1–3 settle the
+report; 4–6 settle the ceiling that was actually raised; 7 settles the cause.
+
+| # | Step | Expect |
+|---|---|---|
+| 1 | Settings → Job queue, before anything else. | A `failed` `embed_text` row (1 in the reference Vault). Note the count. |
+| 2 | Click **Retry failed**, then **Sync**. | The failed count goes to 0 and **stays** 0 after the drain — previously it returned to 1 every time. |
+| 3 | Open the image that was failing (the folders/tags screenshot) → Inspector. | It now has an AI summary/tags where it had none. Its caption is still the old 21,493-character repetition — the fix is forward-only, see KNOWN_ISSUES § v0.20.3. |
+| 4 | Make a note of **more than 2000 characters** (paste a few pages of text), wait for the drain. | Job queue shows no new `failed` row. Before this version that note could never embed. |
+| 5 | Run **Sync** with that long note present. | It is counted in `embedded` and lands in a Collection or in `loose` — not silently absent. An un-embedded Object is invisible to Sync entirely (v0.19.5). |
+| 6 | Search for a phrase from **the first page** of that long note, then one from its **last** page. | First hits. Last may not — only the first 4000 characters are embedded. FTS5 still indexes the whole note, so a literal search should still find it; a *semantic* miss on the tail is expected. |
+| 7 | Capture a new screenshot to the Inbox and let it caption. | Caption is 1–2 sentences. Nothing near the old 21k. Check the Inspector rather than the card, which truncates for display anyway. |
+| 8 | Watch the console/log on any embedding failure you can provoke. | The line now carries llama-server's own message (`input (N tokens) is too large…`), not a bare `returned 500`. |
+
+## v0.20.4 — A failed job says why (ADR-0029)
+
+**Nothing in this phase has been rendered, and the TypeScript was never compiled.**
+Steps 1–2 are therefore load-bearing: if the app doesn't start or Settings is blank,
+stop and read the console rather than continuing down the list.
+
+The easiest way to manufacture a failure is to delete/rename the embedding model
+(Settings → AI models) so `embed_text` fails, or to rename an image's file inside
+`{vault}\attachments\` so its `caption` job can't read it.
+
+| # | Step | Expect |
+|---|---|---|
+| 1 | Launch the app. | It starts. The rail renders. No white screen — a TS error in `App.tsx` would take the whole app, not just the badge. |
+| 2 | Open Settings → Job queue. | The existing counts table still renders, plus a new "Notify me when a job fails" card. No blank panel. |
+| 3 | Provoke a failure (see above), then Sync and wait for the drain. | The job burns three attempts and lands in `failed`. |
+| 4 | Look at the rail without opening anything. | An amber count badge on the **Settings** icon. This is the whole point of the phase — if it isn't there, nothing else matters. |
+| 5 | With the window **visible**, provoke another failure. | A toast, and **no** Windows notification. Never both. |
+| 6 | Close to tray (✕ with close-to-tray on), provoke another. | A Windows notification, and **no** toast waiting when you reopen the window. |
+| 7 | Settings → Job queue → "Notify on job failure" **off**, provoke another. | No toast, no notification — but the badge still appears and the list still grows. Off means "stop interrupting", not "stop telling". |
+| 8 | Read the "Failed jobs" card. | One row per failure: job type, the Object's name, the time, and llama-server's actual sentence — not `returned 500`. |
+| 9 | Click the failing Object → Inspector. | An amber "Background work failed" block at the **top** of the panel, above Created/Modified, with the same reason. |
+| 10 | Press "Retry failed jobs". | Count goes to 0, badge clears. Re-open the Job queue while it retries: the **reason is still shown** — it is cleared by success only. |
+| 11 | Undo the sabotage (restore the model/file), Sync again. | Job succeeds, reason disappears, badge gone. |
+| 12 | Re-sabotage, let it fail, quit the app fully, relaunch. | The job is retried once automatically on launch — Job queue shows it back at `pending`/`running` without you pressing anything, then failing again with its reason intact. |
+| 13 | An Object with no failures. | No warning block in its Inspector, no layout shift. This is the case that will be true 99% of the time. |

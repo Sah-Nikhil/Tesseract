@@ -924,6 +924,7 @@ function QueueInspectorSection() {
     try {
       await api.retryFailedJobs();
       await qc.invalidateQueries({ queryKey: ["queueSummary"] });
+      await qc.invalidateQueries({ queryKey: ["failedJobs"] });
     } finally {
       setBusy(false);
     }
@@ -943,6 +944,17 @@ function QueueInspectorSection() {
     } finally {
       setRetagBusy(false);
     }
+  };
+
+  // v0.20.4: the reasons. `queueSummary` is GROUP BY job_type/status and can only
+  // ever say `embed_text | failed | 1` — which is exactly what it said while one job
+  // failed on every drain for days (v0.20.3).
+  const failed = useQuery({ queryKey: ["failedJobs"], queryFn: api.failedJobs, refetchInterval: 5000 });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+
+  const setNotify = async (on: boolean) => {
+    await api.updateSettings({ notifyJobFailures: on });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
   };
 
   const hasFailed = summary.data?.some((r) => r.status === "failed" && r.count > 0);
@@ -982,6 +994,60 @@ function QueueInspectorSection() {
           )}
         </div>
       )}
+
+      {/* v0.20.4: what actually failed, and why. The table above is counts by
+          type/status — it could say `embed_text | failed | 1` and nothing more,
+          which is all anyone had while one job failed on every drain for days. */}
+      {!!failed.data?.length && (
+        <div className={cn(settingsCard, "mt-3")}>
+          <SectionHeading>Failed jobs</SectionHeading>
+          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
+            These gave up after repeated attempts. Tesseract retries them once automatically the
+            next time it starts.
+          </p>
+          <ul className="m-0 list-none space-y-2 p-0">
+            {failed.data.map((j) => (
+              <li key={j.id} className="border-t border-border pt-2 text-xs first:border-t-0 first:pt-0">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-medium">{j.jobType}</span>
+                  {j.objectTitle && (
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                      {j.objectTitle}
+                    </span>
+                  )}
+                  {j.lastFailedAt && (
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {new Date(j.lastFailedAt).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+                {/* A pre-v0.20.4 failure genuinely has no recorded reason. Say that
+                    rather than inventing one. */}
+                <div className="mt-0.5 text-[11px] break-words text-warn">
+                  {j.lastError ?? "Reason not recorded — this job failed before Tesseract kept them."}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className={cn(settingsCard, "mt-3")}>
+        <SectionHeading>Notify me when a job fails</SectionHeading>
+        <p className="m-0 mb-2.5 text-xs text-muted-foreground">
+          A system notification when background work gives up for good. Only fires when the window
+          isn't showing — otherwise you get a toast instead, never both. Turning this off stops the
+          interruption; the badge on Settings stays either way.
+        </p>
+        <label className="flex items-center gap-2.5 text-[13px]">
+          <Switch
+            checked={settings.data?.notifyJobFailures ?? true}
+            disabled={!settings.data}
+            onCheckedChange={(checked) => void setNotify(checked)}
+          />
+          Notify on job failure
+        </label>
+      </div>
 
       {/* v0.19.6: recovery for the tag pass corrected in this release. Destructive to
           AI-applied tags only, so it lives behind its own confirm rather than in the
