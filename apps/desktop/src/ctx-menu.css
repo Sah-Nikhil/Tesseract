@@ -21,9 +21,17 @@
   padding: 4px;
   display: flex;
   flex-direction: column;
+  /* v0.20.1: `lib/menuPosition.ts` sets an inline `max-height` when the window is
+     genuinely shorter than the menu (it equals the menu's own height otherwise, so
+     this never engages in the normal case). Without the scroll the cap would clip
+     the last entries — the same unreachable-item bug it exists to fix. */
+  overflow-y: auto;
 }
 .ctx-menu button {
   border: none;
+  /* A column flex container shrinks its children to fit a capped height; entries
+     must keep their own height and scroll instead. */
+  flex: none;
   background: none;
   text-align: left;
   padding: 7px 10px;

@@ -1571,6 +1571,26 @@ Check every row in **both** light and dark. Delete the three files once this is 
 | 14 | Drag the seek bar; then open a memo with no duration yet. | Seek bar is 4px tall, accent-coloured, draggable. When disabled it is half-faded with a normal cursor. (This is the one rule still in CSS — if it looks unstyled, the selector rewrite broke.) |
 | 15 | Play a memo in Memo View, then navigate away mid-play. | Audio stops. Play in two places at once: only one plays. |
 
+## Context menu placement (2026-08-01, no version — bug fix)
+
+The two hand-rolled menus (`CardContextMenu` on both Canvas screens, `TextContextMenu`
+in any text field) always opened down-and-right from the click, so one near the bottom
+of the window was drawn past the edge with its last entries unreachable. They now flip.
+`lib/menuPosition.ts`'s eight `v0_20_1` tests settle the arithmetic; **whether a real
+menu lands where it should is only settleable here.**
+
+| # | What to do | Expected |
+|---|---|---|
+| 1 | Right-click a card in the **middle** of the Inbox. | Unchanged: menu's top-left corner sits at the pointer, opening down and to the right. |
+| 2 | Drag a card so it sits near the **bottom** edge, then right-click it. | Menu flips **up**: its *bottom* edge is at the pointer, and every entry — including **Move to Trash** — is fully on screen with an 8px gap to the window edge. This is the reported bug. |
+| 3 | Right-click a card near the **right** edge. | Menu flips **left** — its right edge at the pointer. Vertical behaviour unaffected. |
+| 4 | Right-click a card in the **bottom-right corner**. | Both flips at once; the menu sits up-and-left of the pointer, nothing clipped. |
+| 5 | Repeat 1–4 on a **Custom Canvas** (fewer entries — no Pin). | Same behaviour, and the shorter menu flips at a point correspondingly closer to the edge. |
+| 6 | Select text in a note, right-click near the bottom of the window. | Cut / Copy / Paste / Select all menu flips up the same way. **The selection must survive** — Cut still cuts what was highlighted. |
+| 7 | In the same field, right-click near the bottom with **nothing** selected, then again **with** a selection, at the same spot. | The menu has different entries each time and is correctly positioned **both** times (it re-measures rather than reusing the first fit). |
+| 8 | Watch closely as any menu opens. | No flash of a menu appearing at the wrong place first, and no visible jump into position. |
+| 9 | Resize the window very short (~200px tall), then right-click a card. | Menu is capped to the window height and **scrolls internally** rather than being clipped; entries keep their normal height. |
+| 10 | Right-click a search-history dropdown open in **Search**, and any Folders row. | Untouched — Search's history list is anchored under the input (not pointer-positioned) and Folders uses Radix, which already handled collisions. |
 ---
 
 ## v0.20.2 — The pull cursor stops being the edit clock (ADR-0028)
