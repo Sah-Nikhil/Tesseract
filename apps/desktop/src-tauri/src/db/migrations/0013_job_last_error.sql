@@ -1,0 +1,54 @@
+-- Migration 0013 — A failed job says why (v0.20.4). user_version 12 -> 13.
+--
+-- ============================================================================
+-- The bug
+-- ============================================================================
+-- `sync_jobs` recorded that a job failed and nothing about why. `mark()` took a
+-- `bool`, so every failure site in the drain looked like this:
+--
+--     Err(_) => mark(conn, &job_id, false)
+--
+-- The underscore is the defect. The error text existed at the moment of failure
+-- in every one of those branches and was discarded on the spot.
+--
+-- What that cost, concretely: in v0.20.3 one `embed_text` job failed on every
+-- drain for days. The queue could say `embed_text | failed | 1` and nothing more.
+-- Finding the cause meant copying the live Vault out, querying it by hand, and
+-- then booting a real llama-server to replay the input — to recover a sentence
+-- the server had already produced and handed us:
+--
+--     input (3983 tokens) is too large to process.
+--     increase the physical batch size (current batch size: 512)
+--
+-- One column would have made that a five-second read.
+--
+-- ============================================================================
+-- What this adds
+-- ============================================================================
+-- `last_error`     — the failure text, capped by jobs::ERROR_MAX_CHARS at the
+--                    write site. Capping it is not fussiness: v0.20.3 was caused
+--                    by unbounded model text reaching a place that assumed it was
+--                    short, and a rusqlite error carrying a full SQL statement is
+--                    the same shape of surprise.
+-- `last_failed_at` — epoch ms of the most recent failure. Distinguishes "failed
+--                    ten minutes ago" from "failed in March and nobody looked",
+--                    and gives the Settings list something to order by.
+--
+-- Both are NULL for a job that has never failed, and `last_error` is cleared on
+-- success so a job that recovers stops carrying a stale reason. It deliberately
+-- SURVIVES a retry: "Retry failed" and the launch auto-retry both move the row
+-- back to `pending`, and if the reason were wiped there the badge would flash
+-- clean and the Job queue would forget what it was retrying. It is cleared by
+-- success, and only by success.
+--
+-- No backfill. Existing `failed` rows keep NULL and read as "failed, reason not
+-- recorded" — truthful, since it never was. Seeding a placeholder string would
+-- put words in the pipeline's mouth about failures that predate it.
+
+ALTER TABLE sync_jobs ADD COLUMN last_error TEXT;
+ALTER TABLE sync_jobs ADD COLUMN last_failed_at INTEGER;
+
+-- The Settings list and the rail badge both ask "what is failed, newest first".
+-- Partial index: `failed` is the rare state, and the common queue reads
+-- (`claim`'s WHERE status = 'pending') must not pay for this one.
+CREATE INDEX idx_sync_jobs_failed ON sync_jobs(last_failed_at DESC) WHERE status = 'failed';

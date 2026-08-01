@@ -273,8 +273,15 @@ CREATE TABLE sync_jobs (
   job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash','fetch_link_preview')),  -- v0.17: 'fetch_link_preview' is pre-declared by 0007_custom_canvas.sql but NOT yet enqueued anywhere — sub-phase v0.17.2 (locally cached link previews) is its only consumer. Declared early so that phase needs no second rebuild of this table. CHECK kept: job types never cross a network boundary, so this catches a typo'd enqueue without any of the wedge risk that removed objects.type's CHECK.
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
   attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  last_error     TEXT,                     -- v0.20.4 (migration 0013, ADR-0029): why the last attempt failed, capped at `jobs::ERROR_MAX_CHARS`. Written ONLY by `jobs::mark`, which takes a `Result` rather than a `bool` so a failure cannot be recorded without one. Cleared by SUCCESS ONLY — it deliberately survives the move back to `pending` that "Retry failed" and the launch auto-retry perform, because wiping it there blanks the rail badge and leaves the Job queue describing a job it can no longer explain. NULL on a job that failed before v0.20.4: not backfilled, because the reason genuinely was not kept
+  last_failed_at INTEGER                   -- v0.20.4: epoch ms of the most recent failure. Distinguishes "failed ten minutes ago" from "failed in March and nobody looked", and orders the Settings list
 );
+
+-- v0.20.4: the Settings list and the rail badge both ask "what is failed, newest
+-- first". Partial, because `failed` is the rare state and `claim`'s hot
+-- `WHERE status = 'pending'` read must not pay for it.
+CREATE INDEX idx_sync_jobs_failed ON sync_jobs(last_failed_at DESC) WHERE status = 'failed';
 
 -- v0.4: at most one pending job per (object, type) — repeated saves replace rather than stack
 CREATE UNIQUE INDEX idx_sync_jobs_dedup ON sync_jobs(object_id, job_type) WHERE status = 'pending';

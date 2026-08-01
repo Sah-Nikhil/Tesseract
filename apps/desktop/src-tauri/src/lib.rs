@@ -224,6 +224,7 @@ pub fn run() {
             commands::attachments::list_attachments,
             commands::attachments::copy_image_to_clipboard,
             commands::canvas::get_inbox,
+            commands::canvas::next_spawn_spot,
             commands::canvas::list_canvas_objects,
             commands::canvas::list_collections,
             commands::canvas::update_object_position,
@@ -299,6 +300,8 @@ pub fn run() {
             backup::list_removable_drives,
             commands::system::queue_summary,
             commands::system::retry_failed_jobs,
+            commands::system::failed_jobs,
+            commands::system::failed_jobs_for_object,
             obsidian::import_obsidian_vault,
         ])
         .run(tauri::generate_context!())

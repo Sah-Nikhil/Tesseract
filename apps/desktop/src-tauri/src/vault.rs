@@ -171,6 +171,16 @@ pub struct VaultConfig {
     /// set up yet. Enabling Phone sync is the moment that sentence becomes true.
     #[serde(default)]
     pub close_to_tray_prompt_shown: bool,
+    /// v0.20.4: notify when a background job fails for good.
+    ///
+    /// App behaviour, so it lives here and not in the OS (ADR-0026) — contrast
+    /// launch-at-startup, which has deliberately no field at all. Defaults to
+    /// **on**: the entire point of the phase is that a permanently-failed job used
+    /// to be invisible, and shipping the fix switched off would preserve exactly the
+    /// silence being fixed. `serde(default)` makes an upgrading config read `false`,
+    /// so `default_notify_job_failures` supplies the true default instead.
+    #[serde(default = "default_notify_job_failures")]
+    pub notify_job_failures: bool,
 }
 
 fn default_server_port() -> u16 {
@@ -190,6 +200,13 @@ fn default_fetch_link_previews() -> bool {
 }
 
 fn default_suggest_tags_for_filed() -> bool {
+    true
+}
+
+/// v0.20.4: notify on a permanently-failed background job. Default **on** — see
+/// `VaultConfig::notify_job_failures` for why shipping this off would preserve the
+/// exact silence the phase exists to end.
+fn default_notify_job_failures() -> bool {
     true
 }
 
@@ -296,6 +313,9 @@ pub struct SettingsPatch {
     /// v0.19.7 D2b: written by FirstRun and by the first-Phone-sync-enable prompt.
     #[serde(default)]
     pub close_to_tray_prompt_shown: Option<bool>,
+    /// v0.20.4: see `VaultConfig::notify_job_failures`.
+    #[serde(default)]
+    pub notify_job_failures: Option<bool>,
 }
 
 #[tauri::command]
@@ -344,6 +364,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     if let Some(v) = patch.close_to_tray_prompt_shown {
         cfg.close_to_tray_prompt_shown = v;
     }
+    if let Some(v) = patch.notify_job_failures {
+        cfg.notify_job_failures = v;
+    }
     write_config(&app, &cfg)?;
 
     // D1: toggling (or port-changing while on) drives the server lifecycle.
@@ -367,6 +390,11 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), Strin
     // v0.5 §5.7: enqueue enrichment for the existing corpus (idempotent — jobs are
     // condition-guarded and deduped; drained opportunistically in the background).
     crate::jobs::enqueue_backlog(&conn).map_err(|e| e.to_string())?;
+    // v0.20.4: give last session's failed jobs one more go. Deliberately here, on
+    // Vault open, rather than on a timer — see `retry_failed_on_launch` for why a
+    // repeating version would be the wrong shape. The failure reason survives the
+    // reset, so anything that fails again is still visible and still explained.
+    let _ = crate::jobs::retry_failed_on_launch(&conn);
     // v0.7 D1: app-start trigger — enqueue an Insights scan if the last one is stale.
     let _ = crate::insights::maybe_enqueue_on_start(&conn);
     // v0.8.5 D6: ditto for the Trash purge.
@@ -468,6 +496,7 @@ pub fn choose_vault(
         // so in practice macOS is never asked. Correct for now: ✕ there still quits
         // (ADR-0026), so there is nothing to ask about until phase 3.
         close_to_tray_prompt_shown: false,
+        notify_job_failures: default_notify_job_failures(),
     };
     write_config(&app, &cfg)?;
 

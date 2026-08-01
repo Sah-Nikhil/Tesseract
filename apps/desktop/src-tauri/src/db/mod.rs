@@ -41,6 +41,7 @@ const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
 const MIGRATION_0013: &str = include_str!("migrations/0013_collection_tag.sql");
+const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[

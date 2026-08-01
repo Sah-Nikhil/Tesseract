@@ -1659,3 +1659,62 @@ Objects**. It is additive (no tag is deleted) but it is not reversible by un-ins
 | 18 | Check that Sync itself never wrote a Collection name as a tag without a card. | A tag appearing with no approval means the detector was bypassed — that is the centroid feedback loop ADR-0029 exists to prevent. (Note: Sync's *separate* tag-suggestion pass does still write tags unattended; those are AI-chosen words, not Collection names.) |
 | 19 | Sync the phone. | The tags written in steps 1, 4 and 13 are present on mobile. If the backfilled ones are missing but the new ones are there, the migration's `synced_at` bump did not land. |
 | 20 | Rename a Collection that holds Objects, then file a new Object into it. | **Known rough edge:** the new Object gets the *new* name; the existing members keep the *old* one. Members are now split across two tags with no warning. Merge them by hand from Folders → Tags. Recorded in KNOWN_ISSUES § v0.20.3. |
+## v0.20.3 — A new card lands where the work is (ADR-0029)
+
+The whole release is one question: does a card you didn't place by hand show up next to your
+work? Have the phone paired before you start, and note roughly where your Inbox content sits.
+
+| # | Step | Expected |
+|---|---|---|
+| 1 | Open the Board and let it settle (it auto-fits to your content). Note what's in frame. | Baseline. |
+| 2 | Go to the **Notes** screen and press **Ctrl+N**. Go back to the Board. | The new note is **below your existing content**, left-aligned with it — in frame, not up at the top-left corner. This is the bug; if it lands off-screen, nothing below matters. |
+| 3 | Press **Ctrl+N** three more times from the Notes screen, then return to the Board. | Four notes in a row along the bottom, **none overlapping**. |
+| 4 | Send a capture from the **phone** (text, photo, or a voice memo). Sync. | Same place, same rules — it joins the arrivals row, not the corner. |
+| 5 | Send three more captures from the phone in quick succession. | Each one takes its own slot. Repeated pushes must not stack — each push is its own `ensure_inbox` run. |
+| 6 | Look at where all of those landed relative to your **Collection boxes**. | **No arrival is inside a box frame.** A card drawn inside a box it isn't a member of is the failure this release also fixes. |
+| 7 | Copy a URL, and paste with the **Board not open** (from Notes, Timeline, Settings — anywhere). Return to the Board. | The bookmark is in the arrivals row, with the boxes and cards avoided as above. |
+| 8 | Now open the Board and use its **own** toolbar (New note / New bookmark / add image). | Unchanged from before: it lands at the **centre of your current view**. Pan somewhere empty and create again to confirm it follows your viewport, not the anchor. |
+| 9 | On the Board, drag a card so it overlaps a Collection box. | Still files into that Collection (v0.15.3). The box-avoidance in this release must not have broken deliberate filing. |
+| 10 | On a **Custom Canvas**, create a card from its toolbar. | Unchanged — viewport-centred. Custom Canvases have no boxes, so only the card-avoidance applies. |
+| 11 | Empty-canvas sanity check, if you have a fresh Vault or can make one. | First card lands at the top-left working area, as it always did. |
+## v0.20.3 — An Object too long to embed
+
+Needs the AI models installed and a Vault with the failing job in it. Steps 1–3 settle the
+report; 4–6 settle the ceiling that was actually raised; 7 settles the cause.
+
+| # | Step | Expect |
+|---|---|---|
+| 1 | Settings → Job queue, before anything else. | A `failed` `embed_text` row (1 in the reference Vault). Note the count. |
+| 2 | Click **Retry failed**, then **Sync**. | The failed count goes to 0 and **stays** 0 after the drain — previously it returned to 1 every time. |
+| 3 | Open the image that was failing (the folders/tags screenshot) → Inspector. | It now has an AI summary/tags where it had none. Its caption is still the old 21,493-character repetition — the fix is forward-only, see KNOWN_ISSUES § v0.20.3. |
+| 4 | Make a note of **more than 2000 characters** (paste a few pages of text), wait for the drain. | Job queue shows no new `failed` row. Before this version that note could never embed. |
+| 5 | Run **Sync** with that long note present. | It is counted in `embedded` and lands in a Collection or in `loose` — not silently absent. An un-embedded Object is invisible to Sync entirely (v0.19.5). |
+| 6 | Search for a phrase from **the first page** of that long note, then one from its **last** page. | First hits. Last may not — only the first 4000 characters are embedded. FTS5 still indexes the whole note, so a literal search should still find it; a *semantic* miss on the tail is expected. |
+| 7 | Capture a new screenshot to the Inbox and let it caption. | Caption is 1–2 sentences. Nothing near the old 21k. Check the Inspector rather than the card, which truncates for display anyway. |
+| 8 | Watch the console/log on any embedding failure you can provoke. | The line now carries llama-server's own message (`input (N tokens) is too large…`), not a bare `returned 500`. |
+
+## v0.20.4 — A failed job says why (ADR-0029)
+
+**Nothing in this phase has been rendered, and the TypeScript was never compiled.**
+Steps 1–2 are therefore load-bearing: if the app doesn't start or Settings is blank,
+stop and read the console rather than continuing down the list.
+
+The easiest way to manufacture a failure is to delete/rename the embedding model
+(Settings → AI models) so `embed_text` fails, or to rename an image's file inside
+`{vault}\attachments\` so its `caption` job can't read it.
+
+| # | Step | Expect |
+|---|---|---|
+| 1 | Launch the app. | It starts. The rail renders. No white screen — a TS error in `App.tsx` would take the whole app, not just the badge. |
+| 2 | Open Settings → Job queue. | The existing counts table still renders, plus a new "Notify me when a job fails" card. No blank panel. |
+| 3 | Provoke a failure (see above), then Sync and wait for the drain. | The job burns three attempts and lands in `failed`. |
+| 4 | Look at the rail without opening anything. | An amber count badge on the **Settings** icon. This is the whole point of the phase — if it isn't there, nothing else matters. |
+| 5 | With the window **visible**, provoke another failure. | A toast, and **no** Windows notification. Never both. |
+| 6 | Close to tray (✕ with close-to-tray on), provoke another. | A Windows notification, and **no** toast waiting when you reopen the window. |
+| 7 | Settings → Job queue → "Notify on job failure" **off**, provoke another. | No toast, no notification — but the badge still appears and the list still grows. Off means "stop interrupting", not "stop telling". |
+| 8 | Read the "Failed jobs" card. | One row per failure: job type, the Object's name, the time, and llama-server's actual sentence — not `returned 500`. |
+| 9 | Click the failing Object → Inspector. | An amber "Background work failed" block at the **top** of the panel, above Created/Modified, with the same reason. |
+| 10 | Press "Retry failed jobs". | Count goes to 0, badge clears. Re-open the Job queue while it retries: the **reason is still shown** — it is cleared by success only. |
+| 11 | Undo the sabotage (restore the model/file), Sync again. | Job succeeds, reason disappears, badge gone. |
+| 12 | Re-sabotage, let it fail, quit the app fully, relaunch. | The job is retried once automatically on launch — Job queue shows it back at `pending`/`running` without you pressing anything, then failing again with its reason intact. |
+| 13 | An Object with no failures. | No warning block in its Inspector, no layout shift. This is the case that will be true 99% of the time. |

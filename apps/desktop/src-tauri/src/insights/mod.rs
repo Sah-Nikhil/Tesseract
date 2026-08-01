@@ -90,17 +90,15 @@ pub async fn drain_pending_scan(app: &AppHandle) -> Result<usize, String> {
         .map_err(|e| e.to_string())?;
     let Some(job_id) = job_id else { return Ok(0) };
 
+    // v0.20.4: this used to be its own copy of the attempts/`failed` SQL, so the
+    // reason for a failed scan had nowhere to go. `jobs::mark` is the single writer.
     match scan::run(conn) {
         Ok(n) => {
-            let _ = conn.execute("UPDATE sync_jobs SET status = 'done' WHERE id = ?1", [&job_id]);
+            crate::jobs::mark(conn, &job_id, Ok(()));
             Ok(n)
         }
         Err(e) => {
-            let _ = conn.execute(
-                "UPDATE sync_jobs SET attempts = attempts + 1, \
-                 status = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'pending' END WHERE id = ?1",
-                params![job_id, crate::sync::config::MAX_ATTEMPTS],
-            );
+            crate::jobs::mark(conn, &job_id, Err(format!("the insight scan failed: {e}")));
             Err(e)
         }
     }

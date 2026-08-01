@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 pub fn hash_input(s: &str) -> String {
@@ -539,15 +539,88 @@ fn claim(conn: &Connection, job_type: &str, limit: usize) -> Result<Vec<(String,
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
-fn mark(conn: &Connection, job_id: &str, ok: bool) {
-    if ok {
-        let _ = conn.execute("UPDATE sync_jobs SET status='done' WHERE id=?1", [job_id]);
-    } else {
-        let _ = conn.execute(
-            "UPDATE sync_jobs SET attempts = attempts + 1, \
-             status = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'pending' END WHERE id = ?1",
-            params![job_id, config::MAX_ATTEMPTS],
-        );
+/// Cap on the stored failure text (v0.20.4).
+///
+/// v0.20.3 happened because unbounded model output reached somewhere that assumed
+/// it was short. A rusqlite error carrying a whole SQL statement, or a model server
+/// echoing an input back in its error body, is the same shape — so this end is
+/// bounded at the write site rather than trusted.
+pub(crate) const ERROR_MAX_CHARS: usize = 500;
+
+/// **The single writer of a job's terminal state** (v0.20.4). Everything that
+/// finishes a job goes through here — `drain_inner`'s phases, `insights`, `trash`.
+///
+/// The signature is a `Result`, not a `bool`, and that is the entire point: a
+/// failure cannot be recorded without the reason for it, because there is nowhere
+/// to put a failure that doesn't carry one. The predecessor took `ok: bool`, so
+/// every failure site read `Err(_) => mark(conn, &job_id, false)` — the error text
+/// existed at that moment, in all eight branches, and was dropped on the floor. One
+/// `embed_text` job then failed on every drain for days with the queue able to say
+/// only `embed_text | failed | 1`; recovering what llama-server had already told us
+/// took a database dig and a replay against a live model (v0.20.3).
+///
+/// `last_error` is cleared by **success only**. It deliberately survives the move
+/// back to `pending` that "Retry failed" and the launch auto-retry perform: wiping
+/// it there would blank the badge and leave the Job queue unable to say what it was
+/// retrying, which is most of what this phase exists to fix.
+pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>) {
+    match outcome {
+        Ok(()) => {
+            let _ = conn.execute(
+                "UPDATE sync_jobs SET status='done', last_error=NULL WHERE id=?1",
+                [job_id],
+            );
+        }
+        Err(e) => {
+            let msg: String = e.chars().take(ERROR_MAX_CHARS).collect();
+            let _ = conn.execute(
+                "UPDATE sync_jobs SET attempts = attempts + 1, \
+                 status = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'pending' END, \
+                 last_error = ?3, last_failed_at = ?4 WHERE id = ?1",
+                params![job_id, config::MAX_ATTEMPTS, msg, now_ms()],
+            );
+        }
+    }
+}
+
+/// Move every `failed` job back to `pending` with a clean attempt budget (v0.20.4).
+///
+/// Shared by the Settings button and the once-per-launch auto-retry, so the two can
+/// never disagree about what "retry" means. `last_error` and `last_failed_at` are
+/// deliberately left in place — only success clears them. A retry that wipes the
+/// reason blanks the rail badge and leaves the Job queue describing a job it can no
+/// longer explain, which is the state this phase exists to end.
+pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'",
+        [],
+    )
+}
+
+/// Called once from `setup`, after the Vault opens (v0.20.4).
+///
+/// A job that burned `MAX_ATTEMPTS` was previously dead until someone found the
+/// Settings button, so a failure caused by something transient — the model not
+/// downloaded yet, a file still being written, a network blip on a link preview —
+/// stayed failed for the life of the Vault.
+///
+/// This is safe only *because* the failure is now recorded: the objection to
+/// auto-retry is that it re-runs doomed work and hides the symptom, and that holds
+/// exactly as long as nothing can see the symptom. `last_error` survives the reset,
+/// so a job that fails again lands back in the list with its reason, and the rail
+/// badge returns. Once per launch, never on a timer — a loop would rediscover the
+/// v0.20.3 failure mode of retrying the same impossible work forever.
+pub fn retry_failed_on_launch(conn: &Connection) -> usize {
+    match retry_failed(conn) {
+        Ok(0) => 0,
+        Ok(n) => {
+            eprintln!("[tesseract] retrying {n} failed job(s) left over from the last session");
+            n
+        }
+        Err(e) => {
+            eprintln!("[tesseract] could not retry failed jobs at launch: {e}");
+            0
+        }
     }
 }
 
@@ -593,14 +666,100 @@ pub async fn drain_embeddings(app: &AppHandle) -> Result<usize, String> {
     // erroring gets cancelled instead of holding the slot until the app restarts.
     // Cancelled jobs stay `pending` and are retried on the next pass.
     let timeout = Duration::from_millis(config::DRAIN_TIMEOUT_MS);
-    match tokio::time::timeout(timeout, drain_inner(app)).await {
+
+    // v0.20.4: count `failed` before and after so the report describes *this* pass.
+    // A running total would re-announce the same dead job on every drain, which is
+    // the fastest way to teach someone to ignore the notification entirely.
+    let before = failed_count(app);
+    let out = match tokio::time::timeout(timeout, drain_inner(app)).await {
         Ok(res) => res,
         Err(_) => Err(format!(
             "job drain exceeded {}s and was cancelled",
             timeout.as_secs()
         )),
+    };
+    let after = failed_count(app);
+    if after > before {
+        report_job_failures(app, after - before);
     }
+    out
 }
+
+/// Jobs currently sitting in `failed`. Best-effort: a locked or absent DB reports 0,
+/// which makes the caller's before/after diff zero rather than a spurious alert.
+fn failed_count(app: &AppHandle) -> i64 {
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    let Some(conn) = guard.as_ref() else { return 0 };
+    conn.query_row(
+        "SELECT COUNT(*) FROM sync_jobs WHERE status = 'failed'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// Tell the user a job gave up for good (v0.20.4).
+///
+/// Follows `tray::report_sync`'s rule exactly — **OS notification when there is no
+/// visible window, an event for the frontend to toast when there is, never both.**
+/// A drain runs in the background with no guarantee a window exists, so a toast
+/// alone reaches nobody when the app is minimised to the tray, which is precisely
+/// when a long enrichment pass is most likely to be running.
+///
+/// Gated on `notify_job_failures` (default on). The rail badge is deliberately
+/// *not* gated: turning the notification off should mean "stop interrupting me",
+/// not "stop telling me", and the badge is the passive half of this phase.
+fn report_job_failures(app: &AppHandle, new_failures: i64) {
+    use tauri_plugin_notification::NotificationExt;
+
+    let wants_notification = crate::vault::read_config(app)
+        .map(|c| c.notify_job_failures)
+        .unwrap_or(true);
+    let visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+
+    // A hidden window still runs its webview, so an emitted event would sit there as
+    // an unseen toast *and* fire a notification — `notified` is what stops the user
+    // finding a stale toast waiting for them when they reopen the window. Exactly
+    // `tray::report_sync`'s contract; the frontend honours the flag the same way.
+    let mut notified = false;
+    if wants_notification && !visible {
+        let body = if new_failures == 1 {
+            "1 background job failed. Settings → Job queue has the reason.".to_string()
+        } else {
+            format!("{new_failures} background jobs failed. Settings → Job queue has the reasons.")
+        };
+        notified = app
+            .notification()
+            .builder()
+            .title("Tesseract — a job needs attention")
+            .body(body)
+            .show()
+            .is_ok();
+    }
+
+    let _ = app.emit(
+        JOBS_FAILED_EVENT,
+        JobsFailedEvent { count: new_failures, notified },
+    );
+}
+
+/// Payload of [`JOBS_FAILED_EVENT`]. `count` is the failures *this pass* produced,
+/// not the running total — a running total re-announces the same dead job on every
+/// drain, which teaches you to ignore it.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JobsFailedEvent {
+    count: i64,
+    /// An OS notification already carried this. The frontend must not also toast.
+    notified: bool,
+}
+
+/// Emitted whenever a drain leaves *new* permanently-failed jobs behind.
+pub const JOBS_FAILED_EVENT: &str = "tesseract://jobs-failed";
 
 async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
@@ -651,9 +810,13 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                     .map_err(|e| e.to_string())?;
                     enqueue_embed(conn, &obj_id).map_err(|e| e.to_string())?;
                     enqueue_enrichment(conn, &obj_id).map_err(|e| e.to_string())?;
-                    mark(conn, &job_id, true);
+                    mark(conn, &job_id, Ok(()));
                 }
-                _ => mark(conn, &job_id, false),
+                _ => mark(
+                    conn,
+                    &job_id,
+                    Err("no extractable text in the attachment".to_string()),
+                ),
             }
         }
     }
@@ -691,7 +854,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                     _ => {
                         let guard = state.db.lock().unwrap();
                         if let Some(conn) = guard.as_ref() {
-                            mark(conn, &job_id, false);
+                            mark(
+                                conn,
+                                &job_id,
+                                Err("bookmark has no URL, or no Vault is open".to_string()),
+                            );
                         }
                         continue;
                     }
@@ -709,13 +876,17 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                             // The card's displayed name changed ⇒ its embedding input did.
                             let _ = enqueue_embed(conn, &obj_id);
                         }
-                        mark(conn, &job_id, applied.is_ok());
+                        mark(
+                            conn,
+                            &job_id,
+                            applied.map_err(|e| format!("storing the link preview failed: {e}")),
+                        );
                     }
                     // A page with no OG tags and no <title> is a *successful* fetch
                     // that found nothing. Retrying finds the same nothing twice more
                     // and burns the attempt budget, so this is done, not failed.
-                    Ok(_) => mark(conn, &job_id, true),
-                    Err(_) => mark(conn, &job_id, false),
+                    Ok(_) => mark(conn, &job_id, Ok(())),
+                    Err(e) => mark(conn, &job_id, Err(format!("fetching the page failed: {e}"))),
                 }
             }
         }
@@ -743,7 +914,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                     }
                     match embed_input_for(conn, &obj_id).map_err(|e| e.to_string())? {
                         Some(input) => out.push((job_id, obj_id, input)),
-                        None => mark(conn, &job_id, true),
+                        None => mark(conn, &job_id, Ok(())),
                     }
                 }
                 out
@@ -778,12 +949,12 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                         });
                         match written {
                             Ok(()) => {
-                                mark(conn, job_id, true);
+                                mark(conn, job_id, Ok(()));
                                 total += 1;
                             }
                             Err(e) => {
                                 eprintln!("[tesseract] embed write failed for {obj_id}: {e}");
-                                mark(conn, job_id, false);
+                                mark(conn, job_id, Err(format!("storing the embedding failed: {e}")));
                             }
                         }
                     }
@@ -793,7 +964,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                 // there is nothing to be gained by continuing this phase.
                 Err(e) => {
                     for (job_id, _, _) in &batch {
-                        mark(conn, job_id, false);
+                        mark(conn, job_id, Err(format!("embedding failed: {e}")));
                     }
                     return Err(format!("embedding failed: {e}"));
                 }
@@ -848,7 +1019,14 @@ async fn drain_embed_image(app: &AppHandle) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                 match path {
                     Some(p) => out.push((job_id, obj_id, p)),
-                    None => mark(conn, &job_id, false), // attachment not written yet — retry next drain
+                    // Not written yet — retry next drain. It still records a reason,
+                    // because after MAX_ATTEMPTS this stops being "not yet" and
+                    // becomes a permanent failure someone has to explain.
+                    None => mark(
+                        conn,
+                        &job_id,
+                        Err("the image file has not been written to the Vault yet".to_string()),
+                    ),
                 }
             }
             out
@@ -880,12 +1058,12 @@ async fn drain_embed_image(app: &AppHandle) -> Result<(), String> {
                         params![hash_input(path), obj_id],
                     )
                     .map_err(|e| e.to_string())?;
-                    mark(conn, job_id, true);
+                    mark(conn, job_id, Ok(()));
                 }
             }
             Err(e) => {
                 for (job_id, _, _) in &batch {
-                    mark(conn, job_id, false);
+                    mark(conn, job_id, Err(format!("image embedding failed: {e}")));
                 }
                 return Err(format!("image embedding failed: {e}"));
             }
@@ -919,7 +1097,7 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                         let clipped: String = input.chars().take(12_000).collect();
                         out.push((job_id, obj_id, clipped));
                     }
-                    None => mark(conn, &job_id, true),
+                    None => mark(conn, &job_id, Ok(())),
                 }
             }
             out
@@ -950,9 +1128,9 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                         params![title, summary, obj_id],
                     )
                     .map_err(|e| e.to_string())?;
-                    mark(conn, &job_id, true);
+                    mark(conn, &job_id, Ok(()));
                 }
-                Err(_) => mark(conn, &job_id, false),
+                Err(e) => mark(conn, &job_id, Err(format!("the generative model failed: {e}"))),
             }
         }
     }
@@ -982,10 +1160,10 @@ async fn drain_captions(app: &AppHandle) -> Result<(), String> {
             break;
         }
         for (job_id, obj_id) in batch {
-            let ok = caption_one(app, &obj_id).await;
+            let outcome = caption_one(app, &obj_id).await;
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            mark(conn, &job_id, ok);
+            mark(conn, &job_id, outcome);
         }
     }
     Ok(())
@@ -996,7 +1174,7 @@ async fn drain_captions(app: &AppHandle) -> Result<(), String> {
 ///
 /// v0.14 D9: also fetches `objects.title` so the captioner gets filename/note-title
 /// context — otherwise the model never sees a name like `hackerhut.png` at all.
-async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
+async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
 
     // Gather targets: (attachment_id or None, abs path, mime)
@@ -1007,14 +1185,16 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
         Vec<(Option<String>, String, String)>,
     ) = {
         let guard = state.db.lock().unwrap();
-        let Some(conn) = guard.as_ref() else { return false };
-        let Some(vault) = state.vault.lock().unwrap().clone() else { return false };
+        let Some(conn) = guard.as_ref() else { return Err("no Vault is open".to_string()) };
+        let Some(vault) = state.vault.lock().unwrap().clone() else {
+            return Err("no Vault is open".to_string());
+        };
         let Ok((type_, title)): rusqlite::Result<(String, Option<String>)> = conn.query_row(
             "SELECT type, title FROM objects WHERE id = ?1",
             [obj_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         ) else {
-            return false;
+            return Err("the Object no longer exists".to_string());
         };
         let mut targets = Vec::new();
         if type_ == "image" {
@@ -1034,7 +1214,7 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
                 "SELECT id, file_path, COALESCE(mime_type,'image/png') FROM attachments \
                  WHERE object_id = ?1 AND extracted_text IS NULL AND mime_type LIKE 'image/%'",
             ) else {
-                return false;
+                return Err("could not read the Object's attachments".to_string());
             };
             let rows = stmt.query_map([obj_id], |r| {
                 Ok((
@@ -1050,12 +1230,14 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
         (type_, title, vault, targets)
     };
     if targets.is_empty() {
-        return true; // nothing to do counts as done
+        return Ok(()); // nothing to do counts as done
     }
 
     for (att_id, rel_path, mime) in targets {
         let abs = vault.join(&rel_path);
-        let Ok(bytes) = std::fs::read(&abs) else { return false };
+        let Ok(bytes) = std::fs::read(&abs) else {
+            return Err(format!("the image file is missing from the Vault: {rel_path}"));
+        };
         // v0.14 D9: image Object ⇒ context is its title (= original filename);
         // inline note attachment ⇒ context names the note it's embedded in.
         let context: Option<String> = match &att_id {
@@ -1069,13 +1251,15 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
         let prompt = crate::ai::prompts::caption_prompt(context.as_deref());
         let caption = {
             let c = state.captioner.lock().await;
-            let Some(cap) = c.as_ref() else { return false };
+            let Some(cap) = c.as_ref() else {
+                return Err("the captioning model is not loaded".to_string());
+            };
             cap.caption(&bytes, &mime, &prompt).await
         };
-        let Ok(text) = caption else { return false };
+        let text = caption.map_err(|e| format!("the captioning model failed: {e}"))?;
 
         let guard = state.db.lock().unwrap();
-        let Some(conn) = guard.as_ref() else { return false };
+        let Some(conn) = guard.as_ref() else { return Err("no Vault is open".to_string()) };
         let ok = match &att_id {
             // Inline note image: extracted_text only — never an Object (ADR-0001).
             Some(aid) => conn
@@ -1093,14 +1277,14 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> bool {
                 .is_ok(),
         };
         if !ok {
-            return false;
+            return Err("storing the caption failed".to_string());
         }
         let _ = enqueue_embed(conn, obj_id);
         if type_ == "image" {
             let _ = enqueue_enrichment(conn, obj_id); // now has content ⇒ title/summary
         }
     }
-    true
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1299,6 +1483,126 @@ mod tests {
     #[test]
     fn v0_5_flatten_tiptap_falls_back_to_raw_on_non_json() {
         assert_eq!(flatten_tiptap("  plain text  "), "plain text");
+    }
+
+    /// Read one job's terminal state: (status, attempts, last_error).
+    fn job_state(conn: &Connection, job_id: &str) -> (String, i64, Option<String>) {
+        conn.query_row(
+            "SELECT status, attempts, last_error FROM sync_jobs WHERE id = ?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    fn one_job_id(conn: &Connection, object_id: &str) -> String {
+        conn.query_row(
+            "SELECT id FROM sync_jobs WHERE object_id = ?1 LIMIT 1",
+            [object_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn v0_20_4_a_failure_records_its_reason_and_when() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+        enqueue_embed(&v.conn, &id).unwrap();
+        let job = one_job_id(&v.conn, &id);
+
+        mark(&v.conn, &job, Err("input (3983 tokens) is too large".to_string()));
+
+        let (status, attempts, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "pending", "one failure is not yet terminal");
+        assert_eq!(attempts, 1);
+        assert_eq!(err.as_deref(), Some("input (3983 tokens) is too large"));
+        let failed_at: Option<i64> = v
+            .conn
+            .query_row("SELECT last_failed_at FROM sync_jobs WHERE id = ?1", [&job], |r| r.get(0))
+            .unwrap();
+        assert!(failed_at.unwrap_or(0) > 0, "a failure must be timestamped");
+    }
+
+    #[test]
+    fn v0_20_4_the_reason_survives_burning_every_attempt() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+        enqueue_embed(&v.conn, &id).unwrap();
+        let job = one_job_id(&v.conn, &id);
+
+        for _ in 0..config::MAX_ATTEMPTS {
+            mark(&v.conn, &job, Err("the model is down".to_string()));
+        }
+
+        let (status, attempts, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "failed");
+        assert_eq!(attempts, config::MAX_ATTEMPTS);
+        assert_eq!(
+            err.as_deref(),
+            Some("the model is down"),
+            "the terminal state is exactly where the reason matters most"
+        );
+    }
+
+    /// The invariant the whole phase rests on. "Retry failed" and the launch
+    /// auto-retry both move the row back to `pending`; if either wiped the reason,
+    /// the rail badge would blank and the Job queue would be describing a job it
+    /// could no longer explain — which is the silence being fixed.
+    #[test]
+    fn v0_20_4_retry_keeps_the_reason_and_only_success_clears_it() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+        enqueue_embed(&v.conn, &id).unwrap();
+        let job = one_job_id(&v.conn, &id);
+        for _ in 0..config::MAX_ATTEMPTS {
+            mark(&v.conn, &job, Err("embedding failed".to_string()));
+        }
+
+        let n = retry_failed(&v.conn).unwrap();
+        assert_eq!(n, 1);
+        let (status, attempts, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "pending");
+        assert_eq!(attempts, 0, "a retry restores the attempt budget");
+        assert_eq!(err.as_deref(), Some("embedding failed"), "the reason must survive a retry");
+
+        mark(&v.conn, &job, Ok(()));
+        let (status, _, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "done");
+        assert_eq!(err, None, "success is the only thing that clears the reason");
+    }
+
+    /// v0.20.3 was caused by unbounded model text reaching somewhere that assumed
+    /// it was short. The column that records those failures does not repeat it.
+    #[test]
+    fn v0_20_4_a_huge_error_is_capped_before_it_is_stored() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+        enqueue_embed(&v.conn, &id).unwrap();
+        let job = one_job_id(&v.conn, &id);
+
+        mark(&v.conn, &job, Err("e".repeat(ERROR_MAX_CHARS * 4)));
+
+        let (_, _, err) = job_state(&v.conn, &job);
+        assert_eq!(err.unwrap().chars().count(), ERROR_MAX_CHARS);
+    }
+
+    /// Migration 0013 adds the columns and backfills nothing — a job that failed
+    /// before this version reads as "failed, reason not recorded", which is true.
+    /// Inventing a placeholder would put words in the pipeline's mouth.
+    #[test]
+    fn v0_20_4_migration_backfills_no_reason() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "T", "body");
+        enqueue_embed(&v.conn, &id).unwrap();
+        let job = one_job_id(&v.conn, &id);
+        v.conn
+            .execute("UPDATE sync_jobs SET status = 'failed', attempts = 3 WHERE id = ?1", [&job])
+            .unwrap();
+
+        let (status, _, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "failed");
+        assert_eq!(err, None, "a pre-v0.20.4 failure has no recorded reason, and must not gain a fake one");
     }
 
     #[test]

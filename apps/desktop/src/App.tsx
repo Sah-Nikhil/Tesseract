@@ -13,7 +13,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { TesseractObject } from "@tesseract/shared";
-import { useVaultStatus, usePendingInsightsCount, useInbox, invalidateObjectViews } from "./lib/queries";
+import {
+  useVaultStatus,
+  usePendingInsightsCount,
+  useFailedJobsCount,
+  useInbox,
+  invalidateObjectViews,
+} from "./lib/queries";
 import * as api from "./lib/api";
 import { getSettings } from "./lib/api";
 import { applyThemePref, getThemePref } from "./lib/theme";
@@ -98,6 +104,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const pendingInsights = usePendingInsightsCount();
+  const failedJobs = useFailedJobsCount();
   const inbox = useInbox();
   const inboxId = inbox.data?.id ?? null;
 
@@ -132,6 +139,37 @@ export default function App() {
       invalidateObjectViews(qc);
       void qc.invalidateQueries({ queryKey: ["insightsCount"] });
       if (!e.payload.notified) toast(e.payload.message);
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
+  // v0.20.4: a drain left new permanently-failed jobs behind. Same contract as the
+  // tray listener above and for the same reason — Rust notifies only when the window
+  // is hidden and reports that in `notified`, so the outcome is delivered exactly
+  // once whichever state the window is in. A hidden window still runs its webview,
+  // so without the flag a toast would sit here unseen and greet the user later.
+  //
+  // The cache invalidation runs unconditionally: `notifyJobFailures` silences the
+  // interruption, never the record, and the rail badge is the record.
+  //
+  // `setStack` rather than `reset` so the effect closes over nothing but the stable
+  // state setter.
+  useEffect(() => {
+    const un = listen<api.JobsFailedEvent>(api.JOBS_FAILED_EVENT, (e) => {
+      void qc.invalidateQueries({ queryKey: ["failedJobsCount"] });
+      void qc.invalidateQueries({ queryKey: ["failedJobs"] });
+      void qc.invalidateQueries({ queryKey: ["queueSummary"] });
+      // Already delivered as an OS notification (window was hidden) — a toast here
+      // would be waiting for the user next time they open the window.
+      if (e.payload.notified) return;
+      const n = e.payload.count;
+      toast.warning(
+        n === 1 ? "A background job failed" : `${n} background jobs failed`,
+        {
+          description: "Settings → Job queue has the reason.",
+          action: { label: "Open", onClick: () => setStack([{ kind: "settings" }]) },
+        },
+      );
     });
     return () => void un.then((f) => f());
   }, [qc]);
@@ -439,10 +477,40 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
-          title="Settings"
+          title={
+            failedJobs.data
+              ? `Settings — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
+              : "Settings"
+          }
+          style={{ position: "relative" }}
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
           <span className={railLabel}>Settings</span>
+          {/* v0.20.4: a permanently-failed job used to be invisible unless you
+              happened to open Settings → Job queue and read it. `--warn`, not
+              `--primary`: this is the Insights badge's shape but not its meaning —
+              that one counts suggestions waiting for you, this one is something
+              broken. Not gated on the notification setting (see useFailedJobsCount). */}
+          {!!failedJobs.data && (
+            <span
+              style={{
+                position: "absolute",
+                top: 2,
+                right: 8,
+                background: "var(--warn)",
+                color: "var(--primary-foreground)",
+                borderRadius: 999,
+                fontSize: 10,
+                lineHeight: "14px",
+                minWidth: 14,
+                height: 14,
+                padding: "0 3px",
+                textAlign: "center",
+              }}
+            >
+              {failedJobs.data}
+            </span>
+          )}
         </button>
         {/* v0.8.5 §5.2: small, bottom of the rail. `marginTop: auto` stays inline —
             it is this button's own position in the flex column, not rail chrome. */}

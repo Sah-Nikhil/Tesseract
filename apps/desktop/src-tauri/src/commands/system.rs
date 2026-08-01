@@ -109,14 +109,86 @@ pub fn queue_summary(state: State<AppState>) -> Result<Vec<QueueRow>, String> {
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
+/// v0.20.4: one failed job, with the reason and the Object it belongs to.
+///
+/// `queue_summary` is `GROUP BY job_type, status` — it can say `embed_text | failed
+/// | 1` and nothing else, which is exactly as much as it could say while one job
+/// failed on every drain for days (v0.20.3). This is the row that answers "which
+/// Object, and why".
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedJob {
+    pub id: String,
+    pub job_type: String,
+    pub object_id: Option<String>,
+    /// The Object's display name, resolved here rather than in the frontend: the
+    /// three-way `title ?? ai_title ?? content` fallback is already spelled in the
+    /// UI for cards, and a second copy would drift. `None` for a job whose Object is
+    /// gone (`purge_trash` has no Object at all).
+    pub object_title: Option<String>,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+    pub last_failed_at: Option<i64>,
+}
+
+const FAILED_JOB_SELECT: &str = "SELECT j.id, j.job_type, j.object_id, \
+     COALESCE(NULLIF(TRIM(o.title), ''), NULLIF(TRIM(o.ai_title), ''), SUBSTR(o.content, 1, 80)), \
+     j.attempts, j.last_error, j.last_failed_at \
+     FROM sync_jobs j LEFT JOIN objects o ON o.id = j.object_id \
+     WHERE j.status = 'failed'";
+
+fn row_to_failed_job(r: &rusqlite::Row) -> rusqlite::Result<FailedJob> {
+    Ok(FailedJob {
+        id: r.get(0)?,
+        job_type: r.get(1)?,
+        object_id: r.get(2)?,
+        object_title: r.get(3)?,
+        attempts: r.get(4)?,
+        last_error: r.get(5)?,
+        last_failed_at: r.get(6)?,
+    })
+}
+
+/// Every failed job, newest failure first — the Settings list.
+#[tauri::command]
+pub fn failed_jobs(state: State<AppState>) -> Result<Vec<FailedJob>, String> {
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    let mut stmt = conn
+        .prepare(&format!("{FAILED_JOB_SELECT} ORDER BY j.last_failed_at DESC"))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], row_to_failed_job).map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// The failed jobs belonging to **one** Object — the Inspector's warning row.
+#[tauri::command]
+pub fn failed_jobs_for_object(
+    state: State<AppState>,
+    object_id: String,
+) -> Result<Vec<FailedJob>, String> {
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    let mut stmt = conn
+        .prepare(&format!(
+            "{FAILED_JOB_SELECT} AND j.object_id = ?1 ORDER BY j.last_failed_at DESC"
+        ))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([&object_id], row_to_failed_job)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
 /// v0.10 D6b: "Retry failed" — resets failed jobs back to pending with a clean
 /// attempt counter, so the next opportunistic drain picks them up again.
+///
+/// v0.20.4: `last_error` is deliberately **not** cleared here. The reason survives
+/// until the job actually succeeds, so the Job queue can still say what it is
+/// retrying, and a retry that fails the same way doesn't look like a fresh mystery.
 #[tauri::command]
 pub fn retry_failed_jobs(state: State<AppState>) -> Result<usize, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
-    let n = conn
-        .execute("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'", [])
-        .map_err(|e| e.to_string())?;
-    Ok(n)
+    crate::jobs::retry_failed(conn).map_err(|e| e.to_string())
 }
