@@ -210,6 +210,83 @@ pub fn add_tag(state: State<AppState>, object_id: String, name: String) -> Resul
     conn!(state, c => { add_tag_core(c, &object_id, &name) })
 }
 
+/// v0.20.3 (ADR-0029): find-or-create the Tag named after a Collection.
+///
+/// Split out of `add_tag_core` because the *vocabulary* half is shared and the
+/// *claim* half is not. Both normalize a name and create the `tags` row if it is
+/// new; only a hand-typed tag lifts an opt-out.
+pub(crate) fn tag_for_name(conn: &Connection, name: &str) -> Result<Option<Tag>, String> {
+    let normalized = normalize(name);
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    let existing: Option<String> = conn
+        .query_row("SELECT id FROM tags WHERE name = ?1", [&normalized], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let id = match existing {
+        Some(id) => id,
+        None => {
+            let id = Uuid::now_v7().to_string();
+            conn.execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![id, normalized])
+                .map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    Ok(Some(Tag { id, name: normalized }))
+}
+
+/// v0.20.3 (ADR-0029): stamp a Collection's name onto an Object as a Tag.
+///
+/// The single writer of a **Collection Tag** (CONTEXT.md). What it produces is an
+/// ordinary `source='user'` row — there is no marker distinguishing it from a tag
+/// typed by hand, deliberately, so that rename/merge/strip/opt-out and the mobile
+/// pull all keep working without knowing this feature exists.
+///
+/// Two behaviours that are NOT `add_tag_core`'s, and are the whole reason this is a
+/// separate function:
+///
+///   1. **An opt-out wins, and is left standing.** `add_tag_core` clears the opt-out
+///      because typing a tag is the user changing their mind about that exact tag.
+///      Filing is not: it is a claim about *where the Object lives*, and inferring a
+///      vocabulary reversal from it would resurrect a tag the user deleted on purpose
+///      every time they dragged the card. Leaving the row in place also makes the
+///      escape hatch permanent — remove the tag once and no future filing re-adds it.
+///   2. **It returns `Ok(None)` rather than erroring** when there is nothing to do
+///      (empty/whitespace Collection name, or an opt-out). Filing must never fail
+///      because of a tag: `assign_to_collection_core` has already moved the Object
+///      and re-laid its box by the time this runs.
+pub(crate) fn apply_collection_tag(
+    conn: &Connection,
+    object_id: &str,
+    collection_id: &str,
+) -> Result<Option<Tag>, String> {
+    let name: Option<String> = conn
+        .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(name) = name else { return Ok(None) };
+    let Some(tag) = tag_for_name(conn, &name)? else { return Ok(None) };
+
+    let opted_out: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
+            params![object_id, tag.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if opted_out {
+        return Ok(None);
+    }
+
+    conn.execute(
+        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
+        params![object_id, tag.id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Some(tag))
+}
+
 /// v0.19.4 (ADR-0024): removal no longer pins either — it records an opt-out instead.
 ///
 /// Once a tag edit stops pinning, the Object stays a normal Sync candidate, and
@@ -311,6 +388,91 @@ mod tests {
 
         assert!(!crate::sync::insert_ai_tag(&v.conn, &a, &tag.id).unwrap());
         assert!(crate::sync::insert_ai_tag(&v.conn, &b, &tag.id).unwrap(), "B is unaffected");
+    }
+
+    fn make_collection(conn: &Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', 0)",
+            params![id, name],
+        )
+        .unwrap();
+    }
+
+    fn tag_names(conn: &Connection, object_id: &str) -> Vec<String> {
+        tags_for_object(conn, object_id).unwrap().into_iter().map(|t| t.name).collect()
+    }
+
+    /// v0.20.3 (ADR-0029): the Collection's name lands as an ordinary tag, normalized
+    /// the same way a typed one is, with `source='user'` — there is deliberately no
+    /// marker distinguishing a Collection Tag from a hand-typed one.
+    #[test]
+    fn v0_20_3_apply_collection_tag_stamps_the_collection_name() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        make_collection(&v.conn, "c1", "  Formula 1  ");
+
+        let tag = apply_collection_tag(&v.conn, &obj, "c1").unwrap().expect("a tag");
+        assert_eq!(tag.name, "formula 1", "normalized exactly like a typed tag");
+        assert_eq!(tag_names(&v.conn, &obj), vec!["formula 1".to_string()]);
+
+        let source: String = v
+            .conn
+            .query_row(
+                "SELECT source FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+                params![obj, tag.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source, "user", "filing is a user gesture, so the provenance is the user's");
+    }
+
+    /// The rule the user chose: an explicit "not this tag on this note" outranks an
+    /// incidental filing. Note the contrast with `add_tag_core` directly above, which
+    /// *does* lift the opt-out — typing the tag is changing your mind about the tag;
+    /// dragging the card is not.
+    #[test]
+    fn v0_20_3_apply_collection_tag_honours_an_optout_and_leaves_it_standing() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        make_collection(&v.conn, "c1", "Formula 1");
+
+        let tag = add_tag_core(&v.conn, &obj, "Formula 1").unwrap();
+        remove_tag_core(&v.conn, &obj, &tag.id).unwrap();
+        assert_eq!(optouts(&v.conn, &obj), 1);
+
+        assert!(apply_collection_tag(&v.conn, &obj, "c1").unwrap().is_none(), "no tag written");
+        assert!(tag_names(&v.conn, &obj).is_empty());
+        assert_eq!(optouts(&v.conn, &obj), 1, "and the opt-out survives — the escape hatch is permanent");
+    }
+
+    /// Filing must never fail because of a tag: `assign_to_collection_core` has already
+    /// moved the Object and re-laid its box by the time this runs.
+    #[test]
+    fn v0_20_3_apply_collection_tag_is_a_no_op_for_a_blank_or_missing_collection() {
+        let v = TestVault::new();
+        let obj = make_object(&v.conn, "note", "A");
+        make_collection(&v.conn, "blank", "   ");
+
+        assert!(apply_collection_tag(&v.conn, &obj, "blank").unwrap().is_none());
+        assert!(apply_collection_tag(&v.conn, &obj, "does-not-exist").unwrap().is_none());
+        assert!(tag_names(&v.conn, &obj).is_empty());
+        assert_eq!(list_tags_core(&v.conn).unwrap().len(), 0, "and no empty tag is created");
+    }
+
+    /// Two Collections whose names normalize identically must share one tag row —
+    /// `tags.name` is UNIQUE, so a second insert would be a runtime error.
+    #[test]
+    fn v0_20_3_apply_collection_tag_reuses_an_existing_tag_row() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        make_collection(&v.conn, "c1", "Formula 1");
+        make_collection(&v.conn, "c2", "FORMULA 1");
+
+        let t1 = apply_collection_tag(&v.conn, &a, "c1").unwrap().unwrap();
+        let t2 = apply_collection_tag(&v.conn, &b, "c2").unwrap().unwrap();
+        assert_eq!(t1.id, t2.id);
+        assert_eq!(list_tags_core(&v.conn).unwrap().len(), 1);
     }
 
     fn optouts(conn: &Connection, object_id: &str) -> i64 {

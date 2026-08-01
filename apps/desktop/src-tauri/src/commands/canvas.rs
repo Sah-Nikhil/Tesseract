@@ -855,6 +855,19 @@ pub(crate) fn assign_to_collection_core(
     .map_err(|e| e.to_string())?;
 
     if let Some(cid) = collection_id {
+        // v0.20.3 (ADR-0029): filing by hand stamps the Collection's name onto the
+        // Object as a Tag, so a filing decision is visible to every Tag-shaped surface
+        // (FilterBar's Tag chip, the Tags tab, mobile) and not only to Collection ones.
+        // This path is *user* filing by definition — `filed_by_user` is set two
+        // statements up — which is why it writes the tag outright where Sync has to
+        // ask first via a `collection_tag` Insight.
+        //
+        // Leaving a Collection deliberately does NOT remove the tag (the `None` branch
+        // has no counterpart to this call): filing releases the membership claim,
+        // vocabulary is a separate axis, and a silent tag deletion on a drag is a data
+        // loss the user cannot see. Moving A -> B leaves both tags; deleting one by
+        // hand records an opt-out that stops it ever coming back.
+        crate::commands::tags::apply_collection_tag(conn, object_id, cid)?;
         // Lay out, not merely grow: a dropped card takes a slot and the box re-sizes
         // around its new contents.
         layout_box(conn, cid)?;
@@ -2091,6 +2104,68 @@ mod tests {
         assert_eq!(obj.primary_collection_id.as_deref(), Some(coll_id.as_str()));
         assert!(obj.filed_by_user, "ADR-0024: manual assignment claims the membership");
         assert!(!obj.pinned, "ADR-0024: ...but filing is not pinning — only set_pinned pins");
+    }
+
+    /// v0.20.3 (ADR-0029): filing by hand stamps the Collection's name as a Tag, so the
+    /// filing is visible to Tag-shaped surfaces (FilterBar's Tag chip, the Tags tab,
+    /// mobile) and not only to Collection ones.
+    #[test]
+    fn v0_20_3_filing_stamps_the_collection_tag() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "note", "A");
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Formula 1', 'user', 0)",
+                [],
+            )
+            .unwrap();
+
+        assign_to_collection_core(&v.conn, &object_id, Some("c1")).unwrap();
+
+        let names: Vec<String> = crate::commands::tags::tags_for_object(&v.conn, &object_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, vec!["formula 1".to_string()]);
+    }
+
+    /// The answer to "what happens on un-filing": nothing. Filing releases the
+    /// membership claim (`filed_by_user` -> 0, asserted in the test below); vocabulary
+    /// is a separate axis. A card moved from A to B carries both names, and deleting
+    /// one by hand records the opt-out that stops it ever returning.
+    #[test]
+    fn v0_20_3_leaving_a_collection_keeps_the_tag() {
+        let v = TestVault::new();
+        let object_id = make_object(&v.conn, "note", "A");
+        for (id, name) in [("c1", "Formula 1"), ("c2", "Rally")] {
+            v.conn
+                .execute(
+                    "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', 0)",
+                    params![id, name],
+                )
+                .unwrap();
+        }
+
+        assign_to_collection_core(&v.conn, &object_id, Some("c1")).unwrap();
+        assign_to_collection_core(&v.conn, &object_id, Some("c2")).unwrap();
+        assign_to_collection_core(&v.conn, &object_id, None).unwrap();
+
+        let mut names: Vec<String> = crate::commands::tags::tags_for_object(&v.conn, &object_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["formula 1".to_string(), "rally".to_string()],
+            "both stamps survive; a drag never silently deletes vocabulary"
+        );
+        assert!(
+            !fetch_one(&v.conn, &object_id).unwrap().filed_by_user,
+            "while the membership claim itself is still released (ADR-0024)"
+        );
     }
 
     /// v0.19.4 (ADR-0024): the headline fix. Dragging a card out of a box used to

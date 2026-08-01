@@ -1164,6 +1164,66 @@ themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md
 
 ---
 
+## v0.20.3 — A Collection stamps its name as a Tag (ADR-0029)
+
+Reported as capture: new cards could not be caught by the same Tag filter that catches
+everything already labelled by hand, even though the filing decision that says what the thing
+is had already been made.
+
+- [x] **Filing writes a Collection Tag** — CONTEXT.md defines a Collection as "usually defined
+  by one or more shared Tags", but the schema recorded membership as a foreign key and wrote no
+  Tag anywhere. Tags and Collections are separate axes in every filtering surface (`FilterBar`'s
+  two chips on Search and Timeline, the Folders **Tags** tab, all of mobile), so a note dragged
+  into the "Formula 1" box was a Collection member and invisible to every Tag-shaped query.
+  Filing now stamps the Collection's name via `commands::tags::apply_collection_tag`
+- [x] **The stamp is an ordinary tag, and that is the design** — a plain `object_tags` row with
+  `source = 'user'`, no new column and no marker. Indistinguishable from a hand-typed Tag the
+  instant it exists, which is what lets rename, merge, delete, strip, opt-out, the Tags tab and
+  the mobile pull keep working with no knowledge of the feature
+- [x] **Sync has to ask; the user does not** — the four gestures CONTEXT.md lists under
+  **Filing** (canvas drop, Folders move, File as Collection, Import Review approve) stamp
+  outright. Sync's own filing raises a `collection_tag` **Insight** instead. Not caution — a
+  loop: a Collection is defined by its shared Tags, so Sync writing the name it just chose back
+  as a Tag would let the next pass read its own guess as evidence for the grouping that produced
+  it, and the more wrong a cluster was the more confidently it would describe itself
+- [x] **A Tag opt-out outranks a filing, and a filing does not lift it** — deliberately unlike
+  `add_tag_core`. Typing a Tag is a statement about that Tag ("I changed my mind"); dragging a
+  card is a statement about where the Object lives, and inferring a vocabulary reversal from it
+  would resurrect a deleted Tag on every move. Remove the Tag once and no future filing re-adds it
+- [x] **Leaving a Collection keeps the Tag** — `filed_by_user` follows membership exactly
+  (ADR-0024) and vocabulary deliberately does not. A silent Tag deletion on a drag is data loss
+  the user cannot see, and the drag cannot tell a Collection Tag from an identically-named one
+  they typed, because by design nothing can. A card moved A → B carries both names
+- [x] **Dismissing the Insight writes opt-outs, not just a status flip** — this kind batches one
+  card per Collection and its `dedupe_key` carries a digest of the *object set*, so the moment
+  Sync files one more Object the key changes and a naive dismissal would re-ask about everything
+  just declined. One `object_tag_optouts` row per pair shown makes it durable and scoped; the
+  button reads "Never for these" because it survives being taken literally
+- [x] **Migration 0013 backfills the existing Vault** — every Object with a
+  `primary_collection_id` gains its Collection's name as a Tag, honouring opt-outs and skipping
+  trashed rows. Not scoped to `filed_by_user = 1`: it reconciles state that already exists, and
+  every membership standing at upgrade has survived every Sync pass since it was made
+- [x] **The backfill bumps `synced_at`, one distinct value per row** — Tags ride the pull
+  (`list_since_core` attaches them), so a backfill moving no clock would be invisible to the
+  phone forever, which is the exact failure ADR-0028 describes. Distinct rather than shared
+  because a phone build sending no `sinceId` still pages on a strictly-exclusive `since`
+- [x] **`insights.kind` rebuilt a second time** (0003 was the first) to admit `collection_tag`.
+  SQLite cannot ALTER a CHECK; `insights` is the one table where copy/drop/rename is safe
+- [ ] **Renaming a Collection does not rename or re-stamp its Tag** — deliberately out of scope,
+  and a real rough edge. Coupling them would let a Collection rename silently mutate a Tag other
+  Objects carry for unrelated reasons, and a rename colliding with an existing Tag would merge
+  across Objects that were never in that Collection. See `KNOWN_ISSUES.md` § v0.20.3
+
+**Exit criteria:** filing a card into a box makes it findable by that Collection's name in
+FilterBar's **Tag** chip on both Search and Timeline, and on the Folders **Tags** tab; Sync
+filing produces a card in Insights rather than a silent tag write.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 317 (fourteen new `v0_20_3`)
+/ bun 130, clippy clean, tsc clean on `packages/shared`, `apps/desktop` and `apps/mobile`,
+eslint clean on desktop and shared. That settles the migration's shape, the opt-out precedence
+and the detector's exclusions — not one click of the Insights card, not one drag, and no
+backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.3 and `user_test.md`
+§ v0.20.3.
 ## v0.20.3 — A new card lands where the work is (ADR-0029)
 
 Reported as "when I add a new card, or when it comes via the mobile sync stream, it always gets
