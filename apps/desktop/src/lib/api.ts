@@ -73,7 +73,7 @@ export const getInbox = () => invoke<Canvas>("get_inbox");
 export const listCanvasObjects = (canvasId: string) =>
   invoke<CanvasObject[]>("list_canvas_objects", { canvasId });
 
-// v0.20.3: `[x, y]` for a card about to be created with no viewport to aim with.
+// v0.20.4: `[x, y]` for a card about to be created with no viewport to aim with.
 // Same Rust function the phone's own arrivals land through — see `defaultSpot`.
 export const nextSpawnSpot = (canvasId: string) =>
   invoke<[number, number]>("next_spawn_spot", { canvasId });
@@ -465,7 +465,7 @@ export interface VaultConfig {
   // enable — whichever comes first. Distinct from closeToTrayNoticeShown: this one
   // records the question, that one records the after-the-fact explanation.
   closeToTrayPromptShown: boolean;
-  // v0.20.4: notify when a background job fails for good. Defaults on — shipping it
+  // v0.20.5: notify when a background job fails for good. Defaults on — shipping it
   // off would preserve the exact silence the phase exists to end. The rail badge is
   // NOT gated on this: off means "stop interrupting me", not "stop telling me".
   notifyJobFailures: boolean;
@@ -485,7 +485,7 @@ export interface SettingsPatch {
   startMinimized?: boolean; // v0.19.7 D9
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
   closeToTrayPromptShown?: boolean; // v0.19.7 D2b
-  notifyJobFailures?: boolean; // v0.20.4
+  notifyJobFailures?: boolean; // v0.20.5
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
@@ -567,7 +567,7 @@ export const queueSummary = () => invoke<QueueRow[]>("queue_summary");
 
 export const retryFailedJobs = () => invoke<number>("retry_failed_jobs");
 
-// v0.20.4: one failed job, with the reason. `QueueRow` above is GROUP BY job_type,
+// v0.20.5: one failed job, with the reason. `QueueRow` above is GROUP BY job_type,
 // status — it can say `embed_text | failed | 1` and nothing more, which is all it
 // could say while one job failed on every drain for days (v0.20.3).
 export interface FailedJob {
@@ -576,7 +576,7 @@ export interface FailedJob {
   objectId: string | null;
   objectTitle: string | null;
   attempts: number;
-  /** Null for a job that failed before v0.20.4 — the reason genuinely wasn't kept. */
+  /** Null for a job that failed before v0.20.5 — the reason genuinely wasn't kept. */
   lastError: string | null;
   lastFailedAt: number | null;
 }

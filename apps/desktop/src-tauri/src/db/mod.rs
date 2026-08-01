@@ -40,8 +40,8 @@ const MIGRATION_0009: &str = include_str!("migrations/0009_box_placement.sql");
 const MIGRATION_0010: &str = include_str!("migrations/0010_user_filing.sql");
 const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
-const MIGRATION_0013: &str = include_str!("migrations/0013_collection_tag.sql");
 const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
+const MIGRATION_0014: &str = include_str!("migrations/0014_collection_tag.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -58,10 +58,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, MIGRATION_0011),
     (12, MIGRATION_0012),
     (13, MIGRATION_0013),
+    (14, MIGRATION_0014),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 13;
+pub(crate) const LATEST_VERSION: i64 = 14;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -797,7 +798,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// v0.20.3 (ADR-0029): migration 0013's one-time backfill, verified against real
+    /// v0.20.6 (ADR-0031): migration 0014's one-time backfill, verified against real
     /// pre-migration state — every filed Object gains its Collection's name as a Tag.
     ///
     /// Covers the four cases that make it more than a JOIN: a Collection whose name is
@@ -805,8 +806,8 @@ mod tests {
     /// with an existing opt-out (never re-tagged, even by an upgrade), and a trashed
     /// Object (skipped).
     #[test]
-    fn v0_20_3_migration_0013_backfills_collection_tags() {
-        let mut v = crate::test_support::TestVault::at_version(12);
+    fn v0_20_6_migration_0014_backfills_collection_tags() {
+        let mut v = crate::test_support::TestVault::at_version(13);
         let c = &v.conn;
         c.execute(
             "INSERT INTO collections (id, name, created_by, created_at) VALUES \
@@ -843,7 +844,7 @@ mod tests {
         )
         .unwrap();
 
-        v.migrate_to(13);
+        v.migrate_to(14);
         let c = &v.conn;
 
         let names = |id: &str| -> Vec<String> {

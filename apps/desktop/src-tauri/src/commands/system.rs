@@ -109,7 +109,7 @@ pub fn queue_summary(state: State<AppState>) -> Result<Vec<QueueRow>, String> {
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
-/// v0.20.4: one failed job, with the reason and the Object it belongs to.
+/// v0.20.5: one failed job, with the reason and the Object it belongs to.
 ///
 /// `queue_summary` is `GROUP BY job_type, status` — it can say `embed_text | failed
 /// | 1` and nothing else, which is exactly as much as it could say while one job
@@ -183,7 +183,7 @@ pub fn failed_jobs_for_object(
 /// v0.10 D6b: "Retry failed" — resets failed jobs back to pending with a clean
 /// attempt counter, so the next opportunistic drain picks them up again.
 ///
-/// v0.20.4: `last_error` is deliberately **not** cleared here. The reason survives
+/// v0.20.5: `last_error` is deliberately **not** cleared here. The reason survives
 /// until the job actually succeeds, so the Job queue can still say what it is
 /// retrying, and a retry that fails the same way doesn't look like a fresh mystery.
 #[tauri::command]

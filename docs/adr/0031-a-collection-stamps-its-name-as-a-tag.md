@@ -1,4 +1,4 @@
-# 0029 — A Collection stamps its name as a Tag when it takes an Object
+# 0031 — A Collection stamps its name as a Tag when it takes an Object
 
 **Status:** accepted (2026-08-01). Extends [ADR-0024](0024-filing-is-not-pinning.md), whose `filed_by_user` / `object_tag_optouts` split this ADR builds on directly. Constrained by [ADR-0003](0003-sync-vs-insights-boundary.md) (Sync mutates, Insights only suggest) and [ADR-0028](0028-the-pull-cursor-is-not-the-edit-clock.md) (a non-content write moves `synced_at`, never `modified_at`).
 

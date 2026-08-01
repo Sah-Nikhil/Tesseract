@@ -1,4 +1,4 @@
--- Migration 0013 — A failed job says why (v0.20.4). user_version 12 -> 13.
+-- Migration 0013 — A failed job says why (v0.20.5). user_version 12 -> 13.
 --
 -- ============================================================================
 -- The bug

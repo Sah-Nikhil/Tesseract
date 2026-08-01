@@ -63,7 +63,7 @@ pub fn pending_insights_count(state: State<AppState>) -> Result<i64, String> {
 
 /// v0.10 D11: shared by the desktop IPC command and `POST /insights/:id/dismiss`.
 ///
-/// v0.20.3 (ADR-0029): dismissal is no longer uniformly a status flip. `collection_tag`
+/// v0.20.6 (ADR-0031): dismissal is no longer uniformly a status flip. `collection_tag`
 /// has to record *what* was declined, because its `dedupe_key` covers a set of Objects
 /// that changes every time Sync files another one — see `dismiss_collection_tag`. Every
 /// other kind still dismisses by status alone, and a kind added later gets the plain
@@ -212,7 +212,7 @@ fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Resu
         let id = id.as_str().ok_or("malformed insight payload")?;
         tx.execute("UPDATE objects SET filed_by_user = 1 WHERE id = ?1", [id])
             .map_err(|e| e.to_string())?;
-        // v0.20.3 (ADR-0029): approving an Import Review IS a user filing — it is one
+        // v0.20.6 (ADR-0031): approving an Import Review IS a user filing — it is one
         // of the four gestures CONTEXT.md lists under **Filing** — so it stamps the
         // Collection Tag like any other. Dismissing does not, because dismissing
         // declines to claim the placement at all (see the v0_13 dismiss test).
@@ -229,7 +229,7 @@ fn apply_import_placement(tx: &Transaction, payload: &serde_json::Value) -> Resu
     Ok(())
 }
 
-/// v0.20.3 (ADR-0029): approve a `collection_tag` suggestion — Sync noticed it had
+/// v0.20.6 (ADR-0031): approve a `collection_tag` suggestion — Sync noticed it had
 /// filed these Objects into a Collection whose name is not yet a Tag on them.
 ///
 /// This is the entire reason Sync does not stamp the Tag itself. A Collection is
@@ -258,7 +258,7 @@ fn apply_collection_tag(tx: &Transaction, payload: &serde_json::Value) -> Result
     Ok(())
 }
 
-/// v0.20.3 (ADR-0029): dismissing a `collection_tag` suggestion writes a Tag opt-out
+/// v0.20.6 (ADR-0031): dismissing a `collection_tag` suggestion writes a Tag opt-out
 /// per (Object, Tag) pair instead of only flipping the row's status.
 ///
 /// Every other kind can dismiss by status alone because its detector re-derives the
@@ -599,10 +599,10 @@ mod tests {
             .collect()
     }
 
-    /// v0.20.3 (ADR-0029): Sync's filings ask before they tag. Approving is what
+    /// v0.20.6 (ADR-0031): Sync's filings ask before they tag. Approving is what
     /// finally writes the Collection Tag onto every listed Object.
     #[test]
-    fn v0_20_3_approve_collection_tag_stamps_every_member() {
+    fn v0_20_6_approve_collection_tag_stamps_every_member() {
         let mut v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
@@ -626,7 +626,7 @@ mod tests {
     /// Object the user just declined. An opt-out row is scoped to the pair and is what
     /// the detector filters on.
     #[test]
-    fn v0_20_3_dismiss_collection_tag_writes_an_optout_per_pair() {
+    fn v0_20_6_dismiss_collection_tag_writes_an_optout_per_pair() {
         let v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
@@ -653,7 +653,7 @@ mod tests {
 
     /// Every other kind still dismisses by status alone — the new branch is opt-in.
     #[test]
-    fn v0_20_3_dismiss_of_another_kind_writes_no_optout() {
+    fn v0_20_6_dismiss_of_another_kind_writes_no_optout() {
         let v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
         let payload = serde_json::json!({ "objectIds": [a], "collectionId": "c1", "collectionName": "X" });
@@ -672,10 +672,10 @@ mod tests {
         assert_eq!(optouts, 0);
     }
 
-    /// v0.20.3 (ADR-0029): approving an Import Review is one of the four gestures
+    /// v0.20.6 (ADR-0031): approving an Import Review is one of the four gestures
     /// CONTEXT.md lists under **Filing**, so it stamps the Collection Tag too.
     #[test]
-    fn v0_20_3_approve_import_placement_stamps_the_collection_tag() {
+    fn v0_20_6_approve_import_placement_stamps_the_collection_tag() {
         let mut v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
         v.conn

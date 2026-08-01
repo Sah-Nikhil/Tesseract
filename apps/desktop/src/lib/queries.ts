@@ -278,7 +278,7 @@ export const usePendingInsightsCount = () =>
   });
 
 /**
- * v0.20.4: the rail's failed-job badge. Deliberately NOT gated on the
+ * v0.20.5: the rail's failed-job badge. Deliberately NOT gated on the
  * `notifyJobFailures` setting — switching notifications off means "stop
  * interrupting me", not "stop telling me", and this is the passive half.
  *
@@ -293,7 +293,7 @@ export const useFailedJobsCount = () =>
   });
 
 /**
- * v0.20.4: the failed jobs belonging to one Object — the Inspector's warning row.
+ * v0.20.5: the failed jobs belonging to one Object — the Inspector's warning row.
  *
  * Its own query rather than a filter over `useFailedJobsCount`, because the Inspector
  * needs the reason text and the badge needs only a number; making the badge fetch

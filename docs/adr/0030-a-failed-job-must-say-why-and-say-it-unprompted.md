@@ -1,6 +1,6 @@
-# ADR-0029: A failed background job must say why, and say it unprompted
+# ADR-0030: A failed background job must say why, and say it unprompted
 
-**Status:** Accepted (v0.20.4)
+**Status:** Accepted (v0.20.5)
 **Date:** 2026-08-01
 
 ## Context

@@ -253,7 +253,7 @@ export interface ImportPlacementPayload {
   objectIds: string[];
 }
 
-// v0.20.3 (ADR-0029): Sync filed these Objects into a Collection whose name is not
+// v0.20.6 (ADR-0031): Sync filed these Objects into a Collection whose name is not
 // yet a Tag on them. Batched one card per Collection, like `import_placement` and for
 // the same reason. Approving stamps the Collection Tag on every listed Object;
 // dismissing writes a Tag opt-out per pair, so the answer survives the next Sync run

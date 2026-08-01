@@ -946,7 +946,7 @@ function QueueInspectorSection() {
     }
   };
 
-  // v0.20.4: the reasons. `queueSummary` is GROUP BY job_type/status and can only
+  // v0.20.5: the reasons. `queueSummary` is GROUP BY job_type/status and can only
   // ever say `embed_text | failed | 1` — which is exactly what it said while one job
   // failed on every drain for days (v0.20.3).
   const failed = useQuery({ queryKey: ["failedJobs"], queryFn: api.failedJobs, refetchInterval: 5000 });
@@ -995,7 +995,7 @@ function QueueInspectorSection() {
         </div>
       )}
 
-      {/* v0.20.4: what actually failed, and why. The table above is counts by
+      {/* v0.20.5: what actually failed, and why. The table above is counts by
           type/status — it could say `embed_text | failed | 1` and nothing more,
           which is all anyone had while one job failed on every drain for days. */}
       {!!failed.data?.length && (
@@ -1021,7 +1021,7 @@ function QueueInspectorSection() {
                     </span>
                   )}
                 </div>
-                {/* A pre-v0.20.4 failure genuinely has no recorded reason. Say that
+                {/* A pre-v0.20.5 failure genuinely has no recorded reason. Say that
                     rather than inventing one. */}
                 <div className="mt-0.5 text-[11px] break-words text-warn">
                   {j.lastError ?? "Reason not recorded — this job failed before Tesseract kept them."}

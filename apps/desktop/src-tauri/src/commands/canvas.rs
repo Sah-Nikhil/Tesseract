@@ -55,7 +55,7 @@ fn spawn_ring(r: i64) -> Vec<(i64, i64)> {
 /// in the way — and also when the search area is somehow full, where not hanging
 /// matters more than a perfect answer.
 ///
-/// v0.20.3 added `blocked`, which is always Collection **box** bounds. A spawn that
+/// v0.20.4 added `blocked`, which is always Collection **box** bounds. A spawn that
 /// ignores them can drop a card inside a box it is not a member of — the card then
 /// *reads* as filed (it is drawn inside the frame) while `primary_collection_id` is
 /// still NULL, and nothing on either screen explains the difference. Note that the
@@ -121,7 +121,7 @@ fn canvas_occupancy(
     Ok((cards, boxes))
 }
 
-/// v0.20.3: where a card lands when **no viewport chose the spot** — a Capture Stream
+/// v0.20.4: where a card lands when **no viewport chose the spot** — a Capture Stream
 /// push from the phone, or a create made from a screen that isn't a Canvas.
 ///
 /// Both used to start from the fixed `GRID_X0/GRID_Y0`, i.e. the canvas's top-left
@@ -207,11 +207,11 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
     // `ensure_inbox` run, so every synced memo/note stacked on the previous one.
     // Same fix as the UI's `lib/spawn.ts` (v0.18.3), and deliberately the same
     // geometry: the grid slot is only the *desired* point, and the spiral walks out
-    // from it to a slot nothing already occupies. v0.20.3 adds the box rects to what
+    // from it to a slot nothing already occupies. v0.20.4 adds the box rects to what
     // "occupied" means — see `free_spot_avoiding`.
     let (mut occupied, blocked) = canvas_occupancy(conn, &inbox_id)?;
 
-    // v0.20.3: the grid's origin is the spawn anchor, not the canvas's top-left corner.
+    // v0.20.4: the grid's origin is the spawn anchor, not the canvas's top-left corner.
     // The corner is only where the work is on day one — see that function for why a
     // phone capture kept landing off-screen on any Vault older than that. Read once,
     // before the loop: the anchor is a fresh row *under the content*, so re-reading
@@ -332,7 +332,7 @@ pub fn get_inbox(state: State<AppState>) -> Result<Canvas, String> {
     })
 }
 
-/// v0.20.3: where the UI should put a card it is about to create on `canvas_id`,
+/// v0.20.4: where the UI should put a card it is about to create on `canvas_id`,
 /// when no viewport picked the spot (`App.tsx`'s global create/paste, `Notes.tsx`).
 ///
 /// Deliberately the same function the phone's own arrivals go through, rather than a
@@ -855,7 +855,7 @@ pub(crate) fn assign_to_collection_core(
     .map_err(|e| e.to_string())?;
 
     if let Some(cid) = collection_id {
-        // v0.20.3 (ADR-0029): filing by hand stamps the Collection's name onto the
+        // v0.20.6 (ADR-0031): filing by hand stamps the Collection's name onto the
         // Object as a Tag, so a filing decision is visible to every Tag-shaped surface
         // (FilterBar's Tag chip, the Tags tab, mobile) and not only to Collection ones.
         // This path is *user* filing by definition — `filed_by_user` is set two
@@ -1988,12 +1988,12 @@ mod tests {
         assert!((p.0 - 400.0).abs() >= SPAWN_CARD_W || (p.1 - 300.0).abs() >= SPAWN_CARD_H);
     }
 
-    /// v0.20.3: an arrival with no viewport behind it lands under the live content,
+    /// v0.20.4: an arrival with no viewport behind it lands under the live content,
     /// not at the canvas's top-left corner. On a Vault whose work has drifted down
     /// the canvas, the corner is hundreds of pixels off-screen — which is what every
     /// phone capture and every Ctrl+N-from-elsewhere note did until here.
     #[test]
-    fn v0_20_3_arrival_lands_below_the_live_content() {
+    fn v0_20_4_arrival_lands_below_the_live_content() {
         let v = TestVault::new();
         let inbox = ensure_inbox(&v.conn).unwrap();
         make_box(&v.conn, &Uuid::now_v7().to_string(), 20.0, 600.0, 1068.0, 480.0);
@@ -2017,10 +2017,10 @@ mod tests {
     /// inside a box it is not a member of reads as filed while `primary_collection_id`
     /// is still NULL, and nothing on either screen explains the difference.
     #[test]
-    fn v0_20_3_arrival_never_lands_inside_a_box() {
+    fn v0_20_4_arrival_never_lands_inside_a_box() {
         let v = TestVault::new();
         ensure_inbox(&v.conn).unwrap();
-        // A box far below the corner, so the pre-v0.20.3 anchor would have aimed at
+        // A box far below the corner, so the pre-v0.20.4 anchor would have aimed at
         // it only by accident — and one that straddles the new anchor row, so the
         // spiral has to step around it.
         let (bx, by, bw, bh) = (0.0, 200.0, 900.0, 400.0);
@@ -2042,7 +2042,7 @@ mod tests {
     /// An empty canvas has no content to anchor under, so the corner still means what
     /// it always meant — and `v0_19_4_first_backfill_keeps_the_grid` still holds.
     #[test]
-    fn v0_20_3_empty_canvas_keeps_the_corner() {
+    fn v0_20_4_empty_canvas_keeps_the_corner() {
         let v = TestVault::new();
         let inbox = ensure_inbox(&v.conn).unwrap();
         let (cards, boxes) = canvas_occupancy(&v.conn, &inbox).unwrap();
@@ -2054,7 +2054,7 @@ mod tests {
     /// phone's arrival path must agree — that is the whole reason the anchor lives in
     /// Rust rather than in a second TypeScript copy.
     #[test]
-    fn v0_20_3_next_spawn_spot_agrees_with_an_arrival() {
+    fn v0_20_4_next_spawn_spot_agrees_with_an_arrival() {
         let v = TestVault::new();
         let inbox = ensure_inbox(&v.conn).unwrap();
         make_box(&v.conn, &Uuid::now_v7().to_string(), 40.0, 500.0, 600.0, 300.0);
@@ -2068,7 +2068,7 @@ mod tests {
 
     /// And the spot it hands out is free: ask, place a card there, ask again.
     #[test]
-    fn v0_20_3_next_spawn_spot_moves_off_what_it_just_handed_out() {
+    fn v0_20_4_next_spawn_spot_moves_off_what_it_just_handed_out() {
         let v = TestVault::new();
         let inbox = ensure_inbox(&v.conn).unwrap();
         let first = next_spawn_spot_core(&v.conn, &inbox).unwrap();
@@ -2106,11 +2106,11 @@ mod tests {
         assert!(!obj.pinned, "ADR-0024: ...but filing is not pinning — only set_pinned pins");
     }
 
-    /// v0.20.3 (ADR-0029): filing by hand stamps the Collection's name as a Tag, so the
+    /// v0.20.6 (ADR-0031): filing by hand stamps the Collection's name as a Tag, so the
     /// filing is visible to Tag-shaped surfaces (FilterBar's Tag chip, the Tags tab,
     /// mobile) and not only to Collection ones.
     #[test]
-    fn v0_20_3_filing_stamps_the_collection_tag() {
+    fn v0_20_6_filing_stamps_the_collection_tag() {
         let v = TestVault::new();
         let object_id = make_object(&v.conn, "note", "A");
         v.conn
@@ -2135,7 +2135,7 @@ mod tests {
     /// is a separate axis. A card moved from A to B carries both names, and deleting
     /// one by hand records the opt-out that stops it ever returning.
     #[test]
-    fn v0_20_3_leaving_a_collection_keeps_the_tag() {
+    fn v0_20_6_leaving_a_collection_keeps_the_tag() {
         let v = TestVault::new();
         let object_id = make_object(&v.conn, "note", "A");
         for (id, name) in [("c1", "Formula 1"), ("c2", "Rally")] {

@@ -1164,99 +1164,6 @@ themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md
 
 ---
 
-## v0.20.3 — A Collection stamps its name as a Tag (ADR-0029)
-
-Reported as capture: new cards could not be caught by the same Tag filter that catches
-everything already labelled by hand, even though the filing decision that says what the thing
-is had already been made.
-
-- [x] **Filing writes a Collection Tag** — CONTEXT.md defines a Collection as "usually defined
-  by one or more shared Tags", but the schema recorded membership as a foreign key and wrote no
-  Tag anywhere. Tags and Collections are separate axes in every filtering surface (`FilterBar`'s
-  two chips on Search and Timeline, the Folders **Tags** tab, all of mobile), so a note dragged
-  into the "Formula 1" box was a Collection member and invisible to every Tag-shaped query.
-  Filing now stamps the Collection's name via `commands::tags::apply_collection_tag`
-- [x] **The stamp is an ordinary tag, and that is the design** — a plain `object_tags` row with
-  `source = 'user'`, no new column and no marker. Indistinguishable from a hand-typed Tag the
-  instant it exists, which is what lets rename, merge, delete, strip, opt-out, the Tags tab and
-  the mobile pull keep working with no knowledge of the feature
-- [x] **Sync has to ask; the user does not** — the four gestures CONTEXT.md lists under
-  **Filing** (canvas drop, Folders move, File as Collection, Import Review approve) stamp
-  outright. Sync's own filing raises a `collection_tag` **Insight** instead. Not caution — a
-  loop: a Collection is defined by its shared Tags, so Sync writing the name it just chose back
-  as a Tag would let the next pass read its own guess as evidence for the grouping that produced
-  it, and the more wrong a cluster was the more confidently it would describe itself
-- [x] **A Tag opt-out outranks a filing, and a filing does not lift it** — deliberately unlike
-  `add_tag_core`. Typing a Tag is a statement about that Tag ("I changed my mind"); dragging a
-  card is a statement about where the Object lives, and inferring a vocabulary reversal from it
-  would resurrect a deleted Tag on every move. Remove the Tag once and no future filing re-adds it
-- [x] **Leaving a Collection keeps the Tag** — `filed_by_user` follows membership exactly
-  (ADR-0024) and vocabulary deliberately does not. A silent Tag deletion on a drag is data loss
-  the user cannot see, and the drag cannot tell a Collection Tag from an identically-named one
-  they typed, because by design nothing can. A card moved A → B carries both names
-- [x] **Dismissing the Insight writes opt-outs, not just a status flip** — this kind batches one
-  card per Collection and its `dedupe_key` carries a digest of the *object set*, so the moment
-  Sync files one more Object the key changes and a naive dismissal would re-ask about everything
-  just declined. One `object_tag_optouts` row per pair shown makes it durable and scoped; the
-  button reads "Never for these" because it survives being taken literally
-- [x] **Migration 0013 backfills the existing Vault** — every Object with a
-  `primary_collection_id` gains its Collection's name as a Tag, honouring opt-outs and skipping
-  trashed rows. Not scoped to `filed_by_user = 1`: it reconciles state that already exists, and
-  every membership standing at upgrade has survived every Sync pass since it was made
-- [x] **The backfill bumps `synced_at`, one distinct value per row** — Tags ride the pull
-  (`list_since_core` attaches them), so a backfill moving no clock would be invisible to the
-  phone forever, which is the exact failure ADR-0028 describes. Distinct rather than shared
-  because a phone build sending no `sinceId` still pages on a strictly-exclusive `since`
-- [x] **`insights.kind` rebuilt a second time** (0003 was the first) to admit `collection_tag`.
-  SQLite cannot ALTER a CHECK; `insights` is the one table where copy/drop/rename is safe
-- [ ] **Renaming a Collection does not rename or re-stamp its Tag** — deliberately out of scope,
-  and a real rough edge. Coupling them would let a Collection rename silently mutate a Tag other
-  Objects carry for unrelated reasons, and a rename colliding with an existing Tag would merge
-  across Objects that were never in that Collection. See `KNOWN_ISSUES.md` § v0.20.3
-
-**Exit criteria:** filing a card into a box makes it findable by that Collection's name in
-FilterBar's **Tag** chip on both Search and Timeline, and on the Folders **Tags** tab; Sync
-filing produces a card in Insights rather than a silent tag write.
-
-**Code complete** and **GUI-unverified.** Full gate green — cargo 317 (fourteen new `v0_20_3`)
-/ bun 130, clippy clean, tsc clean on `packages/shared`, `apps/desktop` and `apps/mobile`,
-eslint clean on desktop and shared. That settles the migration's shape, the opt-out precedence
-and the detector's exclusions — not one click of the Insights card, not one drag, and no
-backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.3 and `user_test.md`
-§ v0.20.3.
-## v0.20.3 — A new card lands where the work is (ADR-0029)
-
-Reported as "when I add a new card, or when it comes via the mobile sync stream, it always gets
-attached to the origin location". Both halves were the same constant.
-
-- [x] **The two placements nobody aims at stop using the canvas corner** — `ensure_inbox`'s
-  backfill grid (every Capture Stream arrival) and `inbox-paste.ts`'s `defaultSpot` (Ctrl+N from
-  the Notes screen, the global paste handler) both started from `(100, 100)`. A Canvas is
-  unbounded, so its content migrates away from that corner within days: on this Vault the live
-  content sits at y 560–1710 with boxes spanning x 18–1086, and every phone capture was
-  materialising several hundred pixels above all of it. New rule is `spawn_anchor` — a fresh row
-  under the live content, left-aligned with it, measured over every card **and** every box
-- [x] **Placement can no longer imply filing** — the spiral avoided cards and knew nothing about
-  Collection **box rects**, so an unaimed card could land inside a box it is not a member of and
-  read as filed while `primary_collection_id` was NULL. `free_spot_avoiding` takes the box rects
-  as blocked area. The Board's own creates are deliberately untouched: there, landing in a box is
-  aimed, and `fileIfInsideBox` makes it true (v0.15.3)
-- [x] **One brain, not two** — the anchor lives only in Rust and the UI reaches it through the new
-  `next_spawn_spot` command, so a create from the Notes screen and an arrival from the phone
-  return the same coordinates. `lib/spawn.ts`'s viewport spiral is unchanged and still owns
-  case 1 (a Canvas screen, where the viewport is better information than any anchor)
-- [x] **The Board's own create paths were already correct** and are not part of this fix —
-  `useSpawnPoint` has spawned at the viewport centre since v0.18.3
-
-**Exit criteria:** a note made with Ctrl+N from another screen, and a capture pushed from the
-phone, both appear on the Board next to the existing work — in frame after the auto-fit, never
-overlapping a card, and never inside a Collection box they don't belong to.
-
-**Code complete** and **GUI-unverified.** `cargo test --lib` is green (308, five new `v0_20_3`
-tests) and clippy is clean. The TypeScript half — `api.ts`'s `nextSpawnSpot` and the rewritten
-`defaultSpot` — is **untypechecked and unlinted**: it was written in a worktree with no
-`node_modules`. Run `bun run typecheck && bun run lint && bun run test` before trusting it. See
-`KNOWN_ISSUES.md` § v0.20.3 and `user_test.md` § v0.20.3.
 ## v0.20.3 — An Object too long to embed (2026-08-01)
 
 *Reported as "there is a failing embed text job on desktop, it keeps on failing". It did, and it
@@ -1300,8 +1207,8 @@ thousands of characters again.
 
 **Code complete.** `cargo test --lib` is green (306, three new `v0_20_3` tests) and clippy adds no
 warning in the touched files. The TypeScript half of the gate — `bun run typecheck`, `bun run
-lint`, `bun test`, `jest` — was **not run**: this change is Rust and Markdown only, and the
-worktree it was made in has no `node_modules`. Run it from the main checkout before release.
+lint`, `bun test`, `jest` — did not run in the worktree (no `node_modules` there). It **has**
+**since been run from the main checkout (2026-08-01): green — cargo 330 / bun 130 / jest 108, 0 failed.**
 
 The *mechanism*, though, is verified end to end rather than by suite alone: the
 failing input was replayed against a live embeddinggemma-300M before the fix (500, `3983 tokens`)
@@ -1310,7 +1217,40 @@ uncapped characters, which used to fail, now 200). What is **not** verified is t
 no Tesseract build has been launched, and the caption cap has not been watched producing a real
 caption. See `KNOWN_ISSUES.md` § v0.20.3, `user_test.md` § v0.20.3.
 
-## v0.20.4 — A failed job says why, and says it unprompted (ADR-0029)
+## v0.20.4 — A new card lands where the work is (ADR-0029)
+
+Reported as "when I add a new card, or when it comes via the mobile sync stream, it always gets
+attached to the origin location". Both halves were the same constant.
+
+- [x] **The two placements nobody aims at stop using the canvas corner** — `ensure_inbox`'s
+  backfill grid (every Capture Stream arrival) and `inbox-paste.ts`'s `defaultSpot` (Ctrl+N from
+  the Notes screen, the global paste handler) both started from `(100, 100)`. A Canvas is
+  unbounded, so its content migrates away from that corner within days: on this Vault the live
+  content sits at y 560–1710 with boxes spanning x 18–1086, and every phone capture was
+  materialising several hundred pixels above all of it. New rule is `spawn_anchor` — a fresh row
+  under the live content, left-aligned with it, measured over every card **and** every box
+- [x] **Placement can no longer imply filing** — the spiral avoided cards and knew nothing about
+  Collection **box rects**, so an unaimed card could land inside a box it is not a member of and
+  read as filed while `primary_collection_id` was NULL. `free_spot_avoiding` takes the box rects
+  as blocked area. The Board's own creates are deliberately untouched: there, landing in a box is
+  aimed, and `fileIfInsideBox` makes it true (v0.15.3)
+- [x] **One brain, not two** — the anchor lives only in Rust and the UI reaches it through the new
+  `next_spawn_spot` command, so a create from the Notes screen and an arrival from the phone
+  return the same coordinates. `lib/spawn.ts`'s viewport spiral is unchanged and still owns
+  case 1 (a Canvas screen, where the viewport is better information than any anchor)
+- [x] **The Board's own create paths were already correct** and are not part of this fix —
+  `useSpawnPoint` has spawned at the viewport centre since v0.18.3
+
+**Exit criteria:** a note made with Ctrl+N from another screen, and a capture pushed from the
+phone, both appear on the Board next to the existing work — in frame after the auto-fit, never
+overlapping a card, and never inside a Collection box they don't belong to.
+
+**Code complete** and **GUI-unverified.** `cargo test --lib` is green (311, five new `v0_20_4`
+tests) and clippy is clean. The TypeScript half — `api.ts`'s `nextSpawnSpot` and the rewritten
+`defaultSpot` — was written in a worktree with no `node_modules`, so it went untypechecked
+there; **typecheck, lint and `bun run test` have since run green from the main checkout (2026-08-01)**. See
+`KNOWN_ISSUES.md` § v0.20.4 and `user_test.md` § v0.20.4.
+## v0.20.5 — A failed job says why, and says it unprompted (ADR-0030)
 
 *The follow-on from v0.20.3, and the more important half. That phase fixed one bug;
 this one is about the fact that the bug was invisible for days. Prompted by the
@@ -1363,10 +1303,70 @@ sentence saying why, from the Job queue and from the Object's own Inspector; and
 next v0.20.3 is diagnosed by reading one line rather than by copying the Vault out.
 
 **Code complete**, GUI-unverified, and this phase is *entirely* GUI. `cargo test --lib`
-is green (311, five new `v0_20_4` tests) and clippy adds no warning in the touched
-files — but that settles the `mark`/retry/cap arithmetic and nothing else. **The
-TypeScript gate was not run** (`typecheck`, `lint`, `bun test`, `jest`): the worktree
-has no `node_modules` and installing one there is off the table, so every frontend
-change here — the badge, the toast, the two Settings cards, the Inspector row — is
-unchecked by even a compiler. Run the TS half from the main checkout before trusting
-any of it. See `KNOWN_ISSUES.md` § v0.20.4, `user_test.md` § v0.20.4.
+is green (316, five new `v0_20_5` tests) and clippy adds no warning in the touched
+files — but that settles the `mark`/retry/cap arithmetic and nothing else. The
+TypeScript gate did not run in the worktree (`typecheck`, `lint`, `bun test`, `jest`):
+it has no `node_modules`. **It has since run green from the main checkout (2026-08-01)**,
+so the frontend here — the badge, the toast, the two Settings cards, the Inspector row —
+is compiler-checked, though still never clicked. Do not read that as GUI verification of
+any of it. See `KNOWN_ISSUES.md` § v0.20.5, `user_test.md` § v0.20.5.
+## v0.20.6 — A Collection stamps its name as a Tag (ADR-0031)
+
+Reported as capture: new cards could not be caught by the same Tag filter that catches
+everything already labelled by hand, even though the filing decision that says what the thing
+is had already been made.
+
+- [x] **Filing writes a Collection Tag** — CONTEXT.md defines a Collection as "usually defined
+  by one or more shared Tags", but the schema recorded membership as a foreign key and wrote no
+  Tag anywhere. Tags and Collections are separate axes in every filtering surface (`FilterBar`'s
+  two chips on Search and Timeline, the Folders **Tags** tab, all of mobile), so a note dragged
+  into the "Formula 1" box was a Collection member and invisible to every Tag-shaped query.
+  Filing now stamps the Collection's name via `commands::tags::apply_collection_tag`
+- [x] **The stamp is an ordinary tag, and that is the design** — a plain `object_tags` row with
+  `source = 'user'`, no new column and no marker. Indistinguishable from a hand-typed Tag the
+  instant it exists, which is what lets rename, merge, delete, strip, opt-out, the Tags tab and
+  the mobile pull keep working with no knowledge of the feature
+- [x] **Sync has to ask; the user does not** — the four gestures CONTEXT.md lists under
+  **Filing** (canvas drop, Folders move, File as Collection, Import Review approve) stamp
+  outright. Sync's own filing raises a `collection_tag` **Insight** instead. Not caution — a
+  loop: a Collection is defined by its shared Tags, so Sync writing the name it just chose back
+  as a Tag would let the next pass read its own guess as evidence for the grouping that produced
+  it, and the more wrong a cluster was the more confidently it would describe itself
+- [x] **A Tag opt-out outranks a filing, and a filing does not lift it** — deliberately unlike
+  `add_tag_core`. Typing a Tag is a statement about that Tag ("I changed my mind"); dragging a
+  card is a statement about where the Object lives, and inferring a vocabulary reversal from it
+  would resurrect a deleted Tag on every move. Remove the Tag once and no future filing re-adds it
+- [x] **Leaving a Collection keeps the Tag** — `filed_by_user` follows membership exactly
+  (ADR-0024) and vocabulary deliberately does not. A silent Tag deletion on a drag is data loss
+  the user cannot see, and the drag cannot tell a Collection Tag from an identically-named one
+  they typed, because by design nothing can. A card moved A → B carries both names
+- [x] **Dismissing the Insight writes opt-outs, not just a status flip** — this kind batches one
+  card per Collection and its `dedupe_key` carries a digest of the *object set*, so the moment
+  Sync files one more Object the key changes and a naive dismissal would re-ask about everything
+  just declined. One `object_tag_optouts` row per pair shown makes it durable and scoped; the
+  button reads "Never for these" because it survives being taken literally
+- [x] **Migration 0013 backfills the existing Vault** — every Object with a
+  `primary_collection_id` gains its Collection's name as a Tag, honouring opt-outs and skipping
+  trashed rows. Not scoped to `filed_by_user = 1`: it reconciles state that already exists, and
+  every membership standing at upgrade has survived every Sync pass since it was made
+- [x] **The backfill bumps `synced_at`, one distinct value per row** — Tags ride the pull
+  (`list_since_core` attaches them), so a backfill moving no clock would be invisible to the
+  phone forever, which is the exact failure ADR-0028 describes. Distinct rather than shared
+  because a phone build sending no `sinceId` still pages on a strictly-exclusive `since`
+- [x] **`insights.kind` rebuilt a second time** (0003 was the first) to admit `collection_tag`.
+  SQLite cannot ALTER a CHECK; `insights` is the one table where copy/drop/rename is safe
+- [ ] **Renaming a Collection does not rename or re-stamp its Tag** — deliberately out of scope,
+  and a real rough edge. Coupling them would let a Collection rename silently mutate a Tag other
+  Objects carry for unrelated reasons, and a rename colliding with an existing Tag would merge
+  across Objects that were never in that Collection. See `KNOWN_ISSUES.md` § v0.20.6
+
+**Exit criteria:** filing a card into a box makes it findable by that Collection's name in
+FilterBar's **Tag** chip on both Search and Timeline, and on the Folders **Tags** tab; Sync
+filing produces a card in Insights rather than a silent tag write.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 330 (fourteen new `v0_20_6`)
+/ bun 130, clippy clean, tsc clean on `packages/shared`, `apps/desktop` and `apps/mobile`,
+eslint clean on desktop and shared. That settles the migration's shape, the opt-out precedence
+and the detector's exclusions — not one click of the Insights card, not one drag, and no
+backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.6 and `user_test.md`
+§ v0.20.6.

@@ -90,7 +90,7 @@ pub async fn drain_pending_scan(app: &AppHandle) -> Result<usize, String> {
         .map_err(|e| e.to_string())?;
     let Some(job_id) = job_id else { return Ok(0) };
 
-    // v0.20.4: this used to be its own copy of the attempts/`failed` SQL, so the
+    // v0.20.5: this used to be its own copy of the attempts/`failed` SQL, so the
     // reason for a failed scan had nowhere to go. `jobs::mark` is the single writer.
     match scan::run(conn) {
         Ok(n) => {

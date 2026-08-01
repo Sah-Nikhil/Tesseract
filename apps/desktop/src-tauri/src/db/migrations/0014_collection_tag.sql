@@ -1,5 +1,5 @@
--- Migration 0013 — A Collection's name becomes a Tag on what it holds (v0.20.3).
--- user_version 12 -> 13. See ADR-0029.
+-- Migration 0014 — A Collection's name becomes a Tag on what it holds (v0.20.6).
+-- user_version 13 -> 14. See ADR-0031.
 --
 -- ============================================================================
 -- What this is for
@@ -19,7 +19,7 @@
 -- ============================================================================
 -- Part 1 — `insights.kind` gains 'collection_tag'
 -- ============================================================================
--- Sync files Objects too, and Sync filing must NOT stamp a Tag directly (ADR-0029):
+-- Sync files Objects too, and Sync filing must NOT stamp a Tag directly (ADR-0031):
 -- it proposes, via an Insight the user approves or dismisses. That needs a new kind,
 -- and SQLite cannot ALTER a CHECK constraint, so `insights` is rebuilt exactly as
 -- 0003 rebuilt it. No FK references `insights` and no trigger touches it, so a plain
@@ -54,7 +54,7 @@ ALTER TABLE insights_new RENAME TO insights;
 --
 -- Three rules it inherits rather than reinvents:
 --   * `object_tag_optouts` wins. A Tag the user removed from an Object is never put
---     back by a filing, and an upgrade is not an exception (ADR-0029).
+--     back by a filing, and an upgrade is not an exception (ADR-0031).
 --   * Names normalize exactly as `commands::tags::normalize` does — trim + lowercase.
 --     Spelled here as `lower(trim(...))`; a divergence would create a second tag row
 --     differing only in case, which `tags.name UNIQUE` would then reject at runtime.

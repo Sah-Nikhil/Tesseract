@@ -171,7 +171,7 @@ pub struct VaultConfig {
     /// set up yet. Enabling Phone sync is the moment that sentence becomes true.
     #[serde(default)]
     pub close_to_tray_prompt_shown: bool,
-    /// v0.20.4: notify when a background job fails for good.
+    /// v0.20.5: notify when a background job fails for good.
     ///
     /// App behaviour, so it lives here and not in the OS (ADR-0026) — contrast
     /// launch-at-startup, which has deliberately no field at all. Defaults to
@@ -203,7 +203,7 @@ fn default_suggest_tags_for_filed() -> bool {
     true
 }
 
-/// v0.20.4: notify on a permanently-failed background job. Default **on** — see
+/// v0.20.5: notify on a permanently-failed background job. Default **on** — see
 /// `VaultConfig::notify_job_failures` for why shipping this off would preserve the
 /// exact silence the phase exists to end.
 fn default_notify_job_failures() -> bool {
@@ -313,7 +313,7 @@ pub struct SettingsPatch {
     /// v0.19.7 D2b: written by FirstRun and by the first-Phone-sync-enable prompt.
     #[serde(default)]
     pub close_to_tray_prompt_shown: Option<bool>,
-    /// v0.20.4: see `VaultConfig::notify_job_failures`.
+    /// v0.20.5: see `VaultConfig::notify_job_failures`.
     #[serde(default)]
     pub notify_job_failures: Option<bool>,
 }
@@ -390,7 +390,7 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), Strin
     // v0.5 §5.7: enqueue enrichment for the existing corpus (idempotent — jobs are
     // condition-guarded and deduped; drained opportunistically in the background).
     crate::jobs::enqueue_backlog(&conn).map_err(|e| e.to_string())?;
-    // v0.20.4: give last session's failed jobs one more go. Deliberately here, on
+    // v0.20.5: give last session's failed jobs one more go. Deliberately here, on
     // Vault open, rather than on a timer — see `retry_failed_on_launch` for why a
     // repeating version would be the wrong shape. The failure reason survives the
     // reset, so anything that fails again is still visible and still explained.

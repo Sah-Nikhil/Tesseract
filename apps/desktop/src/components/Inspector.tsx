@@ -610,7 +610,7 @@ export default function Inspector({
       </header>
 
       <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
-        {/* v0.20.4: first, because it explains behaviour the rest of the panel would
+        {/* v0.20.5: first, because it explains behaviour the rest of the panel would
             otherwise make look like a mystery — an Object whose embedding failed is
             invisible to Sync entirely (it INNER JOINs object_embeddings_text), so it
             gets no tags and lands in no Collection while appearing perfectly normal

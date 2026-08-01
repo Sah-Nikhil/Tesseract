@@ -49,7 +49,7 @@ export interface PasteSpot {
  * 120px box — with cards 240×160, "random" meant every card overlapped every
  * other one, just untidily. It became "spiral out from the canvas's top-left".
  *
- * v0.20.3: the top-left corner was the remaining half of the bug. It is where the
+ * v0.20.4: the top-left corner was the remaining half of the bug. It is where the
  * work is on a Vault's first day and nowhere near it a month later, so a note made
  * with Ctrl+N from the Notes screen landed hundreds of pixels above everything on
  * the Board — the same complaint, and the same cause, as a phone capture doing it.
@@ -64,7 +64,7 @@ export async function defaultSpot(canvasId: string): Promise<PasteSpot> {
     return { canvasId, x, y };
   } catch {
     // Placement is a nicety; a failed read must not block the paste itself. The
-    // fallback is the pre-v0.20.3 behaviour rather than nothing — a card at the
+    // fallback is the pre-v0.20.4 behaviour rather than nothing — a card at the
     // canvas corner is findable, a pile of cards on one pixel is not.
     return { canvasId, ...freeSpot({ x: 100, y: 100 }, []) };
   }

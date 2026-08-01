@@ -539,7 +539,7 @@ fn claim(conn: &Connection, job_type: &str, limit: usize) -> Result<Vec<(String,
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
-/// Cap on the stored failure text (v0.20.4).
+/// Cap on the stored failure text (v0.20.5).
 ///
 /// v0.20.3 happened because unbounded model output reached somewhere that assumed
 /// it was short. A rusqlite error carrying a whole SQL statement, or a model server
@@ -547,7 +547,7 @@ fn claim(conn: &Connection, job_type: &str, limit: usize) -> Result<Vec<(String,
 /// bounded at the write site rather than trusted.
 pub(crate) const ERROR_MAX_CHARS: usize = 500;
 
-/// **The single writer of a job's terminal state** (v0.20.4). Everything that
+/// **The single writer of a job's terminal state** (v0.20.5). Everything that
 /// finishes a job goes through here — `drain_inner`'s phases, `insights`, `trash`.
 ///
 /// The signature is a `Result`, not a `bool`, and that is the entire point: a
@@ -583,7 +583,7 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
     }
 }
 
-/// Move every `failed` job back to `pending` with a clean attempt budget (v0.20.4).
+/// Move every `failed` job back to `pending` with a clean attempt budget (v0.20.5).
 ///
 /// Shared by the Settings button and the once-per-launch auto-retry, so the two can
 /// never disagree about what "retry" means. `last_error` and `last_failed_at` are
@@ -597,7 +597,7 @@ pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
     )
 }
 
-/// Called once from `setup`, after the Vault opens (v0.20.4).
+/// Called once from `setup`, after the Vault opens (v0.20.5).
 ///
 /// A job that burned `MAX_ATTEMPTS` was previously dead until someone found the
 /// Settings button, so a failure caused by something transient — the model not
@@ -667,7 +667,7 @@ pub async fn drain_embeddings(app: &AppHandle) -> Result<usize, String> {
     // Cancelled jobs stay `pending` and are retried on the next pass.
     let timeout = Duration::from_millis(config::DRAIN_TIMEOUT_MS);
 
-    // v0.20.4: count `failed` before and after so the report describes *this* pass.
+    // v0.20.5: count `failed` before and after so the report describes *this* pass.
     // A running total would re-announce the same dead job on every drain, which is
     // the fastest way to teach someone to ignore the notification entirely.
     let before = failed_count(app);
@@ -699,7 +699,7 @@ fn failed_count(app: &AppHandle) -> i64 {
     .unwrap_or(0)
 }
 
-/// Tell the user a job gave up for good (v0.20.4).
+/// Tell the user a job gave up for good (v0.20.5).
 ///
 /// Follows `tray::report_sync`'s rule exactly — **OS notification when there is no
 /// visible window, an event for the frontend to toast when there is, never both.**
@@ -1505,7 +1505,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_20_4_a_failure_records_its_reason_and_when() {
+    fn v0_20_5_a_failure_records_its_reason_and_when() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "body");
         enqueue_embed(&v.conn, &id).unwrap();
@@ -1525,7 +1525,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_20_4_the_reason_survives_burning_every_attempt() {
+    fn v0_20_5_the_reason_survives_burning_every_attempt() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "body");
         enqueue_embed(&v.conn, &id).unwrap();
@@ -1550,7 +1550,7 @@ mod tests {
     /// the rail badge would blank and the Job queue would be describing a job it
     /// could no longer explain — which is the silence being fixed.
     #[test]
-    fn v0_20_4_retry_keeps_the_reason_and_only_success_clears_it() {
+    fn v0_20_5_retry_keeps_the_reason_and_only_success_clears_it() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "body");
         enqueue_embed(&v.conn, &id).unwrap();
@@ -1575,7 +1575,7 @@ mod tests {
     /// v0.20.3 was caused by unbounded model text reaching somewhere that assumed
     /// it was short. The column that records those failures does not repeat it.
     #[test]
-    fn v0_20_4_a_huge_error_is_capped_before_it_is_stored() {
+    fn v0_20_5_a_huge_error_is_capped_before_it_is_stored() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "body");
         enqueue_embed(&v.conn, &id).unwrap();
@@ -1591,7 +1591,7 @@ mod tests {
     /// before this version reads as "failed, reason not recorded", which is true.
     /// Inventing a placeholder would put words in the pipeline's mouth.
     #[test]
-    fn v0_20_4_migration_backfills_no_reason() {
+    fn v0_20_5_migration_backfills_no_reason() {
         let v = TestVault::new();
         let id = make_note(&v.conn, "T", "body");
         enqueue_embed(&v.conn, &id).unwrap();
@@ -1602,7 +1602,7 @@ mod tests {
 
         let (status, _, err) = job_state(&v.conn, &job);
         assert_eq!(status, "failed");
-        assert_eq!(err, None, "a pre-v0.20.4 failure has no recorded reason, and must not gain a fake one");
+        assert_eq!(err, None, "a pre-v0.20.5 failure has no recorded reason, and must not gain a fake one");
     }
 
     #[test]

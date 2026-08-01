@@ -44,7 +44,7 @@ A named grouping of Objects, usually defined by one or more shared Tags — some
 _Avoid_: Category, folder (these are views of a Collection, not separate concepts)
 
 **Collection Tag**:
-<!-- (v0.20.3, ADR-0029) -->
+<!-- (v0.20.6, ADR-0031) -->
 The Tag an Object receives, named after its **Collection**, when it is **Filed** there. It exists because a Collection is *defined by* shared Tags but was recorded only as a foreign key, so a filing decision was invisible to every Tag-shaped surface (FilterBar's Tag chip, the Tags tab, mobile) — the user had already said what the thing was and could not filter for it.
 It is a **plain Tag with nothing marking it as special**, and that is the whole design: the instant it exists it is indistinguishable from one typed by hand, so rename, merge, delete, opt-out and the mobile pull all keep working without knowing about it. Consequently it is **not** a fourth claim beside **Pinning**, **Filing** and **Tag opt-out** — those are things **Sync** must respect; this is data the user may delete like any other Tag.
 User Filing stamps it outright; **Sync**'s own filing must ask first, via a `collection_tag` **Insight**. A **Tag opt-out** outranks it, and — unlike typing the Tag by hand — a filing does not lift that opt-out. Leaving the Collection does not remove it.
@@ -66,9 +66,9 @@ _Note (v0.12):_ a voice memo's on-device draft tags (mobile molding, before the 
 _Avoid_: filed, held (see **Filing** and **Placement** — those are the weaker, more common claims; conflating them with Pinning is exactly the error ADR-0024 corrects)
 
 **Filing**:
-<!-- (v0.19.4, ADR-0024; extended v0.20.3, ADR-0029) -->
+<!-- (v0.19.4, ADR-0024; extended v0.20.6, ADR-0031) -->
 The user choosing an Object's **Primary Collection** by hand — dragging a card into a Canvas box, moving it in the Folder view, **File as Collection**, or approving an **Import Review**. Sync will not re-file a filed Object, and that is *all* Filing stops: the Object still contributes to Collection centroids, still receives Tag suggestions, and is still arranged by its box.
-_v0.20.3:_ Filing also stamps the Collection's name onto the Object as a **Collection Tag**. That is a write to the Tag vocabulary, not a fifth claim on the Object — and it is the one thing Filing does that leaving the Collection does not undo.
+_v0.20.6:_ Filing also stamps the Collection's name onto the Object as a **Collection Tag**. That is a write to the Tag vocabulary, not a fifth claim on the Object — and it is the one thing Filing does that leaving the Collection does not undo.
 Filing is **not Pinning**. Until v0.19.4 it set the same flag, which meant dragging a card *out* of a box left it in no Collection and permanently invisible to Sync — the bug ADR-0024 exists to fix. Filing now follows the membership exactly: putting an Object in a Collection claims it, taking it out **releases it back to Sync**.
 _Avoid_: pinning, placing (Pinning is the stronger separate claim; Placement is about position inside a box)
 
@@ -154,7 +154,7 @@ _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault i
 - **Folders do not nest.** A "subfolder" is a **Tag**-filtered view of a **Collection**, never a second hierarchy — there is no parent Collection and no child Collection (v0.8 D1; v0.20's tree guide lines are a legibility device over a flat tree, not a claim of nesting). **Canvases** nest, Collections do not
 - **Quick Open** is a user-ordered shelf of **Collections** and makes no claim on any **Object** — unlike **Pinning**, **Filing** and **Tag opt-out**, **Sync** neither reads nor respects it
 - A **Pinned** **Object** is excluded from **Sync** entirely; a **Filed** Object only has its **Primary Collection** protected, and a **Tag opt-out** protects one Tag on one Object (ADR-0024)
-- **Filing** an Object gives it a **Collection Tag** named after the Collection. A user's Filing writes it immediately; **Sync**'s own filing may only propose it as an **Insight**, because a Collection is defined by its shared Tags and Sync writing that Tag back would let its next pass read its own guess as evidence (ADR-0029)
+- **Filing** an Object gives it a **Collection Tag** named after the Collection. A user's Filing writes it immediately; **Sync**'s own filing may only propose it as an **Insight**, because a Collection is defined by its shared Tags and Sync writing that Tag back would let its next pass read its own guess as evidence (ADR-0031)
 - A **Collection Tag** is a **Tag** and nothing more — deleting it does not unfile the Object, and unfiling does not delete it. A **Tag opt-out** outranks it permanently
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
 - A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Filed members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it

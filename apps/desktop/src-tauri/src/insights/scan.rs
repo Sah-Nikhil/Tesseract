@@ -126,7 +126,7 @@ impl<'a> InsightScanCtx<'a> {
             .map(|o| o.flatten())
     }
 
-    /// v0.20.3 (ADR-0029): Objects that **Sync** filed into a Collection whose name is
+    /// v0.20.6 (ADR-0031): Objects that **Sync** filed into a Collection whose name is
     /// not yet a Tag on them — the candidates for a `collection_tag` suggestion.
     /// Returns `(collection_id, collection_name, object_id)` ordered so the caller can
     /// group by Collection in one sweep.
@@ -223,7 +223,7 @@ pub fn run(conn: &Connection) -> Result<usize, String> {
     Ok(inserted)
 }
 
-/// v0.20.3 (ADR-0029). One card per Collection, never one per Object: a Sync pass
+/// v0.20.6 (ADR-0031). One card per Collection, never one per Object: a Sync pass
 /// files dozens at a time and thirty identical cards is not a feed, it is a chore.
 /// Same batching decision as v0.13's `import_placement` (D8), for the same reason.
 ///
@@ -399,11 +399,11 @@ mod tests {
     use super::*;
     use crate::test_support::{embedding_vec, make_object, seed_embedding, TestVault};
 
-    /// v0.20.3 (ADR-0029). One card per Collection covering every Object Sync filed
+    /// v0.20.6 (ADR-0031). One card per Collection covering every Object Sync filed
     /// there, and only those: a hand-filed Object was already stamped at filing time,
     /// and a Pinned one is off limits to tag suggestions entirely (CONTEXT.md).
     #[test]
-    fn v0_20_3_collection_tag_detector_batches_per_collection() {
+    fn v0_20_6_collection_tag_detector_batches_per_collection() {
         let v = TestVault::new();
         v.conn
             .execute(
@@ -446,7 +446,7 @@ mod tests {
     /// An Object already carrying the tag, or one carrying an opt-out for it, is not a
     /// candidate — otherwise a dismissed card would come straight back.
     #[test]
-    fn v0_20_3_collection_tag_detector_skips_tagged_and_opted_out() {
+    fn v0_20_6_collection_tag_detector_skips_tagged_and_opted_out() {
         let v = TestVault::new();
         v.conn
             .execute(
@@ -480,7 +480,7 @@ mod tests {
     /// order) and not a `DefaultHasher`, whose output Rust does not promise to keep
     /// stable across releases.
     #[test]
-    fn v0_20_3_digest_is_stable_and_order_sensitive() {
+    fn v0_20_6_digest_is_stable_and_order_sensitive() {
         let a = vec!["one".to_string(), "two".to_string()];
         assert_eq!(digest(&a), digest(&a.clone()));
         assert_ne!(digest(&a), digest(&["two".to_string(), "one".to_string()]));
@@ -571,7 +571,7 @@ mod tests {
             .execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id IN (?1, ?2)", params![a, b])
             .unwrap();
 
-        // v0.20.3 (ADR-0029): two now, not one. Filing the pair into 'Box' is also the
+        // v0.20.6 (ADR-0031): two now, not one. Filing the pair into 'Box' is also the
         // trigger for a `collection_tag` suggestion — Sync put them there (`filed_by_user`
         // is 0) and 'box' is not yet a Tag on either. The relationship detector's own
         // behaviour is unchanged; the fixture simply satisfies two detectors at once.

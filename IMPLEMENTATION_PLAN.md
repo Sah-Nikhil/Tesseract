@@ -138,7 +138,7 @@ CREATE TABLE tags (
 CREATE TABLE object_tags (
   object_id TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
   tag_id    TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  source    TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','import','ai')), -- v0.14: tag provenance (re-tag action). v0.20.3: a Collection Tag is written as 'user' and carries NO distinguishing marker — that indistinguishability is the design (ADR-0029), and it is what lets rename/merge/strip/opt-out stay ignorant of the feature.
+  source    TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','import','ai')), -- v0.14: tag provenance (re-tag action). v0.20.6: a Collection Tag is written as 'user' and carries NO distinguishing marker — that indistinguishability is the design (ADR-0031), and it is what lets rename/merge/strip/opt-out stay ignorant of the feature.
   PRIMARY KEY (object_id, tag_id)
 );
 
@@ -242,9 +242,9 @@ CREATE UNIQUE INDEX idx_relationships_unique ON relationships(from_object_id, to
 -- Insights never mutate Objects directly (ADR-0003) — they sit here until approved/dismissed
 CREATE TABLE insights (
   id         TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate','import_placement','collection_tag')),  -- v0.13: 'import_placement' = Obsidian Import's per-Collection review Insight (ADR-0016). v0.20.3: 'collection_tag' = Sync asking to stamp a Collection's name as a Tag on the Objects it filed there (ADR-0029) — user filing writes that Tag outright and raises no Insight.
+  kind       TEXT NOT NULL CHECK (kind IN ('duplicate','relationship_suggestion','collection_suggestion','tag_duplicate','import_placement','collection_tag')),  -- v0.13: 'import_placement' = Obsidian Import's per-Collection review Insight (ADR-0016). v0.20.6: 'collection_tag' = Sync asking to stamp a Collection's name as a Tag on the Objects it filed there (ADR-0031) — user filing writes that Tag outright and raises no Insight.
   payload    TEXT NOT NULL,     -- JSON: subject object id(s) or tag ids + suggested action, shape depends on kind
-  dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag. v0.20.3 exception: 'collection_tag' batches a whole Collection, so its key carries an FNV-1a digest of the object-id set and is unstable by construction — dismissing it writes `object_tag_optouts` rows instead of relying on the key (ADR-0029).
+  dedupe_key TEXT NOT NULL UNIQUE,  -- v0.7: canonical key per suggestion (e.g. 'duplicate:<idA>:<idB>' with ids sorted). Dismissed rows are kept forever so the same suggestion is never re-raised — dismissal must be durable or Insights becomes a nag. v0.20.6 exception: 'collection_tag' batches a whole Collection, so its key carries an FNV-1a digest of the object-id set and is unstable by construction — dismissing it writes `object_tag_optouts` rows instead of relying on the key (ADR-0031).
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
   created_at INTEGER NOT NULL
 );
@@ -274,11 +274,11 @@ CREATE TABLE sync_jobs (
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
   attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
   created_at INTEGER NOT NULL,
-  last_error     TEXT,                     -- v0.20.4 (migration 0013, ADR-0029): why the last attempt failed, capped at `jobs::ERROR_MAX_CHARS`. Written ONLY by `jobs::mark`, which takes a `Result` rather than a `bool` so a failure cannot be recorded without one. Cleared by SUCCESS ONLY — it deliberately survives the move back to `pending` that "Retry failed" and the launch auto-retry perform, because wiping it there blanks the rail badge and leaves the Job queue describing a job it can no longer explain. NULL on a job that failed before v0.20.4: not backfilled, because the reason genuinely was not kept
-  last_failed_at INTEGER                   -- v0.20.4: epoch ms of the most recent failure. Distinguishes "failed ten minutes ago" from "failed in March and nobody looked", and orders the Settings list
+  last_error     TEXT,                     -- v0.20.5 (migration 0013, ADR-0030): why the last attempt failed, capped at `jobs::ERROR_MAX_CHARS`. Written ONLY by `jobs::mark`, which takes a `Result` rather than a `bool` so a failure cannot be recorded without one. Cleared by SUCCESS ONLY — it deliberately survives the move back to `pending` that "Retry failed" and the launch auto-retry perform, because wiping it there blanks the rail badge and leaves the Job queue describing a job it can no longer explain. NULL on a job that failed before v0.20.5: not backfilled, because the reason genuinely was not kept
+  last_failed_at INTEGER                   -- v0.20.5: epoch ms of the most recent failure. Distinguishes "failed ten minutes ago" from "failed in March and nobody looked", and orders the Settings list
 );
 
--- v0.20.4: the Settings list and the rail badge both ask "what is failed, newest
+-- v0.20.5: the Settings list and the rail badge both ask "what is failed, newest
 -- first". Partial, because `failed` is the rare state and `claim`'s hot
 -- `WHERE status = 'pending'` read must not pay for it.
 CREATE INDEX idx_sync_jobs_failed ON sync_jobs(last_failed_at DESC) WHERE status = 'failed';

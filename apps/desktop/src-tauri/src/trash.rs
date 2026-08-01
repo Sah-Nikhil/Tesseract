@@ -339,7 +339,7 @@ pub async fn drain_pending_purge(app: &AppHandle) -> Result<PurgeSummary, String
     let Some(job_id) = job_id else { return Ok(PurgeSummary::default()) };
     let Some(vault) = state.vault.lock().unwrap().clone() else { return Ok(PurgeSummary::default()) };
 
-    // v0.20.4: was a third copy of the attempts/`failed` SQL. Routed through the
+    // v0.20.5: was a third copy of the attempts/`failed` SQL. Routed through the
     // single writer so a purge that cannot delete a file says which one.
     match run_purge_pass(conn, &vault) {
         Ok(summary) => {

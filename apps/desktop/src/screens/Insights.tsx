@@ -302,7 +302,7 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
   );
 }
 
-// v0.20.3 (ADR-0029): one card per Collection Sync filed into, offering its name as a
+// v0.20.6 (ADR-0031): one card per Collection Sync filed into, offering its name as a
 // Tag on the members. Standalone rather than a CardShell variant for the same reason
 // ImportPlacementCard is — both need their own Approve/Dismiss wording, and CardShell's
 // Dismiss label is fixed. The dismiss wording matters here: it is not "not now", it

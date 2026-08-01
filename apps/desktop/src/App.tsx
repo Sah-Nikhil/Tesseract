@@ -143,7 +143,7 @@ export default function App() {
     return () => void un.then((f) => f());
   }, [qc]);
 
-  // v0.20.4: a drain left new permanently-failed jobs behind. Same contract as the
+  // v0.20.5: a drain left new permanently-failed jobs behind. Same contract as the
   // tray listener above and for the same reason — Rust notifies only when the window
   // is hidden and reports that in `notified`, so the outcome is delivered exactly
   // once whichever state the window is in. A hidden window still runs its webview,
@@ -486,7 +486,7 @@ export default function App() {
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
           <span className={railLabel}>Settings</span>
-          {/* v0.20.4: a permanently-failed job used to be invisible unless you
+          {/* v0.20.5: a permanently-failed job used to be invisible unless you
               happened to open Settings → Job queue and read it. `--warn`, not
               `--primary`: this is the Insights badge's shape but not its meaning —
               that one counts suggestions waiting for you, this one is something

@@ -210,7 +210,7 @@ pub fn add_tag(state: State<AppState>, object_id: String, name: String) -> Resul
     conn!(state, c => { add_tag_core(c, &object_id, &name) })
 }
 
-/// v0.20.3 (ADR-0029): find-or-create the Tag named after a Collection.
+/// v0.20.6 (ADR-0031): find-or-create the Tag named after a Collection.
 ///
 /// Split out of `add_tag_core` because the *vocabulary* half is shared and the
 /// *claim* half is not. Both normalize a name and create the `tags` row if it is
@@ -236,7 +236,7 @@ pub(crate) fn tag_for_name(conn: &Connection, name: &str) -> Result<Option<Tag>,
     Ok(Some(Tag { id, name: normalized }))
 }
 
-/// v0.20.3 (ADR-0029): stamp a Collection's name onto an Object as a Tag.
+/// v0.20.6 (ADR-0031): stamp a Collection's name onto an Object as a Tag.
 ///
 /// The single writer of a **Collection Tag** (CONTEXT.md). What it produces is an
 /// ordinary `source='user'` row — there is no marker distinguishing it from a tag
@@ -402,11 +402,11 @@ mod tests {
         tags_for_object(conn, object_id).unwrap().into_iter().map(|t| t.name).collect()
     }
 
-    /// v0.20.3 (ADR-0029): the Collection's name lands as an ordinary tag, normalized
+    /// v0.20.6 (ADR-0031): the Collection's name lands as an ordinary tag, normalized
     /// the same way a typed one is, with `source='user'` — there is deliberately no
     /// marker distinguishing a Collection Tag from a hand-typed one.
     #[test]
-    fn v0_20_3_apply_collection_tag_stamps_the_collection_name() {
+    fn v0_20_6_apply_collection_tag_stamps_the_collection_name() {
         let v = TestVault::new();
         let obj = make_object(&v.conn, "note", "A");
         make_collection(&v.conn, "c1", "  Formula 1  ");
@@ -431,7 +431,7 @@ mod tests {
     /// *does* lift the opt-out — typing the tag is changing your mind about the tag;
     /// dragging the card is not.
     #[test]
-    fn v0_20_3_apply_collection_tag_honours_an_optout_and_leaves_it_standing() {
+    fn v0_20_6_apply_collection_tag_honours_an_optout_and_leaves_it_standing() {
         let v = TestVault::new();
         let obj = make_object(&v.conn, "note", "A");
         make_collection(&v.conn, "c1", "Formula 1");
@@ -448,7 +448,7 @@ mod tests {
     /// Filing must never fail because of a tag: `assign_to_collection_core` has already
     /// moved the Object and re-laid its box by the time this runs.
     #[test]
-    fn v0_20_3_apply_collection_tag_is_a_no_op_for_a_blank_or_missing_collection() {
+    fn v0_20_6_apply_collection_tag_is_a_no_op_for_a_blank_or_missing_collection() {
         let v = TestVault::new();
         let obj = make_object(&v.conn, "note", "A");
         make_collection(&v.conn, "blank", "   ");
@@ -462,7 +462,7 @@ mod tests {
     /// Two Collections whose names normalize identically must share one tag row —
     /// `tags.name` is UNIQUE, so a second insert would be a runtime error.
     #[test]
-    fn v0_20_3_apply_collection_tag_reuses_an_existing_tag_row() {
+    fn v0_20_6_apply_collection_tag_reuses_an_existing_tag_row() {
         let v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");
         let b = make_object(&v.conn, "note", "B");
