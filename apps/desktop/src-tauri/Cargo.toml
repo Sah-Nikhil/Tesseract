@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.5.4"
+version = "0.6.0"
 description = "Tesseract - local-first knowledge canvas (desktop)"
 authors = ["Nikhil Sah <sah.nikhil11@gmail.com>"]
 edition = "2021"
