@@ -429,7 +429,10 @@ export interface VaultConfig {
   vaultId: string | null;
   serverEnabled: boolean;
   serverPort: number;
-  apiToken: string | null;
+  // v0.21 (ADR-0032) removed `apiToken`. A credential is a `devices` row now — see
+  // `listDevices`/`revokeDevice` below. Don't re-add it: the Rust struct no longer
+  // emits the field, so a declaration here would type as `string | null` and always
+  // read `undefined`.
   backupRetention: number;
   theme: "dark" | "light" | "system";
   // v0.17.2 (ADR-0022): fetch a pasted bookmark's title + thumbnail automatically.

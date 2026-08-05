@@ -1424,6 +1424,12 @@ granted access that never expired and could only be revoked by cutting off every
   `lib/pairing-payload.ts`, so the wording is unit-testable. The old screen rendered `String(e)`
   for everything, which is how "your laptop declined this" and "your Wi-Fi is down" ended up
   indistinguishable
+- [x] **`scripts/api-smoke.ps1` pairs itself now** — there is no shared token left to read out of
+  `config.json`, so it claims a code and waits for Approve exactly as a phone does, which makes it
+  the only automated exercise of `POST /pair` (the Rust suite deliberately skips the axum layer).
+  It asserts the single-use and bad-code refusals too, and leaves a device row named `api-smoke` to
+  revoke. Reading the code needed it shown as selectable text beside the QR — same screen, same
+  120s, same single use, so no new exposure, and without it the route had no scripted coverage
 - [ ] **The LAN fallback is still unencrypted while it is on** — deliberately out of scope. Per-device
   revocable tokens shrink the blast radius and the switch makes the exposure visible and stoppable;
   neither encrypts anything, and hashing the tokens protects the database, not the wire. **v0.22 /
@@ -1440,7 +1446,7 @@ Wi-Fi fallback makes the port unreachable from another machine on the same netwo
 sync keeps working.
 
 **Code complete** and **GUI- and network-unverified.** Full gate green — cargo 350 / bun 130 /
-jest 119 (twenty new `v0_21_` Rust tests, eleven new `v0_21` jest), tsc clean, eslint clean,
+jest 122 (twenty-one new `v0_21_` Rust tests, fourteen new `v0_21` jest), tsc clean, eslint clean,
 `cargo clippy --lib -D warnings` clean. That settles the code policy, the migration and the
 wording, and it settles **none** of the seven manual steps: no QR has been scanned, no dialog has
 been approved, no device has been revoked mid-sync, and no second machine has been pointed at the

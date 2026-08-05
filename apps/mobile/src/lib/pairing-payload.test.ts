@@ -1,4 +1,6 @@
 import {
+  classifyProbe,
+  isTerminalAuthFailure,
   pairFailureMessage,
   parsePairingPayload,
   parseStoredPairing,
@@ -93,6 +95,40 @@ describe('v0_21 parseStoredPairing', () => {
     expect(parseStoredPairing(null)).toBeNull();
     expect(parseStoredPairing('')).toBeNull();
     expect(parseStoredPairing('{oh no')).toBeNull();
+  });
+});
+
+describe('v0_21 classifyProbe', () => {
+  // THE bug this release fixes on the phone side. `probeHealth` returned a bare
+  // boolean, so "revoked" and "laptop is off" were the same value — which is how a
+  // perfectly working network came to be reported as "desktop unreachable (tried
+  // Tailscale, LAN, and mDNS rediscovery)".
+  it('v0_21 separates a rejection from an unreachable desktop', () => {
+    expect(classifyProbe(401)).toBe('unauthorized');
+    expect(classifyProbe(200)).toBe('ok');
+    expect(classifyProbe(503)).toBe('unreachable');
+    expect(classifyProbe(404)).toBe('unreachable');
+    expect(classifyProbe(401)).not.toBe(classifyProbe(503));
+  });
+
+  it('v0_21 treats the 2xx range as ok and nothing else', () => {
+    for (const s of [200, 201, 204, 299]) expect(classifyProbe(s)).toBe('ok');
+    for (const s of [199, 300, 302, 400, 500]) expect(classifyProbe(s)).not.toBe('ok');
+  });
+});
+
+describe('v0_21 isTerminalAuthFailure', () => {
+  // Deliberately narrow. Widening this un-pairs a working device on a transient
+  // fault — the phone would silently drop a credential it still needs, and the user
+  // would be sent to re-scan a QR for a laptop that was merely busy.
+  it('v0_21 only a 401 kills the stored pairing', () => {
+    expect(isTerminalAuthFailure(401)).toBe(true);
+    // 403 is the pairing route saying "the desktop declined THIS request" — it says
+    // nothing about an already-paired device.
+    expect(isTerminalAuthFailure(403)).toBe(false);
+    for (const s of [200, 404, 408, 409, 410, 500, 502, 503]) {
+      expect(isTerminalAuthFailure(s)).toBe(false);
+    }
   });
 });
 

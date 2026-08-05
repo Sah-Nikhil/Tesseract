@@ -18,6 +18,7 @@ import type {
 } from '@tesseract/shared';
 
 import { clearPairing, loadPairing, updateLanAddr } from '@/lib/pairing-store';
+import { classifyProbe, isTerminalAuthFailure, type ProbeResult } from '@/lib/pairing-payload';
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
@@ -55,8 +56,6 @@ export class UnauthorizedError extends ApiError {
  * **"desktop unreachable"** — sending them to debug a network that was working fine.
  * A 401 means we found the desktop and it doesn't know us.
  */
-type ProbeResult = 'ok' | 'unauthorized' | 'unreachable';
-
 async function probeHealth(
   addr: string,
   port: number,
@@ -70,9 +69,11 @@ async function probeHealth(
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    if (res.status === 401) return 'unauthorized';
-    return res.ok ? 'ok' : 'unreachable';
+    // The classification is in `lib/pairing-payload` so it can be unit-tested — this
+    // file imports react-native-zeroconf and can't be reached from jest.
+    return classifyProbe(res.status);
   } catch {
+    // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
     return 'unreachable';
   } finally {
     clearTimeout(timer);
@@ -180,7 +181,7 @@ async function request<T>(
 
   // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
   // to a caller's error branch — clear the pairing and let `PairingGate` take over.
-  if (res.status === 401) {
+  if (isTerminalAuthFailure(res.status)) {
     unpaired();
   }
   if (res.status === 409) {

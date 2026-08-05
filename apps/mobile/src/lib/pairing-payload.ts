@@ -73,6 +73,40 @@ export function parseStoredPairing(raw: string | null): StoredPairing | null {
   }
 }
 
+/**
+ * What one `/health` probe told us. Three outcomes, not two — and that is the point.
+ *
+ * `probeHealth` used to return a bare boolean, so a phone whose token had been revoked
+ * looked exactly like a laptop that was switched off: every probe "failed",
+ * `resolveBaseUrl` exhausted Tailscale, LAN and mDNS in turn, and the user was told
+ * **"desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)"** — sent to
+ * debug a network that was working perfectly.
+ *
+ * `unauthorized` is conclusive and must stop the transport walk: the desktop was
+ * found, and it rejected us. Trying the next address spends another timeout to reach
+ * the same answer and then reports the wrong one.
+ */
+export type ProbeResult = 'ok' | 'unauthorized' | 'unreachable';
+
+export function classifyProbe(status: number): ProbeResult {
+  if (status === 401) return 'unauthorized';
+  // `ok` mirrors fetch's `res.ok` — 2xx. Anything else is a desktop that answered but
+  // isn't serving us, which is a reachability problem, not a credential one.
+  return status >= 200 && status < 300 ? 'ok' : 'unreachable';
+}
+
+/**
+ * Is this response fatal to the stored pairing?
+ *
+ * True means: stop retrying, clear the credential, send the user to re-pair. It is
+ * deliberately narrow — a 403 from anywhere is NOT this (the pairing route uses 403
+ * for "the desktop declined", which says nothing about an existing device), and
+ * neither is a 5xx, which is the desktop's problem and not the phone's.
+ */
+export function isTerminalAuthFailure(status: number): boolean {
+  return status === 401;
+}
+
 /** A failed `POST /pair`, flattened so this file needs nothing from `api/client`. */
 export interface PairFailure {
   status: number;

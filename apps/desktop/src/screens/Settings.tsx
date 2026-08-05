@@ -659,7 +659,31 @@ function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
 // that vanishes on revoke explains nothing.
 function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
+  // A phone reports whatever name its OS gives it, which is often a model code —
+  // "Pixel 8" tells you nothing when there are two. Renaming is the only way the list
+  // answers "which of these is mine?", which is the question it exists for.
+  const [editing, setEditing] = useState(false);
+  const [nameDraft, setNameDraft] = useState(device.name);
   const revoked = device.revokedAt !== null;
+
+  const commitRename = async () => {
+    const next = nameDraft.trim();
+    // An empty name is ignored server-side too; bail here so the row doesn't flash
+    // back to the old value as if the edit had been rejected for some other reason.
+    if (next === "" || next === device.name) {
+      setEditing(false);
+      setNameDraft(device.name);
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.renameDevice(device.id, next);
+      onChanged();
+    } finally {
+      setBusy(false);
+      setEditing(false);
+    }
+  };
 
   const revoke = async () => {
     if (
@@ -682,23 +706,46 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
     <div className="group/row flex items-center gap-3 border-b border-border py-2 last:border-b-0">
       <Smartphone className={cn("size-4 shrink-0", revoked && "text-muted-foreground")} />
       <div className="min-w-0 flex-1">
-        <div className={cn("truncate text-[13px]", revoked && "text-muted-foreground line-through")}>
-          {device.name}
-        </div>
+        {editing ? (
+          <Input
+            autoFocus
+            value={nameDraft}
+            disabled={busy}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={() => void commitRename()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void commitRename();
+              // Esc abandons the edit rather than committing it — the same contract
+              // the Inspector's TitleField uses.
+              if (e.key === "Escape") {
+                setNameDraft(device.name);
+                setEditing(false);
+              }
+            }}
+            className="h-7 text-[13px]"
+          />
+        ) : (
+          <div
+            className={cn("truncate text-[13px]", revoked && "text-muted-foreground line-through")}
+            onDoubleClick={() => !revoked && setEditing(true)}
+            title={revoked ? undefined : "Double-click to rename"}
+          >
+            {device.name}
+          </div>
+        )}
         <div className="text-[12px] text-muted-foreground">
           {device.platform} · {revoked ? `revoked ${fmtWhen(device.revokedAt)}` : lastSeenLabel(device.lastSeenAt)}
         </div>
       </div>
-      {!revoked && (
-        <Button
-          variant="outline"
-          size="xs"
-          disabled={busy}
-          onClick={() => void revoke()}
-          className="opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
-        >
-          Revoke
-        </Button>
+      {!revoked && !editing && (
+        <div className="flex shrink-0 items-center gap-1.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
+          <Button variant="outline" size="xs" disabled={busy} onClick={() => setEditing(true)}>
+            Rename
+          </Button>
+          <Button variant="outline" size="xs" disabled={busy} onClick={() => void revoke()}>
+            Revoke
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -926,6 +973,13 @@ function PhoneSyncSection() {
                 />
                 <div className="min-w-[220px] flex-1 text-xs leading-[1.7]">
                   <div className="text-[13px] font-medium">Expires in {secondsLeft}s</div>
+                  {/* The code in plain text costs nothing: it is the same value, on the
+                      same screen, for the same two minutes, and single-use either way —
+                      anyone who can read this can already photograph the QR beside it.
+                      It exists so `scripts/api-smoke.ps1` can pair without a phone. */}
+                  <div className="mt-1 font-mono text-[11px] break-all select-all text-muted-foreground">
+                    {pairing.code}
+                  </div>
                   <div className="mt-1.5 font-mono">
                     <div>
                       <span className="text-muted-foreground">Tailscale </span>

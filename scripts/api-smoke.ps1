@@ -3,27 +3,81 @@
 # device need your machine, see KNOWN_ISSUES.md §v0.10).
 #
 # Usage:
-#   1. Launch the app, Settings > Phone sync > enable it, copy the token shown in the
-#      QR pane (or read apiToken straight out of config.json).
-#   2. $env:TESSERACT_TOKEN = "<token>"
-#   3. pwsh scripts/api-smoke.ps1 [-Port 7414]
+#   1. Launch the app, Settings > Phone sync > enable it, click "Show pairing code".
+#   2. pwsh scripts/api-smoke.ps1 -Code <the code printed under the QR> [-Port 7414]
+#   3. Click Approve on the desktop when it asks. You have 90 seconds.
+#
+# v0.21 (ADR-0032) changed how this script authenticates, and the change is the point.
+# There used to be one shared token in config.json that anything could read; there is
+# no such value any more, so this pairs like a real phone would — which also makes the
+# script the only automated exercise of `POST /pair`, the newest and least-tested
+# surface in the app. (The Rust suite deliberately doesn't cover the axum layer; see
+# apps/desktop/src-tauri/CLAUDE.md.)
+#
+# It leaves a real device row behind, named "api-smoke". Revoke it in Settings when
+# you're done — and note it counts against `maxDevices`, so a few runs will hit the cap.
 
 param(
-  [int]$Port = 7414
+  [int]$Port = 7414,
+  [string]$Code
 )
 
 $ErrorActionPreference = "Stop"
-if (-not $env:TESSERACT_TOKEN) {
-  throw "Set `$env:TESSERACT_TOKEN to the pairing token first (Settings > Phone sync)."
-}
 $base = "http://localhost:$Port"
-$authHeaders = @{ Authorization = "Bearer $env:TESSERACT_TOKEN" }
 
 function Step($name, [scriptblock]$body) {
   Write-Host "== $name ==" -ForegroundColor Cyan
   & $body
   Write-Host "  ok" -ForegroundColor Green
 }
+
+# --- Pair (v0.21) ---------------------------------------------------------------
+# `-Code` is optional so an already-issued token can be reused across runs without
+# burning a device slot each time; the pairing path is the default because it is what
+# needs testing.
+if ($env:TESSERACT_TOKEN) {
+  Write-Host "Using `$env:TESSERACT_TOKEN (skipping the pairing step)." -ForegroundColor Yellow
+} else {
+  if (-not $Code) {
+    throw "Pass -Code <pairing code> (Settings > Phone sync > Show pairing code), or set `$env:TESSERACT_TOKEN to a token from a previous run."
+  }
+
+  Step "POST /pair (unauthenticated) -> waits for desktop approval" {
+    Write-Host "  Click Approve on the desktop now — this blocks for up to 90s." -ForegroundColor Yellow
+    $body = @{ code = $Code; deviceName = "api-smoke"; platform = "android" } | ConvertTo-Json
+    # -TimeoutSec past the server's own 90s cap so its answer wins the race.
+    $r = Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120
+    if (-not $r.token) { throw "pair response had no token" }
+    if (-not $r.deviceId) { throw "pair response had no deviceId" }
+    $env:TESSERACT_TOKEN = $r.token
+    Write-Host "  paired as deviceId=$($r.deviceId) (revoke it in Settings when done)"
+  }
+
+  Step "POST /pair with the same code again -> 409 (single-use, ADR-0032 D4)" {
+    $body = @{ code = $Code; deviceName = "api-smoke-second"; platform = "android" } | ConvertTo-Json
+    try {
+      Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120 | Out-Null
+      throw "expected 409, the second claim succeeded — a photographed QR would still work"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 409) { throw "expected 409, got $status" }
+    }
+  }
+
+  Step "POST /pair with a bogus code -> 401" {
+    $body = @{ code = "00000000000000000000000000000000"; deviceName = "nope"; platform = "ios" } | ConvertTo-Json
+    try {
+      Invoke-RestMethod "$base/pair" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 120 | Out-Null
+      throw "expected a rejection, the request succeeded"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      # 401 wrong code; 409/410 if the active code was already consumed above.
+      if ($status -notin @(401, 409, 410)) { throw "expected 401/409/410, got $status" }
+    }
+  }
+}
+
+$authHeaders = @{ Authorization = "Bearer $env:TESSERACT_TOKEN" }
 
 Step "GET /health (with token)" {
   $r = Invoke-RestMethod "$base/health" -Headers $authHeaders

@@ -575,7 +575,7 @@ pub fn choose_vault(
 
 /// v0.14.5 Settings control: move the AI tree (`models/`, `bin/`) to a new root
 /// and persist it. `path: None` resets to the AppData default. Dedicated command
-/// (like `pairing::rotate_token`) rather than a `SettingsPatch` field — it has
+/// (like `pairing::revoke_device`) rather than a `SettingsPatch` field — it has
 /// heavy side effects (subprocess shutdown, multi-GB file move) a plain field
 /// write shouldn't trigger silently.
 #[tauri::command]

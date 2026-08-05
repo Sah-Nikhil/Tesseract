@@ -119,9 +119,11 @@ it was taken.
    Vault folder (or overwrite an existing one you're rolling back).
 3. Launch Tesseract and point it at that folder (first-run screen, or Settings if \
    you're switching Vaults).
-4. `config.json` in this snapshot has its pairing token **redacted** (a stale token \
-   in an old backup shouldn't stay valid indefinitely) — open Settings > Phone sync \
-   and click Re-pair to issue a new one before syncing a phone again.
+4. Paired phones come back with the Vault: since v0.21 a phone's credential lives in \
+   `tesseract.db` (the `devices` table), not in `config.json`, so restoring this \
+   snapshot restores whatever devices were paired when it was taken. Check Settings \
+   > Phone sync > Paired devices and revoke anything you don't recognise. Only the \
+   hash of each credential is stored, never the credential itself.
 ";
 
 /// D9: `TesseractBackups/<yyyy-MM-dd-HHmm>/` — DB via `rusqlite::backup` (online-

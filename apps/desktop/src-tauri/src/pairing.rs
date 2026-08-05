@@ -244,6 +244,16 @@ pub fn active_device_count(conn: &Connection) -> rusqlite::Result<u32> {
     })
 }
 
+/// D11: may another device pair right now?
+///
+/// Lives here rather than inline in `server::handlers::pair` for the same reason
+/// `PairingCode` does: the axum layer is deliberately untested (`src-tauri/CLAUDE.md`),
+/// so a policy decision written there is a policy decision with no test. The handler
+/// is left holding only the HTTP shape of the answer.
+pub fn cap_reached(conn: &Connection, max_devices: u32) -> rusqlite::Result<bool> {
+    Ok(active_device_count(conn)? >= max_devices.max(1))
+}
+
 /// Mint a credential for an approved device. Returns the row and the **plaintext
 /// token**, which is the only time it exists outside the phone — the caller hands it
 /// straight to the HTTP response and drops it.
@@ -686,6 +696,40 @@ mod tests {
             .query_row("SELECT name FROM devices WHERE id = ?1", params![d.id], |r| r.get(0))
             .unwrap();
         assert_eq!(name, "Work phone");
+    }
+
+    /// D11: the cap refuses the (n+1)th device and admits again after a revoke. The
+    /// second half is the one worth pinning — a cap counting revoked rows would make
+    /// "revoke one and pair again" quietly impossible, and the only symptom would be a
+    /// phone that keeps being turned away with a message telling it to do the thing it
+    /// just did.
+    #[test]
+    fn v0_21_cap_refuses_the_next_device_and_admits_again_after_a_revoke() {
+        let v = TestVault::new();
+        assert!(!cap_reached(&v.conn, 2).unwrap(), "an empty vault is never at its cap");
+
+        let (d1, _t) = register_device_core(&v.conn, "Pixel", "android", 100).unwrap();
+        assert!(!cap_reached(&v.conn, 2).unwrap());
+        register_device_core(&v.conn, "iPhone", "ios", 200).unwrap();
+        assert!(cap_reached(&v.conn, 2).unwrap(), "the third device must be refused");
+
+        revoke_device_core(&v.conn, &d1.id, 300).unwrap();
+        assert!(
+            !cap_reached(&v.conn, 2).unwrap(),
+            "revoking must free a slot — the revoked row is still in the table"
+        );
+
+        // Lowering the cap below what is already paired refuses the NEXT device and
+        // revokes nothing (D11): the two live rows keep working.
+        register_device_core(&v.conn, "iPad", "ios", 400).unwrap();
+        assert!(cap_reached(&v.conn, 1).unwrap());
+        assert_eq!(active_device_count(&v.conn).unwrap(), 2, "lowering the cap revokes nothing");
+
+        // A cap of 0 would lock every phone out permanently; `vault.rs` clamps the
+        // setting, and this clamps the decision too so neither alone is load-bearing.
+        assert!(cap_reached(&v.conn, 0).unwrap());
+        let empty = TestVault::new();
+        assert!(!cap_reached(&empty.conn, 0).unwrap(), "a 0 cap still admits the first device");
     }
 
     /// A phone that reports no name at all still has to be tellable apart from the

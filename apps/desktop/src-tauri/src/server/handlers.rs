@@ -110,8 +110,7 @@ pub(crate) async fn pair(
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-        let active = crate::pairing::active_device_count(conn).map_err(|e| e.to_string())?;
-        if active >= cfg.max_devices {
+        if crate::pairing::cap_reached(conn, cfg.max_devices).map_err(|e| e.to_string())? {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 format!(
