@@ -589,6 +589,41 @@ Start from a phone that has already synced at least once.
       are deliberately out of scope this release (the phone only downloads attachment bytes from
       the Capture Stream).
 
+## v0.21 — Pairing is a device, not a secret (ADR-0032)
+
+Phone half; pairs with `user_test.md` § v0.21. **Unverified** — no Android device has been attached
+in any environment since v0.11, so every step below is a first run.
+
+**Before anything:** this build must be installed *before or with* the v0.21 desktop. An older
+mobile build against a v0.21 desktop 401s on everything and has no surface to say so — it will
+report "desktop unreachable" forever (KNOWN_ISSUES § v0.21).
+
+1. **The upgrade un-pairs you, and says so.** Install v0.21 over an existing paired build. On first
+   launch the app must land on the pairing screen showing *"This device is no longer paired with
+   your desktop…"* — **not** a bare camera, and **not** "desktop unreachable (tried Tailscale, LAN,
+   and mDNS rediscovery)". That last string appearing here is the specific bug this release fixes.
+2. **Waiting reads as waiting.** Scan a fresh code. The camera must be replaced by *"Waiting for
+   approval — go to your desktop and approve this device."* It must not look like a hang, and must
+   not time out before the desktop's own 90s.
+3. **Each refusal says the right thing.** Four separate runs, checking the phone's wording differs
+   and is correct each time: (a) Deny on the desktop → "declined"; (b) let it time out untouched →
+   "nobody approved this in time"; (c) scan an expired code → "expired"; (d) with the cap full →
+   the desktop's own sentence naming the device list. If any two of these read the same, the
+   failure mapping regressed.
+4. **Revocation mid-session.** While the phone is open on the Stream, revoke it from the desktop.
+   Pull to sync (or wait for the next run): the phone must move itself to the pairing screen with
+   the "no longer paired" banner, without a restart. This is the `useSyncExternalStore` path — a
+   phone that only notices after a cold start means the subscription regressed to a mount-time read.
+5. **Re-pair from that screen.** Show a new code on the desktop, scan, approve. The phone returns
+   to the Stream with its data intact (local DB is untouched by un-pairing).
+6. **The device name is recognisable.** Check what the desktop's dialog and list showed in step 5 —
+   it should be the phone's own name, not a model code or a bare "android device".
+7. **Tailscale-only.** Turn the desktop's local-network fallback off. The phone must keep syncing
+   over Tailscale. Then turn Wi-Fi off on the phone and back on — it must not fall back to trying a
+   LAN address it no longer has (the QR sends `lanAddr: null` in this mode).
+8. **A pre-v0.21 QR is rejected cleanly.** If you still have a screenshot of an old pairing QR (the
+   kind carrying `token`), scan it: the phone must say it isn't a Tesseract pairing code, not
+   attempt a request.
 ## v0.20.7 — Tapping a photo opens it
 
 The reported bug is the first box. Everything below it is new and has never run on a device.

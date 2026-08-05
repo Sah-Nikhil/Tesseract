@@ -115,8 +115,14 @@ cargo test --lib v0_7_        # only v0.7's Rust tests
 ### API smoke test (desktop's local HTTP surface, no phone needed)
 
 ```powershell
-# Get the token from %APPDATA%\com.v3sper.tesseract\config.json ("apiToken" field)
-$env:TESSERACT_TOKEN = "<token>"
+# v0.21 (ADR-0032): there is no shared token in config.json any more. The script pairs
+# itself like a phone would — Settings > Phone sync > "Show pairing code", then:
+pwsh scripts/api-smoke.ps1 -Code <the code printed under the QR>
+# ...and click Approve on the desktop within 90s. It leaves a device row named
+# "api-smoke" (revoke it in Settings; it counts against maxDevices).
+
+# To reuse a token from a previous run instead, skipping the pairing steps:
+$env:TESSERACT_TOKEN = "<token printed by an earlier run>"
 pwsh scripts/api-smoke.ps1
 ```
 

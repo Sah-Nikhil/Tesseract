@@ -7,6 +7,8 @@ import type {
   IncomingObject,
   Insight,
   ObjectsPage,
+  PairRequest,
+  PairResponse,
   PatchRequest,
   Relationship,
   RelationshipList,
@@ -15,7 +17,8 @@ import type {
   Tombstone,
 } from '@tesseract/shared';
 
-import { loadPairing, updateLanAddr } from '@/lib/pairing-store';
+import { clearPairing, loadPairing, updateLanAddr } from '@/lib/pairing-store';
+import { classifyProbe, isTerminalAuthFailure, type ProbeResult } from '@/lib/pairing-payload';
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
@@ -30,7 +33,35 @@ export class ConflictError extends ApiError {
   }
 }
 
-async function probeHealth(addr: string, port: number, token: string, timeoutMs = 3000): Promise<boolean> {
+/**
+ * v0.21 D13 (ADR-0032): this device's token is no longer live — revoked on the
+ * desktop, or minted before v0.21 and dropped by the upgrade.
+ *
+ * Distinct from a plain `ApiError` because it is the one API failure that is not
+ * transient and cannot be retried into working: the fix is to pair again. `request`
+ * clears the stored pairing when it sees one, which routes the app to `/pairing`.
+ */
+export class UnauthorizedError extends ApiError {
+  constructor(body: unknown) {
+    super(401, body);
+  }
+}
+
+/**
+ * Reachability of one address. Three outcomes, not two — and that is the point.
+ *
+ * Until v0.21 this returned `false` for any non-ok response, so a phone whose token
+ * had been revoked looked exactly like a laptop that was switched off: every probe
+ * "failed", `resolveBaseUrl` exhausted Tailscale, LAN and mDNS, and the user was told
+ * **"desktop unreachable"** — sending them to debug a network that was working fine.
+ * A 401 means we found the desktop and it doesn't know us.
+ */
+async function probeHealth(
+  addr: string,
+  port: number,
+  token: string,
+  timeoutMs = 3000,
+): Promise<ProbeResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -38,9 +69,12 @@ async function probeHealth(addr: string, port: number, token: string, timeoutMs 
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    return res.ok;
+    // The classification is in `lib/pairing-payload` so it can be unit-tested — this
+    // file imports react-native-zeroconf and can't be reached from jest.
+    return classifyProbe(res.status);
   } catch {
-    return false;
+    // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
+    return 'unreachable';
   } finally {
     clearTimeout(timer);
   }
@@ -80,21 +114,46 @@ async function resolveBaseUrl(): Promise<{ base: string; token: string }> {
   const pairing = await loadPairing();
   if (!pairing) throw new Error('not paired');
 
-  if (pairing.tsAddr && (await probeHealth(pairing.tsAddr, pairing.port, pairing.token))) {
-    cached = { base: `http://${pairing.tsAddr}:${pairing.port}`, token: pairing.token };
-    return cached;
+  // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
+  // desktop was found; it rejected us. Continuing to the next address would spend
+  // three timeouts to reach the same answer and then report the wrong one.
+  const attempts: (string | null)[] = [pairing.tsAddr, pairing.lanAddr];
+  for (const addr of attempts) {
+    if (!addr) continue;
+    const result = await probeHealth(addr, pairing.port, pairing.token);
+    if (result === 'unauthorized') return unpaired();
+    if (result === 'ok') {
+      cached = { base: `http://${addr}:${pairing.port}`, token: pairing.token };
+      return cached;
+    }
   }
-  if (pairing.lanAddr && (await probeHealth(pairing.lanAddr, pairing.port, pairing.token))) {
-    cached = { base: `http://${pairing.lanAddr}:${pairing.port}`, token: pairing.token };
-    return cached;
-  }
+
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
   if (rediscovered) {
-    await updateLanAddr(rediscovered);
-    cached = { base: `http://${rediscovered}:${pairing.port}`, token: pairing.token };
-    return cached;
+    const result = await probeHealth(rediscovered, pairing.port, pairing.token);
+    if (result === 'unauthorized') return unpaired();
+    if (result === 'ok') {
+      await updateLanAddr(rediscovered);
+      cached = { base: `http://${rediscovered}:${pairing.port}`, token: pairing.token };
+      return cached;
+    }
   }
   throw new Error('desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)');
+}
+
+/**
+ * Drop this device's stored pairing and tell the app. Never returns — it throws, so
+ * a caller can `return unpaired()` at a point where a value was expected.
+ *
+ * Idempotent on purpose: several in-flight requests can 401 at once (a sync run is a
+ * page of objects, a page of tombstones and an attachment fetch), and each will land
+ * here. `clearPairing` deleting an already-deleted key is a no-op, and the extra
+ * store notification just re-renders a gate that is already redirecting.
+ */
+function unpaired(): never {
+  cached = null;
+  void clearPairing();
+  throw new UnauthorizedError('this device is no longer paired with the desktop');
 }
 
 async function request<T>(
@@ -120,6 +179,11 @@ async function request<T>(
     throw e;
   }
 
+  // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
+  // to a caller's error branch — clear the pairing and let `PairingGate` take over.
+  if (isTerminalAuthFailure(res.status)) {
+    unpaired();
+  }
   if (res.status === 409) {
     const current = (await res.json()) as TesseractObject;
     throw new ConflictError(current);
@@ -136,6 +200,42 @@ async function request<T>(
     return (await res.json()) as T;
   }
   return (await res.arrayBuffer()) as unknown as T;
+}
+
+/**
+ * v0.21 (ADR-0032): claim a Pairing Code and wait for the desktop to approve.
+ *
+ * Outside `request` deliberately — it is the one unauthenticated call, it targets an
+ * address that isn't stored yet (there is no pairing to resolve a base URL from), and
+ * it is the only call in the app that legitimately takes a minute and a half.
+ *
+ * **The response is slow because a human is deciding.** The timeout below is set past
+ * the desktop's own 90s cap so the server's answer always wins the race — an abort
+ * here would leave the user watching a phone that gave up while their laptop still
+ * had the dialog open.
+ */
+export async function pairWithDesktop(
+  addr: string,
+  port: number,
+  body: PairRequest,
+): Promise<PairResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 100_000);
+  try {
+    const res = await fetch(`http://${addr}:${port}/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new ApiError(res.status, text);
+    }
+    return (await res.json()) as PairResponse;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const api = {

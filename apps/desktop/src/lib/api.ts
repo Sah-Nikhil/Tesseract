@@ -429,7 +429,10 @@ export interface VaultConfig {
   vaultId: string | null;
   serverEnabled: boolean;
   serverPort: number;
-  apiToken: string | null;
+  // v0.21 (ADR-0032) removed `apiToken`. A credential is a `devices` row now — see
+  // `listDevices`/`revokeDevice` below. Don't re-add it: the Rust struct no longer
+  // emits the field, so a declaration here would type as `string | null` and always
+  // read `undefined`.
   backupRetention: number;
   theme: "dark" | "light" | "system";
   // v0.17.2 (ADR-0022): fetch a pasted bookmark's title + thumbnail automatically.
@@ -469,11 +472,22 @@ export interface VaultConfig {
   // off would preserve the exact silence the phase exists to end. The rail badge is
   // NOT gated on this: off means "stop interrupting me", not "stop telling me".
   notifyJobFailures: boolean;
+  // v0.21 D11 (ADR-0032): how many phones may hold a live credential at once.
+  // Checked before the approval prompt is raised. Lowering it revokes nothing.
+  maxDevices: number;
+  // v0.21 D14: may a phone reach this Vault over the local network when Tailscale
+  // isn't available? Defaults ON, and while it is on that path is UNENCRYPTED —
+  // anyone able to intercept traffic on the network reads the sync and can lift a
+  // token. Off makes the server bind the Tailscale address alone and skip mDNS, so
+  // the port isn't present on the LAN at all. v0.22 encrypts it (see ADR-0033).
+  allowLanFallback: boolean;
 }
 
 export interface SettingsPatch {
   serverEnabled?: boolean;
   serverPort?: number;
+  maxDevices?: number; // v0.21 D11, ADR-0032
+  allowLanFallback?: boolean; // v0.21 D14 — changing this rebinds the server
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
@@ -511,22 +525,67 @@ export const updateSettings = (patch: SettingsPatch) =>
 export const setAiDataDir = (path: string | null) =>
   invoke<VaultConfig>("set_ai_data_dir", { path });
 
-// D3: one scan bootstraps auth (token) + both transports (Tailscale/LAN addresses)
-// + a Vault-identity sanity check (vaultId). Addresses are re-detected server-side
-// on every call, not cached.
+// --- Pairing + devices (v0.21, ADR-0032) ---
+
+// D3 as amended by v0.21: one scan bootstraps both transports (Tailscale/LAN
+// addresses), a Vault-identity sanity check (vaultId), and a *claim on a code* —
+// deliberately NOT a credential. Addresses are re-detected server-side on every
+// call, not cached.
 export interface PairingInfo {
   tsAddr: string | null;
+  // Null whenever the local-network fallback is off — the server isn't listening
+  // there, so offering the address would just make the phone probe a dead end.
   lanAddr: string | null;
   port: number;
-  token: string;
   vaultId: string;
+  // The short-lived Pairing Code. Never a token.
+  code: string;
+  // Wall-clock ms. Past this the QR on screen produces an error, so stop showing it.
+  expiresAt: number;
   qrSvg: string; // SVG XML, embed directly — no client-side QR library needed
 }
 
+// EVERY call mints a fresh code and discards the previous one. That is why the
+// Settings pane calls this on an explicit "Show pairing code" rather than on mount:
+// a QR permanently on screen is exactly what v0.21 removes.
 export const pairingInfo = () => invoke<PairingInfo>("pairing_info");
 
-// D2: rotation is revocation — invalidates whatever phone was paired before.
-export const rotateToken = () => invoke<string>("rotate_token");
+// A paired phone. No token here, hashed or otherwise — `tokenPrefix` is enough to
+// tell two rows apart, and a field that exists eventually gets rendered.
+export interface Device {
+  id: string;
+  name: string;
+  platform: string;
+  tokenPrefix: string;
+  createdAt: number;
+  lastSeenAt: number | null;
+  // Non-null means cut off. Revoked rows stay in the list on purpose: the list's job
+  // is to explain what happened to a phone that stopped syncing.
+  revokedAt: number | null;
+}
+
+export const listDevices = () => invoke<Device[]>("list_devices");
+export const revokeDevice = (id: string) => invoke<void>("revoke_device", { id });
+export const renameDevice = (id: string, name: string) =>
+  invoke<void>("rename_device", { id, name });
+
+// The `pairing-request` event payload, and what `pendingPairing` returns.
+export interface PairingRequest {
+  requestId: string;
+  deviceName: string;
+  platform: string;
+  remoteAddr: string;
+}
+
+// D8: the recovery path for the approval dialog. The `pairing-request` event is the
+// normal one, but a webview that reloaded would miss it and leave a phone waiting the
+// full 90s with nothing on screen — so the dialog asks on mount as well as listening.
+export const pendingPairing = () => invoke<PairingRequest | null>("pending_pairing");
+
+// Answer the pending request. `approved: false` is a Deny; either way the phone's
+// blocked `POST /pair` is released immediately rather than timing out.
+export const answerPairing = (requestId: string, approved: boolean) =>
+  invoke<void>("answer_pairing", { requestId, approved });
 
 // D10: removable volumes currently connected — the drive picker's source list.
 export interface DriveInfo {

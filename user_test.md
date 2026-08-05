@@ -1718,3 +1718,51 @@ Objects**. It is additive (no tag is deleted) but it is not reversible by un-ins
 | 18 | Check that Sync itself never wrote a Collection name as a tag without a card. | A tag appearing with no approval means the detector was bypassed — that is the centroid feedback loop ADR-0031 exists to prevent. (Note: Sync's *separate* tag-suggestion pass does still write tags unattended; those are AI-chosen words, not Collection names.) |
 | 19 | Sync the phone. | The tags written in steps 1, 4 and 13 are present on mobile. If the backfilled ones are missing but the new ones are there, the migration's `synced_at` bump did not land. |
 | 20 | Rename a Collection that holds Objects, then file a new Object into it. | **Known rough edge:** the new Object gets the *new* name; the existing members keep the *old* one. Members are now split across two tags with no warning. Merge them by hand from Folders → Tags. Recorded in KNOWN_ISSUES § v0.20.6. |
+
+## v0.21 — Pairing is a device, not a secret (ADR-0032)
+
+Desktop half. Everything below is **unverified** — the suite settles arithmetic and wording, not
+any of this. Run it against a real phone with the v0.21 mobile build (an older build cannot pair
+at all — see KNOWN_ISSUES § v0.21).
+
+**Setup.** Settings → Phone sync, enabled. You should see three cards: Paired devices, Pairing
+code, Local network fallback — plus Port at the bottom.
+
+1. **The QR is not permanently on screen.** Open the pane. There is a *Show pairing code* button
+   and no QR. Click it: a QR appears with a countdown. Wait it out — at 0 the QR disappears on its
+   own rather than staying up as a code that would now error.
+2. **A photographed code is worthless.** Show a code, photograph it with something other than the
+   phone you're pairing, wait 2+ minutes, then scan the photo. The phone must say the code expired.
+3. **Approval actually gates it.** Show a fresh code, scan it. The desktop raises a dialog naming
+   the phone, its platform and its IP address. **Before touching anything**, confirm the phone says
+   "Waiting for approval" and has not proceeded. Press *Don't pair* — the phone must say the desktop
+   declined, immediately (not after a 90s timeout).
+4. **Esc declines.** Scan again, and dismiss the dialog with Esc rather than a button. Same result:
+   declined, not postponed.
+5. **Approve works and lands in the list.** Scan again, press *Approve*. The phone reaches the
+   Stream. The device appears under Paired devices with its name and platform; force a sync from
+   the phone and confirm the last-seen line advances (allow up to a minute — it's throttled).
+6. **Single-use.** Take the QR image from step 5 (screenshot it before approving, or re-photograph)
+   and scan the *same* image again from any phone. Must be refused as already used.
+7. **The cap refuses before it prompts.** Set Maximum devices to 1, Apply. Show a code and scan
+   from a second phone (or the same one after revoking): the phone must be refused with a message
+   naming the device list, and **no approval dialog may appear on the desktop**.
+8. **Revoke is surgical.** With two devices paired (raise the cap to 2), revoke one. It stays in
+   the list, struck through, marked revoked. The other device must keep syncing. The revoked one
+   must land on its pairing screen with an explanation — check `mobile_test.md` § v0.21 step 4.
+9. **Lowering the cap revokes nothing.** With 2 devices live, set Maximum devices to 1. Both must
+   keep syncing; only the *next* pairing is refused.
+10. **Tray path (D8).** Enable close-to-tray, ✕ the window so only the tray icon remains. Scan a
+    code. The window must come forward carrying the approval dialog. This is the one most likely to
+    be broken and least likely to be noticed.
+11. **The Wi-Fi fallback switch really moves the listener.** With the fallback ON, from a second
+    machine on the same Wi-Fi: `curl http://<lan-ip>:7414/health` → expect `401 unauthorized`
+    (found, refused). Turn the fallback OFF, then repeat the same curl → it must **fail to
+    connect** (connection refused / timed out), not return 401. Meanwhile the phone must keep
+    syncing over Tailscale.
+12. **Refusal beats silent downgrade (D15).** With the fallback still off, stop Tailscale and
+    toggle Phone sync off and on. Settings must show an error naming both remedies, and phone sync
+    must stay off — it must not quietly bind `0.0.0.0` instead.
+13. **Backup still works and carries no secret.** Run a backup to a removable drive. Open the
+    snapshot's `config.json` — there must be no `apiToken` key at all (the field is gone, not
+    blanked).

@@ -1056,6 +1056,53 @@ until `user_test.md` § "Image preview — Copy image" is walked.
 | Everything above is 🔍 GUI-unverified | 🔍 Needs verification | Full gate green: `cargo test --lib` 330 (fourteen new `v0_20_6`), `bun test` 130, clippy clean, tsc clean on shared/desktop/mobile, eslint clean on desktop/shared. That settles the migration's shape, opt-out precedence and the detector's exclusions — **not one pixel**. Nobody has clicked the Insights card, dragged a card into a box, or seen a backfilled tag render. `user_test.md` § v0.20.6 is the script. |
 | Typechecking a worktree needs main's `node_modules` junctioned in | ⚪ Process note | `.claude/worktrees/*` has no `node_modules` and `bun install` is deliberately never run there. Resolution does **not** fall through to the repo root, because `typescript`, `react` et al. live in `apps/desktop/node_modules`, not the hoisted root. The gate was run by creating four directory **junctions** (`/`, `apps/desktop`, `packages/shared`, `apps/mobile`) pointing at main's, then deleting the reparse points only — never `rm -rf`, which Git Bash would follow into main and destroy the real install. `tsconfig` `paths` are relative (`../../packages/shared/src/index.ts`), so the worktree's own `schema.ts` is what gets checked, not main's. |
 
+## v0.21 — Pairing is a device, not a secret (ADR-0032)
+
+**The local-network fallback is still unencrypted, and it is on by default.** This is the largest
+known hole in the app and v0.21 does not close it — it makes it visible and stoppable.
+
+The server speaks plain `http://` (Android needs `usesCleartextTraffic: true` to permit it at all).
+On the Tailscale path that is fine: WireGuard is underneath. On the local-network fallback, anyone
+who can intercept traffic on that network — an active ARP spoof works on any switched LAN they have
+joined, WPA2 and WPA3 alike; passive capture works on WPA2 with a known password — reads the entire
+sync **and lifts a bearer token**, which then pulls the whole Vault at leisure from anywhere that
+can reach the port.
+
+Three things that shrink this and do not close it, stated plainly because each is easy to over-read:
+
+- **Tokens are per-device and revocable.** That bounds the blast radius. It does not help until you
+  notice, and nothing tells you.
+- **Tokens are stored hashed** (`devices.token_hash`). That protects the **database at rest** — a
+  snapshot on a backup drive, a copied Vault folder. A token sniffed in flight is fully live.
+- **`allowLanFallback` off removes the exposure entirely** by binding the Tailscale address alone,
+  so the port is not on the LAN at all. It is default *on* because defaulting it off would break
+  every working setup on upgrade, in a release that already breaks every pairing.
+
+The fix is **v0.22 / ADR-0033**: a per-Vault self-signed cert whose fingerprint is pinned
+out-of-band through the pairing QR. It needs a native module on the phone — RN's `fetch` exposes no
+trust hook and the OS rejects an unknown cert before any JS runs, and every off-the-shelf RN pinning
+library pins at *build* time while ours is generated at runtime. That is the whole reason it could
+not be done desktop-side only, and why it ships alone rather than on top of an auth change.
+
+**An old mobile build against a v0.21 desktop fails permanently and cannot explain itself.** The
+desktop drops `api_token` on upgrade (D12), so a phone running v0.20.x or earlier 401s on every
+request — and the un-paired surface that turns that into a sentence is *in the v0.21 mobile build*.
+Ship mobile first or alongside; a desktop-only update strands the phone with "desktop unreachable".
+
+**None of v0.21 has been exercised on real hardware.** No QR has been scanned, no approval dialog
+has been clicked, no device has been revoked mid-sync, and no second machine has been pointed at the
+port with the fallback switched off. The suite settles the code policy (TTL, single-use, attempt
+cap, revocation filtering, the bind decision, the failure wording) and the migration. It settles
+nothing about the screens. No Android device has been attached in any environment since v0.11.
+
+**`last_seen_at` is approximate.** It is written from the auth middleware and throttled to once a
+minute per device (D10), so a device that synced 20 seconds ago may read as "syncing now" for up to
+a minute. Do not render it as a precise timestamp for a recent value.
+
+**A denied or timed-out pairing gives no second chance from the phone's side.** The code is consumed
+by the claim, so retrying after a Deny needs a fresh code from Settings. That is intended — a code
+that survived a decline would let someone retry until the user mis-clicks — but it does mean an
+accidental Deny costs a trip back to the desktop.
 ## v0.20.7 — Tapping a photo on the phone opens it
 
 | Issue | Status | Detail / resolution |

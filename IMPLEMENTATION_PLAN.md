@@ -298,6 +298,33 @@ CREATE TABLE object_tombstones (
   object_id  TEXT PRIMARY KEY,
   purged_at  INTEGER NOT NULL
 );
+
+-- v0.21 (ADR-0032, migration 0015). One row per phone that has been approved on the desktop.
+-- Replaces `config.json`'s single shared `api_token`, which had no notion of a device and so could not be
+-- counted, named, distinguished or revoked one at a time.
+--
+-- `token_hash` is the sha256 of the bearer token; the plaintext is returned to the phone exactly once, by
+-- `POST /pair`, and never stored. That protects the database at rest (a snapshot on a backup drive, a copied
+-- Vault folder) and does NOT protect the wire — see ADR-0032 D9 before summarising it otherwise.
+--
+-- `revoked_at` is a TOMBSTONE, not a delete: the row survives revocation so the device list can still explain
+-- what happened to a phone that stopped syncing, and so re-pairing mints a new identity rather than reviving an
+-- old one. EVERY auth lookup must therefore carry `revoked_at IS NULL` — a query that forgets it silently
+-- re-authenticates every device ever removed, with no error anywhere.
+--
+-- `last_seen_at` is written from the auth middleware, throttled to at most once a minute per device (D10), so
+-- it is approximate by design and must not be rendered as a precise timestamp for a recent value.
+CREATE TABLE devices (
+  id            TEXT PRIMARY KEY,       -- UUIDv7, minted server-side on approval
+  name          TEXT NOT NULL,          -- as reported by the phone; shown in the approval dialog and the list
+  platform      TEXT NOT NULL,          -- 'ios' | 'android'
+  token_hash    TEXT NOT NULL UNIQUE,   -- sha256 hex of the bearer token
+  token_prefix  TEXT NOT NULL,          -- first 6 chars, display only — tells two rows apart without holding anything usable
+  created_at    INTEGER NOT NULL,
+  last_seen_at  INTEGER,
+  revoked_at    INTEGER
+);
+CREATE INDEX idx_devices_token_hash ON devices(token_hash);
 ```
 
 **Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose. **v0.13 amendment (ADR-0016):** `content_format` makes this a per-Note choice rather than an absolute rule — a `'markdown'` Note stores raw markdown text in `content` instead of Tiptap JSON, but is still edited through this same Tiptap editor via a load/save codec, not a separate plain-text editor.
@@ -530,9 +557,30 @@ GET  /objects/:id/tags                 -> Tag[]                     (one object'
 POST /objects/:id/tags                 <- { name: string }  -> Tag   (pins the object, ADR-0002 — same rule as the desktop IPC `add_tag`)
 DELETE /objects/:id/tags/:tagId        -> 200                        (pins the object, ADR-0002 — same rule as the desktop IPC `remove_tag`)
 GET  /objects/:id/relationships        -> RelationshipList           (read-only on mobile in v0.11 — no relationship editing, D11)
+
+POST /pair                             <- PairRequest { code, deviceName, platform }
+                                       -> PairResponse { token, deviceId, vaultId }
+                                            v0.21 (ADR-0032). THE ONLY UNAUTHENTICATED ROUTE IN THE APP.
+                                            Claims a Pairing Code and then BLOCKS until a human presses
+                                            Approve/Deny on the desktop (up to 90s) — read a slow response as
+                                            "waiting for a person", not as a hang. Statuses: 401 no active code
+                                            or wrong code · 403 declined/cancelled · 408 nobody answered ·
+                                            409 code already used | another pairing in flight | device cap
+                                            reached · 410 code expired or locked after 5 wrong attempts.
+                                            Carries its own 4KB body limit rather than the 210MB attachment
+                                            one — an unauthenticated route inheriting that is a memory
+                                            exhaustion vector needing no credential.
 ```
 
-Auth: every request carries a bearer token (`Authorization: Bearer <token>`), generated once by the desktop and handed to the phone via a QR-pairing screen. The QR encodes `{ tsAddr, lanAddr, port, token, vaultId }` — `vaultId` was added past the original sketch (a UUIDv7 minted at Vault creation) so the phone can detect "this is a different Vault than I paired with." Tailscale already encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate — `/health` included, no unauthenticated route exists (an open health probe would leak Vault existence). Rotating the token ("Re-pair" in Settings) is the only revocation mechanism — no token DB, no expiry.
+Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/health` included — no authenticated route is exempt, since an open health probe would leak Vault existence. Tailscale encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate.
+
+**v0.21 amendment (ADR-0032) — the token is per-device and the QR no longer carries one.** Until v0.21 the bearer token was a single shared string in `config.json`, generated once and placed *inside* the pairing QR. Three consequences, all fixed here: seeing the pairing screen (a photo, a screenshot, a screen share) granted permanent access; the server had no device identity at all, so it could not count, name or distinguish phones; and the only revocation was rotating the token, which cut off every device at once.
+
+The QR now encodes `{ tsAddr, lanAddr, port, vaultId, code }` — a **Pairing Code**, not a token: 16 random bytes, in memory only, valid 120s, single-use, dead after 5 wrong attempts. Claiming it raises an approval prompt on the desktop; only an Approve mints a token, which is returned exactly once by `POST /pair` and stored server-side as a sha256 in the `devices` table. `lanAddr` is null whenever `allowLanFallback` is off. Revocation is per-device (`revoke_device`), and every auth lookup filters `revoked_at IS NULL` — a query that forgets that clause silently re-authenticates every device ever revoked.
+
+**A 401 on any other endpoint is terminal, not transient.** It means this device's token is no longer live (revoked, or minted before v0.21), and the client must clear its stored pairing and send the user to re-pair rather than retry — mobile's `probeHealth` distinguishes it from unreachable for exactly this reason (ADR-0032 D13).
+
+The transport is still plain HTTP and the LAN fallback is still unencrypted; `allowLanFallback` (default true) makes that exposure visible and stoppable, and turning it off binds the Tailscale address alone so the port is not present on the LAN at all. Encrypting it is **ADR-0033 / v0.22**.
 
 Conflict handling: last-write-wins per Object field, since this is single-writer-at-a-time in practice (CONTEXT.md — one Vault, one user); no CRDT merge engine. If this assumption ever breaks in practice (you genuinely edit the same Object offline on both devices between syncs), revisit — don't build CRDT machinery preemptively.
 
@@ -546,7 +594,11 @@ interface VaultConfig {
   vaultId: string | null;        // UUIDv7, minted at Vault creation, backfilled for pre-v0.10 configs
   serverEnabled: boolean;        // default false — "Phone sync" toggle in Settings
   serverPort: number;            // default 7414
-  apiToken: string | null;       // 32 random bytes, hex; None until first enabled
+  // v0.21 (ADR-0032) REMOVED `apiToken`. A credential is a `devices` row now, not a config field — one shared
+  // string could not be counted, named, told apart or revoked individually, and it was what the QR carried.
+  // The key survives in already-written config.json files until the next save and is ignored on read.
+  maxDevices: number;            // v0.21 D11: default 2, min 1. Checked BEFORE the approval prompt is raised. Lowering it revokes nothing — it refuses the next device
+  allowLanFallback: boolean;     // v0.21 D14: default true. On = bind 0.0.0.0 + advertise over mDNS, as since v0.10. Off = bind the detected Tailscale address alone and skip mDNS, so the port is not present on the LAN at all (stronger than "present and refusing"). WHILE ON, THAT PATH IS UNENCRYPTED. Off with no Tailscale address is a refusal to start, not a silent fallback (D15)
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
   fetchLinkPreviews: boolean;   // v0.17.2 (ADR-0022): fetch a pasted Bookmark's og:title/og:image once and cache them locally. Default true. Gates the `fetch_link_preview` DRAIN, not the enqueue — jobs queued while off run when it's switched on
@@ -557,7 +609,7 @@ interface VaultConfig {
 }
 ```
 
-`apiToken` is redacted (set to `null`) whenever this file is copied into a backup snapshot (`backup::backup_now`) — a stale token in a long-lived backup folder shouldn't stay valid indefinitely; restoring from a snapshot requires a fresh Re-pair.
+`apiToken` used to be redacted (set to `null`) whenever this file was copied into a backup snapshot, so a stale token in a long-lived backup folder wouldn't stay valid indefinitely. **v0.21 deleted the field, so there is nothing left to redact** and `backup::backup_now` writes the config as-is. The snapshot's `tesseract.db` does carry the `devices` table, and that is safe by construction: it stores `token_hash`, never a usable token (ADR-0032 D9). A future config field holding a secret would need the redaction restored.
 
 `shortcuts` is deliberately an **overrides-only** map rather than a full serialized keymap (v0.16 D1): the Rust core never interprets it, the action set and every default binding live in the UI layer (`apps/desktop/src/lib/shortcuts.ts`), and storing only the rows the user actually rebound means a later release can ship a better default without every existing `config.json` having pinned the old one. `resolveKeymap(overrides)` layers the stored rows over the defaults on read; `toOverrides(keymap)` strips defaults back out on write, so "Reset all to defaults" persists as `{}`. Unknown action ids (a shortcut removed in a later release) are ignored on read rather than throwing. One action, `paste.inbox`, is marked `fixed` and ignores any stored override — clipboard contents only reach the page through the browser's native `paste` event, so it is bound to the system paste gesture rather than to a combo of our choosing.
 

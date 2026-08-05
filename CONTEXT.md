@@ -141,6 +141,14 @@ A lightweight, timestamped log of past Search query strings (not results, not la
 The complete, isolated data space belonging to one user — all their Objects, tags, folders, and the knowledge graph between them. No cross-Vault access or collaboration exists.
 _Avoid_: Workspace, team, account (account is the auth/identity concept; Vault is the data concept)
 
+**Device** (v0.21, ADR-0032):
+One phone that has been approved on the desktop and holds its own credential for reaching this **Vault**. A Device has a name, a platform, a last-seen time, and can be revoked on its own without affecting any other. Revoking leaves the Device listed — the list's job is to explain what happened to a phone that stopped syncing, so a row that vanished would explain nothing. Devices are per-Vault and never synced to the phone; the phone knows only its own.
+_Avoid_: client, session, seat, login. Nothing here is a session (there is no expiry and no refresh) and nothing is a login (there are no accounts — CONTEXT's Vault is single-user by construction).
+
+**Pairing Code** (v0.21, ADR-0032):
+The short-lived value inside the desktop's pairing QR. Sixteen random bytes, held in memory only, valid for two minutes, usable exactly once, and dead after five wrong attempts. **A Pairing Code grants nothing on its own** — claiming one raises an approval prompt on the desktop, and only an explicit Approve mints the credential a **Device** then holds. This distinction is the whole of v0.21: before it, the QR carried the credential itself, so seeing the screen *was* pairing.
+_Avoid_: **token** (the token is the long-lived credential a Device holds — these are never the same value, and calling the code a token is precisely the confusion the design removes), PIN, OTP, one-time password (it is never typed by a human, so nothing about it is shaped for entry), invite code, pairing key.
+
 ## Relationships
 
 - A **Vault** belongs to exactly one user, and a user has exactly one **Vault**

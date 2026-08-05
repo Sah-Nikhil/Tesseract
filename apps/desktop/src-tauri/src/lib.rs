@@ -294,7 +294,14 @@ pub fn run() {
             vault::update_settings,
             vault::set_ai_data_dir,
             pairing::pairing_info,
-            pairing::rotate_token,
+            // v0.21 (ADR-0032): `rotate_token` is gone. Its two jobs split — "invite a
+            // phone" is `pairing_info` minting a fresh code, "cut a phone off" is
+            // `revoke_device`, and the two are no longer the same button.
+            pairing::list_devices,
+            pairing::revoke_device,
+            pairing::rename_device,
+            pairing::answer_pairing,
+            pairing::pending_pairing,
             backup::backup_now,
             backup::list_snapshots,
             backup::list_removable_drives,
