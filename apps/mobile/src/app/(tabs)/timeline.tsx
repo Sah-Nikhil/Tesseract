@@ -20,7 +20,7 @@ import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
 // v0.20.1: `TYPE_META` moved to object-display.ts — the Capture Stream's Deletion
 // Markers need the same glyphs, and mobile now has one map like desktop's TypeIcon.
-import { isOpenable, isRenamable, TYPE_META } from '@/lib/object-display';
+import { isRenamable, openRouteFor, TYPE_META } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
@@ -161,7 +161,9 @@ export default function TimelineScreen() {
           <TimelineRow
             object={item}
             index={index}
-            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
+            // v0.20.8: every type opens now (mobile_test.md's v0.11 note that "other
+            // types are non-navigable for now" no longer holds).
+            onPress={() => router.push(openRouteFor(item.type, item.id))}
             onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
           />
         )}

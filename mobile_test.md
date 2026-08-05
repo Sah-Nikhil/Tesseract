@@ -588,3 +588,58 @@ Start from a phone that has already synced at least once.
 - [ ] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
       are deliberately out of scope this release (the phone only downloads attachment bytes from
       the Capture Stream).
+
+## v0.20.7 — Tapping a photo opens it
+
+The reported bug is the first box. Everything below it is new and has never run on a device.
+
+- [ ] **A photo opens.** Capture a photo (📷 or 🖼️) in the Stream, then **tap the thumbnail**.
+      It fills the screen. Before this release the tap did nothing at all — that is the bug.
+- [ ] **Back returns to the Stream where you left it** — same scroll position, not jumped to the
+      bottom. Tapping anywhere on the photo dismisses it too.
+- [ ] **Pinch zooms**, and it stops. Pinch out hard: it must cap (6×) rather than growing forever.
+      Pinch in below normal size: it must spring back to fit, not shrink into the middle.
+- [ ] **Drag pans only while zoomed.** At normal size the photo must not move at all. Zoomed in,
+      dragging must stop at each edge — you must never be able to pull the picture off the screen
+      and be left looking at background.
+- [ ] **Double-tap toggles.** Once zooms to ~2.5×, again returns to fit **and re-centres**.
+- [ ] **A tall photo and a wide photo both behave.** Portrait shot in portrait orientation, then a
+      landscape one. The letterboxed one (bars above/below, or at the sides) must not pan at 1×
+      into its own empty bars — that is the bound the arithmetic exists for.
+- [ ] **A photo pulled from the desktop opens too**, not just one captured on this phone. On a
+      phone that hasn't downloaded it yet, tapping the bubble does **nothing** (by design — the
+      thumbnail is showing the "downloading…" placeholder). Once the thumbnail appears, it opens.
+- [ ] **The header shows the photo's title** if it has one (AI caption or a rename), and the
+      Back arrow is reachable — not under the notch or the status bar.
+- [ ] **Voice memos and notes are unaffected.** A memo bubble still plays; tapping a note still
+      opens the editor. Nothing else in the Stream became tappable or stopped being tappable.
+- [ ] **Nothing else in the app broke.** `GestureHandlerRootView` now wraps every screen for the
+      first time — walk the tabs, open the note editor and type, scroll Timeline and Browse,
+      record a memo. Scrolling and the tentap toolbar are what to watch.
+
+## v0.20.8 — Everything opens
+
+The first two boxes are the reported bug. Do these from **Browse**, **Search** and **Timeline**
+each — the fix is one shared function, but three screens call it.
+
+- [ ] **Every row opens.** In Browse (open a Folder), in Search (type a query), and in Timeline,
+      tap a **note**, a **photo**, a **voice memo** and a **bookmark**. All four must go
+      somewhere. Before this release only notes did, on all three screens.
+- [ ] **A Search result shows more than a title** — a coloured type icon, and under the title
+      either a preview line or the type name (a memo shows `Voice memo · 0:42`). An untitled
+      photo must not read as the literal `(image)`.
+- [ ] **A photo opens full-screen** — the same viewer as the Stream's (v0.20.7 checklist applies:
+      pinch, double-tap, pan bounds).
+- [ ] **A voice memo opens to a player and its transcript.** Press play: it plays. The transcript
+      is selectable text and **not** an editor — you must not be able to type into it.
+- [ ] **A memo pulled from the desktop plays too**, not just one recorded here. Its file
+      downloads on first open, so the control may be disabled for a beat.
+- [ ] **A bookmark opens to its link and comment**, unchanged from v0.18.2.
+- [ ] **A PDF / video / drawing opens to a named read-only screen** with an "open it on desktop"
+      banner — not a blank editor, and not nothing.
+- [ ] **A Canvas still shows its own banner**, unchanged from v0.17.
+- [ ] **Back always returns to the list you came from**, at its scroll position, on all three
+      screens.
+- [ ] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
+- [ ] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
+      membership on the phone yet). It is now the only inert row on the screen.

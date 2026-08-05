@@ -13,6 +13,7 @@ import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
 import { useIconMuted } from '@/components/ui/primitives';
 import { useTokens } from '@/hooks/use-tokens';
+import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
@@ -241,14 +242,23 @@ export default function NoteDetailScreen() {
   // is a URL, so neither the markdown branch nor `unsupportedContentReasons` says
   // anything meaningful about it (the latter would call it "plain text" and hand it
   // to the editor).
+  // v0.20.8: this screen is now reachable for EVERY type except image and voice_memo
+  // (which have surfaces of their own — `openRouteFor`). A PDF, a video or a drawing
+  // is a binary file the phone can't render, and its `content` is not prose, so it is
+  // gated first for exactly the reason the canvas branch below is: neither the
+  // markdown branch nor `unsupportedContentReasons` says anything meaningful about it,
+  // and the latter would call it "plain text" and hand it to the editor.
   const isLink = note.type === 'bookmark' || note.type === 'website';
   const isCanvas = note.type === 'custom_canvas';
+  const isFileOnly = hasNoMobileViewer(note.type);
   const isMarkdown = note.contentFormat === 'markdown';
-  const reasons = isCanvas
-    ? ['a canvas']
-    : isMarkdown
-      ? ['markdown formatting']
-      : unsupportedContentReasons(note.content);
+  const reasons = isFileOnly
+    ? [`a ${TYPE_META[note.type].label.toLowerCase()}`]
+    : isCanvas
+      ? ['a canvas']
+      : isMarkdown
+        ? ['markdown formatting']
+        : unsupportedContentReasons(note.content);
   const title = titleDraft ?? note.title ?? note.aiTitle ?? '';
 
   const onTitleBlur = async () => {
@@ -297,14 +307,16 @@ export default function NoteDetailScreen() {
         />
       ) : reasons.length > 0 ? (
         <ReadOnlyNote
-          content={isCanvas ? null : note.content}
+          content={isCanvas || isFileOnly ? null : note.content}
           reasons={reasons}
           bannerText={
-            isCanvas
-              ? 'Canvas — open it on desktop. Everything on it syncs here as ordinary Objects, so its contents still show up in Timeline, Search and Folders.'
-              : isMarkdown
-                ? 'Markdown note — edit on desktop.'
-                : undefined
+            isFileOnly
+              ? `${TYPE_META[note.type].label} — the phone can't display this file yet. Open it on desktop; it stays searchable and filable here.`
+              : isCanvas
+                ? 'Canvas — open it on desktop. Everything on it syncs here as ordinary Objects, so its contents still show up in Timeline, Search and Folders.'
+                : isMarkdown
+                  ? 'Markdown note — edit on desktop.'
+                  : undefined
           }
         />
       ) : (

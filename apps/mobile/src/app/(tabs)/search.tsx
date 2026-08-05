@@ -4,10 +4,11 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 
-import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
+import { View, Text, TextInput, useCSSVariable } from '@/tw';
+import { ObjectRow } from '@/components/ui/object-row';
 import { getDb } from '@/db';
 import { searchObjects } from '@/db/queries';
-import { isOpenable, rowLabel } from '@/lib/object-display';
+import { openRouteFor } from '@/lib/object-display';
 
 // v0.11 D10: local FTS5, keyword-only (no vector half — no embeddings on mobile,
 // IMPLEMENTATION_PLAN). Plain list results, no results-canvas (ADR-0006's canvas
@@ -42,14 +43,8 @@ export default function SearchScreen() {
         data={results}
         keyExtractor={(o) => o.id}
         renderItem={({ item }) => (
-          <Pressable
-            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
-            className="px-4 py-3 border-b border-border"
-          >
-            <Text className="text-foreground" numberOfLines={1}>
-              {rowLabel(item)}
-            </Text>
-          </Pressable>
+          // v0.20.8: was a bare title line for every type, and only notes opened.
+          <ObjectRow object={item} onPress={() => router.push(openRouteFor(item.type, item.id))} />
         )}
         ListEmptyComponent={
           query.trim() ? (

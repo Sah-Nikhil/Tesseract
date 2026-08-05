@@ -1370,3 +1370,83 @@ eslint clean on desktop and shared. That settles the migration's shape, the opt-
 and the detector's exclusions — not one click of the Insights card, not one drag, and no
 backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.6 and `user_test.md`
 § v0.20.6.
+
+## v0.20.7 — Tapping a photo on the phone opens it
+
+Reported as capture: images "are not opening" in the mobile Capture Stream. Not a rendering
+bug — the thumbnail was the whole feature. `CaptureBubble` rendered `<Attachment imageUri=… />`
+with no `onPress`, and `Attachment` only wraps its body in a `Pressable` when it is given one,
+so a tap did nothing at all. The desktop has had `components/ImageLightbox.tsx` since v0.15.
+
+- [x] **A full-screen viewer exists** — `src/app/image/[id].tsx`, pushed from the image bubble.
+  Pinch to zoom, drag to pan while zoomed, double-tap to toggle 2.5×, single tap or Back to
+  dismiss
+- [x] **Routed by Object id, not by file URI** — matching `/note/[id]`. The local path is a
+  `file://` URI that would have to survive percent-encoding through the router, and the bytes may
+  not be on the device when the tap happens. The screen resolves it through the same
+  `ensureAttachmentDownloaded` the Stream uses, so re-opening a photo whose download failed
+  retries it, and an undownloaded photo gets a placeholder instead of a blank screen
+- [x] **The pan/zoom arithmetic is a pure, tested seam** — `src/lib/image-zoom.ts`
+  (`clampScale` / `fitContain` / `maxOffset` / `clampOffset`), split out for the same reason
+  `moldParse.ts` was split out of `molding.ts`: the screen imports gesture-handler and reanimated,
+  which jest cannot load here. Bounds are computed against the **letterboxed** draw size, not the
+  container — a portrait photo in a landscape window must not slide sideways into empty space
+- [x] **Panning needs no `enabled` flag** — at 1× the clamp's bounds are zero on both axes, so
+  dragging an unzoomed photo is already a no-op. One less piece of state to keep in step with the
+  scale
+- [x] **`GestureHandlerRootView` now wraps the app** — react-native-gesture-handler was a
+  dependency with no root view anywhere, which makes `GestureDetector` inert on Android. It wraps
+  everything in `app/_layout.tsx` rather than the one screen so a second gesture surface doesn't
+  have to rediscover this
+- [ ] **No share / save-to-camera-roll and no swipe between photos** — deliberately out of scope;
+  both need a dependency this app doesn't carry. See `KNOWN_ISSUES.md` § v0.20.7
+
+**Exit criteria:** tapping an image bubble in the Capture Stream opens the photo full-screen,
+pinch and double-tap zoom it, and Back returns to the Stream at its previous scroll position.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 119
+(eleven new `v0_20_7`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings
+are all pre-existing). That settles the clamp arithmetic and nothing else: no gesture has been
+made on a device, and no Android device has been attached in any environment since v0.11. See
+`mobile_test.md` § v0.20.7.
+
+## v0.20.8 — Everything opens on the phone
+
+Reported as capture, immediately after v0.20.7: notes, images and voice memos could not be
+opened from **Browse** or **Search**, and a Search result showed a bare title and nothing else.
+Same root cause as v0.20.7 and a wider one — `isOpenable` in `lib/object-display.ts` returned
+true for **`note` and `custom_canvas` only**, and Browse, Search and Timeline each gated their
+tap on it. Every other type's row looked pressable and was inert, on all three screens.
+
+- [x] **`openRouteFor(type, id)` replaces `isOpenable`** — a `Record<ObjectType, …>` that returns
+  a route for **every** type, so a 16th Object Type fails the typecheck rather than quietly
+  becoming inert again. This is mobile's one-function version of the desktop's "opening an Object
+  is decided in six places" rule; the same defect bit three screens because the gate was shared
+  but the fan-out never existed
+- [x] **A Voice Memo has a screen** — `src/app/memo/[id].tsx`: the kept AAC copy through the
+  existing `AudioPlayer`, plus the transcript read-only. It is not routed to `/note/[id]` on
+  purpose: that screen's `unsupportedContentReasons` reads a transcript as ordinary prose and
+  hands it to tentap as **editable** content, which is the mistake v0.18.1 fixed for Bookmarks.
+  Read-only because the desktop's transcript isn't editable either (KNOWN_ISSUES § v0.18)
+- [x] **An image routes to v0.20.7's viewer** from Browse, Search and Timeline, not just from the
+  Capture Stream
+- [x] **PDF / video / drawing open to a read-only detail with an "open on desktop" banner** —
+  gated *first* in `/note/[id]` (`hasNoMobileViewer`), for the same reason the canvas branch is:
+  their content is a binary file, and `unsupportedContentReasons` would call it plain text and
+  hand it to the editor. A screen naming the Object beats a tap that does nothing
+- [x] **Browse and Search rows show what the Object is** — new `components/ui/object-row.tsx`:
+  tinted type icon, title, and an AI-summary/body snippet, falling back to the type label (and a
+  memo's duration) when there is no preview. Both screens rendered a single unadorned line, so a
+  photo, a memo and a note were three identical strings and an untitled Object read as the
+  literal `(image)`. The Timeline already looked like this; the three surfaces now agree
+- [x] **Timeline's "other types are non-navigable for now" (v0.11) no longer holds** — it went
+  through the same gate and is fixed by the same change
+
+**Exit criteria:** from Browse, Search and Timeline, tapping any row opens something — a photo
+full-screen, a memo with a player and its transcript, a bookmark with its link and comment, a
+note in the editor, and everything else as a named read-only detail.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 129 (ten
+new `v0_20_8`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings are all
+pre-existing). That settles the routing table's totality and nothing else: no row has been
+tapped. See `mobile_test.md` § v0.20.8.
