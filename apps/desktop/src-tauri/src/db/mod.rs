@@ -42,6 +42,7 @@ const MIGRATION_0011: &str = include_str!("migrations/0011_quick_open.sql");
 const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
 const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
 const MIGRATION_0014: &str = include_str!("migrations/0014_collection_tag.sql");
+const MIGRATION_0015: &str = include_str!("migrations/0015_devices.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -59,10 +60,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (12, MIGRATION_0012),
     (13, MIGRATION_0013),
     (14, MIGRATION_0014),
+    (15, MIGRATION_0015),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 14;
+pub(crate) const LATEST_VERSION: i64 = 15;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -942,6 +944,96 @@ mod tests {
             [],
         );
         assert!(bad.is_err(), "CHECK must reject a source outside user/import/ai");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// v0.21 / ADR-0032: 0015 adds `devices` and touches nothing that already
+    /// existed. The second half is the part worth pinning — the migration runs on
+    /// a Vault full of the user's data, and "adds a table" is exactly the claim
+    /// that would go unnoticed if it were false.
+    #[test]
+    fn v0_21_migration_adds_devices_and_moves_nothing_else() {
+        let mut v = TestVault::at_version(14);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at) \
+                 VALUES ('o1', 'note', 'inbox', 10, 10)",
+                [],
+            )
+            .unwrap();
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        v.conn
+            .execute("INSERT INTO object_tags (object_id, tag_id) VALUES ('o1', 't1')", [])
+            .unwrap();
+        let before: Vec<(String, i64)> = ["objects", "tags", "object_tags", "collections"]
+            .iter()
+            .map(|t| {
+                let n: i64 = v
+                    .conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+                    .unwrap();
+                ((*t).to_string(), n)
+            })
+            .collect();
+
+        assert!(
+            columns_of(&v.conn, "devices").is_empty(),
+            "devices must not exist before 0015 — otherwise this test proves nothing"
+        );
+        v.migrate_to(15);
+
+        let cols = columns_of(&v.conn, "devices");
+        let names: Vec<&str> = cols.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "id",
+                "name",
+                "platform",
+                "token_hash",
+                "token_prefix",
+                "created_at",
+                "last_seen_at",
+                "revoked_at"
+            ]
+        );
+
+        for (table, n) in before {
+            let after: i64 = v
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(after, n, "0015 must not touch `{table}`");
+        }
+        let watermark: i64 = v
+            .conn
+            .query_row("SELECT MAX(modified_at, synced_at) FROM objects WHERE id = 'o1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(watermark, 10, "and must not re-date a row into every phone's next pull");
+    }
+
+    /// `token_hash` is what the auth middleware looks a request up by, so two
+    /// devices sharing one is two devices that are the same device. The UNIQUE
+    /// constraint is load-bearing, not decorative.
+    #[test]
+    fn v0_21_device_token_hash_is_unique() {
+        let dir = std::env::temp_dir().join(format!("tesseract_test_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir.join("test.db")).unwrap();
+
+        let insert = |id: &str, hash: &str| {
+            conn.execute(
+                "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at) \
+                 VALUES (?1, 'Phone', 'android', ?2, 'abc123', 0)",
+                rusqlite::params![id, hash],
+            )
+        };
+        insert("d1", "hash-a").unwrap();
+        assert!(insert("d2", "hash-a").is_err(), "a token hash must identify one device");
+        insert("d3", "hash-b").unwrap();
 
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -654,18 +654,116 @@ function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
   );
 }
 
+// v0.21 (ADR-0032): one paired phone. Revoked rows stay listed on purpose — the
+// list's job is to explain what happened to a device that stopped syncing, and a row
+// that vanishes on revoke explains nothing.
+function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const revoked = device.revokedAt !== null;
+
+  const revoke = async () => {
+    if (
+      !window.confirm(
+        `Revoke “${device.name}”? It stops syncing immediately and has to scan a new pairing code to come back.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await api.revokeDevice(device.id);
+      toast.success(`${device.name} was revoked.`);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="group/row flex items-center gap-3 border-b border-border py-2 last:border-b-0">
+      <Smartphone className={cn("size-4 shrink-0", revoked && "text-muted-foreground")} />
+      <div className="min-w-0 flex-1">
+        <div className={cn("truncate text-[13px]", revoked && "text-muted-foreground line-through")}>
+          {device.name}
+        </div>
+        <div className="text-[12px] text-muted-foreground">
+          {device.platform} · {revoked ? `revoked ${fmtWhen(device.revokedAt)}` : lastSeenLabel(device.lastSeenAt)}
+        </div>
+      </div>
+      {!revoked && (
+        <Button
+          variant="outline"
+          size="xs"
+          disabled={busy}
+          onClick={() => void revoke()}
+          className="opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+        >
+          Revoke
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function fmtWhen(ms: number | null): string {
+  if (ms == null) return "never";
+  return new Date(ms).toLocaleString();
+}
+
+function lastSeenLabel(ms: number | null): string {
+  if (ms == null) return "never synced";
+  const mins = Math.floor((Date.now() - ms) / 60_000);
+  if (mins < 2) return "syncing now";
+  if (mins < 60) return `last seen ${mins} min ago`;
+  // D10 throttles the write to once a minute, so this is approximate by design —
+  // never render it as a precise timestamp for a recent value.
+  return `last seen ${fmtWhen(ms)}`;
+}
+
 function PhoneSyncSection() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const pairing = useQuery({
-    queryKey: ["pairingInfo"],
-    queryFn: api.pairingInfo,
+  const devices = useQuery({
+    queryKey: ["devices"],
+    queryFn: api.listDevices,
     enabled: !!settings.data?.serverEnabled,
   });
+  // v0.21 D1: NOT a query. Every call mints a fresh Pairing Code and discards the
+  // last, so a `useQuery` here would silently reissue on every refocus and remount —
+  // and a QR permanently on screen is exactly what this release removes. It is
+  // requested by an explicit click, and it expires.
+  const [pairing, setPairing] = useState<api.PairingInfo | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [portDraft, setPortDraft] = useState<string>("");
+  const [devicesDraft, setDevicesDraft] = useState<string>("");
   const [busy, setBusy] = useState(false);
   // v0.19.7 D2b: asked at most once, on the *transition* into Phone sync being on.
   const [trayPromptOpen, setTrayPromptOpen] = useState(false);
+
+  // Drives the countdown, and drops the QR the moment it stops being claimable.
+  // Only ticks while a code is on screen — no idle timer in Settings.
+  useEffect(() => {
+    if (!pairing) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [pairing]);
+
+  const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
+  useEffect(() => {
+    if (pairing && secondsLeft === 0) setPairing(null);
+  }, [pairing, secondsLeft]);
+
+  const showCode = async () => {
+    setBusy(true);
+    try {
+      const info = await api.pairingInfo();
+      setNow(Date.now());
+      setPairing(info);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const enable = async (enabled: boolean) => {
     setBusy(true);
@@ -698,19 +796,46 @@ function PhoneSyncSection() {
     try {
       await api.updateSettings({ serverPort: port });
       await qc.invalidateQueries({ queryKey: ["settings"] });
-      await qc.invalidateQueries({ queryKey: ["pairingInfo"] });
+      // The code embeds the port, so a port change invalidates the QR on screen.
+      setPairing(null);
     } finally {
       setBusy(false);
     }
   };
 
-  const rePair = async () => {
-    if (!window.confirm("Rotate the pairing token? Any already-paired phone will need to scan the QR code again.")) return;
-    await api.rotateToken();
-    await qc.invalidateQueries({ queryKey: ["pairingInfo"] });
+  const applyMaxDevices = async () => {
+    const n = Number(devicesDraft);
+    if (!Number.isInteger(n) || n < 1) return;
+    setBusy(true);
+    try {
+      await api.updateSettings({ maxDevices: n });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+      setDevicesDraft("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // v0.21 D14/D15: this rebinds the server, and turning it off with Tailscale down is
+  // a refusal to start — surfaced here rather than swallowed, because the user is
+  // owed the reason the switch they just flipped stopped their sync.
+  const setLanFallback = async (allow: boolean) => {
+    setBusy(true);
+    try {
+      await api.updateSettings({ allowLanFallback: allow });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+      setPairing(null); // the QR carries lanAddr; it just changed
+    } catch (e) {
+      toast.error(String(e));
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const cfg = settings.data;
+  const liveDevices = (devices.data ?? []).filter((d) => d.revokedAt === null);
+  const atCap = !!cfg && liveDevices.length >= cfg.maxDevices;
 
   return (
     <>
@@ -728,65 +853,153 @@ function PhoneSyncSection() {
       </label>
 
       {cfg?.serverEnabled && (
-        <div className={cn(settingsCard, "mt-3")}>
-          <div className="mb-3.5 flex items-center gap-2 text-[13px]">
-            <span className="text-muted-foreground">Port</span>
-            <Input
-              type="number"
-              placeholder={String(cfg.serverPort)}
-              value={portDraft}
-              onChange={(e) => setPortDraft(e.target.value)}
-              className="h-8 w-24"
-            />
-            <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
-              Apply
-            </Button>
+        <>
+          <div className={cn(settingsCard, "mt-3")}>
+            <SectionHeading>
+              Paired devices
+              <span className="ml-2 rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                {liveDevices.length} / {cfg.maxDevices}
+              </span>
+            </SectionHeading>
+
+            {devices.data && devices.data.length > 0 ? (
+              <div className="mt-1">
+                {devices.data.map((d) => (
+                  <DeviceRow
+                    key={d.id}
+                    device={d}
+                    onChanged={() => void qc.invalidateQueries({ queryKey: ["devices"] })}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="mb-0 mt-1 text-[13px] text-muted-foreground">
+                No devices yet. Show a pairing code below and scan it from the phone app.
+              </p>
+            )}
+
+            <div className="mt-3.5 flex items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">Maximum devices</span>
+              <Input
+                type="number"
+                min={1}
+                placeholder={String(cfg.maxDevices)}
+                value={devicesDraft}
+                onChange={(e) => setDevicesDraft(e.target.value)}
+                className="h-8 w-20"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void applyMaxDevices()}
+                disabled={busy || !devicesDraft}
+              >
+                Apply
+              </Button>
+              <span className="text-[12px] text-muted-foreground">
+                Lowering this revokes nothing — it only refuses the next device.
+              </span>
+            </div>
           </div>
 
-          <TailscaleWalkthrough tsAddr={pairing.data?.tsAddr ?? null} />
+          <div className={cn(settingsCard, "mt-3")}>
+            <SectionHeading>Pairing code</SectionHeading>
+            <p className="mb-3 mt-1 text-[12.5px] leading-[1.55] text-muted-foreground">
+              A code lasts two minutes and works once. Scanning it doesn&apos;t pair anything on
+              its own — you&apos;ll be asked to approve the device here first.
+            </p>
 
-          {pairing.data && (
-            <div className="flex flex-wrap items-start gap-5">
-              <div
-                className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
-                // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
-                // to fill this 180px box — CSS width beats the width="240" attribute,
-                // and the SVG's viewBox keeps it square + crisp instead of clipping.
-                dangerouslySetInnerHTML={{
-                  __html: pairing.data.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
-                }}
-              />
-              <div className="min-w-[220px] flex-1 text-xs leading-[1.7]">
-                <div className="font-mono">
-                  <div>
-                    <span className="text-muted-foreground">Tailscale </span>
-                    {pairing.data.tsAddr ?? "(not detected — is Tailscale running?)"}
+            {!pairing ? (
+              <Button variant="outline" size="sm" onClick={() => void showCode()} disabled={busy || atCap}>
+                <QrCode /> Show pairing code
+              </Button>
+            ) : (
+              <div className="flex flex-wrap items-start gap-5">
+                <div
+                  className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
+                  // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
+                  // to fill this 180px box — CSS width beats the width="240" attribute,
+                  // and the SVG's viewBox keeps it square + crisp instead of clipping.
+                  dangerouslySetInnerHTML={{
+                    __html: pairing.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
+                  }}
+                />
+                <div className="min-w-[220px] flex-1 text-xs leading-[1.7]">
+                  <div className="text-[13px] font-medium">Expires in {secondsLeft}s</div>
+                  <div className="mt-1.5 font-mono">
+                    <div>
+                      <span className="text-muted-foreground">Tailscale </span>
+                      {pairing.tsAddr ?? "(not detected — is Tailscale running?)"}
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Local network </span>
+                      {pairing.lanAddr ?? (cfg.allowLanFallback ? "(not detected)" : "(turned off)")}
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Port </span>
+                      {pairing.port}
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground">LAN </span>
-                    {pairing.data.lanAddr ?? "(not detected)"}
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Port </span>
-                    {pairing.data.port}
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Vault </span>
-                    {pairing.data.vaultId}
-                  </div>
+                  <p className="mb-0 mt-2.5 text-muted-foreground">
+                    Scan from the phone app&apos;s pairing screen. If Windows prompts for Firewall
+                    access, allow it — otherwise the local-network fallback won&apos;t reach the app.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setPairing(null)} className="mt-3">
+                    Hide
+                  </Button>
                 </div>
-                <p className="mt-2.5 mb-0 text-muted-foreground">
-                  Scan from the phone app's pairing screen. If Windows prompts for Firewall access
-                  when you enable this, allow it — otherwise the local-network fallback won't reach
-                  the app.
-                </p>
-                <Button variant="outline" size="sm" onClick={() => void rePair()} className="mt-3">
-                  <QrCode /> Re-pair (rotates the token)
-                </Button>
               </div>
+            )}
+
+            {atCap && !pairing && (
+              <p className="mb-0 mt-2 text-[12.5px] text-warn">
+                You&apos;re at the device limit. Revoke a device above, or raise the maximum, before
+                pairing another.
+              </p>
+            )}
+          </div>
+
+          <div className={cn(settingsCard, "mt-3")}>
+            <SectionHeading>Local network fallback</SectionHeading>
+            <label className="mt-1 flex items-start gap-2.5 text-[13px]">
+              <Switch
+                checked={cfg.allowLanFallback}
+                disabled={busy}
+                onCheckedChange={(checked) => void setLanFallback(checked)}
+                className="mt-0.5"
+              />
+              <span className="text-[12.5px] leading-[1.55] text-muted-foreground">
+                Lets your phone reach this Vault over your local Wi-Fi when Tailscale isn&apos;t
+                running. <strong className="text-warn">That path is not encrypted</strong> — anyone
+                who can intercept traffic on the same network can read what syncs and take a copy of
+                the device&apos;s access token. Turning it off makes Tesseract listen on Tailscale
+                only, so the port isn&apos;t present on your Wi-Fi at all.
+              </span>
+            </label>
+            {!cfg.allowLanFallback && (
+              <p className="mb-0 mt-2.5 text-[12.5px] text-muted-foreground">
+                Tailscale must be running for phone sync to work at all while this is off.
+              </p>
+            )}
+          </div>
+
+          <div className={cn(settingsCard, "mt-3")}>
+            <div className="mb-1 flex items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">Port</span>
+              <Input
+                type="number"
+                placeholder={String(cfg.serverPort)}
+                value={portDraft}
+                onChange={(e) => setPortDraft(e.target.value)}
+                className="h-8 w-24"
+              />
+              <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
+                Apply
+              </Button>
             </div>
-          )}
-        </div>
+            <TailscaleWalkthrough tsAddr={pairing?.tsAddr ?? null} />
+          </div>
+        </>
       )}
 
       {/* v0.19.7: the app has to be running for anything above to work at all. */}

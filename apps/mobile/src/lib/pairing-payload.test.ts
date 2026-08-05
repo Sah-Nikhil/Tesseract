@@ -1,0 +1,136 @@
+import {
+  pairFailureMessage,
+  parsePairingPayload,
+  parseStoredPairing,
+} from './pairing-payload';
+
+// v0.21 (ADR-0032). These three functions are the parts of pairing that fail
+// *quietly* — a QR accepted that shouldn't be, a dead credential treated as live, or
+// a refusal shown as a network problem. The interesting cases are all negative ones.
+
+describe('v0_21 parsePairingPayload', () => {
+  const valid = JSON.stringify({
+    tsAddr: '100.64.1.2',
+    lanAddr: '192.168.1.9',
+    port: 7414,
+    vaultId: 'vault-1',
+    code: 'a'.repeat(32),
+  });
+
+  it('v0_21 accepts a v0.21 payload', () => {
+    expect(parsePairingPayload(valid)).toEqual({
+      tsAddr: '100.64.1.2',
+      lanAddr: '192.168.1.9',
+      port: 7414,
+      vaultId: 'vault-1',
+      code: 'a'.repeat(32),
+    });
+  });
+
+  // The pre-v0.21 QR carried `token` and no `code`. Scanning an old screenshot of one
+  // must fail here rather than produce a payload with `code: undefined` that the
+  // desktop would then reject with a confusing 401.
+  it('v0_21 rejects a pre-v0.21 QR carrying a token instead of a code', () => {
+    const legacy = JSON.stringify({
+      tsAddr: '100.64.1.2',
+      lanAddr: null,
+      port: 7414,
+      vaultId: 'vault-1',
+      token: 'deadbeef',
+    });
+    expect(parsePairingPayload(legacy)).toBeNull();
+  });
+
+  it('v0_21 rejects junk and non-JSON', () => {
+    expect(parsePairingPayload('not json at all')).toBeNull();
+    expect(parsePairingPayload('{}')).toBeNull();
+    expect(parsePairingPayload(JSON.stringify({ port: '7414', code: 'x', vaultId: 'v' }))).toBeNull();
+  });
+
+  // A desktop with the LAN fallback off sends `lanAddr: null` (v0.21 D14). That is a
+  // valid code with exactly one transport, not a malformed one.
+  it('v0_21 accepts a code with no LAN address', () => {
+    const tailscaleOnly = JSON.stringify({
+      tsAddr: '100.64.1.2',
+      lanAddr: null,
+      port: 7414,
+      vaultId: 'vault-1',
+      code: 'c'.repeat(32),
+    });
+    expect(parsePairingPayload(tailscaleOnly)?.lanAddr).toBeNull();
+  });
+});
+
+describe('v0_21 parseStoredPairing', () => {
+  it('v0_21 accepts a v0.21 credential', () => {
+    const stored = JSON.stringify({
+      tsAddr: null,
+      lanAddr: '192.168.1.9',
+      port: 7414,
+      vaultId: 'vault-1',
+      token: 'f'.repeat(64),
+      deviceId: 'dev-1',
+    });
+    expect(parseStoredPairing(stored)?.deviceId).toBe('dev-1');
+  });
+
+  // D12: this is the upgrade path. A blob written before v0.21 has a token the
+  // desktop no longer has any record of. Accepting it produces an app that looks
+  // paired and 401s on first contact; rejecting it sends the user to the pairing
+  // screen with an explanation.
+  it('v0_21 rejects a pre-v0.21 blob that has a token but no deviceId', () => {
+    const legacy = JSON.stringify({
+      tsAddr: '100.64.1.2',
+      lanAddr: '192.168.1.9',
+      port: 7414,
+      vaultId: 'vault-1',
+      token: 'deadbeef',
+    });
+    expect(parseStoredPairing(legacy)).toBeNull();
+  });
+
+  it('v0_21 treats an absent or corrupt store as unpaired', () => {
+    expect(parseStoredPairing(null)).toBeNull();
+    expect(parseStoredPairing('')).toBeNull();
+    expect(parseStoredPairing('{oh no')).toBeNull();
+  });
+});
+
+describe('v0_21 pairFailureMessage', () => {
+  // The bug this exists to prevent: every outcome rendering as one `String(e)`, so
+  // "your laptop declined this" and "your Wi-Fi is down" read identically.
+  it('v0_21 gives each outcome its own sentence', () => {
+    const seen = new Set<string>();
+    for (const status of [401, 403, 408, 409, 410, 500]) {
+      const msg = pairFailureMessage({ status });
+      expect(msg.length).toBeGreaterThan(0);
+      expect(seen.has(msg)).toBe(false);
+      seen.add(msg);
+    }
+    const offline = pairFailureMessage(null);
+    expect(seen.has(offline)).toBe(false);
+  });
+
+  // No answer at all is a different event from a refusal, and only this one should
+  // send the user to look at their network.
+  it('v0_21 only blames the network when there was no answer', () => {
+    expect(pairFailureMessage(null)).toContain('Wi-Fi');
+    expect(pairFailureMessage({ status: 403 })).not.toContain('Wi-Fi');
+    expect(pairFailureMessage({ status: 403 })).toContain('declined');
+  });
+
+  // 409 covers three refusals the phone cannot tell apart, so the desktop's own
+  // sentence has to survive — unwrapped from the `{"error": ...}` envelope.
+  it('v0_21 passes the desktop’s 409 reason through, without the JSON', () => {
+    const body = JSON.stringify({ error: 'This Vault already has its maximum of 2 paired device(s).' });
+    const msg = pairFailureMessage({ status: 409, body });
+    expect(msg).toBe('This Vault already has its maximum of 2 paired device(s).');
+    expect(msg).not.toContain('{');
+  });
+
+  it('v0_21 falls back when a 409 carries nothing useful', () => {
+    expect(pairFailureMessage({ status: 409 })).toContain('couldn’t accept');
+    expect(pairFailureMessage({ status: 409, body: '' })).toContain('couldn’t accept');
+    expect(pairFailureMessage({ status: 409, body: 'plain text reason' })).toBe('plain text reason');
+  });
+});

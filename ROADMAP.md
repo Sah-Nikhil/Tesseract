@@ -1370,3 +1370,78 @@ eslint clean on desktop and shared. That settles the migration's shape, the opt-
 and the detector's exclusions — not one click of the Insights card, not one drag, and no
 backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.6 and `user_test.md`
 § v0.20.6.
+
+## v0.21 — Pairing is a device, not a secret (ADR-0032)
+
+Raised as a question rather than a bug: *"can two or more people scan the desktop QR and both
+connect to the same instance?"* Yes — and worse than the question assumed. `config.json`'s
+`api_token` was one shared string, `auth_middleware` compared it by equality, and `pairing_info`
+put **that string itself inside the QR**. So the server had no notion of a device at all, and
+*seeing* the pairing screen — a photo, a screenshot, a screen share, a glance across a desk —
+granted access that never expired and could only be revoked by cutting off every phone at once.
+
+- [x] **The QR carries a Pairing Code, never a token** — 16 random bytes, in `AppState` and never
+  on disk, valid 120s, single-use, dead after 5 wrong attempts. `PairingCode::blocked_by` is the
+  single statement of that policy and `claim` is defined in terms of it; a separate `is_valid`
+  predicate beside a separate set of checks inside `claim` is two copies of one rule, and the copy
+  that drifts is the one that lets a dead code through
+- [x] **`POST /pair` blocks until a human approves it** — the app's first and only unauthenticated
+  route. It long-polls on a `oneshot` for up to 90s rather than pairing a `/pair/status` companion
+  with a second piece of pending state. Exactly one pending request at a time (D7), which is also
+  what stops a held connection from being a resource-exhaustion vector on an unauthenticated
+  route, and its own 4KB body limit rather than the 210MB attachment one
+- [x] **Approving raises the window first** — v0.19.7 (ADR-0026) let the app outlive its window, so
+  `show_main_window` runs *before* the event. The dialog also asks `pending_pairing` on mount: a
+  webview that reloaded would miss the emit and leave a phone waiting the full timeout with
+  nothing on screen anywhere. Deny is what Esc, the overlay and the ✕ all do — the safe answer has
+  to be the one you get by doing nothing
+- [x] **A device is a row** (migration 0015, schema 14 → 15) — name, platform, `token_hash`
+  (sha256; the plaintext is returned once and never stored), `last_seen_at`, `revoked_at`.
+  Revocation is a tombstone, not a delete, so the list can still explain a phone that stopped
+  syncing. Every auth lookup carries `revoked_at IS NULL`
+- [x] **Settings lists devices, with per-device Revoke** — plus `maxDevices` (default 2, checked
+  *before* the prompt is raised, because you must never ask someone to approve something that then
+  gets refused) and a "Show pairing code" button with a live countdown. The QR is no longer
+  permanently on screen; it is requested, and it goes stale
+- [x] **`last_seen_at` is throttled to once a minute per device** — the middleware runs on every
+  request and a sync run is many requests; unthrottled it would put the db lock on the hot path of
+  every page of every pull. It is approximate by design and must never be rendered as a precise
+  timestamp
+- [x] **The local-network fallback is a switch now, default on** — off binds the Tailscale address
+  alone and skips mDNS, so the port is not present on the LAN *at all*, which is a stronger
+  statement than "present and refusing". Off with no Tailscale address is a refusal to start with a
+  message naming both remedies, never a silent fall back onto the cleartext path just opted out of
+- [x] **Every paired phone stops syncing on upgrade, and is told why** — `api_token` leaves
+  `VaultConfig`, deliberately with no grandfathered device row: an unnamed legacy entry in a list
+  whose entire purpose is knowing what is connected defeats the feature on day one
+- [x] **The phone finally has an un-paired surface** — `clearPairing` had been exported since v0.11
+  and **called from nowhere**; a 401 became a generic `ApiError` every screen swallowed; and
+  `probeHealth` returned `false` for any non-ok response, so a revoked phone reported *"desktop
+  unreachable (tried Tailscale, LAN, and mDNS rediscovery)"* and sent the user to debug a network
+  that was working perfectly. Now a 401 clears the pairing, a `useSyncExternalStore` pair wakes
+  `PairingGate` mid-session, and the pairing screen explains itself
+- [x] **Each pairing failure gets its own sentence** — `pairFailureMessage` in the no-native-imports
+  `lib/pairing-payload.ts`, so the wording is unit-testable. The old screen rendered `String(e)`
+  for everything, which is how "your laptop declined this" and "your Wi-Fi is down" ended up
+  indistinguishable
+- [ ] **The LAN fallback is still unencrypted while it is on** — deliberately out of scope. Per-device
+  revocable tokens shrink the blast radius and the switch makes the exposure visible and stoppable;
+  neither encrypts anything, and hashing the tokens protects the database, not the wire. **v0.22 /
+  ADR-0033** takes the per-Vault self-signed cert with its fingerprint pinned out-of-band through
+  the pairing QR — which is the right trust channel and is available precisely *because* of this
+  release. See `KNOWN_ISSUES.md` § v0.21
+
+**Exit criteria:** a photographed QR pairs nothing two minutes later; a valid scan raises an
+Approve/Deny naming the phone and grants nothing until Approve; a second phone scanning the same
+fresh QR is told it was already used; Settings lists every device with its last-seen and revoking
+one leaves the others syncing; pairing past the cap is refused with a message naming the list;
+the existing phone stops syncing and says why, with a route back to pairing; and turning off the
+Wi-Fi fallback makes the port unreachable from another machine on the same network while Tailscale
+sync keeps working.
+
+**Code complete** and **GUI- and network-unverified.** Full gate green — cargo 350 / bun 130 /
+jest 119 (twenty new `v0_21_` Rust tests, eleven new `v0_21` jest), tsc clean, eslint clean,
+`cargo clippy --lib -D warnings` clean. That settles the code policy, the migration and the
+wording, and it settles **none** of the seven manual steps: no QR has been scanned, no dialog has
+been approved, no device has been revoked mid-sync, and no second machine has been pointed at the
+port with the fallback off. See `user_test.md` § v0.21 and `mobile_test.md` § v0.21.

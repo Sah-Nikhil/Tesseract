@@ -146,12 +146,15 @@ pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) 
     // 2. Attachments (DB lock already released — this only touches the filesystem).
     let attachments_copied = copy_dir(&vault.join("attachments"), &snapshot_dir.join("attachments"))?;
 
-    // 3. Redacted config.json (D9 revision: a stale token in an old backup folder
-    // shouldn't stay valid forever — flagged beyond the plan's literal wording, see
-    // the v0.10 plan's "What I will and won't verify" note).
-    let mut redacted = cfg.clone();
-    redacted.api_token = None;
-    crate::vault::write_config_to(&snapshot_dir.join("config.json"), &redacted)?;
+    // 3. config.json. This used to blank `api_token` first (D9 revision: a stale
+    // token sitting in an old backup folder shouldn't stay valid forever). v0.21
+    // deleted that field — a credential is a `devices` row now — so there is nothing
+    // left here to redact.
+    //
+    // The snapshot's `tesseract.db` does carry the `devices` table, and that is fine
+    // by construction: it stores `token_hash`, never a usable token (ADR-0032 D9).
+    // A future config field holding a secret would need the redaction back.
+    crate::vault::write_config_to(&snapshot_dir.join("config.json"), &cfg)?;
 
     // 4. Restore instructions.
     std::fs::write(snapshot_dir.join("RESTORE.md"), RESTORE_MD).map_err(|e| e.to_string())?;

@@ -45,6 +45,7 @@ import Trash from "./screens/Trash";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
+import PairingApprovalDialog from "./components/PairingApprovalDialog";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
 
@@ -607,6 +608,11 @@ export default function App() {
       {/* v0.20: one global right-click menu for every text field and the note editor,
           replacing the WebView menu `native-menu.ts` suppresses. */}
       <TextContextMenu />
+      {/* v0.21 (ADR-0032): a phone can ask to pair while any screen is open — or
+          while none is, since v0.19.7 lets the app run hidden in the tray. Mounted
+          here for the same reason TextContextMenu is: it belongs to the app, not to
+          a screen. The Rust side shows the window before emitting. */}
+      <PairingApprovalDialog />
       <Toaster position="bottom-center" />
     </div>
   );

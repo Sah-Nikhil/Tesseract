@@ -96,6 +96,41 @@ export interface HealthResponse {
   pendingJobs: number;
 }
 
+// --- POST /pair (v0.21, ADR-0032) ---
+
+// The ONLY unauthenticated endpoint in the contract. Everything else requires a
+// `Authorization: Bearer <token>` header naming a live `devices` row.
+//
+// The QR no longer carries a token — it carries a `code`, which is short-lived
+// (2 min), single-use, and worth nothing on its own: claiming it raises an
+// Approve/Deny prompt on the desktop, and the request BLOCKS until a human answers
+// (up to 90s). Read a slow response as "waiting for a person", not as a hang.
+export interface PairRequest {
+  // The Pairing Code from the QR. Never call this a token — see CONTEXT.md.
+  code: string;
+  // Shown verbatim in the desktop's approval dialog, so it has to be something the
+  // user recognises: `Device.deviceName ?? Device.modelName` on the phone.
+  deviceName: string;
+  platform: "ios" | "android";
+}
+
+// Returned exactly once, on approval. `token` is never retrievable again — the
+// desktop stores only its sha256 — so a phone that loses it must re-pair.
+export interface PairResponse {
+  token: string;
+  deviceId: string;
+  vaultId: string;
+}
+
+// What each failure means, because the pairing screen must say which happened:
+//   401  no code is active on the desktop, or the code is wrong
+//   403  the desktop declined (or cancelled) the request
+//   408  nobody answered within 90s
+//   409  the code was already used | another pairing is mid-flight | device cap full
+//   410  the code expired, or died after too many wrong attempts
+// A 401 on ANY OTHER endpoint means this device's token is no longer live (revoked,
+// or predates v0.21) and the client must clear its stored pairing rather than retry.
+
 // --- GET /tags, POST/DELETE /objects/:id/tags, GET /objects/:id/relationships
 // (v0.11 D11 amendment — these were NOT in v0.10's original contract; added while
 // building the mobile client once it became clear the object detail sheet needs
@@ -128,3 +163,4 @@ export interface AddTagRequest {
 //   POST /objects/:id/tags                 <- AddTagRequest    -> Tag         (v0.11, pins the object — ADR-0002)
 //   DELETE /objects/:id/tags/:tagId        -> 200                             (v0.11, pins the object — ADR-0002)
 //   GET  /objects/:id/relationships        -> RelationshipList (read-only)    (v0.11)
+//   POST /pair                             <- PairRequest      -> PairResponse (v0.21, UNAUTHENTICATED)

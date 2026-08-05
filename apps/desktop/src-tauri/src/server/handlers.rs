@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Uniform error → HTTP mapping. Handlers construct `ApiError` directly for the
 /// couple of cases that aren't a plain 500 (404/409); everything else `From<String>`
@@ -62,6 +62,204 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         server_time: crate::commands::objects::now_ms(),
         pending_jobs,
     }))
+}
+
+// --- POST /pair (v0.21 D5/D6/D7/D11, ADR-0032) ---
+
+/// The one unauthenticated route in the app. Everything about it is a guard, so read
+/// the ordering below as load-bearing rather than incidental.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PairRequest {
+    /// The Pairing Code from the QR — **not** a token. It buys a prompt, not access.
+    code: String,
+    device_name: String,
+    platform: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PairResponse {
+    /// The plaintext credential, returned exactly once and never stored server-side.
+    token: String,
+    device_id: String,
+    /// So the phone can store the same identity check the QR used to carry.
+    vault_id: String,
+}
+
+/// Claim a Pairing Code, then **block until a human approves it on the desktop**.
+///
+/// The long-poll (D6) is why there is no `/pair/status` companion: the phone's
+/// "waiting for approval…" state is just an in-flight request, and the timeout is
+/// enforced in one place. It holds a connection for up to `APPROVAL_TIMEOUT_SECS`,
+/// which is only safe because D7 permits exactly one pending pairing at a time.
+///
+/// **Order matters.** The cap and the busy check run *before* the code is claimed, so
+/// a refusal the user can act on (revoke a device, wait for the other prompt) doesn't
+/// also burn the code and force a trip back to Settings for a new QR. The code check
+/// still runs before anything is created.
+pub(crate) async fn pair(
+    State(app): State<AppHandle>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    Json(req): Json<PairRequest>,
+) -> Result<Json<PairResponse>, ApiError> {
+    let cfg = crate::vault::read_config(&app).ok_or("vault not initialized".to_string())?;
+
+    // D11: never raise a prompt for something that must then be refused.
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        let active = crate::pairing::active_device_count(conn).map_err(|e| e.to_string())?;
+        if active >= cfg.max_devices {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!(
+                    "This Vault already has its maximum of {} paired device(s). Revoke one in \
+                     Settings → Phone sync, or raise the limit, then scan again.",
+                    cfg.max_devices
+                ),
+            ));
+        }
+    }
+
+    // D7: one at a time. A queue would be machinery for a situation a single-user
+    // Vault does not produce.
+    if app.state::<AppState>().pending_pair.lock().unwrap().is_some() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Another device is already waiting for approval on the desktop.".into(),
+        ));
+    }
+
+    // D1/D4: the code gate. Scoped so the lock is released before the await below.
+    {
+        let state = app.state::<AppState>();
+        let mut slot = state.pairing_code.lock().unwrap();
+        let Some(code) = slot.as_mut() else {
+            return Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "No pairing code is active. Open Settings → Phone sync on the desktop and \
+                 choose Show pairing code."
+                    .into(),
+            ));
+        };
+        let now = crate::commands::objects::now_ms();
+        if let Err(e) = code.claim(&req.code, now) {
+            return Err(claim_error(e));
+        }
+    }
+
+    let request_id = uuid::Uuid::now_v7().to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+    let device_name = req.device_name.trim().to_string();
+    {
+        let state = app.state::<AppState>();
+        *state.pending_pair.lock().unwrap() = Some(crate::pairing::PendingPairing {
+            request_id: request_id.clone(),
+            device_name: device_name.clone(),
+            platform: req.platform.clone(),
+            remote_addr: remote.ip().to_string(),
+            responder: tx,
+        });
+    }
+
+    // D8: the app outlives its window since v0.19.7 (ADR-0026). An approval dialog
+    // emitted into a hidden webview is a request that silently times out, so the
+    // window is brought forward *before* the event — the frontend must be there to
+    // receive it.
+    crate::tray::show_main_window(&app);
+    let _ = app.emit(
+        "pairing-request",
+        crate::pairing::PairingRequest {
+            request_id: request_id.clone(),
+            device_name: device_name.clone(),
+            platform: req.platform.clone(),
+            remote_addr: remote.ip().to_string(),
+        },
+    );
+
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(crate::pairing::APPROVAL_TIMEOUT_SECS),
+        rx,
+    )
+    .await;
+
+    // Clear the slot whichever way this went. A timed-out request that left its
+    // pending entry behind would block every later attempt until a restart, and the
+    // dialog would still be on screen answering nothing.
+    {
+        let state = app.state::<AppState>();
+        let mut slot = state.pending_pair.lock().unwrap();
+        if slot.as_ref().is_some_and(|p| p.request_id == request_id) {
+            *slot = None;
+        }
+    }
+
+    match waited {
+        // Approved.
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "The desktop declined this pairing request.".into(),
+            ))
+        }
+        // The sender was dropped without answering — treat as a decline rather than a
+        // 500: nothing granted access, which is the same outcome the user sees.
+        Ok(Err(_)) => {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "The pairing request was cancelled on the desktop.".into(),
+            ))
+        }
+        Err(_) => {
+            let _ = app.emit("pairing-request-expired", &request_id);
+            return Err(ApiError(
+                StatusCode::REQUEST_TIMEOUT,
+                "Nobody approved this request on the desktop in time. Try again.".into(),
+            ));
+        }
+    }
+
+    let vault_id = crate::vault::ensure_vault_id(&app)?;
+    let now = crate::commands::objects::now_ms();
+    let (device, token) = {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::pairing::register_device_core(conn, &device_name, &req.platform, now)
+            .map_err(|e| e.to_string())?
+    };
+    let _ = app.emit("devices-changed", ());
+
+    Ok(Json(PairResponse { token, device_id: device.id, vault_id }))
+}
+
+/// Each refusal gets its own status and its own sentence. "That code was already
+/// used" and "that code is wrong" are different events to the person holding the
+/// phone, and collapsing them into one 401 is what makes a pairing screen useless.
+fn claim_error(e: crate::pairing::ClaimError) -> ApiError {
+    use crate::pairing::ClaimError as C;
+    match e {
+        C::Expired => ApiError(
+            StatusCode::GONE,
+            "That pairing code has expired. Show a fresh one on the desktop.".into(),
+        ),
+        C::AlreadyUsed => ApiError(
+            StatusCode::CONFLICT,
+            "That pairing code has already been used. Show a fresh one on the desktop.".into(),
+        ),
+        C::Locked => ApiError(
+            StatusCode::GONE,
+            "That pairing code was retried too many times and is no longer valid. Show a fresh \
+             one on the desktop."
+                .into(),
+        ),
+        C::Mismatch => {
+            ApiError(StatusCode::UNAUTHORIZED, "That pairing code isn't valid.".into())
+        }
+    }
 }
 
 // --- GET /objects?since=&limit=, POST /objects, PATCH /objects/:id (D7/D8) ---

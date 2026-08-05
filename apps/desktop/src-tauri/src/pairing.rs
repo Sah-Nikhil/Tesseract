@@ -1,15 +1,60 @@
-//! v0.10 D2/D3/D5: pairing-token lifecycle, the QR pairing screen's payload, and the
-//! mDNS LAN-discovery advertisement — all Settings-screen-facing, no HTTP handlers
-//! live here (that's `server::`).
+//! v0.10 D2/D3/D5, rewritten in v0.21 (ADR-0032): pairing-code lifecycle, the device
+//! registry, the QR pairing screen's payload, and the mDNS LAN-discovery
+//! advertisement. All Settings-screen-facing — no HTTP handlers live here (that's
+//! `server::`), though `server::handlers::pair` drives most of what's below.
+//!
+//! # What changed in v0.21, and why it is not a refactor
+//!
+//! Until v0.21 the QR carried `config.json`'s `api_token` — the credential itself.
+//! Three things followed from that, all of them bad and none of them fixable without
+//! the notion of a device:
+//!
+//!   * **Seeing the pairing screen was equivalent to pairing.** A photo, a
+//!     screenshot, a screen share or a glance over a shoulder granted access that
+//!     never expired. Scanning was never the gate.
+//!   * **The server could not count phones.** No identity means no list, no
+//!     last-seen, no cap.
+//!   * **Revocation was all-or-nothing.** Rotating the token kicked every device.
+//!
+//! So the QR now carries a *pairing code*: 16 random bytes that live in memory, last
+//! two minutes, work once, and buy nothing on their own — claiming one raises an
+//! Approve/Deny prompt on the desktop, and only an Approve mints a token. The token
+//! is per-device, stored hashed, and revocable alone.
+//!
+//! **Vocabulary matters here** (CONTEXT.md): a *Pairing Code* is the short-lived
+//! thing in the QR; a *token* is the long-lived credential a Device holds. They are
+//! never the same value and the code must never be called a token.
 
 use crate::vault::AppState;
 use qrcode::render::svg;
 use qrcode::QrCode;
 use rand::RngCore;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
+use uuid::Uuid;
 
 const SERVICE_TYPE: &str = "_tesseract._tcp.local.";
+
+/// D4: how long a displayed code stays claimable. Two minutes is enough to walk to
+/// the phone and long enough to survive a fumbled camera permission prompt; short
+/// enough that a photographed QR is worthless by the time it's off the desk.
+pub const CODE_TTL_MS: i64 = 120_000;
+
+/// D4: wrong guesses before the code is dead. The code is 128 bits, so this is not
+/// what makes guessing hard — it is what stops an unauthenticated route from being
+/// an unbounded oracle.
+pub const MAX_CODE_ATTEMPTS: u32 = 5;
+
+/// D6: how long `POST /pair` will hold its connection waiting for a human. Past this
+/// the phone is told the request timed out rather than left hanging.
+pub const APPROVAL_TIMEOUT_SECS: u64 = 90;
+
+/// D10: don't write `last_seen_at` more often than this. The auth middleware runs on
+/// every request, and a sync run is many requests; an unthrottled write would put the
+/// db lock in the hot path of every page of every pull.
+pub const LAST_SEEN_THROTTLE_MS: i64 = 60_000;
 
 fn generate_token() -> String {
     let mut bytes = [0u8; 32];
@@ -17,60 +62,393 @@ fn generate_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// D2: 32-byte random token, generated at first enable, stored in config. Idempotent
-/// — returns the existing token if one is already set.
-pub fn ensure_token(app: &AppHandle) -> Result<String, String> {
-    let mut cfg = crate::vault::read_config(app).ok_or("vault not initialized")?;
-    if let Some(t) = &cfg.api_token {
-        return Ok(t.clone());
+/// D3: 16 random bytes, hex. It is scanned and never typed, so there is no reason to
+/// trade entropy for readability the way a human-entered code would have to.
+fn generate_code() -> String {
+    let mut bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// D9: what `devices.token_hash` stores. The plaintext token is returned to the phone
+/// once, at the end of a successful pair, and never written down here — verifying a
+/// token is the only thing the server needs to do with one.
+///
+/// This protects the database at rest. It does **nothing** for the wire, where the
+/// token still travels in cleartext on the local-network fallback until v0.22.
+pub fn hash_token(token: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(token.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Pairing codes — the pure half
+// ---------------------------------------------------------------------------
+
+/// Why a claim was refused. Each maps to its own HTTP status in
+/// `server::handlers::pair`, because "wrong code" and "that code was already used"
+/// are different things to the person holding the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimError {
+    /// The code passed its TTL. Ask the desktop for a fresh one.
+    Expired,
+    /// Correct code, but somebody already redeemed it. This is the case that makes a
+    /// photographed or shoulder-surfed QR useless.
+    AlreadyUsed,
+    /// Too many wrong guesses; this code is dead regardless of what arrives next.
+    Locked,
+    /// Wrong code. Counts against `MAX_CODE_ATTEMPTS`.
+    Mismatch,
+}
+
+/// D2: the code currently displayed as a QR. Lives in `AppState`, never on disk — a
+/// code that survived a restart would be a code nobody is looking at.
+///
+/// Deliberately a plain struct with an injected clock: this is the whole security
+/// policy of the pairing route (TTL, single-use, attempt cap) and it is worth being
+/// testable without axum, without Tauri and without sleeping.
+#[derive(Debug, Clone)]
+pub struct PairingCode {
+    pub code: String,
+    pub issued_at: i64,
+    pub attempts: u32,
+    pub claimed: bool,
+}
+
+impl PairingCode {
+    pub fn issue(now: i64) -> Self {
+        Self { code: generate_code(), issued_at: now, attempts: 0, claimed: false }
     }
-    let token = generate_token();
-    cfg.api_token = Some(token.clone());
-    crate::vault::write_config(app, &cfg)?;
-    Ok(token)
+
+    pub fn expires_at(&self) -> i64 {
+        self.issued_at + CODE_TTL_MS
+    }
+
+    /// Why this code can no longer be redeemed by anybody, or `None` if it still can.
+    ///
+    /// Deliberately the *only* statement of that policy — `claim` is defined in terms
+    /// of it. A separate `is_valid` predicate alongside a separate set of checks
+    /// inside `claim` is two copies of one rule, and the copy that drifts is the one
+    /// that lets a dead code through.
+    ///
+    /// Order is deliberate: a code that is already used or locked reports that rather
+    /// than "expired", because the distinction is the whole point — "someone already
+    /// paired with this" is the sentence the user needs to see.
+    pub fn blocked_by(&self, now: i64) -> Option<ClaimError> {
+        if self.claimed {
+            return Some(ClaimError::AlreadyUsed);
+        }
+        if self.attempts >= MAX_CODE_ATTEMPTS {
+            return Some(ClaimError::Locked);
+        }
+        if now >= self.expires_at() {
+            return Some(ClaimError::Expired);
+        }
+        None
+    }
+
+    /// Redeem `presented` against this code, consuming it on success.
+    ///
+    /// The comparison is a plain `==`. A constant-time compare would be the reflex,
+    /// but the attempt cap bounds an attacker to five guesses against 128 bits, and
+    /// there is no oracle a timing signal could usefully feed.
+    pub fn claim(&mut self, presented: &str, now: i64) -> Result<(), ClaimError> {
+        if let Some(reason) = self.blocked_by(now) {
+            return Err(reason);
+        }
+        if presented != self.code {
+            self.attempts += 1;
+            return Err(ClaimError::Mismatch);
+        }
+        self.claimed = true;
+        Ok(())
+    }
 }
 
-/// D2: "Re-pair" — rotates the token, invalidating the old one (rotation *is*
-/// revocation; no token DB, no expiry machinery).
+/// D6/D7: a `POST /pair` parked on the desktop's answer. The handler holds the
+/// receiving half and awaits it; Approve/Deny send through `responder`.
+///
+/// Not `Clone` and not `Serialize` on purpose — the sender must have exactly one
+/// owner, and the frontend gets `PairingRequest` (below) instead.
+pub struct PendingPairing {
+    pub request_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub remote_addr: String,
+    pub responder: tokio::sync::oneshot::Sender<bool>,
+}
+
+/// What the approval dialog is told. The `pairing-request` event payload.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingRequest {
+    pub request_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub remote_addr: String,
+}
+
+// ---------------------------------------------------------------------------
+// The device registry
+// ---------------------------------------------------------------------------
+
+/// A paired phone, as the Settings list renders it. **No token, hashed or otherwise**
+/// — nothing outside this module needs one, and a field that exists gets serialized
+/// eventually.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    /// First 6 chars of the token, so a row can be told apart from another without
+    /// the database holding anything usable.
+    pub token_prefix: String,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+const DEVICE_COLS: &str =
+    "id, name, platform, token_prefix, created_at, last_seen_at, revoked_at";
+
+fn row_to_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
+    Ok(Device {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        platform: r.get(2)?,
+        token_prefix: r.get(3)?,
+        created_at: r.get(4)?,
+        last_seen_at: r.get(5)?,
+        revoked_at: r.get(6)?,
+    })
+}
+
+/// Newest first, revoked rows included — the list's job is to explain what happened
+/// to a phone that stopped syncing, and a row that vanished on revoke explains
+/// nothing.
+pub fn list_devices_core(conn: &Connection) -> rusqlite::Result<Vec<Device>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {DEVICE_COLS} FROM devices ORDER BY revoked_at IS NOT NULL, created_at DESC"
+    ))?;
+    let rows = stmt.query_map([], row_to_device)?;
+    rows.collect()
+}
+
+/// D11: how many devices currently hold a live credential. Revoked rows don't count
+/// against the cap — that is what revoking is for.
+pub fn active_device_count(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL", [], |r| {
+        r.get::<_, i64>(0).map(|n| n as u32)
+    })
+}
+
+/// Mint a credential for an approved device. Returns the row and the **plaintext
+/// token**, which is the only time it exists outside the phone — the caller hands it
+/// straight to the HTTP response and drops it.
+pub fn register_device_core(
+    conn: &Connection,
+    name: &str,
+    platform: &str,
+    now: i64,
+) -> rusqlite::Result<(Device, String)> {
+    let token = generate_token();
+    let id = Uuid::now_v7().to_string();
+    let prefix: String = token.chars().take(6).collect();
+    let name = {
+        let t = name.trim();
+        if t.is_empty() { "Unnamed device".to_string() } else { t.to_string() }
+    };
+    conn.execute(
+        "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, name, platform, hash_token(&token), prefix, now],
+    )?;
+    let device = conn.query_row(
+        &format!("SELECT {DEVICE_COLS} FROM devices WHERE id = ?1"),
+        params![id],
+        row_to_device,
+    )?;
+    Ok((device, token))
+}
+
+/// The auth lookup. **The `revoked_at IS NULL` clause is the whole point** — drop it
+/// and every device ever revoked authenticates again, silently.
+///
+/// Returns the device id and its current `last_seen_at`, so the caller can decide
+/// whether the throttle window (D10) has elapsed without a second query.
+pub fn device_for_token(
+    conn: &Connection,
+    token: &str,
+) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    conn.query_row(
+        "SELECT id, last_seen_at FROM devices WHERE token_hash = ?1 AND revoked_at IS NULL",
+        params![hash_token(token)],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// D10: bump `last_seen_at`, but only if it is already at least
+/// `LAST_SEEN_THROTTLE_MS` stale. Returns whether it wrote, which is what the test
+/// asserts on — "did not write" is the behaviour, not an implementation detail.
+pub fn touch_device_if_stale(
+    conn: &Connection,
+    id: &str,
+    last_seen: Option<i64>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    if let Some(prev) = last_seen {
+        if now - prev < LAST_SEEN_THROTTLE_MS {
+            return Ok(false);
+        }
+    }
+    conn.execute("UPDATE devices SET last_seen_at = ?1 WHERE id = ?2", params![now, id])?;
+    Ok(true)
+}
+
+/// Tombstone, not delete (see the migration header): the row stays so the list can
+/// still account for it, and so a re-pair mints a new identity rather than reviving
+/// an old one. Re-revoking an already-revoked device keeps the original timestamp.
+pub fn revoke_device_core(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL",
+        params![now, id],
+    )
+}
+
+pub fn rename_device_core(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(0);
+    }
+    conn.execute("UPDATE devices SET name = ?1 WHERE id = ?2", params![name, id])
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
+fn with_db<T>(
+    app: &AppHandle,
+    f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    let state = app.state::<AppState>();
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("vault not initialized")?;
+    f(conn).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-pub fn rotate_token(app: AppHandle) -> Result<String, String> {
-    let mut cfg = crate::vault::read_config(&app).ok_or("vault not initialized")?;
-    let token = generate_token();
-    cfg.api_token = Some(token.clone());
-    crate::vault::write_config(&app, &cfg)?;
-    Ok(token)
+pub fn list_devices(app: AppHandle) -> Result<Vec<Device>, String> {
+    with_db(&app, list_devices_core)
 }
 
-/// D3: `{ tsAddr, lanAddr, port, token, vaultId }` — one scan bootstraps auth + both
-/// transports + a Vault-identity sanity check. Addresses are re-detected on every
-/// call (not cached), since the pairing pane wants them fresh each time it opens.
+#[tauri::command]
+pub fn revoke_device(app: AppHandle, id: String) -> Result<(), String> {
+    let now = crate::commands::objects::now_ms();
+    with_db(&app, |c| revoke_device_core(c, &id, now)).map(|_| ())
+}
+
+#[tauri::command]
+pub fn rename_device(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    with_db(&app, |c| rename_device_core(c, &id, &name)).map(|_| ())
+}
+
+/// Answer the pending pairing. `approved` false is a Deny; either way the pending
+/// slot is cleared, so a stale dialog can't answer the *next* request.
+///
+/// A send failure means the handler already gave up (timed out, or the phone hung up)
+/// — not an error worth surfacing, since the outcome is the same either way.
+/// What, if anything, is waiting for an answer right now.
+///
+/// The `pairing-request` event is the normal path; this is the recovery one. The
+/// event is emitted immediately after `show_main_window`, and a webview that reloaded
+/// (or mounted late) would miss it and leave a phone hanging for the full 90s with no
+/// dialog anywhere. The dialog therefore asks on mount as well as listening.
+#[tauri::command]
+pub fn pending_pairing(app: AppHandle) -> Option<PairingRequest> {
+    let state = app.state::<AppState>();
+    let slot = state.pending_pair.lock().unwrap();
+    slot.as_ref().map(|p| PairingRequest {
+        request_id: p.request_id.clone(),
+        device_name: p.device_name.clone(),
+        platform: p.platform.clone(),
+        remote_addr: p.remote_addr.clone(),
+    })
+}
+
+#[tauri::command]
+pub fn answer_pairing(app: AppHandle, request_id: String, approved: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.pending_pair.lock().unwrap();
+    let matches = slot.as_ref().is_some_and(|p| p.request_id == request_id);
+    if !matches {
+        return Err("that pairing request is no longer waiting".into());
+    }
+    if let Some(pending) = slot.take() {
+        let _ = pending.responder.send(approved);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The pairing pane
+// ---------------------------------------------------------------------------
+
+/// D3, as amended by v0.21: `{ tsAddr, lanAddr, port, vaultId, code }`. One scan
+/// bootstraps both transports, a Vault-identity sanity check, and a claim on a code —
+/// **not** a credential. Addresses are re-detected on every call (not cached), since
+/// the pairing pane wants them fresh each time it opens.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingInfo {
     pub ts_addr: Option<String>,
     pub lan_addr: Option<String>,
     pub port: u16,
-    pub token: String,
     pub vault_id: String,
+    /// The short-lived Pairing Code. Never a token — see this module's header.
+    pub code: String,
+    /// Wall-clock ms at which `code` stops being claimable, so the pane can show a
+    /// countdown and stop displaying a QR that would only produce an error.
+    pub expires_at: i64,
     /// SVG XML for the QR code — the frontend embeds it directly (no JS QR library
     /// needed, D3).
     pub qr_svg: String,
 }
 
+/// Issue a fresh Pairing Code and render its QR. **Every call mints a new code and
+/// discards the previous one**, which is why the Settings pane requests this on an
+/// explicit "Show pairing code" rather than on mount: a QR left permanently on screen
+/// is the thing v0.21 exists to remove.
 #[tauri::command]
 pub fn pairing_info(app: AppHandle) -> Result<PairingInfo, String> {
     let cfg = crate::vault::read_config(&app).ok_or("vault not initialized")?;
     let vault_id = crate::vault::ensure_vault_id(&app)?;
-    let token = ensure_token(&app)?;
     let ts_addr = crate::server::detect_tailscale_addr();
     let lan_addr = crate::server::detect_lan_addr();
+
+    let issued = PairingCode::issue(crate::commands::objects::now_ms());
+    let code = issued.code.clone();
+    let expires_at = issued.expires_at();
+    {
+        let state = app.state::<AppState>();
+        *state.pairing_code.lock().unwrap() = Some(issued);
+    }
+
+    // v0.21 D14: a pane that is about to be scanned should advertise the address the
+    // server is actually listening on. With the LAN fallback off there is no LAN
+    // address to offer, and sending one would have the phone probe an address that
+    // refuses it before falling through to Tailscale.
+    let lan_addr = if cfg.allow_lan_fallback { lan_addr } else { None };
 
     let payload = serde_json::json!({
         "tsAddr": ts_addr,
         "lanAddr": lan_addr,
         "port": cfg.server_port,
-        "token": token,
         "vaultId": vault_id,
+        "code": code,
     })
     .to_string();
     let qr_svg = QrCode::new(payload.as_bytes())
@@ -83,8 +461,9 @@ pub fn pairing_info(app: AppHandle) -> Result<PairingInfo, String> {
         ts_addr,
         lan_addr,
         port: cfg.server_port,
-        token,
         vault_id,
+        code,
+        expires_at,
         qr_svg,
     })
 }
@@ -94,6 +473,10 @@ pub fn pairing_info(app: AppHandle) -> Result<PairingInfo, String> {
 /// has gone stale (router reassigned it a new IP). Best-effort: mDNS is a nice-to-
 /// have fallback, not load-bearing, so failures are logged and swallowed rather than
 /// blocking the server from starting.
+///
+/// v0.21 D14: `server::start` only calls this when the LAN fallback is on. Announcing
+/// a service to a network the server is not listening on would be disclosure with no
+/// upside.
 pub fn start_mdns(app: &AppHandle, port: u16) {
     let Some(vault_id) = crate::vault::read_config(app).and_then(|c| c.vault_id) else { return };
     let Some(lan_ip) = crate::server::detect_lan_addr() else { return };
@@ -129,6 +512,7 @@ pub fn stop_mdns(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestVault;
 
     #[test]
     fn v0_10_token_format() {
@@ -138,5 +522,178 @@ mod tests {
 
         let token2 = generate_token();
         assert_ne!(token, token2, "tokens should be randomly generated, not fixed");
+    }
+
+    #[test]
+    fn v0_21_code_format() {
+        let a = generate_code();
+        assert_eq!(a.len(), 32, "16 random bytes hex-encoded = 32 chars");
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, generate_code());
+    }
+
+    /// D9: the same token must always hash the same way (or every device is locked
+    /// out after one restart) and two tokens must not collide into one row.
+    #[test]
+    fn v0_21_hash_token_is_stable_and_distinct() {
+        assert_eq!(hash_token("abc"), hash_token("abc"));
+        assert_ne!(hash_token("abc"), hash_token("abd"));
+        assert_eq!(hash_token("abc").len(), 64);
+        assert!(!hash_token("abc").contains("abc"), "the hash must not contain the input");
+    }
+
+    /// D4: the TTL is what makes a photographed QR worthless. One millisecond either
+    /// side of the boundary, because "expires in two minutes" is the claim.
+    #[test]
+    fn v0_21_code_expires_after_its_ttl() {
+        let mut c = PairingCode::issue(1_000);
+        let code = c.code.clone();
+        assert!(c.blocked_by(1_000 + CODE_TTL_MS - 1).is_none());
+        assert_eq!(c.blocked_by(1_000 + CODE_TTL_MS), Some(ClaimError::Expired));
+        assert_eq!(c.claim(&code, 1_000 + CODE_TTL_MS), Err(ClaimError::Expired));
+    }
+
+    /// D4, and the one that answers the original question: a second phone scanning
+    /// the same still-fresh QR gets nothing.
+    #[test]
+    fn v0_21_a_code_can_only_be_claimed_once() {
+        let mut c = PairingCode::issue(0);
+        let code = c.code.clone();
+        assert_eq!(c.claim(&code, 1), Ok(()));
+        assert_eq!(
+            c.claim(&code, 2),
+            Err(ClaimError::AlreadyUsed),
+            "the second scanner must be refused, not silently paired"
+        );
+        assert_eq!(c.blocked_by(2), Some(ClaimError::AlreadyUsed));
+    }
+
+    /// D4: five wrong guesses kill the code — including for whoever holds the right
+    /// one, which is deliberate. A code under attack should be replaced, not raced.
+    #[test]
+    fn v0_21_wrong_guesses_lock_the_code() {
+        let mut c = PairingCode::issue(0);
+        let code = c.code.clone();
+        for i in 0..MAX_CODE_ATTEMPTS {
+            assert_eq!(c.claim("00", 1), Err(ClaimError::Mismatch), "attempt {i}");
+        }
+        assert_eq!(c.claim("00", 1), Err(ClaimError::Locked));
+        assert_eq!(c.claim(&code, 1), Err(ClaimError::Locked), "even the real code");
+        assert_eq!(c.blocked_by(1), Some(ClaimError::Locked));
+    }
+
+    /// A correct claim after a few misses still works — the cap is a ceiling, not a
+    /// one-strike rule, and a mistyped QR scan shouldn't cost a trip to Settings.
+    #[test]
+    fn v0_21_a_wrong_guess_does_not_burn_the_code() {
+        let mut c = PairingCode::issue(0);
+        let code = c.code.clone();
+        assert_eq!(c.claim("deadbeef", 1), Err(ClaimError::Mismatch));
+        assert_eq!(c.claim(&code, 2), Ok(()));
+    }
+
+    #[test]
+    fn v0_21_register_lists_and_revokes_a_device() {
+        let v = TestVault::new();
+        let (d1, token1) = register_device_core(&v.conn, "Pixel 8", "android", 100).unwrap();
+        let (_d2, token2) = register_device_core(&v.conn, "iPhone", "ios", 200).unwrap();
+
+        assert_eq!(active_device_count(&v.conn).unwrap(), 2);
+        assert_ne!(token1, token2, "each device gets its own credential");
+        assert_eq!(d1.token_prefix, token1[..6], "the prefix identifies the row, not the token");
+
+        // Both authenticate; neither authenticates as the other.
+        assert_eq!(device_for_token(&v.conn, &token1).unwrap().unwrap().0, d1.id);
+        assert!(device_for_token(&v.conn, "not-a-token").unwrap().is_none());
+
+        // Revoking one leaves the other syncing — the whole point of the release.
+        revoke_device_core(&v.conn, &d1.id, 300).unwrap();
+        assert!(device_for_token(&v.conn, &token1).unwrap().is_none());
+        assert!(device_for_token(&v.conn, &token2).unwrap().is_some());
+        assert_eq!(active_device_count(&v.conn).unwrap(), 1);
+
+        // And the revoked device is still *listed*, so the list can explain it.
+        let listed = list_devices_core(&v.conn).unwrap();
+        assert_eq!(listed.len(), 2);
+        let revoked = listed.iter().find(|d| d.id == d1.id).unwrap();
+        assert_eq!(revoked.revoked_at, Some(300));
+    }
+
+    /// The token is returned once and never stored. If this ever fails, a database
+    /// read hands over live credentials.
+    #[test]
+    fn v0_21_plaintext_token_is_not_stored() {
+        let v = TestVault::new();
+        let (_d, token) = register_device_core(&v.conn, "Pixel", "android", 0).unwrap();
+        let stored: String = v
+            .conn
+            .query_row("SELECT token_hash FROM devices", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(stored, token);
+        assert_eq!(stored, hash_token(&token));
+    }
+
+    /// D10: the throttle is the reason the auth middleware can afford to write at
+    /// all. First contact always writes; a second request a second later must not.
+    #[test]
+    fn v0_21_last_seen_is_throttled() {
+        let v = TestVault::new();
+        let (d, token) = register_device_core(&v.conn, "Pixel", "android", 0).unwrap();
+
+        let (id, last_seen) = device_for_token(&v.conn, &token).unwrap().unwrap();
+        assert_eq!(last_seen, None, "a never-seen device has no last_seen_at");
+        assert!(touch_device_if_stale(&v.conn, &id, last_seen, 1_000).unwrap());
+
+        let (_, last_seen) = device_for_token(&v.conn, &token).unwrap().unwrap();
+        assert_eq!(last_seen, Some(1_000));
+        assert!(
+            !touch_device_if_stale(&v.conn, &id, last_seen, 1_500).unwrap(),
+            "a request inside the throttle window must not take the write lock"
+        );
+        assert!(touch_device_if_stale(&v.conn, &id, last_seen, 1_000 + LAST_SEEN_THROTTLE_MS)
+            .unwrap());
+
+        let after: Option<i64> = v
+            .conn
+            .query_row("SELECT last_seen_at FROM devices WHERE id = ?1", params![d.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after, Some(1_000 + LAST_SEEN_THROTTLE_MS));
+    }
+
+    /// Revoking twice must not re-date the tombstone — the list is meant to say when
+    /// a device was cut off, and a second click shouldn't rewrite that.
+    #[test]
+    fn v0_21_revoke_is_idempotent() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel", "android", 0).unwrap();
+        assert_eq!(revoke_device_core(&v.conn, &d.id, 100).unwrap(), 1);
+        assert_eq!(revoke_device_core(&v.conn, &d.id, 999).unwrap(), 0);
+        let at: Option<i64> = v
+            .conn
+            .query_row("SELECT revoked_at FROM devices WHERE id = ?1", params![d.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(at, Some(100));
+    }
+
+    #[test]
+    fn v0_21_rename_ignores_an_empty_name() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel", "android", 0).unwrap();
+        assert_eq!(rename_device_core(&v.conn, &d.id, "  Work phone ").unwrap(), 1);
+        assert_eq!(rename_device_core(&v.conn, &d.id, "   ").unwrap(), 0);
+        let name: String = v
+            .conn
+            .query_row("SELECT name FROM devices WHERE id = ?1", params![d.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "Work phone");
+    }
+
+    /// A phone that reports no name at all still has to be tellable apart from the
+    /// next one, so it gets a placeholder rather than an empty row in the list.
+    #[test]
+    fn v0_21_a_nameless_device_gets_a_placeholder() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "   ", "ios", 0).unwrap();
+        assert_eq!(d.name, "Unnamed device");
     }
 }

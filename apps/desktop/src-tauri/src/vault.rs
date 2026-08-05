@@ -38,6 +38,16 @@ pub struct AppState {
     /// `cancel_download`; the streaming download loop drains its own key each
     /// chunk and bails, so the flag never lingers into a later re-download.
     pub cancel_downloads: Mutex<std::collections::HashSet<String>>,
+    /// v0.21 D2 (ADR-0032): the pairing code currently displayed as a QR, if any.
+    /// **In memory on purpose** — a code must not survive a restart, and there is
+    /// never more than one outstanding, so there is nothing to persist and nowhere
+    /// for a stale one to hide. Issuing a new code replaces whatever was here.
+    pub pairing_code: Mutex<Option<crate::pairing::PairingCode>>,
+    /// v0.21 D6/D7: the one in-flight `POST /pair` awaiting an Approve/Deny, holding
+    /// the `oneshot::Sender` the handler is parked on. `Some` for at most 90s, and
+    /// at most one at a time — a second concurrent pairing attempt is refused rather
+    /// than queued (single-user Vault, ADR-0009).
+    pub pending_pair: Mutex<Option<crate::pairing::PendingPairing>>,
 }
 
 impl AppState {
@@ -56,14 +66,21 @@ impl AppState {
             mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),
             cancel_downloads: Mutex::new(std::collections::HashSet::new()),
+            pairing_code: Mutex::new(None),
+            pending_pair: Mutex::new(None),
         }
     }
 }
 
-/// v0.10: Settings persisted alongside the Vault path. `vault_id`/`api_token` are
-/// generated lazily (see `backfill_vault_id`/`pairing::rotate_token`) rather than
-/// at struct-construction time, so old configs upgrade in place (D-none, just a
-/// plain additive field set — see the plan's §6 "Config additions").
+/// v0.10: Settings persisted alongside the Vault path. `vault_id` is generated
+/// lazily (see `ensure_vault_id`) rather than at struct-construction time, so old
+/// configs upgrade in place (D-none, just a plain additive field set — see the
+/// plan's §6 "Config additions").
+///
+/// **v0.21 removed `api_token` (ADR-0032).** A credential is now a `devices` row,
+/// not a config field, because one shared string could not be counted, named, told
+/// apart or revoked individually. The key survives in already-written `config.json`
+/// files until the next write and is ignored on read; nothing may read it again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultConfig {
@@ -79,9 +96,29 @@ pub struct VaultConfig {
     /// D1: fixed default, Settings-editable — QR payload stability.
     #[serde(default = "default_server_port")]
     pub server_port: u16,
-    /// D2: 32 random bytes, hex-encoded. `None` until "Phone sync" is enabled once.
-    #[serde(default)]
-    pub api_token: Option<String>,
+    /// v0.21 D11 (ADR-0032): how many phones may hold a live credential at once.
+    /// Checked *before* the approval prompt is raised — never ask the user to approve
+    /// something that must then be refused. Clamped to >= 1 on write, like
+    /// `backup_retention`; a cap of 0 would be a Vault no phone can ever reach.
+    #[serde(default = "default_max_devices")]
+    pub max_devices: u32,
+    /// v0.21 D14: may a phone reach this Vault over the local network when Tailscale
+    /// isn't available?
+    ///
+    /// Defaults **on**, and that is a deliberate compromise rather than the safe
+    /// choice. The fallback is unencrypted (plain HTTP — Android needs
+    /// `usesCleartextTraffic` to permit it at all), so while it is on, anyone able to
+    /// intercept traffic on that network reads the sync and can lift a bearer token.
+    /// Tailscale's path is WireGuard and unaffected. What was actually wrong before
+    /// v0.21 is that this was neither visible nor stoppable: the server bound
+    /// `0.0.0.0` unconditionally and advertised itself over mDNS while doing it.
+    ///
+    /// Off ⇒ `server::start` binds the Tailscale address alone and skips the mDNS
+    /// advertisement, so the port is not present on the LAN at all — refusing
+    /// strangers at an open door is strictly worse than having no door. v0.22
+    /// encrypts the path and makes this an ordinary convenience switch.
+    #[serde(default = "default_allow_lan_fallback")]
+    pub allow_lan_fallback: bool,
     /// D9: user-configurable snapshot retention count, default 3, min 1.
     #[serde(default = "default_backup_retention")]
     pub backup_retention: u32,
@@ -191,6 +228,18 @@ fn default_backup_retention() -> u32 {
     3
 }
 
+/// v0.21 D11: a phone and a spare. Low enough that a device you don't recognise is
+/// noticed, high enough that the common case never meets the cap.
+fn default_max_devices() -> u32 {
+    2
+}
+
+/// v0.21 D14: on. See `VaultConfig::allow_lan_fallback` — defaulting it off would
+/// break every working setup on upgrade, which is not a trade this release makes.
+fn default_allow_lan_fallback() -> bool {
+    true
+}
+
 fn default_theme() -> String {
     "system".into()
 }
@@ -272,8 +321,8 @@ pub fn get_settings(app: AppHandle) -> Result<VaultConfig, String> {
 }
 
 /// Partial update for the Settings screen (server toggle/port, backup retention).
-/// `api_token`/`vault_id` are never set through this path — they have their own
-/// dedicated mutation (`pairing::rotate_token`, `ensure_vault_id`).
+/// `vault_id` is never set through this path — it has its own dedicated mutation
+/// (`ensure_vault_id`), as do devices (`pairing::revoke_device` and friends).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
@@ -281,6 +330,15 @@ pub struct SettingsPatch {
     pub server_enabled: Option<bool>,
     #[serde(default)]
     pub server_port: Option<u16>,
+    /// v0.21 D11: the device cap. Lowering it below the number of live devices does
+    /// **not** revoke anything — it only refuses the next pairing. Revoking is an
+    /// explicit act with a name attached to it.
+    #[serde(default)]
+    pub max_devices: Option<u32>,
+    /// v0.21 D14: the local-network fallback switch. Changing it rebinds the server,
+    /// because the value decides which address it listens on.
+    #[serde(default)]
+    pub allow_lan_fallback: Option<bool>,
     #[serde(default)]
     pub backup_retention: Option<u32>,
     #[serde(default)]
@@ -328,6 +386,12 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     if let Some(v) = patch.server_port {
         cfg.server_port = v;
     }
+    if let Some(v) = patch.max_devices {
+        cfg.max_devices = v.max(1); // v0.21 D11: a cap of 0 locks every phone out
+    }
+    if let Some(v) = patch.allow_lan_fallback {
+        cfg.allow_lan_fallback = v;
+    }
     if let Some(v) = patch.backup_retention {
         cfg.backup_retention = v.max(1); // D9: min 1
     }
@@ -370,7 +434,12 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     write_config(&app, &cfg)?;
 
     // D1: toggling (or port-changing while on) drives the server lifecycle.
-    if cfg.server_enabled && (!was_enabled || patch.server_port.is_some()) {
+    // v0.21 D14: `allow_lan_fallback` joins that list, because it decides which
+    // address `server::start` binds — changing it without a rebind would leave the
+    // switch describing a listener that isn't there.
+    if cfg.server_enabled
+        && (!was_enabled || patch.server_port.is_some() || patch.allow_lan_fallback.is_some())
+    {
         crate::server::stop(&app).await;
         crate::server::start(&app).await?;
     } else if !cfg.server_enabled && was_enabled {
@@ -475,7 +544,8 @@ pub fn choose_vault(
         vault_id: Some(Uuid::now_v7().to_string()),
         server_enabled: false,
         server_port: default_server_port(),
-        api_token: None,
+        max_devices: default_max_devices(),
+        allow_lan_fallback: default_allow_lan_fallback(),
         backup_retention: default_backup_retention(),
         theme: default_theme(),
         fetch_link_previews: default_fetch_link_previews(),
@@ -837,6 +907,46 @@ mod tests {
             json.get("launchAtStartup").is_none(),
             "autostart state belongs to the OS (ADR-0026), not to config.json"
         );
+    }
+
+    /// v0.21 D12 (ADR-0032): the shared `api_token` is gone, and a config written
+    /// while it existed must not resurrect it. The read half matters as much as the
+    /// write half — a config on disk still carries the key until the next save, and
+    /// anything that started reading it again would quietly restore a credential the
+    /// device list cannot see, count, name or revoke.
+    #[test]
+    fn v0_21_api_token_is_not_a_config_field() {
+        let legacy = r#"{"vaultPath":"C:/vault","serverEnabled":true,
+            "apiToken":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}"#;
+        let cfg: VaultConfig = serde_json::from_str(legacy).unwrap();
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(
+            json.get("apiToken").is_none(),
+            "a credential is a `devices` row now, not a config field (ADR-0032)"
+        );
+        assert!(
+            !serde_json::to_string(&cfg).unwrap().contains("deadbeef"),
+            "and the legacy value must not survive a read/write round trip"
+        );
+    }
+
+    /// v0.21 D11/D14: both new fields have to survive an upgrade from a config
+    /// written before they existed — and land on the permissive defaults, because
+    /// the alternative is a working setup that stops working on update.
+    #[test]
+    fn v0_21_device_cap_and_lan_fallback_default_on_old_config() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":true,"serverPort":7414}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.max_devices, 2);
+        assert!(cfg.allow_lan_fallback, "defaulting this off would break every paired phone");
+    }
+
+    /// D11: a cap of 0 is a Vault no phone can ever reach again, and the Settings
+    /// input is a free-text number. Same clamp `backup_retention` carries.
+    #[test]
+    fn v0_21_max_devices_clamps_to_at_least_one() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{"maxDevices":0}"#).unwrap();
+        assert_eq!(patch.max_devices.map(|v| v.max(1)), Some(1));
     }
 
     /// v0.14.5: `move_ai_tree` relocates both `models/` and `bin/`, leaving
