@@ -1103,3 +1103,29 @@ a minute. Do not render it as a precise timestamp for a recent value.
 by the claim, so retrying after a Deny needs a fresh code from Settings. That is intended — a code
 that survived a decline would let someone retry until the user mis-clicks — but it does mean an
 accidental Deny costs a trip back to the desktop.
+## v0.20.7 — Tapping a photo on the phone opens it
+
+| Issue | Status | Detail / resolution |
+|---|---|---|
+| A photo in the Capture Stream could not be opened | ✅ Fixed | Not a rendering failure — there was no viewer and no tap handler. `CaptureBubble` passed no `onPress` to `Attachment`, which only becomes a `Pressable` when given one, so the 200×150 thumbnail was the entire mobile experience of an image Object. New screen `src/app/image/[id].tsx`. |
+| **The whole screen is GUI-unverified, and this phase is entirely gesture** | 🔴 Open | Eleven `v0_20_7` jest tests cover `clampScale` / `fitContain` / `maxOffset` / `clampOffset` — arithmetic, and only arithmetic. No pinch, pan, double-tap or dismiss has happened on a device, and no Android device has been attached in any environment since v0.11. `mobile_test.md` § v0.20.7 is the script that settles it. |
+| `GestureHandlerRootView` was missing app-wide until now | 🟡 Worth knowing | react-native-gesture-handler has been a dependency since the fork but nothing mounted its root view, so any `GestureDetector` would have been inert on Android. Adding it wraps every existing screen too; nothing else in the app uses RNGH gestures today, so the blast radius is believed nil — but "believed", not observed. |
+| The bubble's tap is guarded on the local URI | ⚪ Deliberate | A photo whose bytes haven't reached the device renders `Attachment`'s "downloading…" placeholder and is **not** pressable. The viewer would have nothing to show, and the download it would trigger is already retrying on the Stream's 4s refetch. |
+| No share, no save-to-camera-roll | ⚪ Deliberate, out of scope | Desktop's lightbox has "Copy image" (`copy_image_to_clipboard`). The phone equivalent is the OS share sheet, which needs `expo-sharing` / `expo-media-library` — a dependency add, not a UI change. The photo is on disk under `Paths.document/attachments/` either way. |
+| No swipe between photos | ⚪ Deliberate, out of scope | The viewer takes one Object id. A pager would need the Stream's image list threaded through the route, and a horizontal swipe competes with the pan gesture at zoom > 1× — the interaction that needs designing, not the plumbing. |
+| Zoom state resets on every open | ⚪ Deliberate | The screen unmounts on Back. Persisting a scale across opens is state nobody asked for. |
+| `Infinity` and `NaN` collapse to 1× rather than clamping | ⚪ Deliberate | A pinch that starts with two pointers already on the glass can hand the handler a non-finite factor; treating it as a reset is the only reading that can't poison every later offset with `NaN`. Asserted by a test. |
+| Browse / Folders images are still not openable | ⚪ Unchanged | Mobile downloads attachment bytes **only** from the Capture Stream (KNOWN_ISSUES § v0.20.2), so there is nothing for a Browse thumbnail to open yet. The viewer resolves by Object id, so it is already the right seam once that lands. |
+
+## v0.20.8 — Everything opens on the phone
+
+| Issue | Status | Detail / resolution |
+|---|---|---|
+| Nothing but a note opened from Browse, Search or Timeline | ✅ Fixed | `isOpenable` admitted `note` and `custom_canvas` only, and all three screens gated their tap on it. A photo, memo, bookmark, PDF or task row looked pressable and did nothing, with no error and no feedback. Replaced by `openRouteFor`, a total `Record<ObjectType, …>`. |
+| A Search result showed only a title | ✅ Fixed | Both list screens rendered a bare `<Text>{rowLabel(item)}</Text>`, so every type looked identical and an untitled Object read as the literal `(image)`. New `components/ui/object-row.tsx` carries the type icon, tint, title and a snippet. |
+| **The whole change is GUI-unverified** | 🔴 Open | Ten `v0_20_8` jest tests assert the routing table is total and that a memo never routes into the note editor. No row has been tapped, no memo has played on this screen, and no Android device has been attached in any environment since v0.11. `mobile_test.md` § v0.20.8 is the script. |
+| A PDF, video or drawing "opens" to a banner, not to the file | ⚪ Deliberate | The phone can render none of the three. `/note/[id]`'s read-only branch names the Object and says to open it on desktop. A screen that says what the thing is beats a tap that does nothing, but it is not a viewer and should not be read as one. |
+| The memo screen's transcript is read-only | ⚪ Deliberate | Desktop's `MemoView` transcript isn't editable either (KNOWN_ISSUES § v0.18). An editor here would be the phone claiming an affordance the Vault's other half doesn't have — and the transcript is machine output the mold pass may still rewrite. |
+| `/memo/[id]` and `/image/[id]` share `/note/[id]`'s query key | 🟡 Deliberate, worth knowing | All three read one row under `['note', id]`, so a rename made on one screen is already fresh on the others. The key's name is now wrong for two of its three users; renaming it means touching every invalidation site, which is not worth doing mid-fix. |
+| Tapping a Tag in Browse still does nothing | 🔍 Open, unchanged | The Tags list is vocabulary-only — no bulk tag↔object membership on the phone (KNOWN_ISSUES § v0.11). Out of scope here: this release fixed **Object** rows, and a tag row has no Object to open. It is now the only inert row left on the screen, which makes it look more like a bug than it did. |
+| Long-press-to-rename is unchanged and still absent from Search | ⚪ Unchanged | `isRenamable` still gates it, and Search never had it. `ObjectRow` takes an optional `onLongPress` so adding it is one prop. |

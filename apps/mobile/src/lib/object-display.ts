@@ -37,14 +37,56 @@ export const TYPE_META: Record<ObjectType, { icon: IoniconName; label: string }>
 
 // v0.17: `custom_canvas` is the 15th Object Type (ADR-0020). It syncs to the phone
 // like any other Object, but there is no canvas UI on mobile — plan §10 item 3 is
-// "render it gracefully", not "build it". These two helpers keep that decision in
-// one place instead of re-deriving it in the three list screens.
+// "render it gracefully", not "build it". These helpers keep that decision in one
+// place instead of re-deriving it in the three list screens.
 
-/** Types the phone has a detail screen for. Everything else is still inert on tap.
- *  A `custom_canvas` routes to the same `/note/[id]` screen, which renders the
- *  existing read-only "open on desktop" fallback rather than an editor. */
-export function isOpenable(type: ObjectType): boolean {
-  return type === 'note' || type === 'custom_canvas';
+/**
+ * v0.20.8: **where a tap on this Object goes.** This is mobile's equivalent of the
+ * desktop's "opening an Object is decided in six places" rule (apps/desktop/CLAUDE.md)
+ * — except mobile collapses it into one function, because the same defect bit it
+ * three times over: Browse, Search and Timeline each called
+ * `isOpenable(type) && router.push('/note/' + id)`, and `isOpenable` admitted **only**
+ * `note` and `custom_canvas`. So tapping a photo, a voice memo, a bookmark or a PDF
+ * anywhere outside the Capture Stream did nothing at all, silently — the row looked
+ * pressable and wasn't.
+ *
+ * **A route is now returned for every type**, and `Record<ObjectType, …>` is the point:
+ * a 16th Object Type fails the typecheck here rather than quietly becoming inert again.
+ * `/note/[id]` is the general detail screen and already fans out internally
+ * (bookmark → link + comment, canvas/markdown/unsupported → read-only banner); the two
+ * exceptions have surfaces of their own because their content is a file, not prose.
+ */
+const ROUTE_BY_TYPE: Record<ObjectType, 'image' | 'memo' | 'note'> = {
+  image: 'image',
+  voice_memo: 'memo',
+  note: 'note',
+  custom_canvas: 'note',
+  bookmark: 'note',
+  website: 'note',
+  // No viewer of their own yet — `/note/[id]` renders each as a read-only detail with
+  // an "open on desktop" banner (the `noMobileViewer` branch there). That is a screen
+  // that says what the Object is, which is strictly more than the nothing they did
+  // before; it is not a claim that the phone can render a PDF.
+  pdf: 'note',
+  video: 'note',
+  canvas_drawing: 'note',
+  task: 'note',
+  project: 'note',
+  contact: 'note',
+  idea: 'note',
+  code_snippet: 'note',
+  research_paper: 'note',
+};
+
+/** The route to push for this Object. Never null — every type opens somewhere. */
+export function openRouteFor(type: ObjectType, id: string): string {
+  return `/${ROUTE_BY_TYPE[type]}/${id}`;
+}
+
+/** Types `/note/[id]` has no meaningful renderer for: their content is a binary file
+ *  the phone can't display, so the editor must never be handed their `content`. */
+export function hasNoMobileViewer(type: ObjectType): boolean {
+  return type === 'pdf' || type === 'video' || type === 'canvas_drawing';
 }
 
 /** Whether the phone may rename this Object. A Custom Canvas's name lives in TWO

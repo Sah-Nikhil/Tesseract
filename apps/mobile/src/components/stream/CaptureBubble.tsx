@@ -150,10 +150,21 @@ function CaptureBody({
   syncState: SyncState;
   onRetryPipeline?: (id: string) => void;
 }) {
+  const router = useRouter();
   switch (object.type) {
     case 'image':
       // The Attachment's veil is where an image's mobile→desktop progress shows.
-      return <Attachment imageUri={attachmentUri} syncState={syncState} />;
+      // v0.20.7: and tapping it opens the full-screen viewer (`/image/[id]`). Guarded
+      // on the URI because `Attachment` renders a "downloading…" placeholder without
+      // one, and a viewer for bytes this device hasn't got has nothing to show.
+      return (
+        <Attachment
+          imageUri={attachmentUri}
+          syncState={syncState}
+          onPress={attachmentUri ? () => router.push(`/image/${object.id}`) : undefined}
+          accessibilityLabel="Open photo"
+        />
+      );
     case 'voice_memo':
       return <VoiceMemoBubble object={object} audioUri={attachmentUri} onRetryPipeline={onRetryPipeline} />;
     case 'note':

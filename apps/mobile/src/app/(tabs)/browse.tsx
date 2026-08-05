@@ -14,7 +14,8 @@ import {
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { getDb } from '@/db';
-import { isOpenable, isRenamable, rowLabel } from '@/lib/object-display';
+import { ObjectRow } from '@/components/ui/object-row';
+import { isRenamable, openRouteFor } from '@/lib/object-display';
 import {
   type CollectionWithCount,
   listCollectionMembers,
@@ -52,17 +53,13 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
         keyExtractor={(o) => o.id}
         renderItem={({ item }) => (
           // Long-press renames (v0.16.1), same gesture as the Timeline's rows.
-          <Pressable
-            onPress={() => isOpenable(item.type) && router.push(`/note/${item.id}`)}
+          // v0.20.8: every type opens now — `openRouteFor` fans out to the photo
+          // viewer, the memo screen or the general detail screen.
+          <ObjectRow
+            object={item}
+            onPress={() => router.push(openRouteFor(item.type, item.id))}
             onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
-            delayLongPress={350}
-            accessibilityHint="Press and hold to rename"
-            className="px-4 py-3 border-b border-border"
-          >
-            <Text className="text-foreground" numberOfLines={1}>
-              {rowLabel(item)}
-            </Text>
-          </Pressable>
+          />
         )}
         ListEmptyComponent={
           <View className="items-center justify-center py-16">

@@ -34,6 +34,7 @@ The four document layers, and how they relate:
 - **Keep IMPLEMENTATION_PLAN.md in sync.** Its schema and API surface are canonical. Any schema/API change discovered while planning or implementing must be amended there in the same session, or the docs drift.
 - **New version plans follow the existing template** in `docs/plans/`. Batch genuinely user-level decisions into a single AskUserQuestion with a "(Recommended)" first option.
 - **Update ROADMAP.md checkboxes** when phase items are completed.
+- **Never** create worktrees without explicit instructions or permissions.
 
 ## Theming — one palette, both apps (ADR-0017)
 

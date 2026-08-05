@@ -6,6 +6,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { useColorScheme } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { ThemePreferenceProvider } from '@/lib/theme-preference';
@@ -44,16 +45,23 @@ export default function RootLayout() {
     void checkOtaSilently();
   }, []);
   return (
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <ThemePreferenceProvider>
-        <QueryClientProvider client={queryClient}>
-          <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-            <PairingGate>
-              <Stack screenOptions={{ headerShown: false }} />
-            </PairingGate>
-          </ThemeProvider>
-        </QueryClientProvider>
-      </ThemePreferenceProvider>
-    </SafeAreaProvider>
+    // v0.20.7: react-native-gesture-handler was a dependency but had no root view
+    // anywhere — RNGH's own gestures (`GestureDetector`) are inert on Android without
+    // one, which is what the image viewer's pinch/pan/tap run on. It wraps everything
+    // rather than just that screen so a second gesture surface doesn't have to
+    // rediscover this.
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <ThemePreferenceProvider>
+          <QueryClientProvider client={queryClient}>
+            <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+              <PairingGate>
+                <Stack screenOptions={{ headerShown: false }} />
+              </PairingGate>
+            </ThemeProvider>
+          </QueryClientProvider>
+        </ThemePreferenceProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
