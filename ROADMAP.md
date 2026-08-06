@@ -1513,7 +1513,7 @@ granted access that never expired and could only be revoked by cutting off every
 - [ ] **The LAN fallback is still unencrypted while it is on** — deliberately out of scope. Per-device
   revocable tokens shrink the blast radius and the switch makes the exposure visible and stoppable;
   neither encrypts anything, and hashing the tokens protects the database, not the wire. **v0.22 /
-  ADR-0033** takes the per-Vault self-signed cert with its fingerprint pinned out-of-band through
+  ADR-0033** (planned in `docs/plans/v0.22-encrypted-transport.md`) takes the per-Vault self-signed cert with its fingerprint pinned out-of-band through
   the pairing QR — which is the right trust channel and is available precisely *because* of this
   release. See `KNOWN_ISSUES.md` § v0.21
 

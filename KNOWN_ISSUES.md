@@ -1105,7 +1105,7 @@ Three things that shrink this and do not close it, stated plainly because each i
   so the port is not on the LAN at all. It is default *on* because defaulting it off would break
   every working setup on upgrade, in a release that already breaks every pairing.
 
-The fix is **v0.22 / ADR-0033**: a per-Vault self-signed cert whose fingerprint is pinned
+The fix is **v0.22 / ADR-0033**, planned in `docs/plans/v0.22-encrypted-transport.md`: a per-Vault self-signed cert whose fingerprint is pinned
 out-of-band through the pairing QR. It needs a native module on the phone — RN's `fetch` exposes no
 trust hook and the OS rejects an unknown cert before any JS runs, and every off-the-shelf RN pinning
 library pins at *build* time while ours is generated at runtime. That is the whole reason it could
