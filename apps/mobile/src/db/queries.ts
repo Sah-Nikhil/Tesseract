@@ -1,5 +1,5 @@
 import type { Attachment, Collection, ObjectSource, ObjectType, Tag, TesseractObject } from '@tesseract/shared';
-import type { DB, Scalar } from '@op-engineering/op-sqlite';
+import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
@@ -301,13 +301,37 @@ export async function patchLocalObject(
  * a plain "nothing to reconcile" no-op here, not an error — never treat `undefined`
  * as "the object now has zero tags."
  */
-export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<void> {
+export async function upsertFromServer(
+  db: DB,
+  obj: TesseractObject,
+  knownTagIds?: ReadonlySet<string>,
+): Promise<void> {
   const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
   if (existing.rows[0] && existing.rows[0].needs_push === 1) {
     return;
   }
   const contentText = flattenTiptap(obj.content);
 
+  // Everything below is ONE transaction. Un-transacted, this function was ~10
+  // separate auto-commits per object — the row, its tag delete, two statements per
+  // tag, the ext rows — against a page carrying up to 500 objects. The write set is
+  // unchanged; only the number of commits is.
+  //
+  // Deliberately per-OBJECT, not per-page. The pull tolerates partial failure by
+  // design so the cursor can always advance (see the tag note below); a page-wide
+  // transaction would roll back 499 good rows for one bad one and hand back the
+  // wedge this granularity exists to prevent.
+  await db.transaction(async (tx) => {
+    await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
+  });
+}
+
+async function upsertFromServerInTx(
+  tx: Transaction,
+  obj: TesseractObject,
+  contentText: string | null,
+  knownTagIds?: ReadonlySet<string>,
+): Promise<void> {
   // v0.15 Part A: defensive against a same-pull-page race — Part A's reorder runs
   // `replaceCollections` before any object pull, so the referenced collection
   // should already exist locally; if it's still somehow absent, null the FK
@@ -316,7 +340,7 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
   // KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
   let primaryCollectionId = obj.primaryCollectionId;
   if (primaryCollectionId != null) {
-    const coll = await db.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
+    const coll = await tx.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
     if (coll.rows.length === 0) {
       primaryCollectionId = null;
     }
@@ -327,7 +351,7 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
   // touch mobile-local pipeline state, so those two columns are deliberately absent
   // from both the INSERT and the ON CONFLICT UPDATE below (left as whatever they
   // already are locally; default NULL on a genuinely first-seen row).
-  await db.execute(
+  await tx.execute(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
@@ -382,16 +406,26 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
   // wedged every later sync. Skipping the link is the same defensive shape as the
   // `primary_collection_id` guard above: the next cycle repairs it once the
   // vocabulary genuinely lands. A pull must always be able to advance the cursor.
+  //
+  // `knownTagIds`, when the caller supplies it, is that same existence check read
+  // once for a whole pull instead of once per tag — `loadKnownTagIds` below. It is
+  // optional because the 409-conflict callers (`pushObject`/`patchObject` handing
+  // back `e.current`) run before the vocabulary is pulled and have no set to give;
+  // they keep the per-tag SELECT, which is the identical predicate.
   if (obj.tags !== undefined) {
-    await db.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
+    await tx.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
     for (const tag of obj.tags) {
-      const known = await db.execute('SELECT 1 FROM tags WHERE id = ?', [tag.id]);
-      if (known.rows.length === 0) continue;
-      await db.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
+      if (knownTagIds !== undefined) {
+        if (!knownTagIds.has(tag.id)) continue;
+      } else {
+        const known = await tx.execute('SELECT 1 FROM tags WHERE id = ?', [tag.id]);
+        if (known.rows.length === 0) continue;
+      }
+      await tx.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
     }
   }
   if (obj.extTask) {
-    await db.execute(
+    await tx.execute(
       'INSERT INTO object_ext_task (object_id, status, due_date) VALUES (?, ?, ?) ' +
         'ON CONFLICT(object_id) DO UPDATE SET status = excluded.status, due_date = excluded.due_date',
       [obj.id, obj.extTask.status, obj.extTask.dueDate],
@@ -403,22 +437,43 @@ export async function upsertFromServer(db: DB, obj: TesseractObject): Promise<vo
   // cases are deliberately distinguished rather than collapsed to a falsy check.
   if (obj.extBookmark !== undefined && obj.extBookmark !== null) {
     if (obj.extBookmark.comment) {
-      await db.execute(
+      await tx.execute(
         'INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?) ' +
           'ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment',
         [obj.id, obj.extBookmark.comment],
       );
     } else {
-      await db.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [obj.id]);
+      await tx.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [obj.id]);
     }
   }
   if (obj.extContact) {
-    await db.execute(
+    await tx.execute(
       'INSERT INTO object_ext_contact (object_id, email, phone, handle) VALUES (?, ?, ?, ?) ' +
         'ON CONFLICT(object_id) DO UPDATE SET email = excluded.email, phone = excluded.phone, handle = excluded.handle',
       [obj.id, obj.extContact.email, obj.extContact.phone, obj.extContact.handle],
     );
   }
+}
+
+/**
+ * The local tag vocabulary as an id set, for `upsertFromServer`'s `knownTagIds`.
+ * Read once per pull, immediately after `replaceTags` has landed this cycle's
+ * vocabulary — nothing between that point and the end of the pull creates a tag,
+ * so a snapshot is as accurate as the per-tag SELECT it replaces.
+ *
+ * The predicate it stands in for is load-bearing, not an optimisation: `INSERT OR
+ * IGNORE` does **not** suppress a foreign-key violation, so linking an object to a
+ * tag id this phone hasn't got throws out of the pull before the cursor commits and
+ * wedges every later sync (KNOWN_ISSUES.md § "Mobile sync wedged permanently on a
+ * re-created tag id"). Skipping the link is what lets the next cycle repair it.
+ */
+export async function loadKnownTagIds(db: DB): Promise<Set<string>> {
+  const r = await db.execute('SELECT id FROM tags');
+  const ids = new Set<string>();
+  for (const row of r.rows) {
+    ids.add(row.id as string);
+  }
+  return ids;
 }
 
 /** v0.12 §5.2: rows with a pipeline stage still pending (transcribe/mold), oldest

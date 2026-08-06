@@ -172,7 +172,7 @@ pub(crate) fn import_obsidian_core(
 
     let walker = WalkDir::new(obsidian_root)
         .into_iter()
-        .filter_entry(|e| e.file_name().to_str().map(|s| !s.starts_with('.')).unwrap_or(true));
+        .filter_entry(|e| e.file_name().to_str().is_none_or(|s| !s.starts_with('.')));
     for entry in walker {
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_file() {

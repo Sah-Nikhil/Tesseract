@@ -394,7 +394,7 @@ pub(crate) fn list_canvas_objects_core(
     if !task_ids.is_empty() {
         let mut exts = crate::commands::objects::ext_tasks_for_objects(conn, &task_ids)
             .map_err(|e| e.to_string())?;
-        for c in out.iter_mut() {
+        for c in &mut out {
             if c.object.r#type == "task" {
                 c.object.ext_task = exts.remove(&c.object.id);
             }
@@ -413,7 +413,7 @@ pub(crate) fn list_canvas_objects_core(
     if !bookmark_ids.is_empty() {
         let mut exts = crate::commands::objects::ext_bookmarks_for_objects(conn, &bookmark_ids)
             .map_err(|e| e.to_string())?;
-        for c in out.iter_mut() {
+        for c in &mut out {
             if c.object.r#type == "bookmark" || c.object.r#type == "website" {
                 c.object.ext_bookmark = exts.remove(&c.object.id);
             }
@@ -577,7 +577,7 @@ pub fn set_collection_suggest_tags(
     conn!(state, c => {
         c.execute(
             "UPDATE collections SET suggest_tags = ?1 WHERE id = ?2",
-            params![suggest as i64, id],
+            params![i64::from(suggest), id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
@@ -847,7 +847,7 @@ pub(crate) fn assign_to_collection_core(
          synced_at = ?3 WHERE id = ?4",
         params![
             collection_id,
-            collection_id.is_some() as i64,
+            i64::from(collection_id.is_some()),
             crate::commands::objects::next_watermark(conn)?,
             object_id
         ],
@@ -894,7 +894,7 @@ pub(crate) fn assign_to_collection_core(
 pub(crate) fn set_box_placed(conn: &Connection, object_id: &str, placed: bool) -> Result<(), String> {
     conn.execute(
         "UPDATE objects SET box_placed = ?1 WHERE id = ?2",
-        params![placed as i64, object_id],
+        params![i64::from(placed), object_id],
     )
     .map_err(|e| e.to_string())?;
 

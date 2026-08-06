@@ -11,6 +11,11 @@ import type { ModelDownloadProgress } from './types'
  * The returned vector's dimension is measured at runtime and stored alongside
  * the vector — never hardcoded (it varies by model).
  */
+// `async` with nothing to await is deliberate: this is an unimplemented stub, and
+// the signature is the contract M5 will fill in. Dropping `async` to satisfy the
+// rule would mean changing it back later, and a caller that already `await`s it is
+// correct today.
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function embedText(
   _text: string,
   _onModelProgress?: (p: ModelDownloadProgress) => void,

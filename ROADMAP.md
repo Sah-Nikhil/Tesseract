@@ -1371,6 +1371,86 @@ and the detector's exclusions — not one click of the Insights card, not one dr
 backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.6 and `user_test.md`
 § v0.20.6.
 
+## v0.20.7 — Tapping a photo on the phone opens it
+
+Reported as capture: images "are not opening" in the mobile Capture Stream. Not a rendering
+bug — the thumbnail was the whole feature. `CaptureBubble` rendered `<Attachment imageUri=… />`
+with no `onPress`, and `Attachment` only wraps its body in a `Pressable` when it is given one,
+so a tap did nothing at all. The desktop has had `components/ImageLightbox.tsx` since v0.15.
+
+- [x] **A full-screen viewer exists** — `src/app/image/[id].tsx`, pushed from the image bubble.
+  Pinch to zoom, drag to pan while zoomed, double-tap to toggle 2.5×, single tap or Back to
+  dismiss
+- [x] **Routed by Object id, not by file URI** — matching `/note/[id]`. The local path is a
+  `file://` URI that would have to survive percent-encoding through the router, and the bytes may
+  not be on the device when the tap happens. The screen resolves it through the same
+  `ensureAttachmentDownloaded` the Stream uses, so re-opening a photo whose download failed
+  retries it, and an undownloaded photo gets a placeholder instead of a blank screen
+- [x] **The pan/zoom arithmetic is a pure, tested seam** — `src/lib/image-zoom.ts`
+  (`clampScale` / `fitContain` / `maxOffset` / `clampOffset`), split out for the same reason
+  `moldParse.ts` was split out of `molding.ts`: the screen imports gesture-handler and reanimated,
+  which jest cannot load here. Bounds are computed against the **letterboxed** draw size, not the
+  container — a portrait photo in a landscape window must not slide sideways into empty space
+- [x] **Panning needs no `enabled` flag** — at 1× the clamp's bounds are zero on both axes, so
+  dragging an unzoomed photo is already a no-op. One less piece of state to keep in step with the
+  scale
+- [x] **`GestureHandlerRootView` now wraps the app** — react-native-gesture-handler was a
+  dependency with no root view anywhere, which makes `GestureDetector` inert on Android. It wraps
+  everything in `app/_layout.tsx` rather than the one screen so a second gesture surface doesn't
+  have to rediscover this
+- [ ] **No share / save-to-camera-roll and no swipe between photos** — deliberately out of scope;
+  both need a dependency this app doesn't carry. See `KNOWN_ISSUES.md` § v0.20.7
+
+**Exit criteria:** tapping an image bubble in the Capture Stream opens the photo full-screen,
+pinch and double-tap zoom it, and Back returns to the Stream at its previous scroll position.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 119
+(eleven new `v0_20_7`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings
+are all pre-existing). That settles the clamp arithmetic and nothing else: no gesture has been
+made on a device, and no Android device has been attached in any environment since v0.11. See
+`mobile_test.md` § v0.20.7.
+
+## v0.20.8 — Everything opens on the phone
+
+Reported as capture, immediately after v0.20.7: notes, images and voice memos could not be
+opened from **Browse** or **Search**, and a Search result showed a bare title and nothing else.
+Same root cause as v0.20.7 and a wider one — `isOpenable` in `lib/object-display.ts` returned
+true for **`note` and `custom_canvas` only**, and Browse, Search and Timeline each gated their
+tap on it. Every other type's row looked pressable and was inert, on all three screens.
+
+- [x] **`openRouteFor(type, id)` replaces `isOpenable`** — a `Record<ObjectType, …>` that returns
+  a route for **every** type, so a 16th Object Type fails the typecheck rather than quietly
+  becoming inert again. This is mobile's one-function version of the desktop's "opening an Object
+  is decided in six places" rule; the same defect bit three screens because the gate was shared
+  but the fan-out never existed
+- [x] **A Voice Memo has a screen** — `src/app/memo/[id].tsx`: the kept AAC copy through the
+  existing `AudioPlayer`, plus the transcript read-only. It is not routed to `/note/[id]` on
+  purpose: that screen's `unsupportedContentReasons` reads a transcript as ordinary prose and
+  hands it to tentap as **editable** content, which is the mistake v0.18.1 fixed for Bookmarks.
+  Read-only because the desktop's transcript isn't editable either (KNOWN_ISSUES § v0.18)
+- [x] **An image routes to v0.20.7's viewer** from Browse, Search and Timeline, not just from the
+  Capture Stream
+- [x] **PDF / video / drawing open to a read-only detail with an "open on desktop" banner** —
+  gated *first* in `/note/[id]` (`hasNoMobileViewer`), for the same reason the canvas branch is:
+  their content is a binary file, and `unsupportedContentReasons` would call it plain text and
+  hand it to the editor. A screen naming the Object beats a tap that does nothing
+- [x] **Browse and Search rows show what the Object is** — new `components/ui/object-row.tsx`:
+  tinted type icon, title, and an AI-summary/body snippet, falling back to the type label (and a
+  memo's duration) when there is no preview. Both screens rendered a single unadorned line, so a
+  photo, a memo and a note were three identical strings and an untitled Object read as the
+  literal `(image)`. The Timeline already looked like this; the three surfaces now agree
+- [x] **Timeline's "other types are non-navigable for now" (v0.11) no longer holds** — it went
+  through the same gate and is fixed by the same change
+
+**Exit criteria:** from Browse, Search and Timeline, tapping any row opens something — a photo
+full-screen, a memo with a player and its transcript, a bookmark with its link and comment, a
+note in the editor, and everything else as a named read-only detail.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 129 (ten
+new `v0_20_8`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings are all
+pre-existing). That settles the routing table's totality and nothing else: no row has been
+tapped. See `mobile_test.md` § v0.20.8.
+
 ## v0.21 — Pairing is a device, not a secret (ADR-0032)
 
 Raised as a question rather than a bug: *"can two or more people scan the desktop QR and both
@@ -1451,82 +1531,152 @@ jest 122 (twenty-one new `v0_21_` Rust tests, fourteen new `v0_21` jest), tsc cl
 wording, and it settles **none** of the seven manual steps: no QR has been scanned, no dialog has
 been approved, no device has been revoked mid-sync, and no second machine has been pointed at the
 port with the fallback off. See `user_test.md` § v0.21 and `mobile_test.md` § v0.21.
-## v0.20.7 — Tapping a photo on the phone opens it
 
-Reported as capture: images "are not opening" in the mobile Capture Stream. Not a rendering
-bug — the thumbnail was the whole feature. `CaptureBubble` rendered `<Attachment imageUri=… />`
-with no `onPress`, and `Attachment` only wraps its body in a `Pressable` when it is given one,
-so a tap did nothing at all. The desktop has had `components/ImageLightbox.tsx` since v0.15.
 
-- [x] **A full-screen viewer exists** — `src/app/image/[id].tsx`, pushed from the image bubble.
-  Pinch to zoom, drag to pan while zoomed, double-tap to toggle 2.5×, single tap or Back to
-  dismiss
-- [x] **Routed by Object id, not by file URI** — matching `/note/[id]`. The local path is a
-  `file://` URI that would have to survive percent-encoding through the router, and the bytes may
-  not be on the device when the tap happens. The screen resolves it through the same
-  `ensureAttachmentDownloaded` the Stream uses, so re-opening a photo whose download failed
-  retries it, and an undownloaded photo gets a placeholder instead of a blank screen
-- [x] **The pan/zoom arithmetic is a pure, tested seam** — `src/lib/image-zoom.ts`
-  (`clampScale` / `fitContain` / `maxOffset` / `clampOffset`), split out for the same reason
-  `moldParse.ts` was split out of `molding.ts`: the screen imports gesture-handler and reanimated,
-  which jest cannot load here. Bounds are computed against the **letterboxed** draw size, not the
-  container — a portrait photo in a landscape window must not slide sideways into empty space
-- [x] **Panning needs no `enabled` flag** — at 1× the clamp's bounds are zero on both axes, so
-  dragging an unzoomed photo is already a no-op. One less piece of state to keep in step with the
-  scale
-- [x] **`GestureHandlerRootView` now wraps the app** — react-native-gesture-handler was a
-  dependency with no root view anywhere, which makes `GestureDetector` inert on Android. It wraps
-  everything in `app/_layout.tsx` rather than the one screen so a second gesture surface doesn't
-  have to rediscover this
-- [ ] **No share / save-to-camera-roll and no swipe between photos** — deliberately out of scope;
-  both need a dependency this app doesn't carry. See `KNOWN_ISSUES.md` § v0.20.7
+## The pull stops paying per statement (2026-08-05, no version — performance)
 
-**Exit criteria:** tapping an image bubble in the Capture Stream opens the photo full-screen,
-pinch and double-tap zoom it, and Back returns to the Stream at its previous scroll position.
+No bug report — found auditing the codebase for tightening. `upsertFromServer`
+(`db/queries.ts`) wrote each pulled Object with **~10 separate auto-commit statements**:
+the `needs_push` read, the collection-exists guard, the row upsert, the tag delete, **two
+per tag** (`SELECT 1 FROM tags` then `INSERT OR IGNORE`), and the ext rows. A page carries
+up to 500 Objects (`handlers.rs` clamps `limit`, the client asks for 500), so a first sync
+of a two-thousand-Object Vault was on the order of twenty thousand sequential awaits — and
+twenty thousand commits, because mobile had never set a journal mode.
 
-**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 119
-(eleven new `v0_20_7`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings
-are all pre-existing). That settles the clamp arithmetic and nothing else: no gesture has been
-made on a device, and no Android device has been attached in any environment since v0.11. See
-`mobile_test.md` § v0.20.7.
+- [x] **Mobile sets `journal_mode = WAL` and `synchronous = NORMAL`** (`db/index.ts`) —
+  desktop has set WAL since v0.1 (`db/mod.rs`), mobile never did. Confirmed from op-sqlite's
+  build inputs rather than assumed: `SQLITE_DEFAULT_JOURNAL_MODE` is defined in none of
+  `android/CMakeLists.txt`, `op-sqlite.podspec` or our own `sqliteFlags`, so the compiled-in
+  defaults applied — `DELETE` + `synchronous = FULL`, a rollback journal created, fsynced and
+  deleted around every auto-commit. This is the multiplier on everything below, and it
+  converts the existing file once, on the first launch after this release. The second pragma
+  is **not** redundant: op-sqlite compiles `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` only under its
+  `performanceMode` toggle, which this app does not enable
+- [x] **`upsertFromServer` is one transaction per Object** — the write set is unchanged;
+  only the commit count is. Deliberately **per-Object, not per-page**: the pull tolerates
+  partial failure by design so the cursor can always advance, and a page-wide transaction
+  would roll back 499 good rows for one bad one — reintroducing the wedge that granularity
+  exists to prevent (ADR-0028's neighbourhood; KNOWN_ISSUES § "Mobile sync wedged
+  permanently on a re-created tag id")
+- [x] **The tag-existence check is read once per pull, not once per tag** — new
+  `loadKnownTagIds` (`db/queries.ts`), called in `runSyncInner` step 4 after `replaceTags`
+  has landed the vocabulary. Nothing between that point and the end of the pull creates a
+  tag, so a snapshot is exactly as accurate as the per-tag `SELECT` it replaces. The
+  predicate itself is load-bearing and stays: `INSERT OR IGNORE` does **not** suppress a
+  foreign-key violation, so linking to a tag id the phone hasn't got throws out of the pull
+  before the cursor commits. `knownTagIds` is optional — the 409-conflict callers run
+  before the vocabulary is pulled and keep the per-tag `SELECT`
+- [x] **The tombstone loop was left alone on purpose** — two statements per tombstone, with
+  `deleteCachedAttachmentFiles`' filesystem work between them. Wrapping those would hold a
+  write lock across file I/O, and the ordering is load-bearing (ADR-0027)
+- [x] **Rust tightening, hand-picked from `clippy::pedantic`** — `explicit_iter_loop`,
+  `cast_lossless` (`x as i64` → `i64::from(x)`), `manual_let_else`,
+  `duration_suboptimal_units`, `inconsistent_struct_constructor`,
+  `unnecessary_debug_formatting`, plus ten `map(…).unwrap_or(bool)` → `is_some_and` /
+  `is_none_or` applied by hand. **`redundant_closure_for_method_calls` and
+  `single_match_else` were tried and reverted** — the first turns `|r| r.ok()` into
+  `std::result::Result::ok`, the second turns a `match` with a substantial arm into a
+  squashed one-line `if let … else`. Both are noisier than what they replace, which is why
+  they are pedantic-only. The crate is **not** rustfmt-formatted (`cargo fmt --check`
+  reports 677 hunks against hand-formatting), so never run `cargo fmt` to tidy up after an
+  autofix — fix the formatting by hand or don't apply the lint
 
-## v0.20.8 — Everything opens on the phone
+**Exit criteria:** a sync that pulls a large Vault onto the phone completes materially
+faster, and every row, tag and ext row lands exactly as before.
 
-Reported as capture, immediately after v0.20.7: notes, images and voice memos could not be
-opened from **Browse** or **Search**, and a Search result showed a bare title and nothing else.
-Same root cause as v0.20.7 and a wider one — `isOpenable` in `lib/object-display.ts` returned
-true for **`note` and `custom_canvas` only**, and Browse, Search and Timeline each gated their
-tap on it. Every other type's row looked pressable and was inert, on all three screens.
+**Code complete** and **device-unverified.** Full gate green — cargo 351 / bun 130 /
+jest 143, tsc clean, eslint clean (0 errors; the 13 `apps/mobile` warnings are all
+pre-existing), `cargo clippy --lib -D warnings` clean. That settles that the Rust rewrites
+compile and behave and that nothing in the typed surface moved. It settles **nothing** about
+the mobile half: `db/queries.ts` imports op-sqlite and is outside the jest suite by policy,
+no Android device has been attached since v0.11, and **no timing has been measured** — the
+claim above is an argument from statement counts, not a benchmark. See `mobile_test.md`
+§ "The pull stops paying per statement".
 
-- [x] **`openRouteFor(type, id)` replaces `isOpenable`** — a `Record<ObjectType, …>` that returns
-  a route for **every** type, so a 16th Object Type fails the typecheck rather than quietly
-  becoming inert again. This is mobile's one-function version of the desktop's "opening an Object
-  is decided in six places" rule; the same defect bit three screens because the gate was shared
-  but the fan-out never existed
-- [x] **A Voice Memo has a screen** — `src/app/memo/[id].tsx`: the kept AAC copy through the
-  existing `AudioPlayer`, plus the transcript read-only. It is not routed to `/note/[id]` on
-  purpose: that screen's `unsupportedContentReasons` reads a transcript as ordinary prose and
-  hands it to tentap as **editable** content, which is the mistake v0.18.1 fixed for Bookmarks.
-  Read-only because the desktop's transcript isn't editable either (KNOWN_ISSUES § v0.18)
-- [x] **An image routes to v0.20.7's viewer** from Browse, Search and Timeline, not just from the
-  Capture Stream
-- [x] **PDF / video / drawing open to a read-only detail with an "open on desktop" banner** —
-  gated *first* in `/note/[id]` (`hasNoMobileViewer`), for the same reason the canvas branch is:
-  their content is a binary file, and `unsupportedContentReasons` would call it plain text and
-  hand it to the editor. A screen naming the Object beats a tap that does nothing
-- [x] **Browse and Search rows show what the Object is** — new `components/ui/object-row.tsx`:
-  tinted type icon, title, and an AI-summary/body snippet, falling back to the type label (and a
-  memo's duration) when there is no preview. Both screens rendered a single unadorned line, so a
-  photo, a memo and a note were three identical strings and an untitled Object read as the
-  literal `(image)`. The Timeline already looked like this; the three surfaces now agree
-- [x] **Timeline's "other types are non-navigable for now" (v0.11) no longer holds** — it went
-  through the same gate and is fixed by the same change
 
-**Exit criteria:** from Browse, Search and Timeline, tapping any row opens something — a photo
-full-screen, a memo with a player and its transcript, a bookmark with its link and comment, a
-note in the editor, and everything else as a named read-only detail.
+## The linter can see promises now (2026-08-06, no version — tooling + fixes)
 
-**Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 129 (ten
-new `v0_20_8`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings are all
-pre-existing). That settles the routing table's totality and nothing else: no row has been
-tapped. See `mobile_test.md` § v0.20.8.
+`apps/desktop` and `packages/shared` linted with `tseslint.configs.recommended` — the
+**non**-type-checked set, which cannot see a promise at all. So nothing in the repo had
+ever checked that an async call was awaited, or that a value crossing an `any` boundary
+was what the caller assumed. Upgrading to `recommendedTypeChecked` surfaced 57 errors
+across the two packages; 30 were real and are fixed, the rest were the rule disagreeing
+with an idiom and are configured off with the reason recorded at the config site.
+
+- [x] **Both configs upgraded** to `recommendedTypeChecked` with
+  `parserOptions.projectService`, plus a `**/*.js` override extending
+  `disableTypeChecked` — the config file itself is outside any TS program and would
+  otherwise error on the rules it turns on
+- [x] **Five floating promises fixed.** The one that mattered: `DrawingEditor`'s
+  `api.getObject(...).then(...)` had no `catch`, so a failed load left `initial` null
+  forever and the screen sat on its loading state saying nothing. It now surfaces a
+  toast. The other four were `qc.invalidateQueries` / `refetchSlots` calls missing the
+  `void` the rest of the file already used
+- [x] **An unhandled-rejection path in `App.tsx`** — the global `paste` listener
+  registered an `async` function directly, so any rejection escaping its try/catch became
+  unhandled. Wrapped so the discard is explicit
+- [x] **Four `${e}` on an `unknown` catch binding** → `${String(e)}`, matching the
+  convention already used elsewhere. A non-`Error` throw rendered `[object Object]`
+- [x] **The drag-drop payload is typed** — `use-file-drop.ts` read `event.payload as any`
+  with `?.` guards standing in for narrowing. Tauri ships `DragDropEvent` as a
+  discriminated union, so narrowing on `type === 'drop'` is what makes `paths` and
+  `position` exist; a field Tauri renamed would now fail the typecheck instead of reading
+  `undefined` and importing nothing
+- [x] **Nine callback props were method shorthand** (`onClose(): void`), which TS checks
+  **bivariantly** even under `strict` — a handler taking a narrower argument than the
+  caller passes would compile and fail at runtime. Now arrow-property types, so
+  `strictFunctionTypes` applies. `CanvasSurfaceProps` and `ImageLightbox`; nothing was
+  relying on the looser check
+- [x] **`tokenString` in `markdown.ts`** — `@tiptap/core`'s `MarkdownToken` declares
+  `[key: string]: any`, so `token.href ?? ""` returned `""` for a missing href and passed
+  a number or an object straight through for a malformed one. One narrowing accessor now
+  makes the `string | undefined` honest
+- [x] **`Object.entries` → keyed indexing in `tokens.ts`** — `Palette` has no index
+  signature, so `entries` widened every token to `any` and `toHex` was taking an untyped
+  argument. `bun run tokens:check` confirms the generated CSS is byte-identical
+- [x] **Four dead type assertions removed**, one `async` with nothing to await dropped
+  from `vite.config.ts`
+- [x] **Configured off, with reasons at the config site:** `no-misused-promises` for JSX
+  **attributes only** (`onClick={async …}` is the app's idiom and React discards the
+  return; `arguments`/`returns`/`variables` stay on, and that is what caught the
+  `addEventListener` above). **File-scoped** unsafe-family disables on `ObjectCard.tsx` and
+  `DrawingEditor.tsx` — Excalidraw's scene is a genuine untyped boundary and typing it
+  means vendoring its element union, which ADR-0010 exists to avoid. One line-scoped
+  `await-thenable` disable in `undo.test.ts`, where bun:test types a `.rejects` matcher as
+  returning `void` and dropping the `await` would make the test assert nothing
+
+- [x] **`apps/mobile` too, and it found the worst bug of the batch.** Four promise rules
+  enabled **by name** — `eslint-config-expo` already registers the `@typescript-eslint`
+  plugin, so spreading `recommendedTypeChecked` fails with "Cannot redefine plugin". Six
+  errors, of which the first matters: **`pairing-gate.tsx` hung the app's first screen
+  forever.** `loadPairing()` reads SecureStore, which throws on Android when the keystore
+  is unreadable (a restored backup, a re-encrypted device); unhandled, that rejection
+  skipped `setChecked(true)` and left the gate on its spinner with no error and no way out
+  but a reinstall. `setChecked` now runs in a `finally`, and an unreadable store resolves
+  as **not paired** — routing to `/pairing`, a screen that can fix it, rather than handing
+  back a UI whose every request 401s. No test could have caught this: that file imports
+  native modules and is outside jest by policy
+- [x] **Four more on mobile** — two unhandled rejections in `theme-preference.tsx` (a
+  failed read now keeps the `system` default, a failed write costs the preference at next
+  launch and nothing this session), an `await` on `File.delete()` in `pipeline.ts` which is
+  `(): void` and was awaiting `undefined`, and a `require-await` disable on `embeddings.ts`'
+  deliberate M5 stub
+- [x] **One suspected bug found and deliberately NOT fixed** — `audio-player.tsx`'s
+  `player.seekTo(0)` is async while `player.play()` is not, so replay may start before the
+  seek lands, which could be the very dead button that branch exists to fix. Awaiting it
+  retimes playback on a path never exercised on a device, so it is flagged in the code and
+  in `mobile_test.md` as a hardware question. `void` keeps the shipped behaviour exactly
+
+**Exit criteria:** `bun run lint` green with type-aware rules on across all three packages,
+and no behaviour change except `DrawingEditor`'s new failure toast and `pairing-gate`'s
+no-longer-infinite spinner.
+
+**Code complete** and **GUI-unverified.** Full gate green — cargo 351 / bun 130 / jest 143,
+tsc clean, `bun run lint` clean across desktop/shared/mobile (mobile's 13 warnings are
+pre-existing and untouched — its `expo lint` is a separate config and was **not** upgraded),
+`tokens:check` clean. Note for CI: `bun run lint` now builds a TS program in all three
+packages, so `ci.yml`'s lint step is slower than it was.
+
+**The `pairing-gate` fix is the one to actually verify**, and it is above the verification
+waterline twice over — it is v0.21 code, and it is today's. `mobile_test.md` § this section
+step 1 is the script.

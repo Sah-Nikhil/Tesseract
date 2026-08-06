@@ -325,7 +325,7 @@ export default function App() {
           ? await board.pasteAt(data)
           : await pasteToInbox(data, await defaultSpot(inboxId));
       } catch (err) {
-        toast.error(`Paste failed: ${err}`);
+        toast.error(`Paste failed: ${String(err)}`);
         return;
       }
       if (!result) return; // nothing usable on the clipboard — leave the native paste alone
@@ -376,8 +376,14 @@ export default function App() {
           action: { label: "View", onClick: () => reset({ kind: "board" }) },
         });
     };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
+    // `onPaste` is async and handles its own errors (the try/catch above), but the
+    // DOM discards whatever a listener returns — so registering it directly meant
+    // any rejection that ever escaped became an unhandled one. The wrapper makes
+    // "the result is deliberately dropped" explicit, and `listener` is a stable
+    // reference so `removeEventListener` still matches.
+    const listener = (e: ClipboardEvent) => void onPaste(e);
+    window.addEventListener("paste", listener);
+    return () => window.removeEventListener("paste", listener);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inboxId, route.kind]);
 

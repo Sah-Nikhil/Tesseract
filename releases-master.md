@@ -9,6 +9,32 @@ sequences between the two.
 
 ---
 
+## The two counters
+
+"One version counter" above means **one across the local and CI release paths**. It does
+*not* mean one across the whole repo. There are two, they are deliberately independent,
+and they are currently far apart:
+
+| | Value now | Lives in | Moved by |
+|---|---|---|---|
+| **Release version** | **0.6.0** | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.21** (next: v0.22) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
+
+The release version is what a user installs and what the updater compares. The
+working-tree version is the build-plan phase — `ROADMAP.md` §v0.6 is "Relationships &
+Knowledge Graph", which has nothing to do with the 0.6.0 build.
+
+Two consequences worth holding onto:
+
+- **`<version>` everywhere below is the release version.** `bun run bump 0.21.0` because
+  ROADMAP says v0.21 would jump the release counter by fifteen minors for no reason, and
+  `versionCode = major*1_000_000 + minor*1_000 + patch` (`scripts/bump-version.ts`) is
+  strictly increasing, so it cannot be walked back.
+- **A `v<version>` git tag names a release, not a phase.** Tags stop at `v0.3.1` because
+  every release since has gone out through mode **A**, which deliberately pushes no tag.
+
+---
+
 ## A. Run local-only (CI off)
 
 - `bun run bump <version>`

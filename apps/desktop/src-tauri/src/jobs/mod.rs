@@ -329,7 +329,7 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
     let Some((type_, content, ai_title, ai_enriched_by)) = row else {
         return Ok(());
     };
-    let has_content = content.as_deref().map(|c| !c.trim().is_empty()).unwrap_or(false);
+    let has_content = content.as_deref().is_some_and(|c| !c.trim().is_empty());
 
     match type_.as_str() {
         "image" => {
@@ -713,9 +713,7 @@ fn failed_count(app: &AppHandle) -> i64 {
 fn report_job_failures(app: &AppHandle, new_failures: i64) {
     use tauri_plugin_notification::NotificationExt;
 
-    let wants_notification = crate::vault::read_config(app)
-        .map(|c| c.notify_job_failures)
-        .unwrap_or(true);
+    let wants_notification = crate::vault::read_config(app).is_none_or(|c| c.notify_job_failures);
     let visible = app
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())
@@ -826,7 +824,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // switch *here* rather than at enqueue time: jobs queued while it was off stay
     // pending and drain the first time it's on, which is the behaviour you want when
     // you flip it after pasting a batch of links.
-    if crate::vault::read_config(app).map(|c| c.fetch_link_previews).unwrap_or(false) {
+    if crate::vault::read_config(app).is_some_and(|c| c.fetch_link_previews) {
         loop {
             let batch = {
                 let guard = state.db.lock().unwrap();

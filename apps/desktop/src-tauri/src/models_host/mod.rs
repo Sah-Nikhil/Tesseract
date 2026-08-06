@@ -112,7 +112,7 @@ impl TextEmbedder {
                 Duration::from_secs(30),
             ),
             client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(120))
+                .timeout(Duration::from_mins(2))
                 .build()
                 .expect("reqwest client"),
         }
@@ -270,9 +270,9 @@ impl ImageEmbedder {
             ));
             for (x, y, pixel) in resized.to_rgb8().enumerate_pixels() {
                 let [r, g, b] = pixel.0;
-                input[[0, 0, y as usize, x as usize]] = (r as f32 / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
-                input[[0, 1, y as usize, x as usize]] = (g as f32 / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
-                input[[0, 2, y as usize, x as usize]] = (b as f32 / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
+                input[[0, 0, y as usize, x as usize]] = (f32::from(r) / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
+                input[[0, 1, y as usize, x as usize]] = (f32::from(g) / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
+                input[[0, 2, y as usize, x as usize]] = (f32::from(b) / 255.0 - SIGLIP2_MEAN) / SIGLIP2_STD;
             }
             let tensor =
                 ort::value::TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;

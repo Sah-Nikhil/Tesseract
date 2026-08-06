@@ -31,7 +31,8 @@ export default function ImageLightbox({
   onClose,
 }: {
   preview: ImagePreview;
-  onClose(): void;
+  // Arrow-property, not method shorthand — see CanvasSurfaceProps for why.
+  onClose: () => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);

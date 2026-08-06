@@ -265,7 +265,7 @@ pub fn inline_tags(body: &str, mask: &[(usize, usize)]) -> Vec<String> {
             idx += 1;
             continue;
         }
-        let starts_tag = chars.get(idx + 1).map(|(_, c)| !c.is_whitespace()).unwrap_or(false);
+        let starts_tag = chars.get(idx + 1).is_some_and(|(_, c)| !c.is_whitespace());
         if !starts_tag {
             idx += 1;
             continue;

@@ -227,7 +227,7 @@ fn report_sync(app: &AppHandle, message: String) {
 /// Settings switch writes the config directly, and a cached copy would mean the
 /// switch didn't take effect until relaunch.
 pub fn should_hide_on_close(app: &AppHandle) -> bool {
-    crate::vault::read_config(app).map(|c| c.close_to_tray).unwrap_or(false)
+    crate::vault::read_config(app).is_some_and(|c| c.close_to_tray)
 }
 
 /// D4: one OS notification, once ever, the first time ✕ hides the window.

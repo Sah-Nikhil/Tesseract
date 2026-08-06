@@ -36,12 +36,31 @@ export function PairingGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    loadPairing().then((info) => {
-      if (cancelled) return;
-      setPaired(!!info);
-      if (info) setWasPaired(true);
-      setChecked(true);
-    });
+    loadPairing()
+      .then((info) => {
+        if (cancelled) return;
+        setPaired(!!info);
+        if (info) setWasPaired(true);
+      })
+      // `loadPairing` reads SecureStore, which throws on Android when the keystore
+      // is unreadable — a restored backup, a re-encrypted device. Unhandled, that
+      // rejection skipped `setChecked(true)` and left this component on its spinner
+      // **forever**, on the first screen of the app, with no error and no way out
+      // but a reinstall. Resolve "couldn't tell" as NOT paired: that routes to
+      // /pairing, which is a screen that can actually fix the situation, where
+      // assuming paired would hand back a UI whose every request 401s — the exact
+      // state v0.21 exists to make impossible.
+      .catch(() => {
+        if (!cancelled) setPaired(false);
+      })
+      // `setChecked` moved into `finally` so it runs on both paths. It is the only
+      // thing that dismisses the spinner, so it must never be reachable from one
+      // branch only. `wasPaired` deliberately stays false here — a failed read is
+      // not evidence of a prior pairing, so the screen shows the plain camera
+      // rather than claiming this device was revoked.
+      .finally(() => {
+        if (!cancelled) setChecked(true);
+      });
     return () => {
       cancelled = true;
     };

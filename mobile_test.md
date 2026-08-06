@@ -589,41 +589,6 @@ Start from a phone that has already synced at least once.
       are deliberately out of scope this release (the phone only downloads attachment bytes from
       the Capture Stream).
 
-## v0.21 — Pairing is a device, not a secret (ADR-0032)
-
-Phone half; pairs with `user_test.md` § v0.21. **Unverified** — no Android device has been attached
-in any environment since v0.11, so every step below is a first run.
-
-**Before anything:** this build must be installed *before or with* the v0.21 desktop. An older
-mobile build against a v0.21 desktop 401s on everything and has no surface to say so — it will
-report "desktop unreachable" forever (KNOWN_ISSUES § v0.21).
-
-1. **The upgrade un-pairs you, and says so.** Install v0.21 over an existing paired build. On first
-   launch the app must land on the pairing screen showing *"This device is no longer paired with
-   your desktop…"* — **not** a bare camera, and **not** "desktop unreachable (tried Tailscale, LAN,
-   and mDNS rediscovery)". That last string appearing here is the specific bug this release fixes.
-2. **Waiting reads as waiting.** Scan a fresh code. The camera must be replaced by *"Waiting for
-   approval — go to your desktop and approve this device."* It must not look like a hang, and must
-   not time out before the desktop's own 90s.
-3. **Each refusal says the right thing.** Four separate runs, checking the phone's wording differs
-   and is correct each time: (a) Deny on the desktop → "declined"; (b) let it time out untouched →
-   "nobody approved this in time"; (c) scan an expired code → "expired"; (d) with the cap full →
-   the desktop's own sentence naming the device list. If any two of these read the same, the
-   failure mapping regressed.
-4. **Revocation mid-session.** While the phone is open on the Stream, revoke it from the desktop.
-   Pull to sync (or wait for the next run): the phone must move itself to the pairing screen with
-   the "no longer paired" banner, without a restart. This is the `useSyncExternalStore` path — a
-   phone that only notices after a cold start means the subscription regressed to a mount-time read.
-5. **Re-pair from that screen.** Show a new code on the desktop, scan, approve. The phone returns
-   to the Stream with its data intact (local DB is untouched by un-pairing).
-6. **The device name is recognisable.** Check what the desktop's dialog and list showed in step 5 —
-   it should be the phone's own name, not a model code or a bare "android device".
-7. **Tailscale-only.** Turn the desktop's local-network fallback off. The phone must keep syncing
-   over Tailscale. Then turn Wi-Fi off on the phone and back on — it must not fall back to trying a
-   LAN address it no longer has (the QR sends `lanAddr: null` in this mode).
-8. **A pre-v0.21 QR is rejected cleanly.** If you still have a screenshot of an old pairing QR (the
-   kind carrying `token`), scan it: the phone must say it isn't a Tesseract pairing code, not
-   attempt a request.
 ## v0.20.7 — Tapping a photo opens it
 
 The reported bug is the first box. Everything below it is new and has never run on a device.
@@ -678,3 +643,110 @@ each — the fix is one shared function, but three screens call it.
 - [ ] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
 - [ ] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
       membership on the phone yet). It is now the only inert row on the screen.
+
+## v0.21 — Pairing is a device, not a secret (ADR-0032)
+
+Phone half; pairs with `user_test.md` § v0.21. **Unverified** — no Android device has been attached
+in any environment since v0.11, so every step below is a first run.
+
+**Before anything:** this build must be installed *before or with* the v0.21 desktop. An older
+mobile build against a v0.21 desktop 401s on everything and has no surface to say so — it will
+report "desktop unreachable" forever (KNOWN_ISSUES § v0.21).
+
+1. **The upgrade un-pairs you, and says so.** Install v0.21 over an existing paired build. On first
+   launch the app must land on the pairing screen showing *"This device is no longer paired with
+   your desktop…"* — **not** a bare camera, and **not** "desktop unreachable (tried Tailscale, LAN,
+   and mDNS rediscovery)". That last string appearing here is the specific bug this release fixes.
+2. **Waiting reads as waiting.** Scan a fresh code. The camera must be replaced by *"Waiting for
+   approval — go to your desktop and approve this device."* It must not look like a hang, and must
+   not time out before the desktop's own 90s.
+3. **Each refusal says the right thing.** Four separate runs, checking the phone's wording differs
+   and is correct each time: (a) Deny on the desktop → "declined"; (b) let it time out untouched →
+   "nobody approved this in time"; (c) scan an expired code → "expired"; (d) with the cap full →
+   the desktop's own sentence naming the device list. If any two of these read the same, the
+   failure mapping regressed.
+4. **Revocation mid-session.** While the phone is open on the Stream, revoke it from the desktop.
+   Pull to sync (or wait for the next run): the phone must move itself to the pairing screen with
+   the "no longer paired" banner, without a restart. This is the `useSyncExternalStore` path — a
+   phone that only notices after a cold start means the subscription regressed to a mount-time read.
+5. **Re-pair from that screen.** Show a new code on the desktop, scan, approve. The phone returns
+   to the Stream with its data intact (local DB is untouched by un-pairing).
+6. **The device name is recognisable.** Check what the desktop's dialog and list showed in step 5 —
+   it should be the phone's own name, not a model code or a bare "android device".
+7. **Tailscale-only.** Turn the desktop's local-network fallback off. The phone must keep syncing
+   over Tailscale. Then turn Wi-Fi off on the phone and back on — it must not fall back to trying a
+   LAN address it no longer has (the QR sends `lanAddr: null` in this mode).
+8. **A pre-v0.21 QR is rejected cleanly.** If you still have a screenshot of an old pairing QR (the
+   kind carrying `token`), scan it: the phone must say it isn't a Tesseract pairing code, not
+   attempt a request.
+
+
+## The pull stops paying per statement (2026-08-05, no version — performance)
+
+Phone half, and the only half that matters — none of this change is covered by a test
+(`db/queries.ts` and `db/index.ts` import op-sqlite and are outside the jest suite by
+policy). **Unverified**: no Android device has been attached since v0.11.
+
+Steps 1 and 2 are the ones that would catch a real regression. The rest is the win.
+
+1. **The upgrade converts the journal, once.** Install over an existing build that already
+   has a synced Vault — do **not** wipe app data first, the point is the conversion path.
+   The app must open normally. Then confirm the mode actually took: run a sync, and check
+   that `tesseract.db-wal` and `tesseract.db-shm` now exist beside `tesseract.db` in the
+   app sandbox. If the DB opens but no `-wal` appears, the pragma silently didn't apply and
+   every claim below is void.
+2. **Nothing is lost in the conversion.** Before upgrading, note the Object count in Browse
+   and pick three specific Objects — one with tags, one filed into a Collection, one voice
+   memo with a transcript. After upgrading, all three must be present and identical: same
+   tags, same Collection, same transcript, same duration.
+3. **A full first sync still lands everything.** Wipe app data, pair fresh, and let the
+   first sync run to completion against a Vault with at least a few hundred Objects. Object
+   count must match the desktop. Spot-check tags on ten rows — the tag write is the part
+   that moved most, and a dropped tag would be silent.
+4. **It should feel faster.** Time step 3 against the previous build if you still have the
+   APK. This is the only measurement anyone has taken of this change, so write the two
+   numbers into this file — an unmeasured performance claim is the thing this repo keeps
+   getting wrong.
+5. **A tag the phone hasn't got still doesn't wedge the sync.** The awkward one, and worth
+   the setup: on the desktop, rename a tag (which mints a new id) and immediately sync the
+   phone with airplane mode toggled mid-run so the vocabulary pull fails but the object pull
+   runs. The sync must report an error and **still advance** — the next clean sync must
+   reconcile. A phone that re-pulls the same page forever is the exact v0.20 wedge, and
+   `loadKnownTagIds` is new code sitting directly on that path.
+6. **A local unpushed edit still wins.** Edit a note on the phone offline, then sync. The
+   local text must survive — `needs_push = 1` short-circuits before the transaction opens,
+   and that early return is the guard.
+7. **A deleted Object still disappears.** Trash something on the desktop, purge it, sync the
+   phone: the row goes, its cached attachment file goes, and a Capture Stream capture leaves
+   a Deletion Marker (ADR-0027). The tombstone loop was deliberately **not** touched, so
+   this is a regression check on the surrounding change, not on new code.
+
+
+## The linter can see promises now (2026-08-06, no version — tooling + fixes)
+
+Phone half. Four promise rules were added to `apps/mobile`'s eslint config and found six
+issues; the first is a real hang and is the reason this section exists.
+
+1. **The pairing gate no longer hangs on an unreadable keystore.** `PairingGate` called
+   `loadPairing()` — a SecureStore read — with no `catch`, so a throw skipped
+   `setChecked(true)` and left the app on its spinner **forever**, on the first screen,
+   with no error and no exit but a reinstall. The hard part is provoking it: SecureStore
+   throws when the Android keystore can't be read, which in practice means a device-to-device
+   restore, a re-encrypted device, or a backup restored onto different hardware. If you can
+   reproduce any of those, the app must land on the **pairing screen with the plain camera**
+   (not the "revoked" explanation — a failed read is not evidence of a prior pairing). If
+   you can't provoke it, at minimum confirm the normal paths still work: fresh install →
+   pairing screen; paired device → straight into the Stream; revoke from the desktop mid-session
+   → pairing screen with the "revoked" reason.
+2. **Theme preference still persists.** Set Light, force-quit, reopen — must still be Light.
+   Then System, force-quit, reopen. Both `AsyncStorage` calls in `theme-preference.tsx`
+   gained `catch` handlers, so a silent failure to persist is the regression to watch for.
+3. **Voice memo replay — a suspected bug to settle, NOT a regression check.** Play a memo to
+   the very end, then press play again. Does it replay from the start, or does the button do
+   nothing / stutter? `player.seekTo(0)` is async and `player.play()` is not, so play may
+   start before the seek lands. **The code was deliberately left as shipped** — if this
+   misbehaves, the fix is to `await` the seek, and your observation here is what authorises
+   it. Record the answer either way.
+4. **A voice memo's WAV is still cleaned up after transcription.** `pipeline.ts` dropped an
+   `await` on `File.delete()`, which is synchronous and was awaiting `undefined`. Record a
+   memo, let it transcribe, and confirm the intermediate WAV doesn't accumulate.

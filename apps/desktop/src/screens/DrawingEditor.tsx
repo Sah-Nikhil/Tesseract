@@ -3,10 +3,15 @@ import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
+import { toast } from "sonner";
 import * as api from "../lib/api";
 import { useResolvedTheme } from "../lib/theme";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+// Same untyped Excalidraw boundary as `components/ObjectCard.tsx`'s DrawingThumb —
+// see the note there. The scene is `JSON.parse`d out of `objects.content` and handed
+// straight back to `<Excalidraw>`; this screen never inspects an element's shape, so
+// there is nothing a type would protect here that `Array.isArray` does not.
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment */
 
 // A Canvas Drawing Object opens the full Excalidraw editor. The scene (elements)
 // is stored in the Object's `content` (ADR-0010 refinement).
@@ -25,16 +30,24 @@ export default function DrawingEditor({
 
   useEffect(() => {
     let alive = true;
-    api.getObject(drawingId).then((o) => {
-      if (!alive) return;
-      let els: any[] = [];
-      try {
-        els = o.content ? JSON.parse(o.content) : [];
-      } catch {
-        els = [];
-      }
-      setInitial({ elements: Array.isArray(els) ? els : [] });
-    });
+    api
+      .getObject(drawingId)
+      .then((o) => {
+        if (!alive) return;
+        let els: any[] = [];
+        try {
+          els = o.content ? JSON.parse(o.content) : [];
+        } catch {
+          els = [];
+        }
+        setInitial({ elements: Array.isArray(els) ? els : [] });
+      })
+      // Was an unhandled rejection: a failed load left `initial` null forever, so
+      // the screen sat on its loading state with nothing said. The JSON parse above
+      // has always been guarded; the IPC call itself never was.
+      .catch((e: unknown) => {
+        if (alive) toast.error(`Couldn't open drawing: ${String(e)}`);
+      });
     return () => {
       alive = false;
     };
@@ -44,7 +57,7 @@ export default function DrawingEditor({
     (elements: any[]) => {
       void api.updateObject(drawingId, { content: JSON.stringify(elements) });
       // refresh the board card thumbnail
-      qc.invalidateQueries({ queryKey: ["canvasObjects"] });
+      void qc.invalidateQueries({ queryKey: ["canvasObjects"] });
     },
     [drawingId, qc],
   );

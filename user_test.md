@@ -1766,3 +1766,27 @@ code, Local network fallback — plus Port at the bottom.
 13. **Backup still works and carries no secret.** Run a backup to a removable drive. Open the
     snapshot's `config.json` — there must be no `apiToken` key at all (the field is gone, not
     blanked).
+
+
+## The linter can see promises now (2026-08-06, no version — tooling + fixes)
+
+Almost all of this batch is types and lint config, which the gate settles by itself.
+**One user-visible change**, and one regression check for the riskiest edit:
+
+1. **A drawing that fails to load now says so.** Open a Canvas Drawing normally first — it
+   must open exactly as before. Then force a failure (rename or delete the Object's row out
+   from under the screen, or open a drawing id that no longer exists) and confirm you get a
+   "Couldn't open drawing" toast instead of a permanently blank editor. That blank state is
+   what this fixed; it was silent.
+2. **Drag-and-drop file import still works.** `use-file-drop.ts` was rewritten from an
+   untyped payload to Tauri's narrowed `DragDropEvent`, so this is the one edit that could
+   break a working feature. Drag two or three files from Explorer onto the Board: they must
+   import, and land **where you dropped them**, not at the origin — the drop position is read
+   through the part that changed.
+3. **Paste-to-Inbox still works from every screen.** The global `paste` listener was
+   rewrapped. `Ctrl+V` an image on the Board and again on the Notes screen; both must land
+   in the Inbox with the usual toast.
+4. **Canvas interaction is unchanged.** `CanvasSurfaceProps`' callbacks changed type
+   (bivariant → contravariant). It compiled clean, so this is a formality: drag a card, drag
+   a box, double-click a card to open it, right-click for the context menu. Both the Board
+   and a Custom Canvas.

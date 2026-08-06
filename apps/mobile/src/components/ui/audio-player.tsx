@@ -40,8 +40,16 @@ export function AudioPlayer({ uri, durationMs }: { uri: string | null; durationM
       return
     }
     // Replay from the top once it has run out, instead of a dead button.
+    //
+    // SUSPECTED BUG, deliberately not changed here: `seekTo` is async and `play()`
+    // is not, so play starts before the seek has necessarily landed — which could
+    // be the very dead button this branch exists to fix. Awaiting it is the obvious
+    // candidate fix, but that retimes playback on a path no one has ever exercised
+    // on a device, so it is a hardware question, not a lint one. `void` keeps the
+    // behaviour exactly as shipped and stops it being an unhandled rejection.
+    // See mobile_test.md § "The linter can see promises now" step 3.
     if (status.didJustFinish || (totalSeconds > 0 && status.currentTime >= totalSeconds - 0.05)) {
-      player.seekTo(0)
+      void player.seekTo(0)
     }
     player.play()
   }

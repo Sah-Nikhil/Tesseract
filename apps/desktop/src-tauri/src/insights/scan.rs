@@ -277,7 +277,7 @@ fn digest(ids: &[String]) -> String {
 /// D4.
 fn detect_duplicates(ctx: &InsightScanCtx, space: &str, threshold: f32) -> rusqlite::Result<usize> {
     let mut vecs = if space == "text" { ctx.text_embeddings()? } else { ctx.image_embeddings()? };
-    for (_, v) in vecs.iter_mut() {
+    for (_, v) in &mut vecs {
         normalize(v);
     }
     let mut inserted = 0usize;
@@ -304,7 +304,7 @@ fn detect_duplicates(ctx: &InsightScanCtx, space: &str, threshold: f32) -> rusql
 /// D5. Text space only; requires the similarity band AND ≥1 corroborating signal.
 fn detect_relationships(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
     let mut vecs = ctx.text_embeddings()?;
-    for (_, v) in vecs.iter_mut() {
+    for (_, v) in &mut vecs {
         normalize(v);
     }
     let mut inserted = 0usize;
@@ -351,7 +351,7 @@ fn detect_relationships(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
 /// D6. Either signal (embedding cosine or normalized Levenshtein on names) qualifies.
 fn detect_tag_duplicates(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
     let mut tags = ctx.tag_vocab()?;
-    for (_, _, v) in tags.iter_mut() {
+    for (_, _, v) in &mut tags {
         if let Some(vec) = v {
             normalize(vec);
         }

@@ -134,7 +134,7 @@ export default function KeyboardSection() {
       await api.updateSettings({ shortcuts: toOverrides(next) });
       await qc.invalidateQueries({ queryKey: ["settings"] });
     } catch (e) {
-      toast.error(`Couldn't save shortcuts: ${e}`);
+      toast.error(`Couldn't save shortcuts: ${String(e)}`);
     }
   };
 

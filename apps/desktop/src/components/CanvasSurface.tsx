@@ -83,15 +83,21 @@ export interface CanvasSurfaceHandle {
 export interface CanvasSurfaceProps {
   cards: SurfaceCard[];
   boxes?: SurfaceBox[];
-  renderCard(id: string): React.ReactNode;
-  renderBox?(id: string): React.ReactNode;
+  // Property-with-arrow-type, NOT method shorthand (`renderCard(id): ReactNode`).
+  // TS checks method-shorthand parameters **bivariantly** even under `strict`, so a
+  // handler taking a narrower argument than the surface passes would type-check and
+  // fail at runtime. Arrow-property syntax gets `strictFunctionTypes`' contravariant
+  // check instead. These are callbacks, never methods — nothing here is ever called
+  // with a meaningful `this`.
+  renderCard: (id: string) => React.ReactNode;
+  renderBox?: (id: string) => React.ReactNode;
 
-  onCardMoved(id: string, x: number, y: number, w: number, h: number): void;
-  onBoxMoved?(id: string, x: number, y: number): void;
-  onCardDoubleClick?(id: string, e: React.MouseEvent): void;
-  onCardContextMenu?(id: string, e: React.MouseEvent): void;
-  onBoxContextMenu?(id: string, e: React.MouseEvent): void;
-  onSurfaceContextMenu?(e: React.MouseEvent): void;
+  onCardMoved: (id: string, x: number, y: number, w: number, h: number) => void;
+  onBoxMoved?: (id: string, x: number, y: number) => void;
+  onCardDoubleClick?: (id: string, e: React.MouseEvent) => void;
+  onCardContextMenu?: (id: string, e: React.MouseEvent) => void;
+  onBoxContextMenu?: (id: string, e: React.MouseEvent) => void;
+  onSurfaceContextMenu?: (e: React.MouseEvent) => void;
 
   /** slot — inside `.board-toolbar` */
   toolbar?: React.ReactNode;

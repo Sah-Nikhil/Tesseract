@@ -349,11 +349,11 @@ pub(crate) fn patch_object_core(
             .map_err(|e| e.to_string())?;
     }
     if let Some(list_pinned) = patch.list_pinned {
-        conn.execute("UPDATE objects SET list_pinned = ?1 WHERE id = ?2", params![list_pinned as i64, id])
+        conn.execute("UPDATE objects SET list_pinned = ?1 WHERE id = ?2", params![i64::from(list_pinned), id])
             .map_err(|e| e.to_string())?;
     }
     if let Some(pinned) = patch.pinned {
-        conn.execute("UPDATE objects SET pinned = ?1 WHERE id = ?2", params![pinned as i64, id])
+        conn.execute("UPDATE objects SET pinned = ?1 WHERE id = ?2", params![i64::from(pinned), id])
             .map_err(|e| e.to_string())?;
     }
     if let Some(deleted) = patch.deleted {
@@ -571,7 +571,7 @@ pub(crate) fn list_since_core(
         .collect();
     let mut bookmarks_by_id = ext_bookmarks_for_objects(conn, &bookmark_ids).map_err(|e| e.to_string())?;
 
-    for o in rows.iter_mut() {
+    for o in &mut rows {
         o.tags = Some(tags_by_id.remove(&o.id).unwrap_or_default());
         o.ext_task = tasks_by_id.remove(&o.id);
         o.ext_bookmark = bookmarks_by_id.remove(&o.id);
@@ -820,7 +820,7 @@ pub fn delete_object(state: State<AppState>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn set_pinned(state: State<AppState>, id: String, pinned: bool) -> Result<(), String> {
     with_conn!(state, conn => {
-        conn.execute("UPDATE objects SET pinned = ?1 WHERE id = ?2", params![pinned as i64, id])
+        conn.execute("UPDATE objects SET pinned = ?1 WHERE id = ?2", params![i64::from(pinned), id])
             .map_err(|e| e.to_string())?;
         crate::commands::canvas::set_box_placed(conn, &id, pinned)?;
         Ok(())

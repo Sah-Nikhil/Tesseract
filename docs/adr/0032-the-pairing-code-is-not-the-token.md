@@ -1,6 +1,6 @@
 # 0032 — The pairing code is not the token
 
-**Status:** accepted (2026-08-05). Corrects the pairing mechanism introduced by [ADR-0009](0009-laptop-only-backend-for-v1.md) (laptop-only backend) in v0.10. Interacts with [ADR-0026](0026-os-state-lives-in-the-os-app-behaviour-lives-in-config.md) (the app outlives its window, so an approval prompt must raise one). **[ADR-0033](0033-encrypting-the-local-network-fallback.md) is reserved** for the transport decision this one deliberately leaves open.
+**Status:** accepted (2026-08-05). Corrects the pairing mechanism introduced by [ADR-0009](0009-laptop-only-backend-for-v1.md) (laptop-only backend) in v0.10. Interacts with [ADR-0026](0026-os-state-lives-in-the-os-app-behaviour-lives-in-config.md) (the app outlives its window, so an approval prompt must raise one). **ADR-0033 is reserved** (number held, not yet written) for the transport decision this one deliberately leaves open.
 
 ## Context
 

@@ -102,7 +102,7 @@ fn mean_center(vecs: &mut [Vec<f32>]) {
             *m += *x;
         }
     }
-    for m in mean.iter_mut() {
+    for m in &mut mean {
         *m /= vecs.len() as f32;
     }
     for v in vecs.iter_mut() {
@@ -265,11 +265,11 @@ async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
         new_clusters,
         loose,
         pinned_untouched,
+        awaiting_embedding,
         named,
         tagged,
         generative_skipped,
         collections_cleaned,
-        awaiting_embedding,
     })
 }
 
@@ -385,7 +385,7 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
         for (c, (mut mean, n)) in sums {
             if n > 0 {
-                for x in mean.iter_mut() {
+                for x in &mut mean {
                     *x /= n as f32;
                 }
                 normalize(&mut mean);
@@ -489,7 +489,7 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         .map_err(|e| e.to_string())?;
         // reflect in the in-memory copy for materialization
     }
-    for o in objs.iter_mut() {
+    for o in &mut objs {
         if !o.membership_is_users() {
             o.coll = assigned.get(&o.id).cloned().flatten();
         }
@@ -720,7 +720,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
     // effect on the very next pass. Defaults on — a missing/unreadable config must
     // not silently disable suggestions, so `unwrap_or(true)`.
     let suggest_for_filed =
-        crate::vault::read_config(app).map(|c| c.suggest_tags_for_filed).unwrap_or(true);
+        crate::vault::read_config(app).is_none_or(|c| c.suggest_tags_for_filed);
 
     // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
     // each candidate's Collection context.
@@ -757,7 +757,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         // than silently dropping the Object from tagging forever.
         let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
             Box::new(config::TAG_SPARSE_THRESHOLD),
-            Box::new(suggest_for_filed as i64),
+            Box::new(i64::from(suggest_for_filed)),
         ];
         match scope {
             Some(cid) => {

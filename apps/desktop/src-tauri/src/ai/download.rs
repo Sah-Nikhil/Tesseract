@@ -207,7 +207,7 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
 
     let asset = rel["assets"].as_array()
         .and_then(|assets| assets.iter().find(|a| {
-            a["name"].as_str().map(|n| n.contains("bin-win-vulkan-x64")).unwrap_or(false)
+            a["name"].as_str().is_some_and(|n| n.contains("bin-win-vulkan-x64"))
         }))
         .ok_or("no 'bin-win-vulkan-x64' asset in the latest llama.cpp release")?;
     let asset_name = asset["name"].as_str().unwrap_or("llama.cpp.zip").to_string();

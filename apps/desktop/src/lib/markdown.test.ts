@@ -20,7 +20,7 @@ function textOf(doc: TiptapJSONDoc): string {
   const out: string[] = [];
   const walk = (n: TiptapJSONDoc) => {
     if (n.type === "text" && typeof n.text === "string") out.push(n.text);
-    (n.content as TiptapJSONDoc[] | undefined)?.forEach(walk);
+    n.content?.forEach(walk);
   };
   walk(doc);
   return out.join("");
@@ -120,7 +120,7 @@ describe("v0_13 markdown codec", () => {
   test("v0_13 plain [[Some Obsidian Link]] stays literal text, not a wikilink node", () => {
     const doc = markdownToDoc("plain [[Some Obsidian Link]] text", noAttachments);
     const para = doc.content?.[0] as TiptapJSONDoc;
-    expect(para.content?.some((n) => (n as TiptapJSONDoc).type === "wikilink")).toBe(false);
+    expect(para.content?.some((n) => n.type === "wikilink")).toBe(false);
     expect(textOf(doc)).toContain("[[Some Obsidian Link]]");
   });
 

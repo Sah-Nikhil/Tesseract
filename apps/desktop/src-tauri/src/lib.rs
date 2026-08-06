@@ -98,9 +98,7 @@ pub fn run() {
             // console line above says why.
             let start_hidden = tray_ok
                 && tray::wants_minimized(std::env::args())
-                && vault::read_config(&app.handle().clone())
-                    .map(|c| c.start_minimized)
-                    .unwrap_or(false);
+                && vault::read_config(&app.handle().clone()).is_some_and(|c| c.start_minimized);
             if let Some(win) = app.get_webview_window("main") {
                 if !start_hidden {
                     let _ = win.show();

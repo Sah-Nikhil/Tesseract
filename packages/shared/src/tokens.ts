@@ -229,7 +229,13 @@ export const TYPE_TINTS: Record<string, string> = {
 };
 
 function toHexPalette(p: Palette): Record<string, string> {
-  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, toHex(v)]));
+  // Keys-and-index rather than `Object.entries`: `Palette` is an interface with no
+  // index signature, so `Object.entries` widens its values to `any` and `toHex(v)`
+  // was silently taking an untyped argument. Indexing through `keyof Palette` keeps
+  // the value typed as `string` the whole way, so a non-string token would now be a
+  // typecheck failure rather than something `toHex` discovers at runtime.
+  const keys = Object.keys(p) as (keyof Palette)[];
+  return Object.fromEntries(keys.map((k) => [k, toHex(p[k])]));
 }
 
 /** sRGB hex of every token, per theme — for React Native's JS-side color strings.

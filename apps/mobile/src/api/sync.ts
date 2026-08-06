@@ -10,6 +10,7 @@ import {
   hardDeleteObject,
   listPendingAttachmentPush,
   listPendingPush,
+  loadKnownTagIds,
   recordStreamTombstone,
   replaceCollections,
   replaceTags,
@@ -250,6 +251,14 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   // 4. Pull objects, paginating on nextCursor. `upsertFromServer` reconciles each
   // object's tags/ext rows too (Part A2) — safe now that step 3 already landed
   // the vocabulary those tag ids reference.
+  //
+  // Read that vocabulary once, here, rather than letting `upsertFromServer` re-ask
+  // per tag: the check is "does this phone have this tag id yet", nothing after
+  // step 3 creates a tag, and at ~3 tags an object over a 500-row page it was two
+  // thousand statements answering one question. Step 3 failing is not a reason to
+  // skip it — the set then reflects whatever vocabulary the phone actually has,
+  // which is exactly what the per-tag SELECT would have reported too.
+  const knownTagIds = await loadKnownTagIds(db);
   const cursor = await getCursor(db);
   let since = cursor;
   // v0.20.2 (ADR-0028): the second half of the pull cursor. Empty on the first page
@@ -261,7 +270,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   for (;;) {
     const page = await api.listObjectsSince(since, sinceId);
     for (const obj of page.objects) {
-      await upsertFromServer(db, obj);
+      await upsertFromServer(db, obj, knownTagIds);
       pulled += 1;
     }
     serverTime = page.serverTime;

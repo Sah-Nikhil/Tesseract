@@ -30,7 +30,13 @@ export function snippetFor(o: CanvasObject): string {
   return o.type === "note" ? summarize(o.content, o.contentFormat).snippet : "";
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+// Excalidraw's scene is an untyped boundary and stays one. The element array comes
+// out of `JSON.parse` on `objects.content`, and `exportToSvg`'s `appState` wants a
+// full AppState where we deliberately pass a two-field subset. Typing either properly
+// means vendoring Excalidraw's element union — a large surface for a thumbnail, and
+// ADR-0010 keeps Excalidraw's footprint deliberately small. The `Array.isArray` guard
+// below is the real check; the disables below say the types cannot add to it.
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 
 // A drawing card preview, rendered from the Object's stored Excalidraw scene via
 // Excalidraw's own `exportToSvg` (ADR-0010 refinement — the one place we reuse it here).
@@ -38,7 +44,7 @@ export function DrawingThumb({ content }: { content: string | null }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    (async () => {
+    void (async () => {
       let els: any[] = [];
       try {
         els = content ? JSON.parse(content) : [];

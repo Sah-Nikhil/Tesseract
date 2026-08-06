@@ -55,7 +55,11 @@ export async function runPipelineQueue(): Promise<void> {
           const { transcript } = await transcribeAudio(row.wavPath)
           await applyTranscript(db, row.id, wrapPlainText(transcript))
           try {
-            await new File(row.wavPath).delete()
+            // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
+            // synchronous. The await was on `undefined` and did nothing — the
+            // try/catch is what makes this best-effort, and it still does, because
+            // a synchronous throw is exactly what it catches.
+            new File(row.wavPath).delete()
           } catch {
             // best-effort — a leftover WAV wastes space but never blocks the pipeline
           }

@@ -59,6 +59,31 @@ async function applyMigration(db: DB, n: number, statements: string[]): Promise<
 export async function getDb(): Promise<DB> {
   if (dbInstance) return dbInstance;
   const db = open({ name: 'tesseract.db' });
+  // Desktop has set this since v0.1 (`db/mod.rs`); mobile never did. Neither does
+  // op-sqlite: `SQLITE_DEFAULT_JOURNAL_MODE` appears in none of its build inputs —
+  // not `android/CMakeLists.txt`, not `op-sqlite.podspec`, and not our own
+  // `sqliteFlags` (package.json's `op-sqlite` block is `{ "fts5": true }` and
+  // nothing else). So the phone ran on SQLite's compiled-in default: a rollback
+  // journal, created and fsynced and deleted around *every* auto-commit statement.
+  // That is the multiplier on the pull — `upsertFromServer` issues ~10 statements
+  // per object and a page carries up to 500 of them. Must run outside a
+  // transaction, and it is persistent: it converts the existing file once, on the
+  // first launch after this release, and stays converted.
+  await db.execute('PRAGMA journal_mode = WAL');
+  // NOT redundant, and the reason is specific to how this app is configured.
+  // op-sqlite compiles `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` (i.e. NORMAL under WAL)
+  // only when its `performanceMode` toggle is on — see the `defaultSqliteFlags`
+  // block in its `android/build.gradle` and the podspec's `optimizedCflags`. Ours
+  // is off, so without this line WAL would still fsync on every commit and forfeit
+  // most of the win above.
+  //
+  // What NORMAL costs: under WAL it fsyncs at checkpoints rather than at every
+  // commit, so an OS crash or power loss (NOT an app crash) can drop the last
+  // transactions. Acceptable here — every durable row on the phone is a replica the
+  // next pull re-fetches, and the sync cursor is committed last on purpose
+  // (`sync.ts` step 6), so a lost tail costs a re-pull. The one genuinely exposed
+  // thing is a capture authored locally and not yet pushed.
+  await db.execute('PRAGMA synchronous = NORMAL');
   // SQLite defaults this OFF per-connection — without it, every `ON DELETE
   // CASCADE` in the schema (attachments/object_tags → objects) silently doesn't
   // fire, leaking orphaned rows on every hard delete. Matches desktop's

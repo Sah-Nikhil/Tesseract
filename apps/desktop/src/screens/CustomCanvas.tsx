@@ -120,7 +120,7 @@ export default function CustomCanvas({
         refresh();
         toast(had ? "Preview refreshed" : "Preview fetched");
       } catch (e) {
-        toast.error(`Couldn't fetch preview: ${e}`);
+        toast.error(`Couldn't fetch preview: ${String(e)}`);
       }
     },
     [refresh],

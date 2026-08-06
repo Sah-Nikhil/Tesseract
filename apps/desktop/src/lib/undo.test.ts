@@ -55,6 +55,11 @@ describe("v0_16 undo stack", () => {
   it("v0_16 consumes an entry whose inverse threw, so Ctrl+Z can't wedge", async () => {
     pushUndo({ route: "board", label: "broken", undo: () => Promise.reject(new Error("gone")) });
 
+    // The `await` is correct at runtime and must stay — `.rejects.toThrow()` settles
+    // asynchronously, and dropping it would make this assert nothing. bun:test types
+    // the matcher as returning `void`, so the rule cannot see that. A types gap
+    // upstream, not a bug here.
+    // eslint-disable-next-line @typescript-eslint/await-thenable
     await expect(popUndo("board")).rejects.toThrow("gone");
     expect(undoDepth()).toBe(0);
   });

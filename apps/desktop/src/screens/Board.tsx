@@ -216,7 +216,7 @@ export default function Board({
         refresh();
         toast(had ? "Preview refreshed" : "Preview fetched");
       } catch (e) {
-        toast.error(`Couldn't fetch preview: ${e}`);
+        toast.error(`Couldn't fetch preview: ${String(e)}`);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

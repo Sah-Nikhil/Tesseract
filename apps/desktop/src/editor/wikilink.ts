@@ -104,7 +104,7 @@ export const Wikilink = Node.create<WikilinkExtensionOptions>({
                 props,
                 editor: props.editor,
               });
-              unmount = props.mount(component.element as HTMLElement);
+              unmount = props.mount(component.element);
             },
             onUpdate: (props) => {
               component?.updateProps(props);

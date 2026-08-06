@@ -404,7 +404,7 @@ function ModelsSection() {
         ...prev,
         [`${e.payload.slot}:${e.payload.modelId}`]: e.payload,
       }));
-      if (e.payload.done) qc.invalidateQueries({ queryKey: ["slots"] });
+      if (e.payload.done) void qc.invalidateQueries({ queryKey: ["slots"] });
     });
     return () => {
       void un.then((f) => f());
@@ -448,7 +448,7 @@ function ModelsSection() {
       }
     }
     setBulkBusy(false);
-    refetchSlots();
+    void refetchSlots();
     toast.success("Default models downloaded.");
   };
 

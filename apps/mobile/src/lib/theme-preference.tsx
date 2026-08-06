@@ -47,20 +47,29 @@ export function ThemePreferenceProvider({ children }: { children: React.ReactNod
 
   // Load persisted preference on mount.
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then((stored) => {
-      if (stored === 'light' || stored === 'dark' || stored === 'system') {
-        preferenceRef.current = stored
-        setPreferenceState(stored)
-        applyScheme(stored, osSchemeRef.current)
-      }
-    })
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((stored) => {
+        if (stored === 'light' || stored === 'dark' || stored === 'system') {
+          preferenceRef.current = stored
+          setPreferenceState(stored)
+          applyScheme(stored, osSchemeRef.current)
+        }
+      })
+      // An unreadable store means we keep the 'system' default already in state —
+      // the right fallback, and the only reason this can be swallowed rather than
+      // surfaced. Catching it is still necessary: unhandled, it was a rejection
+      // escaping an effect on every launch where AsyncStorage was unavailable.
+      .catch(() => {})
   }, [])
 
   const setPreference = useCallback((p: ThemePreference) => {
     preferenceRef.current = p
     setPreferenceState(p)
     applyScheme(p, osSchemeRef.current)
-    AsyncStorage.setItem(STORAGE_KEY, p)
+    // Fire-and-forget by design — the theme is already applied above, so a failed
+    // write costs the preference at next launch and nothing in this session. The
+    // `catch` is what keeps that from being an unhandled rejection.
+    void AsyncStorage.setItem(STORAGE_KEY, p).catch(() => {})
   }, [])
 
   return <Ctx.Provider value={{ preference, setPreference }}>{children}</Ctx.Provider>

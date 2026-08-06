@@ -16,7 +16,7 @@ use std::time::Duration;
 const IDLE_KILL_MS: u64 = 120_000;
 
 /// An 8B model can take a while to load from disk (was 240 × 500ms).
-const READY_TIMEOUT: Duration = Duration::from_secs(120);
+const READY_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// Cap on a caption's generated length (v0.20.3).
 ///
@@ -65,7 +65,7 @@ impl LlamaChat {
         Self {
             server: LlamaServer::new(server_bin, args, port, label, READY_TIMEOUT),
             client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(300))
+                .timeout(Duration::from_mins(5))
                 .build()
                 .expect("reqwest client"),
         }

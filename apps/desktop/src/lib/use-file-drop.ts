@@ -38,17 +38,21 @@ export function useFileDrop({
     let disposed = false;
     getCurrentWebviewWindow()
       .onDragDropEvent((event) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const p = event.payload as any;
-        console.warn("[tesseract] drag-drop event:", p?.type, p?.paths ?? "");
+        // `DragDropEvent` is a discriminated union on `type` (@tauri-apps/api/webview),
+        // so narrowing on 'drop' is what makes `paths` and `position` exist at all.
+        // This used to be `event.payload as any` with `?.` guards standing in for the
+        // narrowing — which meant a typo'd field, or Tauri moving one, would have read
+        // `undefined` and imported nothing rather than failing to compile.
+        const p = event.payload;
+        console.warn("[tesseract] drag-drop event:", p.type, "paths" in p ? p.paths : "");
         if (p.type !== "drop") return;
         const { canvasId: target, clientToWorld: toWorld, onImported: done } = cfg.current;
-        const paths: string[] = p.paths ?? [];
+        const paths = p.paths;
         if (paths.length === 0 || !target) return;
         // position is PhysicalPosition (physical px, window-relative); ÷ dpr gives
         // CSS px == client coords, which clientToWorld maps into board space.
         const dpr = window.devicePixelRatio || 1;
-        const w = toWorld((p.position?.x ?? 0) / dpr, (p.position?.y ?? 0) / dpr);
+        const w = toWorld(p.position.x / dpr, p.position.y / dpr);
         void api
           .importFilesToVault(paths, target, w.x, w.y)
           .then((created) => done(created, w))

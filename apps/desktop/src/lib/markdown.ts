@@ -34,6 +34,22 @@ const TSR_ATTACHMENT_PREFIX = "tsr-att://";
 // `|` or `]`.
 const WIKILINK_RE = /^\[\[tsr:([^|\]]+)\|([^\]]*)\]\]/;
 
+/**
+ * Read a string field off a Markdown token.
+ *
+ * `MarkdownToken` (@tiptap/core) declares `[key: string]: any`, so every field a
+ * tokenizer attaches — `objectId`, `label`, `href`, `title` — arrives as `any` and
+ * was previously passed straight into `createNode` untyped. That is a real gap and
+ * not just a lint complaint: `token.href ?? ""` produced `""` for a *missing* href
+ * and `0`/`false`/an object for a malformed one, and nothing downstream would have
+ * noticed. Widening to `unknown` first forces the typeof check that makes the
+ * `string | undefined` return honest.
+ */
+function tokenString(token: MarkdownToken, key: string): string | undefined {
+  const value: unknown = token[key];
+  return typeof value === "string" ? value : undefined;
+}
+
 // Reused verbatim from src/editor/wikilink.ts's schema (name/attrs) — deliberately
 // NOT importing that file, since it pulls in React node-view/Suggestion plumbing
 // this headless manager never needs. Keep the two schemas in sync by hand.
@@ -62,7 +78,10 @@ function createWikilinkExtension() {
       },
     },
     parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers): MarkdownParseResult {
-      return helpers.createNode("wikilink", { objectId: token.objectId, label: token.label });
+      return helpers.createNode("wikilink", {
+        objectId: tokenString(token, "objectId"),
+        label: tokenString(token, "label"),
+      });
     },
     renderMarkdown(node: JSONContent): string {
       const attrs = (node.attrs as { objectId?: string; label?: string } | undefined) ?? {};
@@ -84,7 +103,7 @@ function createImageExtension(resolveAttachment: (attachmentId: string) => strin
       };
     },
     parseMarkdown(token: MarkdownToken, helpers: MarkdownParseHelpers): MarkdownParseResult {
-      const href: string = token.href ?? "";
+      const href = tokenString(token, "href") ?? "";
       if (href.startsWith(TSR_ATTACHMENT_PREFIX)) {
         const attachmentId = href.slice(TSR_ATTACHMENT_PREFIX.length);
         const resolved = resolveAttachment(attachmentId);
@@ -104,7 +123,11 @@ function createImageExtension(resolveAttachment: (attachmentId: string) => strin
       // @tiptap/extension-image's own built-in parseMarkdown uses; not reachable
       // via `this.parent?.()` here (parseMarkdown isn't part of the "Extendable"
       // config surface Tiptap threads a `parent` chain through).
-      return helpers.createNode("image", { src: href, title: token.title ?? null, alt: token.text ?? null });
+      return helpers.createNode("image", {
+        src: href,
+        title: tokenString(token, "title") ?? null,
+        alt: tokenString(token, "text") ?? null,
+      });
     },
     renderMarkdown(node: JSONContent): string {
       const attrs =
@@ -160,5 +183,5 @@ export function docToMarkdown(doc: TiptapJSONDoc): string {
   // resolveAttachment is unused on the serialize path (renderMarkdown reads the
   // attachment id straight off the node's own attrs) — pass a no-op.
   const manager = buildManager(() => null);
-  return manager.serialize(doc as JSONContent);
+  return manager.serialize(doc);
 }
