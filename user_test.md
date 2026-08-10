@@ -1790,3 +1790,34 @@ Almost all of this batch is types and lint config, which the gate settles by its
    (bivariant → contravariant). It compiled clean, so this is a formality: drag a card, drag
    a box, double-click a card to open it, right-click for the context menu. Both the Board
    and a Custom Canvas.
+
+## Search shows its results again (2026-08-10, no version)
+
+Reported live: typing a query in the Ctrl+K popup and pressing Enter left the Search screen
+on "Searching…" indefinitely. The backend was never at fault — this is a frontend fix plus a
+real gap in what keyword search could see, so both halves need clicking through.
+
+1. **The reported bug.** `Ctrl+K`, type `hackerhut`, press **Enter**. The Search screen must
+   render result cards within a second or two. Before this fix it sat on "Searching…" forever
+   with the Search button disabled. Do this as the *first* search after launching the app —
+   the failure was specific to the search that runs automatically when the screen mounts.
+2. **The old workaround must still work.** On that same screen, click into the search box and
+   press Enter again. It worked before (a user event, not a mount effect) and must still.
+3. **A failed search now says so.** Hard to force deliberately; if you ever see a search
+   return nothing, confirm you get either result cards or a red "Search failed: …" toast —
+   never a silent "No results yet". Note that a **missing embedding model is not an error**:
+   that degrades to keyword-only and shows the yellow "Semantic ranking unavailable" line.
+4. **A tag is findable by name.** This never worked. Pick a tag whose name appears **nowhere**
+   in the tagged Object's title or body (make one: tag a note `zzz-probe`), then search
+   `zzz-probe` on the Search screen. The note must come back. Then check the same query in the
+   Ctrl+K popup dropdown — it must appear there too; the two must not disagree.
+5. **Prefix matching on tags.** Search `hacker`. Objects tagged `hackerhut`,
+   `hackerhut-logo` and `hackerhut-event` should all appear, with the plain `hackerhut` ones
+   ranked ahead of the hyphenated variants.
+6. **Ordinary search did not regress.** Search a word you know is in a note's body and confirm
+   the ranking still looks sane — tags are a *third* input to the ranking now, so a query that
+   matches no tag at all must behave exactly as it did. Run the same query twice: the order
+   must be identical both times.
+7. **Search history still records.** After the searches above, click into the empty search box
+   — the recent-queries dropdown must list them. It is written inside the callback that this
+   bug was dropping, so an empty dropdown means the fix did not take.
