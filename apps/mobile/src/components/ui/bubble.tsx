@@ -24,9 +24,17 @@ export type BubbleAlign = 'start' | 'end';
 // `secondary` (warm dark), which is what CaptureBubble already passes.
 const VARIANT_CLASSES: Record<BubbleVariant, string> = {
   default: 'bg-secondary border-t border-hairline-top',
+  // What YOU captured: warm, the colour of the light in this room.
   secondary: 'bg-secondary border-t border-hairline-top',
   muted: 'bg-surface-raised border-t border-hairline-top',
-  tinted: 'bg-accent-subtle border-t border-hairline-top',
+  // What the DESKTOP said back. v0.24.1: this was `bg-accent-subtle`, and in the
+  // dark theme `--accent-subtle` and `--secondary` are the SAME value (#393028) —
+  // so an AI reply and your own capture rendered as identical fills and the two
+  // voices in the Stream were indistinguishable. That collision is real in the
+  // shared palette (ADR-0017) and is not mobile's to change, so the reply gets a
+  // *neutral* surface instead of a second warm one: the machine speaking is cool
+  // and quiet, you are warm. Hue does the work, not just lightness.
+  tinted: 'bg-surface-raised border-l-2 border-l-accent-text border-t border-t-hairline-top',
   outline: 'border border-hairline-top bg-transparent',
   ghost: '',
   destructive: 'bg-danger-subtle border-t border-hairline-top',

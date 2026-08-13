@@ -153,8 +153,24 @@ function TimelineRow({
       >
         <Surface radius={RADIUS.lg}>
           <View className="px-3.5 py-3">
-            <View className="mb-1.5 flex-row items-center gap-2">
-              <Text variant="overline">{meta.label}</Text>
+            {/* v0.24.1: the TITLE leads, and the meta line moved below it.
+                Previously the type sat on top in `overline` — uppercase, tracked,
+                semibold — which made "NOTE" the loudest thing in every card while
+                the actual content sat underneath in a lighter weight. On a screen
+                whose whole job is "what did I capture", the type is the least
+                interesting fact on the row. */}
+            <Text variant="heading" numberOfLines={2}>
+              {title}
+            </Text>
+            {snippet && (
+              <Text variant="caption" className="mt-1" numberOfLines={2}>
+                {snippet}
+              </Text>
+            )}
+            <View className="mt-2 flex-row items-center gap-2">
+              <Text variant="caption" className="uppercase tracking-[0.6px]">
+                {meta.label}
+              </Text>
               <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
               <Text variant="caption">{timeOf(object.createdAt)}</Text>
               {/* v0.16.1: voice memos only — `formatDuration` returns null for every
@@ -166,17 +182,6 @@ function TimelineRow({
                 </>
               )}
             </View>
-            {/* v0.24: was `font-serif`, the app's only serif and used in exactly two
-                places. Against a bundled display family that reads as an accident
-                rather than a choice — see ADR-0036. */}
-            <Text variant="bodyStrong" numberOfLines={2}>
-              {title}
-            </Text>
-            {snippet && (
-              <Text variant="caption" className="mt-1" numberOfLines={2}>
-                {snippet}
-              </Text>
-            )}
           </View>
         </Surface>
       </PressableSurface>
@@ -200,7 +205,7 @@ export default function TimelineScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader eyebrow="Everything, by day" title="Timeline" variant="hero" />
+      <ScreenHeader title="Timeline" variant="hero" />
       <SectionList
         sections={sections}
         keyExtractor={(item) => item.id}

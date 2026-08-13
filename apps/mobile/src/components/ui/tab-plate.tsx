@@ -17,10 +17,17 @@
 //   gaps, needs no hiding, and `TAB_BAR_HEIGHT` is unchanged at 58. No screen's
 //   bottom padding and no keyboard algebra moves.
 //
-// RECORDED FALLBACK: if the pill doesn't feel right on the device, the downgrade
-// to "docked, rebuilt" is entirely inside this file — drop the pill's horizontal
-// margin and radius so the indicator spans the plate. Nothing outside changes,
-// which is the whole reason the plate exists.
+// v0.24.1: THE RECORDED FALLBACK IS NOW THE SHIPPING DESIGN. Seen on hardware,
+// the inset pill read as a floating slab of near-black on near-black, and its
+// rounded ends fought the square-ish tab targets inside it. This is the "docked,
+// rebuilt" variant the plan reserved: edge-to-edge, a real top hairline, and an
+// indicator that is a soft rounded-rect *behind the active item* rather than a
+// pill-within-a-pill.
+//
+// The swap was contained entirely in this file, exactly as designed —
+// `TAB_BAR_HEIGHT` is unchanged, so no screen's bottom padding and no keyboard
+// algebra moved in either direction. That containment was the whole point of
+// choosing plate-backed over truly-floating.
 //
 // Typed structurally rather than importing `BottomTabBarProps`: @react-navigation
 // /bottom-tabs is not a declared dependency here, it arrives transitively through
@@ -96,13 +103,14 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
   }, []);
 
   const count = state.routes.length;
-  // 4px of padding on each side of the pill, inside which the indicator moves.
-  const itemWidth = pillWidth > 0 ? (pillWidth - 8) / count : 0;
+  const itemWidth = pillWidth > 0 ? pillWidth / count : 0;
+  // The indicator is inset within its slot so adjacent tabs never touch.
+  const INSET = 6;
 
   const indicatorStyle = useAnimatedStyle(() => {
-    const x = itemWidth * state.index;
+    const x = itemWidth * state.index + INSET;
     return {
-      width: itemWidth,
+      width: Math.max(0, itemWidth - INSET * 2),
       transform: [
         { translateX: reduceMotion ? withTiming(x, { duration: 0 }) : withSpring(x, SPRING) },
       ],
@@ -124,26 +132,24 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
         style={{ height: 1, backgroundColor: tokens['hairline-top'] }}
       />
 
-      <View
-        onLayout={onLayout}
-        className="mx-3 mt-1.5 flex-1 flex-row bg-surface-raised p-1"
-        style={{ borderRadius: RADIUS.pill }}
-      >
+      <View onLayout={onLayout} className="flex-1 flex-row px-2 pt-1.5">
         {itemWidth > 0 ? (
           <Animated.View
             className="absolute bg-secondary"
             style={[
               {
-                top: 4,
-                left: 4,
-                bottom: 4,
-                borderRadius: RADIUS.pill,
-                // A small warm glow under the active chip. Legitimate use of
+                top: 2,
+                bottom: 6,
+                // Rounded rect, not a pill: a fully-round indicator behind a
+                // square icon-over-label stack leaves awkward gaps at the
+                // corners and reads as a separate floating object.
+                borderRadius: RADIUS.md,
+                // A small warm glow behind the active item. Legitimate use of
                 // cream-as-light: the chip is ~70px wide, far below the surface
-                // area where a cream fill would dominate the screen.
+                // area at which a cream fill would dominate the screen.
                 shadowColor: tokens['glow-primary'],
                 shadowOffset: { width: 0, height: 0 },
-                shadowOpacity: 0.25,
+                shadowOpacity: 0.22,
                 shadowRadius: 10,
                 elevation: 4,
               },

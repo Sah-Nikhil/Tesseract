@@ -249,7 +249,6 @@ export default function StreamScreen() {
           everywhere else. */}
       <Bloom />
       <ScreenHeader
-        eyebrow="Capture"
         title="Stream"
         variant="hero"
         // v0.19.3: the sync state is a dot beside the title, not a banner under it —

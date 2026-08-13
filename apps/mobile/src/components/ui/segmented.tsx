@@ -22,6 +22,7 @@ import type { LayoutChangeEvent } from 'react-native';
 
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
+import { useTokens } from '@/hooks/use-tokens';
 import { Text } from './text';
 import { RADIUS } from './surface';
 
@@ -51,6 +52,7 @@ export function Segmented<T extends string>({
   // driven off state.
   const [trackWidth, setTrackWidth] = useState(0);
   const reduceMotion = useReducedMotion();
+  const tokens = useTokens();
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     setTrackWidth(e.nativeEvent.layout.width);
@@ -74,10 +76,16 @@ export function Segmented<T extends string>({
   });
 
   return (
+    // v0.24.1: the track was `bg-muted` (#222222) and the indicator
+    // `bg-surface-floating` (#23211f) — one value step apart, so the whole control
+    // read as a single flat shape with no visible selection. A segmented control
+    // only works if the track is clearly RECESSED relative to the thing sliding in
+    // it, so the track is now the app's darkest ground and the indicator keeps its
+    // lit top edge like every other raised object.
     <View
       onLayout={onLayout}
-      className="flex-row bg-muted p-[3px]"
-      style={{ borderRadius: RADIUS.pill }}
+      className="flex-row bg-background p-[3px]"
+      style={{ borderRadius: RADIUS.pill, borderWidth: 1, borderColor: tokens['hairline-bottom'] }}
     >
       {segmentWidth > 0 ? (
         <Animated.View
@@ -88,6 +96,13 @@ export function Segmented<T extends string>({
               left: 3,
               bottom: 3,
               borderRadius: RADIUS.pill,
+              borderTopWidth: 1,
+              borderColor: tokens['hairline-top'],
+              shadowColor: tokens['hairline-bottom'],
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.6,
+              shadowRadius: 6,
+              elevation: 4,
             },
             indicatorStyle,
           ]}

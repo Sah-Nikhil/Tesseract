@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Easing } from 'react-native';
+// `Easing` MUST come from reanimated, never from react-native (v0.24 hotfix).
+// The two have the same shape, so importing the wrong one typechecks, lints and
+// bundles cleanly — then throws at runtime the first time a worklet evaluates it,
+// because RN's Easing is plain JS and cannot be called on the UI thread.
+//
+// That crash took the whole app down to a gray screen, and only when the phone
+// had animations ENABLED: the `reduceMotion` branch below returns before ever
+// touching Easing, so with animations off the bug is invisible. It also needed a
+// sync to be in flight, which is why the app "worked for a bit" first.
 import {
+  Easing,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,

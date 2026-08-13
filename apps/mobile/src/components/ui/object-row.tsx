@@ -47,6 +47,8 @@ export function ObjectRow({
   onPress,
   onLongPress,
   divider = false,
+  showIcon = true,
+  trailing,
 }: {
   object: TesseractObject;
   onPress: () => void;
@@ -56,6 +58,14 @@ export function ObjectRow({
    *  the last one against the card's own edge — which is what a `border-b` per
    *  row always does and why the previous version's was removed. */
   divider?: boolean;
+  /** Hide the type disc on a SINGLE-TYPE list (v0.24.1). On Notes, every row is a
+   *  note, so fourteen identical tinted discs carry no information at all — they
+   *  just make the screen read as one repeating texture. The disc earns its place
+   *  on Browse and Search, where types are mixed. */
+  showIcon?: boolean;
+  /** Right-aligned slot. Used to put a date where the redundant disc was, so a
+   *  single-type list still has something that varies down the column. */
+  trailing?: React.ReactNode;
 }) {
   const meta = TYPE_META[object.type];
   const tokens = useTokens();
@@ -73,22 +83,24 @@ export function ObjectRow({
         accessibilityLabel={rowLabel(object)}
         className="flex-row items-center gap-3 px-4 py-3"
       >
-        <View
-          className="items-center justify-center"
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 12,
-            backgroundColor: tint,
-            // The tint disc now carries the same lit-top-edge rule as every other
-            // raised thing on screen. Without it the discs are the one element
-            // that still reads as a flat sticker on a physical surface.
-            borderTopWidth: 1,
-            borderColor: withAlpha(tokens['tint-foreground'], 0.18),
-          }}
-        >
-          <Ionicons name={meta.icon} size={17} color={tokens['tint-foreground']} />
-        </View>
+        {showIcon ? (
+          <View
+            className="items-center justify-center"
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 12,
+              backgroundColor: tint,
+              // The tint disc now carries the same lit-top-edge rule as every
+              // other raised thing on screen. Without it the discs are the one
+              // element that still reads as a flat sticker on a physical surface.
+              borderTopWidth: 1,
+              borderColor: withAlpha(tokens['tint-foreground'], 0.18),
+            }}
+          >
+            <Ionicons name={meta.icon} size={17} color={tokens['tint-foreground']} />
+          </View>
+        ) : null}
         <View className="flex-1">
           <Text variant="bodyStrong" numberOfLines={1}>
             {rowLabel(object)}
@@ -105,7 +117,22 @@ export function ObjectRow({
             </Text>
           )}
         </View>
+        {trailing ? <View className="ml-2 items-end">{trailing}</View> : null}
       </PressableSurface>
     </View>
   );
+}
+
+/** Compact date for a list row: "6 Aug" within the year, "Aug 24" beyond it.
+ *
+ *  Takes the timestamp as an argument and formats only that — deliberately no
+ *  `Date.now()` anywhere, because an impure call during render is a React
+ *  Compiler **error** in this app (see apps/mobile/CLAUDE.md). "2 days ago" would
+ *  need the current time and therefore a ticking state; an absolute date needs
+ *  neither and does not go stale on screen. */
+export function shortDate(ms: number, nowYear: number): string {
+  const d = new Date(ms);
+  return d.getFullYear() === nowYear
+    ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    : d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 }

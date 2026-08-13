@@ -183,7 +183,7 @@ export default function BrowseScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader eyebrow="Your filing" title="Browse" variant="hero" />
+      <ScreenHeader title="Browse" variant="hero" />
 
       <View className="px-4 pb-3 pt-1">
         <Segmented options={MODES} value={mode} onChange={setMode} />

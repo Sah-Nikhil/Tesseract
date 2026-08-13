@@ -59,7 +59,7 @@ export default function SearchScreen() {
       style={{ flex: 1, backgroundColor: tokens.background }}
     >
       <Bloom />
-      <ScreenHeader eyebrow="Your Vault" title="Search" variant="hero" />
+      <ScreenHeader title="Search" variant="hero" />
 
       <View className="px-4 pb-3 pt-1">
         <View

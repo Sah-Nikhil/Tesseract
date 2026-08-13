@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { FlatList } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,9 +7,10 @@ import { View } from '@/tw';
 import { EmptyState } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { Button } from '@/components/ui/button';
-import { ObjectRow } from '@/components/ui/object-row';
+import { ObjectRow, shortDate } from '@/components/ui/object-row';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Surface } from '@/components/ui/surface';
+import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { createCapture, listObjectsByType } from '@/db/queries';
 import { uuidv7 } from '@/lib/uuid';
@@ -26,6 +27,10 @@ const NOTES_QUERY_KEY = ['notes'];
 export default function NotesScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  // Read once into state, not per render: `new Date().getFullYear()` in a render
+  // body is an impure call and a React Compiler ERROR here. The year is stable
+  // enough that a lazy initialiser is the whole answer.
+  const [thisYear] = useState(() => new Date().getFullYear());
 
   const { data: notes = [] } = useQuery({
     queryKey: NOTES_QUERY_KEY,
@@ -65,9 +70,19 @@ export default function NotesScreen() {
           keyExtractor={(n) => n.id}
           contentContainerStyle={notes.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined}
           renderItem={({ item, index }) => (
+            // v0.24.1: no type disc here. Every row on this screen is a note, so
+            // the disc was fourteen identical brown squares carrying zero
+            // information — the whole reason the screen read as one flat texture.
+            // The date takes its place: it actually varies down the column.
             <ObjectRow
               object={item}
               divider={index > 0}
+              showIcon={false}
+              trailing={
+                <Text variant="caption" className="tabular-nums">
+                  {shortDate(item.modifiedAt, thisYear)}
+                </Text>
+              }
               onPress={() => router.push(`/note/${item.id}`)}
             />
           )}

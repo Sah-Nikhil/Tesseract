@@ -20,7 +20,6 @@ import {
   withSpring,
 } from 'react-native-reanimated';
 
-import { Pressable } from '@/tw';
 import { Animated } from '@/tw/animated';
 
 /** Fast and slightly overdamped. A bouncy press reads as a toy; this should feel
@@ -83,7 +82,15 @@ export function PressableSurface({
   });
 
   return (
-    <Pressable
+    // ONE node carries className, the press transform and the touch target.
+    //
+    // This used to be `<Pressable><Animated.View className={...}>`, and that split
+    // silently broke layout: `flex-1` is `flex-basis: 0%`, so on a child of the
+    // Pressable's column it zeroed the HEIGHT basis instead of claiming width in
+    // the caller's row. The Timeline's cards collapsed to one line and clipped
+    // every title away. A layout class must land on the element the caller thinks
+    // it is styling — see `tw/animated.tsx`.
+    <Animated.Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={delayLongPress}
@@ -96,11 +103,10 @@ export function PressableSurface({
       // a stock teal-grey circle that ignores the palette entirely, and it fights
       // the rounded corners of every surface here.
       android_ripple={null}
-      style={style}
+      className={className}
+      style={[style, animatedStyle]}
     >
-      <Animated.View className={className} style={animatedStyle}>
-        {children}
-      </Animated.View>
-    </Pressable>
+      {children}
+    </Animated.Pressable>
   );
 }

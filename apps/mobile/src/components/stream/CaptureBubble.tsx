@@ -228,9 +228,17 @@ function ReplyBubble({ object }: { object: TesseractObject }) {
   if (!object.primaryCollectionId && !object.aiTitle) return null;
   return (
     <Bubble align="start" variant="tinted">
-      {object.aiTitle && <Text className="text-accent-foreground text-sm font-medium">{object.aiTitle}</Text>}
+      {/* Labelled, because an unlabelled bubble on the other side is only
+          identifiable by its alignment — and the two voices used to render in
+          the identical fill (see bubble.tsx's `tinted` note). */}
+      <Text className="text-accent-text text-[10px] font-semibold uppercase tracking-[1.2px]">
+        Desktop
+      </Text>
+      {object.aiTitle && (
+        <Text className="text-foreground text-sm font-medium mt-0.5">{object.aiTitle}</Text>
+      )}
       {object.primaryCollectionId && (
-        <Text className="text-accent-foreground/80 text-xs mt-0.5">Filed</Text>
+        <Text className="text-muted-foreground text-xs mt-0.5">Filed</Text>
       )}
     </Bubble>
   );
