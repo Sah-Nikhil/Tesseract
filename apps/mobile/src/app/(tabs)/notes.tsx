@@ -2,35 +2,27 @@ import { useCallback } from 'react';
 import { FlatList } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { TesseractObject } from '@tesseract/shared';
 
-import { View, Text, Pressable } from '@/tw';
-import { TabHeader } from '@/components/ui/primitives';
+import { View } from '@/tw';
+import { EmptyState } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { Button } from '@/components/ui/button';
+import { ObjectRow } from '@/components/ui/object-row';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { Surface } from '@/components/ui/surface';
 import { getDb } from '@/db';
 import { createCapture, listObjectsByType } from '@/db/queries';
-import { flattenTiptap } from '@/db/flatten';
 import { uuidv7 } from '@/lib/uuid';
 
 const NOTES_QUERY_KEY = ['notes'];
 
-function NoteRow({ note, onPress }: { note: TesseractObject; onPress: () => void }) {
-  const preview = flattenTiptap(note.content).slice(0, 80);
-  return (
-    <Pressable onPress={onPress} className="px-4 py-3 border-b border-border">
-      <Text className="text-foreground font-medium" numberOfLines={1}>
-        {note.title || note.aiTitle || 'Untitled'}
-      </Text>
-      {!!preview && (
-        <Text className="text-muted-foreground text-sm mt-0.5" numberOfLines={1}>
-          {preview}
-        </Text>
-      )}
-    </Pressable>
-  );
-}
-
 // v0.11 D9/§5.5: Notes tab — same sort rule as desktop (list_pinned first, then
 // modified_at). The editor itself lives at /note/[id] (D2 parity gate applies there).
+//
+// v0.24 (ADR-0036): the private `NoteRow` is gone. It was the fourth row idiom in an
+// app whose CLAUDE.md explicitly forbids a fourth — a note here and the same note in
+// Search were visibly different objects. This uses the shared `ObjectRow`, so a note
+// looks like a note everywhere.
 export default function NotesScreen() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -53,24 +45,41 @@ export default function NotesScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <TabHeader
+      <Bloom />
+      <ScreenHeader
         title="Notes"
         right={
-          <Pressable onPress={() => void createNote()} className="px-3 py-1.5 bg-primary rounded-full">
-            <Text className="text-primary-foreground font-medium">+ New</Text>
-          </Pressable>
+          // `primary` (warm dark + cream text), not a cream fill: ADR-0036's
+          // accent rule reserves cream fills for targets small enough that the
+          // brightness reads as a light rather than a slab.
+          <Button label="New" icon="add" size="sm" onPress={() => void createNote()} />
         }
       />
-      <FlatList
-        data={notes}
-        keyExtractor={(n) => n.id}
-        renderItem={({ item }) => <NoteRow note={item} onPress={() => router.push(`/note/${item.id}`)} />}
-        ListEmptyComponent={
-          <View className="items-center justify-center py-20">
-            <Text className="text-muted-foreground">No notes yet.</Text>
-          </View>
-        }
-      />
+      {/* The list lives INSIDE one continuous card rather than each row being its
+          own card: these are all the same kind of thing, so they are parts of one
+          object. `fill` is what lets a virtualized list do that — the alternative
+          (a card per row) both looks like noise and defeats the grouping. */}
+      <Surface fill className="mx-4 mb-3 mt-1">
+        <FlatList
+          data={notes}
+          keyExtractor={(n) => n.id}
+          contentContainerStyle={notes.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined}
+          renderItem={({ item, index }) => (
+            <ObjectRow
+              object={item}
+              divider={index > 0}
+              onPress={() => router.push(`/note/${item.id}`)}
+            />
+          )}
+          ListEmptyComponent={
+            <EmptyState
+              icon="document-text-outline"
+              message="No notes yet"
+              hint="Tap New to start one. Notes written on the desktop show up here too."
+            />
+          }
+        />
+      </Surface>
     </View>
   );
 }

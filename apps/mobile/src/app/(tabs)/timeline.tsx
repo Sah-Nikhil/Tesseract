@@ -1,20 +1,27 @@
 import { useState } from 'react';
-import { SectionList, StyleSheet } from 'react-native';
+import { SectionList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { FadeInDown } from 'react-native-reanimated';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { formatDuration, TYPE_TINTS_HEX, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
-import { View, Text, Pressable } from '@/tw';
+import { View } from '@/tw';
 import { Animated } from '@/tw/animated';
-import { TabHeader, EmptyState } from '@/components/ui/primitives';
+import { EmptyState } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { PressableSurface } from '@/components/ui/pressable-surface';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { RADIUS, Surface } from '@/components/ui/surface';
+import { Text } from '@/components/ui/text';
 import {
   RenameTitleDialog,
   renameTargetFor,
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
@@ -24,6 +31,12 @@ import { isRenamable, openRouteFor, TYPE_META } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
+
+/** Gutter width, and the spine's centre within it. Both are referenced by the
+ *  node's own offset, so the thread and the nodes cannot drift apart. */
+const GUTTER = 44;
+const SPINE_X = 21;
+const NODE = 34;
 
 // `TYPE_TINTS_HEX` is a Record<string, string> keyed by type id; a type with no tint
 // of its own (v0.17's `custom_canvas`) falls back to the `note` tint rather than
@@ -45,18 +58,37 @@ function snippetOf(o: TesseractObject): string | null {
   return flat || null;
 }
 
-const styles = StyleSheet.create({
-  // Continuous spine: full-height so consecutive rows' segments meet through the
-  // inter-card gap; the node renders after it (RN paint order) so it sits on top.
-  rail: { position: 'absolute', top: 0, bottom: 0, left: 21, width: 2, borderRadius: 1 },
-  card: {
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
-  },
-});
+/**
+ * The spine (v0.24, ADR-0036).
+ *
+ * Was a flat 2px `bg-border` rule. It is now a vertical gradient that is brightest
+ * beside the node and falls away above and below it, so a column of rows reads as
+ * a thread with beads on it rather than a table rule someone drew down the page.
+ *
+ * SVG rather than `expo-linear-gradient` because it must be 2px wide: a native
+ * gradient view at that width renders its dithering as visible speckle on an OLED,
+ * and at these alphas that is the only thing you'd see.
+ */
+function Spine({ tint }: { tint: string }) {
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: 'absolute', top: 0, bottom: 0, left: SPINE_X, width: 2 }}
+    >
+      <Svg width="100%" height="100%">
+        <Defs>
+          <SvgLinearGradient id="spine" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0%" stopColor={tint} stopOpacity={0.12} />
+            <Stop offset="22%" stopColor={tint} stopOpacity={0.55} />
+            <Stop offset="60%" stopColor={tint} stopOpacity={0.18} />
+            <Stop offset="100%" stopColor={tint} stopOpacity={0.06} />
+          </SvgLinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="2" height="100%" rx="1" fill="url(#spine)" />
+      </Svg>
+    </View>
+  );
+}
 
 function TimelineRow({
   object,
@@ -74,17 +106,37 @@ function TimelineRow({
   const title = object.title || object.aiTitle || meta.label;
   const snippet = snippetOf(object);
   const duration = formatDuration(object.durationMs);
+  const tint = tintOf(object.type);
 
   return (
     <Animated.View
       entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(260)}
       className="flex-row px-4"
     >
-      <View style={{ width: 44 }}>
-        <View style={styles.rail} className="bg-border" />
+      <View style={{ width: GUTTER }}>
+        {/* Spine first, node second: RN paints in order, so the node sits on top
+            and the thread appears to pass behind it. */}
+        <Spine tint={tint} />
         <View
-          className="items-center justify-center rounded-full"
-          style={{ width: 34, height: 34, marginLeft: 5, marginTop: 2, backgroundColor: tintOf(object.type) }}
+          className="items-center justify-center"
+          style={{
+            width: NODE,
+            height: NODE,
+            borderRadius: NODE / 2,
+            marginLeft: SPINE_X + 1 - NODE / 2,
+            marginTop: 2,
+            backgroundColor: tint,
+            // The node glows in its own tint. This is the Timeline's one piece of
+            // colour-as-light, and it is what makes the thread read as lit from
+            // the beads rather than uniformly tinted.
+            shadowColor: tint,
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0.55,
+            shadowRadius: 8,
+            elevation: 6,
+            borderTopWidth: 1,
+            borderColor: withAlpha(tokens['tint-foreground'], 0.22),
+          }}
         >
           <Ionicons name={meta.icon} size={17} color={tokens['tint-foreground']} />
         </View>
@@ -92,37 +144,42 @@ function TimelineRow({
 
       {/* Long-press renames (v0.16.1) — the only per-row action here, so a press-and-hold
           beats adding a menu affordance to every card. */}
-      <Pressable
+      <PressableSurface
         onPress={onPress}
         onLongPress={onLongPress}
         delayLongPress={350}
-        accessibilityHint="Press and hold to rename"
+        accessibilityLabel={title}
         className="flex-1 pb-3 pl-1"
       >
-        <View className="bg-card rounded-xl border border-border px-3.5 py-3" style={styles.card}>
-          <View className="flex-row items-center gap-2 mb-1">
-            <Text className="text-muted-foreground text-[11px] uppercase tracking-wide">{meta.label}</Text>
-            <View className="w-1 h-1 rounded-full bg-muted-foreground/50" />
-            <Text className="text-muted-foreground text-[11px]">{timeOf(object.createdAt)}</Text>
-            {/* v0.16.1: voice memos only — `formatDuration` returns null for every
-                other type (durationMs is null there), so nothing renders. */}
-            {duration && (
-              <>
-                <View className="w-1 h-1 rounded-full bg-muted-foreground/50" />
-                <Text className="text-muted-foreground text-[11px]">{duration}</Text>
-              </>
+        <Surface radius={RADIUS.lg}>
+          <View className="px-3.5 py-3">
+            <View className="mb-1.5 flex-row items-center gap-2">
+              <Text variant="overline">{meta.label}</Text>
+              <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+              <Text variant="caption">{timeOf(object.createdAt)}</Text>
+              {/* v0.16.1: voice memos only — `formatDuration` returns null for every
+                  other type (durationMs is null there), so nothing renders. */}
+              {duration && (
+                <>
+                  <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+                  <Text variant="caption">{duration}</Text>
+                </>
+              )}
+            </View>
+            {/* v0.24: was `font-serif`, the app's only serif and used in exactly two
+                places. Against a bundled display family that reads as an accident
+                rather than a choice — see ADR-0036. */}
+            <Text variant="bodyStrong" numberOfLines={2}>
+              {title}
+            </Text>
+            {snippet && (
+              <Text variant="caption" className="mt-1" numberOfLines={2}>
+                {snippet}
+              </Text>
             )}
           </View>
-          <Text className="text-foreground text-[15px] font-serif" numberOfLines={2}>
-            {title}
-          </Text>
-          {snippet && (
-            <Text className="text-muted-foreground text-xs mt-1 leading-5" numberOfLines={2}>
-              {snippet}
-            </Text>
-          )}
-        </View>
-      </Pressable>
+        </Surface>
+      </PressableSurface>
     </Animated.View>
   );
 }
@@ -142,7 +199,8 @@ export default function TimelineScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <TabHeader title="Timeline" />
+      <Bloom />
+      <ScreenHeader eyebrow="Everything, by day" title="Timeline" variant="hero" />
       <SectionList
         sections={sections}
         keyExtractor={(item) => item.id}
@@ -150,11 +208,16 @@ export default function TimelineScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 32 }}
         renderSectionHeader={({ section }) => (
-          <View className="bg-background px-4 pt-4 pb-2 flex-row items-center gap-2">
-            <Text className="text-foreground text-lg font-serif">{section.title}</Text>
-            <View className="rounded-full bg-muted px-1.5 py-0.5">
-              <Text className="text-muted-foreground text-[10px] font-semibold">{section.data.length}</Text>
+          // Opaque background is required, not cosmetic: the header is sticky, so
+          // rows scroll underneath it and would otherwise show through.
+          <View className="flex-row items-center gap-2 bg-background px-4 pb-2 pt-5">
+            <Text variant="overline">{section.title}</Text>
+            <View className="rounded-full bg-surface-raised px-1.5 py-0.5">
+              <Text variant="caption" className="text-[10px] font-semibold">
+                {section.data.length}
+              </Text>
             </View>
+            <View className="ml-1 h-px flex-1 bg-hairline-bottom" />
           </View>
         )}
         renderItem={({ item, index }) => (
@@ -168,7 +231,12 @@ export default function TimelineScreen() {
           />
         )}
         ListEmptyComponent={
-          <EmptyState icon="time-outline" message="Nothing captured yet." className="py-24" />
+          <EmptyState
+            icon="time-outline"
+            message="Nothing captured yet"
+            hint="Everything you capture lands here, newest first, grouped by day."
+            className="py-24"
+          />
         }
       />
       <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />

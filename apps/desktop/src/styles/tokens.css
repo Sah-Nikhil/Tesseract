@@ -52,6 +52,12 @@
   --box-fill: oklch(0.6000 0 0 / 0.05);
   --overlay: oklch(0 0 0 / 0.35);
   --tint-foreground: oklch(0.9700 0 0);
+  --surface-raised: oklch(0.9911 0 0);
+  --surface-floating: oklch(1.0000 0 0);
+  --hairline-top: oklch(0 0 0 / 0.05);
+  --hairline-bottom: oklch(0 0 0 / 0.10);
+  --bloom: oklch(0.9200 0.0651 74.3695);
+  --glow-primary: oklch(0.4341 0.0392 41.9938);
   --shadow-sm: 0 1px 3px 0px oklch(0 0 0 / 0.10), 0 1px 2px -1px oklch(0 0 0 / 0.10);
   --shadow-md: 0 1px 3px 0px oklch(0 0 0 / 0.10), 0 2px 4px -1px oklch(0 0 0 / 0.10);
   --shadow-lg: 0 1px 3px 0px oklch(0 0 0 / 0.10), 0 4px 6px -1px oklch(0 0 0 / 0.10);
@@ -105,6 +111,12 @@
   --box-fill: oklch(1 0 0 / 0.03);
   --overlay: oklch(0 0 0 / 0.60);
   --tint-foreground: oklch(0.9700 0 0);
+  --surface-raised: oklch(0.2180 0.0035 66);
+  --surface-floating: oklch(0.2480 0.0045 66);
+  --hairline-top: oklch(0.9247 0.0524 66.1732 / 0.10);
+  --hairline-bottom: oklch(0 0 0 / 0.40);
+  --bloom: oklch(0.9247 0.0524 66.1732);
+  --glow-primary: oklch(0.9247 0.0524 66.1732);
   --shadow-sm: 0 1px 3px 0px oklch(0 0 0 / 0.40), 0 1px 2px -1px oklch(0 0 0 / 0.40);
   --shadow-md: 0 1px 3px 0px oklch(0 0 0 / 0.45), 0 2px 4px -1px oklch(0 0 0 / 0.45);
   --shadow-lg: 0 1px 3px 0px oklch(0 0 0 / 0.60), 0 4px 6px -1px oklch(0 0 0 / 0.60);
@@ -156,6 +168,12 @@
   --color-box-fill: var(--box-fill);
   --color-overlay: var(--overlay);
   --color-tint-foreground: var(--tint-foreground);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-floating: var(--surface-floating);
+  --color-hairline-top: var(--hairline-top);
+  --color-hairline-bottom: var(--hairline-bottom);
+  --color-bloom: var(--bloom);
+  --color-glow-primary: var(--glow-primary);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

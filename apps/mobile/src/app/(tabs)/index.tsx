@@ -4,8 +4,10 @@ import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseLinkCapture } from '@tesseract/shared';
 
-import { View, Text, useCSSVariable } from '@/tw';
-import { IconButton, TabHeader } from '@/components/ui/primitives';
+import { useCSSVariable } from '@/tw';
+import { EmptyState, IconButton } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { ScreenHeader } from '@/components/ui/screen-header';
 import { getDb } from '@/db';
 import {
   createCapture,
@@ -240,8 +242,16 @@ export default function StreamScreen() {
     // (composer, camera, mic) off-screen entirely. It looked fine while the stream
     // was short, which is why it survived v0.18.2 → v0.19.3.
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: background }}>
-      <TabHeader
+      {/* v0.24 (ADR-0036): the screen's one light source, behind everything.
+          First child so it sits under the list — it is absolutely positioned and
+          `pointerEvents="none"`, so it never affects layout or touch. Exactly one
+          per screen: a second would contradict the top-lit surface edges
+          everywhere else. */}
+      <Bloom />
+      <ScreenHeader
+        eyebrow="Capture"
         title="Stream"
+        variant="hero"
         // v0.19.3: the sync state is a dot beside the title, not a banner under it —
         // a permanently-parked red strip costs a row of the Stream and stops being
         // read. `SyncStatusDot` owns the SYNC_STATUS_QUERY_KEY query now.
@@ -278,9 +288,17 @@ export default function StreamScreen() {
           );
         }}
         ListEmptyComponent={
-          <View className="items-center justify-center py-20">
-            <Text className="text-muted-foreground">Capture a note, photo, or voice memo to get started.</Text>
-          </View>
+          // NOTE: this list is `inverted`, and VirtualizedList composes its own
+          // `scaleY: -1` counter-transform onto ListEmptyComponent via the
+          // **`style`** prop. `EmptyState` must therefore forward `style` to its
+          // root, or the empty state renders upside down. Do not add a manual
+          // flip here — that double-inverts it.
+          <EmptyState
+            icon="sparkles-outline"
+            message="Nothing captured yet"
+            hint="Type a thought, snap a photo, or hold the mic. It syncs to the desktop whenever it's next reachable."
+            className="py-24"
+          />
         }
       />
       <InputBar onSendText={onSendText} onPickImage={onPickImage} onVoiceMemoRecorded={onVoiceMemoRecorded} />

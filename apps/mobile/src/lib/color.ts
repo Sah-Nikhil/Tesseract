@@ -1,0 +1,50 @@
+// Pure color helpers for the places a token has to be used at a different opacity
+// than the palette states it (a glow ramp, a translucent fill over a blur).
+//
+// This is NOT a licence to invent colors in components. The rule from ADR-0017
+// still holds — the hue always comes from `useTokens()`. What lives here is only
+// the arithmetic for varying *alpha* on a token you already read, which is a
+// composition decision rather than a palette one.
+//
+// A pure seam on purpose: `packages/shared`'s `toHex` can emit either `#rrggbb`
+// or `#rrggbbaa` (an alpha token like `overlay` or `hairline-top` is the second
+// form), so naive string concatenation silently produces a 10-character garbage
+// color for half the palette. That bug is invisible on screen — RN renders an
+// unparseable color as transparent — which is exactly the kind of thing that
+// belongs in a test rather than in a component.
+
+const HEX_RE = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/;
+
+/**
+ * Returns `hex` at `alpha` (0-1), replacing any alpha the token already carried.
+ *
+ * Throws on anything it can't parse rather than returning a wrong color — a
+ * silently-transparent surface is far harder to find than a crash at startup.
+ */
+export function withAlpha(hex: string, alpha: number): string {
+  const m = HEX_RE.exec(hex.trim());
+  if (!m) throw new Error(`withAlpha: not a 6- or 8-digit hex color: ${hex}`);
+
+  const clamped = Math.min(1, Math.max(0, alpha));
+  const byte = Math.round(clamped * 255)
+    .toString(16)
+    .padStart(2, '0');
+
+  return `#${m[1]}${byte}`;
+}
+
+/**
+ * Multiplies whatever alpha the token already has by `factor`.
+ *
+ * For ramping a token that is *already* translucent — `hairline-top` is cream at
+ * 10%, and a place wanting it at half strength means 5%, not 50%. Passing it
+ * through `withAlpha(t, 0.5)` would instead brighten it fivefold, which is the
+ * mistake this exists to make unavailable.
+ */
+export function scaleAlpha(hex: string, factor: number): string {
+  const m = HEX_RE.exec(hex.trim());
+  if (!m) throw new Error(`scaleAlpha: not a 6- or 8-digit hex color: ${hex}`);
+
+  const current = m[2] === undefined ? 1 : parseInt(m[2], 16) / 255;
+  return withAlpha(`#${m[1]}`, current * factor);
+}

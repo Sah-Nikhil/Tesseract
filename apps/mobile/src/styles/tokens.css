@@ -51,6 +51,12 @@
   --box-fill: #8080800d;
   --overlay: #00000059;
   --tint-foreground: #f5f5f5;
+  --surface-raised: #fcfcfc;
+  --surface-floating: #ffffff;
+  --hairline-top: #0000000d;
+  --hairline-bottom: #0000001a;
+  --bloom: #ffdfb5;
+  --glow-primary: #644a40;
   --shadow-sm: 0 1px 3px 0px #0000001a, 0 1px 2px -1px #0000001a;
   --shadow-md: 0 1px 3px 0px #0000001a, 0 2px 4px -1px #0000001a;
   --shadow-lg: 0 1px 3px 0px #0000001a, 0 4px 6px -1px #0000001a;
@@ -105,6 +111,12 @@
     --box-fill: #ffffff08;
     --overlay: #00000099;
     --tint-foreground: #f5f5f5;
+    --surface-raised: #1b1a18;
+    --surface-floating: #23211f;
+    --hairline-top: #ffe0c21a;
+    --hairline-bottom: #00000066;
+    --bloom: #ffe0c2;
+    --glow-primary: #ffe0c2;
     --shadow-sm: 0 1px 3px 0px #00000066, 0 1px 2px -1px #00000066;
     --shadow-md: 0 1px 3px 0px #00000073, 0 2px 4px -1px #00000073;
     --shadow-lg: 0 1px 3px 0px #00000099, 0 4px 6px -1px #00000099;
@@ -157,6 +169,12 @@
   --color-box-fill: var(--box-fill);
   --color-overlay: var(--overlay);
   --color-tint-foreground: var(--tint-foreground);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-floating: var(--surface-floating);
+  --color-hairline-top: var(--hairline-top);
+  --color-hairline-bottom: var(--hairline-bottom);
+  --color-bloom: var(--bloom);
+  --color-glow-primary: var(--glow-primary);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
