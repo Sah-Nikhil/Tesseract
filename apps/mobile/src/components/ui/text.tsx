@@ -15,6 +15,7 @@
 import type { ComponentProps } from 'react';
 
 import { Text as TWText } from '@/tw';
+import { cn } from '@/lib/cn';
 
 export type TextVariant =
   | 'display'
@@ -59,7 +60,11 @@ export type TextProps = ComponentProps<typeof TWText> & {
  *  hand-written size class is the thing this replaces — reach for a variant, or
  *  add one, rather than reopening the ad-hoc set. */
 export function Text({ variant = 'body', className, ...rest }: TextProps) {
-  return <TWText className={`${VARIANTS[variant]} ${className ?? ''}`} {...rest} />;
+  // `cn`, not template interpolation: a caller's `className` must beat the
+  // variant's own utilities, and CSS resolves that by stylesheet source order
+  // rather than by attribute order — so `text-[10px]` after `text-[11.5px]` is
+  // NOT reliably the winner without an explicit merge. See lib/cn.ts.
+  return <TWText className={cn(VARIANTS[variant], className)} {...rest} />;
 }
 
 /** The raw class string for a variant, for the two places that can't render a

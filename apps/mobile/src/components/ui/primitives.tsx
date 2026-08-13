@@ -3,6 +3,7 @@ import type React from 'react'
 import type { StyleProp, ViewStyle } from 'react-native'
 import { useTokens } from '@/hooks/use-tokens'
 import { View } from '@/tw'
+import { cn } from '@/lib/cn'
 import { PressableSurface } from './pressable-surface'
 import { Text } from './text'
 
@@ -99,7 +100,7 @@ export function EmptyState({
   // call now (it follows the theme), and a default parameter can't be one.
   const iconMuted = useIconMuted()
   return (
-    <View className={`items-center px-8 ${className ?? ''}`} style={style}>
+    <View className={cn('items-center px-8', className)} style={style}>
       <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-surface-raised">
         <Ionicons name={icon} size={iconSize} color={iconColor ?? iconMuted} />
       </View>

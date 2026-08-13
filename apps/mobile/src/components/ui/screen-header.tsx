@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View } from '@/tw';
+import { cn } from '@/lib/cn';
 import { useTokens } from '@/hooks/use-tokens';
 import { PressableSurface } from './pressable-surface';
 import { Text } from './text';
@@ -59,7 +60,7 @@ export function ScreenHeader({
 
   return (
     <View
-      className={`px-4 pb-3 ${className ?? ''}`}
+      className={cn('px-4 pb-3', className)}
       style={{ paddingTop: insets.top + 12 }}
     >
       {onBack ? (

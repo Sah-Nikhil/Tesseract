@@ -7,11 +7,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
 import type { Palette } from '@tesseract/shared';
 
-import { View, Text, Pressable, ScrollView, TextInput } from '@/tw';
+import { View, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
 import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
-import { useIconMuted } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
@@ -205,8 +207,6 @@ export default function NoteDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
-  const insets = useSafeAreaInsets();
-  const iconMuted = useIconMuted();
   const tokens = useTokens();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
 
@@ -271,23 +271,19 @@ export default function NoteDetailScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      {/* Root Stack is headerShown:false, so every screen owns its own top inset —
-          same `insets.top + 12` header as settings.tsx / search.tsx / browse.tsx. */}
-      <View
-        className="flex-row items-center px-4 pb-3 border-b border-border"
-        style={{ paddingTop: insets.top + 12 }}
-      >
-        <Pressable onPress={() => router.back()} className="mr-3" accessibilityLabel="Back" hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color={iconMuted} />
-        </Pressable>
-      </View>
-      <View className="px-4 pt-3 pb-1">
+      <Bloom height={0.3} />
+      {/* v0.24: the fourth hand-rolled `insets.top + 12` header, now the shared
+          ScreenHeader. The title is NOT passed to it — this screen's title is an
+          editable field, so the header carries only the back affordance and the
+          type, and the field below stays the thing you tap. */}
+      <ScreenHeader title="" eyebrow={TYPE_META[note.type].label} onBack={() => router.back()} />
+      <View className="px-4 pb-2">
         {/* A Custom Canvas's name lives in TWO places on the desktop (`objects.title`
             and `canvases.name`, written together by `rename_custom_canvas`). Mobile
             can only push the first, so an edit here would silently diverge the card
             title from the breadcrumb — render it read-only instead. */}
         {isCanvas ? (
-          <Text className="text-foreground text-xl font-semibold">{title || 'Untitled'}</Text>
+          <Text variant="title">{title || 'Untitled'}</Text>
         ) : (
           <TextInput
             value={title}
@@ -295,7 +291,10 @@ export default function NoteDetailScreen() {
             onBlur={() => void onTitleBlur()}
             placeholder="Untitled"
             placeholderTextColor={tokens['muted-foreground']}
-            className="text-foreground text-xl font-semibold"
+            cursorColor={tokens.primary}
+            selectionColor={tokens.primary}
+            className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
+            style={{ includeFontPadding: false }}
           />
         )}
       </View>

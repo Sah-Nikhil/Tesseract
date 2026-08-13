@@ -1,13 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Switch } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 
-import { View, Text, Pressable, ScrollView } from '@/tw';
-import { useIconMuted } from '@/components/ui/primitives';
+import { View, ScrollView } from '@/tw';
+import { Bloom } from '@/components/ui/bloom';
+import { Button } from '@/components/ui/button';
+import { Group, GroupRow } from '@/components/ui/group';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { Segmented } from '@/components/ui/segmented';
+import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
 import { formatMs, formatTimingLine, memoTotalMs } from '@/ai/pipelineTimings';
 import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
@@ -20,46 +24,31 @@ function formatBytes(bytes: number): string {
 }
 
 // v0.15.1: desktop parity — Settings.tsx's AppearanceSection (light/dark/system
-// ToggleGroup). No ToggleGroup primitive exists on mobile and one isn't worth
-// vendoring for a single use, so this is the same Pressable+Text pill idiom as
-// ModelRow's buttons above (bg-primary selected / bg-muted idle). Wired
-// straight to useThemePreference() — persistence, Appearance.setColorScheme,
-// and OS-follow are all already handled inside that hook.
-const APPEARANCE_OPTIONS: { value: ThemePreference; label: string; icon: 'phone-portrait-outline' | 'sunny-outline' | 'moon-outline' }[] = [
-  { value: 'system', label: 'System', icon: 'phone-portrait-outline' },
-  { value: 'light', label: 'Light', icon: 'sunny-outline' },
-  { value: 'dark', label: 'Dark', icon: 'moon-outline' },
+// ToggleGroup). Wired straight to useThemePreference() — persistence,
+// Appearance.setColorScheme, and OS-follow are all handled inside that hook.
+//
+// v0.24: was three hand-rolled pills swapping bg-primary for bg-muted. It is the
+// shared `Segmented` now, which is the same control Browse uses — a hard fill swap
+// gave no sense that the three options were positions of one thing.
+const APPEARANCE_OPTIONS: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ];
 
 function AppearanceSection() {
   const { preference, setPreference } = useThemePreference();
-  const tokens = useTokens();
-  const iconMuted = useIconMuted();
 
   return (
-    <>
-      <Text className="text-foreground font-semibold mt-4 mb-1">Appearance</Text>
-      <Text className="text-muted-foreground text-xs mb-2">
-        Theme for the whole app. System follows the phone&apos;s light/dark setting.
-      </Text>
-      <View className="flex-row gap-3 mb-4">
-        {APPEARANCE_OPTIONS.map((opt) => {
-          const selected = preference === opt.value;
-          return (
-            <Pressable
-              key={opt.value}
-              onPress={() => setPreference(opt.value)}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              className={`flex-row items-center gap-1.5 rounded-full px-3 py-1.5 ${selected ? 'bg-primary' : 'bg-muted'}`}
-            >
-              <Ionicons name={opt.icon} size={14} color={selected ? tokens['primary-foreground'] : iconMuted} />
-              <Text className={`text-sm ${selected ? 'text-primary-foreground' : 'text-foreground'}`}>{opt.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </>
+    <Group
+      label="Appearance"
+      footnote="System follows the phone's light/dark setting."
+      className="mb-6"
+    >
+      <GroupRow>
+        <Segmented options={APPEARANCE_OPTIONS} value={preference} onChange={setPreference} />
+      </GroupRow>
+    </Group>
   );
 }
 
@@ -67,6 +56,10 @@ function AppearanceSection() {
 // download button per slot) with the mobile-specific Wi-Fi-only-by-default toggle
 // (IMPLEMENTATION_PLAN §v0.5 note). Reached from the Capture Stream's voice-memo
 // bubble ("Tap to set up transcription", D8) or directly via /settings.
+//
+// NOTE for v0.23: this row's Remove action is load-bearing beyond tidiness — the
+// planned Qwen3-1.7B → Qwen3-0.6B swap keeps the old descriptor as a removable
+// legacy entry so the 1.8GB can actually be reclaimed. Do not simplify Remove away.
 function ModelRow({
   status,
   onInstall,
@@ -79,94 +72,132 @@ function ModelRow({
   onRemove: () => void;
 }) {
   const label = status.descriptor.key === 'whisperTurbo' ? 'Whisper (transcription)' : 'Qwen3-1.7B (drafting)';
+  const tokens = useTokens();
+
   return (
-    <View className="border-b border-border py-4">
-      <Text className="text-foreground font-medium">{label}</Text>
-      <Text className="text-muted-foreground text-xs mt-0.5">
+    <GroupRow>
+      <View className="flex-row items-center justify-between">
+        <Text variant="bodyStrong" className="flex-1">
+          {label}
+        </Text>
+        {status.downloaded ? (
+          <View
+            className="rounded-full px-2 py-0.5"
+            style={{ backgroundColor: withAlpha(tokens.success, 0.16) }}
+          >
+            <Text variant="caption" className="font-semibold" style={{ color: tokens.success }}>
+              Installed
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <Text variant="caption" className="mt-0.5">
         {status.downloaded
-          ? `Installed — ${formatBytes(status.sizeBytes)}`
+          ? formatBytes(status.sizeBytes)
           : status.downloading
             ? `Downloading… ${Math.round(status.fraction * 100)}%`
             : `Not installed — ~${formatBytes(status.descriptor.approxBytes)}`}
       </Text>
-      {status.error && <Text className="text-destructive text-xs mt-1">{status.error}</Text>}
-      <View className="flex-row gap-3 mt-2">
+
+      {/* A real progress bar rather than a percentage buried in a sentence: this
+          is a 500MB-2GB download over a phone connection, and the one question
+          while it runs is whether it is still moving. */}
+      {status.downloading ? (
+        <View className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
+          <View
+            className="h-full rounded-full bg-primary"
+            style={{ width: `${Math.max(2, Math.round(status.fraction * 100))}%` }}
+          />
+        </View>
+      ) : null}
+
+      {status.error ? (
+        <View
+          className="mt-2 rounded-xl p-2.5"
+          style={{ backgroundColor: tokens['danger-subtle'] }}
+        >
+          <Text variant="caption" style={{ color: tokens.destructive }}>
+            {status.error}
+          </Text>
+        </View>
+      ) : null}
+
+      <View className="mt-2.5 flex-row gap-2">
         {!status.downloaded && !status.downloading && (
-          <Pressable onPress={() => onInstall()} className="bg-primary rounded-full px-3 py-1.5">
-            <Text className="text-primary-foreground text-sm">Download</Text>
-          </Pressable>
+          <Button label="Download" icon="cloud-download-outline" size="sm" onPress={() => onInstall()} />
         )}
         {!status.downloaded && !status.downloading && status.error?.includes('Wi-Fi') && (
-          <Pressable onPress={() => onInstall(true)} className="bg-muted rounded-full px-3 py-1.5">
-            <Text className="text-foreground text-sm">Download anyway</Text>
-          </Pressable>
+          <Button label="Download anyway" size="sm" variant="ghost" onPress={() => onInstall(true)} />
         )}
-        {status.downloading && (
-          <Pressable onPress={onAbort} className="bg-muted rounded-full px-3 py-1.5">
-            <Text className="text-foreground text-sm">Abort</Text>
-          </Pressable>
-        )}
+        {status.downloading && <Button label="Abort" size="sm" variant="ghost" onPress={onAbort} />}
         {status.downloaded && (
-          <Pressable onPress={onRemove} className="bg-muted rounded-full px-3 py-1.5">
-            <Text className="text-foreground text-sm">Delete</Text>
-          </Pressable>
+          <Button label="Delete" icon="trash-outline" size="sm" variant="destructive" onPress={onRemove} />
         )}
       </View>
-    </View>
+    </GroupRow>
   );
 }
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const iconMuted = useIconMuted();
+  const tokens = useTokens();
   const { models, install, abort, remove, wifiOnly, setWifiOnly } = useModels();
 
   return (
-    <ScrollView className="flex-1 bg-background">
-      <View
-        className="flex-row items-center px-4 pb-3 border-b border-border"
-        style={{ paddingTop: insets.top + 12 }}
-      >
-        <Pressable onPress={() => router.back()} className="mr-3" accessibilityLabel="Back" hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color={iconMuted} />
-        </Pressable>
-        <Text className="text-foreground text-lg font-semibold">Settings</Text>
-      </View>
+    <View className="flex-1 bg-background">
+      <Bloom />
+      <ScreenHeader title="Settings" onBack={() => router.back()} />
 
-      <View className="px-4">
+      <ScrollView
+        className="flex-1"
+        contentContainerClassName="px-4 pb-16 pt-1"
+        showsVerticalScrollIndicator={false}
+      >
         <AppearanceSection />
 
-        <Text className="text-foreground font-semibold mt-6 mb-1">Voice memo models</Text>
-        <Text className="text-muted-foreground text-xs mb-2">
-          On-device transcription and drafting (v0.12) — both run locally, nothing leaves the phone.
-        </Text>
-        {models.map((status) => (
-          <ModelRow
-            key={status.descriptor.key}
-            status={status}
-            onInstall={(allowCellular) => install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular)}
-            onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
-            onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
-          />
-        ))}
+        <Group
+          label="Voice memo models"
+          footnote="Transcription and drafting both run on this phone — nothing leaves the device."
+          className="mb-6"
+        >
+          {models.map((status) => (
+            <ModelRow
+              key={status.descriptor.key}
+              status={status}
+              onInstall={(allowCellular) => install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular)}
+              onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
+              onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
+            />
+          ))}
 
-        <View className="flex-row items-center justify-between py-4">
-          <View className="flex-1 pr-3">
-            <Text className="text-foreground font-medium">Wi-Fi-only downloads</Text>
-            <Text className="text-muted-foreground text-xs mt-0.5">
-              These models are 500MB-2GB — off allows cellular by default.
-            </Text>
-          </View>
-          <Switch value={wifiOnly} onValueChange={(v) => void setWifiOnly(v)} />
-        </View>
+          <GroupRow>
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 pr-3">
+                <Text variant="bodyStrong">Wi-Fi-only downloads</Text>
+                <Text variant="caption" className="mt-0.5">
+                  These models are 500MB-2GB — off allows cellular.
+                </Text>
+              </View>
+              {/* Switch is imported raw from react-native, so it takes `style` and
+                  explicit colour props — a className here would be silently
+                  dropped, and its stock Android green is off-palette. */}
+              <Switch
+                value={wifiOnly}
+                onValueChange={(v) => void setWifiOnly(v)}
+                trackColor={{ false: tokens.muted, true: withAlpha(tokens.primary, 0.45) }}
+                thumbColor={wifiOnly ? tokens.primary : tokens['muted-foreground']}
+                ios_backgroundColor={tokens.muted}
+              />
+            </View>
+          </GroupRow>
+        </Group>
 
         <PipelineTimingsSection />
 
-        <Text className="text-foreground font-semibold mt-6 mb-1">About</Text>
-        <UpdatesRow />
-      </View>
-    </ScrollView>
+        <UpdatesSection />
+      </ScrollView>
+    </View>
   );
 }
 
@@ -189,62 +220,78 @@ function PipelineTimingsSection() {
   const latestTotal = latestMemoId ? memoTotalMs(timings, latestMemoId) : 0;
 
   return (
-    <View>
-      <Text className="text-foreground font-semibold mt-6 mb-1">Pipeline timings</Text>
-      <Text className="text-muted-foreground text-xs mb-2">
-        How long each step of the last few voice memos took. Load is the model file
-        becoming a usable context; compute is the inference itself.
-      </Text>
-
+    <Group
+      label="Pipeline timings"
+      footnote="Load is the model file becoming a usable context; compute is the inference itself."
+      className="mb-6"
+    >
       {timings.length === 0 ? (
-        <Text className="text-muted-foreground text-xs py-3">
-          Nothing recorded yet — transcribe a voice memo.
-        </Text>
+        <GroupRow>
+          <Text variant="caption">Nothing recorded yet — transcribe a voice memo.</Text>
+        </GroupRow>
       ) : (
-        <>
-          <Text className="text-foreground text-sm mb-2">
-            Last memo, both steps: {formatMs(latestTotal)}
+        <GroupRow>
+          {/* The headline number, at display weight. This section exists to answer
+              one question — how long did the last memo take — and the previous
+              layout buried that answer in a sentence above forty log lines. */}
+          <Text variant="overline">Last memo, both steps</Text>
+          <Text variant="title" className="mb-3 mt-0.5">
+            {formatMs(latestTotal)}
           </Text>
+
           {timings.map((t) => (
-            <View key={`${t.memoId}-${t.step}-${t.finishedAt}`} className="py-1.5 border-b border-border">
-              <Text className="text-muted-foreground text-xs">{formatTimingLine(t)}</Text>
+            <View
+              key={`${t.memoId}-${t.step}-${t.finishedAt}`}
+              className="border-t border-hairline-bottom py-1.5"
+            >
+              <Text variant="mono">{formatTimingLine(t)}</Text>
             </View>
           ))}
-          <Pressable onPress={clearTimings} className="self-start bg-muted rounded-full px-3 py-1.5 mt-3">
-            <Text className="text-foreground text-sm">Clear timings</Text>
-          </Pressable>
-        </>
+
+          <Button
+            label="Clear timings"
+            size="sm"
+            variant="ghost"
+            onPress={clearTimings}
+            className="mt-3"
+          />
+        </GroupRow>
       )}
-    </View>
+    </Group>
   );
 }
 
 // ADR-0018: manual update check — GitHub release (new APK) first, then OTA patch.
-function UpdatesRow() {
+function UpdatesSection() {
   const [checking, setChecking] = useState(false);
   const version = Constants.expoConfig?.version ?? '0.0.0';
+
   return (
-    <View className="flex-row items-center justify-between py-4">
-      <View className="flex-1 pr-3">
-        <Text className="text-foreground font-medium">Tesseract v{version}</Text>
-        <Text className="text-muted-foreground text-xs mt-0.5">
-          Updates install over the current app — no need to reinstall for most releases.
-        </Text>
-      </View>
-      <Pressable
-        disabled={checking}
-        onPress={async () => {
-          setChecking(true);
-          try {
-            await checkForUpdatesManual();
-          } finally {
-            setChecking(false);
-          }
-        }}
-        className="bg-muted rounded-full px-3 py-1.5"
-      >
-        <Text className="text-foreground text-sm">{checking ? 'Checking…' : 'Check for updates'}</Text>
-      </Pressable>
-    </View>
+    <Group label="About" className="mb-6">
+      <GroupRow>
+        <View className="flex-row items-center justify-between">
+          <View className="flex-1 pr-3">
+            <Text variant="bodyStrong">Tesseract v{version}</Text>
+            <Text variant="caption" className="mt-0.5">
+              Updates install over the current app — no need to reinstall for most releases.
+            </Text>
+          </View>
+          <Button
+            label={checking ? 'Checking…' : 'Check'}
+            size="sm"
+            variant="ghost"
+            disabled={checking}
+            onPress={async () => {
+              setChecking(true);
+              try {
+                await checkForUpdatesManual();
+              } finally {
+                setChecking(false);
+              }
+            }}
+          />
+        </View>
+      </GroupRow>
+    </Group>
   );
 }

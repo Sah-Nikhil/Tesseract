@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 
-import { Text, View } from '@/tw';
+import { View } from '@/tw';
+import { cn } from '@/lib/cn';
+import { Text } from './text';
 import { useIconMuted, type IoniconName } from './primitives';
 
 // RN port of shadcn/ui's chat Marker — labeled separators (day boundaries) and
@@ -21,19 +23,22 @@ export function Marker({
 }) {
   const iconMuted = useIconMuted();
   const content = (
-    <View className="flex-row items-center gap-1.5">
+    // v0.24: the day label sits in a small raised chip rather than floating bare
+    // between two rules. In an inverted stream of cards, an unbacked label reads
+    // as a stray line of text belonging to the bubble above it.
+    <View className="flex-row items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1">
       {icon ? <Ionicons name={icon} size={12} color={iconMuted} /> : null}
-      <Text className="text-muted-foreground text-xs font-medium">{label}</Text>
+      <Text variant="overline">{label}</Text>
     </View>
   );
   if (!separator) {
-    return <View className={`items-center py-1.5 ${className ?? ''}`}>{content}</View>;
+    return <View className={cn('items-center py-1.5', className)}>{content}</View>;
   }
   return (
-    <View className={`flex-row items-center gap-3 py-2 ${className ?? ''}`}>
-      <View className="flex-1 h-px bg-border" />
+    <View className={cn('flex-row items-center gap-3 py-3', className)}>
+      <View className="h-px flex-1 bg-hairline-bottom" />
       {content}
-      <View className="flex-1 h-px bg-border" />
+      <View className="h-px flex-1 bg-hairline-bottom" />
     </View>
   );
 }

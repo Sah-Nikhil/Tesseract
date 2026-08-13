@@ -1,16 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { AudioPlayer } from '@/components/ui/audio-player';
-import { useIconMuted } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { Surface } from '@/components/ui/surface';
+import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { flattenTiptap } from '@/db/flatten';
 import { getObject } from '@/db/queries';
 import { TYPE_META } from '@/lib/object-display';
-import { Pressable, ScrollView, Text, View } from '@/tw';
+import { ScrollView, View } from '@/tw';
 
 /**
  * v0.20.8 — a Voice Memo's detail screen: play the recording, read the transcript.
@@ -30,8 +31,6 @@ import { Pressable, ScrollView, Text, View } from '@/tw';
 export default function MemoViewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const iconMuted = useIconMuted();
 
   const { data: memo } = useQuery({
     queryKey: ['note', id], // same key as the note screen — one cached row, not two
@@ -58,27 +57,29 @@ export default function MemoViewScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      {/* Root Stack is headerShown:false — same `insets.top + 12` header as /note/[id]. */}
-      <View
-        className="flex-row items-center px-4 pb-3 border-b border-border"
-        style={{ paddingTop: insets.top + 12 }}
-      >
-        <Pressable onPress={() => router.back()} className="mr-3" accessibilityLabel="Back" hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color={iconMuted} />
-        </Pressable>
-      </View>
+      <Bloom />
+      {/* v0.24: was one of four hand-rolled `insets.top + 12` headers with a bare
+          `arrow-back` glyph and a hard bottom border. All four are `ScreenHeader`
+          now — the root Stack is still headerShown:false. */}
+      <ScreenHeader
+        eyebrow={TYPE_META.voice_memo.label}
+        title={title}
+        onBack={() => router.back()}
+      />
 
-      <ScrollView className="flex-1 px-4 py-3">
-        <View className="flex-row items-center gap-2 mb-1">
-          <Ionicons name={TYPE_META.voice_memo.icon} size={14} color={iconMuted} />
-          <Text className="text-muted-foreground text-xs">{TYPE_META.voice_memo.label}</Text>
-        </View>
-        <Text className="text-foreground text-xl font-semibold mb-4">{title}</Text>
+      <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16">
+        <Surface className="mb-6">
+          <View className="p-4">
+            <AudioPlayer uri={audioUri} durationMs={memo?.durationMs ?? null} />
+          </View>
+        </Surface>
 
-        <AudioPlayer uri={audioUri} durationMs={memo?.durationMs ?? null} />
-
-        <Text className="text-muted-foreground text-xs mt-6 mb-1">Transcript</Text>
-        <Text className="text-foreground" selectable>
+        <Text variant="overline" className="mb-2">
+          Transcript
+        </Text>
+        {/* Read-only on purpose — see the header comment. Selectable, because the
+            transcript is the one thing on this screen worth copying out. */}
+        <Text variant="body" className="leading-[23px]" selectable>
           {transcript || 'No transcript yet — it appears once the memo has been transcribed.'}
         </Text>
       </ScrollView>

@@ -2,12 +2,17 @@ import { useState } from 'react';
 import { FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import type { TesseractObject } from '@tesseract/shared';
 
-import { View, Text, Pressable } from '@/tw';
-import { useIconMuted } from '@/components/ui/primitives';
+import { View } from '@/tw';
+import { EmptyState, useIconMuted } from '@/components/ui/primitives';
+import { Bloom } from '@/components/ui/bloom';
+import { PressableSurface } from '@/components/ui/pressable-surface';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { Segmented } from '@/components/ui/segmented';
+import { Surface } from '@/components/ui/surface';
+import { Text } from '@/components/ui/text';
 import {
   RenameTitleDialog,
   renameTargetFor,
@@ -26,20 +31,50 @@ import {
 
 type Mode = 'folders' | 'tags';
 
-function FolderRow({ collection, onPress }: { collection: CollectionWithCount; onPress: () => void }) {
+const MODES = [
+  { value: 'folders' as const, label: 'Folders' },
+  { value: 'tags' as const, label: 'Tags' },
+];
+
+function FolderRow({
+  collection,
+  onPress,
+  divider,
+}: {
+  collection: CollectionWithCount;
+  onPress: () => void;
+  divider: boolean;
+}) {
   const iconMuted = useIconMuted();
   return (
-    <Pressable onPress={onPress} className="flex-row items-center justify-between px-4 py-3 border-b border-border">
-      <View className="flex-row items-center gap-2">
-        <Ionicons
-          name={collection.createdBy === 'user' ? 'person-outline' : 'sparkles-outline'}
-          size={16}
-          color={iconMuted}
-        />
-        <Text className="text-foreground">{collection.name}</Text>
-      </View>
-      <Text className="text-muted-foreground text-sm">{collection.memberCount}</Text>
-    </Pressable>
+    <View>
+      {divider ? <View className="ml-4 h-px bg-hairline-bottom" /> : null}
+      <PressableSurface
+        onPress={onPress}
+        accessibilityLabel={collection.name}
+        className="flex-row items-center justify-between px-4 py-3.5"
+      >
+        <View className="flex-1 flex-row items-center gap-2.5">
+          <Ionicons
+            // A Collection the user made vs one Sync proposed — the distinction
+            // is worth keeping visible, it's the difference between your filing
+            // and the machine's guess (ADR-0024).
+            name={collection.createdBy === 'user' ? 'person-outline' : 'sparkles-outline'}
+            size={17}
+            color={iconMuted}
+          />
+          <Text variant="bodyStrong" numberOfLines={1} className="flex-1">
+            {collection.name}
+          </Text>
+        </View>
+        <View className="ml-2 rounded-full bg-muted px-2 py-0.5">
+          <Text variant="caption" className="font-semibold">
+            {collection.memberCount}
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={iconMuted} style={{ marginLeft: 6 }} />
+      </PressableSurface>
+    </View>
   );
 }
 
@@ -48,25 +83,36 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   return (
     <>
-      <FlatList
-        data={objects}
-        keyExtractor={(o) => o.id}
-        renderItem={({ item }) => (
-          // Long-press renames (v0.16.1), same gesture as the Timeline's rows.
-          // v0.20.8: every type opens now — `openRouteFor` fans out to the photo
-          // viewer, the memo screen or the general detail screen.
-          <ObjectRow
-            object={item}
-            onPress={() => router.push(openRouteFor(item.type, item.id))}
-            onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
-          />
-        )}
-        ListEmptyComponent={
-          <View className="items-center justify-center py-16">
-            <Text className="text-muted-foreground">Nothing here.</Text>
-          </View>
-        }
-      />
+      <Surface fill className="mx-4 mb-3 mt-1">
+        <FlatList
+          data={objects}
+          keyExtractor={(o) => o.id}
+          contentContainerStyle={
+            objects.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
+          }
+          // The list is inside a card, and tapping a row navigates — so a tap
+          // that lands between rows should not be swallowed by the scroll view.
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item, index }) => (
+            // Long-press renames (v0.16.1), same gesture as the Timeline's rows.
+            // v0.20.8: every type opens now — `openRouteFor` fans out to the photo
+            // viewer, the memo screen or the general detail screen.
+            <ObjectRow
+              object={item}
+              divider={index > 0}
+              onPress={() => router.push(openRouteFor(item.type, item.id))}
+              onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
+            />
+          )}
+          ListEmptyComponent={
+            <EmptyState
+              icon="folder-open-outline"
+              message="Nothing filed here yet"
+              hint="Objects land in a Collection when you file them, or when Sync proposes it on the desktop."
+            />
+          }
+        />
+      </Surface>
       <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
     </>
   );
@@ -74,12 +120,15 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
 
 // v0.11 D9/§5.5: Folder view works fully (Collections + counts are synced). Tag
 // view is vocabulary-only this phase — no bulk tag↔object membership sync exists
-// yet (see KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go until a
-// later phase adds it.
+// yet (see KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go.
+//
+// v0.24: that inertness is now *stated* rather than merely true. A tag row used to
+// be styled identically to a folder row — same padding, same divider, same weight —
+// while doing nothing on tap, which made it read as a broken button. It now has no
+// chevron, no press feedback, sits at reduced emphasis, and the list carries a
+// footnote saying where tags do work. Nothing about the data changed; this is the
+// screen no longer lying about what it can do.
 export default function BrowseScreen() {
-  const insets = useSafeAreaInsets();
-  // Hoisted: one of the two uses below is inside a FlatList renderItem callback,
-  // where a hook call would break the Rules of Hooks.
   const iconMuted = useIconMuted();
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
@@ -117,20 +166,15 @@ export default function BrowseScreen() {
   if (openCollection) {
     return (
       <View className="flex-1 bg-background">
-        <View
-          className="flex-row items-center px-4 pb-3 border-b border-border"
-          style={{ paddingTop: insets.top + 12 }}
-        >
-          <Pressable
-            onPress={() => setOpenCollection(null)}
-            className="flex-row items-center pr-3"
-            accessibilityLabel="Back"
-          >
-            <Ionicons name="chevron-back" size={20} color={iconMuted} />
-            <Text className="text-primary">Back</Text>
-          </Pressable>
-          <Text className="text-foreground font-semibold">{openCollection.name}</Text>
-        </View>
+        <Bloom />
+        {/* v0.24: the drill-in used its own hand-rolled header with a chevron AND
+            the word "Back" — the only place in the app that spelled it out. It is
+            the shared ScreenHeader now, like every other pushed screen. */}
+        <ScreenHeader
+          eyebrow="Collection"
+          title={openCollection.name}
+          onBack={() => setOpenCollection(null)}
+        />
         <MemberList objects={members} />
       </View>
     );
@@ -138,51 +182,84 @@ export default function BrowseScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row px-4 pb-2 gap-2" style={{ paddingTop: insets.top + 12 }}>
-        <Pressable
-          onPress={() => setMode('folders')}
-          className={`px-3 py-1.5 rounded-full ${mode === 'folders' ? 'bg-primary' : 'bg-muted'}`}
-        >
-          <Text className={mode === 'folders' ? 'text-primary-foreground' : 'text-foreground'}>Folders</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setMode('tags')}
-          className={`px-3 py-1.5 rounded-full ${mode === 'tags' ? 'bg-primary' : 'bg-muted'}`}
-        >
-          <Text className={mode === 'tags' ? 'text-primary-foreground' : 'text-foreground'}>Tags</Text>
-        </Pressable>
+      <Bloom />
+      <ScreenHeader eyebrow="Your filing" title="Browse" variant="hero" />
+
+      <View className="px-4 pb-3 pt-1">
+        <Segmented options={MODES} value={mode} onChange={setMode} />
       </View>
 
       {mode === 'folders' ? (
-        <FlatList
-          data={collections}
-          keyExtractor={(c) => c.id}
-          ListHeaderComponent={
-            <FolderRow
-              collection={{ id: '', name: 'Unfiled', createdBy: 'user', createdAt: 0, canvasBox: null, memberCount: unfiled }}
-              onPress={() => setOpenCollection({ id: null, name: 'Unfiled' })}
-            />
-          }
-          renderItem={({ item }) => (
-            <FolderRow collection={item} onPress={() => setOpenCollection({ id: item.id, name: item.name })} />
-          )}
-        />
+        <Surface fill className="mx-4 mb-3">
+          <FlatList
+            data={collections}
+            keyExtractor={(c) => c.id}
+            ListHeaderComponent={
+              // "Unfiled" is a real destination, not a placeholder: it is every
+              // Object with a NULL primary_collection_id, which is where a capture
+              // lives until it is filed.
+              <FolderRow
+                collection={{
+                  id: '',
+                  name: 'Unfiled',
+                  createdBy: 'user',
+                  createdAt: 0,
+                  canvasBox: null,
+                  memberCount: unfiled,
+                }}
+                onPress={() => setOpenCollection({ id: null, name: 'Unfiled' })}
+                divider={false}
+              />
+            }
+            renderItem={({ item }) => (
+              <FolderRow
+                collection={item}
+                onPress={() => setOpenCollection({ id: item.id, name: item.name })}
+                // Always true: the "Unfiled" header row is above every item, so
+                // even index 0 needs a rule separating it from that.
+                divider
+              />
+            )}
+          />
+        </Surface>
       ) : (
-        <FlatList
-          data={tags}
-          keyExtractor={(t) => t.id}
-          renderItem={({ item }) => (
-            <View className="flex-row items-center gap-2 px-4 py-3 border-b border-border">
-              <Ionicons name="pricetag-outline" size={16} color={iconMuted} />
-              <Text className="text-foreground">{item.name}</Text>
-            </View>
-          )}
-          ListEmptyComponent={
-            <View className="items-center justify-center py-16">
-              <Text className="text-muted-foreground">No tags yet.</Text>
-            </View>
-          }
-        />
+        <View className="mx-4 mb-3 flex-1">
+          <Surface fill>
+            <FlatList
+              data={tags}
+              keyExtractor={(t) => t.id}
+              contentContainerStyle={
+                tags.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
+              }
+              renderItem={({ item, index }) => (
+                <View>
+                  {index > 0 ? <View className="ml-4 h-px bg-hairline-bottom" /> : null}
+                  {/* Deliberately a View, not a Pressable: there is nothing to
+                      navigate to. No chevron and no press feedback, so the row
+                      does not offer an interaction it cannot honour. */}
+                  <View className="flex-row items-center gap-2.5 px-4 py-3">
+                    <Ionicons name="pricetag-outline" size={16} color={iconMuted} />
+                    <Text variant="body" className="text-muted-foreground">
+                      {item.name}
+                    </Text>
+                  </View>
+                </View>
+              )}
+              ListEmptyComponent={
+                <EmptyState
+                  icon="pricetag-outline"
+                  message="No tags yet"
+                  hint="Tags arrive from the desktop — filing an Object into a Collection stamps that Collection's name as a Tag."
+                />
+              }
+            />
+          </Surface>
+          {tags.length > 0 ? (
+            <Text variant="caption" className="ml-1 mt-2">
+              Your Tag vocabulary. Filtering by Tag lives on the desktop for now.
+            </Text>
+          ) : null}
+        </View>
       )}
     </View>
   );

@@ -25,6 +25,7 @@ import type { ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 
 import { View } from '@/tw';
+import { cn } from '@/lib/cn';
 import { useTokens } from '@/hooks/use-tokens';
 import type { IoniconName } from './primitives';
 import { PressableSurface } from './pressable-surface';
@@ -104,7 +105,7 @@ export function Button({
       // Small targets need less travel: 0.97 on a 32px control is a jitter, not
       // a press.
       scaleTo={size === 'sm' ? 0.94 : 0.97}
-      className={`flex-row items-center justify-center ${s.frame} ${v.frame} ${block ? 'w-full' : 'self-start'} ${className ?? ''}`}
+      className={cn('flex-row items-center justify-center', s.frame, v.frame, block ? 'w-full' : 'self-start', className)}
       style={{ borderRadius: RADIUS.pill, opacity: disabled ? 0.45 : 1 }}
     >
       {icon ? <Ionicons name={icon} size={s.icon} color={iconColor} /> : null}

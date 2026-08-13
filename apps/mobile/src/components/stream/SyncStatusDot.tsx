@@ -1,8 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, Modal } from 'react-native';
+import { Easing } from 'react-native';
+import {
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { View, Text, Pressable } from '@/tw';
+import { View, Pressable } from '@/tw';
+import { Animated } from '@/tw/animated';
+import { Button } from '@/components/ui/button';
+import { Sheet } from '@/components/ui/sheet';
+import { Text } from '@/components/ui/text';
+import { useTokens } from '@/hooks/use-tokens';
+import type { Palette } from '@tesseract/shared';
 import { getDb } from '@/db';
 import { countPendingBreakdown } from '@/db/queries';
 import { getLastSyncInfo, runSync } from '@/api/sync';
@@ -24,6 +38,18 @@ const DOT_CLASS: Record<SyncHealth, string> = {
   pending: 'bg-warn',
   ok: 'bg-success',
   never: 'bg-muted-foreground',
+};
+
+/** The same five colours as `DOT_CLASS`, as palette KEYS rather than Tailwind
+ *  classes. `shadowColor` is a JS-side prop and cannot read a CSS variable, so the
+ *  glow has to come through `useTokens()` — this map exists purely so the class and
+ *  the glow can never name different colours (ADR-0017: no hex in a component). */
+const DOT_TOKEN: Record<SyncHealth, keyof Palette> = {
+  syncing: 'info',
+  failed: 'destructive',
+  pending: 'warn',
+  ok: 'success',
+  never: 'muted-foreground',
 };
 
 const DOT_SIZE = 10;
@@ -93,48 +119,60 @@ export function SyncStatusDot() {
 
 /** Breathes only while syncing — a moving dot is how "working" reads at 10px, and
  *  a *static* blue dot is indistinguishable from a static green one at a glance.
- *  Every other state is deliberately still. */
+ *  Every other state is deliberately still.
+ *
+ *  v0.24 (ADR-0036): ported from RN's legacy `Animated` to reanimated, and the dot
+ *  now GLOWS in its own health colour rather than only changing opacity. At 10px a
+ *  flat disc on a near-black ground is barely a status indicator; the halo is what
+ *  makes it legible at a glance, which is the entire job of this component.
+ *
+ *  `useDerivedValue` rather than assigning `progress.value` inside an effect:
+ *  mutating a shared value that was passed to a hook as a dependency is a React
+ *  Compiler **error** here (`react-hooks/immutability`). Deriving avoids the
+ *  mutation. The legacy `Animated.Value` version got away with it only because
+ *  `setValue()` is a method call rather than a property assignment. */
 function PulsingDot({ health }: { health: SyncHealth }) {
-  // Lazy `useState`, not `useRef(new Animated.Value(1)).current` — reading a ref
-  // during render is an error under the React Compiler (`reactCompiler: true` in
-  // app.json), and the initialiser form gives the same create-once semantics.
-  const [pulse] = useState(() => new Animated.Value(1));
+  const tokens = useTokens();
+  const reduceMotion = useReducedMotion();
   const syncing = health === 'syncing';
+  const glow = tokens[DOT_TOKEN[health]];
 
-  useEffect(() => {
-    if (!syncing) {
-      pulse.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 0.3,
-          duration: 600,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 600,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]),
+  const progress = useDerivedValue(() => {
+    if (!syncing || reduceMotion) return withTiming(1, { duration: 180 });
+    return withRepeat(
+      withSequence(
+        withTiming(0.3, { duration: 600, easing: Easing.inOut(Easing.ease) }),
+        withTiming(1, { duration: 600, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
     );
-    loop.start();
-    return () => {
-      loop.stop();
-    };
-  }, [syncing, pulse]);
+  }, [syncing, reduceMotion]);
+
+  const style = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    // A touch of scale with the fade: at 10px, opacity alone is a subtle change,
+    // and the pair reads unmistakably as a pulse.
+    transform: [{ scale: 0.86 + progress.value * 0.14 }],
+  }));
 
   return (
-    <Animated.View style={{ opacity: pulse }}>
-      <View
-        className={`rounded-full ${DOT_CLASS[health]}`}
-        style={{ width: DOT_SIZE, height: DOT_SIZE }}
-      />
-    </Animated.View>
+    <Animated.View
+      style={[
+        style,
+        {
+          width: DOT_SIZE,
+          height: DOT_SIZE,
+          borderRadius: DOT_SIZE / 2,
+          shadowColor: glow,
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.9,
+          shadowRadius: 6,
+          elevation: 4,
+        },
+      ]}
+      className={`rounded-full ${DOT_CLASS[health]}`}
+    />
   );
 }
 
@@ -183,85 +221,65 @@ function SyncDetailSheet({
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      {/* Tapping the scrim closes; the card swallows the press so a tap inside
-          doesn't fall through to it. */}
-      <Pressable className="flex-1 items-center justify-center px-6 bg-overlay" onPress={onClose}>
-        <Pressable
-          className="w-full rounded-2xl bg-card border border-border p-4"
-          onPress={() => {
-            /* absorb */
-          }}
-        >
-          <View className="flex-row items-center gap-2 mb-3">
-            <PulsingDot health={health} />
-            <Text className="text-foreground text-base font-semibold">
-              {syncHealthLabel(health)}
-            </Text>
-          </View>
+    <Sheet open onClose={onClose}>
+      <View className="mb-4 flex-row items-center gap-2.5">
+        <PulsingDot health={health} />
+        <Text variant="heading">{syncHealthLabel(health)}</Text>
+      </View>
 
-          <DetailRow
-            label="Last attempt"
-            value={last.at === null ? 'Never' : formatAgo(last.at, now)}
-          />
-          <DetailRow
-            label="Waiting to upload"
-            value={pendingCount === 0 ? 'Nothing' : `${pendingCount} item${pendingCount === 1 ? '' : 's'}`}
-          />
-          {pendingCount > 0 ? (
-            <DetailRow
-              label=""
-              value={`${pending.objects} note${pending.objects === 1 ? '' : 's'} · ${pending.attachments} file${pending.attachments === 1 ? '' : 's'}`}
-              muted
-            />
-          ) : null}
+      <DetailRow label="Last attempt" value={last.at === null ? 'Never' : formatAgo(last.at, now)} />
+      <DetailRow
+        label="Waiting to upload"
+        value={pendingCount === 0 ? 'Nothing' : `${pendingCount} item${pendingCount === 1 ? '' : 's'}`}
+      />
+      {pendingCount > 0 ? (
+        <DetailRow
+          label=""
+          value={`${pending.objects} note${pending.objects === 1 ? '' : 's'} · ${pending.attachments} file${pending.attachments === 1 ? '' : 's'}`}
+          muted
+        />
+      ) : null}
 
-          {failed ? (
-            <View className="mt-3 rounded-lg bg-danger-subtle p-3">
-              <Text className="text-destructive text-xs font-semibold mb-1">Last error</Text>
-              {/* Verbatim and selectable: the error is usually a transport string
-                  worth copying into a bug report, and paraphrasing it loses the
-                  only diagnostic the phone has. */}
-              <Text className="text-destructive text-xs" selectable>
-                {last.status}
-              </Text>
-            </View>
-          ) : null}
+      {failed ? (
+        <View className="mt-3 rounded-xl bg-danger-subtle p-3">
+          <Text variant="overline" className="mb-1 text-destructive">
+            Last error
+          </Text>
+          {/* Verbatim and selectable: the error is usually a transport string
+              worth copying into a bug report, and paraphrasing it loses the only
+              diagnostic the phone has. The sync status string is this device's
+              ONLY diagnostic — anything that reduces it is a regression. */}
+          <Text variant="caption" className="text-destructive" selectable>
+            {last.status}
+          </Text>
+        </View>
+      ) : null}
 
-          {health === 'never' ? (
-            <Text className="text-muted-foreground text-xs mt-3">
-              Nothing has reached the desktop yet. Check that it is running and paired
-              (Settings → Pairing).
-            </Text>
-          ) : null}
+      {health === 'never' ? (
+        <Text variant="caption" className="mt-3">
+          Nothing has reached the desktop yet. Check that it is running and paired
+          (Settings → Pairing).
+        </Text>
+      ) : null}
 
-          <View className="flex-row justify-end gap-2 mt-4">
-            <Pressable onPress={onClose} className="px-4 py-2 rounded-lg bg-muted">
-              <Text className="text-foreground">Close</Text>
-            </Pressable>
-            <Pressable
-              onPress={syncNow}
-              disabled={health === 'syncing'}
-              className={`px-4 py-2 rounded-lg ${health === 'syncing' ? 'bg-muted' : 'bg-primary'}`}
-            >
-              <Text className={health === 'syncing' ? 'text-muted-foreground' : 'text-primary-foreground'}>
-                {health === 'syncing' ? 'Syncing…' : 'Sync now'}
-              </Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+      <View className="mt-5 flex-row justify-end gap-2">
+        <Button label="Close" variant="ghost" onPress={onClose} />
+        <Button
+          label={health === 'syncing' ? 'Syncing…' : 'Sync now'}
+          icon="sync-outline"
+          onPress={syncNow}
+          disabled={health === 'syncing'}
+        />
+      </View>
+    </Sheet>
   );
 }
 
 function DetailRow({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
   return (
-    <View className="flex-row items-baseline justify-between py-1">
-      <Text className="text-muted-foreground text-xs">{label}</Text>
-      <Text className={muted ? 'text-muted-foreground text-xs' : 'text-foreground text-sm'}>
-        {value}
-      </Text>
+    <View className="flex-row items-baseline justify-between border-b border-hairline-bottom py-2">
+      <Text variant="caption">{label}</Text>
+      <Text variant={muted ? 'caption' : 'label'}>{value}</Text>
     </View>
   );
 }

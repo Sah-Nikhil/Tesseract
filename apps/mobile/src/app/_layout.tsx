@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 
 import { ThemePreferenceProvider } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
@@ -55,9 +56,16 @@ export default function RootLayout() {
         <ThemePreferenceProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-              <PairingGate>
-                <Stack screenOptions={{ headerShown: false }} />
-              </PairingGate>
+              {/* v0.24 (ADR-0036): every `components/ui/sheet.tsx` Sheet portals
+                  here. It must sit INSIDE GestureHandlerRootView (the sheet's
+                  pan-to-dismiss is an RNGH gesture) and above the navigator, so a
+                  sheet raised from a screen header or a list row still covers the
+                  whole screen instead of being clipped to its parent's box. */}
+              <BottomSheetModalProvider>
+                <PairingGate>
+                  <Stack screenOptions={{ headerShown: false }} />
+                </PairingGate>
+              </BottomSheetModalProvider>
             </ThemeProvider>
           </QueryClientProvider>
         </ThemePreferenceProvider>

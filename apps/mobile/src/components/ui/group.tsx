@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { Children, Fragment, isValidElement } from 'react';
 
 import { View } from '@/tw';
+import { cn } from '@/lib/cn';
 import { Text } from './text';
 import { RADIUS, Surface } from './surface';
 
@@ -78,5 +79,5 @@ export interface GroupRowProps {
  *  padding (a full-bleed thumbnail, say) can skip this and lay itself out — the
  *  divider is drawn by the Group, not by the row, so nothing breaks. */
 export function GroupRow({ className, children }: GroupRowProps) {
-  return <View className={`px-4 py-3 ${className ?? ''}`}>{children}</View>;
+  return <View className={cn('px-4 py-3', className)}>{children}</View>;
 }
