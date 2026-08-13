@@ -1,9 +1,13 @@
 import { useState } from 'react'
-import { Modal, KeyboardAvoidingView, Platform } from 'react-native'
+import { BottomSheetTextInput } from '@gorhom/bottom-sheet'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TesseractObject } from '@tesseract/shared'
 
-import { View, Text, Pressable, TextInput } from '@/tw'
+import { View } from '@/tw'
+import { Button } from './button'
+import { Sheet } from './sheet'
+import { RADIUS } from './surface'
+import { Text } from './text'
 import { useTokens } from '@/hooks/use-tokens'
 import { getDb } from '@/db'
 import { patchLocalObject } from '@/db/queries'
@@ -33,8 +37,12 @@ export function renameTargetFor(object: TesseractObject): RenameTarget {
  * — the same path note/[id].tsx's title field already uses. Clearing the field
  * stores NULL, dropping the override so the AI title shows again.
  *
- * React Native has no `window.prompt` and `Alert.prompt` is iOS-only, so this is a
- * plain `Modal` — the first in the app; there's no dialog primitive to reuse yet.
+ * React Native has no `window.prompt` and `Alert.prompt` is iOS-only, so this was
+ * originally a plain `Modal` — the first in the app, with no dialog primitive to
+ * reuse. v0.24 (ADR-0036) moved it onto the shared `Sheet`, which it now shares
+ * with the sync detail panel: a fade-in centred card gave no sense of where it came
+ * from or how to dismiss it, and the two dialogs had duplicated the same card
+ * recipe independently.
  */
 export function RenameTitleDialog({
   target,
@@ -67,40 +75,42 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
   }
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      {/* KeyboardAvoidingView is plain RN (not the `@/tw` CSS-enabled set), so it
-          takes a style, not a className — same as note/[id].tsx's toolbar. */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
-        <View className="flex-1 items-center justify-center px-6 bg-overlay">
-          <View className="w-full rounded-2xl bg-card border border-border p-4">
-            <Text className="text-foreground text-base font-semibold mb-1">Rename</Text>
-            <Text className="text-muted-foreground text-xs mb-3">
-              Leave it empty to fall back to the AI-generated title.
-            </Text>
-            <TextInput
-              autoFocus
-              value={value}
-              onChangeText={setValue}
-              onSubmitEditing={() => void save()}
-              returnKeyType="done"
-              placeholder="Untitled"
-              placeholderTextColor={tokens['muted-foreground']}
-              className="text-foreground border border-border rounded-lg px-3 py-2"
-            />
-            <View className="flex-row justify-end gap-2 mt-4">
-              <Pressable onPress={onClose} className="px-4 py-2 rounded-lg bg-muted">
-                <Text className="text-foreground">Cancel</Text>
-              </Pressable>
-              <Pressable onPress={() => void save()} className="px-4 py-2 rounded-lg bg-primary">
-                <Text className="text-primary-foreground">Save</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <Sheet open onClose={onClose} title="Rename">
+      <Text variant="caption" className="mb-3">
+        Leave it empty to fall back to the AI-generated title.
+      </Text>
+      {/* `BottomSheetTextInput`, not the `@/tw` one: gorhom tracks focus through
+          its own input to know when to lift the sheet. A plain TextInput here
+          leaves the field sitting behind the keyboard. Being a raw component it
+          takes `style`, never `className`. */}
+      <BottomSheetTextInput
+        autoFocus
+        value={value}
+        onChangeText={setValue}
+        onSubmitEditing={() => void save()}
+        returnKeyType="done"
+        placeholder="Untitled"
+        placeholderTextColor={tokens['muted-foreground']}
+        // Android draws the caret and selection in a stock teal unless told
+        // otherwise — off-palette, same correction as the Stream's composer.
+        cursorColor={tokens.primary}
+        selectionColor={tokens.primary}
+        style={{
+          color: tokens.foreground,
+          backgroundColor: tokens['surface-raised'],
+          borderWidth: 1,
+          borderColor: tokens['hairline-top'],
+          borderRadius: RADIUS.md,
+          paddingHorizontal: 14,
+          paddingVertical: 11,
+          fontSize: 15,
+          includeFontPadding: false,
+        }}
+      />
+      <View className="mt-5 flex-row justify-end gap-2">
+        <Button label="Cancel" variant="ghost" onPress={onClose} />
+        <Button label="Save" icon="checkmark" onPress={() => void save()} />
+      </View>
+    </Sheet>
   )
 }

@@ -5,6 +5,7 @@ import { ActivityIndicator } from 'react-native';
 import type { SyncState } from '@/lib/sync-state';
 import { Pressable, Text, View } from '@/tw';
 import { Image } from '@/tw/image';
+import { useTokens } from '@/hooks/use-tokens';
 import { useIconMuted, type IoniconName } from './primitives';
 
 // RN port of shadcn/ui's chat Attachment — image thumbnail or icon+metadata
@@ -31,11 +32,18 @@ function stateLabel(state: SyncState): string | null {
  * legible underneath. */
 function UploadVeil({ state }: { state: SyncState }) {
   const label = stateLabel(state);
+  const tokens = useTokens();
   if (!label) return null;
   return (
-    <View className="absolute inset-0 rounded-lg bg-overlay items-center justify-center gap-1.5">
-      <ActivityIndicator size="small" color="#ffffff" />
-      <Text className="text-xs text-white">{label}</Text>
+    <View className="absolute inset-0 items-center justify-center gap-1.5 rounded-lg bg-overlay">
+      {/* v0.24: was a literal `#ffffff` and a `text-white` class — the last two
+          off-palette colors in the app. `--tint-foreground` is the right token:
+          it is near-white in BOTH themes on purpose, for exactly this case of a
+          glyph sitting on a mid-dark ground that does not flip with the theme. */}
+      <ActivityIndicator size="small" color={tokens['tint-foreground']} />
+      <Text className="text-xs" style={{ color: tokens['tint-foreground'] }}>
+        {label}
+      </Text>
     </View>
   );
 }

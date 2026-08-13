@@ -810,3 +810,137 @@ Desktop equal or better → drop D10; the phone's title stays provisional-until-
 still proceeds on load/decode time alone. **Roughly equal → drop D10** — the overwrite is
 already built, already tested and already shipped, and "no change" is the cheaper of two
 equivalent outcomes.
+
+---
+
+# v0.24 — One warm light (mobile UI overhaul, ADR-0036)
+
+> ⚠️ **Nothing in this section has rendered on a device.** The Android bundle compiles
+> (`bunx expo export --platform android`), typecheck and lint are clean and 671 tests
+> pass — that proves it *builds*, not that it looks right. Every box below is genuinely
+> unverified.
+>
+> **Two things make this section unusually load-bearing.** First, it is the **first build
+> containing `expo-linear-gradient`, `react-native-svg`, `@gorhom/bottom-sheet` and
+> `expo-blur`** — a prebuild is required and this is its first test. Second, it lands on
+> top of v0.21, which has also never been on hardware, so **a failure here is ambiguous**:
+> the redesign, or the phase underneath it. Consider installing a build of plain `main`
+> first to get a baseline.
+
+## 0. It starts at all
+
+- [ ] `bunx expo prebuild --clean` then a dev/release build completes — the four new
+      native modules link.
+- [ ] App launches past the splash. If it hangs on the splash forever, font loading is
+      the suspect — but `_layout.tsx` treats a font *error* as ready on purpose, so a
+      permanent splash means something else.
+- [ ] **Text is Switzer, not Roboto.** Look at a heading: Switzer's `a` is
+      double-storey with a straight tail, Roboto's terminal curves. If everything is
+      Roboto, the family names in `global.css` and `FONTS` in `_layout.tsx` disagree —
+      RN falls back silently with no error.
+- [ ] **Headings are actually bold.** RN resolves weight by family name and does not
+      synthesise: if titles look the same weight as body text, the `.font-medium` /
+      `.font-semibold` / `.font-bold` family overrides in `global.css` did not compile.
+
+## 1. The world
+
+- [ ] Each screen has ONE warm bloom at the top, falling off before the content. Not a
+      hard-edged spotlight, not a visible ring, no banding on the OLED.
+- [ ] Cards read as raised objects, not holes: a lighter warm hairline along the **top**
+      edge, darker along the bottom.
+- [ ] **No large cream fills anywhere.** Cream appears only on the send button, the sync
+      dot, the active tab icon and small glows. A wide cream bar is the accent rule
+      broken (ADR-0036 §4).
+- [ ] Light theme (Settings → Appearance → Light): correct and calm. Bloom is a faint
+      warm wash, hairlines inverted. It will not look like the dark theme; that is fine.
+- [ ] Switch System / Light / Dark → the whole app follows, including the tab bar,
+      sheets and the note editor's WebView.
+
+## 2. Tab bar (the recorded decision point)
+
+- [ ] Opaque plate, inset pill, active chip slides with a spring between tabs.
+- [ ] **Open the keyboard on the Stream.** The bar rides up and meets the keyboard with
+      **no gap or seam at its sides or below it**. This is the entire reason the plate is
+      full-width and opaque rather than floating.
+- [ ] The composer is not pushed off-screen and there is no black band between it and
+      the keyboard (the v0.19.2 regression).
+- [ ] Same check on Search.
+- [ ] **Verdict:** does the pill feel right? If not, the fallback is "docked, rebuilt" and
+      it is contained entirely in `components/ui/tab-plate.tsx` — nothing outside changes.
+
+## 3. Stream
+
+- [ ] Bubbles: 20px radius, tail on the **bottom** corner nearest the composer.
+- [ ] Empty Stream shows the icon-in-a-disc empty state **the right way up** (the list is
+      inverted; `EmptyState` has to forward `style` for this).
+- [ ] Day markers are chips between hairlines, not loose text.
+- [ ] Type something → send button is a small glowing cream disc. Tap it → capture lands.
+- [ ] Record a memo → strip glows warm while live, goes quiet when paused, meter bars
+      move smoothly rather than stepping.
+- [ ] Pause mid-recording, resume, stop → **one** memo, not two (the v0.19.2 trap).
+- [ ] Discard → no Object created, no crash.
+- [ ] Sync dot: glows in its health colour, breathes **only** while syncing.
+- [ ] Tap the dot → sheet slides up from the bottom, **swipe down dismisses it**, tapping
+      the scrim dismisses it. The last error renders verbatim and is selectable.
+
+## 4. Sheets
+
+- [ ] Long-press a Timeline row → rename sheet slides up, field is focused, **keyboard
+      does not cover it**.
+- [ ] Type, Save → title changes on Timeline, Notes and Search.
+- [ ] Empty the field, Save → falls back to the AI title.
+- [ ] Swipe the sheet down without saving → nothing changes, and the sheet can be
+      **reopened** (the closed-index-reporting bug, if it exists, shows up here).
+
+## 5. Lists
+
+- [ ] Notes rows look **identical** to the same Object in Search (the shared `ObjectRow`).
+- [ ] Browse → Folders: grouped card, count chips, chevrons, drill-in works, back works.
+- [ ] Browse → Tags: rows are visibly **not** buttons — no chevron, no press feedback,
+      dimmed, with the footnote. Tapping one does nothing, and that now looks deliberate.
+- [ ] Search: type → focus ring glows warm. **First tap on a result opens it** rather than
+      only dismissing the keyboard.
+- [ ] Search results are not hidden behind the keyboard.
+- [ ] Timeline: spine reads as a thread with glowing beads, section headers stick.
+- [ ] Every list's empty state shows an icon disc, a message and a next step.
+
+## 6. Settings
+
+- [ ] Grouped cards with overline labels; Appearance is a sliding segmented control.
+- [ ] The Wi-Fi switch is warm-toned, not stock Android green.
+- [ ] **Model rows still have a working Remove/Delete** — v0.23's plan depends on it to
+      reclaim 1.8GB from the legacy Qwen3-1.7B descriptor.
+- [ ] Start a model download → the progress bar moves.
+- [ ] Pipeline timings: the headline total renders large; log lines are monospace;
+      Clear timings empties it.
+- [ ] Check for updates still works.
+
+## 7. Detail screens
+
+- [ ] note / memo / image / Browse-drill-in all share **one** header shape with a round
+      back button. No screen still says the word "Back".
+- [ ] Note editor (tentap WebView) matches the app in both themes.
+- [ ] A markdown note still opens **read-only with its banner** (ADR-0016).
+- [ ] A PDF/video/drawing still shows the banner, not an editor (the v0.20.8 trap).
+- [ ] Memo: player works, transcript is selectable and read-only.
+- [ ] Image: **pinch, pan, double-tap and tap-to-close all still work.** Gestures were
+      deliberately untouched, but they have never been verified on a device either.
+
+## 8. Pairing (needs a revoked or fresh device)
+
+- [ ] Camera screen shows a warm glowing scan frame.
+- [ ] Waiting state breathes and says to go to the desktop.
+- [ ] **Each refusal keeps its own sentence** — wrong code (401), already-used (409),
+      expired (410), denied. If any two read alike, ADR-0032's requirement is broken.
+- [ ] "Try again" returns to scanning.
+- [ ] Revoked-device banner renders when arriving with `?reason=revoked`.
+
+## 9. Performance (the honest unknown)
+
+- [ ] Scroll a long Timeline and a long Stream. Watch for jank from the per-card gradient
+      edge and the SVG spine.
+- [ ] **If anything stutters, flip `BLUR_ENABLED` to `false` in
+      `components/ui/surface.tsx` and re-check.** That single constant takes every
+      floating surface to an opaque fill with no other change anywhere.
+- [ ] Note whether the app feels slower to launch than 0.6.0 (font loading holds the
+      splash now).

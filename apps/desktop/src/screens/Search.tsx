@@ -85,25 +85,39 @@ export default function Search({
 
   const showToast = (msg: string) => toast(msg);
 
-  const doSearch = (q: string) => {
+  // **`mutateAsync`, never `mutate(vars, { onSuccess })`.** React Query drops a call's
+  // per-mutate callbacks when the observer has no listeners at the moment the response
+  // lands: `MutationObserver.#notify` guards on `hasListeners()`, and `onUnsubscribe`
+  // detaches the in-flight mutation outright (`addObserver` only runs inside `mutate`,
+  // so re-subscribing does not re-attach it). `useMutation` subscribes through
+  // `useSyncExternalStore`, whose subscription is torn down and rebuilt on mount under
+  // StrictMode — and the only automatic search on this screen fires from the mount
+  // effect below, so the Enter-from-the-popup path landed inside that window every
+  // time. Neither callback ever ran: no results, no error, and `searching` stuck true,
+  // i.e. "Searching…" on screen forever with the button disabled behind it. The promise
+  // `mutateAsync` returns is the mutation's own and settles regardless of who listens.
+  const doSearch = async (q: string) => {
     const trimmed = q.trim();
     setSearching(true);
-    runSearch.mutate(
-      { query: trimmed, filter, limit: POOL_CAP },
-      {
-        onSuccess: (r) => {
-          setResults(r.results);
-          setVectorUsed(r.vectorUsed);
-          setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
-          const posMap = new Map<string, { x: number; y: number }>();
-          r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i)));
-          setPositions(posMap);
-          setSearching(false);
-          if (trimmed) void addHistory.mutateAsync(trimmed);
-        },
-        onError: () => setSearching(false),
-      },
-    );
+    try {
+      const r = await runSearch.mutateAsync({ query: trimmed, filter, limit: POOL_CAP });
+      setResults(r.results);
+      setVectorUsed(r.vectorUsed);
+      setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
+      const posMap = new Map<string, { x: number; y: number }>();
+      r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i)));
+      setPositions(posMap);
+      if (trimmed) void addHistory.mutateAsync(trimmed).catch(() => {});
+    } catch (e) {
+      // The old `onError` cleared the flag and said nothing else, so a failed search
+      // was indistinguishable from an empty one. `run_search` degrades to keyword-only
+      // rather than erroring when the embedder is missing, so an error reaching here
+      // is a real fault and worth a toast.
+      setResults([]);
+      toast.error(`Search failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSearching(false);
+    }
   };
 
   // Run once for the query carried over from the popup (Enter).
@@ -111,7 +125,7 @@ export default function Search({
   useEffect(() => {
     if (ranInitial.current) return;
     ranInitial.current = true;
-    if (initialQuery.trim()) doSearch(initialQuery);
+    if (initialQuery.trim()) void doSearch(initialQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -208,13 +222,13 @@ export default function Search({
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   setHistoryOpen(false);
-                  doSearch(query);
+                  void doSearch(query);
                 }
               }}
               placeholder="Search…"
               style={{ flex: 1, fontSize: 14, padding: "6px 10px" }}
             />
-            <button onClick={() => doSearch(query)} disabled={searching}>
+            <button onClick={() => void doSearch(query)} disabled={searching}>
               {searching ? "Searching…" : "Search"}
             </button>
             {historyOpen && (historyQ.data?.length ?? 0) > 0 && (
@@ -230,7 +244,7 @@ export default function Search({
                       onClick={() => {
                         setQuery(q);
                         setHistoryOpen(false);
-                        doSearch(q);
+                        void doSearch(q);
                       }}
                       style={{ display: "flex", alignItems: "center", gap: 6 }}
                     >

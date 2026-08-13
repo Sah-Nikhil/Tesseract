@@ -86,6 +86,42 @@ export interface Palette {
    *  (dark teal in the dark theme) or `foreground` (near-black in light) — both
    *  would sink the icon into its own background in one of the two. */
   'tint-foreground': string;
+
+  // --- Surface system (mobile's visual world, ADR-0036) ---
+  // Mobile-only consumers today; they live here rather than in a mobile-local
+  // file for the same reason everything else does — a color defined outside this
+  // file cannot be regenerated, checked by `tokens:check`, or flipped per theme.
+  // Desktop will emit them as unused CSS vars, which is harmless.
+  //
+  // The premise: on a near-black ground a flat fill reads as a hole, not an
+  // object. What makes a dark surface read as physical is that its top edge
+  // catches the light and its bottom edge does not — hence two hairlines rather
+  // than one `border`. Both apps' `border` token stays what it was; these are a
+  // different device, not a replacement.
+  /** Card / row-group fill. One step above `background`, warmed very slightly so
+   *  it belongs to the same warm light as `primary` rather than reading as a
+   *  neutral grey patch on a warm palette. */
+  'surface-raised': string;
+  /** Composer pill, tab plate, sheets — anything that sits *over* scrolling
+   *  content. One step above `surface-raised`, so the two are distinguishable
+   *  when a floating element overlaps a card. */
+  'surface-floating': string;
+  /** The lit top edge of a raised surface. Cream at low alpha in dark (the light
+   *  is warm, so the edge it catches is warm); a soft dark line in light, where
+   *  a white-on-white top edge would be invisible and the shadow does the work. */
+  'hairline-top': string;
+  /** The unlit bottom edge. Always a shadow, never a tint. */
+  'hairline-bottom': string;
+  /** Hue of the single ambient light each screen is lit by (the radial bloom).
+   *  Solid on purpose — the falloff ramp is a composition decision owned by
+   *  `components/ui/bloom.tsx`, not a palette one, so opacity is not baked in. */
+  bloom: string;
+  /** What a *glowing element* emits — the tab indicator, the send button, the
+   *  sync dot, a focus ring. Distinct from `bloom` (ambient) because in the light
+   *  theme nothing actually glows: this degrades to a warm shadow tint there,
+   *  while `bloom` stays a pale wash. */
+  'glow-primary': string;
+
   'shadow-sm': string;
   'shadow-md': string;
   'shadow-lg': string;
@@ -139,6 +175,20 @@ export const LIGHT: Palette = {
   'box-fill': 'oklch(0.6000 0 0 / 0.05)',
   overlay: 'oklch(0 0 0 / 0.35)',
   'tint-foreground': 'oklch(0.9700 0 0)',
+
+  // Surface system. In light the ground is already near-white, so elevation goes
+  // *up* toward pure white and the edge treatment inverts: there is no lit top
+  // edge to render (white on white), so both hairlines are soft shadows and the
+  // bottom one is simply stronger. This is why the two hairlines are separate
+  // tokens rather than one border with an opacity — the relationship between
+  // them flips between themes, it doesn't just scale.
+  'surface-raised': 'oklch(0.9911 0 0)', // == card; the light theme's card was already right
+  'surface-floating': 'oklch(1.0000 0 0)', // pure white floats above a near-white ground
+  'hairline-top': 'oklch(0 0 0 / 0.05)',
+  'hairline-bottom': 'oklch(0 0 0 / 0.10)',
+  bloom: 'oklch(0.9200 0.0651 74.3695)', // == secondary: a pale amber wash, not a glow
+  'glow-primary': 'oklch(0.4341 0.0392 41.9938)', // == primary; a warm shadow tint here
+
   'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 1px 2px -1px oklch(0 0 0 / 0.10)',
   'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 2px 4px -1px oklch(0 0 0 / 0.10)',
   'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.10), 0 4px 6px -1px oklch(0 0 0 / 0.10)',
@@ -192,6 +242,23 @@ export const DARK: Palette = {
   'box-fill': 'oklch(1 0 0 / 0.03)',
   overlay: 'oklch(0 0 0 / 0.60)',
   'tint-foreground': 'oklch(0.9700 0 0)', // same as light, on purpose — see the type
+
+  // Surface system, the canonical direction. The two raised steps are only ~0.04
+  // L apart: on a #111111 ground that is already a legible step, and going wider
+  // turns a card into a grey box floating on black — the exact flat look this
+  // replaces. The warmth (C 0.0035-0.0045 at H 66) is deliberately near the
+  // threshold of perception; it should never read as "brown", only as "not the
+  // same neutral grey as the ground".
+  'surface-raised': 'oklch(0.2180 0.0035 66)',
+  'surface-floating': 'oklch(0.2480 0.0045 66)',
+  // Cream at 10%: the top edge catches the same warm light the bloom casts. A
+  // neutral white hairline here is what makes most dark UIs look cold, and it
+  // would be the one off-palette color on the screen.
+  'hairline-top': 'oklch(0.9247 0.0524 66.1732 / 0.10)',
+  'hairline-bottom': 'oklch(0 0 0 / 0.40)',
+  bloom: 'oklch(0.9247 0.0524 66.1732)', // == primary: the room's one warm light
+  'glow-primary': 'oklch(0.9247 0.0524 66.1732)', // == primary: what a lit element emits
+
   'shadow-sm': '0 1px 3px 0px oklch(0 0 0 / 0.40), 0 1px 2px -1px oklch(0 0 0 / 0.40)',
   'shadow-md': '0 1px 3px 0px oklch(0 0 0 / 0.45), 0 2px 4px -1px oklch(0 0 0 / 0.45)',
   'shadow-lg': '0 1px 3px 0px oklch(0 0 0 / 0.60), 0 4px 6px -1px oklch(0 0 0 / 0.60)',

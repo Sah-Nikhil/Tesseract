@@ -9,10 +9,31 @@
    color strings — see packages/shared/src/tokens.ts. */
 @import "./styles/tokens.css";
 
-/* Fonts stay per-app: desktop bundles Geist woff2, mobile uses platform system
- * fonts, so a shared font stack would be wrong on one of them. */
+/* Fonts stay per-app: desktop bundles Geist woff2, mobile bundles Switzer TTF.
+ * The palette is shared (ADR-0017) and the type is deliberately NOT — the two
+ * apps have different rendering engines and different reading distances.
+ *
+ * v0.24 (ADR-0036): mobile bundles Switzer rather than using the platform stack.
+ * Roboto is the single most generic surface on Android and was the hard ceiling
+ * on how far the composition could carry the app. Loaded via expo-font in
+ * `app/_layout.tsx`; the family names below MUST match the keys used there
+ * exactly, or React Native silently falls back to the system face with no error.
+ *
+ * FOUR STATIC WEIGHTS, NOT THE VARIABLE FILE. React Native's variable-font
+ * support on Android is uneven across API levels, and a `font-weight` that
+ * silently snaps to the nearest static instance is worse than not having the
+ * axis. The type scale in `components/ui/text.tsx` only uses 400/500/600/700, so
+ * the axis buys nothing here. Italics are deliberately not bundled — nothing in
+ * the app sets one, and they would double the payload.
+ *
+ * `--font-serif` is now unused: the Timeline's two `font-serif` call sites were
+ * the app's only serif and were dropped in v0.24. The token stays defined so a
+ * stray `font-serif` class degrades to the platform serif rather than to nothing. */
 :root {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Switzer-Regular', ui-sans-serif, system-ui, sans-serif;
+  --font-medium: 'Switzer-Medium';
+  --font-semibold: 'Switzer-Semibold';
+  --font-bold: 'Switzer-Bold';
   --font-serif: ui-serif, Georgia, serif;
   --font-mono: ui-monospace, "Courier New", monospace;
   --font-rounded: 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', Meiryo, 'MS PGothic', sans-serif;
@@ -23,7 +44,6 @@
     --font-mono: monospace;
     --font-rounded: normal;
     --font-serif: serif;
-    --font-sans: normal;
   }
 }
 
@@ -31,9 +51,23 @@
   :root {
     --font-mono: ui-monospace;
     --font-serif: ui-serif;
-    --font-sans: system-ui;
     --font-rounded: ui-rounded;
   }
+}
+
+/* React Native resolves a weight by FAMILY NAME, not by synthesising one: a
+ * `fontWeight: 600` against a family with only a Regular file renders Regular on
+ * Android, silently. Tailwind's `font-medium` / `font-semibold` / `font-bold`
+ * utilities therefore have to switch the family too, which is what these do.
+ * Without them every heading in the app would render at Regular. */
+.font-medium {
+  font-family: var(--font-medium);
+}
+.font-semibold {
+  font-family: var(--font-semibold);
+}
+.font-bold {
+  font-family: var(--font-bold);
 }
 
 @theme inline {

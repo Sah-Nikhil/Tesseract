@@ -16,15 +16,36 @@ import {
   StyleSheet,
 } from "react-native";
 
+// ONE loosely-typed seam over react-native-css's `useCssElement` (v0.24).
+//
+// Every wrapper below used to call `useCssElement` directly, and three of them
+// carried a `@ts-expect-error` for TS2590 ("union type too complex"): the
+// library's generic inference over a full RN component's props blows tsc's
+// complexity budget. That budget is GLOBAL, not per-call-site, so which wrapper
+// tripped it moved as unrelated code was added — adding four dependencies in
+// v0.24 flipped it from `Link` to `Pressable`, and suppressing it there flipped
+// it straight back. Every flip is a typecheck failure in both directions (TS2590
+// where it lands, TS2578 for the now-unused directive where it left), so the
+// suppressions could never all be correct at once.
+//
+// Erasing the inference at a single seam removes the union entirely rather than
+// suppressing it five times. Nothing is lost that callers can observe: each
+// wrapper still declares its own exact public prop type below, and the mapping
+// argument is the literal `{ className: "style" }` in every case.
+//
+// Named `use*` so eslint's rules-of-hooks still treats it as a hook.
+type CssMapping = Record<string, string>;
+const useCssElementLoose = useCssElement as unknown as (
+  component: unknown,
+  props: unknown,
+  mapping: CssMapping
+) => React.ReactElement;
+
 // CSS-enabled Link
 export const Link = (
   props: React.ComponentProps<typeof RouterLink> & { className?: string }
 ) => {
-  // @ts-expect-error — react-native-css@3.0.7's useCssElement generic inference
-  // produces a union too complex for tsc here (upstream: identical in Diktafone's
-  // own `tsc --noEmit` output, unrelated to this fork). Runtime is unaffected —
-  // Metro/Babel don't typecheck.
-  return useCssElement(RouterLink, props, { className: "style" });
+  return useCssElementLoose(RouterLink, props, { className: "style" });
 };
 
 Link.Trigger = RouterLink.Trigger;
@@ -44,7 +65,7 @@ export type ViewProps = React.ComponentProps<typeof RNView> & {
 };
 
 export const View = (props: ViewProps) => {
-  return useCssElement(RNView, props, { className: "style" });
+  return useCssElementLoose(RNView, props, { className: "style" });
 };
 View.displayName = "CSS(View)";
 
@@ -52,7 +73,7 @@ View.displayName = "CSS(View)";
 export const Text = (
   props: React.ComponentProps<typeof RNText> & { className?: string }
 ) => {
-  return useCssElement(RNText, props, { className: "style" });
+  return useCssElementLoose(RNText, props, { className: "style" });
 };
 Text.displayName = "CSS(Text)";
 
@@ -63,11 +84,7 @@ export const ScrollView = (
     contentContainerClassName?: string;
   }
 ) => {
-  // @ts-expect-error — react-native-css@3.0.7's useCssElement generic inference
-  // produces a union too complex for tsc here (upstream: identical in Diktafone's
-  // own `tsc --noEmit` output, unrelated to this fork). Runtime is unaffected —
-  // Metro/Babel don't typecheck.
-  return useCssElement(RNScrollView, props, {
+  return useCssElementLoose(RNScrollView, props, {
     className: "style",
     contentContainerClassName: "contentContainerStyle",
   });
@@ -78,7 +95,7 @@ ScrollView.displayName = "CSS(ScrollView)";
 export const Pressable = (
   props: React.ComponentProps<typeof RNPressable> & { className?: string }
 ) => {
-  return useCssElement(RNPressable, props, { className: "style" });
+  return useCssElementLoose(RNPressable, props, { className: "style" });
 };
 Pressable.displayName = "CSS(Pressable)";
 
@@ -86,7 +103,7 @@ Pressable.displayName = "CSS(Pressable)";
 export const TextInput = (
   props: React.ComponentProps<typeof RNTextInput> & { className?: string }
 ) => {
-  return useCssElement(RNTextInput, props, { className: "style" });
+  return useCssElementLoose(RNTextInput, props, { className: "style" });
 };
 TextInput.displayName = "CSS(TextInput)";
 
@@ -98,8 +115,7 @@ export const AnimatedScrollView = (
     contentContainerClassName?: string;
   }
 ) => {
-  // @ts-expect-error — see the Link note above (same upstream inference issue).
-  return useCssElement(Animated.ScrollView, props, {
+  return useCssElementLoose(Animated.ScrollView, props, {
     className: "style",
     contentClassName: "contentContainerStyle",
     contentContainerClassName: "contentContainerStyle",
@@ -126,6 +142,6 @@ function XXTouchableHighlight(
 export const TouchableHighlight = (
   props: React.ComponentProps<typeof RNTouchableHighlight>
 ) => {
-  return useCssElement(XXTouchableHighlight, props, { className: "style" });
+  return useCssElementLoose(XXTouchableHighlight, props, { className: "style" });
 };
 TouchableHighlight.displayName = "CSS(TouchableHighlight)";

@@ -1,9 +1,15 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 import { formatDuration } from '@tesseract/shared';
 
-import { View, Text, TextInput, Pressable, useCSSVariable } from '@/tw';
+import { View, Text, TextInput, useCSSVariable } from '@/tw';
+import { Animated } from '@/tw/animated';
+import { PressableSurface } from '@/components/ui/pressable-surface';
+import { RADIUS } from '@/components/ui/surface';
+import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 
 export interface InputBarHandlers {
@@ -19,6 +25,28 @@ export interface InputBarHandlers {
 const METER_BARS = 26;
 const METER_HEIGHT = 22;
 
+/** One bar. Its own component so each can hold a shared value without calling
+ *  hooks in a loop.
+ *
+ *  `useDerivedValue` rather than writing `bar.value = withTiming(...)` inside an
+ *  effect: the React Compiler's `react-hooks/immutability` rule is an **error**
+ *  here, and mutating a shared value that was passed to a hook as a dependency
+ *  trips it. Deriving sidesteps the mutation entirely. */
+function MeterBar({ level }: { level: number }) {
+  // Floor of 2px so silence reads as a baseline rather than a gap.
+  const target = Math.max(2, level * METER_HEIGHT);
+  const height = useDerivedValue(
+    // 90ms is just longer than the recorder's 100ms bucket, so each bar is still
+    // easing into its new value when the next one arrives — that overlap is what
+    // turns a stepping bar chart into a moving waveform.
+    () => withTiming(target, { duration: 90 }),
+    [target],
+  );
+  const style = useAnimatedStyle(() => ({ height: height.value }));
+
+  return <Animated.View className="flex-1 rounded-full bg-primary" style={style} />;
+}
+
 /** Live amplitude meter for the recording strip. Right-aligned (newest at the
  *  right edge) and left-padded with silence so the bars don't shuffle sideways
  *  during the first couple of seconds. */
@@ -32,12 +60,7 @@ function LevelMeter({ amplitudes, muted }: { amplitudes: number[]; muted: boolea
       style={{ height: METER_HEIGHT, gap: 2, opacity: muted ? 0.35 : 1 }}
     >
       {bars.map((a, i) => (
-        <View
-          key={i}
-          className="flex-1 rounded-full bg-primary"
-          // Floor of 2px so silence still reads as a baseline rather than a gap.
-          style={{ height: Math.max(2, a * METER_HEIGHT) }}
-        />
+        <MeterBar key={i} level={a} />
       ))}
     </View>
   );
@@ -54,6 +77,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   // but not letting it happen is the better half of the fix.
   const [finalizing, setFinalizing] = useState(false);
   const recorder = useMemoRecorder();
+  const tokens = useTokens();
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
   const dangerColor = useCSSVariable('--destructive');
@@ -123,27 +147,42 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   if (inSession) {
     return (
       <View
-        className="flex-row items-center gap-2 px-3 py-2 border-t border-border bg-card"
+        className="flex-row items-center gap-2 border-t border-hairline-top bg-surface-floating px-3 py-2"
         // The whole strip dims while the recording is being written to disk, so the
         // controls visibly stop accepting taps rather than silently ignoring them.
         style={{ opacity: finalizing ? 0.5 : 1 }}
       >
-        <Pressable
+        <PressableSurface
           onPress={() => void discard()}
           disabled={finalizing}
-          hitSlop={8}
-          className="p-2"
+          scaleTo={0.88}
+          className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
           accessibilityLabel="Discard recording"
         >
-          <Ionicons name="close" size={22} color={iconColor} />
-        </Pressable>
+          <Ionicons name="close" size={19} color={iconColor} />
+        </PressableSurface>
 
         <View
-          className="flex-1 flex-row items-center gap-3 rounded-3xl border border-input bg-muted px-4"
-          style={{ minHeight: 44 }}
+          className="flex-1 flex-row items-center gap-3 bg-surface-raised px-4"
+          style={{
+            minHeight: 44,
+            borderRadius: RADIUS.pill,
+            borderWidth: 1,
+            // The strip glows warm while live and goes quiet when paused. It is
+            // the only "recording is happening" cue that survives the user
+            // looking away from the timer.
+            borderColor: recorder.isPaused
+              ? tokens['hairline-top']
+              : withAlpha(tokens.primary, 0.4),
+            shadowColor: tokens['glow-primary'],
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: recorder.isPaused ? 0 : 0.3,
+            shadowRadius: 12,
+            elevation: recorder.isPaused ? 0 : 6,
+          }}
         >
           <Text
-            className="text-foreground text-sm font-medium"
+            className="text-[15px] font-semibold text-foreground"
             // Tabular figures so the digits don't jitter the meter sideways once
             // per second. `minWidth` covers the 0:00 → 10:00 jump.
             style={{ minWidth: 44, fontVariant: ['tabular-nums'] }}
@@ -153,11 +192,11 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           <LevelMeter amplitudes={recorder.amplitudes} muted={recorder.isPaused} />
         </View>
 
-        <Pressable
+        <PressableSurface
           onPress={() => void togglePause()}
           disabled={finalizing}
-          hitSlop={8}
-          className="p-2"
+          scaleTo={0.88}
+          className="h-9 w-9 items-center justify-center"
           accessibilityLabel={recorder.isPaused ? 'Resume recording' : 'Pause recording'}
         >
           <Ionicons
@@ -165,34 +204,48 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
             size={30}
             color={primaryColor}
           />
-        </Pressable>
-        <Pressable
+        </PressableSurface>
+        <PressableSurface
           onPress={() => void finish()}
           disabled={finalizing}
-          hitSlop={8}
-          className="p-2"
+          scaleTo={0.88}
+          className="h-9 w-9 items-center justify-center"
           accessibilityLabel="Finish recording"
         >
           <Ionicons name="stop-circle" size={30} color={dangerColor} />
-        </Pressable>
+        </PressableSurface>
       </View>
     );
   }
 
   return (
-    // v0.19.2 colors: the bar is `bg-card`, not `bg-background`. In the dark theme
-    // `--border` is #201e18 on a #111111 ground — a divider you cannot see — so the
-    // composer read as an unbounded continuation of the list. A surface one step up
-    // from the background separates it without relying on that hairline, and the
-    // pill inside gets `border-input` (#484848), the one token in the palette that
-    // is actually meant to outline a field.
-    <View className="flex-row items-end gap-1 px-3 py-2 border-t border-border bg-card">
-      <Pressable onPress={() => void pickFromCamera()} className="p-2" accessibilityLabel="Take photo">
-        <Ionicons name="camera-outline" size={24} color={iconColor} />
-      </Pressable>
-      <Pressable onPress={() => void pickFromLibrary()} className="p-2" accessibilityLabel="Choose photo">
-        <Ionicons name="image-outline" size={24} color={iconColor} />
-      </Pressable>
+    // The bar is a raised surface, never `bg-background`. Original reason (v0.19.2)
+    // still holds: `--border` in dark is #201e18 on a #111111 ground — a divider you
+    // genuinely cannot see — so a composer separated only by that hairline read as an
+    // unbounded continuation of the list.
+    //
+    // v0.24 replaces `bg-card` + `border-border` with `bg-surface-floating` +
+    // `border-hairline-top`: same intent, now with tokens that exist for the job.
+    // The pill inside no longer uses `border-input` either — the whole app's fields
+    // take the lit top edge instead, so a field looks like every other raised thing
+    // rather than like the one control with a grey outline.
+    <View className="flex-row items-end gap-1 border-t border-hairline-top bg-surface-floating px-3 py-2">
+      <PressableSurface
+        onPress={() => void pickFromCamera()}
+        scaleTo={0.88}
+        className="h-9 w-9 items-center justify-center"
+        accessibilityLabel="Take photo"
+      >
+        <Ionicons name="camera-outline" size={22} color={iconColor} />
+      </PressableSurface>
+      <PressableSurface
+        onPress={() => void pickFromLibrary()}
+        scaleTo={0.88}
+        className="h-9 w-9 items-center justify-center"
+        accessibilityLabel="Choose photo"
+      >
+        <Ionicons name="image-outline" size={22} color={iconColor} />
+      </PressableSurface>
       {/* The pill is a wrapper View, and the TextInput inside carries NO vertical
           padding. On Android the caret is drawn over the full line box *including*
           font padding, so a `py-2` directly on a multiline TextInput makes a caret
@@ -202,8 +255,14 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           `minHeight` keeps the empty composer from collapsing to one cramped line;
           `maxHeight` caps growth at ~4 lines before the input scrolls itself. */}
       <View
-        className="flex-1 justify-center rounded-3xl border border-input bg-muted px-4"
-        style={{ minHeight: 44, maxHeight: 120 }}
+        className="flex-1 justify-center bg-surface-raised px-4"
+        style={{
+          minHeight: 44,
+          maxHeight: 120,
+          borderRadius: RADIUS.xl,
+          borderWidth: 1,
+          borderColor: tokens['hairline-top'],
+        }}
       >
         <TextInput
           value={text}
@@ -228,18 +287,37 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           selectionColor={primaryColor}
         />
       </View>
+      {/* THE one cream fill in the app's chrome, and the clearest illustration of
+          ADR-0036's accent rule: a 38px disc is small enough that full-brightness
+          cream reads as a lit button, where the same fill across a full-width bar
+          would dominate the screen. It also glows, because it is the action the
+          whole screen exists for. */}
       {text.trim() ? (
-        <Pressable onPress={send} className="p-2" accessibilityLabel="Send">
-          <Ionicons name="arrow-up-circle" size={28} color={primaryColor} />
-        </Pressable>
+        <PressableSurface
+          onPress={send}
+          scaleTo={0.88}
+          className="h-[38px] w-[38px] items-center justify-center rounded-full bg-primary"
+          style={{
+            shadowColor: tokens['glow-primary'],
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0.4,
+            shadowRadius: 10,
+            elevation: 6,
+          }}
+          accessibilityLabel="Send"
+        >
+          <Ionicons name="arrow-up" size={20} color={tokens['primary-foreground']} />
+        </PressableSurface>
       ) : (
-        <Pressable
+        <PressableSurface
           onPress={() => void recorder.start()}
-          className="p-2"
+          scaleTo={0.88}
+          className="h-[38px] w-[38px] items-center justify-center rounded-full bg-surface-raised"
+          style={{ borderWidth: 1, borderColor: tokens['hairline-top'] }}
           accessibilityLabel="Record voice memo"
         >
-          <Ionicons name="mic" size={28} color={primaryColor} />
-        </Pressable>
+          <Ionicons name="mic" size={20} color={primaryColor} />
+        </PressableSurface>
       )}
       {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}
     </View>

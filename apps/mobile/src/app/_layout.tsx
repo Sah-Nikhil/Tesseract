@@ -8,6 +8,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+
+import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 
 import { ThemePreferenceProvider } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
@@ -19,6 +23,26 @@ import { checkOtaSilently } from '@/lib/updates';
 // not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
 // phone has a stored `{tsAddr, lanAddr, port, token, vaultId}` (v0.10 D3 payload).
 const queryClient = new QueryClient();
+
+// v0.24 (ADR-0036): hold the native splash until Switzer is registered, rather
+// than letting the first frame paint in Roboto and reflow. Called at module scope
+// because the splash is already up by the time any component renders.
+//
+// `.catch(() => {})` is not laziness: `preventAutoHideAsync` rejects if the splash
+// has already auto-hidden (a fast reload, or a dev-client relaunch), and an
+// unhandled rejection there would take down the app over a cosmetic concern.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// The KEYS are the family names `global.css` refers to. If the two ever disagree,
+// React Native falls back to the system face silently — no error, no warning, just
+// Roboto — which is the same class of invisible failure as a `className` on a raw
+// RN component (v0.19.4). Change one, change the other.
+const FONTS = {
+  'Switzer-Regular': require('../../assets/fonts/Switzer-Regular.ttf') as number,
+  'Switzer-Medium': require('../../assets/fonts/Switzer-Medium.ttf') as number,
+  'Switzer-Semibold': require('../../assets/fonts/Switzer-Semibold.ttf') as number,
+  'Switzer-Bold': require('../../assets/fonts/Switzer-Bold.ttf') as number,
+};
 
 // v0.12 D3: app-foreground is one of the pipeline queue's two trigger points (the
 // other is right after a recording, wired in the Capture Stream screen itself) —
@@ -35,6 +59,7 @@ function usePipelineForegroundTrigger() {
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const [fontsLoaded, fontError] = useFonts(FONTS);
   usePipelineForegroundTrigger();
   // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
   // trigger — a capture made while the desktop was unreachable sat unpushed
@@ -44,6 +69,21 @@ export default function RootLayout() {
   useEffect(() => {
     void checkOtaSilently();
   }, []);
+
+  // `fontError` is treated as ready ON PURPOSE. A missing or corrupt font file
+  // must not be able to hold the splash forever and brick the app — the whole
+  // point of this phone is capture, and rendering in Roboto beats not rendering.
+  // The font failing is a cosmetic bug; a permanent splash is a dead app.
+  const ready = fontsLoaded || fontError !== null;
+
+  useEffect(() => {
+    if (ready) void SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+
+  // Returning null keeps the native splash on screen rather than flashing an
+  // empty themed view under it.
+  if (!ready) return null;
+
   return (
     // v0.20.7: react-native-gesture-handler was a dependency but had no root view
     // anywhere — RNGH's own gestures (`GestureDetector`) are inert on Android without
@@ -55,9 +95,16 @@ export default function RootLayout() {
         <ThemePreferenceProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-              <PairingGate>
-                <Stack screenOptions={{ headerShown: false }} />
-              </PairingGate>
+              {/* v0.24 (ADR-0036): every `components/ui/sheet.tsx` Sheet portals
+                  here. It must sit INSIDE GestureHandlerRootView (the sheet's
+                  pan-to-dismiss is an RNGH gesture) and above the navigator, so a
+                  sheet raised from a screen header or a list row still covers the
+                  whole screen instead of being clipped to its parent's box. */}
+              <BottomSheetModalProvider>
+                <PairingGate>
+                  <Stack screenOptions={{ headerShown: false }} />
+                </PairingGate>
+              </BottomSheetModalProvider>
             </ThemeProvider>
           </QueryClientProvider>
         </ThemePreferenceProvider>

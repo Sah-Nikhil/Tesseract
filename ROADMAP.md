@@ -1839,5 +1839,84 @@ the user never said anything about. Recorded at the call site.
 **Wants an ADR (0035 is free).** The ownership rule this establishes — *a tag you wrote
 outranks similarity; a drag outranks a tag; the AI's tags never file* — is a three-way
 precedence order that ADR-0024 and ADR-0031 each describe one edge of. Not yet written.
+**0035 is still reserved for it** — v0.24 below deliberately took 0036 rather than
+closing the gap.
 
 **Unverified:** no Sync has run against a real Vault with any of this.
+
+---
+
+## v0.24 — One warm light (mobile UI overhaul, ADR-0036)
+
+A complete visual overhaul of `apps/mobile`. The palette is unchanged and ADR-0017 is
+intact — what was missing was composition, not colour. The dark theme's ground was
+already `#111111` with `#191919` cards; every surface on it was a flat fill with a
+uniform border, which on a near-black ground reads as a hole rather than an object.
+
+Anchored on three references the user pinned (a finance app, a fitness tracker, a
+brain-health app). Their structure was taken — top-anchored bloom, slab surfaces with a
+lit top edge, ~20px radii, grouped card stacks, big display type against tracked
+overlines — and their hue was not. Cream light on near-black reads as candlelight;
+their blue and pink read as chrome, and would have needed an ADR superseding 0017.
+
+**IA is untouched by design.** Same five tabs, same routes, same `openRouteFor` fan-out,
+same behaviour. This is a new visual world over the existing app, not a redesign of it.
+
+### Foundations
+- [x] **Six additive tokens** in `packages/shared/src/tokens.ts` — `surface-raised`,
+  `surface-floating`, `hairline-top`, `hairline-bottom`, `bloom`, `glow-primary`.
+  Desktop regenerates them as unused CSS vars; nothing on that side changes
+- [x] **Ten new primitives** in `components/ui/` — `text` (the type scale replacing ~120
+  ad-hoc class strings across 21 files), `surface`, `bloom`, `pressable-surface`,
+  `group`, `segmented`, `sheet`, `button`, `screen-header`, `tab-plate`
+- [x] **Switzer bundled** (Fontshare/FFL, four static weights, 250KB). `global.css`
+  overrides `.font-medium`/`.font-semibold`/`.font-bold` to switch the font FAMILY —
+  RN resolves a weight by family name and does not synthesise one, so without those
+  three rules every heading in the app renders at 400, silently
+- [x] **Four native deps** — `expo-linear-gradient`, `react-native-svg`,
+  `@gorhom/bottom-sheet`, `expo-blur`. Blur is behind `BLUR_ENABLED` in `surface.tsx`
+- [x] **~8 dead components deleted**, closing KNOWN_ISSUES' "Dead Diktafone leftovers
+  still hold a third palette". Three hardcoded hexes removed with them
+
+### Screens
+- [x] Tab bar → opaque plate + inset pill + spring indicator. `TAB_BAR_HEIGHT` stays 58
+  so no screen's bottom padding and no keyboard algebra moves
+- [x] Stream — bloom, hero header, 20px bubbles with a lit edge, floating composer,
+  cream send button, springing level meter
+- [x] Timeline — the spine is an SVG gradient thread; nodes glow in their type tint
+- [x] Browse, Search, Notes, Settings, note/memo/image detail, Pairing
+- [x] Both `<Modal animationType="fade">` dialogs → one `Sheet` (`BottomSheetModal`,
+  provider in `app/_layout.tsx`)
+
+### Fixes found on the way (not cosmetic)
+- [x] **`src/tw/index.tsx`'s TS2590 suppressions could never all be correct.** The
+  complexity budget is global, so which wrapper tripped it moved when the new deps
+  landed, and suppressing it there flipped it straight back. One loosely-typed seam now
+- [x] **Search and Browse get keyboard handling for the first time** — both were
+  documented as "presumed broken the same way the Stream was before v0.18.2"
+- [x] **Notes drops its private `NoteRow`** for the shared `ObjectRow` — it was the
+  fourth row idiom in an app whose CLAUDE.md forbids a fourth
+- [x] **Browse's Tag rows stop pretending to be buttons.** Never navigable, but styled
+  identically to folder rows, so they read as broken. Now visibly non-navigational
+- [x] **`EmptyState` forwards `style`** — VirtualizedList passes an inverted list's
+  counter-transform through that prop, so swallowing it renders upside down
+- [x] **`lib/cn.ts`** (clsx + tailwind-merge, both already declared deps imported
+  nowhere). Without it a caller's `className` can silently lose to the variant it means
+  to override, since conflicts resolve by stylesheet order, not attribute order
+
+### Exit criteria
+- [x] `bun run tokens:check` clean; typecheck clean both apps; lint 0 errors (13
+  pre-existing warnings, unchanged); 671 tests pass
+- [x] `bunx expo export --platform android` bundles without error — every import
+  resolves and the react-native-css pipeline runs over the new CSS
+- [ ] **Install the APK on real hardware and work `mobile_test.md` § v0.24 section by
+  section.** Nothing here has rendered on a device
+- [ ] **Confirm the four new native deps survive a prebuild** — this is the first build
+  containing any of them
+- [ ] **Decide the tab bar.** Pill-on-plate ships; the recorded fallback is "docked,
+  rebuilt", contained entirely within `tab-plate.tsx`
+- [ ] **Judge blur on the device.** If it janks, flip `BLUR_ENABLED` to `false`
+
+**Unverified, and the ambiguity is the risk:** this lands on top of v0.21, which has
+also never been on hardware. A failure on the device could be the redesign or the phase
+underneath it. Worth installing a build of plain `main` first to get a baseline.
