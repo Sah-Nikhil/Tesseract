@@ -6,7 +6,7 @@ is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-08-10T19:55:44.670Z — 656/656 passed, 0 failed
+**Last run:** 2026-08-13T05:06:55.291Z — 661/661 passed, 0 failed
 **Last run:** 2026-08-05T14:31:37.212Z — 589/589 passed, 0 failed
 
 ---
