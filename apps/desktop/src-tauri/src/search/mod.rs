@@ -57,19 +57,88 @@ fn normalize(v: &mut [f32]) {
     }
 }
 
-/// D3: Reciprocal Rank Fusion. Ranks are 1-indexed per the standard formula.
-/// An id present in both systems accumulates both terms — that's the point.
-fn rrf_fuse(keyword_ids: &[String], vector_ids: &[String]) -> Vec<String> {
+/// D3: Reciprocal Rank Fusion over any number of candidate systems. Ranks are
+/// 1-indexed per the standard formula. An id present in more than one system
+/// accumulates a term from each — that's the point.
+///
+/// Takes a slice of lists rather than a fixed pair because v0.22 added a third
+/// system (tag names); a fourth costs one more element, not another parameter.
+/// Ties break on id so the order is deterministic — `HashMap` iteration is not, and
+/// with three systems ties are common enough that an unstable order would show up as
+/// results shuffling between identical searches.
+fn rrf_fuse(lists: &[&[String]]) -> Vec<String> {
     let mut scores: HashMap<&str, f32> = HashMap::new();
-    for (rank, id) in keyword_ids.iter().enumerate() {
-        *scores.entry(id.as_str()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
-    }
-    for (rank, id) in vector_ids.iter().enumerate() {
-        *scores.entry(id.as_str()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
+    for list in lists {
+        for (rank, id) in list.iter().enumerate() {
+            *scores.entry(id.as_str()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
+        }
     }
     let mut scored: Vec<(&str, f32)> = scores.into_iter().collect();
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(b.0))
+    });
     scored.into_iter().map(|(id, _)| id.to_string()).collect()
+}
+
+/// Whitespace-split, lowercased query tokens — the same split `sanitize_fts_query`
+/// performs, without the FTS quoting.
+fn query_tokens(q: &str) -> Vec<String> {
+    q.split_whitespace().map(|t| t.to_lowercase()).collect()
+}
+
+/// Escape a user token for `LIKE`, with `\` as the ESCAPE character. Without this a
+/// tag search for `100%` matches every tag.
+fn escape_like(tok: &str) -> String {
+    tok.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+/// v0.22: **a tag name is not in the FTS index and never was.** `fts_objects` is
+/// external-content over `objects` (migration 0002), whose columns are title,
+/// ai_title, ai_summary and content_text — there is no tags column to index. So
+/// searching for a tag you applied yourself found only the Objects that happened to
+/// *spell* it in their own text, and a tag whose name appears nowhere in the body was
+/// unreachable from keyword search entirely.
+///
+/// Tags contribute their own candidate list to the RRF fuse rather than being folded
+/// into the FTS table. Folding them in needs a denormalized `objects.tags_text`
+/// column plus triggers on `object_tags` **and** `tags` to keep it current, and a
+/// denormalized column that drifts is invisible until someone searches; the fuse is
+/// already this codebase's mechanism for "another system also thinks these are
+/// relevant" and costs no schema.
+///
+/// A token matches a tag name as a **prefix** (`hacker` finds `hackerhut`), which the
+/// FTS half deliberately does not do for body text — a tag vocabulary is small,
+/// hand-made and hyphenated, so a prefix there is a hit rather than noise. Shorter
+/// tag names rank first: they are the closest thing to what was typed.
+fn tag_search(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<String>, String> {
+    if tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+    let clauses = tokens
+        .iter()
+        .map(|_| "t.name LIKE ? ESCAPE '\\'")
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let sql = format!(
+        "SELECT o.id, MIN(LENGTH(t.name)) AS closeness FROM objects o \
+         JOIN object_tags ot ON ot.object_id = o.id \
+         JOIN tags t ON t.id = ot.tag_id \
+         WHERE o.deleted_at IS NULL AND ({clauses}) \
+         GROUP BY o.id ORDER BY closeness ASC, o.modified_at DESC LIMIT ?"
+    );
+    let mut all_params: Vec<Value> = tokens
+        .iter()
+        .map(|t| Value::from(format!("{}%", escape_like(t))))
+        .collect();
+    all_params.push(Value::from(limit));
+
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(all_params.iter()), |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
 fn keyword_search(conn: &Connection, sanitized: &str, limit: i64) -> Result<Vec<String>, String> {
@@ -133,8 +202,12 @@ pub fn quick_search(state: State<AppState>, query: String, limit: i64) -> Result
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
     let sanitized = sanitize_fts_query(&query);
-    let ids = keyword_search(conn, &sanitized, limit)?;
-    materialize_in_order(conn, &ids, &FilterSpec::default(), limit)
+    let keyword_ids = keyword_search(conn, &sanitized, limit)?;
+    // v0.22: the popup is where a tag name gets typed first, so it fuses the tag list
+    // too. Still no embedder call — this stays the fast, synchronous half (D10).
+    let tag_ids = tag_search(conn, &query_tokens(&query), limit)?;
+    let fused = rrf_fuse(&[&keyword_ids, &tag_ids]);
+    materialize_in_order(conn, &fused, &FilterSpec::default(), limit)
 }
 
 /// D10/D3: full hybrid search for the Search screen's board — FTS5 + vector RRF,
@@ -167,12 +240,15 @@ pub async fn run_search(
         return Ok(SearchResults { results: rows, vector_used: false });
     }
 
-    // Keyword half — sync DB work under the lock.
+    // Keyword + tag halves — sync DB work, one lock acquisition for both.
     let sanitized = sanitize_fts_query(trimmed);
-    let keyword_ids = {
+    let (keyword_ids, tag_ids) = {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        keyword_search(conn, &sanitized, POOL_SIZE)?
+        (
+            keyword_search(conn, &sanitized, POOL_SIZE)?,
+            tag_search(conn, &query_tokens(trimmed), POOL_SIZE)?,
+        )
     };
 
     // Vector half — async; graceful skip if the embedding slot isn't installed.
@@ -205,7 +281,7 @@ pub async fn run_search(
         }
     }
 
-    let fused = rrf_fuse(&keyword_ids, &vector_ids);
+    let fused = rrf_fuse(&[&keyword_ids, &vector_ids, &tag_ids]);
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
     let results = materialize_in_order(conn, &fused, &filter, limit)?;
@@ -333,15 +409,113 @@ mod tests {
         // in only a single system, even if it ranks #1 there.
         let keyword = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let vector = vec!["b".to_string(), "d".to_string()];
-        let fused = rrf_fuse(&keyword, &vector);
+        let fused = rrf_fuse(&[&keyword, &vector]);
         assert_eq!(fused[0], "b", "b appears in both lists, should rank first");
     }
 
     #[test]
     fn v0_9_rrf_preserves_single_system_hits() {
         let keyword = vec!["a".to_string()];
-        let fused = rrf_fuse(&keyword, &[]);
+        let fused = rrf_fuse(&[&keyword, &[]]);
         assert_eq!(fused, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn v0_22_rrf_fuses_three_systems_and_is_deterministic() {
+        // The tag list is a third system, and an id carried by all three must beat
+        // one that only tops a single list.
+        let keyword = vec!["a".to_string(), "c".to_string()];
+        let vector = vec!["b".to_string(), "c".to_string()];
+        let tags = vec!["c".to_string()];
+        let fused = rrf_fuse(&[&keyword, &vector, &tags]);
+        assert_eq!(fused[0], "c", "c is in all three lists");
+
+        // Ties break on id, not on HashMap iteration order — run it enough times
+        // that an unstable order would show up.
+        for _ in 0..50 {
+            assert_eq!(rrf_fuse(&[&keyword, &vector, &tags]), fused);
+        }
+    }
+
+    #[test]
+    fn v0_22_escape_like_neutralizes_wildcards() {
+        // Without this a search for "100%" matches every tag in the Vault.
+        assert_eq!(escape_like("100%"), "100\\%");
+        assert_eq!(escape_like("a_b"), "a\\_b");
+        assert_eq!(escape_like("c:\\x"), "c:\\\\x");
+        assert_eq!(escape_like("plain"), "plain");
+    }
+
+    #[test]
+    fn v0_22_tag_search_finds_an_object_by_a_tag_its_text_never_mentions() {
+        // The whole point: `fts_objects` indexes title/ai_title/ai_summary/
+        // content_text, so before v0.22 a tag name was reachable only when the
+        // Object happened to spell it out in its own text.
+        let v = TestVault::new();
+        let tagged = make_note(&v.conn, "Quarterly plan", "no mention of the tag here");
+        let untagged = make_note(&v.conn, "Something else", "also silent");
+        v.conn
+            .execute("INSERT INTO tags (id, name) VALUES ('t1', 'hackerhut')", [])
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')",
+                [&tagged],
+            )
+            .unwrap();
+
+        // FTS alone cannot see it.
+        let keyword = keyword_search(&v.conn, &sanitize_fts_query("hackerhut"), 10).unwrap();
+        assert!(
+            keyword.is_empty(),
+            "the FTS index has no tags column — this is the gap tag_search fills"
+        );
+
+        let tags = tag_search(&v.conn, &query_tokens("hackerhut"), 10).unwrap();
+        assert_eq!(tags, vec![tagged.clone()]);
+        assert!(!tags.contains(&untagged), "an untagged Object must not appear");
+    }
+
+    #[test]
+    fn v0_22_tag_search_matches_a_prefix_and_ranks_the_closest_tag_first() {
+        // `hacker` should find `hackerhut` and its hyphenated relatives, shortest
+        // (closest to what was typed) first.
+        let v = TestVault::new();
+        let short = make_object(&v.conn, "note", "short tag");
+        let long = make_object(&v.conn, "note", "long tag");
+        v.conn
+            .execute("INSERT INTO tags (id, name) VALUES ('t1', 'hackerhut')", [])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO tags (id, name) VALUES ('t2', 'hackerhut-event')", [])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&short])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't2')", [&long])
+            .unwrap();
+
+        let ids = tag_search(&v.conn, &query_tokens("hacker"), 10).unwrap();
+        assert_eq!(ids, vec![short, long], "shorter tag name is the closer match");
+    }
+
+    #[test]
+    fn v0_22_tag_search_skips_deleted_objects_and_empty_queries() {
+        let v = TestVault::new();
+        let gone = make_object(&v.conn, "note", "trashed");
+        v.conn
+            .execute("INSERT INTO tags (id, name) VALUES ('t1', 'hackerhut')", [])
+            .unwrap();
+        v.conn
+            .execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&gone])
+            .unwrap();
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone])
+            .unwrap();
+
+        assert!(tag_search(&v.conn, &query_tokens("hackerhut"), 10).unwrap().is_empty());
+        assert!(tag_search(&v.conn, &query_tokens("   "), 10).unwrap().is_empty());
     }
 
     #[test]
