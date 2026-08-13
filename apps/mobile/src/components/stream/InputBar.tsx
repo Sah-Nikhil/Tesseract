@@ -219,16 +219,16 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   }
 
   return (
-    // v0.19.2 colors: the bar is `bg-card`, not `bg-background`. In the dark theme
-    // `--border` is #201e18 on a #111111 ground — a divider you cannot see — so the
-    // composer read as an unbounded continuation of the list. A surface one step up
-    // from the background separates it without relying on that hairline, and the
-    // pill inside gets `border-input` (#484848), the one token in the palette that
-    // is actually meant to outline a field.
-    // v0.24: `bg-surface-floating` + a lit top hairline, replacing `bg-card` +
-    // `border-border`. Same reasoning as the v0.19.2 note, now with tokens that
-    // exist for the job: `--border` in dark is #201e18 on a #111111 ground, a
-    // divider you genuinely cannot see.
+    // The bar is a raised surface, never `bg-background`. Original reason (v0.19.2)
+    // still holds: `--border` in dark is #201e18 on a #111111 ground — a divider you
+    // genuinely cannot see — so a composer separated only by that hairline read as an
+    // unbounded continuation of the list.
+    //
+    // v0.24 replaces `bg-card` + `border-border` with `bg-surface-floating` +
+    // `border-hairline-top`: same intent, now with tokens that exist for the job.
+    // The pill inside no longer uses `border-input` either — the whole app's fields
+    // take the lit top edge instead, so a field looks like every other raised thing
+    // rather than like the one control with a grey outline.
     <View className="flex-row items-end gap-1 border-t border-hairline-top bg-surface-floating px-3 py-2">
       <PressableSurface
         onPress={() => void pickFromCamera()}

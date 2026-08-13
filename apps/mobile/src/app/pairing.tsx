@@ -1,10 +1,26 @@
 import { useCallback, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as Device from 'expo-device';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
-import { View, Text, Pressable } from '@/tw';
+import { View } from '@/tw';
+import { Animated } from '@/tw/animated';
+import { Bloom } from '@/components/ui/bloom';
+import { Button } from '@/components/ui/button';
+import { RADIUS, Surface } from '@/components/ui/surface';
+import { Text } from '@/components/ui/text';
+import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { savePairing } from '@/lib/pairing-store';
 import { pairFailureMessage, parsePairingPayload } from '@/lib/pairing-payload';
 import { ApiError, pairWithDesktop } from '@/api/client';
@@ -48,8 +64,16 @@ const REASON_BANNERS: Record<string, string> = {
     'This device is no longer paired with your desktop. It may have been revoked, or the desktop updated its pairing system. Scan a new code to reconnect.',
 };
 
+/** Scan reticle side. 68% of the narrow edge is the size at which a QR fills the
+ *  frame at a comfortable arm's length — small enough to imply "bring it closer",
+ *  large enough not to demand precision. */
+const FRAME = Math.round(
+  Math.min(Dimensions.get('window').width, Dimensions.get('window').height) * 0.68,
+);
+
 export default function PairingScreen() {
   const [permission, requestPermission] = useCameraPermissions();
+  const tokens = useTokens();
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
   const router = useRouter();
@@ -114,17 +138,19 @@ export default function PairingScreen() {
 
   if (!permission.granted) {
     return (
-      <View className="flex-1 items-center justify-center bg-background px-6">
-        <Text className="text-foreground text-lg font-semibold mb-2">Camera access needed</Text>
-        <Text className="text-muted-foreground text-sm text-center mb-4">
-          Tesseract needs the camera to scan your desktop&apos;s pairing QR code.
+      <View className="flex-1 items-center justify-center bg-background px-8">
+        <Bloom />
+        <View className="mb-5 h-16 w-16 items-center justify-center rounded-full bg-surface-raised">
+          <Ionicons name="qr-code-outline" size={30} color={tokens.primary} />
+        </View>
+        <Text variant="title" className="mb-2 text-center">
+          Camera access needed
         </Text>
-        <Pressable
-          className="bg-primary px-4 py-2 rounded-md"
-          onPress={() => void requestPermission()}
-        >
-          <Text className="text-primary-foreground font-medium">Allow camera access</Text>
-        </Pressable>
+        <Text variant="body" className="mb-6 text-center text-muted-foreground">
+          Tesseract needs the camera to scan your desktop&apos;s pairing QR code. It is used
+          for nothing else.
+        </Text>
+        <Button label="Allow camera access" size="lg" onPress={() => void requestPermission()} />
       </View>
     );
   }
@@ -132,42 +158,126 @@ export default function PairingScreen() {
   return (
     <View className="flex-1 bg-background">
       {state.kind !== 'awaiting' ? (
-        <CameraView
-          style={{ flex: 1 }}
-          facing="back"
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
-        />
+        <>
+          <CameraView
+            style={{ flex: 1 }}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={state.kind === 'scanning' ? onScanned : undefined}
+          />
+          {/* A warm scan frame over the live camera. Not decoration: a full-bleed
+              camera feed with no reticle gives no clue how close to hold the phone,
+              and this is the very first screen a new device ever shows. */}
+          <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+            <View
+              style={{
+                width: FRAME,
+                height: FRAME,
+                borderRadius: RADIUS.xl,
+                borderWidth: 2,
+                borderColor: withAlpha(tokens.primary, 0.9),
+                shadowColor: tokens['glow-primary'],
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.55,
+                shadowRadius: 18,
+                elevation: 10,
+              }}
+            />
+          </View>
+        </>
       ) : (
         <View className="flex-1 items-center justify-center px-8">
-          <Text className="text-foreground text-base font-semibold text-center mb-2">
+          <Bloom />
+          {/* The waiting state breathes. This request is genuinely parked on a
+              human pressing Approve on another machine (ADR-0032's long-poll), and
+              a motionless screen here is the single most likely thing to make
+              someone force-quit halfway through pairing. */}
+          <WaitingPulse />
+          <Text variant="title" className="mb-2 mt-6 text-center">
             Waiting for approval
           </Text>
-          <Text className="text-muted-foreground text-sm text-center">
+          <Text variant="body" className="text-center text-muted-foreground">
             Go to your desktop and approve this device. Nothing is shared until you do.
           </Text>
         </View>
       )}
 
-      <View className="absolute bottom-0 left-0 right-0 px-6 pb-10 pt-4 bg-background/90">
-        {banner && state.kind === 'scanning' && (
-          <Text className="text-warn text-sm text-center mb-3">{banner}</Text>
-        )}
-        <Text className="text-foreground text-base font-semibold text-center mb-1">
-          Pair with your desktop
-        </Text>
-        <Text className="text-muted-foreground text-sm text-center">
-          On the desktop, open Settings → Phone sync and choose Show pairing code.
-        </Text>
-        {state.kind === 'error' && (
-          <>
-            <Text className="text-destructive text-sm text-center mt-3">{state.message}</Text>
-            <Pressable className="bg-primary px-4 py-2 rounded-md mt-3 self-center" onPress={retry}>
-              <Text className="text-primary-foreground font-medium">Try again</Text>
-            </Pressable>
-          </>
-        )}
+      <View className="absolute bottom-0 left-0 right-0 px-5 pb-10 pt-4">
+        <Surface elevation="floating">
+          <View className="px-5 py-4">
+            {banner && state.kind === 'scanning' && (
+              <View className="mb-3 rounded-xl p-3" style={{ backgroundColor: withAlpha(tokens.warn, 0.14) }}>
+                <Text variant="caption" style={{ color: tokens.warn }}>
+                  {banner}
+                </Text>
+              </View>
+            )}
+            <Text variant="heading" className="mb-1 text-center">
+              Pair with your desktop
+            </Text>
+            <Text variant="caption" className="text-center">
+              On the desktop, open Settings → Phone sync and choose Show pairing code.
+            </Text>
+            {/* ADR-0032: every refusal keeps its OWN sentence — 401 wrong, 409
+                already used, 410 expired-or-locked, denied. `pairFailureMessage`
+                owns that mapping; collapsing them into one message is what makes a
+                pairing screen useless, so this renders it verbatim. */}
+            {state.kind === 'error' && (
+              <>
+                <View
+                  className="mt-3 rounded-xl p-3"
+                  style={{ backgroundColor: tokens['danger-subtle'] }}
+                >
+                  <Text variant="caption" className="text-center text-destructive">
+                    {state.message}
+                  </Text>
+                </View>
+                <Button label="Try again" icon="refresh" onPress={retry} className="mt-3 self-center" />
+              </>
+            )}
+          </View>
+        </Surface>
       </View>
     </View>
+  );
+}
+
+/** A slow warm breath, so the waiting screen is visibly alive while the long-poll
+ *  is parked. `useDerivedValue` rather than assigning `.value` in an effect — see
+ *  SyncStatusDot for why that is a React Compiler error here. */
+function WaitingPulse() {
+  const tokens = useTokens();
+  const reduceMotion = useReducedMotion();
+
+  const progress = useDerivedValue(() => {
+    if (reduceMotion) return withTiming(1, { duration: 0 });
+    return withRepeat(
+      withSequence(withTiming(1, { duration: 1100 }), withTiming(0.35, { duration: 1100 })),
+      -1,
+      false,
+    );
+  }, [reduceMotion]);
+
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.5 + progress.value * 0.5,
+    transform: [{ scale: 0.94 + progress.value * 0.06 }],
+  }));
+
+  return (
+    <Animated.View
+      className="h-20 w-20 items-center justify-center rounded-full bg-surface-raised"
+      style={[
+        style,
+        {
+          shadowColor: tokens['glow-primary'],
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.5,
+          shadowRadius: 20,
+          elevation: 10,
+        },
+      ]}
+    >
+      <Ionicons name="desktop-outline" size={32} color={tokens.primary} />
+    </Animated.View>
   );
 }

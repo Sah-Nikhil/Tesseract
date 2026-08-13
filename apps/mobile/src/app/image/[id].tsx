@@ -6,11 +6,13 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
-import { useIconMuted } from '@/components/ui/primitives';
+import { EmptyState, useIconMuted } from '@/components/ui/primitives';
+import { PressableSurface } from '@/components/ui/pressable-surface';
+import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { getObject } from '@/db/queries';
 import { DOUBLE_TAP_SCALE, MIN_SCALE, clampOffset, clampScale, fitContain } from '@/lib/image-zoom';
-import { Pressable, Text, View } from '@/tw';
+import { View } from '@/tw';
 import { Image } from '@/tw/image';
 
 /**
@@ -148,17 +150,26 @@ export default function ImageViewerScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      {/* Root Stack is headerShown:false, so this screen owns its top inset — same
-          `insets.top + 12` header every other pushed screen uses. */}
+      {/* Root Stack is headerShown:false, so this screen owns its top inset.
+          v0.24: chrome only — the gesture composition below and `lib/image-zoom`'s
+          worklets are deliberately untouched, since none of that has ever run on a
+          device (KNOWN_ISSUES § v0.20.7) and a restyle is no place to disturb it.
+          No `Bloom` here either: this screen's subject is a photograph, and warm
+          light cast over it would shift the colours of the thing being viewed. */}
       <View
         className="flex-row items-center gap-3 px-4 pb-3"
         style={{ paddingTop: insets.top + 12 }}
       >
-        <Pressable onPress={() => router.back()} accessibilityLabel="Back" hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color={iconMuted} />
-        </Pressable>
+        <PressableSurface
+          onPress={() => router.back()}
+          accessibilityLabel="Back"
+          scaleTo={0.9}
+          className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+        >
+          <Ionicons name="chevron-back" size={20} color={iconMuted} />
+        </PressableSurface>
         {title ? (
-          <Text className="text-foreground flex-1" numberOfLines={1}>
+          <Text variant="label" className="flex-1" numberOfLines={1}>
             {title}
           </Text>
         ) : null}
@@ -185,17 +196,24 @@ export default function ImageViewerScreen() {
             </Animated.View>
           </GestureDetector>
         ) : (
-          <View className="flex-1 items-center justify-center gap-2">
-            <Ionicons name="image-outline" size={32} color={iconMuted} />
-            <Text className="text-muted-foreground text-sm">Photo not on this device yet…</Text>
-          </View>
+          <EmptyState
+            icon="image-outline"
+            message="Photo not on this device yet"
+            hint="It downloads the next time the desktop is reachable."
+            className="flex-1 justify-center"
+          />
         )}
       </View>
 
-      <View className="items-center pb-4" style={{ paddingBottom: insets.bottom + 8 }}>
-        <Text className="text-muted-foreground text-xs">
-          {uri ? 'Pinch or double-tap to zoom · tap to close' : 'Waiting for the desktop'}
-        </Text>
+      <View className="items-center" style={{ paddingBottom: insets.bottom + 12, paddingTop: 8 }}>
+        {/* The hint sits in a chip rather than as loose text: over a photograph
+            that can be any colour, bare muted text is unreadable about half the
+            time. */}
+        <View className="rounded-full bg-surface-raised px-3 py-1.5">
+          <Text variant="caption">
+            {uri ? 'Pinch or double-tap to zoom · tap to close' : 'Waiting for the desktop'}
+          </Text>
+        </View>
       </View>
     </View>
   );
