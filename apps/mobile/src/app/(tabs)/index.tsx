@@ -170,8 +170,19 @@ export default function StreamScreen() {
       });
       await createLocalAttachment(db, { id: uuidv7(), objectId, localPath: localAudioPath, mimeType: 'audio/m4a' });
       refresh();
+      // The first sync pushes the memo row and its audio *before* the pipeline runs
+      // (minutes of on-device inference), so the recording is safe on the desktop
+      // even if the phone dies mid-transcribe. It costs nothing measurable against
+      // that: a 64kbps m4a is well under a megabyte, and the upload is network-bound
+      // while the pipeline is CPU-bound.
       syncThenRefresh();
-      void runPipelineQueue().then(refresh);
+      // The second one pushes what the pipeline produced. Without it the transcript,
+      // title, summary and tags sat locally until use-sync-trigger.ts's 60s tick —
+      // up to a minute of extra latency tacked onto an already slow run, for free.
+      void runPipelineQueue().then(() => {
+        refresh();
+        syncThenRefresh();
+      });
     },
     [refresh, syncThenRefresh],
   );
@@ -181,9 +192,12 @@ export default function StreamScreen() {
       const db = await getDb();
       await retryPipelineStage(db, id);
       refresh();
-      void runPipelineQueue().then(refresh);
+      void runPipelineQueue().then(() => {
+        refresh();
+        syncThenRefresh();
+      });
     },
-    [refresh],
+    [refresh, syncThenRefresh],
   );
 
   // Day Markers interleave with the bubbles; the helper emits them in

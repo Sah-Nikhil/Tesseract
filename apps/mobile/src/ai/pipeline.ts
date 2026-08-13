@@ -52,7 +52,7 @@ export async function runPipelineQueue(): Promise<void> {
       try {
         if (step === 'transcribe') {
           if (!row.wavPath) throw new Error('missing wav_path for a transcribe-stage row')
-          const { transcript } = await transcribeAudio(row.wavPath)
+          const { transcript } = await transcribeAudio(row.wavPath, { memoId: row.id })
           await applyTranscript(db, row.id, wrapPlainText(transcript))
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
@@ -65,7 +65,7 @@ export async function runPipelineQueue(): Promise<void> {
           }
         } else {
           const contentText = await getContentText(db, row.id)
-          const mold = await moldTranscript(contentText)
+          const mold = await moldTranscript(contentText, { memoId: row.id })
           await applyMoldResult(db, row.id, mold)
         }
       } catch {

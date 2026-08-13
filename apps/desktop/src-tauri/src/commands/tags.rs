@@ -287,6 +287,42 @@ pub(crate) fn apply_collection_tag(
     Ok(Some(tag))
 }
 
+/// v0.21.4: the counterpart to `apply_collection_tag` — drop the stamp a Collection
+/// left on an Object when the Object is dragged **out** of it.
+///
+/// This did not exist before, and its absence became load-bearing the moment a tag
+/// naming a Collection started causing filing: the stamp from a drag-in would re-file
+/// the Object on the next Sync, so dragging a card out of a box could never remove it.
+/// Filing wrote a tag; the tag caused filing.
+///
+/// Deliberately narrow. It fires only on an explicit un-file (`assign_to_collection`
+/// with `None`) and only for the Collection being left — moving A → B still leaves both
+/// stamps, which is what ADR-0031's "a drag never silently deletes vocabulary" is
+/// actually protecting. No opt-out is recorded: you did not reject the tag, you moved
+/// the Object, and re-filing later should stamp it again.
+pub(crate) fn remove_collection_tag(
+    conn: &Connection,
+    object_id: &str,
+    collection_id: &str,
+) -> Result<(), String> {
+    let name: Option<String> = conn
+        .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(name) = name else { return Ok(()) };
+    let Some(tag) = tag_for_name(conn, &name)? else { return Ok(()) };
+
+    conn.execute(
+        "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+        params![object_id, tag.id],
+    )
+    .map_err(|e| e.to_string())?;
+    // The stamp may have been this tag's only membership; leaving it behind would keep
+    // dead vocabulary in the tag-suggestion grounding set (v0.15 Part C's lesson).
+    crate::sync::sweep_orphaned_tags(conn, &[tag.id])?;
+    Ok(())
+}
+
 /// v0.19.4 (ADR-0024): removal no longer pins either — it records an opt-out instead.
 ///
 /// Once a tag edit stops pinning, the Object stays a normal Sync candidate, and

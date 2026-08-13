@@ -750,3 +750,63 @@ issues; the first is a real hang and is the reason this section exists.
 4. **A voice memo's WAV is still cleaned up after transcription.** `pipeline.ts` dropped an
    `await` on `File.delete()`, which is synchronous and was awaiting `undefined`. Record a
    memo, let it transcribe, and confirm the intermediate WAV doesn't accumulate.
+
+## v0.21.2 — Pipeline timings (2026-08-10)
+
+**This section is a measurement, not a pass/fail check.** The numbers it produces decide
+which fix gets built next, so record them even if nothing looks broken.
+
+1. **Record one memo of roughly 90 seconds, in English, and leave the app foregrounded and
+   the screen on for the whole run.** Screen-on matters: Android throttles a backgrounded
+   process to the little cores, and that contamination is the single biggest source of
+   noise in these numbers. When the draft title appears, go to **Settings → Pipeline
+   timings** and write down all of it: the last-memo total, and for each of the two steps
+   its load, compute and total.
+2. **Then repeat the same recording with the screen allowed to sleep.** The difference
+   between the two runs is the size of the prize for keep-awake / a foreground service —
+   currently an estimate with nothing behind it.
+3. **Check the mold line for `<think> LEAKED` or `hit n_predict limit`.** Either flag means
+   `/no_think` is not holding and roughly the entire generation budget is being spent on
+   reasoning text that `parseMold` throws away. If it fires, that is a bigger and cheaper
+   win than any model swap and should be fixed first.
+4. **Compare the transcribe line's realtime factor against 1.00×.** Below 1 means Whisper
+   is slower than the recording itself, which is what justifies dropping from
+   `large-v3-turbo` to a smaller tier — and dropping tiers costs real accuracy, so it
+   should not be done on a guess.
+5. **Confirm the second sync fires.** After the draft title appears on the phone, the memo
+   should reach the desktop with its title, summary and tags **without** waiting out the
+   60-second interval tick. Watch the header's sync dot, or just watch the laptop.
+6. **Confirm the summary is still useful at 1-2 sentences.** The spec was cut from 1-3 to
+   save decode time; if drafts now read as truncated rather than tighter, that is the
+   signal to put the third sentence back.
+
+## Title ownership — a comparison, not a check (2026-08-11)
+
+**This section produces evidence for a deferred decision** (v0.23 plan D10: should the
+desktop stop overwriting a mobile draft's title?). Nothing here passes or fails. It needs
+both devices, and it needs a desktop build carrying `TITLE_SUMMARY_SYSTEM` **v2** — the
+prompt that was given mobile's rubric on 2026-08-10 and has never run anywhere.
+
+**Why it exists:** the belief that mobile titles are better was formed against desktop
+prompt **v1**, which had no rubric, no anti-generic rule and no worked example. Comparing
+against v1 answers a question that no longer applies. This settles it against v2.
+
+1. **Record 10 memos on the phone**, varied on purpose — a couple of rambling ones, a
+   couple that are one clear thought, at least one where the subject only becomes clear
+   near the end (that is where a weak titler fails, and a 90-second happy-path memo will
+   not distinguish the two models).
+2. **Write down the phone's title for each, before syncing.** Once Sync runs the desktop
+   overwrites it and the comparison is gone — there is no history for this field.
+3. **Sync, then read the desktop's title for the same 10.** Both are `ai_title`; the phone's
+   is visible in the Capture Stream bubble, the desktop's in the Inspector or on the card.
+4. **Score them blind if you can be bothered** — cover the source column and mark which of
+   each pair you'd rather see in a list of hundreds. The question is recognisability, not
+   elegance.
+5. **Record the tally in the v0.23 plan under D10**, whichever way it goes. A comparison
+   that happened and wasn't written down will be re-run.
+
+**Reading the result.** Mobile clearly better → implement D10 (one SQL line, `jobs/mod.rs`).
+Desktop equal or better → drop D10; the phone's title stays provisional-until-Sync and v0.23
+still proceeds on load/decode time alone. **Roughly equal → drop D10** — the overwrite is
+already built, already tested and already shipped, and "no change" is the cheaper of two
+equivalent outcomes.

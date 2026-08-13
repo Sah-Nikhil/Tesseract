@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Switch } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -9,6 +9,8 @@ import { View, Text, Pressable, ScrollView } from '@/tw';
 import { useIconMuted } from '@/components/ui/primitives';
 import { useTokens } from '@/hooks/use-tokens';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
+import { formatMs, formatTimingLine, memoTotalMs } from '@/ai/pipelineTimings';
+import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
 import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
 import { checkForUpdatesManual } from '@/lib/updates';
 
@@ -159,10 +161,61 @@ export default function SettingsScreen() {
           <Switch value={wifiOnly} onValueChange={(v) => void setWifiOnly(v)} />
         </View>
 
+        <PipelineTimingsSection />
+
         <Text className="text-foreground font-semibold mt-6 mb-1">About</Text>
         <UpdatesRow />
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * v0.21.2 — what the last transcribe/mold runs actually cost, on this phone.
+ *
+ * Lives in Settings rather than logcat because the app is daily-driven as a release
+ * APK on a device that is not tethered to anything; a `console.log` you can only read
+ * over USB measures the debug build, which is not the build that feels slow.
+ */
+function PipelineTimingsSection() {
+  const timings = useSyncExternalStore(subscribeTimings, getTimings);
+
+  useEffect(() => {
+    void hydrateTimings();
+  }, []);
+
+  // Newest first, so the first record's memo is the most recent run.
+  const latestMemoId = timings[0]?.memoId;
+  const latestTotal = latestMemoId ? memoTotalMs(timings, latestMemoId) : 0;
+
+  return (
+    <View>
+      <Text className="text-foreground font-semibold mt-6 mb-1">Pipeline timings</Text>
+      <Text className="text-muted-foreground text-xs mb-2">
+        How long each step of the last few voice memos took. Load is the model file
+        becoming a usable context; compute is the inference itself.
+      </Text>
+
+      {timings.length === 0 ? (
+        <Text className="text-muted-foreground text-xs py-3">
+          Nothing recorded yet — transcribe a voice memo.
+        </Text>
+      ) : (
+        <>
+          <Text className="text-foreground text-sm mb-2">
+            Last memo, both steps: {formatMs(latestTotal)}
+          </Text>
+          {timings.map((t) => (
+            <View key={`${t.memoId}-${t.step}-${t.finishedAt}`} className="py-1.5 border-b border-border">
+              <Text className="text-muted-foreground text-xs">{formatTimingLine(t)}</Text>
+            </View>
+          ))}
+          <Pressable onPress={clearTimings} className="self-start bg-muted rounded-full px-3 py-1.5 mt-3">
+            <Text className="text-foreground text-sm">Clear timings</Text>
+          </Pressable>
+        </>
+      )}
+    </View>
   );
 }
 

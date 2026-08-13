@@ -6,7 +6,7 @@ is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-08-05T19:29:35.723Z — 624/624 passed, 0 failed
+**Last run:** 2026-08-10T19:55:44.670Z — 656/656 passed, 0 failed
 **Last run:** 2026-08-05T14:31:37.212Z — 589/589 passed, 0 failed
 
 ---
@@ -97,3 +97,15 @@ script overwrites — it always reflects the most recent run, pass or fail.
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
     ```
   - Triage: **Resolved — same bad-fixture cause as the run above** (identical centroids on one axis); the second test needed the same ballast, because the first pass was otherwise free to re-file the c2 anchor into c1. Passes 3/3 full-suite runs since.
+## Run 2026-08-10T18:14:18.310Z — 1 failed / 655 passed (cargo 1/367, bun 0/130, jest 0/159)
+
+- [ ] **[v0.19]** `sync::tests::v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync` (cargo)
+  - Error:
+    ```text
+    thread 'sync::tests::v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync' (41152) panicked at src\sync\mod.rs:2073:9:
+    assertion `left == right` failed: leaving a box hands the card back to Sync — it must not be stranded unfiled forever
+      left: Some("c1")
+     right: Some("c2")
+    ```
+  - Triage:
+

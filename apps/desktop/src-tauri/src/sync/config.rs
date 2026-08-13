@@ -147,8 +147,23 @@ pub const MIN_BOX_H: f64 = HEADER + 2.0 * BOX_PAD + 120.0;
 
 // --- v0.5 generative tail ---
 
-/// Only Objects with fewer than this many tags get tag suggestions in a Sync pass.
+/// Only Objects with fewer than this many **AI-applied** tags get tag suggestions in a
+/// Sync pass.
+///
+/// 2026-08-10: `source = 'ai'` rows only. It counted every provenance until then, so one
+/// hand-typed tag plus one AI tag excluded an Object from tagging permanently — the
+/// threshold was reading as "does this have enough tags?" when its job is "has the AI
+/// already had a go at this?". See the long note at the candidate query in `sync/mod.rs`.
 pub const TAG_SPARSE_THRESHOLD: i64 = 2;
+
+/// Ceiling on how many tags one Object may carry, counting every provenance.
+///
+/// Mirrors `SUGGEST_TAGS_SYSTEM`'s "At most 5 tags total" — the prompt asks and this
+/// enforces. It became load-bearing when `TAG_SPARSE_THRESHOLD` stopped counting user
+/// tags: without it, an Object the user had tagged four times could still be handed a
+/// full five more, since the application loop previously capped only what *this pass*
+/// applied. A full Object is not a frozen one — deleting a tag makes room again.
+pub const MAX_TAGS_PER_OBJECT: usize = 5;
 
 /// Cap on tag-suggestion calls per Sync (bounds Sync duration; §7 risk note).
 pub const MAX_TAG_OBJECTS_PER_SYNC: usize = 40;

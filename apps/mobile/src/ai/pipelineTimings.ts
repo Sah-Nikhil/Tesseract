@@ -1,0 +1,111 @@
+// v0.21.2 — perf instrumentation for the on-device pipeline.
+//
+// Pure module, no native imports, so the ring buffer and the formatting stay inside
+// the jest suite — the same split moldParse.ts has from molding.ts. The store that
+// actually holds these (AsyncStorage-backed, subscribable) is `timingLog.ts`.
+//
+// Why load and compute are separate numbers: they have different fixes. `loadMs` is
+// the model file going from flash to a ready context — driven by quant size and by
+// pipeline.ts's load-per-task/release-after discipline. `computeMs` is the inference
+// itself — driven by model tier and thread count. A single "it took 4 minutes" can't
+// tell those apart, and they'd be fixed in opposite directions.
+
+/** The two pipeline steps that cost real time (mirrors pipelineStage.ts's `step`). */
+export type PipelineStep = 'transcribe' | 'mold'
+
+export type TranscribeDetail = {
+  /** Length of the audio Whisper was handed, in seconds. */
+  audioSeconds: number
+  transcriptChars: number
+}
+
+export type MoldDetail = {
+  promptTokens: number
+  predictedTokens: number
+  /** Decode rate reported by llama.rn's own `timings`, not derived here. */
+  tokensPerSecond: number
+  /** True when generation stopped because it hit `n_predict` rather than a stop
+   *  token — i.e. the token budget was fully spent, which is what a leaked
+   *  reasoning block looks like from the outside. */
+  hitPredictLimit: boolean
+  /** True when the model emitted a `<think>` block despite `/no_think`. Costs the
+   *  whole budget when it happens; parseMold strips it, so it is otherwise silent. */
+  sawThinkBlock: boolean
+  outputChars: number
+}
+
+type Common = {
+  memoId: string
+  /** Epoch ms at which the step finished. */
+  finishedAt: number
+  /** Model file → ready context. Excludes any first-run download (see transcription.ts). */
+  loadMs: number
+  /** The inference itself, context already loaded. */
+  computeMs: number
+}
+
+export type PipelineTiming =
+  | (Common & { step: 'transcribe'; detail: TranscribeDetail })
+  | (Common & { step: 'mold'; detail: MoldDetail })
+
+/** How many step records to keep. Two per memo, so this is ~20 memos of history. */
+export const MAX_TIMINGS = 40
+
+export function totalMs(t: PipelineTiming): number {
+  return t.loadMs + t.computeMs
+}
+
+/** Newest first — the order the Settings list wants, and the order that makes the
+ *  cheap `slice(0, max)` drop the oldest record. */
+export function appendTiming(
+  list: readonly PipelineTiming[],
+  entry: PipelineTiming,
+  max: number = MAX_TIMINGS,
+): PipelineTiming[] {
+  return [entry, ...list].slice(0, max)
+}
+
+/** `12.4s` under a minute, `5m 12s` over it. Milliseconds are noise at this scale. */
+export function formatMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  const total = Math.round(ms / 1000)
+  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`
+}
+
+/**
+ * Multiple of realtime for a transcribe step: 2 means the audio was transcribed in
+ * half its own duration. Counts compute only — load is a fixed cost that doesn't
+ * scale with the recording, and folding it in would make short memos look far worse
+ * than long ones for a reason that has nothing to do with transcription speed.
+ */
+export function realtimeFactor(audioSeconds: number, computeMs: number): number {
+  if (computeMs <= 0 || audioSeconds <= 0) return 0
+  return audioSeconds / (computeMs / 1000)
+}
+
+/** One line per step, for logcat and for the Settings diagnostics list. */
+export function formatTimingLine(t: PipelineTiming): string {
+  const head = `${t.step} · load ${formatMs(t.loadMs)} · compute ${formatMs(t.computeMs)} · total ${formatMs(totalMs(t))}`
+  if (t.step === 'transcribe') {
+    const x = realtimeFactor(t.detail.audioSeconds, t.computeMs)
+    const rt = x > 0 ? ` (${x.toFixed(2)}× realtime)` : ''
+    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars`
+  }
+  const d = t.detail
+  const flags = [
+    d.sawThinkBlock ? '<think> LEAKED' : null,
+    d.hitPredictLimit ? 'hit n_predict limit' : null,
+  ].filter((s): s is string => s !== null)
+  const tail = flags.length > 0 ? ` · ${flags.join(' · ')}` : ''
+  return `${head} · ${d.promptTokens}→${d.predictedTokens} tok @ ${d.tokensPerSecond.toFixed(1)} tok/s · ${d.outputChars} chars${tail}`
+}
+
+/**
+ * Roll every step of one memo into a single wall-clock figure. This is the number
+ * to compare against the "it took 5-10 minutes" complaint — an individual step's
+ * total never shows the serial cost of both models running back to back.
+ */
+export function memoTotalMs(list: readonly PipelineTiming[], memoId: string): number {
+  return list.filter((t) => t.memoId === memoId).reduce((sum, t) => sum + totalMs(t), 0)
+}

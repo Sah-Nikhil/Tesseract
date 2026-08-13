@@ -862,15 +862,29 @@ pub(crate) fn assign_to_collection_core(
         // statements up — which is why it writes the tag outright where Sync has to
         // ask first via a `collection_tag` Insight.
         //
-        // Leaving a Collection deliberately does NOT remove the tag (the `None` branch
-        // has no counterpart to this call): filing releases the membership claim,
-        // vocabulary is a separate axis, and a silent tag deletion on a drag is a data
-        // loss the user cannot see. Moving A -> B leaves both tags; deleting one by
-        // hand records an opt-out that stops it ever coming back.
+        // Moving A -> B still leaves BOTH tags — that is the half of ADR-0031 that
+        // stands, and deleting one by hand still records an opt-out. What changed in
+        // v0.21.4 is only the explicit un-file; see the `else` branch below.
         crate::commands::tags::apply_collection_tag(conn, object_id, cid)?;
         // Lay out, not merely grow: a dropped card takes a slot and the box re-sizes
         // around its new contents.
         layout_box(conn, cid)?;
+    } else if let Some(prev) = &previous {
+        // v0.21.4: dragging a card OUT drops that Collection's stamp.
+        //
+        // ADR-0031's original rule was that leaving keeps the tag, on the grounds that
+        // vocabulary is a separate axis from membership. That stopped being tenable
+        // when a tag naming a Collection began *causing* filing (`sync::
+        // tag_filing_target`): the stamp a drag-in wrote would re-file the Object on
+        // the next Sync, so dragging it out did nothing at all — v0.19.4's "leaving a
+        // box hands the card back to Sync" quietly stopped being true.
+        //
+        // Narrow on purpose: only the Collection just left, and only on an explicit
+        // un-file. **Known residual** — an Object moved A -> B -> out keeps A's stamp
+        // and will be re-filed into A. That needs a move-then-remove sequence to reach,
+        // and widening this to "remove every Collection-name stamp" would delete
+        // vocabulary for Collections the user never said anything about.
+        crate::commands::tags::remove_collection_tag(conn, object_id, prev)?;
     }
     // Destination first, then the source: a card moved between boxes is never
     // momentarily outside both.
@@ -2130,12 +2144,14 @@ mod tests {
         assert_eq!(names, vec!["formula 1".to_string()]);
     }
 
-    /// The answer to "what happens on un-filing": nothing. Filing releases the
-    /// membership claim (`filed_by_user` -> 0, asserted in the test below); vocabulary
-    /// is a separate axis. A card moved from A to B carries both names, and deleting
-    /// one by hand records the opt-out that stops it ever returning.
+    /// v0.21.4 amends this. Un-filing now drops the stamp of the Collection being left,
+    /// because a tag naming a Collection causes filing (`sync::tag_filing_target`) and
+    /// the leftover stamp made drag-out a no-op — Sync put the card straight back.
+    ///
+    /// What survives from ADR-0031: a move A -> B keeps **both** names (asserted here),
+    /// and deleting a tag by hand still records the opt-out that stops it returning.
     #[test]
-    fn v0_20_6_leaving_a_collection_keeps_the_tag() {
+    fn v0_21_4_leaving_a_collection_drops_only_that_collections_stamp() {
         let v = TestVault::new();
         let object_id = make_object(&v.conn, "note", "A");
         for (id, name) in [("c1", "Formula 1"), ("c2", "Rally")] {
@@ -2149,18 +2165,30 @@ mod tests {
 
         assign_to_collection_core(&v.conn, &object_id, Some("c1")).unwrap();
         assign_to_collection_core(&v.conn, &object_id, Some("c2")).unwrap();
-        assign_to_collection_core(&v.conn, &object_id, None).unwrap();
 
-        let mut names: Vec<String> = crate::commands::tags::tags_for_object(&v.conn, &object_id)
+        let mut moved: Vec<String> = crate::commands::tags::tags_for_object(&v.conn, &object_id)
             .unwrap()
             .into_iter()
             .map(|t| t.name)
             .collect();
-        names.sort();
+        moved.sort();
+        assert_eq!(
+            moved,
+            vec!["formula 1".to_string(), "rally".to_string()],
+            "a move keeps both stamps — a drag between boxes never deletes vocabulary"
+        );
+
+        assign_to_collection_core(&v.conn, &object_id, None).unwrap();
+
+        let names: Vec<String> = crate::commands::tags::tags_for_object(&v.conn, &object_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         assert_eq!(
             names,
-            vec!["formula 1".to_string(), "rally".to_string()],
-            "both stamps survive; a drag never silently deletes vocabulary"
+            vec!["formula 1".to_string()],
+            "leaving c2 drops only c2's stamp; the known residual is that c1's remains"
         );
         assert!(
             !fetch_one(&v.conn, &object_id).unwrap().filed_by_user,

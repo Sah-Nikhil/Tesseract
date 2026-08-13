@@ -394,6 +394,62 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         }
     }
 
+    // v0.21.4: a tag you wrote that names a Collection files the Object into it.
+    //
+    // The inverse of ADR-0031 ("a Collection stamps its name as a Tag when it takes an
+    // Object"), and it round-trips only because both sides go through `normalize_tag` —
+    // the stamp kebab-cases `Project Ideas` into `project-ideas`, so an exact-string
+    // match would fail against the app's own writes.
+    //
+    // `source <> 'ai'` is the provenance: a tag you typed or one that arrived with an
+    // import is your vocabulary, and this must never let the tag suggester decide where
+    // things live — that would be the AI filing by the back door, which ADR-0024 keeps
+    // separate from pinning for the same reason.
+    let collection_by_tag: HashMap<String, String> = {
+        let mut stmt = conn
+            .prepare("SELECT id, name FROM collections")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut map: HashMap<String, String> = HashMap::new();
+        for row in rows.filter_map(|r| r.ok()) {
+            let key = normalize_tag(&row.1);
+            if key.is_empty() {
+                continue;
+            }
+            // Two Collections normalising to one key ("F1" and "f-1") would otherwise
+            // resolve by HashMap iteration order. Lowest id wins — uuidv7, so that is
+            // the older Collection, and it is stable across runs.
+            map.entry(key)
+                .and_modify(|held| {
+                    if row.0 < *held {
+                        *held = row.0.clone();
+                    }
+                })
+                .or_insert(row.0);
+        }
+        map
+    };
+    let user_tags_by_object: HashMap<String, Vec<String>> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT ot.object_id, t.name FROM object_tags ot \
+                 JOIN tags t ON t.id = ot.tag_id \
+                 JOIN objects o ON o.id = ot.object_id \
+                 WHERE ot.source <> 'ai' AND o.canvas_id = ?1 AND o.deleted_at IS NULL",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([&inbox], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        for (object_id, name) in rows.filter_map(|r| r.ok()) {
+            map.entry(object_id).or_default().push(normalize_tag(&name));
+        }
+        map
+    };
+
     // Assignment: recompute every object whose Collection is NOT the user's against
     // centroids (v0.19.4 — hand-filed objects are skipped here just as pinned ones
     // are; that is the "a card you drag into a box stays in that box" rule).
@@ -403,6 +459,17 @@ pub(crate) fn algorithmic_pass(conn: &Connection) -> Result<PassOutcome, String>
         if o.membership_is_users() {
             continue;
         }
+
+        // A tag naming a Collection outranks similarity — you said where it goes, so
+        // nothing is being guessed. It deliberately does NOT set `filed_by_user`: this
+        // is re-derived from your tags on every pass, so deleting the tag returns the
+        // Object to ordinary assignment. That is also why it can't fight a drag — a
+        // dragged card never reaches this loop at all (`membership_is_users` above).
+        if let Some(target) = tag_filing_target(o, &user_tags_by_object, &collection_by_tag, &centroids) {
+            assigned.insert(o.id.clone(), Some(target));
+            continue;
+        }
+
         let mut best: Option<(&String, f32)> = None;
         for (c, cen) in &centroids {
             let sim = dot(&o.vec, cen);
@@ -674,6 +741,102 @@ struct TagCandidate {
     /// v0.14 D8: the candidate's Collection, if any — grounds the tag prompt in that
     /// Collection's existing vocabulary, and is what `scope` (below) filters on.
     collection_id: Option<String>,
+    /// Every tag currently on the Object, any provenance (2026-08-10).
+    all_tags: Vec<String>,
+    /// The `source = 'user'` subset — the rows nothing in this pass may delete.
+    user_tags: Vec<String>,
+}
+
+impl TagCandidate {
+    /// The tags this Object will still be carrying when the model's picks are applied.
+    ///
+    /// Not the same as `all_tags` for a mobile draft: that branch deletes every
+    /// `source <> 'user'` row *before* applying, so its AI-written drafts are about to
+    /// stop existing and must not be shown to the model as established vocabulary or
+    /// counted against the Object's tag budget.
+    fn surviving_tags(&self) -> &[String] {
+        if self.mobile_draft {
+            &self.user_tags
+        } else {
+            &self.all_tags
+        }
+    }
+}
+
+/// v0.21.4: which Collection an Object's own tags name, or `None` if none of them do.
+///
+/// **Several tags can name several Collections and an Object holds one
+/// `primary_collection_id`**, so the tie is broken by which of those Collections the
+/// Object's content actually sits closest to — the same centred-cosine comparison the
+/// rest of the pass uses (v0.19.6), applied only among Collections the user already
+/// endorsed by tagging. A Collection with no members yet has no centroid and therefore
+/// no score; it can still win, but only when nothing scoreable is competing, and ties
+/// resolve on the lowest id (uuidv7 ⇒ the older Collection) so a pass is reproducible.
+fn tag_filing_target(
+    o: &Obj,
+    user_tags_by_object: &HashMap<String, Vec<String>>,
+    collection_by_tag: &HashMap<String, String>,
+    centroids: &HashMap<String, Vec<f32>>,
+) -> Option<String> {
+    let tags = user_tags_by_object.get(&o.id)?;
+    let mut best: Option<(&String, Option<f32>)> = None;
+    for tag in tags {
+        let Some(cid) = collection_by_tag.get(tag) else { continue };
+        let score = centroids.get(cid).map(|cen| dot(&o.vec, cen));
+        let better = match &best {
+            None => true,
+            // A scored Collection always beats an unscored one; two scored compare on
+            // similarity; anything tied falls back to the lower id.
+            Some((held_id, held)) => match (score, held) {
+                (Some(s), Some(h)) => s > *h || (s == *h && cid < *held_id),
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => cid < *held_id,
+            },
+        };
+        if better {
+            best = Some((cid, score));
+        }
+    }
+    best.map(|(cid, _)| cid.clone())
+}
+
+/// Who is eligible for tag suggestion, as one string both the real query and its test
+/// build on — the predicate is the part with the interesting behaviour, and leaving it
+/// inline in an `async fn` that needs an `AppHandle` put it permanently out of reach of
+/// the suite. Binds, in order: `TAG_SPARSE_THRESHOLD`, then `suggest_for_filed`.
+///
+/// The clauses, and what each is for:
+/// - `pinned = 0` — an explicit Pin silences suggestions outright (ADR-0024).
+/// - the `'ai'`-scoped sparse count — "has the AI already had a go at this?", **not**
+///   "does this have enough tags?". See the long note at the call site.
+/// - `mobile_draft` bypasses that count entirely: its draft tags are about to be
+///   replaced, so counting them would exclude the very Objects the pass exists for.
+/// - the `suggest_tags` pair — global switch AND the Collection's own opt-out, with an
+///   unknown Collection treated as permissive rather than silently untaggable forever.
+const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
+     JOIN object_embeddings_text e ON e.object_id = o.id \
+     WHERE o.deleted_at IS NULL AND o.pinned = 0 \
+     AND (o.ai_enriched_by = 'mobile_draft' \
+          OR (SELECT COUNT(*) FROM object_tags ot \
+              WHERE ot.object_id = o.id AND ot.source = 'ai') < ?) \
+     AND (o.primary_collection_id IS NULL \
+          OR (? = 1 AND COALESCE(( \
+                SELECT c.suggest_tags FROM collections c \
+                WHERE c.id = o.primary_collection_id), 1) = 1))";
+
+/// Split a `group_concat(..., char(31))` column into names. Unit Separator rather than
+/// a comma because a `source='user'` tag is whatever the user typed — `add_tag_core`
+/// does not force it through `normalize_tag`, so a comma inside a tag name is possible
+/// and would silently split one tag into two.
+fn split_tag_list(joined: Option<&str>) -> Vec<String> {
+    joined
+        .unwrap_or("")
+        .split('\u{1f}')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// v0.19.6: how many tags may appear in one Object's grounding shortlist, given a
@@ -732,22 +895,39 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
 
-        let mut sql = String::from(
+        let mut sql = format!(
             "SELECT o.id, \
              COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
              COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
              vec_to_json(e.embedding), \
              o.ai_enriched_by, \
-             o.primary_collection_id \
-             FROM objects o JOIN object_embeddings_text e ON e.object_id = o.id \
-             WHERE o.deleted_at IS NULL AND o.pinned = 0 \
-             AND (o.ai_enriched_by = 'mobile_draft' \
-                  OR (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id) < ?) \
-             AND (o.primary_collection_id IS NULL \
-                  OR (? = 1 AND COALESCE(( \
-                        SELECT c.suggest_tags FROM collections c \
-                        WHERE c.id = o.primary_collection_id), 1) = 1))",
+             o.primary_collection_id, \
+             (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id), \
+             (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user') \
+             {TAG_CANDIDATE_FROM_WHERE}"
         );
+        // 2026-08-10: the sparse count is `source = 'ai'` only, not every row.
+        //
+        // It used to count all provenances, so **one tag you typed plus one the AI
+        // wrote excluded the Object from tagging forever** — and the same held for a
+        // note imported with two of its own Obsidian tags. That reads the threshold as
+        // "does this have enough tags?", when what it is actually for is "has the AI
+        // already had a go at this?". A hand-applied tag is evidence an Object matters,
+        // not evidence it is finished, and it was silently buying the opposite.
+        //
+        // Counting `'ai'` alone also makes this agree with `strip_ai_tags_core`, which
+        // has always scoped its deletes the same way — the two halves of one idea that
+        // disagreed about which rows the AI owns. `'user'` and `'import'` rows are now
+        // uncountable and untouchable, which is the whole rule in one sentence.
+        //
+        // Two consequences handled below, not here: the model is shown the tags an
+        // Object already carries (it was blind to them, so it re-suggested tags that
+        // then no-op'd through `insert_ai_tag`'s OR IGNORE), and the 5-tag cap is
+        // budgeted against the Object's **total** rather than this pass's applications
+        // — otherwise a user with four tags could be handed five more.
+        //
         // v0.19.4 (ADR-0024): `o.pinned = 0` above is unchanged and still means an
         // explicit Pin silences suggestions outright. The clause just added is the
         // separate, softer control for *filed* Objects: an Object in no Collection is
@@ -779,16 +959,36 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 let vec_json: String = r.get(3)?;
                 let ai_enriched_by: Option<String> = r.get(4)?;
                 let collection_id: Option<String> = r.get(5)?;
-                Ok((id, format!("{title}\n{body}"), vec_json, ai_enriched_by, collection_id))
+                let all_tags: Option<String> = r.get(6)?;
+                let user_tags: Option<String> = r.get(7)?;
+                Ok((
+                    id,
+                    format!("{title}\n{body}"),
+                    vec_json,
+                    ai_enriched_by,
+                    collection_id,
+                    all_tags,
+                    user_tags,
+                ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
-            .filter_map(|(id, text, vj, ai_enriched_by, collection_id)| {
-                let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
-                normalize(&mut v);
-                let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
-                Some(TagCandidate { id, text, vec: v, mobile_draft, collection_id })
-            })
+            .filter_map(
+                |(id, text, vj, ai_enriched_by, collection_id, all_tags, user_tags)| {
+                    let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
+                    normalize(&mut v);
+                    let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
+                    Some(TagCandidate {
+                        id,
+                        text,
+                        vec: v,
+                        mobile_draft,
+                        collection_id,
+                        all_tags: split_tag_list(all_tags.as_deref()),
+                        user_tags: split_tag_list(user_tags.as_deref()),
+                    })
+                },
+            )
             .collect();
 
         let mut stmt2 = conn
@@ -865,8 +1065,19 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 );
             }
         }
+        // 2026-08-10: tell the model what is already on this Object. It could not see
+        // this before, so it spent picks re-suggesting tags that `insert_ai_tag`'s
+        // `INSERT OR IGNORE` then silently discarded — and, worse, it could not tag
+        // *around* a human's choice, which is the whole point of letting an Object with
+        // a user tag back into this pass.
+        let already = cand.surviving_tags();
+        let already_line = if already.is_empty() {
+            String::new()
+        } else {
+            format!("Tags already on this note (do NOT repeat these): [{}]\n", already.join(", "))
+        };
         let user = format!(
-            "{prefix}Existing tags nearest to this note: [{}]\n\nNote:\n{}",
+            "{prefix}{already_line}Existing tags nearest to this note: [{}]\n\nNote:\n{}",
             nearest.join(", "),
             cand.text.chars().take(2000).collect::<String>()
         );
@@ -934,7 +1145,15 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
         let mut applied = 0usize;
-        for name in existing_out.iter().take(5) {
+        // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
+        // applications. Now that user tags no longer exclude an Object, counting only
+        // what this pass adds would let someone who tagged a note four times by hand be
+        // handed five more — and `SUGGEST_TAGS_SYSTEM` says "at most 5 tags total",
+        // which would have quietly become untrue. A budget of zero is a legitimate
+        // outcome: the Object is full, and full is not the same as frozen — it becomes
+        // a candidate again the moment a tag is removed.
+        let budget = config::MAX_TAGS_PER_OBJECT.saturating_sub(cand.surviving_tags().len());
+        for name in existing_out.iter().take(budget) {
             // Verified against the tags table (case-insensitive), D7 second defense.
             if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
                 // v0.14 D7: AI-sourced provenance.
@@ -947,7 +1166,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
         // in case a model ignores the schema constraint.
         for raw in new_out.iter().take(1) {
-            if applied >= 5 {
+            if applied >= budget {
                 break;
             }
             let name = normalize_tag(raw);
@@ -2198,5 +2417,340 @@ mod tests {
         let emb_gone: i64 =
             v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
         assert_eq!(emb_gone, 0);
+    }
+
+    // --- 2026-08-10: the sparse gate counts AI tags only -------------------------
+
+    /// Runs the real eligibility predicate — `TAG_CANDIDATE_FROM_WHERE` is shared with
+    /// `suggest_tags_pass_scoped`, so this cannot drift from what Sync actually asks.
+    /// `suggest_for_filed` is bound to 1 (the global switch on, its default).
+    fn tag_candidate_ids(conn: &Connection) -> Vec<String> {
+        let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}");
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let out = stmt
+            .query_map(params![config::TAG_SPARSE_THRESHOLD, 1i64], |r| r.get::<_, String>(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        out
+    }
+
+    /// An embedded Object carrying the given `(name, source)` tags. Embedded because the
+    /// candidate query INNER JOINs `object_embeddings_text` — an un-embedded Object is
+    /// invisible to it regardless of tags, which is a different exclusion entirely.
+    fn tagged_object(v: &TestVault, title: &str, tags: &[(&str, &str)]) -> String {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let id = make_object(&v.conn, "note", title);
+        seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+        for (name, source) in tags {
+            add_tag_with_source(&v.conn, &id, name, source);
+        }
+        id
+    }
+
+    /// The bug this fixes: one tag you typed plus one the AI wrote used to total 2 and
+    /// exclude the Object from tag suggestion **permanently**, because the count was
+    /// unfiltered by provenance. A hand-applied tag is evidence an Object matters, not
+    /// evidence it is finished.
+    #[test]
+    fn v0_21_3_a_user_tag_plus_an_ai_tag_no_longer_freezes_an_object() {
+        let v = TestVault::new();
+        let mixed = tagged_object(&v, "Mixed", &[("mine", "user"), ("theirs", "ai")]);
+
+        assert!(
+            tag_candidate_ids(&v.conn).contains(&mixed),
+            "an Object with one user tag and one AI tag must still be a tag candidate"
+        );
+    }
+
+    #[test]
+    fn v0_21_3_two_ai_tags_still_exclude_an_object() {
+        let v = TestVault::new();
+        let done = tagged_object(&v, "Done", &[("one", "ai"), ("two", "ai")]);
+
+        assert!(
+            !tag_candidate_ids(&v.conn).contains(&done),
+            "TAG_SPARSE_THRESHOLD must still stop the AI re-tagging its own work"
+        );
+    }
+
+    /// Neither `'user'` nor `'import'` is the AI's work, so neither counts. An Obsidian
+    /// note that arrived with its own tags was excluded on import before this.
+    #[test]
+    fn v0_21_3_user_and_import_tags_never_exclude_however_many() {
+        let v = TestVault::new();
+        let hand = tagged_object(
+            &v,
+            "Hand-tagged",
+            &[("a", "user"), ("b", "user"), ("c", "user"), ("d", "import"), ("e", "import")],
+        );
+
+        let ids = tag_candidate_ids(&v.conn);
+        assert!(ids.contains(&hand), "five non-AI tags must not exclude an Object");
+    }
+
+    /// The `mobile_draft` bypass predates this change and must survive it: those tags
+    /// are `'ai'` provenance and are deleted before the pass applies anything, so
+    /// counting them would exclude exactly the Objects the pass exists to refine.
+    #[test]
+    fn v0_21_3_mobile_draft_still_bypasses_the_count() {
+        let v = TestVault::new();
+        let memo = tagged_object(
+            &v,
+            "Memo",
+            &[("w", "ai"), ("x", "ai"), ("y", "ai"), ("z", "ai")],
+        );
+        v.conn
+            .execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&memo])
+            .unwrap();
+
+        assert!(tag_candidate_ids(&v.conn).contains(&memo));
+    }
+
+    #[test]
+    fn v0_21_3_an_explicit_pin_still_silences_suggestions() {
+        let v = TestVault::new();
+        let pinned = tagged_object(&v, "Pinned", &[("mine", "user")]);
+        v.conn.execute("UPDATE objects SET pinned = 1 WHERE id = ?1", [&pinned]).unwrap();
+
+        assert!(!tag_candidate_ids(&v.conn).contains(&pinned), "ADR-0024: a Pin silences suggestions");
+    }
+
+    /// A mobile draft is about to lose every non-user tag, so those must not be shown to
+    /// the model as established vocabulary nor counted against its tag budget.
+    #[test]
+    fn v0_21_3_surviving_tags_excludes_a_drafts_doomed_tags() {
+        let draft = TagCandidate {
+            id: "a".into(),
+            text: String::new(),
+            vec: vec![],
+            mobile_draft: true,
+            collection_id: None,
+            all_tags: vec!["mine".into(), "draft-tag".into()],
+            user_tags: vec!["mine".into()],
+        };
+        assert_eq!(draft.surviving_tags(), ["mine".to_string()]);
+
+        let ordinary = TagCandidate { mobile_draft: false, ..draft };
+        assert_eq!(ordinary.surviving_tags(), ["mine".to_string(), "draft-tag".to_string()]);
+    }
+
+    /// The tag budget is against the Object's total, not this pass's applications —
+    /// otherwise someone who tagged a note four times by hand could be handed five more.
+    #[test]
+    fn v0_21_3_tag_budget_counts_what_is_already_there() {
+        let budget = |carried: usize| config::MAX_TAGS_PER_OBJECT.saturating_sub(carried);
+        assert_eq!(budget(0), 5);
+        assert_eq!(budget(4), 1);
+        // Full, not frozen: deleting a tag makes room again on the next pass.
+        assert_eq!(budget(5), 0);
+        assert_eq!(budget(9), 0, "must not underflow when an Object somehow exceeds the cap");
+    }
+
+    // --- v0.21.4: a tag you wrote files the Object ------------------------------
+
+    fn obj_with(id: &str, vec: Vec<f32>) -> Obj {
+        Obj { id: id.into(), pinned: false, filed: false, coll: None, vec }
+    }
+
+    fn tag_map(pairs: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        let mut m: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, tags) in pairs {
+            m.insert((*id).to_string(), tags.iter().map(|t| normalize_tag(t)).collect());
+        }
+        m
+    }
+
+    fn coll_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut m = HashMap::new();
+        for (name, id) in pairs {
+            m.insert(normalize_tag(name), (*id).to_string());
+        }
+        m
+    }
+
+    #[test]
+    fn v0_21_4_a_tag_naming_a_collection_picks_it() {
+        let o = obj_with("o1", vec![1.0, 0.0]);
+        let target = tag_filing_target(
+            &o,
+            &tag_map(&[("o1", &["f1", "ferrari"])]),
+            &coll_map(&[("F1", "c-f1")]),
+            &HashMap::new(),
+        );
+        assert_eq!(target.as_deref(), Some("c-f1"));
+    }
+
+    /// The round-trip that makes this usable at all: ADR-0031 stamps `Project Ideas`
+    /// as the tag `project-ideas`, so matching must normalise both sides or the app's
+    /// own writes would not match the Collection that wrote them.
+    #[test]
+    fn v0_21_4_matching_is_normalized_both_ways() {
+        let o = obj_with("o1", vec![1.0, 0.0]);
+        let colls = coll_map(&[("Project Ideas", "c-pi")]);
+        for spelling in ["project-ideas", "Project Ideas", "project ideas", "PROJECT-IDEAS"] {
+            let target =
+                tag_filing_target(&o, &tag_map(&[("o1", &[spelling])]), &colls, &HashMap::new());
+            assert_eq!(target.as_deref(), Some("c-pi"), "`{spelling}` must match");
+        }
+        // Not a fuzzy match — losing the separator loses the meaning.
+        let no = tag_filing_target(&o, &tag_map(&[("o1", &["projectideas"])]), &colls, &HashMap::new());
+        assert_eq!(no, None);
+    }
+
+    #[test]
+    fn v0_21_4_two_matching_tags_break_the_tie_on_similarity() {
+        let o = obj_with("o1", vec![1.0, 0.0]);
+        let mut centroids = HashMap::new();
+        centroids.insert("c-f1".to_string(), vec![1.0, 0.0]); // sim 1.0
+        centroids.insert("c-racing".to_string(), vec![0.0, 1.0]); // sim 0.0
+
+        let target = tag_filing_target(
+            &o,
+            &tag_map(&[("o1", &["racing", "f1"])]),
+            &coll_map(&[("F1", "c-f1"), ("Racing", "c-racing")]),
+            &centroids,
+        );
+        assert_eq!(target.as_deref(), Some("c-f1"), "closest by meaning wins");
+    }
+
+    /// An empty Collection has no centroid and so no score. It must still be reachable
+    /// by name — otherwise a Collection you just made could never receive anything —
+    /// but it must not outrank a Collection the Object actually resembles.
+    #[test]
+    fn v0_21_4_an_unscored_collection_wins_only_unopposed() {
+        let o = obj_with("o1", vec![1.0, 0.0]);
+        let colls = coll_map(&[("Empty", "c-empty"), ("F1", "c-f1")]);
+
+        let alone =
+            tag_filing_target(&o, &tag_map(&[("o1", &["empty"])]), &colls, &HashMap::new());
+        assert_eq!(alone.as_deref(), Some("c-empty"), "a new Collection must be reachable");
+
+        let mut centroids = HashMap::new();
+        centroids.insert("c-f1".to_string(), vec![1.0, 0.0]);
+        let opposed =
+            tag_filing_target(&o, &tag_map(&[("o1", &["empty", "f1"])]), &colls, &centroids);
+        assert_eq!(opposed.as_deref(), Some("c-f1"), "a scored Collection beats an unscored one");
+    }
+
+    #[test]
+    fn v0_21_4_no_matching_tag_declines() {
+        let o = obj_with("o1", vec![1.0, 0.0]);
+        assert_eq!(
+            tag_filing_target(
+                &o,
+                &tag_map(&[("o1", &["ferrari", "strategy"])]),
+                &coll_map(&[("F1", "c-f1")]),
+                &HashMap::new(),
+            ),
+            None
+        );
+        // And an Object with no tags at all.
+        assert_eq!(
+            tag_filing_target(&o, &HashMap::new(), &coll_map(&[("F1", "c-f1")]), &HashMap::new()),
+            None
+        );
+    }
+
+    /// End-to-end through the real pass, and the assertion that matters: the tag wins
+    /// even when similarity alone would have chosen the other Collection.
+    #[test]
+    fn v0_21_4_sync_files_by_tag_over_a_better_similarity_match() {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        for (id, name) in [("c-f1", "F1"), ("c-mag", "Magnet")] {
+            v.conn
+                .execute(
+                    "INSERT INTO collections (id, name, created_by, created_at) VALUES (?1, ?2, 'user', 0)",
+                    params![id, name],
+                )
+                .unwrap();
+        }
+
+        // `Magnet` gets a member on the axis the test Object also sits on, so pure
+        // similarity would file the Object there. `F1` gets one far off that axis.
+        for (anchor_coll, axis) in [("c-mag", 0usize), ("c-f1", 1usize)] {
+            let anchor = make_object(&v.conn, "note", "anchor");
+            v.conn
+                .execute(
+                    "UPDATE objects SET canvas_id = ?1, primary_collection_id = ?2 WHERE id = ?3",
+                    params![inbox, anchor_coll, anchor],
+                )
+                .unwrap();
+            seed_embedding(&v.conn, &anchor, &embedding_vec(&[(axis, 1.0)]));
+        }
+
+        let subject = make_object(&v.conn, "note", "subject");
+        v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, subject]).unwrap();
+        seed_embedding(&v.conn, &subject, &embedding_vec(&[(0, 1.0)]));
+        add_tag_with_source(&v.conn, &subject, "f1", "user");
+
+        algorithmic_pass(&v.conn).unwrap();
+
+        let coll: Option<String> = v
+            .conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&subject], |r| r.get(0))
+            .unwrap();
+        assert_eq!(coll.as_deref(), Some("c-f1"), "the `f1` tag must outrank the closer centroid");
+
+        // The rule is re-derived, never recorded: nothing may have marked this as a
+        // hand-filing, or removing the tag could never undo it.
+        let filed: i64 = v
+            .conn
+            .query_row("SELECT filed_by_user FROM objects WHERE id = ?1", [&subject], |r| r.get(0))
+            .unwrap();
+        assert_eq!(filed, 0, "tag-filing must not masquerade as a drag");
+
+        // Remove the tag ⇒ the next pass returns it to ordinary assignment.
+        v.conn.execute("DELETE FROM object_tags WHERE object_id = ?1", [&subject]).unwrap();
+        algorithmic_pass(&v.conn).unwrap();
+        let after: Option<String> = v
+            .conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&subject], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after.as_deref(), Some("c-mag"), "without the tag, similarity decides again");
+    }
+
+    /// The AI must not file by the back door — `suggest_tags_pass_scoped` writes
+    /// `source='ai'` rows, and if those counted, the tagger would be choosing where
+    /// Objects live (ADR-0024 keeps filing and suggestion apart on purpose).
+    #[test]
+    fn v0_21_4_an_ai_tag_does_not_file_anything() {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let v = TestVault::new();
+        let inbox = crate::commands::canvas::ensure_inbox(&v.conn).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) VALUES ('c-f1', 'F1', 'user', 0)",
+                [],
+            )
+            .unwrap();
+
+        let subject = make_object(&v.conn, "note", "subject");
+        v.conn.execute("UPDATE objects SET canvas_id = ?1 WHERE id = ?2", params![inbox, subject]).unwrap();
+        seed_embedding(&v.conn, &subject, &embedding_vec(&[(0, 1.0)]));
+        add_tag_with_source(&v.conn, &subject, "f1", "ai");
+
+        algorithmic_pass(&v.conn).unwrap();
+
+        let coll: Option<String> = v
+            .conn
+            .query_row("SELECT primary_collection_id FROM objects WHERE id = ?1", [&subject], |r| r.get(0))
+            .unwrap();
+        assert_eq!(coll, None, "an AI-suggested tag must never decide filing");
+    }
+
+    #[test]
+    fn v0_21_3_split_tag_list_tolerates_absent_and_comma_bearing_names() {
+        assert!(split_tag_list(None).is_empty());
+        assert!(split_tag_list(Some("")).is_empty());
+        assert_eq!(split_tag_list(Some("solo")), ["solo".to_string()]);
+        // A `source='user'` tag is whatever was typed; a comma inside one must not
+        // split it in two, which is why the separator is Unit Separator.
+        assert_eq!(
+            split_tag_list(Some("f1\u{1f}reading, writing")),
+            ["f1".to_string(), "reading, writing".to_string()]
+        );
     }
 }

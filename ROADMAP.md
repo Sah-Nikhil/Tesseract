@@ -1680,3 +1680,164 @@ packages, so `ci.yml`'s lint step is slower than it was.
 **The `pairing-gate` fix is the one to actually verify**, and it is above the verification
 waterline twice over — it is v0.21 code, and it is today's. `mobile_test.md` § this section
 step 1 is the script.
+
+## v0.21.2 — The pipeline says where the time went (2026-08-10, mobile performance)
+
+A 90-second English memo took **5-10 minutes** to transcribe and get its draft onto the
+Canvas, reported from real hardware. Nothing in `apps/mobile` had ever been timed, so the
+first job is measurement, not tuning — the four serial costs (whisper load, whisper
+encode, llama load, llama decode) have completely different fixes and a single wall-clock
+number cannot tell them apart.
+
+**Both stages run on the CPU on Android and there is no lever that changes that.**
+`whisper.rn` documents `useGpu` as iOS-only, and `llama.rn` documents `n_gpu_layers` the
+same way. `molding.ts`'s `n_gpu_layers: 0` is therefore not a missed optimisation. Model
+tier, quantisation and thread count are the whole toolkit.
+
+- [x] **`ai/pipelineTimings.ts`** — pure, no native imports, so the ring buffer, the
+  duration formatting and the realtime factor stay in the jest suite (`moldParse.ts`'s
+  split from `molding.ts`, done again). Load and compute are **separate fields** on
+  purpose: load is driven by quant size and by D3's load-per-task/release-after
+  discipline, compute by model tier and thread count, and they get fixed in opposite
+  directions
+- [x] **`ai/timingLog.ts`** — the AsyncStorage-backed store the pure module feeds.
+  Persisted because the numbers are read *after* a slow run, and a run that takes minutes
+  is exactly the one Android is most likely to kill first. Writes are fire-and-forget; a
+  lost diagnostics record must never fail a pipeline step
+- [x] **Settings → Pipeline timings** shows the last 40 steps and the last memo's
+  both-steps total. In the app rather than logcat because the build that feels slow is an
+  untethered release APK, and a `console.log` you can only read over USB measures the
+  debug build instead
+- [x] **The mold step reports `sawThinkBlock` and `hitPredictLimit`.** `/no_think` is
+  Qwen3's **soft** switch and `molding.ts` passes a raw ChatML `prompt`, not `messages`,
+  so llama.rn's `enable_thinking` never applies and nothing enforces it. A leaked
+  reasoning block spends the entire `n_predict` budget on text `parseMold` then strips —
+  invisible until now
+- [x] **Summary spec cut from 1-3 sentences to 1-2** (`prompts/moldPrompt.ts`). Every
+  generated token is decoded serially at single-digit tokens/second, so summary length is
+  a direct wall-clock cost; the recorded `predictedTokens` makes the saving measurable
+  rather than assumed
+- [x] **A sync now runs after the pipeline, not only before it.** The pre-pipeline sync
+  stays — it puts the audio on the desktop before minutes of inference the phone might
+  not survive, and a sub-megabyte upload costs nothing against that. What was missing was
+  the second one: the transcript, title, summary and tags sat locally until
+  `use-sync-trigger.ts`'s 60s tick, adding up to a minute to an already slow run for free
+
+- [x] **The desktop's title prompt catches up with the phone's** (`ai/prompts.rs`,
+  `TITLE_SUMMARY_SYSTEM` v1 → v2). The phone's titles have been better in daily use, and
+  the cause was not model size: mobile's `moldPrompt.ts` carries a rubric, an explicit
+  anti-generic rule and a worked example, and the desktop's prompt was three lines with
+  none of them — an **8B** losing to a **1.7B** on the same task. Since `jobs/mod.rs:378`
+  re-enqueues every `mobile_draft` Object for this prompt, the desktop pass was
+  overwriting the better title with the worse one on every Sync. The rubric is ported and
+  generalised from voice memos to every Object Type, because `embed_input_for` feeds this
+  job a Note body, a transcript, a caption or a bookmark's text indiscriminately. A test
+  pins the worked example against `TITLE_SUMMARY_SCHEMA`, so a field added to the schema
+  can't leave the example teaching a shape the model is no longer constrained to
+- [x] **Summary length deliberately diverges between the two apps** — desktop stays at 1-3
+  sentences, mobile drops to 1-2. Mobile shortened it to buy decode time on a phone CPU;
+  the desktop slot runs an 8B on a GPU where length is nearly free
+
+**Exit criteria (not met — this is instrumentation, not the fix):** record one 90s memo on
+real hardware and read the four numbers. The candidate fixes are already identified and
+deliberately **not** applied yet, because applying them blind is how you learn nothing:
+the Qwen3-1.7B **Q8_0 → Q4_K_M** swap (one commented-out URL in `modelManager.ts`,
+~2× decode and half the load), a smaller Whisper tier (`large-v3-turbo` cuts the decoder,
+not the encoder, so English-only work pays for a full large-v3 encoder), and keep-awake /
+an Android foreground service so the OS stops throttling the process to little cores.
+
+**The larger follow-up is planned, not built:** `docs/plans/v0.23-mobile-draft-is-a-title.md`
+takes the phone's drafting stage down to a **title only** on a ~0.4GB model, on the grounds
+that the desktop overwrites the summary (`jobs/mod.rs:378`) and *deletes and replaces* the
+tags (`sync/mod.rs:892`) on the next Sync — roughly 90% of the phone's generated tokens
+have a lifetime of one Sync. It reserves **ADR-0034** and needs the timings above first.
+
+## v0.21.3 — A tag you wrote stops freezing the Object (2026-08-10)
+
+`TAG_SPARSE_THRESHOLD = 2` counted **every** `object_tags` row regardless of `source`, so
+one tag you typed plus one the AI wrote totalled two and excluded that Object from tag
+suggestion **permanently** — and `sync/mod.rs` said so in two doc comments without anyone
+noticing it applied to hand-applied tags too. An imported note carrying two of its own
+Obsidian tags was excluded on arrival, before the AI had ever looked at it.
+
+The threshold was being read as *"does this have enough tags?"*. Its actual job is
+*"has the AI already had a go at this?"* — and under the first reading, tagging something
+yourself made the AI **less** likely to ever tag it, which is backwards: a hand-applied
+tag is evidence an Object matters, not evidence it is finished.
+
+- [x] **The sparse count is `source = 'ai'` only.** `'user'` and `'import'` rows are now
+  uncountable as well as undeletable, which makes this agree with `strip_ai_tags_core` —
+  the two halves of one idea had disagreed about which rows the AI owns since v0.14
+- [x] **The model is shown the tags an Object already carries.** It was blind to them, so
+  it spent picks re-suggesting tags that `insert_ai_tag`'s `INSERT OR IGNORE` then
+  silently discarded — and it could not tag *around* a human's choice, which is the whole
+  point of letting a user-tagged Object back in. `SUGGEST_TAGS_SYSTEM` gained the matching
+  rule; the payload gained a `Tags already on this note` line
+- [x] **The 5-tag cap is budgeted against the Object's total**, not against this pass's
+  applications (`MAX_TAGS_PER_OBJECT`, new constant mirroring the prompt's "at most 5 tags
+  total"). Without it, someone who had tagged a note four times by hand could be handed a
+  full five more — the growth the first bullet enables. A budget of zero is *full*, not
+  frozen: deleting a tag makes room on the next pass
+- [x] **A mobile draft's doomed tags don't count.** `TagCandidate::surviving_tags()` — the
+  `mobile_draft` branch deletes every `source <> 'user'` row *before* applying, so those
+  must be shown to neither the model nor the budget
+- [x] **The eligibility predicate is now testable.** `TAG_CANDIDATE_FROM_WHERE` is shared
+  by the real query and the tests, so the two can't drift; it was inline in an `async fn`
+  needing an `AppHandle`, which is why the most behaviour-carrying SQL in Sync had no
+  coverage at all. 8 tests (`v0_21_3_`)
+
+**Not fixed by this, and not automatic:** Objects already frozen under the old rule stay
+frozen only if they carry 2+ **AI** tags — anything held back by user or import tags
+becomes a candidate on the next Sync with no action needed. Settings → Job queue → "Strip
+and rebuild AI tags" remains the escape hatch for the genuinely AI-tagged ones.
+
+**Unverified:** no Sync has been run against a real Vault with this change. The tests
+settle the predicate and the arithmetic; whether the model actually uses the
+`Tags already on this note` line well is a judgement only real output settles.
+
+## v0.21.4 — A tag you wrote files the Object (2026-08-10)
+
+Classification read **one** input: the 768-d text embedding. Your own tags were invisible to
+it, so a note tagged `f1` with an `F1` Collection sitting right there was assigned by cosine
+similarity like anything else. This is the inverse of ADR-0031 ("a Collection stamps its
+name as a Tag when it takes an Object") and closes that loop in the other direction.
+
+- [x] **`sync::tag_filing_target`** — a `source <> 'ai'` tag whose name matches a Collection
+  name files the Object there, ahead of centroid similarity. Matching runs both sides
+  through `normalize_tag`, which is what makes it round-trip: ADR-0031's stamp kebab-cases
+  `Project Ideas` into `project-ideas`, so an exact-string match would have failed against
+  the app's own writes
+- [x] **`'ai'` tags are excluded.** The tag suggester must never decide where things live —
+  that would be the AI filing by the back door, which ADR-0024 keeps separate from pinning
+  for exactly this reason. `'user'` and `'import'` both count: an Obsidian tag is your
+  vocabulary too
+- [x] **Several matching tags break the tie on similarity** — of the Collections your tags
+  name, the Object goes to whichever it actually sits closest to, in the same centred space
+  as the rest of the pass (v0.19.6). A Collection with no members has no centroid and so no
+  score; it can still win, but only unopposed, with ties resolving on the lower id (uuidv7
+  ⇒ the older Collection) so a pass is reproducible
+- [x] **It never sets `filed_by_user`.** The rule is re-derived every pass, so deleting the
+  tag returns the Object to ordinary assignment — and it cannot fight a drag, because a
+  dragged card never reaches that loop (`membership_is_users`). A drag outranks a tag
+- [x] **Un-filing now drops that Collection's stamp** (`tags::remove_collection_tag`, wired
+  into `assign_to_collection_core`'s `None` branch). **This amends ADR-0031**, which said
+  leaving keeps the tag on the grounds that vocabulary is a separate axis from membership.
+  That stopped being tenable the moment a tag caused filing: the stamp from a drag-in
+  re-filed the Object on the next Sync, so dragging a card *out* of a box did nothing at
+  all, and v0.19.4's "leaving a box hands the card back to Sync" quietly stopped being
+  true. It was the failing test that caught it. A move A → B still keeps **both** stamps —
+  that is the half of ADR-0031 that stands
+- [x] 7 tests (`v0_21_4_`), including end-to-end through `algorithmic_pass`: the tag wins
+  over a strictly closer centroid, deleting it hands the Object back to similarity, and an
+  `'ai'` tag files nothing
+
+**Known residual, deliberately not widened:** an Object moved A → B → out keeps A's stamp
+and will be re-filed into A. Reaching it needs a move-then-remove sequence, and the fix —
+"remove every Collection-name stamp on un-file" — would delete vocabulary for Collections
+the user never said anything about. Recorded at the call site.
+
+**Wants an ADR (0035 is free).** The ownership rule this establishes — *a tag you wrote
+outranks similarity; a drag outranks a tag; the AI's tags never file* — is a three-way
+precedence order that ADR-0024 and ADR-0031 each describe one edge of. Not yet written.
+
+**Unverified:** no Sync has run against a real Vault with any of this.

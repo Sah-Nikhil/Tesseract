@@ -1,0 +1,153 @@
+import {
+  appendTiming,
+  formatMs,
+  formatTimingLine,
+  memoTotalMs,
+  realtimeFactor,
+  totalMs,
+  type PipelineTiming,
+} from './pipelineTimings'
+
+// NOTE: no array destructuring / spread in this file — bun's flattened node_modules
+// doesn't hoist @babel/runtime into apps/mobile, so the helpers babel emits for those
+// constructs fail the whole suite at import (see apps/mobile/CLAUDE.md).
+
+function transcribe(over?: Partial<PipelineTiming>): PipelineTiming {
+  const base: PipelineTiming = {
+    memoId: 'memo-1',
+    step: 'transcribe',
+    finishedAt: 1000,
+    loadMs: 12_000,
+    computeMs: 96_000,
+    detail: { audioSeconds: 90, transcriptChars: 412 },
+  }
+  return Object.assign(base, over) as PipelineTiming
+}
+
+function mold(over?: Partial<PipelineTiming>): PipelineTiming {
+  const base: PipelineTiming = {
+    memoId: 'memo-1',
+    step: 'mold',
+    finishedAt: 2000,
+    loadMs: 31_000,
+    computeMs: 68_000,
+    detail: {
+      promptTokens: 486,
+      predictedTokens: 213,
+      tokensPerSecond: 3.13,
+      hitPredictLimit: false,
+      sawThinkBlock: false,
+      outputChars: 240,
+    },
+  }
+  return Object.assign(base, over) as PipelineTiming
+}
+
+describe('v0_21_2 formatMs', () => {
+  it('uses one decimal of seconds under a minute', () => {
+    expect(formatMs(12_400)).toBe('12.4s')
+    expect(formatMs(0)).toBe('0.0s')
+  })
+
+  it('switches to minutes and zero-padded seconds at a minute', () => {
+    expect(formatMs(60_000)).toBe('1m 00s')
+    expect(formatMs(312_000)).toBe('5m 12s')
+  })
+
+  it('renders an em dash for a nonsensical duration', () => {
+    expect(formatMs(-1)).toBe('—')
+    expect(formatMs(Number.NaN)).toBe('—')
+  })
+})
+
+describe('v0_21_2 realtimeFactor', () => {
+  it('is above 1 when transcription beat the recording length', () => {
+    expect(realtimeFactor(90, 45_000)).toBe(2)
+  })
+
+  it('is below 1 when transcription was slower than realtime', () => {
+    expect(realtimeFactor(90, 180_000)).toBe(0.5)
+  })
+
+  it('is 0 rather than Infinity when there is nothing to divide by', () => {
+    expect(realtimeFactor(90, 0)).toBe(0)
+    expect(realtimeFactor(0, 45_000)).toBe(0)
+  })
+})
+
+describe('v0_21_2 appendTiming', () => {
+  it('puts the newest record first', () => {
+    const list = appendTiming(appendTiming([], transcribe()), mold())
+    expect(list.length).toBe(2)
+    expect(list[0]?.step).toBe('mold')
+    expect(list[1]?.step).toBe('transcribe')
+  })
+
+  it('drops the oldest record past the cap', () => {
+    let list: readonly PipelineTiming[] = []
+    for (const n of [1, 2, 3, 4]) {
+      list = appendTiming(list, transcribe({ finishedAt: n }), 2)
+    }
+    expect(list.length).toBe(2)
+    expect(list[0]?.finishedAt).toBe(4)
+    expect(list[1]?.finishedAt).toBe(3)
+  })
+
+  it('does not mutate the list it was given', () => {
+    const original: readonly PipelineTiming[] = [transcribe()]
+    appendTiming(original, mold())
+    expect(original.length).toBe(1)
+  })
+})
+
+describe('v0_21_2 totalMs / memoTotalMs', () => {
+  it('adds load and compute for one step', () => {
+    expect(totalMs(transcribe())).toBe(108_000)
+  })
+
+  it('sums every step of one memo — the wall-clock number a user feels', () => {
+    const list = [mold(), transcribe()]
+    expect(memoTotalMs(list, 'memo-1')).toBe(207_000)
+  })
+
+  it('ignores steps belonging to other memos', () => {
+    const list = [mold(), transcribe({ memoId: 'memo-2' })]
+    expect(memoTotalMs(list, 'memo-1')).toBe(99_000)
+  })
+})
+
+describe('v0_21_2 formatTimingLine', () => {
+  it('reports realtime factor and transcript size for a transcribe step', () => {
+    const line = formatTimingLine(transcribe())
+    expect(line).toContain('transcribe · load 12.0s · compute 1m 36s · total 1m 48s')
+    expect(line).toContain('90s audio (0.94× realtime)')
+    expect(line).toContain('412 chars')
+  })
+
+  it('reports token counts and rate for a mold step', () => {
+    const line = formatTimingLine(mold())
+    expect(line).toContain('486→213 tok @ 3.1 tok/s')
+  })
+
+  it('stays quiet about flags that did not fire', () => {
+    const line = formatTimingLine(mold())
+    expect(line).not.toContain('LEAKED')
+    expect(line).not.toContain('n_predict')
+  })
+
+  it('calls out a leaked think block — the whole reason the flag exists', () => {
+    const leaked = mold({
+      detail: {
+        promptTokens: 486,
+        predictedTokens: 256,
+        tokensPerSecond: 3.1,
+        hitPredictLimit: true,
+        sawThinkBlock: true,
+        outputChars: 1400,
+      },
+    })
+    const line = formatTimingLine(leaked)
+    expect(line).toContain('<think> LEAKED')
+    expect(line).toContain('hit n_predict limit')
+  })
+})

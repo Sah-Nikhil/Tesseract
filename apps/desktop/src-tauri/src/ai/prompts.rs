@@ -13,10 +13,34 @@ pub const NAME_CLUSTER_SCHEMA: &str = r#"{
   "required": ["name"]
 }"#;
 
-/// v1 — title + summary (background job, D2: AI-owned display fields).
-pub const TITLE_SUMMARY_SYSTEM: &str = "/no_think You title and summarize personal \
-notes. The title states the specific subject in at most 60 characters. The summary \
-is 1-3 sentences stating what the note says — never start with 'This note'.";
+/// v2 (2026-08-10) — title + summary (background job, D2: AI-owned display fields).
+///
+/// v1 was three lines with no worked example and no anti-generic rule, and it lost to
+/// the phone's `moldPrompt.ts` — a **1.7B** model with a rubric and a few-shot example
+/// beat this **8B** one on the same task, observed in daily use. Since `jobs::mod.rs`
+/// re-enqueues every `mobile_draft` Object for this prompt (v0.12 D5), the desktop pass
+/// was overwriting the better title with the worse one on every Sync. The rubric and
+/// example below are ported from that mobile prompt, generalised from voice memos to
+/// every Object Type, because `embed_input_for` feeds this a Note body, a transcript, a
+/// caption or a bookmark's text indiscriminately.
+///
+/// The summary stays at **1-3** sentences where mobile's is now 1-2: mobile shortened
+/// it to buy decode time on a phone CPU at single-digit tokens/second, and this slot
+/// runs an 8B on a GPU where length is nearly free. The divergence is deliberate.
+///
+/// Tags are NOT part of this job — `SUGGEST_TAGS_SYSTEM` owns them and is grounded by
+/// retrieval over the real vocabulary (D7). Don't merge the two.
+pub const TITLE_SUMMARY_SYSTEM: &str = r#"/no_think You title and summarize personal notes.
+
+title: the specific subject, at most 60 characters. Never generic — "Note", "Voice memo", "Untitled", "Thoughts", "Update" and "Meeting notes" are all failures. Name what this one is actually about, so it is recognisable in a list of hundreds.
+
+summary: 1-3 sentences stating what the note says. Never start with "This note", "This memo" or "The author".
+
+Example note:
+"Quick thought on Ferrari's strategy today — they pitted way too early under the safety car and it cost them track position. Should have covered Verstappen instead."
+
+Example output:
+{"title": "Ferrari's early pit call cost track position", "summary": "Ferrari pitted too early under the safety car, losing track position instead of covering Verstappen."}"#;
 
 pub const TITLE_SUMMARY_SCHEMA: &str = r#"{
   "type": "object",
@@ -41,7 +65,9 @@ correct and preferred over forcing a weak one. Prefer the provided existing tags
 over inventing new ones. Only invent a new tag when nothing existing fits AND the \
 topic clearly recurs — at most 1 new tag. When the note belongs to a collection, \
 strongly prefer the tags already common in that collection. New tags are \
-lowercase-kebab-case single concepts. At most 5 tags total.";
+lowercase-kebab-case single concepts. At most 5 tags total. When the note lists tags \
+it already has, never repeat one of them — they are applied already; suggest only what \
+is genuinely missing, and returning nothing is the right answer when nothing is.";
 
 pub const SUGGEST_TAGS_SCHEMA: &str = r#"{
   "type": "object",
@@ -89,6 +115,31 @@ mod tests {
         assert_eq!(required_fields(NAME_CLUSTER_SCHEMA), vec!["name"]);
         assert_eq!(required_fields(TITLE_SUMMARY_SCHEMA), vec!["title", "summary"]);
         assert_eq!(required_fields(SUGGEST_TAGS_SCHEMA), vec!["existing", "new"]);
+    }
+
+    /// v2's few-shot example is only useful while it demonstrates the shape the schema
+    /// actually constrains the model to. A field added to `TITLE_SUMMARY_SCHEMA` without
+    /// updating the example would leave the prompt teaching the wrong output — silently,
+    /// since the grammar would still force valid JSON and the model would just guess at
+    /// the field the example never showed it.
+    #[test]
+    fn v0_21_2_title_summary_example_matches_its_schema() {
+        let start = TITLE_SUMMARY_SYSTEM.rfind('{').expect("prompt must carry a worked example");
+        let end = TITLE_SUMMARY_SYSTEM.rfind('}').expect("example must be a JSON object");
+        let example: serde_json::Value = serde_json::from_str(&TITLE_SUMMARY_SYSTEM[start..=end])
+            .expect("the example in the prompt must be valid JSON");
+
+        for field in required_fields(TITLE_SUMMARY_SCHEMA) {
+            assert!(
+                example.get(&field).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
+                "the worked example must demonstrate the required field `{field}`"
+            );
+        }
+
+        // The prompt asks for at most 60 characters; an example that broke its own rule
+        // would be the strongest signal in the prompt, and it would be wrong.
+        let title = example["title"].as_str().unwrap();
+        assert!(title.chars().count() <= 60, "example title is {} chars", title.chars().count());
     }
 
     #[test]
