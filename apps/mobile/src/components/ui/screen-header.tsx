@@ -77,27 +77,39 @@ export function ScreenHeader({
         </PressableSurface>
       ) : null}
 
-      <View className="flex-row items-end justify-between">
-        <View className="flex-1">
-          {eyebrow ? (
-            <Text variant="overline" className="mb-1">
-              {eyebrow}
-            </Text>
-          ) : null}
-          <View className="flex-row items-center gap-2">
-            <Text
-              variant={variant === 'hero' ? 'display' : 'title'}
-              numberOfLines={1}
-              className="flex-shrink"
-            >
-              {title}
-            </Text>
-            {accessory}
-          </View>
+      {/* The eyebrow sits above the WHOLE row, not just above the title (v0.24.2).
+          It used to be inside the left column, which forced the row to align its
+          two sides by their bottom edges (`items-end`) plus a hand-tuned `pb-1` on
+          the actions — and that is not a centring rule, it is a fudge. Bottom-
+          aligning a 36px round button to a 38px `display` line box, then lifting it
+          4px, left the Stream's Settings button and Notes' "New" button visibly
+          high against their titles, and by *different* amounts because the two
+          titles are different sizes.
+
+          With the eyebrow lifted out, the title and the actions are the only two
+          things in the row, so they can simply share a centre line. No screen
+          currently passes `eyebrow` and `right` together; if one ever does, this is
+          still the right relationship. */}
+      {eyebrow ? (
+        <Text variant="overline" className="mb-1">
+          {eyebrow}
+        </Text>
+      ) : null}
+
+      <View className="flex-row items-center justify-between">
+        <View className="flex-1 flex-row items-center gap-2">
+          <Text
+            variant={variant === 'hero' ? 'display' : 'title'}
+            numberOfLines={1}
+            className="flex-shrink"
+          >
+            {title}
+          </Text>
+          {accessory}
         </View>
 
         {right ? (
-          <View className="ml-2 flex-row items-center gap-1 pb-1">{right}</View>
+          <View className="ml-2 flex-row items-center gap-1">{right}</View>
         ) : null}
       </View>
     </View>

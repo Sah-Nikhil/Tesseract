@@ -53,6 +53,12 @@ export default function NotesScreen() {
       <Bloom />
       <ScreenHeader
         title="Notes"
+        // v0.24.2: `hero`, like every other tab. Notes was the one tab root that
+        // rendered its title at `title` scale while Stream, Browse, Timeline and
+        // Search all rendered `display` — so moving between tabs made the title
+        // jump size, which is what "the Notes header looks off" was. A tab root IS
+        // the screen its tab is about; that is exactly what `hero` means here.
+        variant="hero"
         right={
           // `primary` (warm dark + cream text), not a cream fill: ADR-0036's
           // accent rule reserves cream fills for targets small enough that the
