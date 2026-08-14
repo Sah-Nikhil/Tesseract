@@ -232,7 +232,7 @@ function ReplyBubble({ object }: { object: TesseractObject }) {
           identifiable by its alignment — and the two voices used to render in
           the identical fill (see bubble.tsx's `tinted` note). */}
       <Text className="text-accent-text text-[10px] font-semibold uppercase tracking-[1.2px]">
-        Desktop
+        Tesseract AI
       </Text>
       {object.aiTitle && (
         <Text className="text-foreground text-sm font-medium mt-0.5">{object.aiTitle}</Text>
