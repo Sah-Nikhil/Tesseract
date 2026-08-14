@@ -1975,20 +1975,41 @@ right answer was always first, with the whole vault stapled underneath it.
   too-tight threshold just rejected. A sweep that only sees its survivors is unsweepable
 - [x] **`TESSERACT_SEARCH_MAX_DISTANCE`** env override, `#[cfg(debug_assertions)]`-gated so
   it cannot become shadow config in a release (ADR-0026)
-- [x] 5 tests (`v0_24_2_`), incl. one pinning that a literal match survives a ceiling that
+- [x] 5 tests (`v0_24_3_`), incl. one pinning that a literal match survives a ceiling that
   rejects every vector — a mis-tuned threshold must cost recall, never return nothing
 - [x] Full Rust suite 377 pass; `lint:rust` clean
+- [x] **Swept on the real Vault (2026-08-14, 36 Objects, all embedded) — `0.55`.**
+  Three bands, not two: ~0.29 exact, ~0.49–0.53 related, ~0.57+ tangential. Two queries
+  with *differently placed* gaps — `mobile app tags and folders` (0.532→0.572) and
+  `things I want to fix in Tesseract` (0.460→0.563) — both bracket 0.55, which is what
+  makes it a threshold and not a fit to one query.
+- [x] **`debug_label_distances` — the dev log names each Object beside its distance.**
+  Added because the first sweep produced **0.47, which was wrong**, and wrong for a
+  reason worth keeping: it read distances with no titles, so `app`'s 0.488 nearest
+  neighbour looked like proof that nothing matched. It was *Cluly for mobile.* — the
+  relevant band, thrown away as noise. At 0.47 the query `mobile app tags and folders`
+  kept **1 of 4** genuinely relevant Objects. A distance without a title is
+  unfalsifiable; a re-sweep must read names.
+- [x] **Recorded: a bare category word is a bad semantic query.** `application` returns a
+  0.035 spread across its top 8 (everything equidistant — the query vector sits near the
+  corpus centroid); `mobile app tags and folders` returns 0.288→0.532 over the same
+  Objects. Semantic search rewards a description; the keyword half is the right tool for
+  a word the notes literally contain. This is an argument for keeping all three systems
+  in the fuse, not for tuning one of them harder.
 
 ### Exit criteria
-- [ ] **Sweep `TESSERACT_SEARCH_MAX_DISTANCE` on the real vault** and replace the estimate
-  with a measured value, recording the vault — the way `sync/config.rs` does
-- [ ] **Decide the space question.** Search compares in **raw** vector space; `mean_center`
-  is never called here. `sync/config.rs:10` records that raw EmbeddingGemma put unrelated
-  document pairs at median 0.467 similarity and related ones at 0.525–0.714 — signal
-  *inside* the noise band. Whether centring helps a query↔document comparison is genuinely
-  open: `QUERY_PREFIX`/`DOC_PREFIX` already exist to handle that asymmetry, and centring a
-  cross-population comparison subtracts the wrong vector (the reason `TAG_MIN_SIM` stays
-  raw). Measure before changing anything
+- [x] **Sweep `TESSERACT_SEARCH_MAX_DISTANCE`** and record the vault — done above.
+  Re-run if the Vault's character changes, and **read titles, not numbers**
+- [ ] **Decide the space question — downgraded, not closed.** Search compares in **raw**
+  vector space; `mean_center` is never called here. The sweep shows raw space *does*
+  separate on this Vault: 0.29–0.45 for real matches against a 0.488 noise floor is a
+  usable gap, so the prefixes (`QUERY_PREFIX`/`DOC_PREFIX`) are doing their job and this
+  is no longer urgent. It stays open because the gap is **narrow** — converted to
+  similarity that is 0.55–0.71 signal against 0.512 noise, which is the same compression
+  `sync/config.rs:10` measured for raw document↔document pairs before v0.19.6 centred
+  them. Worth revisiting if recall disappoints on a larger vault. Centring is still not
+  obviously right: it subtracts the wrong vector across populations (the reason
+  `TAG_MIN_SIM` stays raw). Measure before changing anything
 ## v0.25 — Remote semantic search on the phone (ADR-0037)
 
 Planned in full in `docs/plans/v0.25-remote-semantic-search.md`. Not started.

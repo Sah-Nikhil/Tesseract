@@ -45,20 +45,73 @@ const HISTORY_LIMIT: i64 = 20;
 /// the 100 nearest would still be 100 unfiltered rows. Exclusion has to be a
 /// predicate, and this is it.
 ///
-/// **This value is an estimate, not a swept optimum, and that distinction matters
-/// here** — every other similarity constant in this app (`ASSIGN_THRESHOLD`,
-/// `DBSCAN_EPS`, `TAG_MIN_SIM`) was measured on a real vault in v0.19.6, and none of
-/// them can be borrowed for this comparison: they all operate on **mean-centred
-/// document↔document** pairs, while this one is **raw query↔document**. Those are
-/// different populations twice over (see `sync::mean_center`'s note on why centring a
-/// cross-population comparison subtracts the wrong vector), so the numbers do not
-/// transfer. Sweep it with `TESSERACT_SEARCH_MAX_DISTANCE` below, then edit this
-/// constant and record the vault it was swept on — the way `sync/config.rs` does.
+/// **Measured against named Objects, not bare numbers.** Swept 2026-08-14 on the
+/// author's live Vault (36 Objects, all embedded, EmbeddingGemma). The query
+/// `mobile app tags and folders` is the one that settled it:
 ///
-/// Safety net if this is set too tight: the keyword and tag halves are untouched by
-/// it, so an exact title/body/tag match is always still returned. A wrong value here
-/// degrades semantic recall; it cannot make a literal search return nothing.
-const VECTOR_MAX_DISTANCE: f32 = 0.60;
+/// ```text
+/// 0.288  Mobile App Folder and Tag Interface      exact
+/// 0.488  Cluly for mobile.                        related
+/// 0.490  an image in stream on mobile…            related
+/// 0.532  everything is not being properly synced… related (folder view)
+/// ---- the gap ----
+/// 0.572  tesseract feature issue                  tangential
+/// 0.576  Spotlight but Tauri                      tangential
+/// 0.608  WhatsApp to Calendar Event Converter     unrelated
+/// ```
+///
+/// There are **three** bands, not two: ~0.29 exact, ~0.49–0.53 related, ~0.57+
+/// tangential. `0.55` sits in the gap between the second and third.
+///
+/// Corroborated by a second query with a *differently placed* gap —
+/// `things I want to fix in Tesseract`:
+///
+/// ```text
+/// 0.345  Tesseract Spelling Mistakes           relevant
+/// 0.409  Tesseract: Prevent repeated pasting…  relevant
+/// 0.460  Tesseract Peer-to-Peer Security…      relevant
+/// ---- the gap ----
+/// 0.563  Custom Search & AI Tool Integration   mixed from here down
+/// 0.584  FluidVoice Voice Synthesis Project    unrelated
+/// ```
+///
+/// A third, `syncing problems between phone and desktop`, gaps at 0.531→0.574.
+///
+/// The three gaps sit at 0.532→0.572, 0.460→0.563 and 0.531→0.574. **0.55 is inside
+/// all three**, which is what makes it a threshold rather than a fit to one query.
+/// Note the tails: past ~0.56 the lists *interleave* relevant and irrelevant Objects,
+/// which is the real definition of "past the useful cut" — not an absence of true
+/// positives, but the loss of any ordering between them.
+///
+/// Worth knowing that the space genuinely discriminates rather than clustering
+/// everything Tesseract-shaped together: *Mobile App Folder and Tag Interface* scores
+/// **0.288** against `mobile app tags and folders` and **0.641** against `syncing
+/// problems between phone and desktop`. If a future re-sweep finds that spread
+/// collapsing, the mean-centring question (see `sync::mean_center`) is the thing to
+/// reopen — not this constant.
+///
+/// **The first attempt at this constant was 0.47, and it was wrong for an instructive
+/// reason.** It was swept on distances alone, with no titles attached, so the
+/// 0.49–0.53 band was read as noise — a query (`app`) whose *nearest* neighbour was
+/// 0.488 looked like a query nothing matched. It was not: those were the genuinely
+/// relevant Objects. A distance with no title is unfalsifiable, which is why
+/// `debug_label_distances` exists and why a re-sweep must read names, not numbers.
+///
+/// None of the constants in `sync/config.rs` could be borrowed for this:
+/// `ASSIGN_THRESHOLD`, `DBSCAN_EPS` and `TAG_MIN_SIM` operate on **mean-centred
+/// document↔document** pairs; this is **raw query↔document**. See `sync::mean_center`
+/// on why centring a cross-population comparison subtracts the wrong vector.
+///
+/// Re-sweep with `TESSERACT_SEARCH_MAX_DISTANCE` if the Vault's character changes.
+/// Note what the sweep also revealed about *queries*: a bare category word (`app`,
+/// `application`) produces a nearly flat distribution because the query vector lands
+/// near the corpus centroid — semantic search here rewards a description, and the
+/// keyword half is the right tool for a word the notes literally contain.
+///
+/// Safety net if this is ever set too tight: the keyword and tag halves are untouched
+/// by it, so an exact title/body/tag match is always still returned. A wrong value
+/// here degrades semantic recall; it cannot make a literal search return nothing.
+const VECTOR_MAX_DISTANCE: f32 = 0.55;
 
 /// Dev-only override for `VECTOR_MAX_DISTANCE`, so the value can be swept across a
 /// dozen queries in one session without a recompile per step.
@@ -249,6 +302,33 @@ fn vector_search(
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
+/// Dev-only: name the Objects behind a list of `(id, distance)` pairs.
+///
+/// Distances alone cannot answer the question a sweep actually asks — "*should* this
+/// one have matched?" — because a number without a title is unfalsifiable. Reading
+/// `0.488` tells you nothing; reading `0.488 Mobile App Folder and Tag Interface`
+/// tells you immediately whether the ceiling is too tight or the model simply does
+/// not relate the query to that document.
+#[cfg(debug_assertions)]
+fn debug_label_distances(conn: &Connection, scored: &[(String, f32)], take: usize) -> Vec<String> {
+    scored
+        .iter()
+        .take(take)
+        .map(|(id, d)| {
+            let title: Option<String> = conn
+                .query_row(
+                    "SELECT COALESCE(NULLIF(title,''), ai_title, type) FROM objects WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            format!("{d:.3} {}", title.unwrap_or_else(|| id.clone()))
+        })
+        .collect()
+}
+
 /// The relevance policy: drop every candidate beyond `max_distance`, keeping order.
 ///
 /// Pure and separate from the SQL so the threshold's behaviour is testable without a
@@ -383,12 +463,18 @@ pub async fn run_search(
             // ceiling is reflected in the output, so a threshold that keeps nothing
             // still prints the numbers that would fix it.
             #[cfg(debug_assertions)]
-            eprintln!(
-                "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance} nearest={:?}",
-                scored.len(),
-                vector_ids.len(),
-                scored.iter().take(8).map(|(_, d)| *d).collect::<Vec<_>>()
-            );
+            {
+                // Second lock acquisition, dev-only: the first block released it, and a
+                // tuning aid must not shape the production path's locking.
+                let guard = state.db.lock().unwrap();
+                let conn = guard.as_ref().ok_or("vault not initialized")?;
+                eprintln!(
+                    "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance}\n  {}",
+                    scored.len(),
+                    vector_ids.len(),
+                    debug_label_distances(conn, &scored, 10).join("\n  ")
+                );
+            }
             vector_used = true;
         }
     }
