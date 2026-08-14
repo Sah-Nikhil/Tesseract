@@ -29,6 +29,15 @@
 // algebra moved in either direction. That containment was the whole point of
 // choosing plate-backed over truly-floating.
 //
+// v0.24.2: the indicator and the tab item it highlights are now measured in ONE
+// box. They were measured in two — `pillWidth` came from the padded row while the
+// items divided the content row, and the indicator's `top/bottom` were absolute
+// offsets in the padded box while the icon+label stack centred in the content box.
+// Both axes were therefore off by a few pixels on the focused tab and only there,
+// which is exactly what you see and cannot name. The rule this leaves behind:
+// **an absolutely-positioned indicator and the flex items it tracks must share an
+// unpadded parent**, so the arithmetic is the same arithmetic.
+//
 // Typed structurally rather than importing `BottomTabBarProps`: @react-navigation
 // /bottom-tabs is not a declared dependency here, it arrives transitively through
 // expo-router, and bun's flattened layout makes reaching for it fragile
@@ -103,6 +112,12 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
   }, []);
 
   const count = state.routes.length;
+  // `pillWidth` is the width of the UNPADDED inner row (see the JSX below), which
+  // is the same box the absolute indicator is positioned in and the same box the
+  // flex-1 tab items divide. v0.24.2: it used to be measured on the *padded* row,
+  // so `itemWidth` was over by `px-2 / count` (3.2px at five tabs) and the
+  // indicator drifted left of its item — visibly, on the focused tab. Measure the
+  // box you are positioning in; never the one wrapping it.
   const itemWidth = pillWidth > 0 ? pillWidth / count : 0;
   // The indicator is inset within its slot so adjacent tabs never touch.
   const INSET = 6;
@@ -132,77 +147,89 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
         style={{ height: 1, backgroundColor: tokens['hairline-top'] }}
       />
 
-      <View onLayout={onLayout} className="flex-1 flex-row px-2 pt-1.5">
-        {itemWidth > 0 ? (
-          <Animated.View
-            className="absolute bg-secondary"
-            style={[
-              {
-                top: 2,
-                bottom: 6,
-                // Rounded rect, not a pill: a fully-round indicator behind a
-                // square icon-over-label stack leaves awkward gaps at the
-                // corners and reads as a separate floating object.
-                borderRadius: RADIUS.md,
-                // A small warm glow behind the active item. Legitimate use of
-                // cream-as-light: the chip is ~70px wide, far below the surface
-                // area at which a cream fill would dominate the screen.
-                shadowColor: tokens['glow-primary'],
-                shadowOffset: { width: 0, height: 0 },
-                shadowOpacity: 0.22,
-                shadowRadius: 10,
-                elevation: 4,
-              },
-              indicatorStyle,
-            ]}
-          />
-        ) : null}
+      {/* Two views on purpose (v0.24.2). The OUTER one owns the padding; the INNER
+          one is measured, holds the absolute indicator, and holds the flex-1 tab
+          items. That makes all three share one box, so "centred" is arithmetic
+          rather than a guess: the indicator's slot and the tab item's slot are
+          literally the same division of the same width.
 
-        {state.routes.map((route, index) => {
-          const focused = state.index === index;
-          const label = descriptors[route.key]?.options.title ?? route.name;
-          const base = TAB_ICONS[route.name] ?? 'ellipse';
-
-          const onPress = () => {
-            const event = navigation.emit({
-              type: 'tabPress',
-              target: route.key,
-              canPreventDefault: true,
-            });
-            if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-          };
-
-          return (
-            <Pressable
-              key={route.key}
-              onPress={onPress}
-              accessibilityRole="button"
-              accessibilityState={{ selected: focused }}
-              accessibilityLabel={label}
-              // Suppressed app-wide: Android's ripple is a stock teal-grey circle
-              // that ignores the palette and fights every rounded corner here.
-              android_ripple={null}
-              className="flex-1 items-center justify-center"
-            >
-              <Ionicons
-                name={(focused ? base : `${base}-outline`) as IoniconName}
-                size={TAB_ICON_SIZE}
-                // Cream when active. The icon is ~21px — this is the size at
-                // which cream reads as a lit element rather than a slab.
-                color={focused ? tokens.primary : tokens['muted-foreground']}
-              />
-              <Text
-                variant="caption"
-                numberOfLines={1}
-                className={`mt-0.5 text-[10px] leading-[12px] ${
-                  focused ? 'font-semibold text-primary' : 'text-muted-foreground'
-                }`}
+          The padding is symmetric now (`py-1.5`, was `pt-1.5` only). The indicator
+          then spans the inner row edge to edge — its old `top: 2 / bottom: 6` was
+          measured against the padded box while the icon+label stack was centred in
+          the *content* box 6px lower, which is why the focused item also sat low. */}
+      <View className="flex-1 flex-row px-2 py-1.5">
+        <View onLayout={onLayout} className="flex-1 flex-row">
+          {itemWidth > 0 ? (
+            <Animated.View
+              className="absolute bg-secondary"
+              style={[
+                {
+                  top: 0,
+                  bottom: 0,
+                  // Rounded rect, not a pill: a fully-round indicator behind a
+                  // square icon-over-label stack leaves awkward gaps at the
+                  // corners and reads as a separate floating object.
+                  borderRadius: RADIUS.md,
+                  // A small warm glow behind the active item. Legitimate use of
+                  // cream-as-light: the chip is ~70px wide, far below the surface
+                  // area at which a cream fill would dominate the screen.
+                  shadowColor: tokens['glow-primary'],
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.22,
+                  shadowRadius: 10,
+                  elevation: 4,
+                },
+                indicatorStyle,
+              ]}
+            />
+          ) : null}
+  
+          {state.routes.map((route, index) => {
+            const focused = state.index === index;
+            const label = descriptors[route.key]?.options.title ?? route.name;
+            const base = TAB_ICONS[route.name] ?? 'ellipse';
+  
+            const onPress = () => {
+              const event = navigation.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
+            };
+  
+            return (
+              <Pressable
+                key={route.key}
+                onPress={onPress}
+                accessibilityRole="button"
+                accessibilityState={{ selected: focused }}
+                accessibilityLabel={label}
+                // Suppressed app-wide: Android's ripple is a stock teal-grey circle
+                // that ignores the palette and fights every rounded corner here.
+                android_ripple={null}
+                className="flex-1 items-center justify-center"
               >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
+                <Ionicons
+                  name={(focused ? base : `${base}-outline`) as IoniconName}
+                  size={TAB_ICON_SIZE}
+                  // Cream when active. The icon is ~21px — this is the size at
+                  // which cream reads as a lit element rather than a slab.
+                  color={focused ? tokens.primary : tokens['muted-foreground']}
+                />
+                <Text
+                  variant="caption"
+                  numberOfLines={1}
+                  className={`mt-0.5 text-[10px] leading-[12px] ${
+                    focused ? 'font-semibold text-primary' : 'text-muted-foreground'
+                  }`}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </View>
   );

@@ -1913,10 +1913,35 @@ same behaviour. This is a new visual world over the existing app, not a redesign
   section.** Nothing here has rendered on a device
 - [ ] **Confirm the four new native deps survive a prebuild** — this is the first build
   containing any of them
-- [ ] **Decide the tab bar.** Pill-on-plate ships; the recorded fallback is "docked,
-  rebuilt", contained entirely within `tab-plate.tsx`
+- [x] **Decide the tab bar.** Seen on hardware, pill-on-plate read as a floating slab
+  of near-black on near-black, so v0.24.1 took the recorded "docked, rebuilt"
+  fallback — contained entirely within `tab-plate.tsx`, exactly as designed
 - [ ] **Judge blur on the device.** If it janks, flip `BLUR_ENABLED` to `false`
 
 **Unverified, and the ambiguity is the risk:** this lands on top of v0.21, which has
 also never been on hardware. A failure on the device could be the redesign or the phase
 underneath it. Worth installing a build of plain `main` first to get a baseline.
+
+### v0.24.x — fixes from looking at it on the phone
+
+v0.24.1 and v0.24.2 are not a phase; they are what a screen looks like once it exists.
+Recorded here because the code comments alone were starting to be the only record.
+
+- [x] **v0.24.1** — the animations-on crash, the collapsed Timeline, colour collisions,
+  and the tab bar's "docked, rebuilt" swap (see the exit criterion above)
+- [x] **v0.24.2 — three centring defects, two root causes.** All three were reported as
+  "off centre", and none of them was a spacing value that needed nudging:
+  - The **focused tab's** icon+label sat left of and below its own indicator.
+    `tab-plate.tsx` measured the indicator's geometry on the *padded* row while the tab
+    items divided the *content* row — two boxes, one arithmetic. They share an unpadded
+    parent now, so the indicator's slot and the item's slot are the same division of the
+    same width.
+  - The **Stream's Settings button** and **Notes' "New" button** sat high against their
+    titles, by different amounts. `screen-header.tsx` aligned the row's two sides by
+    their bottom edges and then lifted the actions 4px — a fudge, not a rule, and one
+    whose error scales with the title's line height. The eyebrow moved out of the left
+    column so the title and the actions can simply share a centre line.
+  - **Notes was the only tab root not rendering its title at `display` scale**, so the
+    title changed size when you moved between tabs. It is `hero` like the other four.
+- [ ] **None of v0.24.2 has been seen on the device** — the reasoning is geometric and
+  the two apps' layout engines agree with it, but that is not the same as looking.
