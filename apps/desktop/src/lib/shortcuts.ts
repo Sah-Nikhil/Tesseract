@@ -190,7 +190,7 @@ export function findConflict(map: Keymap, combo: string, self: ShortcutAction): 
 }
 
 /** Combos we refuse to take over — they'd strand the user or fight the webview. */
-const RESERVED = new Set(["Escape", "Tab", "Enter", "Ctrl+C", "Ctrl+X", "Ctrl+A", "Ctrl+V", "F5"]);
+const RESERVED = new Set(["Escape", "Tab", "Enter", "Ctrl+C", "Ctrl+X", "Ctrl+A", "Ctrl+V", "F5", "Backspace", "Delete", "Ctrl+Alt+Del", "Ctrl+Shift+Esc", "Alt+F4", "Ctrl+W", "Ctrl+Q"]);
 
 export function comboRejection(combo: string): string | null {
   if (RESERVED.has(combo)) return `${combo} is reserved by the system.`;

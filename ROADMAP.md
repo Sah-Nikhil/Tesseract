@@ -1945,3 +1945,69 @@ Recorded here because the code comments alone were starting to be the only recor
     title changed size when you moved between tabs. It is `hero` like the other four.
 - [ ] **None of v0.24.2 has been seen on the device** — the reasoning is geometric and
   the two apps' layout engines agree with it, but that is not the same as looking.
+
+## v0.24.3 — Semantic search stops returning the whole vault (desktop)
+
+Typing anything into Search returned every Object in the vault. Not a ranking problem —
+the vector half of `run_search` had **no relevance predicate at all**:
+
+```sql
+ORDER BY vec_distance_cosine(e.embedding, ?1) LIMIT ?2   -- ?2 = POOL_SIZE = 100
+```
+
+That is a sort of the corpus, not a search. On a 34-Object vault `LIMIT 100` never bites,
+so every embedded Object entered the RRF fuse for every query; the keyword hits floated to
+the top (two lists score them) and the other ~32 trailed behind in cosine order. Shipped
+this way since v0.9 and invisible for as long, because the results were never *wrong* — the
+right answer was always first, with the whole vault stapled underneath it.
+
+- [x] **`VECTOR_MAX_DISTANCE` (0.60 cosine distance) — the ceiling that was missing.**
+  Explicitly an estimate, not a swept optimum: `ASSIGN_THRESHOLD`, `DBSCAN_EPS` and
+  `TAG_MIN_SIM` were all measured in v0.19.6 but **none transfer**, because they compare
+  mean-centred document↔document pairs and this compares raw query↔document
+- [x] **`POOL_SIZE` documented as not a relevance mechanism.** A vault over 100 Objects
+  would have masked the symptom while fixing nothing
+- [x] **`vector_search` extracted from `run_search`** — it had lived inline in an `async`
+  command needing an `AppHandle`, which is why it had no tests while `keyword_search` and
+  `tag_search` had them from day one
+- [x] **Retrieval split from relevance** (`vector_search` ranks unfiltered,
+  `apply_distance_ceiling` excludes) so a dev-build log can print the distances a
+  too-tight threshold just rejected. A sweep that only sees its survivors is unsweepable
+- [x] **`TESSERACT_SEARCH_MAX_DISTANCE`** env override, `#[cfg(debug_assertions)]`-gated so
+  it cannot become shadow config in a release (ADR-0026)
+- [x] 5 tests (`v0_24_2_`), incl. one pinning that a literal match survives a ceiling that
+  rejects every vector — a mis-tuned threshold must cost recall, never return nothing
+- [x] Full Rust suite 377 pass; `lint:rust` clean
+
+### Exit criteria
+- [ ] **Sweep `TESSERACT_SEARCH_MAX_DISTANCE` on the real vault** and replace the estimate
+  with a measured value, recording the vault — the way `sync/config.rs` does
+- [ ] **Decide the space question.** Search compares in **raw** vector space; `mean_center`
+  is never called here. `sync/config.rs:10` records that raw EmbeddingGemma put unrelated
+  document pairs at median 0.467 similarity and related ones at 0.525–0.714 — signal
+  *inside* the noise band. Whether centring helps a query↔document comparison is genuinely
+  open: `QUERY_PREFIX`/`DOC_PREFIX` already exist to handle that asymmetry, and centring a
+  cross-population comparison subtracts the wrong vector (the reason `TAG_MIN_SIM` stays
+  raw). Measure before changing anything
+## v0.25 — Remote semantic search on the phone (ADR-0037)
+
+Planned in full in `docs/plans/v0.25-remote-semantic-search.md`. Not started.
+
+The phone can find an Object that *spells* what you typed and not one that *means*
+it — `searchObjects` is FTS5 and there is no vector half. Putting the embedder on the
+phone is exactly what v0.23 is removing, so semantic search executes on the desktop:
+the phone sends a **query string**, receives **ranked ids**, and renders them from its
+own local rows. Payload is a few hundred bytes and carries no Object content.
+
+- [ ] `GET /search?q=` on the desktop's axum API — authenticated, `revoked_at IS NULL`
+- [ ] Keyword / Semantic `Segmented` control on the phone's Search screen
+- [ ] Rows resolved from local SQLite; an unsynced id is skipped, never blank-rendered
+- [ ] Desktop unreachable → local FTS + a visible notice. Never a hang
+- [ ] Refused (not warned) over the cleartext LAN fallback until v0.22 lands ADR-0033
+- [ ] Local FTS gains prefix matching — `meet` finds `meeting`. Cheap, offline, and
+  it improves the fallback the line above makes load-bearing
+
+### Blocked on v0.24.3's two open items
+Both are desktop-side and listed in that section. A phone toggle over an unswept
+ranker is a second surface showing the same wrong answer, and a failure there is
+ambiguous four ways: route, transport, id resolution, or ranker.

@@ -27,6 +27,57 @@ const RRF_K: f32 = 60.0;
 /// Recent-searches cap (CONTEXT.md "Search History" — "capped small").
 const HISTORY_LIMIT: i64 = 20;
 
+/// v0.24.3: **the relevance floor the vector half never had.**
+///
+/// `vec_distance_cosine` returns cosine *distance* (`1 - similarity`), so a smaller
+/// number is a closer match and this is a ceiling, not a floor, in the arithmetic.
+///
+/// Until now the vector half was `ORDER BY vec_distance_cosine(...) LIMIT POOL_SIZE`
+/// with no predicate at all — which is a **sort of the whole corpus, not a search**.
+/// Any vault smaller than `POOL_SIZE` therefore had every embedded Object returned for
+/// every query ever typed: the keyword hits floated to the top (they score from two
+/// lists in the RRF fuse) and the entire rest of the vault trailed behind them in
+/// cosine order. On a 34-Object vault that reads as "search is broken and returns
+/// everything", which is exactly how it was reported.
+///
+/// Note what this is *not*: `POOL_SIZE` is not a relevance mechanism. Raising the
+/// vault above 100 Objects would have hidden the symptom without fixing anything —
+/// the 100 nearest would still be 100 unfiltered rows. Exclusion has to be a
+/// predicate, and this is it.
+///
+/// **This value is an estimate, not a swept optimum, and that distinction matters
+/// here** — every other similarity constant in this app (`ASSIGN_THRESHOLD`,
+/// `DBSCAN_EPS`, `TAG_MIN_SIM`) was measured on a real vault in v0.19.6, and none of
+/// them can be borrowed for this comparison: they all operate on **mean-centred
+/// document↔document** pairs, while this one is **raw query↔document**. Those are
+/// different populations twice over (see `sync::mean_center`'s note on why centring a
+/// cross-population comparison subtracts the wrong vector), so the numbers do not
+/// transfer. Sweep it with `TESSERACT_SEARCH_MAX_DISTANCE` below, then edit this
+/// constant and record the vault it was swept on — the way `sync/config.rs` does.
+///
+/// Safety net if this is set too tight: the keyword and tag halves are untouched by
+/// it, so an exact title/body/tag match is always still returned. A wrong value here
+/// degrades semantic recall; it cannot make a literal search return nothing.
+const VECTOR_MAX_DISTANCE: f32 = 0.60;
+
+/// Dev-only override for `VECTOR_MAX_DISTANCE`, so the value can be swept across a
+/// dozen queries in one session without a recompile per step.
+///
+/// `#[cfg(debug_assertions)]` is load-bearing: ADR-0026 puts app behaviour in
+/// `config.json`, and this must never become a second, invisible configuration
+/// surface in a shipped build. A release binary reads the constant and nothing else.
+fn vector_max_distance() -> f32 {
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(raw) = std::env::var("TESSERACT_SEARCH_MAX_DISTANCE") {
+            if let Ok(v) = raw.trim().parse::<f32>() {
+                return v;
+            }
+        }
+    }
+    VECTOR_MAX_DISTANCE
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResults {
@@ -158,6 +209,60 @@ fn keyword_search(conn: &Connection, sanitized: &str, limit: i64) -> Result<Vec<
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
 }
 
+/// v0.24.3: the vector half, extracted from `run_search` so it can be tested.
+///
+/// It lived inline inside an `async` command that needs an `AppHandle`, which is the
+/// mechanical reason it shipped without a relevance floor while its two siblings
+/// (`keyword_search`, `tag_search`) were unit-tested from the day they were written.
+/// Taking a query vector as JSON rather than an embedder handle is what makes it a
+/// plain `Connection` function like the other two.
+///
+/// Returns **unfiltered** `(id, distance)` pairs in ascending distance. Retrieval and
+/// the relevance policy are deliberately two functions: a threshold that rejects
+/// everything must still be able to show what it rejected, or a sweep has nothing to
+/// read. `apply_distance_ceiling` is the policy half.
+///
+/// The distance is filtered in Rust rather than in the `WHERE` clause on purpose.
+/// `object_embeddings_text` is a `vec0` virtual table, and putting a predicate on the
+/// distance expression invites the query planner down a different path than the
+/// brute-force scan this JOIN already performs — sqlite-vec has its own opinions about
+/// which shapes are KNN queries (see `jobs::write_vec_row` for what happens when a
+/// vec0 table is assumed to behave like an ordinary one). Filtering `POOL_SIZE` rows
+/// in Rust is free and has no such ambiguity.
+fn vector_search(
+    conn: &Connection,
+    query_json: &str,
+    limit: i64,
+) -> Result<Vec<(String, f32)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT o.id, vec_distance_cosine(e.embedding, ?1) AS dist \
+             FROM object_embeddings_text e JOIN objects o ON o.id = e.object_id \
+             WHERE o.deleted_at IS NULL ORDER BY dist LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![query_json, limit], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)? as f32))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// The relevance policy: drop every candidate beyond `max_distance`, keeping order.
+///
+/// Pure and separate from the SQL so the threshold's behaviour is testable without a
+/// vec0 table, and so `run_search` can log the full retrieved distribution before this
+/// runs. `NaN` distances are dropped rather than kept — a comparison against `NaN` is
+/// false either way, and this spells out which side that lands on.
+fn apply_distance_ceiling(scored: &[(String, f32)], max_distance: f32) -> Vec<String> {
+    scored
+        .iter()
+        .filter(|(_, d)| *d <= max_distance)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// Materialize a set of candidate ids (already filtered) back into full rows,
 /// then reorder to match the fused rank order — one query instead of N.
 fn materialize_in_order(
@@ -265,18 +370,25 @@ pub async fn run_search(
         if let Ok(mut qvec) = embedded {
             normalize(&mut qvec);
             let json = serde_json::to_string(&qvec).map_err(|e| e.to_string())?;
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT o.id FROM object_embeddings_text e JOIN objects o ON o.id = e.object_id \
-                     WHERE o.deleted_at IS NULL ORDER BY vec_distance_cosine(e.embedding, ?1) LIMIT ?2",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![json, POOL_SIZE], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?;
-            vector_ids = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?;
+            let max_distance = vector_max_distance();
+            let scored = {
+                let guard = state.db.lock().unwrap();
+                let conn = guard.as_ref().ok_or("vault not initialized")?;
+                vector_search(conn, &json, POOL_SIZE)?
+            };
+            vector_ids = apply_distance_ceiling(&scored, max_distance);
+            // Dev-build tuning aid: a sweep needs to see where this vault's real
+            // query↔document distances actually fall, and there is no other way to
+            // read them — the command returns Objects, not scores. Logged BEFORE the
+            // ceiling is reflected in the output, so a threshold that keeps nothing
+            // still prints the numbers that would fix it.
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance} nearest={:?}",
+                scored.len(),
+                vector_ids.len(),
+                scored.iter().take(8).map(|(_, d)| *d).collect::<Vec<_>>()
+            );
             vector_used = true;
         }
     }
@@ -390,7 +502,7 @@ pub fn list_search_history(state: State<AppState>) -> Result<Vec<String>, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{make_note, make_object, TestVault};
+    use crate::test_support::{embedding_vec, make_note, make_object, seed_embedding, TestVault};
 
     #[test]
     fn v0_9_sanitize_neutralizes_fts_syntax() {
@@ -516,6 +628,98 @@ mod tests {
 
         assert!(tag_search(&v.conn, &query_tokens("hackerhut"), 10).unwrap().is_empty());
         assert!(tag_search(&v.conn, &query_tokens("   "), 10).unwrap().is_empty());
+    }
+
+    /// Build a normalized query vector in the same JSON form `run_search` sends.
+    fn query_json(entries: &[(usize, f32)]) -> String {
+        let mut v = embedding_vec(entries);
+        normalize(&mut v);
+        serde_json::to_string(&v).unwrap()
+    }
+
+    #[test]
+    fn v0_24_3_vector_search_returns_the_whole_corpus_unfiltered() {
+        // Pins the retrieval half's contract: it ranks, it does not exclude. This is
+        // the behaviour that WAS the bug when it was also the last word — every
+        // embedded Object came back for every query, because nothing downstream
+        // dropped anything. Retrieval staying unfiltered is now correct only because
+        // `apply_distance_ceiling` exists; if this ever becomes the whole pipeline
+        // again, the bug is back.
+        let v = TestVault::new();
+        let near = make_note(&v.conn, "Near", "near");
+        let far = make_note(&v.conn, "Far", "far");
+        seed_embedding(&v.conn, &near, &embedding_vec(&[(0, 1.0)]));
+        seed_embedding(&v.conn, &far, &embedding_vec(&[(1, 1.0)]));
+
+        let scored = vector_search(&v.conn, &query_json(&[(0, 1.0)]), 100).unwrap();
+        assert_eq!(scored.len(), 2, "retrieval ranks the corpus; it must not filter");
+        assert_eq!(scored[0].0, near, "nearest first");
+        assert!(scored[0].1 < scored[1].1, "ascending distance");
+    }
+
+    #[test]
+    fn v0_24_3_distance_ceiling_excludes_an_unrelated_object() {
+        // The actual fix. An orthogonal vector sits at cosine distance 1.0; anything
+        // at or under the ceiling survives and the rest is dropped.
+        let v = TestVault::new();
+        let near = make_note(&v.conn, "Near", "near");
+        let orthogonal = make_note(&v.conn, "Orthogonal", "unrelated");
+        seed_embedding(&v.conn, &near, &embedding_vec(&[(0, 1.0), (1, 0.2)]));
+        seed_embedding(&v.conn, &orthogonal, &embedding_vec(&[(5, 1.0)]));
+
+        let scored = vector_search(&v.conn, &query_json(&[(0, 1.0)]), 100).unwrap();
+        let kept = apply_distance_ceiling(&scored, VECTOR_MAX_DISTANCE);
+        assert_eq!(
+            kept,
+            vec![near],
+            "an orthogonal Object is distance 1.0 and must not be a search result"
+        );
+    }
+
+    #[test]
+    fn v0_24_3_distance_ceiling_keeps_rank_order_and_can_keep_nothing() {
+        // Order is preserved (the fuse consumes rank), and a ceiling tight enough to
+        // reject everything returns empty rather than falling back to "everything" —
+        // the failure direction has to be *fewer* results, never all of them.
+        let scored = vec![
+            ("a".to_string(), 0.10),
+            ("b".to_string(), 0.30),
+            ("c".to_string(), 0.90),
+        ];
+        assert_eq!(apply_distance_ceiling(&scored, 0.60), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(apply_distance_ceiling(&scored, 1.00), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert!(apply_distance_ceiling(&scored, 0.05).is_empty());
+    }
+
+    #[test]
+    fn v0_24_3_vector_search_skips_deleted_objects() {
+        let v = TestVault::new();
+        let gone = make_note(&v.conn, "Trashed", "trashed");
+        seed_embedding(&v.conn, &gone, &embedding_vec(&[(0, 1.0)]));
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone])
+            .unwrap();
+
+        let scored = vector_search(&v.conn, &query_json(&[(0, 1.0)]), 100).unwrap();
+        assert!(scored.is_empty(), "a trashed Object must not be a candidate");
+    }
+
+    #[test]
+    fn v0_24_3_a_literal_match_survives_a_ceiling_that_rejects_every_vector() {
+        // The safety net that makes a mis-tuned threshold a recall problem and not an
+        // outage: the keyword half is not gated by the ceiling, so an exact match is
+        // still returned even when the vector half contributes nothing at all.
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "Ferrari strategy", "early pit stop notes");
+        seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+
+        let scored = vector_search(&v.conn, &query_json(&[(7, 1.0)]), 100).unwrap();
+        let kept = apply_distance_ceiling(&scored, 0.0);
+        assert!(kept.is_empty(), "precondition: the vector half rejects everything");
+
+        let keyword = keyword_search(&v.conn, &sanitize_fts_query("ferrari"), 100).unwrap();
+        let fused = rrf_fuse(&[&keyword, &kept]);
+        assert_eq!(fused, vec![id], "the keyword half still answers");
     }
 
     #[test]
