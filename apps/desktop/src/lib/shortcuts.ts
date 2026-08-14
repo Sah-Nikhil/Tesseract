@@ -43,12 +43,12 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUTS: ShortcutDef[] = [
-  { id: "nav.board", label: "Go to Inbox (board)", group: "Navigation", defaultCombo: "Ctrl+1", allowInEditable: true },
-  { id: "nav.notes", label: "Go to Notes", group: "Navigation", defaultCombo: "Ctrl+2", allowInEditable: true },
-  { id: "nav.folders", label: "Go to Folders", group: "Navigation", defaultCombo: "Ctrl+3", allowInEditable: true },
-  { id: "nav.timeline", label: "Go to Timeline", group: "Navigation", defaultCombo: "Ctrl+4", allowInEditable: true },
-  { id: "nav.insights", label: "Go to Insights", group: "Navigation", defaultCombo: "Ctrl+5", allowInEditable: true },
-  { id: "nav.trash", label: "Go to Trash", group: "Navigation", defaultCombo: "Ctrl+6", allowInEditable: true },
+  { id: "nav.board", label: "Go to Inbox (board)", group: "Navigation", defaultCombo: "Alt+1", allowInEditable: true },
+  { id: "nav.notes", label: "Go to Notes", group: "Navigation", defaultCombo: "Alt+2", allowInEditable: true },
+  { id: "nav.folders", label: "Go to Folders", group: "Navigation", defaultCombo: "Alt+3", allowInEditable: true },
+  { id: "nav.timeline", label: "Go to Timeline", group: "Navigation", defaultCombo: "Alt+4", allowInEditable: true },
+  { id: "nav.insights", label: "Go to Insights", group: "Navigation", defaultCombo: "Alt+5", allowInEditable: true },
+  { id: "nav.trash", label: "Go to Trash", group: "Navigation", defaultCombo: "Alt+6", allowInEditable: true },
   { id: "nav.settings", label: "Go to Settings", group: "Navigation", defaultCombo: "Ctrl+,", allowInEditable: true },
   { id: "search.open", label: "Open search", group: "Navigation", defaultCombo: "Ctrl+K", allowInEditable: true },
 
@@ -190,7 +190,7 @@ export function findConflict(map: Keymap, combo: string, self: ShortcutAction): 
 }
 
 /** Combos we refuse to take over — they'd strand the user or fight the webview. */
-const RESERVED = new Set(["Escape", "Tab", "Enter", "Ctrl+C", "Ctrl+X", "Ctrl+A", "Ctrl+V", "F5", "Backspace", "Delete", "Ctrl+Alt+Del", "Ctrl+Shift+Esc", "Alt+F4", "Ctrl+W", "Ctrl+Q"]);
+const RESERVED = new Set(["Escape", "Tab", "Enter", "Ctrl+C", "Ctrl+X", "Ctrl+A", "Ctrl+V", "F5", "Backspace", "Delete", "Ctrl+Alt+Del", "Ctrl+Shift+Esc", "Alt+F4", "Ctrl+W"]);
 
 export function comboRejection(combo: string): string | null {
   if (RESERVED.has(combo)) return `${combo} is reserved by the system.`;
