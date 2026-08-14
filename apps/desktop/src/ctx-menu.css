@@ -1,9 +1,11 @@
 /* The hand-rolled pointer-positioned context menu.
    v0.17 Commit A moved these rules VERBATIM out of `board.css` into their own
-   file: three screens import them (Board's card menu, Search's history dropdown,
-   Folders), so hanging them off the Inbox's stylesheet was already misleading —
-   and after the CanvasSurface extraction there was no single stylesheet all
-   three could honestly share.
+   file: several call sites import them (Board's card menu via CardContextMenu,
+   TextContextMenu, ImageLightbox, Folders), so hanging them off the Inbox's
+   stylesheet was already misleading — and after the CanvasSurface extraction
+   there was no single stylesheet all of them could honestly share.
+   Search.tsx's recent-searches dropdown was a fifth consumer until the UI pass
+   on that screen; it is an anchored popover now and owns its own Tailwind.
 
    Why this stays hand-rolled rather than Radix ContextMenu: Board opens it at
    pointer coordinates from its own canvas hit-testing, and wrapping a pannable

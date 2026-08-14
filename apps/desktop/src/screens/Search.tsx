@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Clock, LayoutGrid, List } from "lucide-react";
+import {
+  Check,
+  Clock,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  Loader2,
+  Search as SearchIcon,
+  SearchX,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import type { FilterSpec, TesseractObject } from "@tesseract/shared";
 import {
   useAddSearchHistory,
@@ -13,6 +24,20 @@ import { summarize } from "../lib/tiptap";
 import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import {
   Dialog,
   DialogContent,
@@ -21,30 +46,97 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import "../ctx-menu.css"; // reuse .ctx-menu for the history dropdown
 
 const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
 
-const CARD_W = 190;
-const CARD_H = 130;
-const GAP = 14;
+const CARD_W = 200;
+const CARD_H = 138;
+const GAP = 16;
 const COLS = 5;
 
 function titleFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  return o.title || o.aiTitle || o.type.replace("_", " ");
+  return o.title || o.aiTitle || typeLabel(o);
 }
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content).snippet;
   return o.aiSummary ?? "";
 }
+function typeLabel(o: TesseractObject): string {
+  return o.type.replace(/_/g, " ");
+}
 function gridPos(rank: number): { x: number; y: number } {
   const col = rank % COLS;
   const row = Math.floor(rank / COLS);
   return { x: col * (CARD_W + GAP), y: row * (CARD_H + GAP) };
+}
+
+type ResultsMode = "idle" | "searching" | "none";
+
+/** The three states the results region can be in before it has cards to draw.
+ *  Split out because the old screen rendered one sentence for all three — a
+ *  failed search, an empty Vault and a query with no matches were the same
+ *  string, which is the defect `apps/desktop/CLAUDE.md` calls out for `onError`. */
+function ResultsState({
+  mode,
+  query,
+  hasFilters,
+  onClearFilters,
+}: {
+  mode: ResultsMode;
+  query: string;
+  hasFilters: boolean;
+  onClearFilters: () => void;
+}) {
+  if (mode === "searching") {
+    return (
+      <div className="flex flex-col items-center gap-3 text-muted-foreground">
+        <Loader2 className="size-5 animate-spin" />
+        <p className="text-[13px]">Searching your Vault…</p>
+      </div>
+    );
+  }
+
+  if (mode === "none") {
+    return (
+      <Empty className="flex-none">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <SearchX />
+          </EmptyMedia>
+          <EmptyTitle>{query ? <>No matches for “{query}”</> : "No matches"}</EmptyTitle>
+          <EmptyDescription>
+            Search covers titles, note bodies and transcripts. Try a broader phrase
+            {hasFilters ? ", or loosen the filters." : "."}
+          </EmptyDescription>
+        </EmptyHeader>
+        {hasFilters && (
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={onClearFilters}>
+              <X /> Clear filters
+            </Button>
+          </EmptyContent>
+        )}
+      </Empty>
+    );
+  }
+
+  return (
+    <Empty className="flex-none">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SearchIcon />
+        </EmptyMedia>
+        <EmptyTitle>Search the Vault</EmptyTitle>
+        <EmptyDescription>
+          Type a query and press Enter. Results are ranked by meaning, not just keywords, then staged
+          here so you can arrange the keepers and file them as a Collection.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
 }
 
 export default function Search({
@@ -63,6 +155,8 @@ export default function Search({
   onOpenMemo: (id: string) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
+  const [ranQuery, setRanQuery] = useState("");
+  const [hasSearched, setHasSearched] = useState(false);
   const [filter, setFilter] = useState<FilterSpec>({});
   const [results, setResults] = useState<TesseractObject[]>([]);
   const [vectorUsed, setVectorUsed] = useState(true);
@@ -71,6 +165,8 @@ export default function Search({
   const [included, setIncluded] = useState<Set<string>>(new Set());
   const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [saveDialog, setSaveDialog] = useState(false);
   const [saveName, setSaveName] = useState("");
@@ -81,9 +177,20 @@ export default function Search({
   const fileAsCollection = useFileAsCollection();
   const overviewQ = useFolderOverview();
 
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ id: string; sx: number; sy: number; startX: number; startY: number } | null>(null);
 
-  const showToast = (msg: string) => toast(msg);
+  const historyItems = historyQ.data ?? [];
+  const historyVisible = historyOpen && historyItems.length > 0;
+
+  const hasFilters = Boolean(
+    filter.types?.length ||
+      filter.tags?.length ||
+      filter.collections?.length ||
+      filter.dateFrom ||
+      filter.dateTo,
+  );
 
   // **`mutateAsync`, never `mutate(vars, { onSuccess })`.** React Query drops a call's
   // per-mutate callbacks when the observer has no listeners at the moment the response
@@ -96,18 +203,25 @@ export default function Search({
   // time. Neither callback ever ran: no results, no error, and `searching` stuck true,
   // i.e. "Searching…" on screen forever with the button disabled behind it. The promise
   // `mutateAsync` returns is the mutation's own and settles regardless of who listens.
-  const doSearch = async (q: string) => {
+  //
+  // `f` is an explicit parameter rather than a read of `filter` because the two callers
+  // that change the filter and re-run in one gesture (the chip row, "Clear filters")
+  // would otherwise search with the pre-`setState` value. `record` is false for those
+  // re-runs so adjusting a chip doesn't stack duplicate entries into the history list.
+  const doSearch = async (q: string, f: FilterSpec = filter, record = true) => {
     const trimmed = q.trim();
     setSearching(true);
+    setHasSearched(true);
+    setRanQuery(trimmed);
     try {
-      const r = await runSearch.mutateAsync({ query: trimmed, filter, limit: POOL_CAP });
+      const r = await runSearch.mutateAsync({ query: trimmed, filter: f, limit: POOL_CAP });
       setResults(r.results);
       setVectorUsed(r.vectorUsed);
       setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
       const posMap = new Map<string, { x: number; y: number }>();
       r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i)));
       setPositions(posMap);
-      if (trimmed) void addHistory.mutateAsync(trimmed).catch(() => {});
+      if (trimmed && record) void addHistory.mutateAsync(trimmed).catch(() => {});
     } catch (e) {
       // The old `onError` cleared the flag and said nothing else, so a failed search
       // was indistinguishable from an empty one. `run_search` degrades to keyword-only
@@ -129,8 +243,31 @@ export default function Search({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Dismiss the history dropdown on a pointer-down anywhere outside the search box.
+  // This replaces the full-viewport click-catcher the dropdown used to render, which
+  // swallowed the first click on every other control in the header.
+  useEffect(() => {
+    if (!historyVisible) {
+      setHistoryIndex(-1);
+      return;
+    }
+    const onDown = (e: PointerEvent) => {
+      if (!searchBoxRef.current?.contains(e.target as Node)) setHistoryOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [historyVisible]);
+
   const board = results.slice(0, BOARD_CAP);
   const boardIncluded = board.filter((o) => included.has(o.id));
+  // What "File as Collection" will actually file. The old screen showed `included.size`
+  // on the button but filed `boardIncluded` in Board view, so the count on the control
+  // could disagree with the count in the confirmation and with what was written.
+  const filingIds =
+    view === "board"
+      ? boardIncluded.map((o) => o.id)
+      : results.filter((o) => included.has(o.id)).map((o) => o.id);
+  const filingCount = filingIds.length;
 
   const openObject = (o: TesseractObject) => {
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
@@ -140,13 +277,6 @@ export default function Search({
     else setInspectorId(o.id);
   };
 
-  const removeFromResults = (id: string) => {
-    setIncluded((prev) => {
-      const s = new Set(prev);
-      s.delete(id);
-      return s;
-    });
-  };
   const toggleIncluded = (id: string) =>
     setIncluded((prev) => {
       const s = new Set(prev);
@@ -155,11 +285,43 @@ export default function Search({
       return s;
     });
 
+  const applyFilter = (next: FilterSpec) => {
+    setFilter(next);
+    if (hasSearched) void doSearch(ranQuery, next, false);
+  };
+
+  const clearFilters = () => applyFilter({});
+
+  const runQuery = (q: string) => {
+    setHistoryOpen(false);
+    void doSearch(q);
+  };
+
+  const onQueryKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" && historyItems.length > 0) {
+      e.preventDefault();
+      setHistoryOpen(true);
+      setHistoryIndex((i) => Math.min(i + 1, historyItems.length - 1));
+    } else if (e.key === "ArrowUp" && historyVisible) {
+      e.preventDefault();
+      setHistoryIndex((i) => Math.max(i - 1, -1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const picked = historyVisible && historyIndex >= 0 ? historyItems[historyIndex] : null;
+      if (picked) setQuery(picked);
+      runQuery(picked ?? query);
+    } else if (e.key === "Escape" && historyVisible) {
+      e.preventDefault();
+      setHistoryOpen(false);
+    }
+  };
+
   const startDrag = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const p = positions.get(id) ?? { x: 0, y: 0 };
     dragRef.current = { id, sx: e.clientX, sy: e.clientY, startX: p.x, startY: p.y };
+    setDraggingId(id);
   };
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -171,6 +333,7 @@ export default function Search({
     };
     const onUp = () => {
       dragRef.current = null;
+      setDraggingId(null);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -190,224 +353,396 @@ export default function Search({
   };
 
   const openSaveDialog = () => {
-    setSaveName(query.trim() || "Untitled search");
+    setSaveName(query.trim() || ranQuery || "Untitled search");
     setSaveDialog(true);
   };
   const confirmSave = () => {
-    const spot = nextBoxSpot();
-    const objectIds = view === "board" ? boardIncluded.map((o) => o.id) : [...included];
+    if (filingCount === 0) return;
+    const name = saveName.trim() || "Untitled search";
     fileAsCollection.mutate(
-      { name: saveName.trim() || "Untitled search", objectIds, ...spot },
+      { name, objectIds: filingIds, ...nextBoxSpot() },
       {
         onSuccess: () => {
-          showToast(`Filed ${objectIds.length} into "${saveName.trim()}"`);
+          toast(`Filed ${filingCount} into “${name}”`);
           setSaveDialog(false);
         },
       },
     );
   };
 
-  const includedCount = included.size;
+  const mode: ResultsMode = searching ? "searching" : hasSearched ? "none" : "idle";
 
   return (
-    <div style={{ display: "flex", height: "100vh" }}>
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <div style={{ padding: "14px 20px", borderBottom: "1px solid var(--border)" }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", position: "relative" }}>
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => setHistoryOpen(true)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  setHistoryOpen(false);
-                  void doSearch(query);
+    <div className="flex h-screen">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* ---------------------------------------------------------- header */}
+        <header className="border-b px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <div ref={searchBoxRef} className="relative min-w-0 flex-1">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={inputRef}
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setHistoryOpen(true)}
+                onKeyDown={onQueryKeyDown}
+                placeholder="Search your Vault…"
+                aria-label="Search your Vault"
+                role="combobox"
+                aria-expanded={historyVisible}
+                aria-controls="search-history"
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  historyVisible && historyIndex >= 0 ? `search-history-${historyIndex}` : undefined
                 }
-              }}
-              placeholder="Search…"
-              style={{ flex: 1, fontSize: 14, padding: "6px 10px" }}
-            />
-            <button onClick={() => void doSearch(query)} disabled={searching}>
-              {searching ? "Searching…" : "Search"}
-            </button>
-            {historyOpen && (historyQ.data?.length ?? 0) > 0 && (
-              <>
-                <div style={{ position: "fixed", inset: 0, zIndex: 39 }} onClick={() => setHistoryOpen(false)} />
-                <div
-                  className="ctx-menu"
-                  style={{ position: "absolute", top: "100%", left: 0, zIndex: 40, minWidth: 260 }}
+                className="h-10 pr-9 pl-9 text-sm"
+              />
+              {query && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Clear the query"
+                  onClick={() => {
+                    setQuery("");
+                    inputRef.current?.focus();
+                  }}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  {historyQ.data!.map((q) => (
+                  <X />
+                </Button>
+              )}
+
+              {historyVisible && (
+                <div
+                  id="search-history"
+                  role="listbox"
+                  aria-label="Recent searches"
+                  className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-md border bg-popover p-1 shadow-md animate-in fade-in-0 zoom-in-95 duration-150"
+                >
+                  <div className="px-2 pt-1 pb-1.5 text-[11px] font-medium text-muted-foreground">
+                    Recent searches
+                  </div>
+                  {historyItems.map((q, i) => (
                     <button
                       key={q}
+                      id={`search-history-${i}`}
+                      role="option"
+                      aria-selected={i === historyIndex}
+                      onMouseEnter={() => setHistoryIndex(i)}
                       onClick={() => {
                         setQuery(q);
-                        setHistoryOpen(false);
-                        void doSearch(q);
+                        runQuery(q);
                       }}
-                      style={{ display: "flex", alignItems: "center", gap: 6 }}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px]",
+                        i === historyIndex ? "bg-accent text-accent-foreground" : "text-foreground",
+                      )}
                     >
-                      <Clock size={12} style={{ flexShrink: 0, color: "var(--muted-foreground)" }} /> {q}
+                      <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{q}</span>
                     </button>
                   ))}
                 </div>
-              </>
-            )}
+              )}
+            </div>
+
+            <Button onClick={() => runQuery(query)} disabled={searching} className="h-10 px-5">
+              {searching ? (
+                <>
+                  <Loader2 className="animate-spin" /> Searching…
+                </>
+              ) : (
+                "Search"
+              )}
+            </Button>
           </div>
-          <div style={{ marginTop: 10, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            <FilterBar value={filter} onChange={setFilter} />
-            <span style={{ flex: 1 }} />
-            <button
-              onClick={() => setView("board")}
-              style={{
-                fontSize: 12,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                ...(view === "board"
-                  ? { background: "var(--accent-subtle)", borderColor: "var(--accent-border)", color: "var(--accent-text)" }
-                  : {}),
-              }}
-            >
-              <LayoutGrid size={12} /> Board
-            </button>
-            <button
-              onClick={() => setView("list")}
-              style={{
-                fontSize: 12,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                ...(view === "list"
-                  ? { background: "var(--accent-subtle)", borderColor: "var(--accent-border)", color: "var(--accent-text)" }
-                  : {}),
-              }}
-            >
-              <List size={12} /> List
-            </button>
-            <button onClick={openSaveDialog} disabled={includedCount === 0} style={{ fontSize: 12 }}>
-              File as Collection ({includedCount})
-            </button>
+
+          {/* filters left, view + filing right */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <FilterBar value={filter} onChange={applyFilter} />
+            <div className="ml-auto flex items-center gap-2">
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                value={view}
+                onValueChange={(v) => v && setView(v as "board" | "list")}
+                aria-label="Result layout"
+              >
+                <ToggleGroupItem value="board" aria-label="Board view">
+                  <LayoutGrid className="size-3.5" /> Board
+                </ToggleGroupItem>
+                <ToggleGroupItem value="list" aria-label="List view">
+                  <List className="size-3.5" /> List
+                </ToggleGroupItem>
+              </ToggleGroup>
+              <Separator orientation="vertical" className="h-5" />
+              <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
+                <FolderPlus className="size-3.5" /> File as Collection
+                {filingCount > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                  >
+                    {filingCount}
+                  </Badge>
+                )}
+              </Button>
+            </div>
           </div>
-          {!vectorUsed && results.length > 0 && (
-            <div style={{ fontSize: 11, color: "var(--warn)", marginTop: 6 }}>
-              Semantic ranking unavailable (embedding model not installed) — keyword results only.
+
+          {/* what the result set actually is — the old header said nothing at all */}
+          {hasSearched && (
+            <div
+              aria-live="polite"
+              className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground"
+            >
+              <span>
+                <span className="font-medium text-foreground">{results.length}</span>{" "}
+                {results.length === 1 ? "result" : "results"}
+                {ranQuery && (
+                  <>
+                    {" for "}
+                    <span className="text-foreground">“{ranQuery}”</span>
+                  </>
+                )}
+              </span>
+              {view === "board" && results.length > BOARD_CAP && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>top {BOARD_CAP} staged</span>
+                </>
+              )}
+              {results.length > 0 && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>{filingCount} selected</span>
+                </>
+              )}
+              {results.length >= POOL_CAP && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>capped at {POOL_CAP}</span>
+                </>
+              )}
             </div>
           )}
-        </div>
 
+          {!vectorUsed && results.length > 0 && (
+            <div className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-[11px] leading-relaxed">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warn" />
+              <span className="text-foreground/85">
+                Keyword results only — no text embedding model is installed, so nothing here is ranked
+                by meaning. Install one under Settings → Models.
+              </span>
+            </div>
+          )}
+        </header>
+
+        {/* ---------------------------------------------------------- results */}
         {view === "board" ? (
-          <div
-            style={{
-              flex: 1,
-              overflow: "auto",
-              padding: 24,
-              border: "2px dashed var(--border)",
-              margin: 12,
-              borderRadius: 12,
-              background: "var(--box-fill)",
-              position: "relative",
-            }}
-          >
-            {board.length === 0 && (
-              <div style={{ color: "var(--muted-foreground)", fontSize: 13 }}>
-                {searching ? "Searching…" : "No results yet — type a query and press Enter."}
+          <div className="relative m-3 mt-2.5 flex-1 overflow-auto rounded-xl border border-dashed bg-box-fill">
+            {board.length === 0 ? (
+              <div className="flex h-full items-center justify-center p-6">
+                <ResultsState
+                  mode={mode}
+                  query={ranQuery}
+                  hasFilters={hasFilters}
+                  onClearFilters={clearFilters}
+                />
+              </div>
+            ) : (
+              <div className="p-5">
+                <p className="mb-3 text-[11px] text-muted-foreground">
+                  Drag to arrange · tick a card to keep it · double-click to open
+                </p>
+                <div
+                  className={cn(
+                    "relative min-h-full transition-opacity",
+                    searching && "pointer-events-none opacity-50",
+                  )}
+                >
+                  {board.map((o, i) => {
+                    const p = positions.get(o.id) ?? gridPos(i);
+                    const isIncluded = included.has(o.id);
+                    const isDragging = draggingId === o.id;
+                    const title = titleFor(o);
+                    return (
+                      <div
+                        key={o.id}
+                        tabIndex={0}
+                        aria-label={title}
+                        onPointerDown={(e) => startDrag(e, o.id)}
+                        onDoubleClick={() => openObject(o)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          toggleIncluded(o.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") openObject(o);
+                          else if (e.key === " ") {
+                            e.preventDefault();
+                            toggleIncluded(o.id);
+                          }
+                        }}
+                        style={{
+                          left: p.x,
+                          top: p.y,
+                          width: CARD_W,
+                          height: CARD_H,
+                          zIndex: isDragging ? 20 : undefined,
+                          // Inline, not `duration-300`: tw-animate-css drives the entrance
+                          // off the same `--tw-duration` that Tailwind's `duration-*` sets
+                          // for transitions, so one class cannot give the two different
+                          // timings — whichever utility sorted last would win both.
+                          animationDelay: `${Math.min(i, 11) * 25}ms`,
+                          animationDuration: "300ms",
+                        }}
+                        className={cn(
+                          "absolute flex flex-col overflow-hidden rounded-xl border p-3 select-none",
+                          "transition-[box-shadow,border-color,opacity]",
+                          "animate-in fade-in-0 slide-in-from-bottom-1 fill-mode-both",
+                          isIncluded
+                            ? "bg-card shadow-sm hover:shadow-md"
+                            : "border-dashed bg-transparent opacity-55 hover:opacity-80",
+                          isDragging ? "cursor-grabbing shadow-lg" : "cursor-grab",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          aria-label={isIncluded ? `Drop ${title} from the selection` : `Keep ${title}`}
+                          aria-pressed={isIncluded}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleIncluded(o.id);
+                          }}
+                          // Space/Enter on this button already fire its own click; without
+                          // this the keydown also bubbles to the card, which toggles a
+                          // second time (net zero) or opens the Object behind the tick.
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className={cn(
+                            "absolute top-2.5 right-2.5 flex size-4 items-center justify-center rounded-[4px] border transition-colors",
+                            isIncluded
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-input bg-background text-transparent hover:border-primary/60",
+                          )}
+                        >
+                          <Check className="size-3" />
+                        </button>
+
+                        <span className="font-mono text-[10px] text-muted-foreground">#{i + 1}</span>
+                        <div className="mt-1 flex items-center gap-1.5 pr-5">
+                          <TypeIcon type={o.type} size={13} />
+                          <span className="truncate text-[12px] font-semibold">{title}</span>
+                        </div>
+                        <p className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
+                          {snippetFor(o)}
+                        </p>
+                        <span className="mt-auto text-[10px] tracking-wide text-muted-foreground capitalize">
+                          {typeLabel(o)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
-            <div style={{ position: "relative", minHeight: "100%" }}>
-              {board.map((o, i) => {
-                const p = positions.get(o.id) ?? gridPos(i);
-                const isIncluded = included.has(o.id);
-                return (
-                  <div
-                    key={o.id}
-                    onPointerDown={(e) => startDrag(e, o.id)}
-                    onDoubleClick={() => openObject(o)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      removeFromResults(o.id);
-                    }}
-                    title="Drag to reposition · right-click to remove from results"
-                    style={{
-                      position: "absolute",
-                      left: p.x,
-                      top: p.y,
-                      width: CARD_W,
-                      height: CARD_H,
-                      background: "var(--card)",
-                      border: "1px solid var(--border)",
-                      borderRadius: "var(--radius)",
-                      boxShadow: "var(--shadow-sm)",
-                      padding: 10,
-                      cursor: "grab",
-                      opacity: isIncluded ? 1 : 0.35,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <div style={{ fontSize: 10, color: "var(--muted-foreground)" }}>#{i + 1}</div>
-                    <div style={{ fontSize: 12, fontWeight: 600, marginTop: 2, display: "flex", alignItems: "center", gap: 5 }}>
-                      <TypeIcon type={o.type} size={13} /> <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{titleFor(o)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--muted-foreground)", marginTop: 4, overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {snippetFor(o)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </div>
         ) : (
-          <div style={{ flex: 1, overflowY: "auto", padding: "8px 20px" }}>
-            {results.length === 0 && (
-              <div style={{ color: "var(--muted-foreground)", fontSize: 13, padding: 16 }}>
-                {searching ? "Searching…" : "No results yet — type a query and press Enter."}
+          <div className="flex-1 overflow-y-auto px-4 py-2">
+            {results.length === 0 ? (
+              <div className="flex h-full items-center justify-center p-6">
+                <ResultsState
+                  mode={mode}
+                  query={ranQuery}
+                  hasFilters={hasFilters}
+                  onClearFilters={clearFilters}
+                />
               </div>
+            ) : (
+              <ul className={cn("transition-opacity", searching && "pointer-events-none opacity-50")}>
+                {results.map((o, i) => {
+                  const title = titleFor(o);
+                  const snippet = snippetFor(o);
+                  return (
+                    <li
+                      key={o.id}
+                      className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-secondary/60"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={included.has(o.id)}
+                        onChange={() => toggleIncluded(o.id)}
+                        aria-label={`Keep ${title}`}
+                        className="size-3.5 shrink-0 cursor-pointer"
+                      />
+                      <span className="w-7 shrink-0 font-mono text-[11px] text-muted-foreground">
+                        #{i + 1}
+                      </span>
+                      <TypeIcon type={o.type} size={15} />
+                      <button
+                        type="button"
+                        onClick={() => openObject(o)}
+                        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left"
+                      >
+                        <span className="w-full truncate text-[13px] font-medium">{title}</span>
+                        {snippet && (
+                          <span className="w-full truncate text-[11px] text-muted-foreground">
+                            {snippet}
+                          </span>
+                        )}
+                      </button>
+                      <span className="shrink-0 text-[11px] text-muted-foreground capitalize">
+                        {typeLabel(o)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
-            {results.map((o, i) => (
-              <div
-                key={o.id}
-                style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 4px", borderBottom: "1px solid var(--border)" }}
-              >
-                <input type="checkbox" checked={included.has(o.id)} onChange={() => toggleIncluded(o.id)} />
-                <span style={{ fontSize: 11, color: "var(--muted-foreground)", width: 28 }}>#{i + 1}</span>
-                <TypeIcon type={o.type} size={14} />
-                <span
-                  onClick={() => openObject(o)}
-                  style={{ flex: 1, minWidth: 0, fontSize: 13, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                >
-                  {titleFor(o)}
-                </span>
-                <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{o.type.replace("_", " ")}</span>
-              </div>
-            ))}
           </div>
         )}
       </div>
 
-      <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
-
+      <AnimatedInspector
+        open={inspectorId !== null}
+        objectId={inspectorId}
+        onClose={() => setInspectorId(null)}
+        onNavigate={(peer) => setInspectorId(peer.id)}
+      />
 
       <Dialog open={saveDialog} onOpenChange={setSaveDialog}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>File as Collection</DialogTitle>
             <DialogDescription>
-              {includedCount} object(s) will be filed into this new Collection, visible immediately on the Inbox board. Sync won't move them out, but it can still add new members later.
+              {filingCount} {filingCount === 1 ? "Object" : "Objects"} will be filed into this new
+              Collection, visible immediately on the Inbox board. Sync won't move them out, but it can
+              still add new members later.
             </DialogDescription>
           </DialogHeader>
-          <input
-            autoFocus
-            value={saveName}
-            onChange={(e) => setSaveName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && saveName.trim() && confirmSave()}
-            style={{ width: "100%", boxSizing: "border-box" }}
-          />
+          <div className="grid gap-2">
+            <label htmlFor="collection-name" className="text-sm font-medium">
+              Collection name
+            </label>
+            <Input
+              id="collection-name"
+              autoFocus
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveName.trim() && confirmSave()}
+              placeholder="Untitled search"
+            />
+          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSaveDialog(false)}>
               Cancel
             </Button>
-            <Button onClick={confirmSave} disabled={!saveName.trim()}>
+            <Button onClick={confirmSave} disabled={!saveName.trim() || fileAsCollection.isPending}>
+              {fileAsCollection.isPending && <Loader2 className="animate-spin" />}
               File
             </Button>
           </DialogFooter>
