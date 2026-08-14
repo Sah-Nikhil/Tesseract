@@ -302,7 +302,7 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 
 **Navigation & create**
 
-1. **Every screen by keyboard:** from the Board press `Ctrl+1` … `Ctrl+6` and `Ctrl+,` in turn — confirm each lands on Inbox / Notes / Folders / Timeline / Insights / Trash / Settings respectively, and that the left rail's active highlight follows each jump exactly as it does on a click.
+1. **Every screen by keyboard:** from the Board press `Alt+1` … `Alt+6` and `Ctrl+,` in turn — confirm each lands on Inbox / Notes / Folders / Timeline / Insights / Trash / Settings respectively, and that the left rail's active highlight follows each jump exactly as it does on a click. (Nav moved from `Ctrl+1..6` to `Alt+1..6` on 2026-08-14 — `Ctrl+1..6` are the note editor's heading shortcuts, and these actions carry `allowInEditable: true`, so the old defaults fired *inside* the editor. `Ctrl+,` is unchanged.)
 2. **`Ctrl+K`:** still opens the search popup from every screen (this moved from a hardcoded handler into the keymap — confirm nothing regressed).
 3. **`Ctrl+N` from the Board:** confirm it creates a note at the Board's centre *and* navigates to the Notes screen with that new note selected and its editor focused.
 4. **`Ctrl+N` from Settings (or any non-Board screen):** confirm it still creates a note and opens Notes — this is the fallback path, which is a different code path from step 3.
@@ -312,8 +312,8 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 **Guards — the parts most likely to break silently**
 
 7. **Inside a note, the editor wins:** open a note, type a few words, press `Ctrl+Z` — confirm it undoes your **typing** and does *not* undo whatever you last did on the Board. Then copy some text and press `Ctrl+V` inside the note body — confirm it pastes **into the note**, not into the Inbox as a new Object.
-8. **Typing in a search/filter box:** with the cursor in the Notes filter field, confirm ordinary typing is unaffected and `Ctrl+2`-style nav still works from there.
-9. **Under an open dialog:** open the "New box" dialog (`Ctrl+Shift+B`), then press `Ctrl+1` — confirm **nothing happens** (you stay on the dialog). Navigating out from under an open dialog would leave it orphaned; this guard is a DOM-selector assumption about Radix, see KNOWN_ISSUES § v0.16.
+8. **Typing in a search/filter box:** with the cursor in the Notes filter field, confirm ordinary typing is unaffected and `Alt+2`-style nav still works from there.
+9. **Under an open dialog:** open the "New box" dialog (`Ctrl+Shift+B`), then press `Alt+1` — confirm **nothing happens** (you stay on the dialog). Navigating out from under an open dialog would leave it orphaned; this guard is a DOM-selector assumption about Radix, see KNOWN_ISSUES § v0.16.
 
 **Paste to Inbox**
 
@@ -328,7 +328,7 @@ Run everything below **twice — once in Dark, once in Light** (Settings → App
 15. **Undo a move-into-box:** drag a loose card into a box (it pins), `Ctrl+Z` — confirm it returns to its old position **and** is unpinned/removed from that Collection (both halves reversed, label "Undid: Move + file").
 16. **Undo a paste / a create:** `Ctrl+V` an image then `Ctrl+Z` — the card disappears (it's in Trash, recoverable). Same for `Ctrl+N`-created notes and new boxes.
 17. **Undo a delete:** delete a card (context menu → confirm), `Ctrl+Z` — confirm it comes back on the Board.
-18. **Route scoping:** move a card on the Board, then press `Ctrl+2` to go to Notes and press `Ctrl+Z` — confirm you get "Nothing to undo here" and the Board move is **not** reversed. Go back with `Ctrl+1`, press `Ctrl+Z` — now it reverses. (This is the D4 behaviour; if it feels wrong in practice, say so — it's the one decision here most worth revisiting from real use.)
+18. **Route scoping:** move a card on the Board, then press `Alt+2` to go to Notes and press `Ctrl+Z` — confirm you get "Nothing to undo here" and the Board move is **not** reversed. Go back with `Alt+1`, press `Ctrl+Z` — now it reverses. (This is the D4 behaviour; if it feels wrong in practice, say so — it's the one decision here most worth revisiting from real use.)
 19. **Repeated undo:** make five moves in a row, press `Ctrl+Z` five times — confirm they reverse in exact reverse order.
 
 **Settings → Keyboard**
@@ -1326,7 +1326,7 @@ first if it doesn't already have them.
 1. **Cold launch → Inbox.** Every card and every Collection box is on screen, roughly
    centred, with a margin around them. The old bug: the same fixed spot and zoom every
    time, usually showing empty canvas because the cards were elsewhere.
-2. **Rail-click away and back** (Notes → Inbox, `Ctrl+1`). It fits again on every
+2. **Rail-click away and back** (Notes → Inbox, `Alt+1`). It fits again on every
    arrival — this is the case that prompted the fix.
 3. **Two cards very far apart** (drag one a few thousand px out). Both must be visible,
    zoomed out. If the spread exceeds what `0.2` zoom can show, it stays at 0.2 and
@@ -1427,7 +1427,7 @@ Object types in them.
 
 **The root view**
 
-1. **Open Folders** (`Ctrl+3` or the rail). It lands on **Quick Open**, not on Unfiled. The
+1. **Open Folders** (`Alt+3` or the rail). It lands on **Quick Open**, not on Unfiled. The
    header says "N collections", not "N object(s)". On a Vault where nothing is on the shelf yet
    the pane is a single hint line, **not** a grid of every folder — the sidebar is the full list.
    There is **no "Quick Open" row in the tree**; select a folder, then click the **Folders tab**
@@ -1558,7 +1558,7 @@ Check every row in **both** light and dark. Delete the three files once this is 
 | 1 | Look at the left rail. | Eight entries, 68px wide, hairline right border, 10px caption under each icon. Nothing shifted a pixel. |
 | 2 | **Hover an INACTIVE rail entry.** | Grey background, text brightens to full foreground. |
 | 3 | **Hover the ACTIVE rail entry.** | **Nothing happens.** It keeps its accent tint. This is the regression most likely to have been introduced — the old CSS gave active priority over hover by source order, and Tailwind reverses that by default. |
-| 4 | Press `Ctrl+1` .. `Ctrl+6`, then click Trash and Settings. | Highlight follows every time. Open a Custom Canvas from the Inbox: **Inbox stays highlighted** (a canvas lives "inside" the Inbox). |
+| 4 | Press `Alt+1` .. `Alt+6`, then click Trash and Settings. | Highlight follows every time. Open a Custom Canvas from the Inbox: **Inbox stays highlighted** (a canvas lives "inside" the Inbox). |
 | 5 | With unapproved Insights pending, look at the Insights rail icon. | Small round count badge, top-right of the icon, still 10px text and still positioned over the icon (not pushed below it). |
 | 6 | Look at the Trash entry. | Sits at the very bottom of the rail, slightly faded. |
 | 7 | A Bookmark card **with** a cached thumbnail. | Thumbnail 120px tall, full card width, cropped not squashed, grey placeholder behind it while loading. |

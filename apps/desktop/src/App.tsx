@@ -258,7 +258,7 @@ export default function App() {
   };
 
   // v0.17: keyboard nav is top-level nav, so it RESETS the stack exactly like a
-  // rail click — otherwise Ctrl+1..6 would silently pile up history.
+  // rail click — otherwise Alt+1..6 would silently pile up history.
   const handlers: ShortcutHandlers = {
     "nav.board": () => reset({ kind: "board" }),
     "nav.notes": () => reset({ kind: "notes", noteId: null }),

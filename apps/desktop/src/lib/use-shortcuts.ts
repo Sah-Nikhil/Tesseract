@@ -21,7 +21,7 @@ function inEditable(target: EventTarget | null): boolean {
  * §6: true while a Radix modal (Dialog / AlertDialog / the search popup) is open.
  * A modal is a focused decision — every shortcut is suppressed under one, not just
  * the editable-sensitive ones. Otherwise focus resting on a dialog *button* would
- * let Ctrl+1 navigate out from under a confirm prompt, leaving it orphaned.
+ * let Alt+1 navigate out from under a confirm prompt, leaving it orphaned.
  */
 function modalOpen(): boolean {
   return !!document.querySelector('[data-radix-focus-guard], [role="dialog"][data-state="open"]');
