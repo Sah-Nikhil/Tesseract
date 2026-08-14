@@ -78,7 +78,7 @@ describe("v0_16 keymap resolution", () => {
   it("v0_16 layers overrides on top of defaults", () => {
     const map = resolveKeymap({ "nav.settings": "Ctrl+9" });
     expect(map["nav.settings"]).toBe("Ctrl+9");
-    expect(map["nav.board"]).toBe("Ctrl+1"); // untouched rows keep the default
+    expect(map["nav.board"]).toBe("Alt+1"); // untouched rows keep the default
   });
 
   it("v0_16 ignores an override for an action that no longer exists", () => {
@@ -109,11 +109,13 @@ describe("v0_16 conflicts and rejections", () => {
   const map: Keymap = resolveKeymap({});
 
   it("v0_16 reports the action already holding a combo", () => {
-    expect(findConflict(map, "Ctrl+1", "nav.notes")).toBe("nav.board");
+    expect(findConflict(map, "Alt+1", "nav.notes")).toBe("nav.board");
   });
 
   it("v0_16 does not report a row as conflicting with itself", () => {
-    expect(findConflict(map, "Ctrl+1", "nav.board")).toBeNull();
+    // Must be a combo something actually HOLDS, or this passes vacuously — which
+    // is what it did after the nav defaults moved Ctrl+1..6 -> Alt+1..6.
+    expect(findConflict(map, "Alt+1", "nav.board")).toBeNull();
   });
 
   it("v0_16 leaves a genuinely free combo unclaimed", () => {

@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 // Bumps Tesseract's single repo-wide version across every file that embeds it —
 // desktop (package.json, tauri.conf.json, Cargo.toml, Cargo.lock) and mobile
-// (package.json, app.json, android/app/build.gradle) — plus a derived Android
-// versionCode. One version, one git tag, releases both apps. See
-// docs/adr/0015-release-and-distribution.md for why.
+// (package.json, app.json, android/app/build.gradle, AndroidManifest.xml) — plus
+// a derived Android versionCode. One version, one git tag, releases both apps.
+// See docs/adr/0015-release-and-distribution.md for why.
+//
+// The manifest entry is expo-updates' runtime version and is load-bearing: it
+// decides which installs an OTA update reaches. See the comment at that row.
 //
 // Usage: bun run bump <major.minor.patch>   e.g. bun run bump 0.12.0
 //
@@ -125,6 +128,26 @@ rows.push({
   file: "apps/mobile/android/app/build.gradle",
   old: replaceOnce("apps/mobile/android/app/build.gradle", /versionName "[^"]+"/, `versionName "${newVersion}"`),
   next: `versionName "${newVersion}"`,
+});
+
+// expo-updates' runtime version. app.json says `policy: "appVersion"`, but the
+// policy is resolved by `expo prebuild` — and android/ is committed here and
+// never regenerated, so nothing would ever write this value. It is therefore a
+// literal in the manifest, and this is the line that keeps it equal to the app
+// version. If they diverge, every install silently stops matching published
+// updates; expo-updates treats a missing/mismatched runtime version as "no
+// update applies" and only logs a warning (UpdatesController.kt:80).
+// replaceOnce's exactly-once contract is the guard: if a future `expo prebuild`
+// rewrites this key (or drops it), the bump fails loudly instead of shipping a
+// stale runtime version. See KNOWN_ISSUES.md § "OTA was inert from 2026-07-18".
+rows.push({
+  file: "apps/mobile/android/app/src/main/AndroidManifest.xml",
+  old: replaceOnce(
+    "apps/mobile/android/app/src/main/AndroidManifest.xml",
+    /EXPO_RUNTIME_VERSION" android:value="[^"]+"/,
+    `EXPO_RUNTIME_VERSION" android:value="${newVersion}"`,
+  ),
+  next: `EXPO_RUNTIME_VERSION" android:value="${newVersion}"`,
 });
 
 console.log(`Bumped to ${newVersion} (versionCode ${newVersionCode}):\n`);

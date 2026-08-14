@@ -4,7 +4,7 @@
     "slug": "tesseract-mobile",
     "version": "0.8.2",
     "runtimeVersion": {
-      "policy": "fingerprint"
+      "policy": "appVersion"
     },
     "updates": {
       "url": "https://u.expo.dev/6b65e187-78a8-46f0-a51c-db7def01f3de",
