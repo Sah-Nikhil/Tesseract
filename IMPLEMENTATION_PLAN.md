@@ -541,11 +541,18 @@ PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Atta
                                             (capped ~200MB via DefaultBodyLimit), not streamed to disk — flagged
                                             as a revisit if real usage ever pushes near that cap.
 POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
-GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs }
+GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled }
                                             `pendingJobs` lets the mobile client show sync-queue depth; deciding
                                             Tailscale-vs-LAN transport by calling this over each address in turn
                                             is the mobile client's job (v0.11) — v0.10 only exposes both
                                             addresses via the pairing payload below, it doesn't race them itself.
+                                            v0.25 amendment: `lanFallbackEnabled` mirrors config.json's
+                                            `allowLanFallback`. The phone caches it from the probe that resolved
+                                            the transport and uses it to refuse a remote search BEFORE composing
+                                            one (see /search below). Optional in the TS type so an older desktop
+                                            still parses, and a MISSING value must be read as `true` — a privacy
+                                            gate fails closed, or it opens silently on the builds that can't
+                                            answer.
 
 -- v0.11 D11 amendment: NOT in the original v0.10 sketch above — added while
 -- building the mobile client once it became clear the object detail sheet needs
@@ -557,6 +564,31 @@ GET  /objects/:id/tags                 -> Tag[]                     (one object'
 POST /objects/:id/tags                 <- { name: string }  -> Tag   (pins the object, ADR-0002 — same rule as the desktop IPC `add_tag`)
 DELETE /objects/:id/tags/:tagId        -> 200                        (pins the object, ADR-0002 — same rule as the desktop IPC `remove_tag`)
 GET  /objects/:id/relationships        -> RelationshipList           (read-only on mobile in v0.11 — no relationship editing, D11)
+
+-- v0.25 (ADR-0037): semantic search for the phone, executed on the desktop.
+GET  /search?q=&limit=                 -> RemoteSearchResponse { ids: string[], mode: "hybrid"|"keyword" }
+                                            The phone sends a QUERY, not a corpus. It already holds every Object
+                                            (that is what Sync is for), so the response carries ranked ids and
+                                            NOTHING else — no titles, no snippets, no content — and the phone
+                                            materialises rows from its own SQLite. A ranked id the phone has not
+                                            pulled yet is skipped silently: the pull cursor lags by design
+                                            (ADR-0028), so that is normal, not an error, and never a blank row.
+                                            Runs `search::run_search_core`, the SAME pipeline the Tauri command
+                                            runs — the fuse is deliberately not duplicated here, or the phone
+                                            becomes the surface where two rankers disagree.
+                                            `mode` is WHAT RAN, not what was asked for: a desktop with no
+                                            embedding slot installed answers `keyword`, because `run_search`
+                                            degrades rather than erroring (`vectorUsed: false`).
+                                            `limit` clamps to 1..500 (default 50), like `/objects`.
+                                            An empty `q` returns `{ ids: [], mode: "keyword" }` — deliberately
+                                            NOT the Tauri command's "blank query lists everything matching the
+                                            filters" branch, which would hand the phone the whole Vault. Filters
+                                            are a desktop concern this phase; the phone sends none.
+                                            403 `lan-fallback-is-cleartext` while `allowLanFallback` is true
+                                            (v0.25 D6). The phone refuses client-side too, off /health's
+                                            `lanFallbackEnabled` — that half is what keeps the query off the
+                                            wire, this half is what stops the policy being enforced only by the
+                                            party that benefits from skipping it. Both die with v0.22/ADR-0033.
 
 POST /pair                             <- PairRequest { code, deviceName, platform }
                                        -> PairResponse { token, deviceId, vaultId }

@@ -944,3 +944,70 @@ equivalent outcomes.
       floating surface to an opaque fill with no other change anywhere.
 - [ ] Note whether the app feels slower to launch than 0.6.0 (font loading holds the
       splash now).
+
+# v0.25 — Remote semantic search (ADR-0037)
+
+> ⚠️ **Nothing in this section has run anywhere.** Typecheck, lint and the suite
+> (380 cargo / 130 bun / 179 jest) are green, and the suite settles exactly three
+> things: the `mode` mapping, the limit clamp, and the D6 sense — plus, on the phone
+> side, the id ordering and the FTS token builder. **The route, the transport, the id
+> resolution and the fallback are all untested layers by standing policy.** A failure
+> below is ambiguous four ways, which is why §1 comes before §2.
+>
+> This also lands on top of v0.21's pairing, v0.20.7/v0.20.8's routing and v0.24's
+> redesign — none of which has met hardware either.
+
+## 1. Prove the route before touching the phone
+
+Do this first. It separates transport from everything else.
+
+- [ ] `pwsh scripts/api-smoke.ps1 -Code <code>` passes, including the new `/search` steps.
+- [ ] With the LAN fallback **on** (the default), `GET /search` returns **403**. That is
+      the correct answer, not a bug — D6 is a refusal.
+- [ ] Turn the LAN fallback **off** in Settings → Phone sync (needs Tailscale running),
+      re-run: `/search` now returns `{ ids, mode }`.
+- [ ] `curl` it by hand with a real query and confirm `mode` is `hybrid`.
+- [ ] Uninstall/disable the embedding model, `curl` again, confirm `mode` flips to
+      **`keyword`** and the request still returns 200. `run_search` degrades; it must
+      not error.
+
+## 2. On the phone — the toggle
+
+- [ ] Search screen shows a **Keyword / Semantic** segmented control, indicator sliding.
+- [ ] **Keyword is selected on arrival** (D8). It is instant and works with the laptop shut.
+- [ ] Keyword mode still finds what it found before, and now `meet` finds `meeting` (D7).
+- [ ] Switching modes re-runs the search on the text already typed.
+
+## 3. Semantic, with the desktop awake and the LAN fallback off
+
+- [ ] Type a phrase that appears in **no Object's text but describes one** — semantic
+      finds it, keyword does not. **This is the only check that proves the feature does
+      anything.** Everything else could pass with the semantic path returning the keyword
+      results.
+- [ ] Results are ordered as the desktop ranked them (compare against the same query on
+      the desktop's Search screen — the top few should agree).
+- [ ] The **first** search after the desktop has been idle shows the loading state and
+      the "waiting for the model to load" sentence, not a frozen screen. It takes seconds.
+- [ ] A second search right after is fast.
+- [ ] Rows look identical to keyword rows — same `ObjectRow`, icons, snippets.
+
+## 4. The fallback paths — each says something different
+
+- [ ] **LAN fallback ON:** semantic falls back and the notice names the *encryption* as
+      the reason. There is **no** "search anyway" button; if one appears, D6 is broken.
+- [ ] **Airplane mode:** semantic falls back and the notice says the desktop isn't
+      reachable. Results still appear — never a spinner that never ends.
+- [ ] **Desktop asleep / app quit:** same as above, within a few seconds. Not 30.
+- [ ] **Desktop with no embedding model:** results appear and the notice says the search
+      ran as keyword *on the desktop*. Mode is reported, not inferred.
+- [ ] Every notice above is a **sentence that stays on screen** while the results are
+      shown, not a toast that vanished before it was read.
+
+## 5. The lagging cursor (D4 — the quiet one)
+
+- [ ] Create a note on the **desktop only** and do not let the phone sync. Search
+      semantically for it from the phone.
+- [ ] The desktop ranks it; the phone has no row for it. Expected result: it is **absent
+      from the list**. Not a blank row, not a crash, not an error banner.
+- [ ] Sync the phone, search again — it now appears. This is the pair that proves the
+      skip is a lag and not a loss.

@@ -406,6 +406,29 @@ pub async fn run_search(
     filter: FilterSpec,
     limit: i64,
 ) -> Result<SearchResults, String> {
+    run_search_core(&app, &query, &filter, limit).await
+}
+
+/// v0.25: the same pipeline, minus the `#[tauri::command]` wrapper.
+///
+/// `GET /search` (ADR-0037) has to run **this**, not a copy of it. The fuse is three
+/// candidate systems, a distance ceiling and an RRF tie-break rule; a second
+/// implementation of that on the HTTP side would be two rankers that agree until they
+/// don't, and the phone would be the surface where the disagreement showed up — with
+/// no way to tell it apart from a transport fault. Same reason `server/handlers.rs`
+/// calls `*_core` fns everywhere else (v0.10 D11).
+///
+/// It takes an `&AppHandle` rather than a `State`, which is exactly what an axum
+/// handler has. The embedder path underneath is thread-agnostic: `ensure_embedder`
+/// only constructs the `TextEmbedder` holder, and the actual `llama-server` spawn goes
+/// through `models_host::supervisor`, which owns its own child process and port. There
+/// is nothing main-thread-bound between here and the model.
+pub(crate) async fn run_search_core(
+    app: &AppHandle,
+    query: &str,
+    filter: &FilterSpec,
+    limit: i64,
+) -> Result<SearchResults, String> {
     let state = app.state::<AppState>();
     let trimmed = query.trim();
 
@@ -439,7 +462,7 @@ pub async fn run_search(
     // Vector half — async; graceful skip if the embedding slot isn't installed.
     let mut vector_ids: Vec<String> = Vec::new();
     let mut vector_used = false;
-    if crate::jobs::ensure_embedder(&app).await {
+    if crate::jobs::ensure_embedder(app).await {
         let embedded = {
             let g = state.embedder.lock().await;
             match g.as_ref() {
@@ -482,8 +505,58 @@ pub async fn run_search(
     let fused = rrf_fuse(&[&keyword_ids, &vector_ids, &tag_ids]);
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
-    let results = materialize_in_order(conn, &fused, &filter, limit)?;
+    let results = materialize_in_order(conn, &fused, filter, limit)?;
     Ok(SearchResults { results, vector_used })
+}
+
+// ---------------------------------------------------------------------------
+// v0.25 — the three decisions `GET /search` makes, as pure functions (ADR-0037)
+//
+// The axum layer is untested by policy (`src-tauri/CLAUDE.md`) because a handler needs
+// a live `AppHandle`. Everything in the handler that is a *decision* rather than a
+// lock-and-call therefore lives here, where it has tests.
+// ---------------------------------------------------------------------------
+
+/// Result cap when the phone doesn't ask for one. Deliberately far below `/objects`'
+/// 200: the response is an id list the phone must then resolve locally, and nobody
+/// scrolls past fifty search results on a phone.
+pub(crate) const REMOTE_SEARCH_LIMIT_DEFAULT: i64 = 50;
+
+/// Same clamp `list_objects` applies to its own `limit` — a client-supplied bound is a
+/// hint, never a licence to make the desktop do unbounded work.
+pub(crate) fn clamp_remote_limit(raw: Option<i64>) -> i64 {
+    raw.unwrap_or(REMOTE_SEARCH_LIMIT_DEFAULT).clamp(1, 500)
+}
+
+/// D3: `mode` is **what ran**, not what was asked for.
+///
+/// `run_search` degrades to keyword-only when the embedding slot isn't installed
+/// (`vector_used: false`) rather than erroring, so a request that asked for semantic
+/// search and reached a modelless desktop gets `keyword` back. The phone renders what
+/// it is told; it must never claim a semantic search happened because it requested one.
+pub(crate) fn remote_search_mode(vector_used: bool) -> &'static str {
+    if vector_used {
+        "hybrid"
+    } else {
+        "keyword"
+    }
+}
+
+/// D6: a refusal, not a warning.
+///
+/// While `allow_lan_fallback` is on, the server is bound to every interface and the
+/// local-network path is cleartext (v0.21 D14; ADR-0033 is reserved for encrypting it
+/// in v0.22). A search query is a sentence the user typed about what they are looking
+/// for — strictly more revealing than the object sync already on that wire — so the
+/// route refuses outright rather than offering to proceed. A "proceed anyway" button on
+/// a privacy gate is a gate that is always open.
+///
+/// This is the **server** half of the gate. The phone also refuses before composing the
+/// request (it reads `lanFallbackEnabled` off `/health`), which is the half that keeps
+/// the query off the wire at all; this half is what stops the policy being enforced
+/// only by the party that benefits from skipping it.
+pub(crate) fn remote_search_allowed(allow_lan_fallback: bool) -> bool {
+    !allow_lan_fallback
 }
 
 /// D5: flat, `created_at`-ordered, cursor-paginated. Bucketing (Today/Yesterday/
@@ -806,6 +879,38 @@ mod tests {
         let keyword = keyword_search(&v.conn, &sanitize_fts_query("ferrari"), 100).unwrap();
         let fused = rrf_fuse(&[&keyword, &kept]);
         assert_eq!(fused, vec![id], "the keyword half still answers");
+    }
+
+    // --- v0.25: the three decisions `GET /search` makes (ADR-0037) ---
+
+    /// D6 is a refusal, not a warning, and it is stated one way round only. Getting
+    /// this inverted would put a typed query on a cleartext wire on **every** default
+    /// install, silently — `allow_lan_fallback` defaults to true, so the wrong sense
+    /// here is the sense that never fails visibly.
+    #[test]
+    fn v0_25_remote_search_is_refused_while_the_lan_fallback_is_on() {
+        assert!(!remote_search_allowed(true), "cleartext LAN on ⇒ refuse");
+        assert!(remote_search_allowed(false), "Tailscale-only ⇒ allow");
+    }
+
+    /// D3: `mode` reports what ran, never what was asked for. A desktop with no
+    /// embedding slot answers `keyword` — `run_search` degrades rather than erroring,
+    /// and the phone must not claim a semantic search happened because it requested one.
+    #[test]
+    fn v0_25_mode_reports_what_ran_not_what_was_asked_for() {
+        assert_eq!(remote_search_mode(true), "hybrid");
+        assert_eq!(remote_search_mode(false), "keyword");
+    }
+
+    /// The same clamp `list_objects` applies. A `limit=0` would make the route return
+    /// nothing while looking like it worked, and an absent one must not mean unbounded.
+    #[test]
+    fn v0_25_remote_limit_is_clamped_like_list_objects() {
+        assert_eq!(clamp_remote_limit(None), REMOTE_SEARCH_LIMIT_DEFAULT);
+        assert_eq!(clamp_remote_limit(Some(0)), 1, "a zero limit is not a valid request");
+        assert_eq!(clamp_remote_limit(Some(-5)), 1);
+        assert_eq!(clamp_remote_limit(Some(10_000)), 500);
+        assert_eq!(clamp_remote_limit(Some(25)), 25);
     }
 
     #[test]

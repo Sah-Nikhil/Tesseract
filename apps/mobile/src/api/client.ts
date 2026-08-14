@@ -12,10 +12,12 @@ import type {
   PatchRequest,
   Relationship,
   RelationshipList,
+  RemoteSearchResponse,
   Tag,
   TesseractObject,
   Tombstone,
 } from '@tesseract/shared';
+import { SEARCH_PATH } from '@tesseract/shared';
 
 import { clearPairing, loadPairing, updateLanAddr } from '@/lib/pairing-store';
 import { classifyProbe, isTerminalAuthFailure, type ProbeResult } from '@/lib/pairing-payload';
@@ -61,7 +63,7 @@ async function probeHealth(
   port: number,
   token: string,
   timeoutMs = 3000,
-): Promise<ProbeResult> {
+): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -71,12 +73,37 @@ async function probeHealth(
     });
     // The classification is in `lib/pairing-payload` so it can be unit-tested — this
     // file imports react-native-zeroconf and can't be reached from jest.
-    return classifyProbe(res.status);
+    const result = classifyProbe(res.status);
+    // v0.25 D6: read the transport's privacy state on the probe we are already making,
+    // so a later remote search can be refused **before** the query is composed. A
+    // separate round trip at search time would be the same answer, later, on the slow
+    // path the user is waiting on.
+    return { result, lanFallbackEnabled: await readLanFallback(res, result) };
   } catch {
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
-    return 'unreachable';
+    // Fail closed on the privacy flag — see `readLanFallback`.
+    return { result: 'unreachable', lanFallbackEnabled: true };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * v0.25 D6: is the desktop still reachable over the cleartext local-network fallback?
+ *
+ * **Every unknown answers `true`**, which means "refuse remote search": a desktop older
+ * than v0.25 doesn't send the field, a body that fails to parse tells us nothing, and a
+ * probe that never got a response tells us less. A privacy gate has to fail closed —
+ * reading "I don't know" as "encrypted" would open the gate silently on exactly the
+ * builds and conditions that cannot answer the question.
+ */
+async function readLanFallback(res: Response, result: ProbeResult): Promise<boolean> {
+  if (result !== 'ok') return true;
+  try {
+    const body = (await res.json()) as HealthResponse;
+    return body.lanFallbackEnabled !== false;
+  } catch {
+    return true;
   }
 }
 
@@ -106,10 +133,19 @@ function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
 }
 
 /** Cached for the session (D5) — re-resolved on the next `resolveBaseUrl` call after
- * a request failure clears it (see `request`'s catch branch). */
-let cached: { base: string; token: string } | null = null;
+ * a request failure clears it (see `request`'s catch branch).
+ *
+ * v0.25: carries `lanFallbackEnabled` from the same `/health` probe that established the
+ * connection, so D6's refusal costs no extra round trip. It is re-read whenever the
+ * cache is dropped, which is every transport change — so flipping the switch on the
+ * desktop takes effect on the phone's next resolution rather than on a restart. */
+let cached: { base: string; token: string; lanFallbackEnabled: boolean } | null = null;
 
-async function resolveBaseUrl(): Promise<{ base: string; token: string }> {
+async function resolveBaseUrl(): Promise<{
+  base: string;
+  token: string;
+  lanFallbackEnabled: boolean;
+}> {
   if (cached) return cached;
   const pairing = await loadPairing();
   if (!pairing) throw new Error('not paired');
@@ -120,21 +156,29 @@ async function resolveBaseUrl(): Promise<{ base: string; token: string }> {
   const attempts: (string | null)[] = [pairing.tsAddr, pairing.lanAddr];
   for (const addr of attempts) {
     if (!addr) continue;
-    const result = await probeHealth(addr, pairing.port, pairing.token);
-    if (result === 'unauthorized') return unpaired();
-    if (result === 'ok') {
-      cached = { base: `http://${addr}:${pairing.port}`, token: pairing.token };
+    const probe = await probeHealth(addr, pairing.port, pairing.token);
+    if (probe.result === 'unauthorized') return unpaired();
+    if (probe.result === 'ok') {
+      cached = {
+        base: `http://${addr}:${pairing.port}`,
+        token: pairing.token,
+        lanFallbackEnabled: probe.lanFallbackEnabled,
+      };
       return cached;
     }
   }
 
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
   if (rediscovered) {
-    const result = await probeHealth(rediscovered, pairing.port, pairing.token);
-    if (result === 'unauthorized') return unpaired();
-    if (result === 'ok') {
+    const probe = await probeHealth(rediscovered, pairing.port, pairing.token);
+    if (probe.result === 'unauthorized') return unpaired();
+    if (probe.result === 'ok') {
       await updateLanAddr(rediscovered);
-      cached = { base: `http://${rediscovered}:${pairing.port}`, token: pairing.token };
+      cached = {
+        base: `http://${rediscovered}:${pairing.port}`,
+        token: pairing.token,
+        lanFallbackEnabled: probe.lanFallbackEnabled,
+      };
       return cached;
     }
   }
@@ -158,7 +202,16 @@ function unpaired(): never {
 
 async function request<T>(
   path: string,
-  init?: { method?: string; body?: unknown; rawBody?: Uint8Array | ArrayBuffer; contentType?: string },
+  init?: {
+    method?: string;
+    body?: unknown;
+    rawBody?: Uint8Array | ArrayBuffer;
+    contentType?: string;
+    /** v0.25: abort after this long. Only the interactive routes set it — a sync page
+     * or an attachment transfer is background work that is allowed to take its time,
+     * and capping those would turn a slow link into a failed pull. */
+    timeoutMs?: number;
+  },
 ): Promise<T> {
   const { base, token } = await resolveBaseUrl();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -171,12 +224,22 @@ async function request<T>(
     body = JSON.stringify(init.body);
   }
 
+  const controller = init?.timeoutMs === undefined ? null : new AbortController();
+  const timer =
+    controller === null ? null : setTimeout(() => controller.abort(), init?.timeoutMs);
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, { method: init?.method ?? 'GET', headers, body });
+    res = await fetch(`${base}${path}`, {
+      method: init?.method ?? 'GET',
+      headers,
+      body,
+      signal: controller?.signal,
+    });
   } catch (e) {
     cached = null; // force re-resolution (transport may have changed) on the next call
     throw e;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 
   // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
@@ -235,6 +298,84 @@ export async function pairWithDesktop(
     return (await res.json()) as PairResponse;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * v0.25 (ADR-0037): why a remote search did not happen. Each value is a different
+ * sentence on screen — collapsing them would tell the user "semantic search didn't run"
+ * without telling them the one thing that decides what to do about it (open the laptop /
+ * turn off the LAN fallback / try again).
+ */
+export type RemoteSearchFailure =
+  /** D6: the connection to the desktop is still cleartext. Refused, not warned. */
+  | 'cleartext'
+  /** D5: no desktop answered — asleep, off the network, or a timeout on a bad link. */
+  | 'unreachable'
+  /** The desktop answered and the search itself failed. */
+  | 'failed';
+
+export type RemoteSearchOutcome =
+  | { ok: true; ids: string[]; mode: RemoteSearchResponse['mode'] }
+  | { ok: false; reason: RemoteSearchFailure };
+
+/**
+ * How long to wait for a remote search before falling back to local FTS.
+ *
+ * Generous on purpose. `ensure_embedder` spawns `llama-server` on demand and
+ * `kill_if_idle` reaps it, so the **first** search after an idle desktop pays a model
+ * load measured in seconds — a 5s timeout would make the cold path fail every time and
+ * the warm path work, which reads as "semantic search is broken at random". Long enough
+ * for that load, short enough that a dead link becomes a keyword search rather than a
+ * screen the user is still watching.
+ */
+const REMOTE_SEARCH_TIMEOUT_MS = 30_000;
+
+/**
+ * D2/D5: send the query up, get ranked ids back — and **never throw**.
+ *
+ * Every failure below is a fallback, not an error. The caller's job on a false result is
+ * to run the local FTS search and say which mode it ended up in (ADR-0037's third
+ * consequence); an exception here would make the Search screen's error path decide that,
+ * and a screen whose only exit is a catch block is how `Search.tsx` on the desktop hung
+ * forever on a mount-effect mutation.
+ *
+ * A 401 is the one case with a side effect: `request` clears the stored pairing and
+ * `PairingGate` redirects off the store, not off this throw — so swallowing it here
+ * loses nothing and still routes the user to re-pair.
+ */
+export async function remoteSearch(query: string, limit = 50): Promise<RemoteSearchOutcome> {
+  const trimmed = query.trim();
+  if (!trimmed) return { ok: true, ids: [], mode: 'keyword' };
+
+  // D6: refuse **before** composing the request. A refusal issued by the desktop would
+  // arrive after the query had already crossed the cleartext wire, which is the one
+  // thing this gate exists to prevent — the desktop refuses too, but that half is there
+  // so the policy isn't enforced only by the client that benefits from skipping it.
+  let resolved: { lanFallbackEnabled: boolean };
+  try {
+    resolved = await resolveBaseUrl();
+  } catch {
+    return { ok: false, reason: 'unreachable' };
+  }
+  if (resolved.lanFallbackEnabled) return { ok: false, reason: 'cleartext' };
+
+  try {
+    const res = await request<RemoteSearchResponse>(
+      `${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}&limit=${limit}`,
+      { timeoutMs: REMOTE_SEARCH_TIMEOUT_MS },
+    );
+    // D3: report the mode the desktop says ran, never the mode we asked for.
+    return { ok: true, ids: res.ids ?? [], mode: res.mode === 'hybrid' ? 'hybrid' : 'keyword' };
+  } catch (e) {
+    // A 403 here means the desktop's own D6 gate fired — the two views of
+    // `allowLanFallback` disagreed, which is possible if the switch was flipped between
+    // our probe and this request. Same sentence either way.
+    if (e instanceof ApiError && e.status === 403) return { ok: false, reason: 'cleartext' };
+    if (e instanceof ApiError) return { ok: false, reason: 'failed' };
+    // Network error, abort, or `unpaired()`. Nothing here is worth a crash on a screen
+    // that has a working offline answer sitting one function call away.
+    return { ok: false, reason: 'unreachable' };
   }
 }
 

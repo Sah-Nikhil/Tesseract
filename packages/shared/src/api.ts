@@ -94,7 +94,42 @@ export interface HealthResponse {
   version: string;
   serverTime: number;
   pendingJobs: number;
+  // v0.25 (ADR-0037/ADR-0032): is the desktop still listening on the cleartext
+  // local-network fallback? The phone needs this BEFORE it composes a remote search,
+  // not after — a refusal that arrives in the response has already let the query
+  // cross the wire, which is the exact thing D6 exists to prevent.
+  //
+  // Optional so an older desktop still parses, and a **missing value must be read as
+  // `true`** (see `REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK`). A privacy gate fails
+  // closed; treating "I don't know" as "encrypted" would open it silently on exactly
+  // the builds that can't answer.
+  lanFallbackEnabled?: boolean;
 }
+
+// --- GET /search?q=&limit= (v0.25, ADR-0037) ---
+
+// The route path, declared once so the two apps cannot disagree about it.
+export const SEARCH_PATH = '/search';
+
+// What actually ran on the desktop — **not** what the phone asked for. A request that
+// reached a desktop with no embedding slot installed comes back `keyword`, because
+// `run_search` degrades rather than erroring (its `vectorUsed: false`). The phone must
+// render the mode it is told, never the mode it requested.
+export type RemoteSearchMode = 'hybrid' | 'keyword';
+
+// Ranked Object ids and nothing else (ADR-0037): no titles, no snippets, no content.
+// The phone already holds every Object — it resolves these against its own SQLite, and
+// an id it has not pulled yet is skipped silently (ADR-0028's cursor lags by design).
+export interface RemoteSearchResponse {
+  ids: string[];
+  mode: RemoteSearchMode;
+}
+
+// v0.25 D6: the 403 body when the desktop is still reachable over the unencrypted LAN
+// fallback. The desktop refuses server-side as well as the phone refusing client-side,
+// so the gate is not enforced only by the client that would benefit from skipping it.
+// Both halves go away when v0.22 lands ADR-0033.
+export const REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK = 'lan-fallback-is-cleartext';
 
 // --- POST /pair (v0.21, ADR-0032) ---
 
@@ -159,6 +194,8 @@ export interface AddTagRequest {
 //   PUT  /attachments/:id?objectId=        <- binary body       -> Attachment
 //   POST /sync/run                         -> SyncSummary (see apps/desktop's lib/api.ts)
 //   GET  /health                           -> HealthResponse
+//   GET  /search?q=&limit=                 -> RemoteSearchResponse { ids, mode }      (v0.25)
+//                                             403 while the cleartext LAN fallback is on (D6)
 //   GET  /tags                             -> Tag[]                          (v0.11)
 //   POST /objects/:id/tags                 <- AddTagRequest    -> Tag         (v0.11, pins the object — ADR-0002)
 //   DELETE /objects/:id/tags/:tagId        -> 200                             (v0.11, pins the object — ADR-0002)

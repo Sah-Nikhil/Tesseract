@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { FlatList, KeyboardAvoidingView } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -9,34 +9,120 @@ import { EmptyState } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { ObjectRow } from '@/components/ui/object-row';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { Segmented } from '@/components/ui/segmented';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
-import { searchObjects } from '@/db/queries';
+import { objectsByIds, searchObjects } from '@/db/queries';
+import { remoteSearch } from '@/api/client';
 import { openRouteFor } from '@/lib/object-display';
+import type { TesseractObject } from '@tesseract/shared';
 
 // v0.11 D10: local FTS5, keyword-only (no vector half — no embeddings on mobile,
 // IMPLEMENTATION_PLAN). Plain list results, no results-canvas (ADR-0006's canvas
 // is a desktop surface, deliberately not ported).
+//
+// v0.25 (ADR-0037): and now a second mode. Semantic search executes on the DESKTOP —
+// the phone sends the query string, receives ranked Object ids, and renders them from
+// its own local rows. Nothing about an Object crosses the wire. Three rules that are
+// easy to break by accident:
+//
+//   * Keyword is the default (D8). It is instant and offline; semantic is the
+//     deliberate act, and the desktop is asleep most of the time a phone is in a hand.
+//   * The notice below a fallback is a **sentence that stays on screen**, not a toast.
+//     A downgrade the user did not notice is a downgrade that looks like bad results.
+//   * `mode` is what RAN, not what was asked for (D3). A desktop with no embedding slot
+//     answers `keyword`, and this screen says so rather than claiming otherwise.
+type SearchMode = 'keyword' | 'semantic';
+
+const MODES = [
+  { value: 'keyword' as const, label: 'Keyword' },
+  { value: 'semantic' as const, label: 'Semantic' },
+];
+
+/** Long enough that a fast typist issues one search rather than eight, short enough
+ *  that keyword mode still feels live. Semantic mode needs it far more — every
+ *  keystroke there would be a request to another machine — but both modes use it, so
+ *  the field does not change its behaviour when the toggle moves. */
+const DEBOUNCE_MS = 400;
+
+type SearchOutcome = {
+  rows: TesseractObject[];
+  /** Null when nothing needs saying: a keyword search the user asked for, or a
+   *  semantic search that actually ran semantically. */
+  notice: string | null;
+};
+
+const FALLBACK_NOTICE: Record<'cleartext' | 'unreachable' | 'failed', string> = {
+  // D6 is a refusal, not a warning, and the sentence has to say why — otherwise it
+  // reads as a bug rather than a deliberate gate. There is no "search anyway": a
+  // proceed-anyway button on a privacy gate is a gate that is always open.
+  cleartext:
+    'Semantic search is off while your desktop still accepts local-network connections, because that link isn’t encrypted yet. These are keyword matches from this device.',
+  unreachable:
+    'Your desktop isn’t reachable, so these are keyword matches from this device.',
+  failed:
+    'Your desktop couldn’t finish that search, so these are keyword matches from this device.',
+};
+
+async function runSearch(query: string, mode: SearchMode): Promise<SearchOutcome> {
+  const db = await getDb();
+  if (mode === 'keyword') {
+    return { rows: await searchObjects(db, query), notice: null };
+  }
+
+  const remote = await remoteSearch(query);
+  if (!remote.ok) {
+    // D5: every failure lands on local FTS. Never a hang, never an empty screen that
+    // means "the laptop is shut" — the phone has an answer and gives it.
+    return { rows: await searchObjects(db, query), notice: FALLBACK_NOTICE[remote.reason] };
+  }
+  // D4: ids the phone hasn't synced yet drop out inside `objectsByIds`. The pull cursor
+  // lags by design (ADR-0028); that is normal, not an error, and never a blank row.
+  const rows = await objectsByIds(db, remote.ids);
+  return {
+    rows,
+    notice:
+      remote.mode === 'hybrid'
+        ? null
+        : 'Your desktop has no embedding model installed, so this was a keyword search on the desktop.',
+  };
+}
+
 export default function SearchScreen() {
   const router = useRouter();
   const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [mode, setMode] = useState<SearchMode>('keyword');
   const [focused, setFocused] = useState(false);
   const mutedForeground = useCSSVariable('--muted-foreground');
   const tokens = useTokens();
 
-  const { data: results = [] } = useQuery({
-    queryKey: ['search', query],
-    queryFn: async () => {
-      const db = await getDb();
-      return searchObjects(db, query);
-    },
-    enabled: query.trim().length > 0,
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebounced(query);
+    }, DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const { data, isFetching } = useQuery({
+    queryKey: ['search', mode, debounced],
+    queryFn: () => runSearch(debounced, mode),
+    enabled: debounced.trim().length > 0,
   });
 
+  const results = data?.rows ?? [];
+  const notice = data?.notice ?? null;
   const typed = query.trim().length > 0;
+  // The cold-embedder wait is seconds, not milliseconds: `ensure_embedder` spawns
+  // `llama-server` on demand and `kill_if_idle` reaps it, so the first semantic search
+  // after an idle desktop pays a model load. A screen that shows the previous results
+  // and no spinner through that is a screen that looks broken.
+  const waitingOnDesktop = mode === 'semantic' && isFetching && debounced.trim().length > 0;
 
   return (
     // v0.24: Search had NO keyboard handling at all and was documented as
@@ -108,6 +194,13 @@ export default function SearchScreen() {
             />
           ) : null}
         </View>
+
+        {/* v0.25: the `Segmented` primitive, not a hand-rolled pill row (ADR-0036) —
+            the sliding indicator is what says these are two positions of one control
+            rather than two buttons where one happens to be on. */}
+        <View className="mt-3">
+          <Segmented options={MODES} value={mode} onChange={setMode} />
+        </View>
       </View>
 
       <Surface fill className="mx-4 mb-3">
@@ -130,7 +223,15 @@ export default function SearchScreen() {
             />
           )}
           ListEmptyComponent={
-            typed ? (
+            waitingOnDesktop ? (
+              <View className="items-center gap-3 px-6">
+                <ActivityIndicator color={tokens.primary} />
+                <Text variant="caption" className="text-center">
+                  Searching on your desktop. The first search after it has been idle waits
+                  for the model to load.
+                </Text>
+              </View>
+            ) : typed ? (
               <EmptyState
                 icon="search-outline"
                 message="No matches"
@@ -140,12 +241,25 @@ export default function SearchScreen() {
               <EmptyState
                 icon="search-outline"
                 message="Search your Vault"
-                hint="Matches titles, note bodies, summaries and transcripts. Everything stays on this device."
+                hint={
+                  mode === 'keyword'
+                    ? 'Matches titles, note bodies, summaries and transcripts. Everything stays on this device.'
+                    : 'Describe what you are looking for. Your desktop ranks it and sends back matches — the words don’t have to appear in the note.'
+                }
               />
             )
           }
         />
       </Surface>
+
+      {/* The fallback notice is a sentence that stays put, not a toast that vanishes
+          before it is read. It sits under the results because that is where the
+          question "why are these the results?" gets asked. */}
+      {notice !== null ? (
+        <Text variant="caption" className="mb-2 px-6 text-center">
+          {notice}
+        </Text>
+      ) : null}
 
       {typed && results.length > 0 ? (
         <Text variant="caption" className="mb-2 text-center">

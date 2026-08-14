@@ -198,6 +198,76 @@ Step "GET /tags, POST/DELETE /objects/:id/tags (v0.11 D11)" {
   Write-Host "  tag added ($tagName) and removed"
 }
 
+# --- v0.25 GET /search (ADR-0037) --------------------------------------------------
+# This is the only automated exercise the route gets: the Rust suite covers the three
+# decisions it makes as pure functions, but the axum layer itself needs a live
+# AppHandle and is untested by policy (apps/desktop/src-tauri/CLAUDE.md).
+#
+# The D6 gate is the reason this branches. `allowLanFallback` defaults to ON, so on a
+# stock setup the correct answer is 403 and a 200 would be the bug — the whole point of
+# the gate is that a typed query never crosses the cleartext LAN. Turn the fallback off
+# in Settings > Phone sync (needs Tailscale running) to exercise the 200 path.
+
+Step "GET /health reports lanFallbackEnabled (v0.25 D6)" {
+  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  if ($null -eq $r.lanFallbackEnabled) {
+    throw "health.lanFallbackEnabled missing — the phone reads this to refuse remote search BEFORE composing one"
+  }
+  $script:lanFallback = [bool]$r.lanFallbackEnabled
+  Write-Host "  lanFallbackEnabled=$($script:lanFallback)"
+}
+
+Step "GET /search (no token) -> 401" {
+  try {
+    Invoke-RestMethod "$base/search?q=test" -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+Step "GET /search (wrong token) -> 401 (ADR-0032: the device lookup filters revoked_at IS NULL)" {
+  try {
+    Invoke-RestMethod "$base/search?q=test" -Headers @{ Authorization = "Bearer wrong" } -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+if ($script:lanFallback) {
+  Step "GET /search while the LAN fallback is ON -> 403 (v0.25 D6, a refusal not a warning)" {
+    try {
+      Invoke-RestMethod "$base/search?q=api-smoke" -Headers $authHeaders -ErrorAction Stop | Out-Null
+      throw "expected 403 — remote search must be refused over the cleartext LAN until v0.22 lands ADR-0033"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 403) { throw "expected 403, got $status" }
+    }
+    Write-Host "  refused, as it should be. Turn the fallback off in Settings to test the 200 path."
+  }
+} else {
+  Step "GET /search (authenticated, fallback off) -> ranked ids + the mode that ran" {
+    $r = Invoke-RestMethod "$base/search?q=api-smoke&limit=10" -Headers $authHeaders
+    if ($null -eq $r.ids) { throw "response had no ids array" }
+    if ($r.mode -notin @("hybrid", "keyword")) { throw "mode was '$($r.mode)', expected hybrid|keyword" }
+    if ($r.ids.Count -gt 10) { throw "limit was not honoured: got $($r.ids.Count) ids for limit=10" }
+    # D3: `mode` is what RAN. With no embedding slot installed this is `keyword`, and
+    # that is correct — `run_search` degrades rather than erroring.
+    Write-Host "  $($r.ids.Count) id(s), mode=$($r.mode)"
+  }
+
+  Step "GET /search with an empty q -> empty ids, not the whole Vault" {
+    $r = Invoke-RestMethod "$base/search?q=" -Headers $authHeaders
+    if ($r.ids.Count -ne 0) { throw "a blank query returned $($r.ids.Count) ids — the phone would render the entire Vault" }
+  }
+
+  Step "GET /search clamps a hostile limit" {
+    $r = Invoke-RestMethod "$base/search?q=api-smoke&limit=99999" -Headers $authHeaders
+    if ($r.ids.Count -gt 500) { throw "limit clamp did not apply" }
+  }
+}
+
 Step "GET /objects/:id/relationships (v0.11 D11, read-only)" {
   $r = Invoke-RestMethod "$base/objects/$($script:d8ObjectId)/relationships" -Headers $authHeaders
   if ($null -eq $r.outgoing -or $null -eq $r.incoming) { throw "expected outgoing/incoming arrays" }
@@ -206,3 +276,6 @@ Step "GET /objects/:id/relationships (v0.11 D11, read-only)" {
 
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
 Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, mDNS discovery, and attachment PUT/GET (needs a real file — see docs/plans/v0.10-desktop-backend.md §8 items 6/8)."
+if ($script:lanFallback) {
+  Write-Host "Also not covered this run: GET /search's 200 path — the LAN fallback is on, so it correctly refused. Turn it off in Settings > Phone sync (needs Tailscale) and re-run." -ForegroundColor Yellow
+}

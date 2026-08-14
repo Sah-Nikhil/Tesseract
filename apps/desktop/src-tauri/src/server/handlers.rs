@@ -47,10 +47,18 @@ pub(crate) struct HealthResponse {
     version: String,
     server_time: i64,
     pending_jobs: i64,
+    /// v0.25 D6: whether the cleartext local-network fallback is still on.
+    ///
+    /// The phone reads it here, at resolve time, so it can refuse a remote search
+    /// **before composing one**. Learning it from the `/search` response instead would
+    /// be a refusal issued after the query had already crossed the wire — which is the
+    /// only thing the gate is trying to stop. See `search::remote_search_allowed`.
+    lan_fallback_enabled: bool,
 }
 
 pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthResponse>, ApiError> {
     let vault_id = crate::vault::ensure_vault_id(&app)?;
+    let cfg = crate::vault::read_config(&app).ok_or("vault not initialized".to_string())?;
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
@@ -61,6 +69,7 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         version: env!("CARGO_PKG_VERSION").to_string(),
         server_time: crate::commands::objects::now_ms(),
         pending_jobs,
+        lan_fallback_enabled: cfg.allow_lan_fallback,
     }))
 }
 
@@ -396,6 +405,70 @@ pub(crate) async fn dismiss_insight(
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
     crate::insights::actions::dismiss_core(conn, &id)?;
     Ok(StatusCode::OK)
+}
+
+// --- GET /search?q=&limit= (v0.25, ADR-0037) ---
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SearchResponse {
+    /// Ranked Object ids and nothing else. The phone already holds every Object — that
+    /// is what Sync is for — so sending titles or snippets would pay twice for a
+    /// comparison neither side needed the payload to make (ADR-0037). It also keeps
+    /// this route out of the business of describing an Object: there is exactly one
+    /// materialisation path on the phone, and it is the phone's own `rowToObject`.
+    ids: Vec<String>,
+    /// D3: what actually ran. See `search::remote_search_mode`.
+    mode: &'static str,
+}
+
+/// The phone's half of semantic search. Authenticated like every route but `/pair`
+/// (ADR-0032), so the `revoked_at IS NULL` filter in `auth_middleware` covers it — a
+/// new route is exactly where that gets forgotten, and this one inherits it by
+/// construction rather than by remembering.
+///
+/// Thin by design: clamp, gate, call `run_search_core`, project to ids. The ranking
+/// itself is the desktop's one implementation (see that function's header).
+pub(crate) async fn search(
+    State(app): State<AppHandle>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    // D6: refuse while the cleartext LAN fallback is on. Checked before anything
+    // touches the DB or the embedder — the point is that the query is not acted on.
+    let cfg = crate::vault::read_config(&app).ok_or("vault not initialized".to_string())?;
+    if !crate::search::remote_search_allowed(cfg.allow_lan_fallback) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            // The phone matches on this exact string to pick its notice sentence, so
+            // it is a stable token (`REMOTE_SEARCH_BLOCKED_BY_LAN_FALLBACK` in
+            // `packages/shared`) rather than prose. Both halves die with v0.22.
+            "lan-fallback-is-cleartext".into(),
+        ));
+    }
+
+    let query = q.get("q").map(String::as_str).unwrap_or("").trim().to_string();
+    let limit = crate::search::clamp_remote_limit(q.get("limit").and_then(|s| s.parse::<i64>().ok()));
+
+    // An empty `q` is answered without running anything. The Tauri command treats a
+    // blank query as "list everything matching the filters", which is the right answer
+    // for a desktop screen with a filter bar and the wrong one here: the phone sends no
+    // filters, so that branch would return the whole Vault to a client that only ever
+    // asks after the user has typed.
+    if query.is_empty() {
+        return Ok(Json(SearchResponse { ids: Vec::new(), mode: crate::search::remote_search_mode(false) }));
+    }
+
+    let found = crate::search::run_search_core(
+        &app,
+        &query,
+        &crate::search::filter::FilterSpec::default(),
+        limit,
+    )
+    .await?;
+    Ok(Json(SearchResponse {
+        ids: found.results.iter().map(|o| o.id.clone()).collect(),
+        mode: crate::search::remote_search_mode(found.vector_used),
+    }))
 }
 
 // --- GET /tombstones?since= (D7/ADR-0014) ---

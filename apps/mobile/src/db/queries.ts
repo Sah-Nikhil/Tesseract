@@ -3,6 +3,7 @@ import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
 
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
+import { ftsMatchQuery, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
 import type { DeletedCapture } from '../lib/stream-entries';
 
@@ -846,14 +847,13 @@ export async function listTimeline(db: DB, before: number | null, limit = 100): 
   return r.rows.map(rowToObject);
 }
 
-// --- Search (D10: local FTS5, keyword-only) ---
+// --- Search (v0.11 D10: local FTS5, keyword-only; v0.25: also the remote fallback) ---
 
 export async function searchObjects(db: DB, query: string, limit = 100): Promise<TesseractObject[]> {
-  const sanitized = query
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((tok) => `"${tok.replace(/"/g, '""')}"`)
-    .join(' ');
+  // v0.25 D7: prefix matching, so `meet` finds `meeting`. See `ftsMatchQuery` for why
+  // the `*` is safe to append and why this half deliberately diverges from the
+  // desktop's FTS, which refuses prefixes on body text.
+  const sanitized = ftsMatchQuery(query);
   if (!sanitized) return [];
   const r = await db.execute(
     `SELECT ${OBJECT_COLS_QUALIFIED} FROM fts_objects f JOIN objects o ON o.rowid = f.rowid ` +
@@ -861,6 +861,28 @@ export async function searchObjects(db: DB, query: string, limit = 100): Promise
     [sanitized, limit],
   );
   return r.rows.map(rowToObject);
+}
+
+/**
+ * v0.25 (ADR-0037): resolve a ranked id list from `GET /search` against local rows.
+ *
+ * The desktop ranked these and sent nothing else — no titles, no content — so the whole
+ * job here is "fetch and keep the order". `orderByIds` does the second half and is where
+ * the two rules are documented: the desktop's order wins, and an id the phone has not
+ * pulled yet drops out silently (the cursor lags by design, ADR-0028).
+ *
+ * Soft-deleted rows are excluded here as well as on the desktop. The desktop only ranks
+ * live Objects, but a trash that arrived on the phone after the search was issued would
+ * otherwise render as a result — and this is a read the user is staring at.
+ */
+export async function objectsByIds(db: DB, ids: string[]): Promise<TesseractObject[]> {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => '?').join(',');
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS} FROM objects WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+    ids,
+  );
+  return orderByIds(r.rows.map(rowToObject), ids);
 }
 
 export async function listCollectionMembers(db: DB, collectionId: string | null): Promise<TesseractObject[]> {

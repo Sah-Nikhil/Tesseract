@@ -150,6 +150,10 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/insights/:id/approve", post(handlers::approve_insight))
         .route("/insights/:id/dismiss", post(handlers::dismiss_insight))
         .route("/tombstones", get(handlers::list_tombstones))
+        // v0.25 (ADR-0037): the phone sends a query, not a corpus. Authenticated like
+        // everything here — sitting inside this router is what gives it the
+        // `revoked_at IS NULL` device lookup, rather than a check it could forget.
+        .route("/search", get(handlers::search))
         .route("/sync/run", post(handlers::run_sync))
         // v0.11 D11 amendment: tags/relationships were never in v0.10's original
         // contract, but mobile's object detail sheet needs to read/write tags and

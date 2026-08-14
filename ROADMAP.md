@@ -2012,7 +2012,8 @@ right answer was always first, with the whole vault stapled underneath it.
   `TAG_MIN_SIM` stays raw). Measure before changing anything
 ## v0.25 — Remote semantic search on the phone (ADR-0037)
 
-Planned in full in `docs/plans/v0.25-remote-semantic-search.md`. Not started.
+Planned in full in `docs/plans/v0.25-remote-semantic-search.md`. **Built 2026-08-15;
+nothing verified beyond the suite.**
 
 The phone can find an Object that *spells* what you typed and not one that *means*
 it — `searchObjects` is FTS5 and there is no vector half. Putting the embedder on the
@@ -2020,15 +2021,38 @@ phone is exactly what v0.23 is removing, so semantic search executes on the desk
 the phone sends a **query string**, receives **ranked ids**, and renders them from its
 own local rows. Payload is a few hundred bytes and carries no Object content.
 
-- [ ] `GET /search?q=` on the desktop's axum API — authenticated, `revoked_at IS NULL`
-- [ ] Keyword / Semantic `Segmented` control on the phone's Search screen
-- [ ] Rows resolved from local SQLite; an unsynced id is skipped, never blank-rendered
-- [ ] Desktop unreachable → local FTS + a visible notice. Never a hang
-- [ ] Refused (not warned) over the cleartext LAN fallback until v0.22 lands ADR-0033
-- [ ] Local FTS gains prefix matching — `meet` finds `meeting`. Cheap, offline, and
+- [x] `GET /search?q=` on the desktop's axum API — authenticated, `revoked_at IS NULL`.
+  It sits inside `server/mod.rs`'s `authenticated()` router, so it inherits the clause
+  by construction rather than by remembering it
+- [x] `run_search_core` extracted from the Tauri command so the route runs **the same**
+  fuse. A second ranker on the HTTP side would make the phone the surface where two
+  implementations disagree, with no way to tell that from a transport fault
+- [x] Keyword / Semantic `Segmented` control on the phone's Search screen; Keyword is
+  the default (D8) and both modes share a 400ms debounce
+- [x] Rows resolved from local SQLite; an unsynced id is skipped, never blank-rendered
+- [x] Desktop unreachable → local FTS + a visible notice. Never a hang. Four distinct
+  sentences (cleartext / unreachable / failed / desktop-ran-keyword), because each one
+  implies a different thing to do about it
+- [x] Refused (not warned) over the cleartext LAN fallback until v0.22 lands ADR-0033.
+  **Enforced on both sides**: the phone refuses before composing the request (reading
+  `lanFallbackEnabled` off `/health`, which is what keeps the query off the wire), the
+  desktop 403s (which is what stops the policy being enforced only by the party that
+  benefits from skipping it). A missing flag reads as `true` — the gate fails closed
+- [x] Local FTS gains prefix matching — `meet` finds `meeting`. Cheap, offline, and
   it improves the fallback the line above makes load-bearing
+- [x] `bun run typecheck && bun run lint` clean; `bun run test` green (380 cargo /
+  130 bun / 179 jest). New pure seams tested: `remote_search_mode`,
+  `clamp_remote_limit`, `remote_search_allowed`, `orderByIds`, `ftsMatchQuery`
+- [x] `scripts/api-smoke.ps1` extended with `/search` — 401 unauthenticated, 401 wrong
+  token, 403 while the fallback is on, and the 200 path when it is off
+- [ ] **`mobile_test.md` § v0.25 worked through on real hardware.** Nothing above is
+  settled by the suite: the route, the transport, the id resolution and the fallback
+  are all untested layers by standing policy, and this lands on top of three phases
+  that have never met a device either. §1 of that section proves the route with `curl`
+  **before** the phone is involved, precisely because a failure is otherwise ambiguous
+  four ways
 
-### Blocked on v0.24.3's two open items
-Both are desktop-side and listed in that section. A phone toggle over an unswept
-ranker is a second surface showing the same wrong answer, and a failure there is
-ambiguous four ways: route, transport, id resolution, or ranker.
+### Still open from v0.24.3
+The threshold sweep is done (`VECTOR_MAX_DISTANCE = 0.55`, read against titles). The
+raw-vs-centred question stays open and downgraded — **if remote search on the phone
+feels low-recall, that is the first thing to look at, not the threshold.**
