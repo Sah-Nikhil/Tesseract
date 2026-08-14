@@ -141,8 +141,18 @@ source ~/env.sh
 cd ~/tesseract
 
 git fetch origin && git checkout v0.4.0     # the tag you just pushed
-bun install --frozen-lockfile               # only needed if deps changed
+bun install --frozen-lockfile               # ALWAYS — see below
 ```
+
+**Always install, never "only if deps changed."** This used to say the latter and
+`local-release.ps1` skipped it entirely, which is silent rather than loud:
+`settings.gradle`'s `expoAutolinking.useExpoModules()` enumerates native modules from
+`node_modules`, so a native dependency added on main yields an APK that compiles clean
+and crashes the first time JS reaches for the missing module. The embedded bundle
+(`export:embed`) reads the same tree. `local-release.ps1` now runs this itself (exit
+code 13 if it fails); the step stays here for the by-hand path. Use
+`--frozen-lockfile`, not a bare `bun install` — a release must build the **locked**
+tree, the one CI would have built.
 
 Copy the signing material in (it's gitignored, so it never arrives via git):
 
@@ -237,8 +247,24 @@ The in-app Android update check matches **any** asset ending in `.apk`, so the
 
 ### Optional — OTA JS bundle (mobile)
 
-Ships JS-only changes to existing installs without a new APK. Only valid when the native
-runtime is unchanged (`runtimeVersion` is fingerprint-policy, so it self-checks).
+Ships JS-only changes to existing installs without a new APK.
+
+**Read this before running it — the policy changed on 2026-08-14 and the safety property
+changed with it.** `runtimeVersion` is now **`appVersion`**, not `fingerprint`. Two
+consequences:
+
+- **An update only reaches installs on the same version string.** Publishing for `0.4.0`
+  does nothing for anyone on `0.4.1`. That is the accepted cost of the policy.
+- **It no longer self-checks native compatibility.** The old note claimed fingerprint
+  "self-checks", which was doubly untrue: OTA was inert on every shipped APK until
+  2026-08-14 (no `EXPO_RUNTIME_VERSION` in the manifest at all — see `KNOWN_ISSUES.md`),
+  and `appVersion` has no native-state check by construction. **So: never publish an OTA
+  for a version whose native code you changed without bumping.** Ship a new APK instead.
+  The version bump is the only thing separating compatible installs from incompatible
+  ones now.
+
+JS-only change, version already bumped and released → safe. Anything touching native
+deps, `app.json`, or `android/` → new APK.
 
 ```bash
 cd apps/mobile

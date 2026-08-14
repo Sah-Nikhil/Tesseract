@@ -91,8 +91,8 @@ $wslReleaseDirWin = ToWslPath $releaseDir
 $apkName = "Tesseract_${Version}_android.apk"
 
 # Exit codes: 10 = repo sync failed, 11 = version mismatch after sync,
-# 12 = APK came out debug-signed. Anything else = whatever the failing command
-# (bun/gradlew/cp) returned, under `set -e`.
+# 12 = APK came out debug-signed, 13 = dependency install failed. Anything else
+# = whatever the failing command (bun/gradlew/cp) returned, under `set -e`.
 $androidScript = @'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -108,6 +108,21 @@ WSLVER=$(grep -m1 '"version"' apps/mobile/package.json | grep -oE '[0-9]+\.[0-9]
 if [ "$WSLVER" != "__VERSION__" ]; then
   echo "WSL repo is at version $WSLVER after sync, not __VERSION__." >&2
   exit 11
+fi
+
+# The WSL repo is long-lived and only ever `git merge`d, so node_modules is
+# whatever the last manual install left behind. CI installs before every build
+# (release.yml's build-mobile); this path did not, and the failure was silent:
+# settings.gradle's expoAutolinking.useExpoModules() enumerates native modules
+# from node_modules, so a native dep added on main produced an APK that compiled
+# clean and crashed at runtime the first time JS reached for it. The embedded
+# bundle (export:embed) reads the same tree.
+# --frozen-lockfile on purpose: a release must build the LOCKED tree, and if
+# package.json and bun.lock disagree we want the build to stop, not to silently
+# resolve something new that CI would never produce.
+echo "=== Android: installing dependencies (--frozen-lockfile) ==="
+if ! bun install --frozen-lockfile; then
+  exit 13
 fi
 
 cp "__KEYSTORE_SRC__" apps/mobile/android/app/tesseract-release.keystore
@@ -148,6 +163,7 @@ switch ($androidExit) {
   10 { Fail "WSL repo sync failed — resolve manually (wsl -d $WslDistro, cd $WslRepoPath, git status)." }
   11 { Fail "WSL repo is at the wrong version after sync — push your bump commit to origin/main first." }
   12 { Fail "APK is DEBUG-signed, not release-signed — keystore.properties wasn't picked up. Check the WSL copy step above." }
+  13 { Fail "bun install --frozen-lockfile failed in WSL — bun.lock and package.json disagree, or the install errored. Do NOT work around it with a plain 'bun install': the lockfile is what makes this APK match what CI would build." }
   default { Fail "Android WSL build script failed (exit $androidExit) — see output above." }
 }
 
