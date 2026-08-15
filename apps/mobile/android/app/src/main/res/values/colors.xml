@@ -1,5 +1,10 @@
 <resources>
-  <color name="splashscreen_background">#FFFFFF</color>
+  <!-- The splash ground. This is the `background` token (light) from
+       packages/shared/src/tokens.ts, and `values-night/colors.xml` carries the dark
+       one. It was `#FFFFFF` until v0.24.4 — an Expo default that nobody had touched,
+       which meant every cold start on a dark-themed phone flashed white before a
+       #111111 app. The two files must move together with the palette. -->
+  <color name="splashscreen_background">#f9f9f9</color>
   <color name="iconBackground">#7C9082</color>
   <color name="colorPrimary">#023c69</color>
 </resources>

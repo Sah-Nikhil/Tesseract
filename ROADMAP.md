@@ -2056,3 +2056,107 @@ own local rows. Payload is a few hundred bytes and carries no Object content.
 The threshold sweep is done (`VECTOR_MAX_DISTANCE = 0.55`, read against titles). The
 raw-vs-centred question stays open and downgraded — **if remote search on the phone
 feels low-recall, that is the first thing to look at, not the threshold.**
+
+## v0.24.4 — The first frame is ours (2026-08-15, mobile)
+
+Sits after v0.25 in this file because it was written after it, not because it comes
+after it — it belongs to the v0.24 visual series, which by v0.24.1's own note "is not
+a phase; it is what a screen looks like once it exists."
+
+**The launch screen had never been touched.** It was Expo's scaffold default and had
+been shipping in every APK since v0.11: a `#FFFFFF` ground, `values-night/colors.xml`
+an empty `<resources/>`, and `splashscreen_logo.png` the starter template's chevron.
+So the first thing a user saw was a white flash carrying somebody else's logo, before
+a `#111111` app. Three separate defects, one cause — nobody had looked.
+
+Underneath it, `Theme.App.SplashScreen` was still the **pre-Android-12** form: parented
+to `AppTheme` with a single `android:windowBackground`. Android 12 replaced that with a
+system splash driven by `windowSplashScreen*` attributes and ignores `windowBackground`
+entirely, so on any modern phone none of the configuration above was even being read —
+the system drew the launcher icon on a default ground instead. And with no
+`postSplashScreenTheme`, the activity never left the splash theme, leaving a splash
+drawable as the window background behind every screen for the whole session.
+
+### The native half — four hand-edited files
+- [x] **`res/values/styles.xml`** — `Theme.App.SplashScreen` reparented to androidx's
+  `Theme.SplashScreen` (from `androidx.core:core-splashscreen`, pulled in transitively
+  by expo-splash-screen) with `windowSplashScreenBackground`,
+  `windowSplashScreenAnimatedIcon`, `postSplashScreenTheme` and
+  `android:windowSplashScreenBehavior`. This is the shape expo-splash-screen's config
+  plugin emits, and core-splashscreen backports it below API 31, so there is no longer
+  a legacy path to maintain alongside it
+- [x] **`res/values/colors.xml` + `values-night/colors.xml`** — `splashscreen_background`
+  is the `background` token in each theme (`#f9f9f9` / `#111111`). The night file had
+  been an empty `<resources/>`, which is the whole of the white-flash bug
+- [x] **`MainActivity.kt`** — `SplashScreenManager.registerOnActivity(this)` before
+  `super.onCreate`, and `setTheme(R.style.AppTheme)` commented out. Both are required:
+  switching themes before `installSplashScreen()` takes the splash attributes off the
+  activity, which is precisely the state this project was in
+- [x] **`res/drawable{,-night}/splashscreen_logo.xml`** — the Tesseract mark as a vector
+  drawable in each theme's `primary`, authored from
+  `packages/shared/assets/logo-3cube-mono.svg`. Two text files replaced five stock PNGs
+  (deleted); the vector is crisp at every density and a palette change is a one-line edit
+- [x] **`app.config.ts` gained the matching `expo-splash-screen` plugin entry.** It does
+  not configure the build we ship — `android/` is committed and hand-patched — it exists
+  so a future `expo prebuild --clean` regenerates this splash instead of restoring the
+  placeholder. Third instance of that trap class, alongside the ABI pin and the release
+  signing block; `git-release.md`'s Gotchas now lists all three
+
+### The JS half — `components/splash.tsx`
+The native splash can draw a ground and a mark and nothing else. This mounts over the
+app, reproduces that frame exactly, and adds what the system splash cannot.
+- [x] **The hand-off is an equality, not an approximation.** `ui/tesseract-mark.tsx`'s
+  viewBox is the mark's own bounding box, so `MARK_DP` (160) is its rendered height; the
+  vector drawable scales the identical 355-unit box into the same 160dp on the 288dp
+  canvas Android hands a splash icon. Break that and the mark jumps at hand-off —
+  **nothing will fail to build**, so `mobile_test.md` checks it by eye
+- [x] **`hideAsync` moved to the overlay's own `onLayout`**, from an effect keyed on
+  fonts. The native splash is now dismissed only once its replacement is on screen
+- [x] The warm bloom rises behind the mark, the wordmark fades in under it as `overline`
+  (ADR-0036's hierarchy: the mark is the large thing, so the name must not compete)
+- [x] **A wordmark is held back until Switzer is registered.** On font *error* the splash
+  simply never shows one — better than a frame of Roboto on the launch screen
+- [x] **A minimum hold**, so a warm start shows a launch screen instead of a flicker
+
+### Reduce motion
+- [x] **With the setting on, the splash does not animate at all** — a still frame that
+  holds and cuts. Reanimated collapses every `withTiming` to its final value on its own
+  (`ReduceMotion.System`), so a "keep the fades, they're only cross-dissolves" design
+  would not have survived contact with the library; a device with animations off cuts
+  between activities anyway, so matching the platform is the right answer
+- [x] **`FADE_MS.reduced` is 0, and that is a bug fix rather than a tuning value.** With
+  a non-zero fade that never runs, the overlay's opacity jumps to 0 while the component
+  stays mounted — an invisible view swallowing taps
+- [x] **The hold is shortened** (620ms → 380ms). With nothing arriving on screen, the
+  longer hold reads as a stall rather than as a launch screen
+- [x] **Nothing waits on an animation callback.** Every path off the splash is a JS
+  timer, plus a 6s unconditional backstop. With animations disabled an animation is
+  exactly the thing that might not run, and a splash that cannot leave is a dead app
+  with no error message — the same call `_layout.tsx` already makes for a font error
+
+### Fixed on the way
+- [x] **A forced theme no longer flips in front of the user.** The Light/Dark/System
+  preference is read from AsyncStorage asynchronously, so anyone who forced a theme
+  against their OS launched in the wrong one for a few frames. `lib/theme-preference.tsx`
+  now publishes a hydration signal (`useThemeHydrated`, a module store like
+  `pairing-store` — the provider is rendered *by* the component that has to read it) and
+  the splash waits on it, so the flip happens behind the splash. It has its own 1200ms
+  watchdog: `.finally` covers a rejected read but not a promise that never settles
+- [x] **`_layout.tsx` stopped returning `null` until ready.** That kept the bare native
+  splash up, and once readiness included the theme it would have deadlocked outright —
+  the provider that performs the read is inside the tree that was not being rendered.
+  The providers mount immediately now; only the navigator waits, and it still mounts
+  together with `PairingGate` because a `<Redirect>` needs a navigator to redirect within
+- [x] **`res/drawable/ic_launcher_background.xml`** — dead resource (the adaptive icon
+  uses `@mipmap/ic_launcher_background`; the splash plugin overwrites this path as an
+  upstream quirk), but still compiled, and its `<bitmap>` item could not hold a vector
+
+### Verification
+- [x] `bunx expo export --platform android` clean, `bunx expo config --type prebuild`
+  resolves the plugin, typecheck and lint clean, 179 mobile tests pass
+- [x] Both themes rendered offline from the same geometry the app uses, to check
+  composition — **a picture of the intent, not of the app**
+- [ ] **Nothing here has been on a device**, and it is below none of the waterline: it
+  touches the Android manifest theme chain and `MainActivity.onCreate`, so the first
+  build is the test. A wrong `Theme.App.SplashScreen` parent or a missing
+  `registerOnActivity` fails at *launch*, not at compile. See `mobile_test.md` § v0.24.4

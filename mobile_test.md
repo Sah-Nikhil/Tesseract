@@ -1011,3 +1011,84 @@ Do this first. It separates transport from everything else.
       from the list**. Not a blank row, not a crash, not an error banner.
 - [ ] Sync the phone, search again — it now appears. This is the pair that proves the
       skip is a lag and not a loss.
+
+---
+
+# v0.24.4 — The splash
+
+> ⚠️ **This one can fail at launch rather than at build.** It edits the manifest's theme
+> chain and `MainActivity.onCreate`. A wrong `Theme.App.SplashScreen` parent or a missing
+> `SplashScreenManager.registerOnActivity` compiles fine and then crashes or hangs on
+> start. If the app dies immediately after this change, look there first, not at JS.
+>
+> Everything below needs a **native** build — `expo run:android` or a release APK. A JS
+> reload cannot pick up a resource or manifest change.
+
+## 0. It launches
+
+- [ ] The app starts. If it crashes on launch with a theme or `installSplashScreen`
+      error in `adb logcat`, `MainActivity.kt` and `res/values/styles.xml` disagree.
+- [ ] It gets past the splash. Every exit path is a JS timer with a 6s backstop, so a
+      permanent splash here means something upstream of `components/splash.tsx`.
+
+## 1. The native frame (before any JS)
+
+Kill the app fully and cold-start it. The first frame is the one to judge.
+
+- [ ] **Dark mode: the ground is near-black, not white.** A white flash is
+      `values-night/colors.xml` not being picked up.
+- [ ] **Light mode: the ground is off-white** and the mark is the warm brown, not cream
+      on white (invisible) and not the old Expo chevron.
+- [ ] **It is the Tesseract mark** — hexagon, inner cube, fine web. The chevron/"A" is
+      Expo's placeholder and means the vector drawables did not land.
+- [ ] Mark edges are crisp, not blurry. Blurry means a PNG survived somewhere in a
+      `drawable-*dpi/` folder and is winning over the vector.
+
+## 2. The hand-off (the thing most likely to be visibly wrong)
+
+- [ ] **The mark does not jump, resize or move** when the native splash gives way to the
+      JS one. This is the check the whole design turns on and nothing can catch it but
+      an eye: `MARK_DP` in `ui/tesseract-mark.tsx` and the `0.4507` group scale in
+      `assets/splash/splashscreen_logo.xml` encode the same 160dp-in-288dp framing, and
+      they can disagree without failing to build.
+      *If it does jump:* note whether the JS mark is bigger or smaller and by roughly
+      how much — Android may mask the splash icon to a smaller circle on some shells,
+      in which case `MARK_DP` is what moves, not the drawable.
+- [ ] No flash of the app, the tab bar, or a bare coloured screen between the two.
+- [ ] No flash of `PairingGate`'s spinner.
+
+## 3. The JS splash
+
+- [ ] The warm bloom comes up behind the mark. Same light as every screen's — top
+      anchored, slightly left of centre, no hard edge and no banding.
+- [ ] **"TESSERACT" fades in below the mark**, small and tracked, in Switzer. If it is
+      Roboto the wordmark is rendering before fonts settle; if it never appears at all,
+      font loading *failed* (which is the deliberate fallback, but check `adb logcat`).
+- [ ] The splash is visible long enough to register — roughly two-thirds of a second on
+      a warm start, not a flicker.
+- [ ] Fades out; the app is already composed underneath when it goes.
+- [ ] Tapping during the splash does nothing. It must not reach the screen below.
+
+## 4. Reduce motion (the point of the exercise)
+
+Settings → Accessibility → **Remove animations** (or Developer options → all three
+animation scales to *off*), then cold-start.
+
+- [ ] **The splash still appears.** It should be a still frame: bloom, mark and wordmark
+      all present from the first JS frame, no entrance animation.
+- [ ] It holds — noticeably, about a third of a second — then **cuts** to the app. A cut
+      is correct here, not a bug: with animations off the OS cuts between activities too.
+- [ ] **The app is interactive immediately after the cut.** A dead patch where taps do
+      nothing means the overlay outlived its fade — `FADE_MS.reduced` must be 0.
+- [ ] It does not hang. This is the failure mode that matters: with animations disabled
+      an animation callback may never arrive, which is why nothing here waits on one.
+- [ ] Turn animations back on, cold-start again, confirm §3 still behaves.
+
+## 5. Theme
+
+- [ ] Settings → Appearance → **Light** on a phone whose OS is in dark mode, then force
+      quit and cold-start. The splash may start dark (the native frame follows the OS and
+      cannot know better) but the app must **not** flip after the splash has gone. A flip
+      you can see means `useThemeHydrated` is not being waited on.
+- [ ] Same in reverse (app Dark, OS Light).
+- [ ] Settings → System: splash and app agree throughout.

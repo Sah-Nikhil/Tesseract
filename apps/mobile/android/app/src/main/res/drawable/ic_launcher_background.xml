@@ -1,6 +1,18 @@
+<!--
+  Dead resource, kept valid rather than deleted.
+
+  Despite the name this is NOT the adaptive launcher icon's background — that is
+  `@mipmap/ic_launcher_background`, referenced from mipmap-anydpi-v26/ic_launcher.xml.
+  expo-splash-screen's config plugin writes the legacy pre-Android-12 splash
+  layer-list to this path (an upstream quirk: it asks for the resource named
+  `ic_launcher_background` and overwrites whatever is there), and nothing references
+  the result now that Theme.App.SplashScreen uses the Android 12 splash attributes.
+
+  It is still compiled, so it still has to be well-formed. v0.24.4 turned
+  `@drawable/splashscreen_logo` from a PNG into a vector, and a `<bitmap>` item
+  cannot hold a vector — hence the plain `<item android:drawable>` below.
+-->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
   <item android:drawable="@color/splashscreen_background"/>
-  <item>
-    <bitmap android:gravity="center" android:src="@drawable/splashscreen_logo"/>
-  </item>
+  <item android:drawable="@drawable/splashscreen_logo" android:gravity="center"/>
 </layer-list>

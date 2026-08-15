@@ -5,7 +5,31 @@
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
   </style>
-  <style name="Theme.App.SplashScreen" parent="AppTheme">
-    <item name="android:windowBackground">@drawable/splashscreen_logo</item>
+
+  <!-- v0.24.4: this was `parent="AppTheme"` with a single
+       `android:windowBackground` item — the pre-Android-12 form, left behind by
+       whichever `expo prebuild` first scaffolded this project. On Android 12+ the
+       system draws its OWN splash from `windowSplashScreen*` attributes and ignores
+       `windowBackground` entirely, so the app got the stock launcher-icon-on-default-
+       ground treatment and none of the configuration below. Worse, without
+       `postSplashScreenTheme` the activity stayed on this theme for the whole
+       session, leaving a splash drawable as the window background behind every
+       screen.
+
+       `Theme.SplashScreen` comes from androidx.core:core-splashscreen, pulled in
+       transitively by expo-splash-screen's own Gradle module — it backports the
+       Android 12 behaviour to older API levels, which is why there is no longer a
+       separate legacy path to maintain.
+
+       This is the exact shape `expo-splash-screen`'s config plugin emits, so a future
+       `expo prebuild` reproduces it rather than fighting it (app.config.ts carries
+       the matching plugin entry). `android/` is committed and hand-patched here — see
+       git-release.md's Gotchas — so the file is edited directly and the plugin config
+       exists to keep the two in agreement. -->
+  <style name="Theme.App.SplashScreen" parent="Theme.SplashScreen">
+    <item name="windowSplashScreenBackground">@color/splashscreen_background</item>
+    <item name="windowSplashScreenAnimatedIcon">@drawable/splashscreen_logo</item>
+    <item name="postSplashScreenTheme">@style/AppTheme</item>
+    <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
   </style>
 </resources>

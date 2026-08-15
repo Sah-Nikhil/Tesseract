@@ -1,1 +1,6 @@
-<resources/>
+<resources>
+  <!-- the `background` token (dark) from packages/shared/src/tokens.ts. This file was an
+       empty <resources/> until v0.24.4, so the dark theme inherited the light
+       ground and the splash was white on every phone in dark mode. -->
+  <color name="splashscreen_background">#111111</color>
+</resources>

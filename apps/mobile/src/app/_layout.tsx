@@ -1,6 +1,6 @@
 import '@/global.css';
 
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { useColorScheme } from 'react-native';
@@ -13,8 +13,9 @@ import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 
-import { ThemePreferenceProvider } from '@/lib/theme-preference';
+import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preference';
 import { PairingGate } from '@/components/pairing-gate';
+import { Splash } from '@/components/splash';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
 import { checkOtaSilently } from '@/lib/updates';
@@ -32,6 +33,13 @@ const queryClient = new QueryClient();
 // has already auto-hidden (a fast reload, or a dev-client relaunch), and an
 // unhandled rejection there would take down the app over a cosmetic concern.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// v0.24.4: the native splash and `components/splash.tsx` draw the same frame, so
+// what the native exit animation cross-dissolves is one image into a copy of
+// itself — invisible either way. It is kept short rather than zero because
+// `onLayout` fires a beat before the pixels land, and a brief dissolve covers that
+// gap where an instant removal could show one frame of the app underneath.
+SplashScreen.setOptions({ duration: 180 });
 
 // The KEYS are the family names `global.css` refers to. If the two ever disagree,
 // React Native falls back to the system face silently — no error, no warning, just
@@ -60,6 +68,10 @@ function usePipelineForegroundTrigger() {
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   const [fontsLoaded, fontError] = useFonts(FONTS);
+  // v0.24.4: the stored Light/Dark/System preference is read asynchronously, so
+  // without this a phone forced against its OS scheme launches in the wrong theme
+  // and flips a few frames later. Waiting on it puts the flip behind the splash.
+  const themeHydrated = useThemeHydrated();
   usePipelineForegroundTrigger();
   // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
   // trigger — a capture made while the desktop was unreachable sat unpushed
@@ -74,16 +86,20 @@ export default function RootLayout() {
   // must not be able to hold the splash forever and brick the app — the whole
   // point of this phone is capture, and rendering in Roboto beats not rendering.
   // The font failing is a cosmetic bug; a permanent splash is a dead app.
-  const ready = fontsLoaded || fontError !== null;
+  //
+  // `themeHydrated` is safe to gate on for the same reason: it has its own watchdog
+  // in `lib/theme-preference.tsx` and cannot stay false.
+  const ready = (fontsLoaded || fontError !== null) && themeHydrated;
 
-  useEffect(() => {
-    if (ready) void SplashScreen.hideAsync().catch(() => {});
-  }, [ready]);
+  const [splashDone, setSplashDone] = useState(false);
+  const handleSplashFinished = useCallback(() => setSplashDone(true), []);
 
-  // Returning null keeps the native splash on screen rather than flashing an
-  // empty themed view under it.
-  if (!ready) return null;
-
+  // v0.24.4: this used to `return null` until ready, which kept the bare native
+  // splash on screen and — now that readiness includes the theme — would have
+  // deadlocked, since `ThemePreferenceProvider` is what performs the read. The
+  // providers mount immediately and only the navigator waits; `components/splash.tsx`
+  // covers everything until it arrives, and hides the native splash itself once it
+  // has laid out.
   return (
     // v0.20.7: react-native-gesture-handler was a dependency but had no root view
     // anywhere — RNGH's own gestures (`GestureDetector`) are inert on Android without
@@ -101,14 +117,25 @@ export default function RootLayout() {
                   sheet raised from a screen header or a list row still covers the
                   whole screen instead of being clipped to its parent's box. */}
               <BottomSheetModalProvider>
-                <PairingGate>
-                  <Stack screenOptions={{ headerShown: false }} />
-                </PairingGate>
+                {/* The gate and the navigator still mount together — `PairingGate`
+                    renders a `<Redirect>`, which needs a navigator to redirect
+                    within. */}
+                {ready ? (
+                  <PairingGate>
+                    <Stack screenOptions={{ headerShown: false }} />
+                  </PairingGate>
+                ) : null}
               </BottomSheetModalProvider>
             </ThemeProvider>
           </QueryClientProvider>
         </ThemePreferenceProvider>
       </SafeAreaProvider>
+
+      {/* Outside every provider and last in the tree, so it covers the tab bar and
+          `PairingGate`'s spinner as well as the screens. */}
+      {splashDone ? null : (
+        <Splash ready={ready} fontsLoaded={fontsLoaded} onFinished={handleSplashFinished} />
+      )}
     </GestureHandlerRootView>
   );
 }

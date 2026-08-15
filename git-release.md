@@ -168,6 +168,18 @@ toolchain for `cargo test`); `release:android` also takes `--allow-debug-signing
   cert CN is `CN=Android Debug, O=Android`). If a prebuild is ever re-run, re-apply the
   conditional `signingConfigs.release` + release buildType wiring described above, same as
   re-pinning the ABI line.
+- **Splash screen — third of the same trap class (v0.24.4).** The splash lives in four
+  hand-edited native files: `res/values/styles.xml` (`Theme.App.SplashScreen`, parented to
+  androidx's `Theme.SplashScreen`), `res/values{,-night}/colors.xml`
+  (`splashscreen_background`), `MainActivity.kt` (`SplashScreenManager.registerOnActivity`
+  with `setTheme(R.style.AppTheme)` left commented out), and the vector drawables in
+  `res/drawable{,-night}/splashscreen_logo.xml`. Unlike the two traps above, `app.config.ts`
+  now carries an `expo-splash-screen` plugin entry that reproduces all of it, so a prebuild
+  *should* regenerate rather than regress — but it regenerates from
+  `apps/mobile/assets/splash/`, and it will delete `res/drawable-night/` and rewrite
+  `res/drawable/ic_launcher_background.xml` on the way. Symptom of a regression: a white
+  launch screen, or Expo's placeholder chevron instead of the Tesseract mark. That was the
+  state of this project from scaffold until v0.24.4.
 
 `.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` — no secrets
 required for that one.

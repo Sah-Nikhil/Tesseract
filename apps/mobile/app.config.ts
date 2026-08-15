@@ -11,6 +11,32 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: config.slug ?? 'tesseract-mobile',
   plugins: [
     ...(config.plugins ?? []),
+    // v0.24.4 — the splash. This entry does NOT configure the build we ship:
+    // `android/` is committed and hand-patched in this project (git-release.md's
+    // Gotchas), so the real configuration is the native files themselves —
+    // res/values{,-night}/colors.xml, res/values/styles.xml, MainActivity.kt and the
+    // two vector drawables copied from assets/splash/. It exists so that a future
+    // `expo prebuild --clean` regenerates the SAME splash instead of silently
+    // restoring Expo's white-ground placeholder, which is what it had been showing
+    // since the project was scaffolded. Change one, change the other.
+    //
+    // `drawable` (not `image`) because the mark is a vector: it stays crisp at every
+    // density and a palette change is a one-line edit rather than ten re-rendered
+    // PNGs. Taking this branch means the plugin copies the XML verbatim and ignores
+    // `imageWidth` — the 288dp canvas and 160dp mark are baked into the files.
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#f9f9f9', // --background, light  (packages/shared/src/tokens.ts)
+        dark: { backgroundColor: '#111111' }, // --background, dark
+        android: {
+          drawable: {
+            icon: './assets/splash/splashscreen_logo.xml',
+            darkIcon: './assets/splash/splashscreen_logo_night.xml',
+          },
+        },
+      },
+    ],
     // Allow cleartext HTTP so the sync client can reach the desktop over LAN/Tailscale
     // (http://, no TLS — ADR-0011 local-only, single-user). Debug manifests already
     // set this; release/main did not, so release builds silently failed every sync
