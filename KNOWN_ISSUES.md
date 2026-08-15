@@ -1337,7 +1337,7 @@ begins.
 | Reduce motion, cheaper | ✅ | The mark renders as **one** `TesseractMark` instead of three stacked layers — nothing is animating, so the split has no purpose and costs three views. Policy unchanged: no animation at all, shortened hold, `FADE_MS.reduced` of 0, no exit path waiting on a callback. The breath is gated on `reduceMotion` **explicitly** rather than left to `ReduceMotion.System` — an infinite `withRepeat` is where trusting the library is least safe, the same reason `SyncStatusDot`'s pulse branches. |
 | **Nothing here has been on a device** | 🔍 Needs verification | Release 0.9.1 shipped a desktop installer and **no APK**, so there is no build of this to install. It touches the Android manifest theme chain and `MainActivity.onCreate`: a wrong `Theme.App.SplashScreen` parent or a missing `registerOnActivity` fails at **launch**, not at compile. The layer split also makes the hand-off newly visible — if the drawables and `NATIVE_LAYERS` disagree, the failure is a pop at the exact moment the eye is on the mark. See `mobile_test.md` § v0.24.5. |
 
-## v0.24.6 — the splash stops assembling (unreleased — **nothing here has run either**)
+## v0.24.6 — the splash stops assembling (release 0.9.2 — **nothing here has run either**)
 
 Reverts v0.24.5's visual half back to v0.24.4, which is what release 0.9.0 shipped and
 what was found good in use. Keeps v0.24.5's launch-cost half untouched. v0.24.5 was
@@ -1356,4 +1356,25 @@ build.
 | The three deferred background jobs | ⚪ Kept from v0.24.5 | `runPipelineQueue`, `useSyncTrigger` and `checkOtaSilently` still gate on `splashDone`. This was the valuable half of v0.24.5 and it is independent of what the splash draws. |
 | Pointer events released at fade start | ⚪ Kept from v0.24.5 | Behaviour, not appearance. |
 | Why the reverted design is documented rather than deleted | ⚪ Deliberate | The argument for building the mark inward is a good story about the shape and a bad thing to watch. `components/splash.tsx`'s header and `apps/mobile/CLAUDE.md` both now carry the counter-argument, so the next pass reads it before rebuilding. |
-| **Nothing here has been on a device** | 🔍 Needs verification | Still no APK for v0.24.5 or v0.24.6. What this restores is the arrangement 0.9.0 shipped, so the risk is narrower than v0.24.5's — but four Android drawables and `splash.tsx` were still edited, and the failure mode is at **launch**, not at compile. One question by eye: does the mark hold perfectly still across the hand-off? See `mobile_test.md` § v0.24.6. |
+| **Nothing here has been on a device** | 🔍 Needs verification | Shipped in **release 0.9.2**, which — like 0.9.1 before it — is a desktop installer with **no APK**, so still no mobile build carries either v0.24.5 or v0.24.6. What this restores is the arrangement 0.9.0 shipped, so the risk is narrower than v0.24.5's — but four Android drawables and `splash.tsx` were still edited, and the failure mode is at **launch**, not at compile. One question by eye: does the mark hold perfectly still across the hand-off? See `mobile_test.md` § v0.24.6. |
+
+---
+
+## v0.24.7 — A card's height stops being a guess (desktop, in no release yet)
+
+`typecheck`/`lint:rust` green; cargo 381 (+1) / bun 130 / jest 179.
+**Not seen in the app** — but read that differently from v0.19.1's identical line. This
+pass changes six numbers and no rules, and its test is written against the CSS rather
+than against the constant it checks, which is the thing the previous three passes could
+not say.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **An image card hung out of the bottom of its box** | ✅ Fixed | User-reported with a screenshot. `nominal_card_h`'s image budget was 250 against a real card of `max-height: 260` picture plus a ~25px type row. `layout_box` uses that number for the row cursor **and** for the box's own height, so the shortfall came off the bottom of the box, not just off the gap between rows — and `ensure_box_fits`, which reads the same constant, could not grow its way out. Every nominal is now an upper bound derived from the stylesheet. |
+| **These constants track CSS and nothing in the build knows it** | 🟡 Permanent, documented | Rust cannot see `object-card.css`, `canvas-card.css` or `BookmarkCard.tsx`'s Tailwind classes. Each arm of `nominal_card_h` now names the file that draws it and `sync/config.rs` carries the arithmetic, but the enforcement is a comment. Change a card's markup without changing these and boxes quietly go back to clipping — a clean typecheck, a clean lint and a green suite the whole way. |
+| **Existing boxes stay too short until something touches them** | 🟡 Expected | `layout_box` runs on a membership change, a pin/unpin, a restore, or Sync's `materialize` — never on read and never on launch. So the box in the report keeps its stored height until a card is filed into or out of it, or Sync runs. No data is wrong; the stored `canvas_box_h` is just the old engine's answer. Run Sync, or drag one card in and out. |
+| **`normal` line-height is costed at ~1.35×, not measured** | ⚪ Documented | `global.css` sets no line-height anywhere (deliberate — see apps/desktop/CLAUDE.md), so every unstyled line box is Geist's own font metrics, which Rust has no way to read. 1.35 rounds past the ~1.2 those metrics actually produce. The slack is ~2px per card; the direction is the safe one. |
+| **The tightenings are the risky half, not the growth** | 🟡 Watch | pdf/video/voice_memo/task/contact went 100–150 → 84, on the ground that `.card-body` renders their title and nothing else (`snippetFor` returns "" for every type but note, `ObjectCard.tsx`). That is true today. Give any of those types a snippet, a thumbnail or a second row on the card and its box clips immediately — the growth cases would merely waste space. |
+| **A held card can still be overlapped by the grid** | 🔍 Open (unchanged from v0.19.1) | Unrelated to heights. Pinned cards are laid out *around* only in the sense that the box grows to contain them; the flowing grid does not route around their rectangles. Needs collision-aware packing. |
+| **A row is still as tall as its tallest card's *type*** | ⚪ Deliberate | One image in a row of notes makes the whole row 287 tall, which is the visible gap under the notes in the report's screenshot. That is the row model working, not a defect — and it is now honest about the image rather than 37px short of it. Per-card packing is a different feature. |
+| **Nothing verified in the running app** | 🔍 Needs verification | The suite settles the arithmetic and the new test settles that the arithmetic is checked against something other than itself. It cannot settle whether the boxes now *look* right, which is the only question this feature has ever failed on. `user_test.md` § v0.24.7. |

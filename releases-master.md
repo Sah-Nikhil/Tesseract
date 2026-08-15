@@ -17,7 +17,7 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.9.1** (2026-08-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Release version** | **0.9.2** (2026-08-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
 | **Working-tree version** | **v0.24.6** (v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
@@ -41,6 +41,7 @@ Which working-tree work is inside which build:
 | 0.8.3 | 2026-08-15 | v0.24.3, the Alt+1..6 rebind, the Search restyle, the OTA runtime-version fix |
 | 0.9.0 | 2026-08-15 | v0.25, v0.24.4 |
 | 0.9.1 | 2026-08-15 | v0.24.5 — **desktop installer only, no APK** |
+| 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — **desktop installer only, no APK** |
 
 Two consequences worth holding onto:
 
@@ -51,13 +52,14 @@ Two consequences worth holding onto:
 - **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
   each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
   `v0.8.2`, `v0.9.0` — plus the old `v0.1.x`–`v0.3.1` set. Local-only (mode **A**, tagged
-  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`.
-- **Consequence to know (checked 2026-08-15): the newest published GitHub Release is
-  `v0.9.0`, not `v0.9.1`.**
-  0.8.1, 0.8.3 and 0.9.1 exist in `releases/` on disk and nowhere else, so the auto-updater
-  (ADR-0018) has never offered them. If a mode-A build is meant to reach an installed copy,
-  the `gh release create` step in **A** is not optional — it is the whole distribution.
-  0.9.1 also shipped **no APK**, so the newest mobile artifact anywhere is 0.9.0's.
+  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`.
+- **Consequence to know (re-checked 2026-08-15): the newest published GitHub Release is
+  `v0.9.0` — two releases behind the working tree.** 0.8.1, 0.8.3, 0.9.1 and 0.9.2 exist in
+  `releases/` on disk and nowhere else, so the auto-updater (ADR-0018) has never offered
+  them. If a mode-A build is meant to reach an installed copy, the `gh release create` step
+  in **A** is not optional — it is the whole distribution. **0.9.1 and 0.9.2 also shipped no
+  APK at all**, so the newest mobile artifact anywhere is 0.9.0's, and every mobile change
+  since (v0.24.5, v0.24.6) is unrunnable until someone builds one.
 
 ---
 

@@ -24,7 +24,7 @@ Full detail and the fixed history stay in the source file.
 | **`attach_thumbnails` is opt-in per read path** | A fourth screen rendering `ContentRow` that forgets it gets glyphs and no error. |
 | **The spawn spiral is written twice, in two languages** | `lib/spawn.ts` and `commands/canvas.rs` share constants by comment only. |
 | **`titleFor` exists three times** (v0.18) | Drift risk, no guard. |
-| **The 480×360 box floor is duplicated** between Rust and `Board.tsx`. |
+| **A card's nominal height is a Rust constant that cannot see the CSS** (v0.24.7) | `nominal_card_h` is the only height box layout ever gets, and nothing in the build ties it to `object-card.css` / `BookmarkCard.tsx` / `CanvasCardBody.tsx`. Each arm cites the file that draws it — the citation *is* the contract. Change a card's markup and you must change the constant. |
 | **`sync_summary_line` duplicates `Board.tsx`'s toast wording, in Rust** | The test pins the Rust string against itself and cannot catch the drift. |
 | **The `collection_tag` `dedupe_key` digest must never change** (v0.20.6). |
 | **`--accent-subtle` == `--secondary` in dark** (v0.24.1) | Mobile routed around the collision. Any future surface needing "tinted vs neutral" in dark hits the same wall; fixing it is an ADR-0017 change touching both apps. |
@@ -58,9 +58,9 @@ These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
   real model failure end to end.
 - **v0.20.7 / v0.20.8** — the gesture-driven image viewer and the routing rewrite. Both
   have shipped and been used since, so they are not inert; the checklist is still unrun.
-- **v0.24.5 and v0.24.6** — the splash, both directions. No APK exists for either, and
-  v0.24.6 is not even committed. One question by eye: does the mark hold still across the
-  hand-off?
+- **v0.24.5 and v0.24.6** — the splash, both directions. Both shipped (0.9.1, 0.9.2) and
+  **neither release included an APK**, so no mobile build carries either. One question by
+  eye once one exists: does the mark hold still across the hand-off?
 - **The OTA fix** — proving it needs *two* releases, since there must be an install to
   update.
 - **The local-release `bun install` fix** — the next local release is the test.

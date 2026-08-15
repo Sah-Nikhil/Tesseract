@@ -43,6 +43,14 @@ time. The common shape: **no error, no warning, correct-looking code.**
 
 ## Desktop UI
 
+- **Changing a card's markup silently breaks box layout (v0.24.7).** `nominal_card_h` in
+  Rust is the only height the layout ever gets, and nothing in the build ties it to the CSS
+  that draws the card — each arm cites its file by comment, and that comment is the whole
+  contract. Under-estimating is not symmetrical with over-estimating: the same number sizes
+  the row cursor *and* the box, so a low figure makes the box itself too short and the last
+  row hangs out of the bottom. `MIN_BOX_W`/`MIN_BOX_H` are **not** `Board.tsx`'s
+  `BOX_W`/`BOX_H` and must not be re-synced to them — one is a floor, the other a creation
+  size.
 - **Six places decide how an Object opens** (`Board`, `CustomCanvas`, `Timeline`, `Search`,
   `Folders`, plus `App.tsx`'s Ctrl+K). A new openable type must be added to all six or it
   degrades silently behind that screen's fallback.

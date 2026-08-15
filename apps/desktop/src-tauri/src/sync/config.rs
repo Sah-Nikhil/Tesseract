@@ -139,11 +139,49 @@ pub const CARD_GAP: f64 = 20.0;
 /// about the same box is what KNOWN_ISSUES § v0.19 was about.
 pub const MAX_COLS: usize = 4;
 
+// --- v0.24.7: card heights, read off the CSS instead of guessed ---
+//
+// `commands::canvas::nominal_card_h` is how tall a box believes a card is, and it is
+// the only height the layout ever gets: a card's real height is content-driven, and
+// the DOM that knows it is in another process. v0.19.1 picked one number per Object
+// Type by eye and rounded *down* toward the cards, which is why an image card hung out
+// of the bottom of its box — the image alone is capped at 260px and the type row under
+// it is another 27.
+//
+// The constants below are upper bounds read off the stylesheet that draws each piece,
+// so the estimate can now only ever be too generous. A bound exists for all of them
+// because every element on a card is either `max-height`-capped or line-clamped. Text
+// at the browser's `normal` line-height is costed at ~1.35x its font size — nothing
+// sets a line-height (see apps/desktop/CLAUDE.md), so the true figure is Geist's own
+// metrics and this rounds past them.
+//
+// **These track CSS and nothing in the build ties the two together.** Changing
+// `object-card.css`, `canvas-card.css` or `BookmarkCard.tsx`'s classes means changing
+// these in the same session, or boxes quietly go back to clipping their contents.
+
+/// `.card-kind` — the type row every card carries, whatever its body: 11px text beside
+/// a 12px icon on one line, 5px padding above and below, 1px top border.
+pub const KIND_ROW_H: f64 = 27.0;
+/// `.card-body`'s 10px padding top and bottom, plus `.card-title` at 14px/1.3 clamped
+/// to 2 lines.
+pub const BODY_TITLE_H: f64 = 20.0 + 37.0;
+/// `.card-snippet`'s 4px margin plus 3 clamped lines at 12px. **Notes only** —
+/// `snippetFor` (ObjectCard.tsx) returns "" for every other Object Type.
+pub const BODY_SNIPPET_H: f64 = 4.0 + 49.0;
+
+/// A note card: the tallest thing `.card-body` can draw, and therefore the unit the
+/// box floor is expressed in.
+pub const NOMINAL_NOTE_H: f64 = BODY_TITLE_H + BODY_SNIPPET_H + KIND_ROW_H;
+
 /// The floor a box will not shrink below: one card's footprint plus the chrome. Small
 /// on purpose (v0.19.1) — the old 480x360 floor meant a box holding one note card was
 /// sized for four, which is most of what "bigger than its cards" meant.
+///
+/// v0.24.7: the height half is `NOMINAL_NOTE_H` rather than a second copy of the note
+/// height. The two were the same literal `120.0` in two files and had to agree, since
+/// this floor is defined as "room for one note".
 pub const MIN_BOX_W: f64 = CARD_W + 2.0 * BOX_PAD;
-pub const MIN_BOX_H: f64 = HEADER + 2.0 * BOX_PAD + 120.0;
+pub const MIN_BOX_H: f64 = HEADER + 2.0 * BOX_PAD + NOMINAL_NOTE_H;
 
 // --- v0.5 generative tail ---
 

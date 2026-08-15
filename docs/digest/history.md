@@ -65,6 +65,7 @@ a mistake in the code.
 | **2026-08-14** | OTA had been inert since it was "set up" — one missing manifest key, eight releases. |
 | **2026-08-15** | The local release path never ran `bun install`, so the APK was built against whatever `node_modules` happened to be there. |
 | **v0.24.4** | The launch screen was Expo's scaffold default — a white flash carrying somebody else's logo, and an Android-11-era theme chain a modern phone ignored entirely. Now it is the Tesseract mark, in both themes, from two vector drawables that are 168KB smaller than the five PNGs they replaced. |
+| **v0.24.7** | *"Why are cards still flowing out of their container boxes?"* — with a screenshot. Fourth pass over box layout, and the first that is arithmetic rather than judgement. `nominal_card_h` was one hand-guessed number per Object Type, rounded *toward* the cards; the same figure sizes the row cursor **and** the box, so under-estimating made the box itself too short and the last row hung out with nothing to catch it. Every nominal is now an upper bound derived from the stylesheet that draws it. Uncommitted. |
 | **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Neither has been on a device. |
 
 ## Not built

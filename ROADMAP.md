@@ -2323,3 +2323,65 @@ frame it replaced, and the still frame is free.
 - [ ] **Nothing on a device.** Still no APK for either v0.24.5 or this. The check is by
   eye and it is one question: does the mark hold perfectly still across the hand-off
   from the system splash to the JS one? See `mobile_test.md` § v0.24.6
+
+---
+
+## v0.24.7 — A card's height stops being a guess (2026-08-15, desktop)
+
+**User-reported, with a screenshot: "why are cards still flowing out of their container
+boxes?"** An image card at the bottom of a HACKERHUT box hung past the box's bottom
+edge. Fourth pass over box layout (v0.18.4, v0.19, v0.19.1, this) and the first one
+that is arithmetic rather than a judgement call — which is the only reason a green
+suite means anything here.
+
+### The cause
+`nominal_card_h` (`commands/canvas.rs`) is how tall a box believes a card is, and it is
+the only height the layout ever gets — a real card's height is content-driven and the
+DOM that knows it is in another process. v0.19.1 wrote one number per Object Type by
+eye and, correcting for "the box is way bigger than its cards", rounded them **toward**
+the cards. An image card is `max-height: 260` of picture plus a ~25px type row; it was
+budgeted 250.
+
+Under-estimating is not symmetrical with over-estimating. `layout_box` uses the same
+number twice — for the row cursor *and*, via `measure_members`, for the box's own
+height — so a low figure does not merely let one card overlap the row below it. It makes
+the box itself too short, and the last row hangs out of the bottom with nothing left to
+catch it. `ensure_box_fits`, the grow-only path, reads the same constant and so cannot
+rescue it either. There was no code path anywhere in the app that knew a card's real
+height.
+
+- [x] **Every nominal is now an upper bound derived from the stylesheet that draws it**,
+  not an estimate. A bound exists for all of them because every element on a card is
+  either `max-height`-capped or line-clamped — nothing on a card is unbounded
+- [x] **The arithmetic lives with the constants** in `sync/config.rs`: `KIND_ROW_H`
+  (the type row every card carries, whatever its body), `BODY_TITLE_H`,
+  `BODY_SNIPPET_H`, `NOMINAL_NOTE_H`. Text at the browser's `normal` line-height is
+  costed at ~1.35× its font size, since `global.css` deliberately sets none
+- [x] **Each arm of `nominal_card_h` cites the file that draws it** — `object-card.css`
+  for image and drawing, `BookmarkCard.tsx` for bookmark, `CanvasCardBody.tsx` for
+  custom canvas. Nothing in the build ties Rust to CSS, so the citation is the contract
+- [x] **The corrections, in both directions.** image 250 → 287 · bookmark 220 → 285 ·
+  custom_canvas 200 → 250 (its `n items` footer is *on top of* the type row, not
+  instead of it) · note 120 → 137 · canvas_drawing 200 → 177 · everything else
+  (pdf, video, voice_memo, task, contact, …) 100–150 → 84, because `.card-body` renders
+  their title and nothing else — `snippetFor` returns "" for every type but note
+- [x] **`MIN_BOX_H` stops being a second copy of the note height.** It is
+  `HEADER + 2·BOX_PAD + NOMINAL_NOTE_H`, since the floor is defined as "room for one
+  note". The same literal `120.0` previously lived in two files and had to agree
+- [x] **No schema change, no migration, no ADR.** ADR-0023's decision is untouched —
+  this corrects the constants its "nominal heights are a fiction" consequence named,
+  and that consequence is now bounded rather than open-ended. Recorded as a Revision on
+  the ADR
+
+### Verification
+- [x] `bun run lint:rust` (clippy `-D warnings`) clean; `bun run typecheck` clean both apps
+- [x] **690 tests pass** — cargo 381 (+1) / bun 130 / jest 179
+- [x] **The new test is proven non-vacuous.** `v0_24_7_a_card_never_hangs_out_of_the_
+  bottom_of_its_box` spells the real card heights out from the CSS instead of reading
+  `config`, precisely because every existing test was written in terms of
+  `nominal_card_h` and therefore agreed with it. Re-pointed at v0.19.1's image budget it
+  fails with *"an image card (285px from y=221) must fit inside a box 495 tall"*; with
+  the CSS-derived bound it passes. That check was run, not assumed
+- [ ] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
+  pass, so existing boxes keep their too-short height until something touches them.
+  See `user_test.md` § v0.24.7 — the check is the screenshot that started this

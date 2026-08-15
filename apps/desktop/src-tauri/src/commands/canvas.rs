@@ -592,22 +592,42 @@ pub fn set_collection_suggest_tags(
 /// ~110px tall, so every row wasted ~90px. Branching on the Object Type gets most of
 /// the way there for free, because the type is already in the row being laid out.
 ///
-/// Grounded in `object-card.css`: `.card-drawing` is a fixed 150px, `img.card-image`
-/// caps at 260, a bookmark adds a thumbnail + optional comment block, and a bare
-/// title+snippet+kind row lands near 110. Over-estimating by ~10px is fine (a gap);
-/// under-estimating clips the row below, so each of these rounds up.
+/// **v0.24.7: these are now upper bounds derived from the CSS, not estimates.**
+/// v0.19.1's numbers were picked by eye and rounded toward the cards, so the tall types
+/// were *under*-stated — an image card is `max-height: 260` of picture plus a 27px type
+/// row, and it was budgeted 250. The box's own height comes from these figures
+/// (`layout_box`'s row cursor and `measure_members` both), so a low estimate does not
+/// merely overlap the row below: it makes the box itself too short, and the last row
+/// hangs out of the bottom. That is what "cards flow out of their boxes" was.
+///
+/// Every card element is `max-height`-capped or line-clamped, so an exact ceiling
+/// exists for each type; the arithmetic and its ~1.35x `normal` line-height allowance
+/// live with the constants in `sync/config.rs`. Over-estimating costs a gap;
+/// under-estimating clips. **Each arm cites the file that draws it — change that file
+/// and change this.**
 fn nominal_card_h(kind: &str) -> f64 {
-    match kind {
-        "image" => 250.0,
-        "bookmark" => 220.0,
-        "canvas_drawing" | "custom_canvas" => 200.0,
-        "pdf" | "video" => 150.0,
-        "voice_memo" => 140.0,
-        "task" | "contact" => 100.0,
-        // note, idea, project, website, code_snippet, research_paper, and anything a
-        // later ADR-0004 revision adds.
-        _ => 120.0,
-    }
+    config::KIND_ROW_H
+        + match kind {
+            // object-card.css: `img.card-image` is `max-height: 260`, `object-fit:
+            // cover` at the card's fixed 240 width — so any source at least as tall as
+            // it is wide renders the full 260. An image card draws nothing else.
+            "image" => 260.0,
+            // BookmarkCard.tsx: a 120px thumbnail, `py-2.5`, the 2-line title, the host
+            // line, then the user's remark clamped to 3 lines at 12px/1.45 (v0.18.2).
+            "bookmark" => 120.0 + 20.0 + 37.0 + 20.0 + 61.0,
+            // CanvasCardBody.tsx: the title row, a `max-height: 160` cover image, and
+            // its own `n items` footer — which is on top of the type row, not instead
+            // of it, because `body` only replaces a card's middle (ObjectCard.tsx).
+            "custom_canvas" => 37.0 + 160.0 + 26.0,
+            // object-card.css: `.card-drawing` is a fixed 150px box.
+            "canvas_drawing" => 150.0,
+            // The only type `snippetFor` returns text for.
+            "note" => config::BODY_TITLE_H + config::BODY_SNIPPET_H,
+            // pdf, video, voice_memo, task, contact, idea, project, website,
+            // code_snippet, research_paper, and anything a later ADR-0004 revision
+            // adds: `.card-body` renders their title and nothing else.
+            _ => config::BODY_TITLE_H,
+        }
 }
 
 /// A Collection's box bounds, or `None` when it has no box yet (any of the four
@@ -2607,7 +2627,11 @@ mod tests {
         assert_eq!(pos_of(&v.conn, &obj), (600.0, 500.0), "grow-only must never re-position a card");
         let (w, h) = box_wh(&v.conn, "c1");
         assert_eq!(w, 600.0 + config::CARD_W + config::BOX_PAD, "wide enough to contain it");
-        assert_eq!(h, 500.0 + 120.0 + config::BOX_PAD, "and tall enough, at the note's nominal height");
+        assert_eq!(
+            h,
+            500.0 + config::NOMINAL_NOTE_H + config::BOX_PAD,
+            "and tall enough, at the note's nominal height"
+        );
     }
 
     /// A member with no canvas position at all contributes nothing to sizing — there
@@ -2646,10 +2670,13 @@ mod tests {
         ensure_box_fits(&v.conn, "c1").unwrap();
 
         let (w, h) = box_wh(&v.conn, "c1");
-        // v0.19.1: the card's own footprint (240 wide, 120 nominal tall for a note),
-        // not a 300x200 Sync cell.
+        // v0.19.1: the card's own footprint (240 wide, one note's nominal height), not
+        // a 300x200 Sync cell.
         assert!(w >= 500.0 + config::CARD_W, "box must widen to enclose the far pinned member");
-        assert!(h >= 700.0 + 120.0, "box must heighten to enclose the far pinned member");
+        assert!(
+            h >= 700.0 + config::NOMINAL_NOTE_H,
+            "box must heighten to enclose the far pinned member"
+        );
     }
 
     #[test]
@@ -2863,10 +2890,10 @@ mod tests {
         fill_box(&v.conn, "c1", 1);
 
         let (w, h) = box_wh(&v.conn, "c1");
-        // One note card: 240 + padding either side, and 120 of nominal height under
-        // the header. The old engine sized this box 480x360.
+        // One note card: 240 + padding either side, and one note's nominal height
+        // under the header. The old engine sized this box 480x360.
         assert_eq!(w, config::CARD_W + 2.0 * config::BOX_PAD);
-        assert_eq!(h, config::HEADER + 2.0 * config::BOX_PAD + 120.0);
+        assert_eq!(h, config::HEADER + 2.0 * config::BOX_PAD + config::NOMINAL_NOTE_H);
         assert!(w < 480.0 && h < 360.0, "must be smaller than the old fixed floor");
     }
 
@@ -2903,6 +2930,53 @@ mod tests {
         assign_to_collection_core(&v.conn, &img, Some("c1")).unwrap();
         let mixed_h = box_wh(&v.conn, "c1").1;
         assert!(mixed_h > notes_h, "an image card makes its row taller ({notes_h} -> {mixed_h})");
+    }
+
+    /// v0.24.7: the box's own bottom edge has to clear the tallest card in its last
+    /// row, and its rows have to clear each other.
+    ///
+    /// The two heights below are spelled out from the stylesheets rather than read from
+    /// `config`, and that is the entire point of this test: v0.19.1's numbers were too
+    /// small, and every test written in terms of `nominal_card_h` agreed with them
+    /// because they were the same number. This one fails if the budget is ever lowered
+    /// back toward the cards. If a CSS change makes it fail *legitimately*, the fix is
+    /// to raise `config`'s constants and these literals together — never to relax the
+    /// assertion.
+    #[test]
+    fn v0_24_7_a_card_never_hangs_out_of_the_bottom_of_its_box() {
+        // object-card.css: `img.card-image` is `max-height: 260`, and `.card-kind` is a
+        // 12px icon beside 11px text (~14px line box at the `normal` line-height
+        // global.css leaves in place), 5px padding above and below, 1px top border.
+        const REAL_IMAGE_CARD_H: f64 = 260.0 + 25.0;
+        // `.card-body`'s 10px padding twice, `.card-title` at 14px/1.3 clamped to two
+        // lines, `.card-snippet`'s 4px margin plus three 12px lines, then `.card-kind`.
+        const REAL_NOTE_CARD_H: f64 = 20.0 + 37.0 + 4.0 + 49.0 + 25.0;
+
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 480.0, 360.0);
+
+        // Four notes fill the first row; the image wraps onto the last row alone —
+        // which is exactly the arrangement that was hanging out of the box.
+        let notes = fill_box(&v.conn, "c1", config::MAX_COLS);
+        let img = make_object(&v.conn, "image", "a portrait photo");
+        assign_to_collection_core(&v.conn, &img, Some("c1")).unwrap();
+
+        let (_, box_h) = box_wh(&v.conn, "c1");
+        let img_y = pos_of(&v.conn, &img).1;
+        let note_y = pos_of(&v.conn, &notes[0]).1;
+
+        assert!(img_y > note_y, "the image wrapped to its own row");
+        assert!(
+            note_y + REAL_NOTE_CARD_H <= img_y,
+            "a full note card ({REAL_NOTE_CARD_H}px from y={note_y}) must not reach into \
+             the row below it at y={img_y}"
+        );
+        assert!(
+            img_y + REAL_IMAGE_CARD_H <= box_h,
+            "an image card ({REAL_IMAGE_CARD_H}px from y={img_y}) must fit inside a box \
+             {box_h} tall"
+        );
     }
 
     #[test]
@@ -3038,7 +3112,10 @@ mod tests {
 
         assert_eq!(pos_of(&v.conn, &ids[0]), (900.0, 700.0), "a pinned card is where you pinned it");
         let (w, h) = box_wh(&v.conn, "c1");
-        assert!(w >= 900.0 + config::CARD_W && h >= 700.0 + 120.0, "the box sizes around it");
+        assert!(
+            w >= 900.0 + config::CARD_W && h >= 700.0 + config::NOMINAL_NOTE_H,
+            "the box sizes around it"
+        );
     }
 
     #[test]

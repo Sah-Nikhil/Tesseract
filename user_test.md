@@ -1909,3 +1909,47 @@ navigation, and the Search screen was restyled with a proper combobox.
 15. **Right-click still behaves.** The dropdown no longer borrows `.ctx-menu`; confirm a
     right-click on a result card still opens the card menu, and that it opens **upward**
     when the card is near the bottom of the window.
+
+---
+
+## v0.24.7 — A card's height stops being a guess (2026-08-15, desktop)
+
+The report was a screenshot: an image card at the bottom of the HACKERHUT box hanging
+past the box's bottom edge. Boxes were sized from a per-type height budget that had been
+set by eye and rounded *toward* the cards; those budgets are now upper bounds read off
+the CSS. Six numbers changed and no rules did.
+
+**Read this before starting: a box only re-lays out when its membership changes, when a
+card is pinned or unpinned, when one is restored from Trash, or when Sync runs.** None
+of that happens on launch. So opening the app and looking at HACKERHUT proves nothing —
+every existing box still holds the old engine's stored height until something touches
+it. Steps 1 and 2 exist to make that touch happen.
+
+1. **Open the Inbox and find the box from the report** (HACKERHUT, or any box holding a
+   portrait or square image card). Note that it still looks exactly as it did — that is
+   correct, not a failed fix.
+2. **Make it re-lay out.** Either drag one card out of the box and back in, or run Sync
+   from the toolbar. Either is enough.
+3. **The image card is now fully inside the box.** This is the whole test. Its bottom
+   edge, including the grey `image` type row under the picture, must sit clear of the
+   box's bottom border with a visible margin — not flush, and certainly not past it.
+4. **A tall image is the case that failed.** If every image in the box is wide and short
+   the bug never showed. Drop a portrait photo (taller than it is wide) into the box, let
+   it flow to the last row, and check the bottom edge again — the image itself renders at
+   its 260px cap in that case, which is exactly the shortfall.
+5. **A bookmark card with a thumbnail *and* a comment fits too.** Same check, different
+   budget (it was 220 against ~285). Paste a link with a remark into a box, wait for the
+   preview to fetch, and confirm the card's bottom clears the box.
+6. **A Custom Canvas card fits.** It carries two footers — its own `n items` line *and*
+   the generic type row — which is what the old 200 budget missed. File one into a box.
+7. **Nothing got dramatically taller.** The corrections went both ways: a box of notes
+   should be slightly taller than before, and a box of PDFs / tasks / contacts / voice
+   memos should be noticeably *shorter*, since those cards draw a title and nothing else.
+   If a box of tasks now looks mostly empty, that is a regression in the other direction
+   — say so.
+8. **An empty box is a little taller.** The floor is now "room for one note" at the
+   corrected note height, so a box you make and never fill sits at 288×225 rather than
+   288×208. Confirm it still reads as a comfortable drop target.
+9. **Nothing moved that shouldn't have.** A box keeps its top-left corner (D10) and a
+   pinned card keeps its exact spot. Pin a card inside a box, re-lay the box out via
+   step 2, and confirm both.

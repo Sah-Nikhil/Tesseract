@@ -5,7 +5,7 @@ copies for a human.** They are not canonical: they summarise, and a summary is a
 be wrong in a way `IMPLEMENTATION_PLAN.md` is not. When a digest and a source doc
 disagree, the source doc wins.
 
-Written 2026-08-15, against release **0.9.1** / working-tree **v0.24.6**.
+Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7** (uncommitted).
 
 | Read this | For |
 |---|---|
