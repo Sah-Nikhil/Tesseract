@@ -17,21 +17,47 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.6.0** | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.21** (next: v0.22) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.9.1** (2026-08-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.24.6** (v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
-working-tree version is the build-plan phase — `ROADMAP.md` §v0.6 is "Relationships &
-Knowledge Graph", which has nothing to do with the 0.6.0 build.
+working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
+which has nothing to do with the 0.9.x builds.
+
+**The working-tree counter is not even monotonic**, which is the other reason not to read
+one as the other: v0.25 was built and shipped *before* v0.24.4 and v0.24.5, because the
+v0.24 series is a visual pass that reopens whenever a screen is looked at. `ROADMAP.md`
+orders its sections by when they were written, and says so at each out-of-order one.
+
+Which working-tree work is inside which build:
+
+| Release | Date | Adds |
+|---|---|---|
+| 0.6.0 | 2026-08-02 | everything through v0.20.6 |
+| 0.7.0 | 2026-08-06 | v0.20.7, v0.20.8, v0.21, v0.21.1, the per-statement pull fix, type-aware ESLint |
+| 0.8.0 | 2026-08-13 | v0.21.2–v0.21.4, the tag-search fix, v0.24 |
+| 0.8.1 | 2026-08-13 | v0.24.1 |
+| 0.8.2 | 2026-08-14 | v0.24.2 |
+| 0.8.3 | 2026-08-15 | v0.24.3, the Alt+1..6 rebind, the Search restyle, the OTA runtime-version fix |
+| 0.9.0 | 2026-08-15 | v0.25, v0.24.4 |
+| 0.9.1 | 2026-08-15 | v0.24.5 — **desktop installer only, no APK** |
 
 Two consequences worth holding onto:
 
-- **`<version>` everywhere below is the release version.** `bun run bump 0.21.0` because
-  ROADMAP says v0.21 would jump the release counter by fifteen minors for no reason, and
-  `versionCode = major*1_000_000 + minor*1_000 + patch` (`scripts/bump-version.ts`) is
-  strictly increasing, so it cannot be walked back.
-- **A `v<version>` git tag names a release, not a phase.** Tags stop at `v0.3.1` because
-  every release since has gone out through mode **A**, which deliberately pushes no tag.
+- **`<version>` everywhere below is the release version.** Never `bun run bump 0.25.0`
+  because ROADMAP says v0.25 — that jumps the release counter by sixteen minors for no
+  reason, and `versionCode = major*1_000_000 + minor*1_000 + patch`
+  (`scripts/bump-version.ts`) is strictly increasing, so it cannot be walked back.
+- **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
+  each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
+  `v0.8.2`, `v0.9.0` — plus the old `v0.1.x`–`v0.3.1` set. Local-only (mode **A**, tagged
+  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`.
+- **Consequence to know (checked 2026-08-15): the newest published GitHub Release is
+  `v0.9.0`, not `v0.9.1`.**
+  0.8.1, 0.8.3 and 0.9.1 exist in `releases/` on disk and nowhere else, so the auto-updater
+  (ADR-0018) has never offered them. If a mode-A build is meant to reach an installed copy,
+  the `gh release create` step in **A** is not optional — it is the whole distribution.
+  0.9.1 also shipped **no APK**, so the newest mobile artifact anywhere is 0.9.0's.
 
 ---
 

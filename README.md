@@ -152,6 +152,16 @@ flowchart LR
 Capture on the phone works whether or not the laptop is on. Anything not yet delivered
 waits, and goes across the next time the two can see each other.
 
+Search works the same way round. The phone searches its own copy by keyword offline; ask
+it for a *meaning* match and it sends the laptop a few hundred bytes — the words you
+typed — and gets back a ranked list of ids, which it renders from rows it already has. No
+note content crosses the link, and no model runs on the phone. With the laptop asleep it
+falls back to its own keyword search and says so on screen.
+
+Pairing a phone is a QR code and an approval prompt: the code is single-use and lives for
+two minutes, the token it mints is stored only as a hash, and any phone can be revoked
+from the laptop afterwards.
+
 ---
 
 ## Status

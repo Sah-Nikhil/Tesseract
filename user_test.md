@@ -1821,3 +1821,91 @@ real gap in what keyword search could see, so both halves need clicking through.
 7. **Search history still records.** After the searches above, click into the empty search box
    — the recent-queries dropdown must list them. It is written inside the callback that this
    bug was dropping, so an empty dropdown means the fix did not take.
+
+## v0.24.3 — semantic search stops returning the whole vault (2026-08-14, desktop)
+
+The vector half of search had no relevance predicate at all, so every embedded Object
+entered the ranking for every query — the right answer was always first, with the rest of
+the Vault stapled underneath it. The fix is a distance ceiling
+(`VECTOR_MAX_DISTANCE = 0.55`, swept on the real Vault). What matters here is that the
+ceiling **cuts noise without costing you a real hit**, so most of this is judging results,
+not checking a control.
+
+1. **The reported bug is gone.** Search something specific — a phrase from one note.
+   The result list must be *short*. Before this it returned every embedded Object in the
+   Vault whatever you typed; the tell was a results count equal to your Object count.
+2. **A description beats a category word.** Search `application`, then search a sentence
+   describing what you actually want (`mobile app tags and folders`). The second must give
+   a visibly better list. This is expected, not a bug: a one-word category query lands near
+   the corpus centroid and every document is equidistant from it.
+3. **An exact match always survives.** Pick a distinctive literal word from a note's body
+   and search it. It must come back **even if** semantic ranking contributes nothing —
+   keyword and tag matching are deliberately not gated by the ceiling. If a literal match
+   ever disappears, the ceiling has been wired somewhere it must not be.
+4. **A tag-only match still works** (v0.22's tag list feeds the same fuse). Search a tag
+   name that appears nowhere in the Object's text.
+5. **Nothing relevant went missing.** This is the one that needs your judgement. Run three
+   or four queries you know the right answers to, and check the *bottom* of each list — the
+   failure mode of a too-tight threshold is a good result quietly absent, not an error.
+   If you suspect it, re-run with the dev build and `TESSERACT_SEARCH_MAX_DISTANCE` raised
+   (dev-only, `#[cfg(debug_assertions)]`), and **read the titles beside the distances** —
+   the first sweep set 0.47 by reading bare numbers and threw away the relevant band.
+6. **Re-sweeping is a real task, not a knob.** If the Vault's character changes a lot
+   (many more Objects, or a different kind of content), the 0.55 was measured on a
+   36-Object Vault and should be re-measured. Record what you saw in `ROADMAP.md` § v0.24.3.
+
+---
+
+## Alt rebind + Search restyle (2026-08-14/15, desktop, release 0.8.3)
+
+Two unrelated changes that shipped together. The keymap default moved off `Ctrl` for
+navigation, and the Search screen was restyled with a proper combobox.
+
+### The Alt rebind
+
+1. **`Alt+1` … `Alt+6`** from the Board — Inbox / Notes / Folders / Timeline / Insights /
+   Trash in turn. Each must land, and the left rail's active highlight must follow exactly
+   as it does on a click.
+2. **`Ctrl+,`** still opens Settings and **`Ctrl+K`** still opens the search popup —
+   neither moved.
+3. **An existing rebind is untouched.** Bindings are stored overrides-only, so if you had
+   pinned `Ctrl+1` yourself it must still work and the new default must not have replaced
+   it. Settings → Keyboard shows what is actually in force.
+4. **Reset restores the new defaults.** Settings → Keyboard → reset a nav row, confirm it
+   comes back as `Alt+N`, not `Ctrl+N`.
+5. **`Ctrl+Q` is now bindable.** In Settings → Keyboard, try assigning `Ctrl+Q` to
+   something — it must be accepted rather than rejected as reserved. `Ctrl+W`, `Alt+F4`
+   and the editing combos must still be refused.
+6. **Alt does not fight the app.** With the cursor inside the note editor, press `Alt+2` —
+   it must navigate (nav actions are `allowInEditable`), and it must not open a browser
+   menu or drop a character into the note.
+
+### The Search restyle
+
+7. **Recent searches, by mouse.** Click into the empty search box — the dropdown appears
+   anchored **to the input** (not at the pointer), with a "Recent searches" caption.
+   Clicking a row runs it.
+8. **Recent searches, by keyboard — this is the part nothing else covers.** Focus the box,
+   press **↓** to walk the list (the highlighted row must move), **Enter** to run the
+   highlighted one, and **Escape** to close without running. Check the highlight tracks
+   properly when you pass the end of the list.
+9. **Clear the query.** The ✕ inside the field clears it and returns you to the idle
+   "Search the Vault" empty state.
+10. **The two empty states differ.** A query with no matches says *No matches for "…"*;
+    having never searched says *Search the Vault*. With filters applied, the no-match state
+    must also offer **Clear filters**, and that button must actually re-run the search.
+11. **The result summary reads correctly.** Under the box: the count, the query, and — when
+    they apply — "top N staged" and "capped at N". It is an `aria-live` region, so it
+    should update as results arrive rather than sitting stale.
+12. **Board / List toggle** switches layout and keeps the same results.
+13. **File as Collection** is disabled with nothing selected, and its badge shows the count
+    you have included.
+14. **The degraded-mode banner.** Only visible with **no text-embedding model installed**,
+    which is why daily use never shows it. Settings → Models has a Delete per model, so the
+    honest way to force it is to delete the text-embedding model and search — a warn-toned
+    line must say results are keyword-only, and the search must still return keyword hits
+    rather than erroring. **You then have to re-download it**, so do this last, or check it
+    on a fresh Vault before the first download instead.
+15. **Right-click still behaves.** The dropdown no longer borrows `.ctx-menu`; confirm a
+    right-click on a result card still opens the card menu, and that it opens **upward**
+    when the card is near the bottom of the window.

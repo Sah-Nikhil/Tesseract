@@ -1,0 +1,75 @@
+# History — every version in a line or two
+
+Condensed from `ROADMAP.md` (2,200+ lines). Sections there are ordered by when they were
+*written*, which is why v0.24.4 and v0.24.5 sit after v0.25. Everything below is built
+unless marked otherwise.
+
+## The main line
+
+| Version | What it did |
+|---|---|
+| **v0.1** Foundations | Tauri + React scaffold, SQLite schema, `sqlite-vec` wired, Object CRUD. |
+| **v0.2** Note-taking | A rich-text editor good enough to use instead of Apple Notes, before Canvas or AI existed. |
+| **v0.3** Canvas + Inbox | Spatial capture. Excalidraw-as-Inbox was tried and rejected mid-phase — the Inbox became a custom DOM board, and Excalidraw retreated to the Drawing editor. |
+| **v0.4** Sync core | The Sync button, on embeddings plus classical ML only — no generative model (ADR-0008). |
+| **v0.5** Generative layer | Sync's output starts reading as intelligent: names, titles, summaries, tags. |
+| **v0.6** Relationships | Typed edges via wikilinks and a picker. Connector arrows deferred with v0.3's Excalidraw bridge. |
+| **v0.7** Insights | The background suggester, structurally separate from Sync's mutation path (ADR-0003). Plus v0.7.5's SigLIP2 image embeddings. |
+| **v0.8** Filing system | The Folder/Tag view — a second rendering of the same Collections. |
+| **v0.8.5** Trash | Deletion becomes recoverable: 15 days, restore, purge, tombstones (ADR-0014). |
+| **v0.9** Search & Timeline | Hybrid keyword + vector search, the ephemeral results board, date-bucketed Timeline. **The vector half shipped with no distance ceiling here — not caught until v0.24.3.** |
+| **v0.10** Desktop backend | The REST surface the phone would later call, the job queue's visible counters, backup-to-SSD, Tailscale + LAN. |
+| **v0.11** Mobile | A working Android app: Capture Stream and the core views. |
+| **v0.12** Voice memos | The feature that started the project — record, transcribe on-device, draft a title, push. |
+| **v0.13** Markdown & Obsidian | Notes storable as markdown; a whole Obsidian vault imported with folders, tags, wikilinks and images intact. |
+| **v0.14** Grounded categorization | Stops imports and tagging producing per-note guesses: frontmatter keys become tags, loose images become Objects. |
+| **v0.15 – v0.16** (interstitials) | Sync reliability, image preview, tag quality, repo-wide lint, CI speed, box auto-grow, then keyboard shortcuts, global paste-to-Inbox and undo. Recorded as blockquotes inside the v0.14 section. |
+| **v0.17** Custom Canvas | A named board that is itself an Object, whose contents stay real Objects and which Sync never touches (ADR-0020). Sub-phase (b), the ink overlay, is still unbuilt — ADR-0021 is held for it. |
+| **v0.18** Memo View | A voice memo becomes readable on the desktop: transcript plus a shared audio transport. |
+| **v0.19** Box layout (ADR-0023) | A box owns its own layout. **Took three attempts** — v0.18.4, v0.19 and v0.19.1 — each with a green suite. |
+| **v0.20** Quick Open | The Folder view gets a root state and a user-ordered shelf of Collections. Access, never a claim on data. |
+| **v0.21** Pairing (ADR-0032) | The QR carries a single-use Pairing Code, not a token; a phone becomes a revocable `devices` row; `POST /pair` blocks on a desktop Approve. |
+| **v0.24** One warm light (ADR-0036) | The mobile visual system: ten primitives, six tokens, Switzer, one bloom per screen. IA untouched. |
+| **v0.25** Remote semantic search (ADR-0037) | The phone sends a query and gets ranked ids back; the ranking runs on the desktop. Refused over the cleartext LAN fallback, by both sides. |
+
+## The fixes that earned their own section
+
+Most of these were reported from real use, and most were one wrong assumption rather than
+a mistake in the code.
+
+| | |
+|---|---|
+| **v0.18.3** | Ctrl+V on a link you already have creates nothing; new cards stop stacking. |
+| **v0.18.4** | Boxes shrink when members leave — the missing inverse of auto-grow. |
+| **v0.19.2** | Mobile composer, and a recorder that can pause without starting a second recording. |
+| **v0.19.3** | Sync state becomes a dot instead of a permanently-parked red banner. |
+| **v0.19.4** (ADR-0024) | *"Moving an object means it is never synced again."* `objects.pinned` was answering two questions with one bit. |
+| **v0.19.5** (ADR-0025) | *Sync had been blind to two thirds of the vault for ten days, returning `Ok` at every layer.* Two stacked bugs: a `vec0` table that silently ignores conflict clauses, and one failed job aborting a whole drain. |
+| **v0.19.6** | Everything was getting the same tags. EmbeddingGemma's common-mode component put the real signal *inside* the noise band; Sync now mean-centres before comparing. |
+| **v0.19.7** (ADR-0026) | Launch at startup, a tray icon, and close-to-tray — because since v0.10 the phone can only sync while this process lives. |
+| **v0.19.8** | A Canvas opens fitted to its own content instead of at a fixed coordinate. |
+| **v0.20.1** (ADR-0027) | A capture deleted on the desktop leaves a Deletion Marker in the phone's Stream instead of vanishing. |
+| **v0.20.2** (ADR-0028) | The phone's and the laptop's Folder views disagreed permanently: `?since=` filtered `modified_at`, and filing never bumps it. |
+| **v0.20.3** | An Object too long to embed. `-c` is not the bound — the physical batch is. Everything over ~2000 chars had been un-embeddable since v0.4. |
+| **v0.20.4** (ADR-0029) | A new card lands under the live content, not at the canvas origin it drifted away from days ago. |
+| **v0.20.5** (ADR-0030) | A failed job says why, unprompted. The follow-on from v0.20.3 and the more important half: that bug was invisible for days. |
+| **v0.20.6** (ADR-0031) | Filing stamps the Collection's name as a Tag, so a filing decision is visible to every Tag-shaped surface. |
+| **v0.20.7 / v0.20.8** | Tapping a photo — then anything — actually opens it on the phone. One wrong predicate (`isOpenable`) had disabled three screens at once. |
+| **2026-08-05** | The mobile pull stops paying per statement: ~10 auto-commits per Object became one transaction. |
+| **2026-08-06** | Type-aware ESLint across the repo — nothing had ever checked that a promise was awaited. |
+| **v0.21.2** | A 90-second memo took 5–10 minutes. The pipeline is timed now; measurement before tuning. |
+| **v0.21.3 / v0.21.4** | A tag you wrote no longer freezes the Object out of suggestions — and now actually helps file it. |
+| **2026-08-10** | Search stopped sitting on "Searching…" forever, and tag names became searchable at all. |
+| **v0.24.1 / v0.24.2** | Six fixes from the first hardware session (including a grey screen caused by importing `Easing` from the wrong package), then three centring defects with two root causes. |
+| **v0.24.3** | Semantic search stops returning the whole vault. There had been no relevance predicate since v0.9. |
+| **2026-08-14** | OTA had been inert since it was "set up" — one missing manifest key, eight releases. |
+| **2026-08-15** | The local release path never ran `bun install`, so the APK was built against whatever `node_modules` happened to be there. |
+| **v0.24.4** | The launch screen was Expo's scaffold default — a white flash carrying somebody else's logo, and an Android-11-era theme chain a modern phone ignored entirely. Now it is the Tesseract mark, in both themes, from two vector drawables that are 168KB smaller than the five PNGs they replaced. |
+| **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Neither has been on a device. |
+
+## Not built
+
+- **v0.22** — encrypted transport (ADR-0033 reserved), planned in full.
+- **v0.23** — a mobile draft is a title, not an enrichment (ADR-0034 reserved), planned in full.
+- **v1.0** — polish. Has no tests because it does not exist.
+- **v0.17 sub-phase (b)** — the ink overlay (ADR-0021 reserved).

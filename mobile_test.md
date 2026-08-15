@@ -1161,3 +1161,77 @@ Accessibility → **Remove animations**, then cold-start.
 - [ ] Scroll the Stream immediately after the splash. Any jank in the first second is
       the deferred work landing — if it is bad, the fix is staggering those three, not
       putting them back on the launch path.
+
+---
+
+# v0.24.6 — The splash stops assembling
+
+**Supersedes § v0.24.5 entirely — do not run that section.** The layered assembly was
+reverted; the splash is v0.24.4's still frame again. Everything under § v0.24.5's
+"Launch cost" heading is still live, though, because that half was kept — run it from
+here rather than from there.
+
+Needs a fresh APK. Neither v0.24.5 nor this has ever been on a phone.
+
+## 1. The hand-off is the whole test
+
+Cold-start from the launcher (force-stop first — a warm start skips the native splash
+and tests nothing).
+
+- [ ] The system splash shows the **complete** mark: outer hexagon, middle cube, inner
+      cube, and the fine web of edges between them. If you see a hexagon with one cube
+      in it and nothing else, the drawables did not revert — check all four files.
+- [ ] At the hand-off to the JS splash the mark **does not move, resize, flicker, or
+      gain a part**. This is the one thing that can be wrong. Watch the mark, not the
+      screen; a jump here is `MARK_DP` disagreeing with the drawable's `0.4507` scale.
+- [ ] Nothing arrives *on* the mark after it is first drawn. No inner cube settling in,
+      no web lighting up. If anything assembles, `components/splash.tsx` did not revert.
+- [ ] The warm bloom comes up **behind** the mark, and the wordmark fades in under it.
+      Those two are the only things that animate.
+- [ ] "TESSERACT" is small, tracked, and sits below the mark without shifting it.
+- [ ] **"TESSERACT" is actually legible, not a ghost.** This is the v0.24.6 fix and it
+      is the one that needs a *cold* start to test — force-stop, then launch. Before the
+      fix the wordmark's fade-in and the splash's fade-out were triggered by the same
+      signal, so on a cold start the name appeared at about a third opacity and died
+      with the overlay. It should now reach full strength and sit there for a clear beat
+      before anything begins to fade.
+- [ ] **Once it is up, it stays up** until the whole splash fades as one. It must never
+      fade out on its own, and never flicker.
+- [ ] **The splash still leaves promptly on a cold start.** The wordmark gate is a floor,
+      not a delay — but if a cold start now feels noticeably longer than 0.9.0's, say so:
+      the beat in `WORD_DWELL_MS` is the knob.
+- [ ] **Airplane mode + first launch after install** — the slowest font/theme path there
+      is. Same two checks. If the name still ghosts here, the dwell is too short.
+- [ ] Repeat in **dark mode and light mode**. The night drawable is a separate file and
+      was reverted separately; a light-mode-only regression is exactly what that would
+      look like.
+
+## 2. It leaves
+
+- [ ] The splash goes within roughly a second on a warm start, longer on a cold one, and
+      the app underneath is the Stream.
+- [ ] It always leaves. If it ever sits past ~6s the backstop is the only thing that
+      saved it — that is a bug, not a pass.
+- [ ] Tapping during the fade does not land on the splash.
+
+## 3. Reduce motion
+
+Accessibility → **Remove animations**, then cold-start.
+
+- [ ] The complete mark, held still, then a cut. No bloom rising, no wordmark fade.
+- [ ] Holds briefly, then cuts. Interactive the instant it goes.
+- [ ] Does not hang.
+
+## 4. Launch cost (kept from v0.24.5 — still needs checking)
+
+- [ ] **Time a cold start** against the 0.9.0 APK if you still have it. Same or faster,
+      never slower.
+- [ ] **A relaunch with un-transcribed memos pending is the case that matters.**
+      `runPipelineQueue` must start model inference *after* the splash leaves, not
+      during it.
+- [ ] Confirm the deferred jobs actually run: a memo left mid-pipeline transcribes
+      shortly after the app appears, and the sync dot goes blue within a second or two.
+      If they never run the gate is stuck — `splashDone` is set by `splash.tsx`'s
+      `onFinished` and by its 6s backstop.
+- [ ] Scroll the Stream immediately after the splash. Jank in the first second is the
+      deferred work landing; the fix is staggering those three, not putting them back.

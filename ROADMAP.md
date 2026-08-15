@@ -2163,10 +2163,17 @@ app, reproduces that frame exactly, and adds what the system splash cannot.
 
 ## v0.24.5 — The splash assembles (2026-08-15, mobile)
 
-**Amends v0.24.4, which shipped in release 0.9.0.** Two of that section's claims are
-now false and are corrected here: the native drawables no longer carry the whole mark,
-and "the mark does not jump at hand-off" is no longer the check — the hand-off is
-where the animation begins.
+> **⚠️ The visual half of this section was reverted by v0.24.6 (below) and never shipped
+> as an APK.** Every item about the layer split, the assembly, the bloom height, the
+> breath and the shortened hold is **no longer true of the code** — `ui/tesseract-mark.tsx`
+> draws the whole mark again and the drawables carry all four paths. What survives is the
+> cost half: the three background jobs off the launch path, and pointer events released at
+> fade start. Read v0.24.6 for why, and don't re-derive the split.
+
+**Amended v0.24.4, which shipped in release 0.9.0.** Two of that section's claims were
+made false here: the native drawables no longer carried the whole mark, and "the mark
+does not jump at hand-off" stopped being the check — the hand-off became where the
+animation began. **v0.24.6 put both back.**
 
 v0.24.4 fixed a launch screen that was Expo's scaffold default. This is the pass that
 asks whether the result belongs to the app it opens, and whether it costs anything.
@@ -2241,3 +2248,78 @@ drawn without un-drawing it first. So the two were split along the shape's own s
 - [ ] **Still nothing on a device.** The layer split makes the hand-off newly visible:
   if `NATIVE_LAYERS` and the drawables disagree, the failure is a pop at the exact
   moment the eye is on the mark. See `mobile_test.md` § v0.24.5
+
+## v0.24.6 — The splash stops assembling (2026-08-15, mobile)
+
+**Reverts v0.24.5's visual half. Keeps its cost half.** v0.24.5 was never shipped as an
+APK — release 0.9.1 was a desktop installer only — so this un-does a design that reached
+exactly one pair of eyes, on a local build, which is the cheapest place for it to fail.
+
+### Why it lost
+The layer split was internally coherent and wrong about the medium. The native frame is
+on screen long enough to be *read as the logo*, not as a first act. So the launch
+presented a bare cube-in-a-hexagon, held it, and then sprouted an inner cube and a web
+of edges — which reads as a logo finishing loading, not as a logo assembling. A splash
+gets about 400ms of attention and a gesture that needs a second to make sense has
+nowhere to happen. "Build it inward, connections last" is a good story about the mark
+and a bad thing to watch.
+
+Nothing here is a defect report against v0.24.5's engineering. The animation was cheap,
+correct, UI-thread-driven and accessible. It was simply worse to look at than the still
+frame it replaced, and the still frame is free.
+
+- [x] **The native drawables carry the complete mark again** — web, outer hexagon,
+  middle cube, inner cube. All four files (`assets/splash/` ×2 and the
+  `res/drawable{,-night}/` ×2 they are copied to) restored to their v0.24.4 content
+- [x] **`ui/tesseract-mark.tsx` is whole-mark-only again.** `MarkLayer`, `LAYERS`,
+  `MARK_STACK`, `NATIVE_LAYERS`, `ASSEMBLED_LAYERS` and the `layers` prop are gone —
+  with the split reverted they had no caller, and a layer-addressable mark left lying
+  around is an invitation to re-derive the decision. **The two-file contract it enforced
+  is gone with it:** the drawables and the TS mark are once again the same shape, so
+  there is nothing to disagree about
+- [x] **`components/splash.tsx` restored to v0.24.4** — one `TesseractMark`, the bloom
+  rising behind it, the wordmark under it, and a hand-off whose job is to be invisible.
+  Hold back to 620/380ms, fade back to 300ms, bloom back to `Bloom`'s default height,
+  no breath, wordmark back to plain `variant="overline"`
+- [x] **The header comment now records why, not just what.** The revert is only durable
+  if the next pass reads the argument against the split before rebuilding it
+
+### The wordmark was racing the splash's exit (found while reverting)
+- [x] **A real bug in the v0.24.4 design, not in v0.24.5's.** The wordmark waits for
+  `fontsLoaded`; `_layout.tsx`'s `ready` is `(fontsLoaded || fontError) && themeHydrated`.
+  So on any launch where the four Switzer faces settle last — the normal cold start —
+  `fontsLoaded` flipping true started the wordmark's 340ms fade-IN at the same instant it
+  started the 300ms fade-OUT. The two opacities multiply: the name ghosted in at roughly
+  a third of full and died with the overlay. **It was never properly visible on the
+  launch it was written for**, and every improvement to launch speed made it worse
+- [x] **Fixed with a floor, not a delay.** `WORD_DWELL_MS` (fade + a 140ms beat at full
+  opacity) measured from the wordmark's *arrival*; the hold still runs from mount, so on
+  a launch where fonts were ready early this has long since elapsed and costs zero
+- [x] **The new gate carries its own escape.** `fontsLoaded` false while `ready` is true
+  means `_layout.tsx` saw a font error and there will be no wordmark — waiting anyway
+  would park every font-error launch on the 6s backstop, which is the one failure this
+  file refuses. The exit now has three gates and each has an out; `SAFETY_MS` still sits
+  under all three
+- [ ] **The native splash phase still has no wordmark, and that is unchanged.** The
+  drawable draws the mark only. Putting type in it means converting Switzer glyphs to
+  paths and risking Android's 192dp icon mask clipping anything below the 160dp mark —
+  open question, not a regression
+
+### Kept from v0.24.5 (none of it is visual)
+- [x] **The three background jobs stay off the launch path.** `runPipelineQueue`,
+  `useSyncTrigger` and `checkOtaSilently` still gate on `splashDone` (`app/_layout.tsx`,
+  `api/use-sync-trigger.ts`). This was the genuinely valuable half of v0.24.5 and it is
+  independent of what the splash draws
+- [x] **Pointer events are still released the moment the fade starts.** Behaviour, not
+  appearance — the app underneath is live by then
+
+### Verification
+- [x] `bun run --filter=@tesseract/mobile typecheck` clean
+- [x] `bun run --filter=@tesseract/mobile lint` clean — 0 errors (13 pre-existing
+  warnings, none in the touched files)
+- [x] 179 mobile jest tests pass. Note what that is worth here: the splash has no unit
+  test and cannot have a useful one, so a green suite means only that nothing else broke
+- [x] No remaining references to the removed layer API anywhere in `apps/mobile`
+- [ ] **Nothing on a device.** Still no APK for either v0.24.5 or this. The check is by
+  eye and it is one question: does the mark hold perfectly still across the hand-off
+  from the system splash to the JS one? See `mobile_test.md` § v0.24.6
