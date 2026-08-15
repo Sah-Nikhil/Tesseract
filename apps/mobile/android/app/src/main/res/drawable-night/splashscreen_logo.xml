@@ -3,24 +3,34 @@
 
   Source geometry: packages/shared/assets/logo-3cube-mono.svg. This file, its
   `splashscreen_logo.xml` twin, and `src/components/ui/tesseract-mark.tsx`
-  are three renderings of one shape and must change together. They cannot be one
-  file: react-native-svg cannot read an Android vector drawable, and the native
-  splash runs before React exists.
+  are renderings of one shape and must change together. They cannot be one file:
+  react-native-svg cannot read an Android vector drawable, and the native splash
+  runs before React exists.
 
-  Framing (this is the load-bearing part). The canvas is 288dp because that is the
-  region Android 12's splash API hands a `windowSplashScreenAnimatedIcon`, and it
-  is what `expo-splash-screen`'s plugin composes onto. The mark's own bounding box
-  is 309 x 355 units (±148.49 x / ±171.46 y from the source, plus half of the
-  widest stroke), so scaling by 160/355 = 0.4507 makes it exactly 160dp tall,
-  centred at 144,144. `tesseract-mark.tsx` frames the identical box into the same
-  160dp — that equality is the whole reason the hand-off from the native splash to
-  the JS one is invisible rather than a jump.
+  STAGE ONE, NOT THE WHOLE MARK. This draws the outer hexagon and the middle cube
+  and stops. `components/splash.tsx` brings the innermost cube and the web of
+  connecting edges in over the top once JS is running, so the hand-off from the
+  system splash to the JS one is where the animation starts rather than a seam to
+  disguise. Two layers is still the complete logo — a launch that never reaches JS
+  shows a finished thing, not a half-drawn one.
+
+  Which layers live here is mirrored by `NATIVE_LAYERS` in `tesseract-mark.tsx`.
+  **Change one and change the other in the same edit.** A disagreement is silent:
+  a layer that pops in at hand-off, or one that never arrives at all.
+
+  Framing (the load-bearing part). The canvas is 288dp because that is the region
+  Android 12's splash API hands a `windowSplashScreenAnimatedIcon`, and it is what
+  `expo-splash-screen`'s plugin composes onto. The mark's own bounding box is
+  309 x 355 units (the extreme vertices from the source, plus half the widest
+  stroke), so scaling by 160/355 = 0.4507 makes it exactly 160dp tall, centred at
+  144,144. `tesseract-mark.tsx` frames the identical box into the same 160dp — that
+  equality is the whole reason the hand-off is invisible rather than a jump.
 
   160dp also keeps the mark inside the 192dp circle Android may mask the splash
   icon to. Going bigger risks the edges being clipped on some OEM shells.
 
-  Colour is the `primary` token from packages/shared/src/tokens.ts, dark theme. It is
-  written literally because a resource XML cannot read a TS palette; if the
+  Colour is the `primary` token from packages/shared/src/tokens.ts, dark theme. It
+  is written literally because a resource XML cannot read a TS palette; if the
   palette moves, this moves with it (and so does values/colors.xml).
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -33,15 +43,6 @@
       android:translateY="144"
       android:scaleX="0.4507"
       android:scaleY="0.4507">
-    <!-- The fine web: the tesseract's projected edges. Deliberately near-invisible
-         at 1dp; it is what stops the mark reading as a plain hexagon. -->
-    <path
-        android:strokeColor="#ffe0c2"
-        android:strokeWidth="2.2"
-        android:strokeAlpha="0.9"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M-148.49,-85.73 L-83.16,-48.01 M0,-171.46 L0,-96.02 M148.49,-85.73 L83.16,-48.01 M148.49,85.73 L83.16,48.01 M0,171.46 L0,96.02 M-148.49,85.73 L-83.16,48.01 M-148.49,-85.73 L0,-96.02 M0,-171.46 L-83.16,-48.01 M0,-171.46 L83.16,-48.01 M148.49,-85.73 L0,-96.02 M148.49,-85.73 L83.16,48.01 M148.49,85.73 L83.16,-48.01 M148.49,85.73 L0,96.02 M0,171.46 L83.16,48.01 M0,171.46 L-83.16,48.01 M-148.49,85.73 L0,96.02 M-148.49,85.73 L-83.16,-48.01 M-148.49,-85.73 L-83.16,48.01 M0,-96.02 L0,-46.3 M0,96.02 L0,46.3 M83.16,48.01 L40.09,23.15 M-83.16,48.01 L-40.09,23.15" />
     <!-- Outer hexagon -->
     <path
         android:strokeColor="#ffe0c2"
@@ -56,12 +57,5 @@
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:pathData="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02" />
-    <!-- Inner cube -->
-    <path
-        android:strokeColor="#ffe0c2"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M-40.09,-23.15 L0,-46.3 M0,-46.3 L40.09,-23.15 M40.09,-23.15 L40.09,23.15 M40.09,23.15 L0,46.3 M0,46.3 L-40.09,23.15 M-40.09,23.15 L-40.09,-23.15 M0,0 L-40.09,-23.15 M0,0 L40.09,-23.15 M0,0 L0,46.3" />
   </group>
 </vector>

@@ -2160,3 +2160,84 @@ app, reproduces that frame exactly, and adds what the system splash cannot.
   touches the Android manifest theme chain and `MainActivity.onCreate`, so the first
   build is the test. A wrong `Theme.App.SplashScreen` parent or a missing
   `registerOnActivity` fails at *launch*, not at compile. See `mobile_test.md` § v0.24.4
+
+## v0.24.5 — The splash assembles (2026-08-15, mobile)
+
+**Amends v0.24.4, which shipped in release 0.9.0.** Two of that section's claims are
+now false and are corrected here: the native drawables no longer carry the whole mark,
+and "the mark does not jump at hand-off" is no longer the check — the hand-off is
+where the animation begins.
+
+v0.24.4 fixed a launch screen that was Expo's scaffold default. This is the pass that
+asks whether the result belongs to the app it opens, and whether it costs anything.
+
+### The gesture
+The mark is a hypercube projection: nested cubes plus the edges between them. A system
+splash cannot animate, and a JS splash cannot fade in a mark the system has already
+drawn without un-drawing it first. So the two were split along the shape's own seams.
+
+- [x] **The native drawables draw stage one only** — outer hexagon and middle cube.
+  That is still the complete logo, so a launch that never reaches JS shows a finished
+  thing rather than a fragment
+- [x] **`components/splash.tsx` completes the projection over it** — the innermost cube
+  settles in from 0.82 scale, then the web of connecting edges lights up, then the name.
+  Objects first, then what relates them, which is both the shape's logic and the
+  product's
+- [x] **`ui/tesseract-mark.tsx` became layer-addressable.** `NATIVE_LAYERS` /
+  `ASSEMBLED_LAYERS` name the split in TS; the drawables are the other half of the same
+  decision. **They can disagree silently** — a layer that pops at hand-off, or one that
+  never arrives — so `mobile_test.md` checks it by eye
+- [x] **The bloom rises with it**, and reaches the mark for the first time: `Bloom`'s
+  default 0.42 height is anchored for screens whose content is at the top, and at
+  centre-screen the ramp finished *above* the mark, leaving it in flat unlit ground
+  looking pasted on. 0.62 puts it in the lower falloff — lit from above, ground still
+  going dark below, which is the premise `ui/surface.tsx`'s lit top edge is built on.
+  Still one light, same component, same off-centre `cx`
+- [x] **A slow breath after the mark completes**, delayed past the assembly so it only
+  ever begins on a cold start — the case where you sit looking at a finished frame
+- [x] **The wordmark is `text-primary` dimmed to 0.55, not `text-muted-foreground`.**
+  muted-foreground is a neutral grey (#b4b4b4 dark); neutral grey under a cream mark
+  inside a warm bloom would be the only cold pixel on the screen
+
+### Cost, which was the other half of the question
+- [x] **Three background jobs came off the launch path** — `runPipelineQueue`
+  (on-device Whisper/Qwen inference), `useSyncTrigger`'s first sync, and
+  `checkOtaSilently`. All three fired on root mount, against font loading, the theme
+  read, the first screen's queries and the splash's own timers. None has a deadline.
+  They now wait for `splashDone`, which is ceilinged by the splash's 6s backstop.
+  **The symptom was never a stuttery animation** — reanimated runs the splash on the UI
+  thread, so a blocked JS thread could not touch the fade. It delayed `setLit` and the
+  hold timer: the splash *left late*, indistinguishable from a slow launch
+- [x] **The hold came down 620→500ms**, set to just outrun the assembly and nothing
+  else. It is bounded and self-cancelling by construction: the timer runs from mount
+  and the exit needs `ready && held`, so on a cold start it has already elapsed by the
+  time it is consulted and costs zero. It is only ever spent on a warm start
+- [x] **Pointer events released the moment the fade starts.** The app underneath is live
+  by then; holding them meant a screen that looked ready and ignored you
+- [x] **Everything is opacity or transform on the UI thread; every SVG is drawn once.**
+  Three 160dp SVG views plus one gradient, stacked so animating the inner cube does not
+  re-rasterise the hexagon around it. No new dependency — react-native-svg was already
+  on every screen via `ui/bloom.tsx`
+- [x] **Measured:** Android bundle unchanged at 7.5MB (the two new modules are ~6.4KB of
+  non-comment source). The v0.24.4 asset swap remains a **168KB APK reduction** — five
+  stock PNGs at 176,350 bytes replaced by two vector drawables at 7,834
+
+### Reduce motion
+- [x] **Unchanged in policy, cheaper in practice: the mark now renders as ONE
+  `TesseractMark` instead of three stacked layers.** Nothing is animating, so the split
+  has no purpose and costs three views. The rest stands — no animation at all, a
+  shortened hold, `FADE_MS.reduced` of 0 so the overlay cannot outlive a fade it never
+  ran, and no exit path that waits on an animation callback
+- [x] The breath is gated on `reduceMotion` explicitly rather than left to
+  `ReduceMotion.System` — an infinite `withRepeat` is where trusting the library is
+  least safe, the same reason `SyncStatusDot`'s pulse branches
+
+### Verification
+- [x] `bunx expo export --platform android` clean, typecheck and lint clean, 179 mobile
+  tests pass, the design detector reports nothing
+- [x] The four-frame sequence rendered offline from the same geometry the app uses, to
+  confirm the native frame reads as a finished logo on its own — **a picture of the
+  intent, not of the app**
+- [ ] **Still nothing on a device.** The layer split makes the hand-off newly visible:
+  if `NATIVE_LAYERS` and the drawables disagree, the failure is a pop at the exact
+  moment the eye is on the mark. See `mobile_test.md` § v0.24.5

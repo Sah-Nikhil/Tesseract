@@ -55,14 +55,22 @@ const FONTS = {
 // v0.12 D3: app-foreground is one of the pipeline queue's two trigger points (the
 // other is right after a recording, wired in the Capture Stream screen itself) —
 // this is what resumes an interrupted transcribe/mold after a relaunch.
-function usePipelineForegroundTrigger() {
+//
+// `enabled` (v0.24.4) holds it off the launch path. This queue can load a Whisper or
+// Qwen GGUF and run inference on it; it used to start the instant the root mounted,
+// which put on-device model work in contention with font loading, the first screen's
+// queries and the splash's own entrance. It has no deadline — the memo is already
+// saved, and D3 makes the whole thing resumable by construction — so it waits for the
+// launch to finish. Same argument for `useSyncTrigger` and `checkOtaSilently` below.
+function usePipelineForegroundTrigger(enabled: boolean) {
   useEffect(() => {
+    if (!enabled) return;
     void runPipelineQueue();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void runPipelineQueue();
     });
     return () => sub.remove();
-  }, []);
+  }, [enabled]);
 }
 
 export default function RootLayout() {
@@ -72,15 +80,6 @@ export default function RootLayout() {
   // without this a phone forced against its OS scheme launches in the wrong theme
   // and flips a few frames later. Waiting on it puts the flip behind the splash.
   const themeHydrated = useThemeHydrated();
-  usePipelineForegroundTrigger();
-  // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
-  // trigger — a capture made while the desktop was unreachable sat unpushed
-  // until the next capture happened to retry it.
-  useSyncTrigger();
-  // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
-  useEffect(() => {
-    void checkOtaSilently();
-  }, []);
 
   // `fontError` is treated as ready ON PURPOSE. A missing or corrupt font file
   // must not be able to hold the splash forever and brick the app — the whole
@@ -93,6 +92,31 @@ export default function RootLayout() {
 
   const [splashDone, setSplashDone] = useState(false);
   const handleSplashFinished = useCallback(() => setSplashDone(true), []);
+
+  // v0.24.4 — nothing heavy starts until the launch is over.
+  //
+  // These three all used to fire on mount: on-device transcription/molding, a full
+  // sync round-trip, and an OTA manifest fetch. None of them has a deadline and all
+  // three competed with the work that does — fonts, the theme read, the first
+  // screen's queries, and the splash's own entrance, whose `setLit` and hold timer
+  // are JS-thread work and so are exactly what a busy launch starves. Reanimated runs
+  // the animation itself on the UI thread, so a stalled JS thread would not have
+  // stuttered the fade; it would have *delayed the splash's departure*, which is
+  // worse and much harder to attribute.
+  //
+  // `splashDone` cannot hang: `components/splash.tsx` carries an unconditional 6s
+  // backstop, so this is a deferral with a ceiling, not a dependency.
+  usePipelineForegroundTrigger(splashDone);
+  // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
+  // trigger — a capture made while the desktop was unreachable sat unpushed
+  // until the next capture happened to retry it.
+  useSyncTrigger(splashDone);
+  // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
+  // "On launch" tolerates a second: the update it fetches is for the *next* start.
+  useEffect(() => {
+    if (!splashDone) return;
+    void checkOtaSilently();
+  }, [splashDone]);
 
   // v0.24.4: this used to `return null` until ready, which kept the bare native
   // splash on screen and — now that readiness includes the theme — would have

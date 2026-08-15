@@ -1092,3 +1092,72 @@ animation scales to *off*), then cold-start.
       you can see means `useThemeHydrated` is not being waited on.
 - [ ] Same in reverse (app Dark, OS Light).
 - [ ] Settings → System: splash and app agree throughout.
+
+---
+
+# v0.24.5 — The splash assembles
+
+> **Supersedes two checks in § v0.24.4.** That section says the native frame should be
+> the complete mark and that it "does not jump" at hand-off. Both are now wrong: the
+> native frame is deliberately partial, and the hand-off is where the animation starts.
+> Everything else in § v0.24.4 — the launch checks, the theme checks, the reduce-motion
+> hang check — still stands and should be run alongside this.
+>
+> Needs a **native** build: the drawables changed.
+
+## 1. Stage one, before JS
+
+Cold start and judge the very first frame.
+
+- [ ] **The mark is an outer hexagon with a cube inside it — and no more.** No fine web,
+      no innermost cube. If the whole mark is there, the drawables did not update.
+- [ ] It reads as a finished logo, not as something half-drawn. This is the frame anyone
+      who force-quits mid-launch is left with.
+
+## 2. The assembly (the thing worth watching)
+
+Watch the centre of the screen through the hand-off. Do this several times — it is
+under a second and the first run will be spent working out where to look.
+
+- [ ] **The hexagon and cube do not move, resize, flicker or double** as the native
+      splash gives way to the JS one. They are drawn twice, by two different renderers,
+      and are supposed to land on each other exactly.
+      *If they double or shift:* `MARK_DP` in `ui/tesseract-mark.tsx` and the `0.4507`
+      group scale in `assets/splash/splashscreen_logo.xml` have drifted apart.
+- [ ] **A third, smaller cube settles into the middle**, arriving slightly small and
+      growing to fit.
+- [ ] **Then the fine web of edges lights up** across the whole mark, connecting the
+      shells. It should be faint — hairlines, not structure.
+- [ ] **Nothing pops.** A layer appearing instantly instead of easing in means it is
+      being drawn by both halves at once — check `NATIVE_LAYERS` against the drawables.
+- [ ] The warm bloom comes up behind it and **actually reaches the mark** — the mark
+      should look lit from above, not like a shape sitting on flat black.
+- [ ] "TESSERACT" arrives last, warm cream and dim, **not grey**.
+- [ ] On a slow cold start, the finished mark **breathes** very slowly rather than
+      sitting frozen. On a fast warm start it should never start breathing at all.
+
+## 3. Reduce motion
+
+Accessibility → **Remove animations**, then cold-start.
+
+- [ ] The hexagon-and-cube frame is replaced by the **complete** mark immediately. A
+      state change, not an assembly — nothing eases.
+- [ ] Holds briefly, then cuts. Interactive the instant it goes.
+- [ ] Does not hang.
+
+## 4. Launch cost (the reason half of this exists)
+
+- [ ] **Time a cold start** against the previous build if you still have the 0.9.0 APK.
+      It should be the same or faster, never slower — the splash added a bounded hold,
+      and deferring the pipeline/sync/OTA jobs took more off the launch than the hold
+      put on.
+- [ ] **A relaunch with un-transcribed memos pending is the case that matters.** Before
+      this, `runPipelineQueue` started model inference during launch. The splash should
+      now leave on time and transcription should start *after* it, not during.
+- [ ] Confirm the deferred jobs actually run: a memo left mid-pipeline transcribes
+      shortly after the app appears, and the sync dot goes blue within a second or two.
+      If they never run, the gate is stuck — `splashDone` is set by
+      `components/splash.tsx`'s `onFinished` and by its 6s backstop.
+- [ ] Scroll the Stream immediately after the splash. Any jank in the first second is
+      the deferred work landing — if it is bad, the fix is staggering those three, not
+      putting them back on the launch path.

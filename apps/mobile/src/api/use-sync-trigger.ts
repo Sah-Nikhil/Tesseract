@@ -13,9 +13,18 @@ const SYNC_INTERVAL_MS = 60_000;
  * the Capture Stream screen itself. Failures are swallowed here: `needs_push`
  * rows simply wait for the next tick, and the Stream header's status line is
  * the surface that reports them.
+ *
+ * `enabled` (v0.24.4) keeps the launch sync off the launch path. A sync round-trip is
+ * network plus a transaction per page, and it used to fire the instant the root
+ * mounted — in contention with font loading, the first screen's queries and the
+ * splash's own timers. It has no deadline (that is the whole point of `needs_push`),
+ * so `app/_layout.tsx` holds it until the splash is gone. Passing `false` defers the
+ * interval and the AppState listener too, which is correct: neither can matter before
+ * the app is on screen, and both are wired the moment it flips.
  */
-export function useSyncTrigger() {
+export function useSyncTrigger(enabled = true) {
   useEffect(() => {
+    if (!enabled) return;
     const fire = () => void runSync().catch(() => {});
 
     fire();
@@ -37,5 +46,5 @@ export function useSyncTrigger() {
       sub.remove();
       if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [enabled]);
 }
