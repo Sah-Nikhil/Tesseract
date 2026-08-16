@@ -1,6 +1,15 @@
-import type { Attachment, Collection, ObjectSource, ObjectType, Tag, TesseractObject } from '@tesseract/shared';
+import type {
+  Attachment,
+  Collection,
+  ObjectSource,
+  ObjectType,
+  Tag,
+  TesseractObject,
+  TypeCount,
+} from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
 
+import { groupTypeCounts } from './collectionCounts';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, orderByIds } from './searchQuery';
@@ -797,6 +806,34 @@ export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
 
 export interface CollectionWithCount extends Collection {
   memberCount: number;
+  /** v0.24.8: what KINDS of thing are in here, for the folder tile's chips. Deliberately
+   *  not `@tesseract/shared`'s `CollectionSummary`, which also carries `tags:
+   *  TagCount[]` — the phone does not compute a per-Collection tag histogram, and a
+   *  type that promises one would be a lie the typecheck can't catch. */
+  typeCounts: TypeCount[];
+}
+
+/**
+ * v0.24.8: the type histogram for EVERY Collection in one query, rather than one query
+ * per folder. `COALESCE(…, '')` folds the unfiled Objects into a `''` bucket in the
+ * same pass, so the Unfiled tile gets chips without a second round trip.
+ *
+ * Same `deleted_at IS NULL` guard as `member_count` above, which is what makes the
+ * chips sum to the member count by construction — the reason neither app prints a
+ * total beside them (v0.20 D16 on the desktop, v0.24.8 D6 here).
+ */
+async function typeCountsByCollection(db: DB): Promise<Record<string, TypeCount[]>> {
+  const r = await db.execute(
+    "SELECT COALESCE(primary_collection_id, '') AS cid, type, COUNT(*) AS n " +
+      'FROM objects WHERE deleted_at IS NULL GROUP BY cid, type',
+  );
+  return groupTypeCounts(
+    r.rows.map((row) => ({
+      cid: row.cid as string,
+      type: row.type as ObjectType,
+      n: row.n as number,
+    })),
+  );
 }
 
 export async function listCollectionsWithCounts(db: DB): Promise<CollectionWithCount[]> {
@@ -804,7 +841,25 @@ export async function listCollectionsWithCounts(db: DB): Promise<CollectionWithC
     `SELECT c.*, (SELECT COUNT(*) FROM objects o WHERE o.primary_collection_id = c.id AND o.deleted_at IS NULL) as member_count ` +
       'FROM collections c ORDER BY (c.created_by != \'user\'), c.name',
   );
-  return r.rows.map((row) => ({ ...rowToCollection(row), memberCount: row.member_count as number }));
+  const byId = await typeCountsByCollection(db);
+  return r.rows.map((row) => {
+    const collection = rowToCollection(row);
+    return {
+      ...collection,
+      memberCount: row.member_count as number,
+      // A Collection with nothing in it has no histogram rows at all, so this is the
+      // empty case, not a missing one — the tile renders its "empty" chip from it.
+      typeCounts: byId[collection.id] ?? [],
+    };
+  });
+}
+
+/** v0.24.8: the same histogram for the Unfiled pseudo-folder — every Object with a NULL
+ *  `primary_collection_id`. Kept beside `unfiledCount`, which is unchanged and still
+ *  used for the tile's accessibility label. */
+export async function unfiledTypeCounts(db: DB): Promise<TypeCount[]> {
+  const byId = await typeCountsByCollection(db);
+  return byId[''] ?? [];
 }
 
 export async function unfiledCount(db: DB): Promise<number> {
