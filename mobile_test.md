@@ -1235,3 +1235,74 @@ Accessibility → **Remove animations**, then cold-start.
       `onFinished` and by its 6s backstop.
 - [ ] Scroll the Stream immediately after the splash. Jank in the first second is the
       deferred work landing; the fix is staggering those three, not putting them back.
+
+---
+
+# v0.24.8 — Browse's folders become a grid
+
+Needs a fresh APK. The newest one in the world is still release 0.9.0, so this stacks on
+top of v0.24.5 and v0.24.6, neither of which has run either.
+
+Nothing here is covered by the suite. The tests settle the chip arithmetic — the
+bucketing, the sort order, the overflow count — and nothing else: there is no
+render-test infrastructure in `apps/mobile` at all, so the layout, the drawn folder and
+both themes are eye checks or they are unchecked.
+
+## 1. The grid
+
+- [ ] Browse → Folders shows **two columns of folder tiles**, not a list of rows.
+- [ ] **An odd number of Collections does not stretch the last tile.** With three, five
+      or seven tiles the final one is the same width as every other and sits on the
+      left. This is the failure `flex: 1` would have caused and the one thing worth
+      counting.
+- [ ] **Unfiled is the first tile**, drawn with the in-tray glyph, and opens the same
+      unfiled list it always did.
+- [ ] A Collection the user made shows the **person** glyph; one Sync proposed shows the
+      **sparkles** glyph. Both were on the old rows — check the same folders still get
+      the same one.
+- [ ] Tapping a tile opens that Collection, and the member list inside is unchanged.
+- [ ] Press feedback: a tile depresses slightly under the finger, like every other
+      surface in the app.
+- [ ] **Rotate the phone.** The tiles re-measure to the new width; nothing is clipped and
+      no tile keeps its portrait width.
+
+## 2. The tiles themselves
+
+- [ ] The folder reads as a **folder** — the tab sits visibly *behind* the body, not
+      beside it or on top of it. If the tab looks lighter than the body, the two tokens
+      have been swapped.
+- [ ] The body catches the light on its **top edge only**, like every other raised thing
+      on screen.
+- [ ] A long folder name wraps to **two lines and then clips** — it must not push the
+      chips out of the tile.
+- [ ] **Chips match the laptop.** Open the same Collection's card on the desktop: same
+      type glyphs, same counts, same order. The two sides compute this histogram with
+      completely different code and nothing in the build ties them together, so this is
+      the check that matters most in this section.
+- [ ] A Collection with more than three kinds of thing in it shows **`+N`**, where N is
+      how many *kinds* did not fit — not how many objects.
+- [ ] An empty Collection shows the **`empty`** chip, and it is not the tray glyph the
+      Unfiled tile uses.
+- [ ] **The member count is gone from the face of the tile** and that is deliberate
+      (D6). If you find yourself missing it, say so — the fix is a fourth line, not a
+      chip change.
+- [ ] TalkBack reads a tile as "*name*, N objects" — that is where the count went.
+
+## 3. What must NOT have changed
+
+- [ ] **The Tags tab is exactly as it was**: a list, rows at reduced emphasis, no
+      chevron, no press feedback, the footnote underneath.
+- [ ] The drill-in header, the member rows and long-press-to-rename inside a Collection
+      are untouched.
+- [ ] Counts still track sync — file something on the desktop, sync, and both the tile it
+      left and the tile it joined change.
+
+## 4. Empty and edge states
+
+- [ ] **A fresh Vault** (no Collections, nothing unfiled) shows the "No Collections yet"
+      empty state, centred — previously this screen drew an empty card and no words.
+- [ ] A Vault with **unfiled objects but no Collections** shows the Unfiled tile alone,
+      not the empty state.
+- [ ] Both themes. The tab/body pair is the thing to watch in light mode: the contrast
+      between them is much smaller there, and a folder that reads as one flat blob is a
+      real regression even though nothing errors.

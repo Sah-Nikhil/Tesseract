@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { FlatList } from 'react-native';
+import { useMemo, useState } from 'react';
+import { FlatList, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -8,7 +8,6 @@ import type { TesseractObject } from '@tesseract/shared';
 import { View } from '@/tw';
 import { EmptyState, useIconMuted } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
-import { PressableSurface } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
 import { Surface } from '@/components/ui/surface';
@@ -19,6 +18,7 @@ import {
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { getDb } from '@/db';
+import { CollectionTile } from '@/components/ui/collection-tile';
 import { ObjectRow } from '@/components/ui/object-row';
 import { isRenamable, openRouteFor } from '@/lib/object-display';
 import {
@@ -27,6 +27,7 @@ import {
   listCollectionsWithCounts,
   listTags,
   unfiledCount,
+  unfiledTypeCounts,
 } from '@/db/queries';
 
 type Mode = 'folders' | 'tags';
@@ -36,47 +37,12 @@ const MODES = [
   { value: 'tags' as const, label: 'Tags' },
 ];
 
-function FolderRow({
-  collection,
-  onPress,
-  divider,
-}: {
-  collection: CollectionWithCount;
-  onPress: () => void;
-  divider: boolean;
-}) {
-  const iconMuted = useIconMuted();
-  return (
-    <View>
-      {divider ? <View className="ml-4 h-px bg-hairline-bottom" /> : null}
-      <PressableSurface
-        onPress={onPress}
-        accessibilityLabel={collection.name}
-        className="flex-row items-center justify-between px-4 py-3.5"
-      >
-        <View className="flex-1 flex-row items-center gap-2.5">
-          <Ionicons
-            // A Collection the user made vs one Sync proposed — the distinction
-            // is worth keeping visible, it's the difference between your filing
-            // and the machine's guess (ADR-0024).
-            name={collection.createdBy === 'user' ? 'person-outline' : 'sparkles-outline'}
-            size={17}
-            color={iconMuted}
-          />
-          <Text variant="bodyStrong" numberOfLines={1} className="flex-1">
-            {collection.name}
-          </Text>
-        </View>
-        <View className="ml-2 rounded-full bg-muted px-2 py-0.5">
-          <Text variant="caption" className="font-semibold">
-            {collection.memberCount}
-          </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={iconMuted} style={{ marginLeft: 6 }} />
-      </PressableSurface>
-    </View>
-  );
-}
+// v0.24.8: the Folders tab is a two-column grid of folder tiles, not a list of rows.
+// The screen's own gutter and the gap between the two columns; the tile width is
+// whatever is left, measured rather than `flex: 1` — see `CollectionTile`.
+const GRID_GUTTER = 16;
+const GRID_GAP = 12;
+const GRID_COLUMNS = 2;
 
 function MemberList({ objects }: { objects: TesseractObject[] }) {
   const router = useRouter();
@@ -147,6 +113,18 @@ export default function BrowseScreen() {
       return unfiledCount(db);
     },
   });
+  // v0.24.8: the Unfiled tile's chips. A separate query rather than a field on the one
+  // above, because `unfiledCount` is read elsewhere and its shape shouldn't change for
+  // this screen's sake. Both this and `listCollectionsWithCounts` run the same single
+  // GROUP BY over local rows, which is cheap enough that sharing it would be the more
+  // fragile choice.
+  const { data: unfiledTypes = [] } = useQuery({
+    queryKey: ['unfiledTypeCounts'],
+    queryFn: async () => {
+      const db = await getDb();
+      return unfiledTypeCounts(db);
+    },
+  });
   const { data: tags = [] } = useQuery({
     queryKey: ['tags'],
     queryFn: async () => {
@@ -154,6 +132,34 @@ export default function BrowseScreen() {
       return listTags(db);
     },
   });
+  // Two columns of whatever the screen is wide, minus the gutters and the one gap
+  // between them. Measured, not `flex: 1` — see `CollectionTile`'s `width` prop.
+  const { width: screenWidth } = useWindowDimensions();
+  const tileWidth =
+    (screenWidth - GRID_GUTTER * 2 - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
+
+  const tiles = useMemo<CollectionWithCount[]>(() => {
+    // "Unfiled" is a real destination, not a placeholder: it is every Object with a
+    // NULL primary_collection_id, which is where a capture lives until it is filed. It
+    // leads the grid as a tile rather than sitting above it, because a
+    // `ListHeaderComponent` spans both columns and would hang a full-width row over the
+    // grid. It is dropped entirely only when there is nothing anywhere — otherwise a
+    // fresh Vault would show one lone "Unfiled, 0" tile instead of the empty state.
+    if (collections.length === 0 && unfiled === 0) return [];
+    return [
+      {
+        id: '',
+        name: 'Unfiled',
+        createdBy: 'user' as const,
+        createdAt: 0,
+        canvasBox: null,
+        memberCount: unfiled,
+        typeCounts: unfiledTypes,
+      },
+      ...collections,
+    ];
+  }, [collections, unfiled, unfiledTypes]);
+
   const { data: members = [] } = useQuery({
     queryKey: ['collectionMembers', openCollection?.id ?? null],
     queryFn: async () => {
@@ -190,38 +196,45 @@ export default function BrowseScreen() {
       </View>
 
       {mode === 'folders' ? (
-        <Surface fill className="mx-4 mb-3">
-          <FlatList
-            data={collections}
-            keyExtractor={(c) => c.id}
-            ListHeaderComponent={
-              // "Unfiled" is a real destination, not a placeholder: it is every
-              // Object with a NULL primary_collection_id, which is where a capture
-              // lives until it is filed.
-              <FolderRow
-                collection={{
-                  id: '',
-                  name: 'Unfiled',
-                  createdBy: 'user',
-                  createdAt: 0,
-                  canvasBox: null,
-                  memberCount: unfiled,
-                }}
-                onPress={() => setOpenCollection({ id: null, name: 'Unfiled' })}
-                divider={false}
-              />
-            }
-            renderItem={({ item }) => (
-              <FolderRow
-                collection={item}
-                onPress={() => setOpenCollection({ id: item.id, name: item.name })}
-                // Always true: the "Unfiled" header row is above every item, so
-                // even index 0 needs a rule separating it from that.
-                divider
-              />
-            )}
-          />
-        </Surface>
+        // No `Surface` around the grid: `Surface fill` exists so a virtualized list of
+        // ROWS can live inside one continuous card, and a card drawn around folder art
+        // reads as two nested containers (v0.20 D16). The tiles sit on the ground.
+        <FlatList
+          data={tiles}
+          keyExtractor={(c) => c.id}
+          numColumns={GRID_COLUMNS}
+          // `className` is silently dropped on a raw react-native FlatList — every bit
+          // of this spacing has to be a style prop (apps/mobile/CLAUDE.md).
+          columnWrapperStyle={{ gap: GRID_GAP }}
+          contentContainerStyle={
+            tiles.length === 0
+              ? { flexGrow: 1, justifyContent: 'center' }
+              : { gap: GRID_GAP, paddingHorizontal: GRID_GUTTER, paddingBottom: 12 }
+          }
+          renderItem={({ item }) => (
+            <CollectionTile
+              collection={item}
+              width={tileWidth}
+              // The Unfiled tile is the one with the synthetic empty id; it opens the
+              // NULL-collection list, which is a different query from a real folder's.
+              unfiled={item.id === ''}
+              onPress={() =>
+                setOpenCollection(
+                  item.id === '' ? { id: null, name: item.name } : { id: item.id, name: item.name },
+                )
+              }
+            />
+          )}
+          ListEmptyComponent={
+            // Previously nothing at all: a Vault with no Collections drew an empty card
+            // and no words.
+            <EmptyState
+              icon="folder-outline"
+              message="No Collections yet"
+              hint="Filing an Object on the desktop creates a Collection, and Sync proposes them as your Vault grows."
+            />
+          }
+        />
       ) : (
         <View className="mx-4 mb-3 flex-1">
           <Surface fill>

@@ -2385,3 +2385,92 @@ height.
 - [ ] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
   pass, so existing boxes keep their too-short height until something touches them.
   See `user_test.md` § v0.24.7 — the check is the screenshot that started this
+
+---
+
+## v0.24.8 — Browse's folders become a grid (2026-08-15, mobile)
+
+**User-reported, with two screenshots: the phone's Browse screen beside Spotify's
+Library.** "Instead of all the cards appearing as a list can we have them appear as
+cards/folders, in some manner similar to the desktop folder view implementation but also
+how spotify does it." Four Collections filled a fifth of the screen as four
+near-identical rows — glyph, name, count pill, chevron — and the rest was empty ground.
+
+The desktop settled what a Collection card is in v0.20 D16: a **drawn folder**, a back
+tab plus a front body, with the name beneath it and type-count chips where a file manager
+prints "5 files". This brings that card to the phone as a two-column grid. Planned in
+`docs/plans/v0.24.8-mobile-browse-grid.md`.
+
+### What it is
+
+- [x] **`components/ui/collection-tile.tsx`** — the folder tile. Drawn art at
+  `aspectRatio: 4/3` (tab `46%×26%` in `border`, body inset `13%` in `secondary`), the
+  origin glyph inside it, the name at two lines, then the type chips
+- [x] **The tab is `border` and the body is `secondary`, same as the desktop's CSS** —
+  `border` is darker than `secondary` in *both* palettes, so the tab reads as behind the
+  body either way. The tokens are shared, so the two apps' folders are literally the
+  same colours
+- [x] **The body carries the lit top edge** (ADR-0036) rather than being a `Surface`:
+  `Surface`'s gradient ring is a padded container and would fight the absolutely
+  positioned tab. Same idiom as `object-row.tsx`'s tint disc
+- [x] **Unfiled is a tile, first in the grid**, with the in-tray glyph. Not a
+  `ListHeaderComponent` — that spans both columns and would hang a full-width row above
+  the grid. It is dropped only when there is nothing anywhere, so a fresh Vault gets the
+  empty state instead of one lone "Unfiled, 0"
+- [x] **The Folders tab finally has an empty state.** It previously drew an empty card
+  and no words
+
+### The two decisions that are not styling
+
+- [x] **The art is drawn, never a photo.** A mosaic of member images was the reference and
+  was rejected on what the phone can actually do: `thumbnailPath` is a desktop filesystem
+  path and never reaches the phone at all (`list_since_core` doesn't attach it), so photo
+  art would mean lazily downloading full-size **originals** through `GET /attachments/:id`,
+  one per tile. A drawn folder needs no bytes and can never be blank, stale or spinning
+- [x] **Tile width is measured, never `flex: 1`.** `flex: 1` inside `columnWrapperStyle`
+  stretches a lone tile in the last row to full width — and an odd number of Collections
+  is the common case, so the bug would be visible almost always
+
+### The chips, and why they are the risky part
+
+- [x] **No new endpoint and no sync change.** The phone already replicates `objects`, so
+  the type histogram is one more local `GROUP BY`. It could not have come over the wire:
+  `GET /collections` returns a bare `Collection`, and `CollectionSummary`/`typeCounts`
+  exist only behind the desktop's Tauri IPC
+- [x] **One query for the whole screen**, not one per folder, with
+  `COALESCE(primary_collection_id, '')` folding Unfiled into the same pass
+- [x] **The grouping is a pure seam, `db/collectionCounts.ts`** — `db/queries.ts` imports
+  `@op-engineering/op-sqlite` and is unreachable from jest, so the arithmetic lives where
+  the suite can see it. Same split as `searchQuery.ts` and `moldParse.ts`
+- [x] **The sort order is a cross-app contract.** Rust's
+  `list_collections_with_counts_core` ends `ORDER BY COUNT(*) DESC, o.type`; the phone
+  sorts identically in `groupTypeCounts`. Nothing in the build ties the two together, so
+  a folder showing different chips on each device would look like a sync bug and be a
+  sort bug. The test pins it
+- [x] **No total-object count on the tile** (desktop D16's reasoning: the chips sum to it
+  by construction, both guarded by `deleted_at IS NULL`). The cost is stated rather than
+  hidden — the desktop parks the total in a `title` tooltip and **a phone has no hover**,
+  so here it survives only in the accessibility label
+
+### Untouched on purpose
+
+- [x] **The Tags tab is unchanged.** Its rows are inert deliberately (v0.24 stopped them
+  pretending to be buttons); tiles would undo that
+- [x] **The drill-in is unchanged** — still local state rather than a `/collection/[id]`
+  route. That is a real gap, and fixing it here would smuggle a navigation change into a
+  layout phase
+- [x] **No migration, no ADR.** Nothing is settled that ADR-0036 and v0.20 D16 do not
+  already settle; `0038` stays the next free number
+
+### Verification
+
+- [x] `bun run --filter=@tesseract/mobile typecheck` clean
+- [x] `bun run --filter=@tesseract/mobile lint` clean — 0 errors (13 pre-existing
+  warnings, none in the touched files)
+- [x] **188 mobile jest tests pass** (179 + 9 new in `db/collectionCounts.test.ts`)
+- [x] **The sort test is proven non-vacuous.** Dropping the type tie-break from
+  `groupTypeCounts` and re-running fails with `task` and `bookmark` transposed — the
+  fixture is ordered so a stable sort alone cannot pass it. That was run, not assumed
+- [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the drawn folder,
+  the odd-tile case and both themes are eye checks, and none of them can happen until an
+  APK is built. See `mobile_test.md` § v0.24.8
