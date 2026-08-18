@@ -32,6 +32,7 @@ each term. Use these words exactly; several of them resolve real ambiguities.
 | **Placement** | Where an Object sits *inside* its box, as opposed to which box. A box grids and resizes itself; **pinning a card in a box is what claims its spot**. |
 | **Collection Tag** | The Tag stamped on an Object, named after the Collection it was Filed into. **A plain Tag with nothing marking it special** — that is the design. Not a fourth claim; you may delete it like any tag. |
 | **Quick Open** | A user-ordered shelf of Collections in the Folder view. About **access**, not data — Sync neither reads nor respects it. Never call it "pinned folder". |
+| **Locking** (a box) | The user saying *I arrange this one*. A locked Canvas box is never laid out unprompted — but still accepts new members, still lets a card be dragged inside it, still moves, and is still tidied on request. Scoped to a Collection and invisible to Sync, like Quick Open. Never call it "pinned" (ADR-0038). |
 
 ## The processes
 

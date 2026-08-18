@@ -1363,7 +1363,7 @@ build.
 
 ---
 
-## v0.24.7 — A card's height stops being a guess (desktop, in no release yet)
+## v0.24.7 — A card's height stops being a guess (desktop, shipped in release 0.9.3)
 
 `typecheck`/`lint:rust` green; cargo 381 (+1) / bun 130 / jest 179.
 **Not seen in the app** — but read that differently from v0.19.1's identical line. This
@@ -1381,3 +1381,25 @@ not say.
 | **A held card can still be overlapped by the grid** | 🔍 Open (unchanged from v0.19.1) | Unrelated to heights. Pinned cards are laid out *around* only in the sense that the box grows to contain them; the flowing grid does not route around their rectangles. Needs collision-aware packing. |
 | **A row is still as tall as its tallest card's *type*** | ⚪ Deliberate | One image in a row of notes makes the whole row 287 tall, which is the visible gap under the notes in the report's screenshot. That is the row model working, not a defect — and it is now honest about the image rather than 37px short of it. Per-card packing is a different feature. |
 | **Nothing verified in the running app** | 🔍 Needs verification | The suite settles the arithmetic and the new test settles that the arithmetic is checked against something other than itself. It cannot settle whether the boxes now *look* right, which is the only question this feature has ever failed on. `user_test.md` § v0.24.7. |
+
+---
+
+## v0.24.9 — A box you arrange yourself (desktop, in no release yet)
+
+`typecheck`/`lint:rust`/`lint:ts` green; cargo 389 (+8) / bun 130 / jest 188.
+**Nothing seen in the app**, and everything here is judged by watching a box move.
+
+| Aspect | Status | Detail |
+|---|---|---|
+| **v0.24.7 shipped and appeared to do nothing** | ✅ Fixed, and the diagnosis was wrong first | Release 0.9.3 carried the height correction; the vault's boxes were untouched by it because `layout_box` runs on membership changes and never on launch. Verified against the real DB, not inferred: HackerHut was still `canvas_box_h = 888` with rows at +64/+204/+474/+614, the old engine's exact output, under a binary that had the new constants compiled in. `db::open` now runs one pass, keyed off the `user_version` the file arrived with. **Recorded because the first explanation offered was that the installed build predated the fix — it did not.** The observation (nothing changed) had two candidate causes and the wrong one was asserted before checking which binary was running. |
+| **The one-time pass is a Rust step, not a migration** | ⚪ Deliberate | `layout_box` is Rust; expressing its arithmetic in SQL would create a second layout engine, which is the failure ADR-0023 § "One layout engine" exists to prevent. The cost is that it is not visible in `migrations/` — someone auditing the upgrade path by reading SQL will not find it. `0016`'s header and `db::open`'s comment both point at it. |
+| **It runs once and cannot be re-run from the UI** | 🟡 Partial | Keyed off `user_version < 16`, so a Vault that has already opened on this build will not do it again. That is right (a launch-time re-layout every time would undo every manual drag), but there is no "tidy every box" command — only per-box **Tidy up now**. Three boxes in the reporting Vault, so not worth a Settings action today. |
+| **A locked box's cards can overlap** | ⚪ Deliberate, by definition | Nothing arranges them, so two cards can sit on top of each other and a card can hang half outside (the box grows around it rather than tidying it). That is the deal the lock offers; the way out is one menu click. |
+| **Locking is invisible, so the label carries a glyph** | ⚪ Documented | Same argument that gave `box_placed` its pin on a card. Without it, "why isn't this one tidying itself?" has no answer anywhere on screen. The glyph is `--accent-text` so it reads as state rather than as part of the name. |
+| **"Tidy up now" runs through the lock** | ⚪ Deliberate | A click the user just made outranks a preference set earlier, and a lock with no way back is a trap. It does mean the menu's two items can look contradictory on a locked box — the toast says "still locked" for exactly that reason. |
+| **Locking does not tidy on the way in** | ⚪ Deliberate | It freezes what is there. Tidying first would destroy the arrangement the user was trying to keep. Consequence: locking a messy box keeps it messy, which is correct and will still surprise someone. |
+| **Two v0.19.1 issues are answered but not closed** | 🟡 Partial | *An unpinned card you drag inside a box snaps back later* and *Sync now re-flows boxes too* both have a fix now — lock the box. Neither default changed, so both rows still stand for anyone who never finds the menu. |
+| **Moving a box now writes N+1 rows** | ⚪ Documented | One `collections` row plus one per positioned member, in a single transaction. A drag already wrote the box row on every drop; this makes a 13-member box a 14-row write on local SQLite. Not measured, and not expected to matter — but it is no longer a one-row update, which is worth knowing before adding a live-drag write. |
+| **The translation is silent about Custom Canvas children** | ⚪ Deliberate | `box_members`' Inbox predicate skips them, so a child filed into this Collection but living on another board stays at its own coordinates. There is a test. It does mean such a member is *in* the box by data and never moves with it — correct per D14, and invisible either way since it does not render on this canvas. |
+| **`box_placed` is still the only per-card escape** | 🔍 Open | Locking is per-box. A user who wants one card held inside an otherwise self-arranging box still pins it, and the two mechanisms have no shared UI — the card menu says "Pin in place", the box menu says "Lock arrangement", and nothing explains that one is the other's finer grain. |
+| **Nothing verified in the running app** | 🔍 Needs verification | The suite settles the arithmetic and the lock's logic; it cannot settle whether the menu reads right, whether the glyph is legible at canvas zoom, or whether dragging a box with 13 cards feels instant. `user_test.md` § v0.24.9. |

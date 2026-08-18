@@ -30,6 +30,21 @@
   letter-spacing: 0.08em;
   color: var(--muted-foreground);
 }
+/* v0.24.9: the label carries a glyph when the box is locked, so it needs to be a
+   row rather than a text node. `inline-flex` keeps it hugging its own width — the
+   label masks the dashed border behind it, so a full-width box would erase the
+   whole top edge. */
+.board-box .box-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.board-box .box-label-lock {
+  /* The one thing on the label that is not the name: tinted so it reads as state
+     rather than as part of the title. */
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
 
 .board-lightbox {
   position: fixed;

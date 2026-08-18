@@ -229,6 +229,8 @@ pub fn run() {
             commands::canvas::save_canvas_scene,
             commands::canvas::create_collection,
             commands::canvas::update_collection_bounds,
+            commands::canvas::relayout_collection,
+            commands::canvas::set_collection_layout_locked,
             commands::canvas::rename_collection,
             commands::canvas::assign_to_collection,
             commands::canvas::create_canvas_object,

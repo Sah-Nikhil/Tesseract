@@ -1,15 +1,23 @@
-# State of the build — 2026-08-15
+# State of the build — 2026-08-19
 
-> **Uncommitted:** **v0.24.7** — cards overflowing their boxes — is in the working tree,
-> in no commit and no release. Card heights are now upper bounds derived from the CSS
-> instead of estimates. Nothing about it has been seen in the app.
+> **This commit:** **v0.24.9** — a box you arrange yourself. A right-click menu on a
+> Collection box (Rename / Tidy up now / Lock arrangement), `collections.layout_locked`
+> (migration 0016, ADR-0038), members that travel when their box is dragged, and a
+> one-time launch pass that lays every existing box out once. In no release; nothing
+> about it has been seen in the app.
+>
+> **Why that launch pass exists:** v0.24.7 corrected every card-height constant and
+> shipped in 0.9.3, and it changed nothing anyone could see — `layout_box` runs on
+> membership changes and never on launch, so every stored box kept the old engine's
+> geometry under a binary that had the fix compiled in. **A layout fix does not reach a
+> box until something lays that box out.**
 
 ## Two counters, and they are not related
 
 | | Now | Means |
 |---|---|---|
 | **Release version** | **0.9.3** | what a user installs; moved by `bun run bump` |
-| **Working-tree version** | **v0.24.10** (uncommitted; v0.24.7 shipped in 0.9.3, v0.24.8 is committed but unreleased) | the build-plan phase in `ROADMAP.md`; written by hand |
+| **Working-tree version** | **v0.24.9** (this commit) — with v0.24.8 and v0.24.10 committed and unreleased ahead of it, and v0.24.7 shipped in 0.9.3 | the build-plan phase in `ROADMAP.md`; written by hand |
 
 `ROADMAP.md` §v0.9 is "Search & Timeline" and has nothing to do with the 0.9.x builds.
 The working-tree counter is not even monotonic — v0.25 shipped *before* v0.24.4 and
@@ -57,8 +65,15 @@ of it has been used.** Above the line, none of it seen running:
   unreliable read.
 - **v0.24.8** (mobile) — Browse's folders become a two-column grid of drawn folder tiles.
   Committed as `f60a983`, merged *after* 0.9.3 was cut, so it is in no build at all.
+- **v0.24.9** (desktop) — this commit. A right-click menu on a Collection box at last,
+  `layout_locked` (ADR-0038, migration 0016), a box that carries its members when dragged,
+  and the one-time launch pass that finally lands v0.24.7 on stored boxes. In no build.
+  Measured while diagnosing it: HackerHut was still `canvas_box_h = 888` with the old row
+  spacing under a binary that had v0.24.7 compiled in, and the offending card is a 1080×1350
+  portrait image that renders at the 260px cap — 285 tall in a row given 274.
 - **v0.24.10** (mobile) — the Timeline gets a date filter: a sheet of presets plus a drawn
-  range calendar, filtering in SQL. **Uncommitted**, and in no build.
+  range calendar, filtering in SQL. Committed as `99f1910` (#12), and in no build. It is
+  numbered above v0.24.9 but merged before it; the two were parallel work on different apps.
 
 Two checks, each one question. Mobile: does the mark hold perfectly still across the
 hand-off from the system splash to the JS one? Desktop: does the HACKERHUT box from the
@@ -70,12 +85,16 @@ Two standing caveats that the waterline does **not** retire:
   `user_test.md` / `mobile_test.md` section by section. A failure path or a screen that
   never came up in normal use is exactly as unverified as it was.
 - **A green suite has certified a wrong feature four times** — box layout took v0.18.4,
-  v0.19, v0.19.1 and now v0.24.7. Tests settle arithmetic, not judgement.
+  v0.19, v0.19.1 and then v0.24.7. Tests settle arithmetic, not judgement. The first three
+  tested the wrong concept; v0.24.7's arithmetic was right and it still reached nobody,
+  because nothing re-lays out a stored box — a fourth way for a green suite to mean less
+  than it looks. v0.24.9 is the fifth pass and the one that closes that gap; both it and
+  v0.24.7 had their new tests **proven non-vacuous by breaking the code and watching them
+  fail**.
 
-Suite as of 2026-08-18: **739 tests** (381 cargo / 130 bun / 228 jest), one open flake
-(`v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`, a centroid tie). Only the jest
-half was re-run for v0.24.10 — it went 188 → 228; the cargo and bun counts are carried
-forward from the 2026-08-15 run.
+Suite as of 2026-08-19: **747 tests, all passing** (389 cargo / 130 bun /
+228 jest) — every half re-run on the merged tree, so no count here is carried forward.
+One open flake (`v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`, a centroid tie).
 
 ## Built and working
 

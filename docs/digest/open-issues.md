@@ -65,6 +65,12 @@ These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
 - **v0.24.8 and v0.24.10** — the phone's Browse grid and the Timeline's date filter. Neither
   is in any APK: both landed after 0.9.3 was cut, so these need a build before they need a
   checklist.
+- **v0.24.9** — the box menu, box locking, box-carries-its-members, and the one-time launch
+  pass. Entirely GUI: nothing here can be settled by the suite. It is also the only chance to
+  confirm **v0.24.7** ever worked, since that fix reaches a stored box only once something
+  lays it out. Three consequences are known and accepted, not bugs: a locked box's cards may
+  overlap (nothing arranges them), locking does not tidy on the way in (it freezes what is
+  there), and "Tidy up now" runs *through* the lock on purpose.
 - **The OTA fix** — proving it needs *two* releases, since there must be an install to
   update.
 - **The local-release `bun install` fix** — the next local release is the test.

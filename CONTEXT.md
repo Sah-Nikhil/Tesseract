@@ -56,6 +56,13 @@ A short, user-ordered shelf of **Collections** shown in the Folder view when not
 Quick Open is about **access**, not about the data. It is deliberately *not* a fourth sibling of **Pinning**, **Filing** and **Tag opt-out**: those are three claims a user makes about an **Object** and **Sync** must respect, and a fourth claim-word would read like a fifth thing Sync has to honour. Quick Open says nothing to Sync at all, and it is scoped to a Collection rather than an Object. Putting a Collection on the shelf changes no Object's Primary Collection, Tags or Placement.
 _Avoid_: Favourite, starred, bookmarked, pinned folder (especially "pinned" — see **Pinning**, which means something much stronger and applies to Objects)
 
+**Locking** (a box):
+<!-- (v0.24.9, ADR-0038) -->
+The user telling a **Canvas** box *I arrange this one*. A locked box is not laid out by the automatic pass — its cards keep their exact positions and it keeps its exact size through a **Sync** run, a **Filing**, a pin, a restore.
+Like **Quick Open** it is scoped to a **Collection** and says nothing to **Sync**: a locked box's members are still re-filed, still tagged, still counted into centroids. Its audience is the layout engine alone, which is why it is not a fifth claim beside **Pinning**, **Filing** and **Tag opt-out**.
+The line it draws is *who asked*, not *what changes*. Locked stops nothing the user does by hand: the box still accepts new members (it grows around them rather than re-flowing), a card dragged inside it stays where it was dropped, the box still moves when dragged — carrying its members with it — and **Tidy up** still arranges it on request, because a click now outranks a preference set earlier.
+_Avoid_: pinned box, frozen, locked Collection (a Collection is not a box — a box is one **rendering** of one; and see **Pinning**, which applies to Objects and answers to Sync)
+
 **Primary Collection**:
 The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement, chosen by Sync as the strongest match.
 
@@ -161,6 +168,7 @@ _Avoid_: **token** (the token is the long-lived credential a Device holds — th
 - A **Folder** (filing-system view) and a bordered Canvas box are both renderings of a **Collection**, not separate concepts
 - **Folders do not nest.** A "subfolder" is a **Tag**-filtered view of a **Collection**, never a second hierarchy — there is no parent Collection and no child Collection (v0.8 D1; v0.20's tree guide lines are a legibility device over a flat tree, not a claim of nesting). **Canvases** nest, Collections do not
 - **Quick Open** is a user-ordered shelf of **Collections** and makes no claim on any **Object** — unlike **Pinning**, **Filing** and **Tag opt-out**, **Sync** neither reads nor respects it
+- **Locking** a box is the second Collection-scoped claim that **Sync** neither reads nor respects (ADR-0038). It answers to the layout engine: a locked box is never arranged unprompted, and everything the user does by hand — adding, dragging, moving, tidying on request — still works
 - A **Pinned** **Object** is excluded from **Sync** entirely; a **Filed** Object only has its **Primary Collection** protected, and a **Tag opt-out** protects one Tag on one Object (ADR-0024)
 - **Filing** an Object gives it a **Collection Tag** named after the Collection. A user's Filing writes it immediately; **Sync**'s own filing may only propose it as an **Insight**, because a Collection is defined by its shared Tags and Sync writing that Tag back would let its next pass read its own guess as evidence (ADR-0031)
 - A **Collection Tag** is a **Tag** and nothing more — deleting it does not unfile the Object, and unfiling does not delete it. A **Tag opt-out** outranks it permanently

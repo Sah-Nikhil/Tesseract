@@ -121,6 +121,11 @@ export interface Collection {
   // Collection isn't on it. Dense and 0-based among shelf members. Optional for the
   // same reason as `suggestTags` — mobile has no `collections` table at all.
   quickOpenRank?: number | null;
+  // v0.24.9: the user arranges this box, not `layout_box`. Deliberately not called
+  // "pinned" — CONTEXT.md reserves Pinning for Objects and for claims Sync must
+  // respect; this one's audience is the layout engine. See migration 0016's header.
+  // Optional for the same reason as the two above: mobile has no `collections` table.
+  layoutLocked?: boolean;
 }
 
 // One bar of an Object-Type histogram. Shared by v0.17's Custom Canvas preview and

@@ -4,8 +4,8 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { LayoutDashboard, Plus, RefreshCw, Square } from "lucide-react";
-import type { CanvasObject } from "@tesseract/shared";
+import { LayoutDashboard, Lock, Plus, RefreshCw, Square } from "lucide-react";
+import type { CanvasObject, Collection } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -27,6 +27,7 @@ import CanvasSurface, {
   type SurfaceBox,
 } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
+import BoxContextMenu, { type BoxMenuState } from "../components/BoxContextMenu";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -114,6 +115,7 @@ export default function Board({
 
   const [member, setMember] = useState<Map<string, string | null>>(new Map());
   const [menu, setMenu] = useState<CardMenuState | null>(null);
+  const [boxMenu, setBoxMenu] = useState<BoxMenuState | null>(null);
   const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [inspectorId, setInspectorId] = useState<string | null>(null);
@@ -529,6 +531,28 @@ export default function Board({
     refresh();
   };
 
+  // v0.24.9: the box menu's two actions.
+  //
+  // Both toast, for the same reason the Sync button does: a re-layout on a box that
+  // was already tidy changes nothing visible, and a lock changes nothing visible by
+  // definition — without a word back, both read as a menu item that did nothing.
+  const relayoutBox = async (c: Collection) => {
+    await api.relayoutCollection(c.id);
+    refresh();
+    showToast(c.layoutLocked ? `Tidied "${c.name}" · still locked` : `Tidied "${c.name}"`);
+  };
+
+  const toggleBoxLock = async (c: Collection) => {
+    const next = c.layoutLocked !== true;
+    await api.setCollectionLayoutLocked(c.id, next);
+    refresh();
+    showToast(
+      next
+        ? `"${c.name}" keeps its arrangement · Sync and filing won't rearrange it`
+        : `"${c.name}" arranges itself again`,
+    );
+  };
+
   // --- native drag-drop (Tauri intercepts OS file drops) ---
   useFileDrop({
     canvasId: inboxId,
@@ -583,7 +607,18 @@ export default function Board({
             return <ObjectCard object={o} body={<BookmarkCard object={o} />} />;
           return <ObjectCard object={o} />;
         }}
-        renderBox={(id) => <span className="box-label">{collectionById.get(id)?.name}</span>}
+        renderBox={(id) => {
+          const c = collectionById.get(id);
+          return (
+            <span className="box-label">
+              {/* v0.24.9: a locked box arranges itself never again, which is by
+                  definition a change you cannot see. Without a mark, "why isn't this
+                  one tidying?" has no answer anywhere on screen. */}
+              {c?.layoutLocked && <Lock size={10} className="box-label-lock" />}
+              {c?.name}
+            </span>
+          );
+        }}
         onCardMoved={(id, x, y, w, h) => void onCardMoved(id, x, y, w, h)}
         onBoxMoved={(id, x, y) => void onBoxMoved(id, x, y)}
         onCardDoubleClick={(id) => {
@@ -594,9 +629,13 @@ export default function Board({
           const o = objectById.get(id);
           if (o) setMenu({ x: e.clientX, y: e.clientY, object: o });
         }}
-        onBoxContextMenu={(id) => {
+        onBoxContextMenu={(id, e) => {
+          // v0.24.9: this used to open the Rename dialog outright — a box was the one
+          // thing on the canvas whose right-click was a single action rather than a
+          // menu. Rename is still the first entry, so the old gesture still leads
+          // there.
           const c = collectionById.get(id);
-          if (c) setRenameBoxDialog({ id: c.id, name: c.name });
+          if (c) setBoxMenu({ x: e.clientX, y: e.clientY, collection: c });
         }}
         toolbar={
           <>
@@ -637,6 +676,16 @@ export default function Board({
                 onTrash={(o) =>
                   o.type === "custom_canvas" ? setTrashCanvasTarget(o) : void deleteObject(o)
                 }
+              />
+            )}
+
+            {boxMenu && (
+              <BoxContextMenu
+                menu={boxMenu}
+                onClose={() => setBoxMenu(null)}
+                onRename={(c) => setRenameBoxDialog({ id: c.id, name: c.name })}
+                onRelayout={(c) => void relayoutBox(c)}
+                onToggleLock={(c) => void toggleBoxLock(c)}
               />
             )}
 

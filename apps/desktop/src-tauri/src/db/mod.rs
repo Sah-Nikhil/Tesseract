@@ -43,6 +43,7 @@ const MIGRATION_0012: &str = include_str!("migrations/0012_sync_watermark.sql");
 const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
 const MIGRATION_0014: &str = include_str!("migrations/0014_collection_tag.sql");
 const MIGRATION_0015: &str = include_str!("migrations/0015_devices.sql");
+const MIGRATION_0016: &str = include_str!("migrations/0016_box_layout_lock.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -61,10 +62,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (13, MIGRATION_0013),
     (14, MIGRATION_0014),
     (15, MIGRATION_0015),
+    (16, MIGRATION_0016),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 15;
+pub(crate) const LATEST_VERSION: i64 = 16;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -73,9 +75,35 @@ pub fn open(db_path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(db_path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    let was: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     run_migrations(&mut conn)?;
+    // v0.24.7's card-height correction only reaches a box when something lays that
+    // box out, and nothing does that on launch — so on the first run after the
+    // upgrade every existing box would keep the old engine's too-short height
+    // indefinitely, and the fix would look like it had not shipped. This is the
+    // "something". It runs once, keyed off the schema version the file arrived
+    // with, and it is deliberately NOT a migration: `layout_box` is Rust, and
+    // re-deriving its arithmetic in SQL is exactly how the two would drift.
+    if was < BOX_RELAYOUT_VERSION {
+        relayout_every_box(&conn);
+    }
     let _vec_version: String = conn.query_row("SELECT vec_version()", [], |r| r.get(0))?;
     Ok(conn)
+}
+
+/// The schema version at which every box was re-laid-out once. A Vault that arrives
+/// already at or past this has had the pass; one below it has not.
+const BOX_RELAYOUT_VERSION: i64 = 16;
+
+/// The one-time pass. Never fails the open: a box that will not lay out is a
+/// cosmetic problem, and refusing to start the app over one would turn it into a
+/// Vault the user cannot reach.
+fn relayout_every_box(conn: &Connection) {
+    match crate::commands::canvas::relayout_all_boxes(conn) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("[tesseract] re-laid out {n} collection box(es) after the upgrade"),
+        Err(e) => eprintln!("[tesseract] could not re-lay out boxes after the upgrade: {e}"),
+    }
 }
 
 fn run_migrations(conn: &mut Connection) -> Result<()> {

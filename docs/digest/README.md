@@ -5,17 +5,18 @@ copies for a human.** They are not canonical: they summarise, and a summary is a
 be wrong in a way `IMPLEMENTATION_PLAN.md` is not. When a digest and a source doc
 disagree, the source doc wins.
 
-Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Partially refreshed
-2026-08-18 for release **0.9.3** and working-tree **v0.24.10** — `state.md`, `releasing.md`
-and `open-issues.md` carry the corrected release and APK facts; the other six pages have not
-been re-read against the sources since 08-15.
+Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Refreshed 2026-08-18
+for **v0.24.10** (`state.md`, `releasing.md`, `open-issues.md` — the corrected release and APK
+facts) and 2026-08-19 for **v0.24.9** (those three again, plus `decisions.md`, `glossary.md`,
+`history.md`, `traps.md` and `architecture.md`). `doc-map.md` has not been re-read against its
+sources since 08-15.
 
 | Read this | For |
 |---|---|
 | [state.md](state.md) | Where the build actually is: both version counters, what has run on hardware, what is next |
 | [history.md](history.md) | Every version, one or two lines each, v0.1 → v0.25 |
 | [glossary.md](glossary.md) | The domain words, one line each |
-| [decisions.md](decisions.md) | All 33 ADRs in a table, plus the four reserved numbers |
+| [decisions.md](decisions.md) | All 34 ADRs in a table, plus the four reserved numbers |
 | [architecture.md](architecture.md) | Monorepo layout, the 21 tables, the HTTP contract, the AI slots |
 | [open-issues.md](open-issues.md) | Only what is still open. The 1300-line log minus everything already fixed |
 | [traps.md](traps.md) | The rules that bite — the things that compile clean and are wrong |

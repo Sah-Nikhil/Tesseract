@@ -2479,6 +2479,101 @@ prints "5 files". This brings that card to the phone as a two-column grid. Plann
   the odd-tile case and both themes are eye checks, and none of them can happen until an
   APK is built. See `mobile_test.md` § v0.24.8
 
+---
+
+## v0.24.9 — A box you arrange yourself (2026-08-17, desktop)
+
+**Why v0.24.7 looked like it had not shipped.** The card-height correction went out in
+release 0.9.3 and changed nothing on screen, because `layout_box` runs on membership
+changes and never on launch — so every existing box kept the old engine's stored
+height. Confirmed against the real Vault before writing any of this: HackerHut was
+still rows at +64/+204/+474/+614 and `canvas_box_h = 888`, byte for byte the old
+engine's output, in an app that already had the fix compiled in.
+
+Then two things the user asked for on the back of it, and one defect found while
+building them.
+
+### The measurement that settled v0.24.7
+Read off the attachment files rather than guessed from the screenshot:
+
+| image | intrinsic | renders | card |
+|---|---|---|---|
+| F\*CK NETWORKING | 1080×1350 | 260 (the `max-height` cap) | **285** |
+| (Tesseract box) | 1080×2392 | 260 | **285** |
+| hackerhut_logo | 1135×1135 | 240 | 265 |
+| (App Ideas) | 1080×499 | 111 | 136 |
+
+HackerHut's last row had 274px. The portrait card needed 285 — an 11px overhang, and
+the reason it looked intermittent is that only portrait sources hit the cap.
+
+### The one-time pass
+- [x] **`db::open` lays every box out once**, keyed off the `user_version` the file
+  arrived with (`< 16`). Not a migration on purpose: `layout_box` is Rust, and
+  re-deriving its arithmetic in SQL is how two layout engines start disagreeing —
+  the failure ADR-0023's "one layout engine" section exists to prevent
+- [x] **It never fails the open.** A box that will not lay out is cosmetic; refusing to
+  start over one would turn it into a Vault the user cannot reach. Logs and continues
+- [x] **It respects the lock**, which is free on the launch it first runs (0016 defaults
+  every row unlocked) and correct if it is ever reached for again
+
+### A box gets a right-click menu (it never had one)
+- [x] **`components/BoxContextMenu.tsx`.** Right-clicking a box used to open the Rename
+  dialog outright — the one thing on the canvas whose right-click was a single action
+  rather than a menu. Rename is the first entry, so the old gesture still lands where
+  it always did
+- [x] **Tidy up now** — `relayout_collection`, the manual layout pass. Worth having even
+  unlocked: a box whose cards changed height sits wrong until something touches it
+- [x] **Lock / Unlock arrangement** — `set_collection_layout_locked`
+- [x] **No Delete.** Merge and delete stay in the Folders screen, which is where the
+  member count and the merge target are visible. Deleting a box from a canvas showing
+  neither is the more dangerous half of the same action with less information
+- [x] Hand-rolled + `useMenuFit`, matching `CardContextMenu` — a Radix trigger fights
+  the surface's own hit-testing (KNOWN_ISSUES § UI overhaul)
+
+### Locking (ADR-0038, migration 0016)
+- [x] **`collections.layout_locked`, and it is deliberately not called `pinned`.**
+  CONTEXT.md reserves Pinning for Objects and for claims **Sync** must respect; this
+  one's audience is `layout_box`. ADR-0024 exists because two claims once shared one
+  flag — `objects.pinned` and `objects.box_placed` already sit close enough
+- [x] **Locked stops the arrange step and nothing the user does.** New members are still
+  accepted (it falls through to the grow-only `ensure_box_fits`), a card dragged inside
+  it now *stays* — which is also the answer to v0.19.1's snap-back complaint — the box
+  still moves, and **Tidy up runs straight through the lock**, because a click now
+  outranks a preference set earlier and a lock with no way back is a trap
+- [x] **The box label carries a lock glyph.** Locking is invisible by construction;
+  without a mark, "why isn't this one tidying?" has no answer on screen
+- [x] **CONTEXT.md defines Locking**, with its own _Avoid_ line, and the invariants list
+  gains it as the second Collection-scoped claim Sync ignores
+
+### Moving a box moves what is in it
+- [x] **Found while building the above, and it predates all of it.** A box and its
+  members are separate rows in absolute coordinates, and only the box's row moved — so
+  dragging a box slid the frame off its own cards. An unlocked box's next layout pass
+  hid it; a box with pinned cards, or a locked one, just left them behind
+- [x] **`update_collection_bounds_core` translates every member by the corner's delta**,
+  in one transaction with the bounds write — a half-moved box has nothing to repair it
+- [x] **Held cards travel too.** A pinned card claims a spot *inside the box*
+  (ADR-0023), not on the canvas; carrying the box out from under it breaks exactly what
+  pinning protects
+- [x] **Inbox-scoped** through `box_members`, so a Custom Canvas child filed here is not
+  dragged around by a box on another board (D14). **A pure resize translates nothing**
+
+### Verification
+- [x] `bun run lint:rust` (clippy `-D warnings`) clean; `bun run typecheck` clean;
+  `bun run lint:ts` clean (13 pre-existing mobile warnings, none in touched files)
+- [x] **747 tests pass on the merged tree** — cargo 389 (+8) / bun 130 / jest 228. The
+  jest half is v0.24.10's, merged from `99f1910` before this landed; the +8 are the Rust
+  tests this version adds
+- [x] **The 8 new tests were proven non-vacuous.** Neutering the lock check and the
+  member translation fails **5** of them; the 3 that still pass are the negative
+  controls (a resize carries nothing, a Custom Canvas child is untouched, a
+  Collection with no box is not counted), which is what they should do
+- [ ] **Nothing seen in the app.** Everything here is judged by watching a box move.
+  See `user_test.md` § v0.24.9 — and note the first step is the one that finally
+  settles v0.24.7 as well
+
+---
+
 ## v0.24.10 — The Timeline can be asked a question (2026-08-17, mobile)
 
 **User-requested.** "In the mobile timeline view i want to add a filter by date/month/range

@@ -41,7 +41,7 @@ pipeline for voice memos, and a pull/push sync loop. It never runs the clusterin
 | Lifecycle | `object_tombstones` |
 | Pairing | `devices` |
 
-15 migrations, `0001_init` → `0015_devices`. Two clocks on `objects` matter and are not
+16 migrations, `0001_init` → `0016_box_layout_lock`. Two clocks on `objects` matter and are not
 interchangeable: **`modified_at` is the content clock**, **`synced_at` is the sync
 watermark**, and the mobile pull reads `MAX(modified_at, synced_at)` — never either alone
 (ADR-0028). An expression index is built on exactly that string.

@@ -106,6 +106,16 @@ export const updateCollectionBounds = (
 export const renameCollection = (id: string, name: string) =>
   invoke<void>("rename_collection", { id, name });
 
+// v0.24.9: the two items on a box's right-click menu.
+// `relayoutCollection` arranges the box now and runs *through* a lock — a click the
+// user just made outranks a preference they set earlier. `setCollectionLayoutLocked`
+// freezes what is there; it deliberately does not tidy on the way in, or the
+// arrangement you locked would be the one you lost.
+export const relayoutCollection = (id: string) => invoke<void>("relayout_collection", { id });
+
+export const setCollectionLayoutLocked = (id: string, locked: boolean) =>
+  invoke<void>("set_collection_layout_locked", { id, locked });
+
 // v0.20: the Folder view's Quick Open shelf. Adding appends to the end — ordering is
 // the drag's job, not the menu item's. Both are idempotent.
 export const setCollectionQuickOpen = (id: string, on: boolean) =>

@@ -1,0 +1,66 @@
+-- Migration 0016 — a box can be told to keep its arrangement (v0.24.9).
+-- user_version 15 -> 16.
+--
+-- ============================================================================
+-- Why this is NOT called `pinned`
+-- ============================================================================
+-- CONTEXT.md reserves **Pinning** for Objects, and says so in the one place
+-- someone would reach for it by analogy: Quick Open's entry lists
+-- "_Avoid_: ... pinned folder (especially 'pinned' — see Pinning, which means
+-- something much stronger and applies to Objects)".
+--
+-- The three existing user claims — Pinning, Filing, Tag opt-out — are all claims
+-- about an Object that **Sync** must respect. This is none of those. It is a
+-- claim about a *box*, and its audience is `layout_box`, not Sync:
+--
+--   locked = "you arrange this box; the automatic layout does not"
+--
+-- ADR-0024 exists because two different claims shared one flag. Giving this one
+-- the word `pinned` would repeat that mistake at the Collection level, where
+-- `objects.pinned` and `objects.box_placed` already mean two nearby things.
+--
+-- ============================================================================
+-- What locked actually stops, and what it deliberately does not
+-- ============================================================================
+-- STOPS:  `layout_box`'s arrange step. Cards are not re-flowed into the grid and
+--         the box is not re-sized to hug them. A Sync pass, a filing, a pin, a
+--         restore — none of them rearrange a locked box.
+--
+-- DOES NOT STOP, all by explicit user request (2026-08-17):
+--   * Adding Objects. A locked box still accepts new members; it just doesn't
+--     re-flow to absorb them. It falls through to `ensure_box_fits`, the
+--     grow-only path, so a card dropped past the edge widens the box and
+--     nothing else moves. That is the same conservative path a mobile push and
+--     an Insight action already take.
+--   * Moving a card inside it. Today an unpinned card snaps back to its grid
+--     slot on the next layout pass (KNOWN_ISSUES § v0.19.1); in a locked box
+--     there is no next layout pass, so the drag simply stands. Locking is
+--     therefore the answer to that complaint as well as to this one.
+--   * Moving the box itself. `update_collection_bounds` carries the members
+--     along by the same delta (v0.24.9), locked or not.
+--   * The explicit "Re-layout" menu item, which calls `layout_box_core` and so
+--     runs *through* the lock. A menu item the user just clicked outranks a
+--     preference the user set earlier; the lock is about what happens
+--     unprompted.
+--
+-- ============================================================================
+-- The column
+-- ============================================================================
+-- 0 = the box arranges itself (the default, and every existing row)
+-- 1 = the user arranges it
+--
+-- NOT NULL DEFAULT 0 backfills every existing Collection to the current
+-- behaviour, so this migration changes nothing on its own — unlike 0009, which
+-- deliberately re-flowed every box once. There is no "preserve appearances"
+-- trap here: 0 *is* the appearance today.
+--
+-- Plain ADD COLUMN: no table rebuild, so the implicit-DELETE/ON DELETE CASCADE
+-- trap documented in 0007_custom_canvas.sql's header does not apply.
+--
+-- No index: the only read is by primary key, inside `layout_box`.
+--
+-- Mobile does not get this. `apps/mobile/src/db/index.ts` has no `collections`
+-- table, and a box is an Inbox rendering (v0.17 §7.2 / D14) — the same reason
+-- `box_placed` (0009) and `quick_open_rank` (0011) are desktop-only.
+
+ALTER TABLE collections ADD COLUMN layout_locked INTEGER NOT NULL DEFAULT 0;

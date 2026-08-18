@@ -68,6 +68,11 @@ a mistake in the code.
 | **v0.24.7** | *"Why are cards still flowing out of their container boxes?"* — with a screenshot. Fourth pass over box layout, and the first that is arithmetic rather than judgement. `nominal_card_h` was one hand-guessed number per Object Type, rounded *toward* the cards; the same figure sizes the row cursor **and** the box, so under-estimating made the box itself too short and the last row hung out with nothing to catch it. Every nominal is now an upper bound derived from the stylesheet that draws it. Uncommitted. |
 | **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Neither has been on a device. |
 
+| **v0.24.7** | Card heights stop being a guess. `nominal_card_h` was a per-type estimate rounded *toward* the cards, and `layout_box` spends it twice — on the row cursor and on the box's own height — so an under-estimate made the box too short and the last row hung out. Now upper bounds derived from the stylesheet. Shipped in 0.9.3 and visibly changed nothing, because no stored box re-lays out on launch. |
+| **v0.24.8** | The phone's Browse folders become a grid of tiles with per-collection counts. Merged *after* 0.9.3 was cut, so no APK contains it. |
+| **v0.24.9** | A box you arrange yourself. A right-click menu on a box at last (it used to open the Rename dialog outright), `layout_locked` (ADR-0038, migration 0016), a box that carries its members when dragged — which it never did, so dragging a box used to slide the frame off its own cards — and a one-time launch pass that lays every existing box out once, which is what finally delivers v0.24.7. |
+| **v0.24.10** | The phone's Timeline gets a date filter — five presets plus a drawn month calendar for a custom range, applied as a WHERE clause rather than a `.filter()` on an already-capped 100-row read. No migration. Numbered above v0.24.9 and merged before it: parallel work on different apps. |
+
 ## Not built
 
 - **v0.22** — encrypted transport (ADR-0033 reserved), planned in full.

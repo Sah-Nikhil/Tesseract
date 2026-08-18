@@ -289,7 +289,7 @@ fn row_to_canvas(row: &Row) -> rusqlite::Result<Canvas> {
 /// v0.20 added a tenth column and this constant exists so there is one place to
 /// add the eleventh.
 const COLLECTION_COLS: &str = "id, name, created_by, created_at, canvas_box_x, canvas_box_y, \
-     canvas_box_w, canvas_box_h, suggest_tags, quick_open_rank";
+     canvas_box_w, canvas_box_h, suggest_tags, quick_open_rank, layout_locked";
 
 fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
     let x: Option<f64> = row.get(4)?;
@@ -308,6 +308,7 @@ fn row_to_collection(row: &Row) -> rusqlite::Result<Collection> {
         canvas_box,
         suggest_tags: row.get::<_, i64>(8)? != 0,
         quick_open_rank: row.get(9)?,
+        layout_locked: row.get::<_, i64>(10)? != 0,
     })
 }
 
@@ -543,15 +544,119 @@ pub fn update_collection_bounds(
     w: f64,
     h: f64,
 ) -> Result<(), String> {
+    conn!(state, c => { update_collection_bounds_core(c, &id, x, y, w, h) })
+}
+
+/// v0.24.9: **moving a box moves what is in it.**
+///
+/// A box and its members are separate rows in absolute canvas coordinates, and until
+/// now only the box's row moved - so dragging a box slid the frame off its own cards
+/// and left them behind on the canvas, still filed to it. The next layout pass tidied
+/// them back, which made it look like a rendering glitch rather than the data change
+/// it was; on a locked box (or one holding pinned cards) there is no next pass and they
+/// simply stayed behind.
+///
+/// So a corner move translates every member by the same delta. Three properties matter:
+///
+///   * It is **one transaction** with the bounds write. A partial translate is a box
+///     that has moved half its contents, and nothing would ever repair it.
+///   * It moves **every** member, held or flowing alike. A pinned card claims its spot
+///     *inside the box* (ADR-0023), not a spot on the canvas - carrying the box out
+///     from under it would break exactly the arrangement pinning exists to protect.
+///   * It is **Inbox-scoped**, via the same `box_members` predicate layout uses. A
+///     Custom Canvas child with a Primary Collection here lives at its own board's
+///     coordinates and must not be dragged around by a box on another canvas (D14).
+///
+/// A pure resize (same corner) translates nothing, so the drag handles are unaffected.
+pub(crate) fn update_collection_bounds_core(
+    conn: &Connection,
+    id: &str,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    let before = box_bounds(conn, id)?;
+    let (dx, dy) = match before {
+        Some((bx, by, _, _)) => (x - bx, y - by),
+        None => (0.0, 0.0),
+    };
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE collections SET canvas_box_x = ?1, canvas_box_y = ?2, \
+         canvas_box_w = ?3, canvas_box_h = ?4 WHERE id = ?5",
+        params![x, y, w, h, id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    if dx != 0.0 || dy != 0.0 {
+        let inbox = inbox_id(&tx).map_err(|e| e.to_string())?;
+        for m in box_members(&tx, id, &inbox)? {
+            // A member with no position yet is not on the canvas to be carried.
+            let (Some(mx), Some(my)) = (m.x, m.y) else { continue };
+            tx.execute(
+                "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+                params![mx + dx, my + dy, m.id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// v0.24.9: the "Re-layout" item on a box's right-click menu — arrange this box now,
+/// lock or no lock. The manual counterpart to the automatic pass, and the way back
+/// from an arrangement you locked and then stopped liking.
+#[tauri::command]
+pub fn relayout_collection(state: State<AppState>, id: String) -> Result<(), String> {
+    conn!(state, c => { layout_box_core(c, &id) })
+}
+
+/// v0.24.9: the "Lock arrangement" toggle on a box's right-click menu.
+///
+/// Locking does **not** tidy the box first and does not untidy it — it freezes what is
+/// there. Re-layout is a separate item precisely so "arrange it once" and "keep it
+/// arranged" stay two decisions; a lock that laid the box out on its way in would make
+/// the last arrangement before locking unreachable.
+#[tauri::command]
+pub fn set_collection_layout_locked(
+    state: State<AppState>,
+    id: String,
+    locked: bool,
+) -> Result<(), String> {
     conn!(state, c => {
         c.execute(
-            "UPDATE collections SET canvas_box_x = ?1, canvas_box_y = ?2, \
-             canvas_box_w = ?3, canvas_box_h = ?4 WHERE id = ?5",
-            params![x, y, w, h, id],
+            "UPDATE collections SET layout_locked = ?1 WHERE id = ?2",
+            params![i64::from(locked), id],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
     })
+}
+
+/// v0.24.7: lay every box in the Vault out once. Returns how many it touched.
+///
+/// Called from `db::open` on the first launch after the card-height correction, and
+/// nowhere else — `layout_box` runs on membership changes, not on read, so without
+/// this every box in an existing Vault would keep the old engine's height until the
+/// user happened to file something into it.
+///
+/// It goes through `layout_box`, not `layout_box_core`, so a box the user has locked is
+/// left alone even by the upgrade. Nothing is locked on the launch this first runs
+/// (0016 defaults the column to 0), which makes the distinction free today and correct
+/// if this is ever reached for again.
+pub(crate) fn relayout_all_boxes(conn: &Connection) -> Result<usize, String> {
+    let ids: Vec<String> = conn
+        .prepare("SELECT id FROM collections WHERE canvas_box_w IS NOT NULL")
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| e.to_string())?;
+    for id in &ids {
+        layout_box(conn, id)?;
+    }
+    Ok(ids.len())
 }
 
 #[tauri::command]
@@ -778,7 +883,41 @@ pub(crate) fn ensure_box_fits(conn: &Connection, collection_id: &str) -> Result<
 ///      nominal height rather than Sync's 300x200 canvas cell.
 ///
 /// `x`/`y` are never touched (D10) - a box tightens toward its own top-left corner.
+///
+/// v0.24.9: a box the user has **locked** is not arranged. It falls through to
+/// `ensure_box_fits` rather than to nothing at all, so a locked box still accepts new
+/// members and still grows to contain a card dropped past its edge - it simply never
+/// re-flows or shrinks. See migration 0016's header for what the lock does and does
+/// not stop, and `layout_box_core` for the path that runs through it.
 pub(crate) fn layout_box(conn: &Connection, collection_id: &str) -> Result<(), String> {
+    if layout_locked(conn, collection_id)? {
+        return ensure_box_fits(conn, collection_id);
+    }
+    layout_box_core(conn, collection_id)
+}
+
+/// Is this box the user's to arrange? A missing row reads as unlocked - the caller is
+/// about to no-op on the absent bounds anyway.
+fn layout_locked(conn: &Connection, collection_id: &str) -> Result<bool, String> {
+    Ok(conn
+        .query_row(
+            "SELECT layout_locked FROM collections WHERE id = ?1",
+            [collection_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(0)
+        != 0)
+}
+
+/// `layout_box` with the lock ignored: the arrange step itself.
+///
+/// The only caller that skips the check is `relayout_collection`, the menu item - an
+/// action the user just clicked outranks a preference the user set earlier, and a
+/// "Re-layout" that silently did nothing on the boxes most likely to need it would be
+/// worse than not offering it. Everything automatic goes through `layout_box`.
+pub(crate) fn layout_box_core(conn: &Connection, collection_id: &str) -> Result<(), String> {
     let inbox = inbox_id(conn).map_err(|e| e.to_string())?;
     let Some((bx, by, bw, bh)) = box_bounds(conn, collection_id)? else { return Ok(()) };
 
@@ -3490,5 +3629,193 @@ mod tests {
             .unwrap();
         assert!(x >= bx && x < bx + new_bw, "fifth member's slot must land inside the grown box (x)");
         assert!(y >= by && y < by + new_bh, "fifth member's slot must land inside the grown box (y)");
+    }
+
+    // --- v0.24.9: a box you arrange yourself, and a box that carries its contents ---
+
+    fn set_locked(conn: &Connection, id: &str, locked: bool) {
+        conn.execute(
+            "UPDATE collections SET layout_locked = ?1 WHERE id = ?2",
+            params![i64::from(locked), id],
+        )
+        .unwrap();
+    }
+
+    /// The lock's whole job: an automatic pass must not re-flow a locked box.
+    #[test]
+    fn v0_24_9_a_locked_box_is_not_rearranged_by_a_membership_change() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 3);
+
+        // Arrange it by hand, the way a user dragging cards around would.
+        for (i, id) in ids.iter().enumerate() {
+            v.conn
+                .execute(
+                    "UPDATE objects SET canvas_x = ?1, canvas_y = ?2 WHERE id = ?3",
+                    params![40.0 + i as f64 * 7.0, 600.0 - i as f64 * 11.0, id],
+                )
+                .unwrap();
+        }
+        let hand_placed: Vec<(f64, f64)> = ids.iter().map(|id| pos_of(&v.conn, id)).collect();
+        set_locked(&v.conn, "c1", true);
+
+        // Filing a fourth card in is exactly the event that re-flows an unlocked box.
+        let extra = make_object(&v.conn, "note", "late arrival");
+        assign_to_collection_core(&v.conn, &extra, Some("c1")).unwrap();
+
+        for (id, was) in ids.iter().zip(&hand_placed) {
+            assert_eq!(pos_of(&v.conn, id), *was, "a locked box keeps every card where it is");
+        }
+    }
+
+    /// ...but it is not inert. New Objects are still accepted, so a locked box falls
+    /// through to the grow-only path rather than to nothing at all.
+    #[test]
+    fn v0_24_9_a_locked_box_still_grows_to_fit_what_is_added() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 300.0, 200.0);
+        set_locked(&v.conn, "c1", true);
+
+        let obj = make_object(&v.conn, "note", "way out past the corner");
+        assign_to_collection_core(&v.conn, &obj, Some("c1")).unwrap();
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 900, canvas_y = 700 WHERE id = ?1", [&obj])
+            .unwrap();
+        layout_box(&v.conn, "c1").unwrap();
+
+        let (w, h) = box_wh(&v.conn, "c1");
+        assert_eq!(pos_of(&v.conn, &obj), (900.0, 700.0), "and still moves nothing");
+        assert!(w >= 900.0 + config::CARD_W, "a locked box widens to contain a new member");
+        assert!(h >= 700.0 + config::NOMINAL_NOTE_H, "and heightens");
+    }
+
+    /// The menu item runs *through* the lock — a click now outranks a preference set
+    /// earlier, and without this a locked box could never be tidied again.
+    #[test]
+    fn v0_24_9_an_explicit_relayout_runs_through_the_lock() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        let ids = fill_box(&v.conn, "c1", 2);
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 777, canvas_y = 888 WHERE id = ?1", [&ids[0]])
+            .unwrap();
+        set_locked(&v.conn, "c1", true);
+
+        layout_box(&v.conn, "c1").unwrap();
+        assert_eq!(pos_of(&v.conn, &ids[0]), (777.0, 888.0), "the automatic pass respects it");
+
+        layout_box_core(&v.conn, "c1").unwrap();
+        assert_ne!(pos_of(&v.conn, &ids[0]), (777.0, 888.0), "the explicit one does not");
+    }
+
+    /// Moving a box moves what is in it. Before v0.24.9 only the box's own row moved,
+    /// so dragging a box slid the frame off its own cards and left them behind.
+    #[test]
+    fn v0_24_9_moving_a_box_carries_its_members() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 100.0, 100.0, 480.0, 360.0);
+        let ids = fill_box(&v.conn, "c1", 3);
+        // A held card must travel too: it claims a spot *inside the box*, not on the
+        // canvas, so leaving it behind breaks the very thing pinning protects.
+        set_box_placed(&v.conn, &ids[2], true).unwrap();
+        let before: Vec<(f64, f64)> = ids.iter().map(|id| pos_of(&v.conn, id)).collect();
+
+        update_collection_bounds_core(&v.conn, "c1", 400.0, 250.0, 480.0, 360.0).unwrap();
+
+        for (id, was) in ids.iter().zip(&before) {
+            assert_eq!(
+                pos_of(&v.conn, id),
+                (was.0 + 300.0, was.1 + 150.0),
+                "every member moves by the box's delta"
+            );
+        }
+    }
+
+    /// A pure resize is not a move: the drag handles must not drag the contents.
+    #[test]
+    fn v0_24_9_resizing_a_box_moves_nothing_inside_it() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 100.0, 100.0, 480.0, 360.0);
+        let ids = fill_box(&v.conn, "c1", 2);
+        let before: Vec<(f64, f64)> = ids.iter().map(|id| pos_of(&v.conn, id)).collect();
+
+        update_collection_bounds_core(&v.conn, "c1", 100.0, 100.0, 900.0, 700.0).unwrap();
+
+        for (id, was) in ids.iter().zip(&before) {
+            assert_eq!(pos_of(&v.conn, id), *was, "same corner, nothing carried");
+        }
+    }
+
+    /// A Custom Canvas child filed here lives at its own board's coordinates (D14) and
+    /// must not be dragged around by a box on another canvas.
+    #[test]
+    fn v0_24_9_moving_a_box_leaves_custom_canvas_children_alone() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 100.0, 100.0, 480.0, 360.0);
+        let (_, canvas) = make_custom_canvas(&v.conn, "Elsewhere", &inbox);
+        let child = make_object(&v.conn, "note", "lives on the other board");
+        v.conn
+            .execute(
+                "UPDATE objects SET primary_collection_id = 'c1', canvas_id = ?1, \
+                 canvas_x = 3000, canvas_y = 4000 WHERE id = ?2",
+                params![canvas, child],
+            )
+            .unwrap();
+
+        update_collection_bounds_core(&v.conn, "c1", 400.0, 250.0, 480.0, 360.0).unwrap();
+
+        assert_eq!(pos_of(&v.conn, &child), (3000.0, 4000.0));
+    }
+
+    /// The one-time upgrade pass: every box in the Vault, laid out once.
+    #[test]
+    fn v0_24_9_relayout_all_boxes_touches_every_box_and_skips_locked_ones() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 2000.0, 2000.0);
+        make_box(&v.conn, "c2", 0.0, 3000.0, 2000.0, 2000.0);
+        fill_box(&v.conn, "c1", 2);
+        let locked = fill_box(&v.conn, "c2", 2);
+        v.conn
+            .execute("UPDATE objects SET canvas_x = 555, canvas_y = 3555 WHERE id = ?1", [
+                &locked[0]
+            ])
+            .unwrap();
+        set_locked(&v.conn, "c2", true);
+
+        let n = relayout_all_boxes(&v.conn).unwrap();
+
+        assert_eq!(n, 2, "both boxes are visited");
+        assert_eq!(box_wh(&v.conn, "c1").0, row_w(2), "the unlocked one is re-laid out");
+        assert_eq!(
+            pos_of(&v.conn, &locked[0]),
+            (555.0, 3555.0),
+            "the locked one is left exactly as the user arranged it, even by the upgrade"
+        );
+    }
+
+    /// A Collection with no box is not a box. `relayout_all_boxes` must not count it,
+    /// or the launch log claims work it did not do.
+    #[test]
+    fn v0_24_9_relayout_all_boxes_ignores_collections_without_bounds() {
+        let v = TestVault::new();
+        ensure_inbox(&v.conn).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO collections (id, name, created_by, created_at) \
+                 VALUES ('c9', 'No box', 'sync', 0)",
+                [],
+            )
+            .unwrap();
+        make_box(&v.conn, "c1", 0.0, 0.0, 480.0, 360.0);
+
+        assert_eq!(relayout_all_boxes(&v.conn).unwrap(), 1);
     }
 }

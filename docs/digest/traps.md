@@ -92,6 +92,25 @@ time. The common shape: **no error, no warning, correct-looking code.**
 - **`MARK_DP` (160) must equal the splash drawable's rendered height.** Disagree and the
   mark jumps at hand-off — clean typecheck, clean lint, clean bundle. Checked by eye.
 
+## Layout
+
+- **A layout fix does not reach a box until something lays that box out.** `layout_box`
+  runs on membership changes, pin/unpin, restore and Sync — never on read, never on launch.
+  v0.24.7 corrected every card-height constant, shipped in release 0.9.3 and changed
+  nothing anyone could see, because every stored box kept the old geometry. `db::open` now
+  runs a one-time pass gated on the schema version the file arrived with. **Any future
+  change to the box-sizing arithmetic needs the same treatment**, or it is invisible to
+  every Vault that already exists.
+- **The card-height constants track CSS and nothing in the build knows it.** Rust cannot
+  see `object-card.css`, `canvas-card.css` or `BookmarkCard.tsx`. Change a card's markup
+  without changing `nominal_card_h` and boxes quietly clip again — clean typecheck, clean
+  lint, green suite. The regression test spells the CSS heights out as literals on purpose.
+- **`layout_box` checks the lock; `layout_box_core` does not.** Everything automatic goes
+  through the former; the only caller of the latter is the "Tidy up now" menu item, because
+  a click the user just made outranks a preference they set earlier. A new automatic caller
+  reaching for `_core` to "make sure it definitely runs" re-introduces the bug the lock
+  exists to prevent.
+
 ## Process
 
 - **`bun run test` is the entry point.** Bare `bun test` / `cargo test` / `jest` bypass the

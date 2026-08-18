@@ -256,6 +256,11 @@ pub struct Collection {
     /// Collection isn't on it. Dense and 0-based among shelf members — see
     /// `0011_quick_open.sql` for why it is deliberately not called "favorite".
     pub quick_open_rank: Option<i64>,
+    /// v0.24.9: the user arranges this box; `layout_box` does not. Not called
+    /// "pinned" — CONTEXT.md reserves Pinning for Objects and for claims **Sync**
+    /// must respect, and this one's audience is the layout engine. See
+    /// `0016_box_layout_lock.sql` for what it does and does not stop.
+    pub layout_locked: bool,
 }
 
 /// An Object rendered on a Canvas: the row + its primary attachment path (v0.3).

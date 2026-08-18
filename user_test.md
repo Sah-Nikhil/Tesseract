@@ -1953,3 +1953,48 @@ it. Steps 1 and 2 exist to make that touch happen.
 9. **Nothing moved that shouldn't have.** A box keeps its top-left corner (D10) and a
    pinned card keeps its exact spot. Pin a card inside a box, re-lay the box out via
    step 2, and confirm both.
+
+---
+
+## v0.24.9 — A box you arrange yourself (2026-08-17, desktop)
+
+Three things: existing boxes finally pick up v0.24.7's card heights, a box gets a
+right-click menu, and moving a box takes its cards with it.
+
+**Step 1 is the one that settles v0.24.7 as well.** That fix shipped in 0.9.3 and
+changed nothing on screen, because nothing re-lays out a box on launch. It does now —
+once, on the first launch after this build.
+
+1. **Launch the new build and look at HackerHut.** With no action from you, the box
+   should now be visibly taller and the F\*CK NETWORKING image card should sit fully
+   inside it, clear of the bottom border. If it looks exactly as it did before, the
+   one-time pass did not run — check the console for
+   `re-laid out N collection box(es) after the upgrade`.
+2. **It happens once.** Quit and relaunch; nothing should move a second time, and the
+   log line should not reappear.
+3. **Right-click a box.** You should get a menu — Rename, Tidy up now, Lock
+   arrangement — where you previously got the Rename dialog straight away. Confirm
+   **Rename** still works from its new position.
+4. **Right-click near the bottom edge of the window.** The menu must flip upward rather
+   than running off-screen.
+5. **Tidy up now** on a box you have not touched: a toast, and nothing moves (it was
+   already tidy). Now drag a card to a silly position inside a box, then Tidy up — it
+   returns to its grid slot.
+6. **Lock a box.** A small lock glyph appears next to its name. Now:
+   - **Drag a card around inside it.** It stays where you drop it. (Unlocked, it would
+     snap back on the next layout pass.)
+   - **Drag a new card in from outside.** It files, it stays where it landed, and the
+     box grows if the card sticks out — but nothing else rearranges.
+   - **Run Sync.** The locked box must be untouched.
+   - **Tidy up now** on the locked box: it *does* tidy, and the toast says "still
+     locked". That is deliberate — it is the way back from an arrangement you froze
+     and stopped liking.
+7. **Unlock it.** The glyph goes, and the next filing re-flows it normally.
+8. **Drag a box across the canvas.** Every card inside moves with it, keeping its
+   relative spot. This is the one to watch closely — before this build the frame slid
+   off its own cards.
+9. **Drag a box that has a pinned card in it.** The pinned card moves too. It claims a
+   spot *inside the box*, so it must not be left behind.
+10. **Resize a box** (if you have a resize handle — box resize is still unbuilt, so this
+    may not be reachable). Nothing inside should move.
+11. **Undo a box move** (Ctrl+Z). The box returns, and so do its cards.

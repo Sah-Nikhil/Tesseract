@@ -1,4 +1,4 @@
-# Decisions — all 33 ADRs, one line each
+# Decisions — all 34 ADRs, one line each
 
 Full text in `docs/adr/`. An ADR is settled: don't re-derive it. If you hit a gap the ADRs
 don't cover, flag it rather than improvising — several of these exist because the naive
@@ -41,6 +41,7 @@ default was wrong.
 | 0032 | **The pairing code is not the token.** A paired phone is a revocable Device, not a shared secret. |
 | 0036 | **One warm light** — the mobile surface system. Cream light on near-black; one bloom per screen; `--primary` is a light, not a fill. |
 | 0037 | **The phone sends a query, not a corpus.** Semantic search runs on the desktop and returns ranked ids. |
+| 0038 | **A locked box is not a pinned Object.** `collections.layout_locked` is a claim on the layout engine, not on Sync — locked stops the automatic arrange step and nothing the user does by hand. |
 
 ## Reserved — do not reuse or renumber
 
