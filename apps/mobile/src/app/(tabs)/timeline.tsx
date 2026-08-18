@@ -9,7 +9,7 @@ import { formatDuration, TYPE_TINTS_HEX, type ObjectType, type TesseractObject }
 
 import { View } from '@/tw';
 import { Animated } from '@/tw/animated';
-import { EmptyState } from '@/components/ui/primitives';
+import { EmptyState, IconButton } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { PressableSurface } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
@@ -25,6 +25,14 @@ import { withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
+import { TimelineFilterSheet } from '@/components/timeline/FilterSheet';
+import {
+  ALL_FILTER,
+  filterLabel,
+  isFiltered,
+  resolveFilter,
+  type TimelineFilter,
+} from '@/lib/timeline-filter';
 // v0.20.1: `TYPE_META` moved to object-display.ts — the Capture Stream's Deletion
 // Markers need the same glyphs, and mobile now has one map like desktop's TypeIcon.
 import { isRenamable, openRouteFor, TYPE_META } from '@/lib/object-display';
@@ -191,21 +199,92 @@ function TimelineRow({
 
 export default function TimelineScreen() {
   const router = useRouter();
+  const tokens = useTokens();
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
+  // v0.24.10: screen-local, so arriving at the Timeline always shows everything —
+  // the same rule Browse's drill-in follows. A filter that survived a tab switch
+  // would mean opening the Timeline days later, seeing four rows, and reasonably
+  // concluding that sync had broken.
+  const [filter, setFilter] = useState<TimelineFilter>(ALL_FILTER);
+  const [filterOpen, setFilterOpen] = useState(false);
+  // Lazy initialiser, not a render-time read: `Date.now()` in render is an impure
+  // call the React Compiler rejects (see `SyncStatusDot`'s `useNow`). It is only
+  // used to decide whether a chip's dates need a year on them.
+  const [mountedAt] = useState(() => Date.now());
+
   const { data: objects = [] } = useQuery({
-    queryKey: ['timeline'],
+    // The filter is part of the key: changing it is a different query, not a
+    // different view of the same rows.
+    queryKey: ['timeline', filter],
     queryFn: async () => {
       const db = await getDb();
-      return listTimeline(db, null, PAGE_SIZE);
+      // Resolved here rather than in render, so "Today" means the day the query
+      // runs even if the screen has been mounted since yesterday — and so the
+      // impure clock read stays out of the render path.
+      const range = resolveFilter(filter, Date.now());
+      // Pushed into SQL, never applied to the result: `PAGE_SIZE` caps the read,
+      // so filtering afterwards would answer "which of the newest 100 Objects are
+      // from March?" and render March as empty on any Vault with 100 newer
+      // captures. See `listTimeline`.
+      return listTimeline(db, null, PAGE_SIZE, range);
     },
   });
 
   const sections = bucketTimeline(objects);
+  const filtered = isFiltered(filter);
 
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader title="Timeline" variant="hero" />
+      <ScreenHeader
+        title="Timeline"
+        variant="hero"
+        right={
+          <IconButton
+            icon={filtered ? 'funnel' : 'funnel-outline'}
+            onPress={() => {
+              setFilterOpen(true);
+            }}
+            // The glyph goes cream while a filter is on. The chip below is the
+            // real disclosure, but the button must not look identical in the two
+            // states — that is how a filtered list gets mistaken for an empty one.
+            color={filtered ? tokens.primary : undefined}
+            accessibilityLabel={filtered ? `Date filter: ${filterLabel(filter, mountedAt)}` : 'Filter by date'}
+          />
+        }
+      />
+
+      {/* An active filter is never silent. A screen quietly hiding most of its
+          rows is indistinguishable from a screen with nothing in it, so the state
+          is spelled out where the rows are missing from — and the ✕ is a separate
+          target so clearing does not require reopening the sheet. */}
+      {filtered ? (
+        <View className="flex-row items-center gap-2 px-4 pb-3">
+          <PressableSurface
+            onPress={() => {
+              setFilterOpen(true);
+            }}
+            accessibilityLabel={`Date filter: ${filterLabel(filter, mountedAt)}. Change it.`}
+            scaleTo={0.94}
+            className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-secondary px-3 py-1.5"
+          >
+            <Ionicons name="calendar-outline" size={13} color={tokens['secondary-foreground']} />
+            <Text variant="label" className="text-secondary-foreground">
+              {filterLabel(filter, mountedAt)}
+            </Text>
+          </PressableSurface>
+          <PressableSurface
+            onPress={() => {
+              setFilter(ALL_FILTER);
+            }}
+            accessibilityLabel="Clear date filter"
+            scaleTo={0.9}
+            className="h-7 w-7 items-center justify-center rounded-full bg-surface-raised"
+          >
+            <Ionicons name="close" size={14} color={tokens['muted-foreground']} />
+          </PressableSurface>
+        </View>
+      ) : null}
       <SectionList
         sections={sections}
         keyExtractor={(item) => item.id}
@@ -236,13 +315,33 @@ export default function TimelineScreen() {
           />
         )}
         ListEmptyComponent={
-          <EmptyState
-            icon="time-outline"
-            message="Nothing captured yet"
-            hint="Everything you capture lands here, newest first, grouped by day."
-            className="py-24"
-          />
+          // Two different emptinesses, and saying "Nothing captured yet" for the
+          // filtered one would be a lie about the Vault rather than a fact about
+          // the range.
+          filtered ? (
+            <EmptyState
+              icon="calendar-outline"
+              message="Nothing in this range"
+              hint="Try a wider range, or clear the filter to see everything again."
+              className="py-24"
+            />
+          ) : (
+            <EmptyState
+              icon="time-outline"
+              message="Nothing captured yet"
+              hint="Everything you capture lands here, newest first, grouped by day."
+              className="py-24"
+            />
+          )
         }
+      />
+      <TimelineFilterSheet
+        open={filterOpen}
+        filter={filter}
+        onApply={setFilter}
+        onClose={() => {
+          setFilterOpen(false);
+        }}
       />
       <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
     </View>

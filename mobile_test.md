@@ -1306,3 +1306,84 @@ both themes are eye checks or they are unchecked.
 - [ ] Both themes. The tab/body pair is the thing to watch in light mode: the contrast
       between them is much smaller there, and a folder that reads as one flat blob is a
       real regression even though nothing errors.
+
+# v0.24.10 — The Timeline's date filter
+
+Nothing in this section is settled by the test suite. The suite settles the arithmetic —
+which day is in which range — and every item below is either an eye check or a question
+about what the database returned.
+
+## 1. The button and the chip
+
+- [ ] The Timeline header has a **funnel button on the right**, the same size, shape and
+      position as the Stream's Settings gear. Put the two screens side by side; if the
+      button sits at a different height, `ScreenHeader`'s row alignment has drifted.
+- [ ] Tapping it opens a **bottom sheet**. It rises from the bottom, the list is still
+      visible behind it, and it can be dismissed by swiping down or tapping the scrim.
+- [ ] With a filter on, the funnel glyph is **filled and cream**; with no filter it is
+      outlined and grey.
+- [ ] With a filter on, a **chip appears under the header** naming it ("This week",
+      "Aug 8 – Aug 14"). Tapping the chip reopens the sheet on that selection.
+- [ ] The **✕ beside the chip clears the filter in one tap** — the sheet must not open.
+- [ ] With no filter on, there is **no chip and no gap where one would be**.
+
+## 2. The presets
+
+- [ ] Each of All / Today / This week / This month / Last 30 days **applies and closes the
+      sheet on one tap**.
+- [ ] The selected preset is the framed pill when you reopen the sheet; the others are
+      flat raised pills. Both states must look tappable — if the unselected ones read as
+      disabled, the `ghost` + `bg-surface-raised` pairing is wrong.
+- [ ] **"This week" and the section headers agree.** Filter to This week: every section
+      header shown must be Today, Yesterday or This Week — never a month name. This is
+      pinned by a test, so a failure here means the *screen* is passing the wrong thing,
+      not that the arithmetic is wrong.
+- [ ] **"This month" is the calendar month, not thirty days.** Early in a month it should
+      show only a few days' worth; "Last 30 days" beside it should show more.
+- [ ] **Today includes something captured a minute ago and excludes yesterday's last
+      capture.** The boundary is local midnight.
+
+## 3. The calendar
+
+- [ ] The grid is **always six rows tall** and the sheet **does not change height** as you
+      page months. Page to **February** — that is the month that would collapse it.
+- [ ] `‹` and `›` page one month and roll the year at December → January.
+- [ ] The month label and the weekday initials are in the **phone's language**.
+- [ ] **Tap one day, then a later day**: both ends get a cream disc and the days between
+      them get a continuous warm band with **no gaps between cells** and rounded ends only
+      at the two ends.
+- [ ] **Tap one day, then an earlier day**: the same range is produced, closing backwards.
+      It must not be ignored.
+- [ ] Tapping the same day twice gives a **one-day** range, and Apply shows a single date.
+- [ ] Tapping again on a finished range **starts a new one** rather than extending it.
+- [ ] **Apply is disabled with only one end picked**, and the line above it says to pick
+      the other end. A disabled button with nothing explaining it is the bug.
+- [ ] **Days after today are dimmed and do not respond** to a tap.
+- [ ] **Today's date carries a thin ring** when it is not part of the selection, and loses
+      the ring when it is (it should not be both ringed and filled).
+- [ ] Both themes. The band and the disc are the thing to watch in light mode.
+
+## 4. What the list actually shows
+
+- [ ] **Pick a month with old captures in it** — one far enough back that more than 100
+      Objects have been captured since. It must show that month's rows. If it comes back
+      empty, the filter is being applied to the page instead of to the query, which is the
+      one thing this phase exists to avoid.
+- [ ] The **section headers still group correctly** inside a filtered list.
+- [ ] **The last day of a range is included in full.** Capture something at 11pm, then
+      filter to a range ending on that day: it must appear.
+- [ ] A range with nothing in it shows **"Nothing in this range"**, not "Nothing captured
+      yet".
+- [ ] **Long-press-to-rename still works** on a row inside a filtered list, and the row
+      updates in place.
+- [ ] Tapping a row still opens it, for **every** type — the filter must not have changed
+      the routing.
+
+## 5. It resets
+
+- [ ] Set a filter, switch to another tab, come back: the Timeline shows **everything**
+      again and there is no chip.
+- [ ] Set a filter, open a note from the list, come back with the back gesture: state here
+      is screen-local, so note **whether the filter survived** — either answer is
+      acceptable, but write down which one happened, because it depends on whether Expo
+      Router kept the tab screen mounted and that is not something the code asserts.

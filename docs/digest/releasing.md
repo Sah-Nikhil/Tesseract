@@ -34,12 +34,15 @@ while CI's publish silently overwrites. Bump a patch instead.
 ## What actually happened here
 
 Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`.
-Local-only, tagged but never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`.
+Local-only, tagged but never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`.
 
-**So the newest published Release is 0.9.0, two behind the working tree** — and 0.9.1 and
-0.9.2 shipped no APK at all. Anything built in mode A that is meant to reach an installed
-copy needs the manual `gh release create`; without it the auto-updater never sees it, and
-without an APK step the phone side of a release simply does not exist.
+**So the newest published Release is 0.9.0, three behind the working tree.** Anything built
+in mode A that is meant to reach an installed copy needs the manual `gh release create`;
+without it the auto-updater never sees it. Corrected 2026-08-18: this page used to say 0.9.1
+and 0.9.2 shipped no APK — 0.9.2 and 0.9.3 each built one (`releases/v<version>/
+Tesseract_<version>_android.apk`). The phone side of a release still does not travel by
+updater, though: `latest.json` carries `windows-x86_64` only, so an APK reaches a phone by
+hand or not at all.
 
 ## Traps that have each cost a release
 

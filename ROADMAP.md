@@ -2251,9 +2251,12 @@ drawn without un-drawing it first. So the two were split along the shape's own s
 
 ## v0.24.6 — The splash stops assembling (2026-08-15, mobile)
 
-**Reverts v0.24.5's visual half. Keeps its cost half.** v0.24.5 was never shipped as an
-APK — release 0.9.1 was a desktop installer only — so this un-does a design that reached
-exactly one pair of eyes, on a local build, which is the cheapest place for it to fail.
+**Reverts v0.24.5's visual half. Keeps its cost half.** v0.24.5 never reached a phone, so
+this un-does a design that got exactly one pair of eyes on a local build, which is the
+cheapest place for it to fail. (This line used to add "release 0.9.1 was a desktop
+installer only". That is unverified — 0.9.1's artifacts are archived in
+`releases/v0.8.2-v0.9.1.7z` and were never opened, and the later releases it was inferred
+from, 0.9.2 and 0.9.3, both did build APKs.)
 
 ### Why it lost
 The layer split was internally coherent and wrong about the medium. The native frame is
@@ -2320,9 +2323,10 @@ frame it replaced, and the still frame is free.
 - [x] 179 mobile jest tests pass. Note what that is worth here: the splash has no unit
   test and cannot have a useful one, so a green suite means only that nothing else broke
 - [x] No remaining references to the removed layer API anywhere in `apps/mobile`
-- [ ] **Nothing on a device.** Still no APK for either v0.24.5 or this. The check is by
-  eye and it is one question: does the mark hold perfectly still across the hand-off
-  from the system splash to the JS one? See `mobile_test.md` § v0.24.6
+- [ ] **Nothing on a device.** An APK carrying this now exists — releases 0.9.2 and 0.9.3
+  each built one — so the blocker is no longer the build, it is that nobody has installed
+  it. The check is by eye and it is one question: does the mark hold perfectly still
+  across the hand-off from the system splash to the JS one? See `mobile_test.md` § v0.24.6
 
 ---
 
@@ -2474,3 +2478,87 @@ prints "5 files". This brings that card to the phone as a two-column grid. Plann
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the drawn folder,
   the odd-tile case and both themes are eye checks, and none of them can happen until an
   APK is built. See `mobile_test.md` § v0.24.8
+
+## v0.24.10 — The Timeline can be asked a question (2026-08-17, mobile)
+
+**User-requested.** "In the mobile timeline view i want to add a filter by date/month/range
+of dates etc setup — the button should come the same way the settings button comes on the
+stream view, but i'm not sure if i want it to navigate to a new page or not." The Timeline
+read the newest 100 Objects and rendered all of them; finding March meant scrolling past
+everything since. Planned in `docs/plans/v0.24.10-mobile-timeline-date-filter.md`.
+
+Three decisions were settled with the user first: **a sheet rather than a route**, **a
+hand-drawn calendar rather than a native date-picker dependency**, and **the filter resets
+when you leave the tab**.
+
+### What it is
+
+- [x] **A funnel `IconButton` in `ScreenHeader`'s `right` slot** — the same slot, the same
+  component and the same 36px backed circle as the Stream's Settings gear. That slot already
+  existed and the Timeline was passing nothing into it, so the affordance cost no plumbing
+- [x] **`components/timeline/FilterSheet.tsx`** — five preset pills (All / Today / This week
+  / This month / Last 30 days) over a month calendar with `‹ ›` paging, on the existing
+  `ui/sheet.tsx`. No new route, no second header, no back handling
+- [x] **`lib/timeline-filter.ts`** — every date calculation in the feature, importing
+  nothing, so jest can reach all of it. Same split as `moldParse.ts`, `searchQuery.ts` and
+  `collectionCounts.ts`
+- [x] **An active filter shows as a chip under the header**, the header glyph goes cream and
+  filled, and the ✕ beside the chip clears without reopening the sheet
+
+### The decisions that are not styling
+
+- [x] **A sheet, not a route (D1).** A filter modifies the list you are looking at, so the
+  list stays on screen while you choose. A pushed screen hides the thing the choice is about
+  and makes undoing a wrong pick cost a back-navigation
+- [x] **No `@react-native-community/datetimepicker` (D2).** It has **no range mode** — one
+  date per invocation, so a range would be two OS dialogs stacked over the sheet — it is
+  drawn by Android in the system font and accent, which is what ADR-0036 exists to prevent,
+  and it ships native code, which would make the next APK the first place a linking problem
+  could surface on a mobile side that already has three unseen changes on it
+- [x] **The filter is a WHERE clause, never a `.filter()` on the result.** `PAGE_SIZE` caps
+  the read at 100 rows, so filtering afterwards answers "which of the newest 100 Objects are
+  from March?" and renders March as empty on any Vault with 100 newer captures — silent,
+  correct-looking, and worse the more the Vault is used
+- [x] **A half-open `DateRange` and an inclusive `DaySpan` are different types**, with one
+  conversion between them. The half-open form includes 23:59:59.999 of the final day with no
+  `endOfDay` anywhere; the inclusive form is what tapping the 8th and the 14th produces
+- [x] **Day arithmetic goes through `Date(y, m, d + n)`, never `+ 86_400_000`** — a day
+  either side of a DST boundary is 23 or 25 hours, so fixed-ms stepping loses or duplicates a
+  day twice a year. (`bucketTimeline` predates this and still steps in ms; new code does not
+  copy it)
+- [x] **The `week` preset agrees with `bucketTimeline`'s "This Week" bucket, and a test pins
+  it.** They render on the same screen, one inside the other — a disagreement would put a
+  month-name header inside a This-week filter with no way to tell which half was lying
+- [x] **The calendar is always six rows.** The sheet is `enableDynamicSizing`, so a grid
+  whose height follows the month makes the sheet jump on every page — and paging is the one
+  thing you do repeatedly in it
+- [x] **Presets apply and close on one tap; a range needs Apply.** The sheet closes exactly
+  when the choice is complete, and a preset is complete when tapped
+- [x] **The filtered empty state does not claim the Vault is empty** — "Nothing in this
+  range", not "Nothing captured yet"
+- [x] **Future days are dimmed and inert**, because a range ending in the future can only be
+  empty, and an accidental empty result is indistinguishable from a sync failure
+- [x] **The filter resets on leaving the tab (D3)** — screen-local state, the rule Browse's
+  drill-in already follows
+
+### Untouched on purpose
+
+- [x] **The desktop's Timeline.** Different screen, its own question
+- [x] **Type / tag / Collection filtering.** The ask was dates
+- [x] **Pagination.** The screen has never had any, filtered or not — see Risks in the plan
+- [x] **No dependency, no migration, no ADR.** Nothing here is settled that ADR-0036 does
+  not already settle, so no ADR number is claimed — this branch deliberately took v0.24.10
+  rather than v0.24.9, because a parallel desktop change had already claimed that number
+  and ADR-0038 while this was in a worktree
+
+### Verification
+
+- [x] `bunx tsc --noEmit` in `apps/mobile` — clean
+- [x] `bunx expo lint` — 0 errors (13 pre-existing warnings, none in the touched files)
+- [x] **228 mobile jest tests pass** (188 + 40 new in `src/lib/timeline-filter.test.ts`)
+- [x] **The `bucketTimeline` cross-check is proven non-vacuous** — changing the `week`
+  preset's start from `addDays(today, -6)` to `-7` fails three tests, including both
+  agreement tests. Run, not assumed
+- [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the band across a
+  week, the chip, the sheet's height while paging and both themes are eye checks, and none
+  can happen until an APK is built. See `mobile_test.md` § v0.24.10

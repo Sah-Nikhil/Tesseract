@@ -5,7 +5,10 @@ copies for a human.** They are not canonical: they summarise, and a summary is a
 be wrong in a way `IMPLEMENTATION_PLAN.md` is not. When a digest and a source doc
 disagree, the source doc wins.
 
-Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7** (uncommitted).
+Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Partially refreshed
+2026-08-18 for release **0.9.3** and working-tree **v0.24.10** — `state.md`, `releasing.md`
+and `open-issues.md` carry the corrected release and APK facts; the other six pages have not
+been re-read against the sources since 08-15.
 
 | Read this | For |
 |---|---|

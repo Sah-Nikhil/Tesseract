@@ -892,13 +892,45 @@ export async function setWifiOnlyPref(db: DB, value: boolean): Promise<void> {
 
 // --- Timeline (D5/§5.5, ported from desktop's v0.9 bucket logic) ---
 
-export async function listTimeline(db: DB, before: number | null, limit = 100): Promise<TesseractObject[]> {
-  const r = before === null
-    ? await db.execute(`SELECT ${OBJECT_COLS} FROM objects WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?`, [limit])
-    : await db.execute(
-        `SELECT ${OBJECT_COLS} FROM objects WHERE deleted_at IS NULL AND created_at < ? ORDER BY created_at DESC LIMIT ?`,
-        [before, limit],
-      );
+/**
+ * v0.24.10: the date filter is a WHERE clause, and that is the whole reason it is
+ * here rather than a `.filter()` on the screen.
+ *
+ * `limit` caps the read at the newest N rows. Filtering *after* that read asks
+ * "which of the newest 100 Objects are from March?", not "which Objects are from
+ * March?" — so a Vault with more than `limit` recent captures renders March as
+ * empty while March rows sit in the table. The failure is silent, correct-looking,
+ * and gets worse the more the Vault is used.
+ *
+ * `range` is half-open `[from, to)` — see `lib/timeline-filter.ts`'s rule 1, which
+ * is what lets the last millisecond of the final day be included without an
+ * `endOfDay` anywhere. `null` means no date restriction and must not be turned
+ * into a range with sentinel bounds.
+ */
+export async function listTimeline(
+  db: DB,
+  before: number | null,
+  limit = 100,
+  range: { from: number; to: number } | null = null,
+): Promise<TesseractObject[]> {
+  const where = ['deleted_at IS NULL'];
+  const params: number[] = [];
+  if (before !== null) {
+    where.push('created_at < ?');
+    params.push(before);
+  }
+  if (range !== null) {
+    where.push('created_at >= ?');
+    params.push(range.from);
+    where.push('created_at < ?');
+    params.push(range.to);
+  }
+  params.push(limit);
+
+  const r = await db.execute(
+    `SELECT ${OBJECT_COLS} FROM objects WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+    params,
+  );
   return r.rows.map(rowToObject);
 }
 
