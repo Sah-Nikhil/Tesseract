@@ -1213,8 +1213,11 @@ real hardware, desktop and Android, and most of it has been used — so a row he
 ✅ was seen working, not merely compiled. What that does *not* settle is the
 `user_test.md` / `mobile_test.md` checklists, which have still never been worked through
 section by section (root `CLAUDE.md` § "Below the waterline means used, not checked").
-**Release 0.9.1 — working-tree v0.24.5 — has not run anywhere, and shipped no APK. Nor
-has the unreleased v0.24.6 that reverts its splash visuals back to v0.24.4.**
+**Release 0.9.1 — working-tree v0.24.5 — has not run anywhere.** Whether it shipped an APK
+is unchecked: its artifacts are inside `releases/v0.8.2-v0.9.1.7z` and the archive was not
+opened. **v0.24.6, which reverts its splash visuals back to v0.24.4, has since shipped in
+releases 0.9.2 and 0.9.3, both of which did build an APK** — so a build of the reverted
+splash exists on disk; nothing records it being installed.
 
 ## v0.24 — One warm light (mobile UI overhaul, ADR-0036)
 
@@ -1335,7 +1338,7 @@ begins.
 | Pointer events released the moment the fade starts | ✅ Fixed | The app underneath is live by then; holding them meant a screen that looked ready and ignored you. |
 | Cost | ✅ Measured | Android bundle unchanged at 7.5MB (the two new modules are ~6.4KB of non-comment source). Everything is opacity or transform on the UI thread; every SVG is drawn once, stacked so animating the inner cube does not re-rasterise the hexagon around it. No new dependency — react-native-svg was already on every screen via `ui/bloom.tsx`. |
 | Reduce motion, cheaper | ✅ | The mark renders as **one** `TesseractMark` instead of three stacked layers — nothing is animating, so the split has no purpose and costs three views. Policy unchanged: no animation at all, shortened hold, `FADE_MS.reduced` of 0, no exit path waiting on a callback. The breath is gated on `reduceMotion` **explicitly** rather than left to `ReduceMotion.System` — an infinite `withRepeat` is where trusting the library is least safe, the same reason `SyncStatusDot`'s pulse branches. |
-| **Nothing here has been on a device** | 🔍 Needs verification | Release 0.9.1 shipped a desktop installer and **no APK**, so there is no build of this to install. It touches the Android manifest theme chain and `MainActivity.onCreate`: a wrong `Theme.App.SplashScreen` parent or a missing `registerOnActivity` fails at **launch**, not at compile. The layer split also makes the hand-off newly visible — if the drawables and `NATIVE_LAYERS` disagree, the failure is a pop at the exact moment the eye is on the mark. See `mobile_test.md` § v0.24.5. |
+| **Nothing here has been on a device** | 🔍 Needs verification | **No APK that can be confirmed to carry v0.24.5 exists.** 0.9.1 is the only release that would, and its artifacts sit unopened in `releases/v0.8.2-v0.9.1.7z`; the 0.9.2 and 0.9.3 APKs carry v0.24.6, which is the *revert* of this. So this specific arrangement is not installable from anything on disk today. It touches the Android manifest theme chain and `MainActivity.onCreate`: a wrong `Theme.App.SplashScreen` parent or a missing `registerOnActivity` fails at **launch**, not at compile. The layer split also makes the hand-off newly visible — if the drawables and `NATIVE_LAYERS` disagree, the failure is a pop at the exact moment the eye is on the mark. See `mobile_test.md` § v0.24.5. |
 
 ## v0.24.6 — the splash stops assembling (release 0.9.2 — **nothing here has run either**)
 
@@ -1356,7 +1359,7 @@ build.
 | The three deferred background jobs | ⚪ Kept from v0.24.5 | `runPipelineQueue`, `useSyncTrigger` and `checkOtaSilently` still gate on `splashDone`. This was the valuable half of v0.24.5 and it is independent of what the splash draws. |
 | Pointer events released at fade start | ⚪ Kept from v0.24.5 | Behaviour, not appearance. |
 | Why the reverted design is documented rather than deleted | ⚪ Deliberate | The argument for building the mark inward is a good story about the shape and a bad thing to watch. `components/splash.tsx`'s header and `apps/mobile/CLAUDE.md` both now carry the counter-argument, so the next pass reads it before rebuilding. |
-| **Nothing here has been on a device** | 🔍 Needs verification | Shipped in **release 0.9.2**, which — like 0.9.1 before it — is a desktop installer with **no APK**, so still no mobile build carries either v0.24.5 or v0.24.6. What this restores is the arrangement 0.9.0 shipped, so the risk is narrower than v0.24.5's — but four Android drawables and `splash.tsx` were still edited, and the failure mode is at **launch**, not at compile. One question by eye: does the mark hold perfectly still across the hand-off? See `mobile_test.md` § v0.24.6. |
+| **Nothing here has been on a device** | 🔍 Needs verification | Shipped in **release 0.9.2**, which — corrected 2026-08-18 — **did** build an APK, as did 0.9.3 after it; the earlier "desktop installer only" note here was wrong. So a build carrying v0.24.5 and v0.24.6 exists in `releases/`; what is missing is any record of it being installed, which leaves this row exactly as unverified as before. What this restores is the arrangement 0.9.0 shipped, so the risk is narrower than v0.24.5's — but four Android drawables and `splash.tsx` were still edited, and the failure mode is at **launch**, not at compile. One question by eye: does the mark hold perfectly still across the hand-off? See `mobile_test.md` § v0.24.6. |
 
 ---
 

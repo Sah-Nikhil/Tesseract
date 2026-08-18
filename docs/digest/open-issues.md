@@ -58,9 +58,13 @@ These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
   real model failure end to end.
 - **v0.20.7 / v0.20.8** — the gesture-driven image viewer and the routing rewrite. Both
   have shipped and been used since, so they are not inert; the checklist is still unrun.
-- **v0.24.5 and v0.24.6** — the splash, both directions. Both shipped (0.9.1, 0.9.2) and
-  **neither release included an APK**, so no mobile build carries either. One question by
-  eye once one exists: does the mark hold still across the hand-off?
+- **v0.24.5 and v0.24.6** — the splash, both directions. Both shipped (0.9.1, 0.9.2), and an
+  APK carrying v0.24.6 exists in both `releases/v0.9.2/` and `releases/v0.9.3/` — but nothing
+  records either being installed, so the checklist is unrun for want of someone running it,
+  not for want of a build. One question by eye: does the mark hold still across the hand-off?
+- **v0.24.8 and v0.24.10** — the phone's Browse grid and the Timeline's date filter. Neither
+  is in any APK: both landed after 0.9.3 was cut, so these need a build before they need a
+  checklist.
 - **The OTA fix** — proving it needs *two* releases, since there must be an install to
   update.
 - **The local-release `bun install` fix** — the next local release is the test.

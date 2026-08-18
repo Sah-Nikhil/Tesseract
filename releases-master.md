@@ -17,8 +17,8 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.9.2** (2026-08-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.24.6** (v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.9.3** (2026-08-16) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.24.10** (v0.24.7 and v0.24.8 are committed but unreleased, v0.24.10 is uncommitted; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -40,8 +40,9 @@ Which working-tree work is inside which build:
 | 0.8.2 | 2026-08-14 | v0.24.2 |
 | 0.8.3 | 2026-08-15 | v0.24.3, the Alt+1..6 rebind, the Search restyle, the OTA runtime-version fix |
 | 0.9.0 | 2026-08-15 | v0.25, v0.24.4 |
-| 0.9.1 | 2026-08-15 | v0.24.5 — **desktop installer only, no APK** |
-| 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — **desktop installer only, no APK** |
+| 0.9.1 | 2026-08-15 | v0.24.5 — artifacts archived in `releases/v0.8.2-v0.9.1.7z`, contents unchecked |
+| 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — installer **and APK** |
+| 0.9.3 | 2026-08-16 | v0.24.7 (desktop card heights from the CSS) — installer **and APK**. Cut from `ab0a299`, so **nothing mobile is new in it**: its APK carries the same v0.24.6 as 0.9.2's. v0.24.8 merged afterwards and is in no build. |
 
 Two consequences worth holding onto:
 
@@ -52,14 +53,22 @@ Two consequences worth holding onto:
 - **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
   each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
   `v0.8.2`, `v0.9.0` — plus the old `v0.1.x`–`v0.3.1` set. Local-only (mode **A**, tagged
-  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`.
-- **Consequence to know (re-checked 2026-08-15): the newest published GitHub Release is
-  `v0.9.0` — two releases behind the working tree.** 0.8.1, 0.8.3, 0.9.1 and 0.9.2 exist in
-  `releases/` on disk and nowhere else, so the auto-updater (ADR-0018) has never offered
-  them. If a mode-A build is meant to reach an installed copy, the `gh release create` step
-  in **A** is not optional — it is the whole distribution. **0.9.1 and 0.9.2 also shipped no
-  APK at all**, so the newest mobile artifact anywhere is 0.9.0's, and every mobile change
-  since (v0.24.5, v0.24.6) is unrunnable until someone builds one.
+  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`.
+- **Consequence to know (re-checked 2026-08-18 against `git ls-remote --tags origin`): the
+  newest published GitHub Release is `v0.9.0` — three releases behind the working tree.**
+  0.8.1, 0.8.3, 0.9.1, 0.9.2 and 0.9.3 exist in `releases/` on disk and nowhere else, so the
+  auto-updater (ADR-0018) has never offered them. If a mode-A build is meant to reach an
+  installed copy, the `gh release create` step in **A** is not optional — it is the whole
+  distribution.
+- **The APK situation, corrected 2026-08-18.** This file used to say 0.9.1 and 0.9.2 shipped
+  no APK and that 0.9.0's was the newest mobile artifact anywhere. That is wrong:
+  `releases/v0.9.2/` and `releases/v0.9.3/` each contain a `Tesseract_<version>_android.apk`
+  beside the installer. What stays true is that **no mobile change since v0.24.6 is in any
+  APK** — 0.9.3 was cut from `ab0a299`, a desktop-only phase — so v0.24.8 and v0.24.10 still
+  need a build. And an APK in a folder is not a verification: nothing records 0.9.2's or
+  0.9.3's being installed, so v0.24.5 and v0.24.6 remain unseen, just no longer unbuildable.
+  Note that `latest.json` lists `windows-x86_64` only; the updater never carried Android, so
+  a phone is always a manual install.
 
 ---
 
