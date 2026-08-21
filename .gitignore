@@ -41,3 +41,7 @@ scripts/release.secrets.ps1
 # TypeScript incremental build state — machine-local, and CI restores its own
 # from cache (v0.15.2). Was tracked until 2026-08-06; nothing needs it in the repo.
 *.tsbuildinfo
+
+# Security Check
+/strix_runs/
+
