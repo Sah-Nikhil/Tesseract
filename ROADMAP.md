@@ -2657,3 +2657,129 @@ when you leave the tab**.
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the band across a
   week, the chip, the sheet's height while paging and both themes are eye checks, and none
   can happen until an APK is built. See `mobile_test.md` § v0.24.10
+
+## v0.24.11 — The security pass (2026-08-22, desktop)
+
+**Assessment-driven, not user-requested.** A white-box review of the monorepo
+(`strix_runs/tesseract_2f14/`, summarised in `security_findings.md`) returned 20 findings:
+3 application-level and 17 dependency CVEs. All three application findings were traced to
+source and confirmed before any code moved; each is fixed here, one at a time, with its own
+gate. **Desktop only — no mobile change, no migration.** Settles **ADR-0039**.
+
+Four decisions were taken with the user first: **flip the LAN-fallback default and defer
+token expiry**, **a wide address blocklist with a Settings opt-out**, **follow redirects
+manually rather than refusing them**, and **runtime dependency CVEs first, dev tooling
+second**.
+
+### The cleartext LAN fallback stops being the shipped default (vuln-0018)
+
+- [x] `default_allow_lan_fallback()` returns **false**. A fresh Vault binds the Tailscale
+  address alone, or refuses to start Phone sync and says so — `choose_bind`'s existing
+  message already names both ways out, and is unchanged
+- [x] **No upgrade is affected, and that is checkable rather than hoped for.**
+  `write_config` serialises every field, so every `config.json` the app has ever written
+  carries an explicit `allowLanFallback`, and `#[serde(default)]` fires only for a missing
+  one. `v0_24_11_lan_fallback_is_off_by_default_but_a_written_value_wins` asserts both
+  halves — the new default *and* that a written `true` still wins
+- [x] **ADR-0032's D14 rationale is retired, not quietly contradicted.** It read
+  "defaulting it off would break every working setup on upgrade"; that was wrong on its own
+  terms. The ADR now says so in Consequences
+- [x] **`FirstRun.tsx` says what the switch costs**, in the same idiom as the close-to-tray
+  row — Phone sync is off, Tailscale is the encrypted path, the Wi-Fi fallback sends notes
+  and the device token in the clear
+- [x] The Settings warning the assessment asked for **already existed** (`Settings.tsx`,
+  since v0.21) and was left alone. A second one is noise
+
+**Token expiry is deferred on purpose**, and ADR-0032 § Consequences now carries the note
+for whoever builds it: `devices` has no expiry column, so a captured token is valid until
+revoked by hand; bounding that needs a migration *plus* renewal on the phone, and the
+renewal half has two failure modes to design around (a desktop off longer than the TTL
+strands the phone; a racing renewal writes a stale token and locks it out silently — the
+`PairingGate` shape). ADR-0033's encrypted transport removes the threat it defends against,
+which is why it is sequenced first.
+
+### A preview stops being fetched from anywhere the desktop can reach (vuln-0019, ADR-0039)
+
+`fetch_preview`'s entire guard was `url.starts_with("http://")`. A paired device can write
+`objects.content` verbatim, so it could aim this machine at `127.0.0.1`, the router, a NAS
+or `169.254.169.254` and read the page title back out of `ai_title`.
+
+- [x] **`is_forbidden_preview_target`** — loopback, unspecified, RFC1918, link-local,
+  unique-local, multicast, broadcast, CGNAT `100.64/10`, and the two notations that write an
+  IPv4 address inside an IPv6 one. Pure, and spelled out address by address in its test
+- [x] **`preview_host_of` parses instead of prefix-matching.** `http://2130706433/`,
+  `http://0x7f000001/`, `http://0177.0.0.1/` and `http://[::ffff:127.0.0.1]/` are all
+  loopback and all four passed the old check; `Url` folds them to what they denote first
+- [x] **Hostnames are resolved and *every* returned address is checked** — which is what
+  closes the wildcard-DNS family (`127.0.0.1.nip.io` and relatives). Resolved with
+  `tokio::net::lookup_host`, **not** `std::net::ToSocketAddrs`: the assessment's own patch
+  used the latter, which is blocking DNS inside an `async fn`
+- [x] **Redirects are followed by hand, five hops, validating each.**
+  `Policy::none()` on the client plus `fetch_and_follow`. Refusing redirects outright (what
+  the report proposed) would silently kill previews for every site that does `http`→`https`
+  or bare→`www`, which is most of them
+- [x] **The `og:image` hop goes through the same guard.** Its target comes out of the
+  fetched page, so it is exactly as untrusted as the URL we were handed
+- [x] **`allow_private_link_previews`** (config + `SettingsPatch` + a nested Settings row,
+  default off) is the way back for a self-hosted bookmark. It relaxes the **address** check
+  only — the http(s) allowlist is not a setting
+
+### `POST /pair` gets a per-source throttle (vuln-0020)
+
+- [x] **`pair_rate_limit`**, layered on the public router alone. `MAX_CODE_ATTEMPTS` caps
+  wrong guesses *per code* and codes regenerate without limit, so five junk requests killed
+  whichever QR was on screen, forever, on repeat — from the network or from any web page,
+  since nothing validates `Origin` or `Host`
+- [x] **Burst 20 per 60s per source address.** A phone sends one request per pairing
+  attempt; `scripts/api-smoke.ps1` sends one. Deliberately *not* on the authenticated
+  router, where a sync run is many requests per second by design
+- [x] **The arithmetic is a pure seam** (`spend_pair_budget`, `prune_pair_budgets`) because
+  the axum surface here is untested by policy. Four tests: burst exhaustion, refill only
+  when the window closes, no accrual while idle, per-address independence, and that pruning
+  keeps an address still inside its window
+
+### Dependency CVEs — 13 of 17 cleared, and two assumptions were wrong
+
+- [x] **Runtime first** (`overrides` in root `package.json`): mermaid `11.16.0 → 11.17.0`,
+  dompurify `3.4.11 → 3.4.14`, nanoid `3.3.3 → 3.3.18`, postcss `8.5.16 → 8.5.26`. mermaid
+  and dompurify ship inside the desktop bundle through `@excalidraw/excalidraw`, and
+  dompurify is a sanitiser — GHSA-55q2 is a bypass of the thing whose whole job is being the
+  boundary. **12 CVEs**
+- [x] **js-yaml `4.3.0`/`3.15.0 → 4.3.1`** — 1 more. The report's one-block fix was called
+  unsafe here on the grounds that v3→v4 removed `safeLoad`; **checking the consumer
+  disproved that**: `@istanbuljs/load-nyc-config` calls `.load()`, which exists in both.
+  Verified under `jest --coverage`, which is the only path that reaches it
+- [ ] **brace-expansion stays pinned, and this one is the reverse.** It looked like the
+  safer of the two and is not: v1 is `module.exports = expandTop`, a bare function, while v5
+  exports a **named** `expand`. minimatch v3 does `var expand = require('brace-expansion')`
+  then `expand(pattern)`, so forcing v5 gives `expand is not a function` at runtime — in
+  eslint's and jest's globbing, where nothing would typecheck it first. 2 CVEs unfixed, both
+  dev-only
+- [ ] **image-size `1.2.1` has no published fix** (vuln-0009/0010). It arrives through
+  metro/expo; tracked in `KNOWN_ISSUES.md`, not fixed
+
+### Untouched on purpose
+
+- **The §4 hardening watchlist** — `"csp": null`, `opener` permission scoping, IPC path
+  validation, download hash pinning, mobile `allowBackup`/OTA signing. Real, and its own
+  phase; folding it in here would have made four verified changes into one unverified one
+- **`retry_failed_on_launch` still re-arms refused preview jobs.** Harmless now — a refused
+  job re-runs the same check — but the amplifier is unchanged and ADR-0039 says so
+- **DNS is resolved twice** (once by the guard, once by reqwest at connect). The rebinding
+  gap that leaves is stated in ADR-0039 rather than closed; closing it needs a pinned
+  custom resolver
+
+### Verification
+
+`typecheck` / `lint:ts` / `lint:rust` / `tokens:check` all green. **cargo 400 (+11) / bun
+130 / jest 228** — 758 total, every count re-run rather than carried forward. The desktop
+frontend bundles (`vite build`), which is what confirms the mermaid/dompurify overrides
+didn't break the drawing feature's chunks.
+
+**Nothing here has been seen running.** The suite settles the address arithmetic, the
+budget arithmetic and the fact that the guard is *wired* rather than merely present
+(`v0_24_11_fetch_preview_refuses_a_private_target_without_touching_the_network` fails with
+a connection error instead of a refusal if `fetch_preview` ever stops calling it). It
+cannot settle the one regression that matters — whether a real redirecting bookmark still
+gets its title and thumbnail — because no test in this repo may make a network request.
+`user_test.md` § v0.24.11 is the only thing that closes it.

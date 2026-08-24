@@ -130,9 +130,121 @@ fn router(app: AppHandle) -> Router {
     // credential at all; a pairing request is a few hundred bytes.
     let public = Router::new()
         .route("/pair", post(handlers::pair))
+        // v0.24.11: the throttle sits here and nowhere else. Layer order matters only
+        // in that the body limit should reject an oversized body without spending
+        // budget; both are cheap, and neither reaches the handler.
+        .layer(middleware::from_fn(pair_rate_limit))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024));
 
     authenticated(app.clone()).merge(public).with_state(app)
+}
+
+/// v0.24.11: the request budget one source address has left, and when its window
+/// started. Copied rather than referenced — it is two words, and a `&mut` through a
+/// `HashMap` entry is what made the first draft hold the lock across the decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairBudget {
+    window_start: std::time::Instant,
+    remaining: u32,
+}
+
+/// How long one budget lasts, and how many requests it holds.
+///
+/// A real phone sends **one** `POST /pair` per pairing attempt, and a person retrying
+/// a bad scan sends a handful. Twenty a minute is far above that and far below what
+/// lockout churn needs: five wrong guesses kill a displayed code, so a burst of 20
+/// buys an attacker four dead codes per minute per address instead of an unbounded
+/// stream. `scripts/api-smoke.ps1` sends one.
+pub const PAIR_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+pub const PAIR_BURST: u32 = 20;
+
+/// Stop the map growing without bound. Only reached by something making requests from
+/// many addresses, which is the case that would grow it.
+const PAIR_BUCKET_CAP: usize = 1024;
+
+/// Spend one request from a source's budget. **Pure** — takes the budget it finds and
+/// returns the budget to store plus whether the request may proceed.
+///
+/// Split out because the axum surface here is deliberately untested (`CLAUDE.md`: the
+/// handlers need a live `AppHandle`), and a rate limiter whose arithmetic has no test
+/// is a rate limiter nobody can change safely. Same seam-extraction as `choose_bind`.
+///
+/// A window is a fixed refill, not a sliding one: cheaper, and the difference only
+/// shows up in how an attacker's 20 requests bunch inside a minute they were always
+/// going to get.
+pub fn spend_pair_budget(
+    current: Option<PairBudget>,
+    now: std::time::Instant,
+) -> (PairBudget, bool) {
+    let fresh = PairBudget { window_start: now, remaining: PAIR_BURST };
+    let budget = match current {
+        // A budget whose window has closed is a new budget, not a topped-up one —
+        // otherwise a source that went quiet for an hour would come back with credit
+        // it never earned.
+        Some(b) if now.duration_since(b.window_start) < PAIR_WINDOW => b,
+        _ => fresh,
+    };
+    if budget.remaining == 0 {
+        return (budget, false);
+    }
+    (PairBudget { remaining: budget.remaining - 1, ..budget }, true)
+}
+
+/// Forget budgets whose window has closed. Called only when the map is over its cap —
+/// pruning on every request would walk the whole map to save nothing.
+fn prune_pair_budgets(
+    buckets: &mut std::collections::HashMap<std::net::IpAddr, PairBudget>,
+    now: std::time::Instant,
+) {
+    if buckets.len() <= PAIR_BUCKET_CAP {
+        return;
+    }
+    buckets.retain(|_, b| now.duration_since(b.window_start) < PAIR_WINDOW);
+}
+
+static PAIR_BUDGETS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, PairBudget>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// v0.24.11: per-source-address throttle on the one unauthenticated route.
+///
+/// `PairingCode`'s `MAX_CODE_ATTEMPTS` caps wrong guesses **per code**, and codes
+/// regenerate without limit — so five junk requests killed whichever QR was on screen
+/// and the cycle repeated forever, from anywhere on the network or from a web page the
+/// user happened to open (nothing here validates `Origin` or `Host`). The per-code cap
+/// protects the code; this protects the *ability to have a claimable code at all*.
+///
+/// Deliberately not layered onto the authenticated router: a sync run is many requests
+/// per second by design, and a limiter there would be a self-inflicted outage.
+///
+/// The lock is a `std::sync::Mutex` and is dropped **before** `next.run` — holding it
+/// across the await would make this future non-`Send` and serialise every pairing
+/// request behind the slowest one, which is the same rule `auth_middleware` states for
+/// the db lock.
+async fn pair_rate_limit(
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let now = std::time::Instant::now();
+    let allowed = {
+        let mut buckets = PAIR_BUDGETS.lock().unwrap();
+        prune_pair_budgets(&mut buckets, now);
+        let (next_budget, allowed) = spend_pair_budget(buckets.get(&remote.ip()).copied(), now);
+        buckets.insert(remote.ip(), next_budget);
+        allowed
+    };
+
+    if !allowed {
+        // A sentence, not a bare status: the one legitimate way to see this is a
+        // person retrying a fumbled scan, and "429" tells them nothing to do.
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many pairing attempts from this address. Wait a minute and scan again.",
+        )
+            .into_response();
+    }
+    next.run(req).await
 }
 
 fn authenticated(app: AppHandle) -> Router<AppHandle> {
@@ -270,6 +382,112 @@ mod tests {
         let choice = choose_bind(false, Some("100.64.1.2")).unwrap();
         assert_eq!(choice, BindChoice::TailscaleOnly("100.64.1.2".parse().unwrap()));
     }
+
+    // ---- v0.24.11: the /pair throttle -----------------------------------
+
+    /// A burst is spendable exactly once, and what refills it is the window closing —
+    /// not time passing generally. Both halves matter: a limiter that never refills
+    /// locks the owner out of their own pairing screen, and one that refills early is
+    /// not a limit.
+    #[test]
+    fn v0_24_11_pair_budget_spends_its_burst_then_refuses_until_the_window_closes() {
+        let t0 = std::time::Instant::now();
+        let mut budget = None;
+
+        for i in 0..PAIR_BURST {
+            let (next, allowed) = spend_pair_budget(budget, t0);
+            assert!(allowed, "request {i} is inside the burst and must be allowed");
+            budget = Some(next);
+        }
+
+        let (after, allowed) = spend_pair_budget(budget, t0);
+        assert!(!allowed, "the {}th request in one window must be refused", PAIR_BURST + 1);
+        budget = Some(after);
+
+        // Still inside the window: still refused. A refused request must not itself
+        // reset anything, or an attacker's own traffic would keep the door open.
+        let (after, allowed) = spend_pair_budget(budget, t0 + PAIR_WINDOW - ONE_MS);
+        assert!(!allowed, "the window has not closed yet");
+        budget = Some(after);
+
+        let (_, allowed) = spend_pair_budget(budget, t0 + PAIR_WINDOW);
+        assert!(allowed, "the window closed, so the budget is new");
+    }
+
+    /// A long-idle source comes back with **one** burst, not with credit for every
+    /// window it sat out. The distinction is why a closed window builds a fresh budget
+    /// rather than adding to the old one.
+    #[test]
+    fn v0_24_11_pair_budget_does_not_accumulate_while_idle() {
+        let t0 = std::time::Instant::now();
+        let idle_for_an_hour = t0 + std::time::Duration::from_secs(3600);
+
+        let spent = PairBudget { window_start: t0, remaining: 0 };
+        let mut budget = Some(spent);
+        for _ in 0..PAIR_BURST {
+            let (next, allowed) = spend_pair_budget(budget, idle_for_an_hour);
+            assert!(allowed);
+            budget = Some(next);
+        }
+        let (_, allowed) = spend_pair_budget(budget, idle_for_an_hour);
+        assert!(!allowed, "an hour of silence buys one burst, not sixty");
+    }
+
+    /// Budgets are per address, so one source exhausting itself must not touch the
+    /// phone the user is actually holding. The map keying is what provides this; the
+    /// test pins it because "throttled the wrong device" is a silent failure.
+    #[test]
+    fn v0_24_11_pair_budgets_are_kept_per_source_address() {
+        let t0 = std::time::Instant::now();
+        let mut buckets: std::collections::HashMap<std::net::IpAddr, PairBudget> =
+            Default::default();
+        let attacker: std::net::IpAddr = "192.168.1.99".parse().unwrap();
+        let phone: std::net::IpAddr = "192.168.1.42".parse().unwrap();
+
+        for _ in 0..PAIR_BURST + 5 {
+            let (next, _) = spend_pair_budget(buckets.get(&attacker).copied(), t0);
+            buckets.insert(attacker, next);
+        }
+        let (_, attacker_allowed) = spend_pair_budget(buckets.get(&attacker).copied(), t0);
+        assert!(!attacker_allowed);
+
+        let (_, phone_allowed) = spend_pair_budget(buckets.get(&phone).copied(), t0);
+        assert!(phone_allowed, "an unrelated address has its own budget");
+    }
+
+    /// The map may not grow without bound, and pruning must not evict a source that is
+    /// currently being throttled — dropping a spent budget would hand it a fresh one,
+    /// turning the cleanup into the bypass.
+    #[test]
+    fn v0_24_11_pruning_forgets_idle_sources_and_keeps_live_ones() {
+        let t0 = std::time::Instant::now();
+        let mut buckets: std::collections::HashMap<std::net::IpAddr, PairBudget> =
+            Default::default();
+
+        // Under the cap, nothing is walked at all — cheap path, and asserted so a
+        // future "prune every request" change is a deliberate one.
+        buckets.insert("10.0.0.1".parse().unwrap(), PairBudget { window_start: t0, remaining: 0 });
+        prune_pair_budgets(&mut buckets, t0 + std::time::Duration::from_secs(3600));
+        assert_eq!(buckets.len(), 1, "under the cap, pruning is a no-op");
+
+        // Over the cap: stale entries go, the live one stays.
+        for i in 0..=PAIR_BUCKET_CAP {
+            let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000u32 + i as u32 + 2));
+            buckets.insert(ip, PairBudget { window_start: t0, remaining: 0 });
+        }
+        let live: std::net::IpAddr = "203.0.113.7".parse().unwrap();
+        let later = t0 + std::time::Duration::from_secs(3600);
+        buckets.insert(live, PairBudget { window_start: later, remaining: 0 });
+
+        prune_pair_budgets(&mut buckets, later);
+        assert_eq!(
+            buckets.keys().copied().collect::<Vec<_>>(),
+            vec![live],
+            "an address still inside its window keeps its spent budget",
+        );
+    }
+
+    const ONE_MS: std::time::Duration = std::time::Duration::from_millis(1);
 
     /// D15: no Tailscale and no fallback is a refusal, not a silent downgrade — and
     /// the message must name both ways out, because either is a valid answer.

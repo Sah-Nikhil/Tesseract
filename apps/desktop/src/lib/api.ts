@@ -449,6 +449,12 @@ export interface VaultConfig {
   // Default true. Off leaves queued jobs pending rather than cancelling them, so
   // switching it back on previews everything pasted meanwhile.
   fetchLinkPreviews: boolean;
+  // v0.24.11 (ADR-0039): may a preview be fetched from an address on this machine or
+  // this network (loopback, RFC1918, unique-local, link-local, or the CGNAT range
+  // Tailscale uses)? Default FALSE. Public URLs are unaffected either way — a public
+  // URL doesn't resolve to a private address — so this only ever governs self-hosted
+  // bookmarks, and the reason it is off is that a bookmark can arrive from a phone.
+  allowPrivateLinkPreviews: boolean;
   // v0.19.4 (ADR-0024): may Sync suggest tags for Objects the user filed by hand?
   // Default true — filing shouldn't cost you the AI. Per-Collection override lives on
   // the Collection itself (`suggestTags`).
@@ -501,6 +507,7 @@ export interface SettingsPatch {
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
+  allowPrivateLinkPreviews?: boolean; // v0.24.11, ADR-0039
   suggestTagsForFiled?: boolean; // v0.19.4, ADR-0024
   importTagKeys?: string[];
   // v0.16: replaces the whole override map — `{}` means "reset all to defaults".

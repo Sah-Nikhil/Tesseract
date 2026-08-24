@@ -145,6 +145,20 @@ export default function FirstRun() {
                 </span>
               </label>
             )}
+            {/* v0.24.11: said here because this is the last moment before the app has
+                a Vault worth reading, and the alternative is saying nothing at all —
+                the switch itself lives in Settings, which nobody visits to solve a
+                problem they don't know they have (the same reasoning as the tray
+                switch above). It is a statement of what the app already does, not a
+                control: phone sync is off, and its encrypted path is the default. */}
+            <p className="mt-4 mb-0 text-left text-xs leading-[1.6] text-muted-foreground">
+              Phone sync is off until you turn it on in Settings. When you do, Tesseract
+              reaches your phone over <strong className="font-medium">Tailscale</strong>,
+              which is encrypted. The plain Wi-Fi fallback is{" "}
+              <strong className="font-medium">off by default</strong> — it sends your notes
+              and your phone&apos;s access token unencrypted, so anyone on the same network
+              can read them. Turn it on only if you need it.
+            </p>
           </EmptyContent>
         </Empty>
       </main>

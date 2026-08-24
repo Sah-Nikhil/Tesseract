@@ -1998,3 +1998,78 @@ once, on the first launch after this build.
 10. **Resize a box** (if you have a resize handle — box resize is still unbuilt, so this
     may not be reachable). Nothing inside should move.
 11. **Undo a box move** (Ctrl+Z). The box returns, and so do its cards.
+
+## v0.24.11 — The security pass (2026-08-22, desktop)
+
+Three fixes and a dependency bump. Nothing here is visible on the canvas — what you are
+checking is that **a feature you use every day still works**, and that two things that
+should now be refused actually are.
+
+**Read this first: your own Vault is not affected by the headline change.** The LAN
+fallback default flipped from on to off, but that default only applies to a `config.json`
+that has never chosen. Yours has `"allowLanFallback": true` written in it, so Settings →
+Phone sync should look exactly as it did. If it doesn't, that is a bug, not the change.
+
+### The link preview still works (this is the regression to watch for)
+
+1. **Paste a bookmark that redirects.** Any of these will do — each one bounces at least
+   once before landing:
+   - a `youtu.be/...` short link
+   - a bare domain with no `www.` and no `https://` (`nytimes.com`, `bbc.co.uk`)
+   - anything you have lying around that you know goes `http` → `https`
+
+   The card must get a **title and a thumbnail**, exactly as before. If it stays a raw
+   URL, the manual redirect loop is broken and that is the one real regression risk in
+   this phase.
+2. **Paste an ordinary bookmark** (a YouTube video, an article) and confirm nothing about
+   preview behaviour changed.
+3. **Right-click a bookmark card → Fetch preview.** Still works, still updates the card.
+
+### The preview refuses your own machine
+
+4. **Start `bun run dev`** so something is listening on `localhost:1420`.
+5. **Paste `http://127.0.0.1:1420/` as a bookmark.** The card must stay a **raw URL** — no
+   title, no thumbnail.
+6. **Open Settings → Job queue.** The `fetch_link_preview` job should be **failed**, and
+   its reason should name the address and say it is *on your own machine or network*. A
+   generic "connection refused" or a blank reason means the guard is not what refused it.
+7. **Settings → the link-preview card → turn on the nested "Also preview pages on your own
+   machine or network" switch.** Confirm the switch is **disabled** while the main "Fetch
+   link previews automatically" switch is off, and enabled when it is on.
+8. **With it on, right-click that same card → Fetch preview.** It should now **succeed**
+   (a Vite dev server has a `<title>`). Turn the switch back off afterwards — that round
+   trip is the only thing proving the opt-out is actually wired to the fetcher.
+
+### Pairing still works
+
+9. **Settings → Phone sync → Show pairing code, and pair the phone normally.** One
+   ordinary pairing is the whole test: the throttle allows 20 requests a minute per
+   address and a phone sends one, so if pairing works at all, the limiter is not in the
+   way. If it fails with **"Too many pairing attempts from this address"**, the budget is
+   wrong and that is a hard bug.
+10. **Run a sync afterwards.** The limiter is deliberately not on the authenticated
+    routes; a sync run is many requests per second and must be unaffected.
+
+### The drawing feature still opens
+
+11. **Open a drawing.** mermaid and dompurify were both version-bumped and they ship
+    inside Excalidraw, so this is where a bad dependency override would surface — as a
+    blank canvas or a console error, not as a compile failure.
+12. **Draw something, close it, reopen it.** Confirm it persisted.
+
+### First run (optional — needs a throwaway folder)
+
+13. **Point a new Vault at an empty folder.** The first screen should now carry a
+    paragraph about Phone sync being off and the Wi-Fi fallback being unencrypted.
+14. **In that throwaway Vault, turn Phone sync on with Tailscale not running.** It should
+    **refuse to start** with a message naming both ways out (start Tailscale, or turn the
+    local-network fallback on). That refusal is the intended new behaviour, not a fault.
+15. Delete the throwaway folder afterwards.
+
+### What this section cannot tell you
+
+Nothing here exercises the DNS half of the preview guard — a hostname that resolves to a
+private address (`127.0.0.1.nip.io`) is refused by code that no test and no step above
+reaches, because it needs a live lookup. If you want to settle it, paste
+`http://127.0.0.1.nip.io/` as a bookmark and confirm the Job queue reason says it
+*resolves to* a private address rather than simply failing to connect.

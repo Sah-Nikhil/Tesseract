@@ -105,18 +105,29 @@ pub struct VaultConfig {
     /// v0.21 D14: may a phone reach this Vault over the local network when Tailscale
     /// isn't available?
     ///
-    /// Defaults **on**, and that is a deliberate compromise rather than the safe
-    /// choice. The fallback is unencrypted (plain HTTP — Android needs
-    /// `usesCleartextTraffic` to permit it at all), so while it is on, anyone able to
-    /// intercept traffic on that network reads the sync and can lift a bearer token.
-    /// Tailscale's path is WireGuard and unaffected. What was actually wrong before
-    /// v0.21 is that this was neither visible nor stoppable: the server bound
-    /// `0.0.0.0` unconditionally and advertised itself over mDNS while doing it.
+    /// **Defaults off since v0.24.11.** The fallback is unencrypted (plain HTTP —
+    /// Android needs `usesCleartextTraffic` to permit it at all), so while it is on,
+    /// anyone able to intercept traffic on that network reads the sync *and* lifts a
+    /// bearer token that never expires. Tailscale's path is WireGuard and unaffected.
+    ///
+    /// v0.21 defaulted it **on** because "defaulting it off would break every working
+    /// setup on upgrade". That reasoning was wrong on its own terms and is now
+    /// retired: `write_config` serialises every field, so an existing `config.json`
+    /// already carries an explicit `allowLanFallback`, and `#[serde(default)]` fires
+    /// only for a *missing* one. No upgrade is affected. What the old default did buy
+    /// was silence — a fresh Vault put the cleartext port on the Wi-Fi without anyone
+    /// choosing it. Turning it on is now a decision with a warning attached.
     ///
     /// Off ⇒ `server::start` binds the Tailscale address alone and skips the mDNS
     /// advertisement, so the port is not present on the LAN at all — refusing
-    /// strangers at an open door is strictly worse than having no door. v0.22
-    /// encrypts the path and makes this an ordinary convenience switch.
+    /// strangers at an open door is strictly worse than having no door. ADR-0033
+    /// (v0.22) encrypts the path and makes this an ordinary convenience switch; until
+    /// then, off is the only configuration in which a token cannot be sniffed.
+    ///
+    /// Deferred with it: **token expiry**. `devices` has no expiry column, so a
+    /// captured token is valid until manually revoked. Bounding that needs a
+    /// migration plus renewal on the phone — see ADR-0032 § Consequences for the two
+    /// failure modes to design around before building it.
     #[serde(default = "default_allow_lan_fallback")]
     pub allow_lan_fallback: bool,
     /// D9: user-configurable snapshot retention count, default 3, min 1.
@@ -136,6 +147,22 @@ pub struct VaultConfig {
     /// switching it back on later previews everything pasted in the meantime.
     #[serde(default = "default_fetch_link_previews")]
     pub fetch_link_previews: bool,
+    /// v0.24.11 (ADR-0039): may a link preview be fetched from an address on this
+    /// machine or this network — loopback, RFC1918, unique-local, link-local, or the
+    /// CGNAT range Tailscale uses?
+    ///
+    /// Defaults **off**, and unlike `allow_lan_fallback` that costs almost nothing:
+    /// every public URL is unaffected, because a public URL does not resolve to a
+    /// private address. What it refuses is the case that made this a finding — a
+    /// bookmark whose URL the *desktop* can reach and whoever wrote it cannot, with
+    /// the page's title handed back through `ai_title`.
+    ///
+    /// On, it relaxes the address check only; the http(s) scheme allowlist is not a
+    /// setting. Turn it on to preview a self-hosted page — a NAS, a local dev server,
+    /// something on your tailnet — and accept that a bookmark pushed by a paired
+    /// device can then aim this machine at its own network.
+    #[serde(default = "default_allow_private_link_previews")]
+    pub allow_private_link_previews: bool,
     /// v0.19.4 (ADR-0024): may a Sync pass suggest tags for an Object the user has
     /// filed into a Collection by hand? Defaults **on** — filing something should not
     /// cost you the AI, which is the whole premise of separating `filed_by_user` from
@@ -234,10 +261,11 @@ fn default_max_devices() -> u32 {
     2
 }
 
-/// v0.21 D14: on. See `VaultConfig::allow_lan_fallback` — defaulting it off would
-/// break every working setup on upgrade, which is not a trade this release makes.
+/// v0.24.11: **off**. See `VaultConfig::allow_lan_fallback` — an existing config
+/// spells the field out, so this fires only for a Vault that has never chosen, and a
+/// Vault that has never chosen should not be serving a cleartext port to the Wi-Fi.
 fn default_allow_lan_fallback() -> bool {
-    true
+    false
 }
 
 fn default_theme() -> String {
@@ -246,6 +274,11 @@ fn default_theme() -> String {
 
 fn default_fetch_link_previews() -> bool {
     true
+}
+
+/// v0.24.11: off. See `VaultConfig::allow_private_link_previews`.
+fn default_allow_private_link_previews() -> bool {
+    false
 }
 
 fn default_suggest_tags_for_filed() -> bool {
@@ -346,6 +379,9 @@ pub struct SettingsPatch {
     /// v0.17.2: the Settings switch for automatic link previews.
     #[serde(default)]
     pub fetch_link_previews: Option<bool>,
+    /// v0.24.11: the Settings switch for previewing addresses on your own network.
+    #[serde(default)]
+    pub allow_private_link_previews: Option<bool>,
     /// v0.19.4: the Settings switch for tag suggestions on hand-filed Objects.
     #[serde(default)]
     pub suggest_tags_for_filed: Option<bool>,
@@ -400,6 +436,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.fetch_link_previews {
         cfg.fetch_link_previews = v;
+    }
+    if let Some(v) = patch.allow_private_link_previews {
+        cfg.allow_private_link_previews = v;
     }
     if let Some(v) = patch.suggest_tags_for_filed {
         cfg.suggest_tags_for_filed = v;
@@ -549,6 +588,7 @@ pub fn choose_vault(
         backup_retention: default_backup_retention(),
         theme: default_theme(),
         fetch_link_previews: default_fetch_link_previews(),
+        allow_private_link_previews: default_allow_private_link_previews(),
         suggest_tags_for_filed: default_suggest_tags_for_filed(),
         import_tag_keys: default_import_tag_keys(),
         ai_data_dir: ai_dir,
@@ -930,15 +970,40 @@ mod tests {
         );
     }
 
-    /// v0.21 D11/D14: both new fields have to survive an upgrade from a config
-    /// written before they existed — and land on the permissive defaults, because
-    /// the alternative is a working setup that stops working on update.
+    /// v0.21 D11: the device cap has to survive an upgrade from a config written
+    /// before it existed, and land somewhere a working setup keeps working.
+    ///
+    /// v0.24.11 splits the LAN fallback out of this test, because the two fields no
+    /// longer want the same answer — see the test below.
     #[test]
-    fn v0_21_device_cap_and_lan_fallback_default_on_old_config() {
+    fn v0_21_device_cap_defaults_on_old_config() {
         let old = r#"{"vaultPath":"C:/vault","serverEnabled":true,"serverPort":7414}"#;
         let cfg: VaultConfig = serde_json::from_str(old).unwrap();
         assert_eq!(cfg.max_devices, 2);
-        assert!(cfg.allow_lan_fallback, "defaulting this off would break every paired phone");
+    }
+
+    /// v0.24.11: the cleartext LAN fallback is opt-in, and **an existing choice
+    /// outranks the default**. Both halves are the test: flipping the default would
+    /// be a breaking change if a written `false`/`true` did not survive the read, and
+    /// it is precisely because it does survive that flipping it costs no upgrade.
+    #[test]
+    fn v0_24_11_lan_fallback_is_off_by_default_but_a_written_value_wins() {
+        let unset = r#"{"vaultPath":"C:/vault","serverEnabled":true,"serverPort":7414}"#;
+        let cfg: VaultConfig = serde_json::from_str(unset).unwrap();
+        assert!(
+            !cfg.allow_lan_fallback,
+            "a Vault that never chose must not serve a cleartext port to the Wi-Fi"
+        );
+
+        // The upgrade path: every config `write_config` has ever produced spells the
+        // field out, so nobody's working setup is narrowed by the line above.
+        let written_on = r#"{"vaultPath":"C:/vault","allowLanFallback":true}"#;
+        let cfg: VaultConfig = serde_json::from_str(written_on).unwrap();
+        assert!(cfg.allow_lan_fallback, "an explicit opt-in must survive the new default");
+
+        let written_off = r#"{"vaultPath":"C:/vault","allowLanFallback":false}"#;
+        let cfg: VaultConfig = serde_json::from_str(written_off).unwrap();
+        assert!(!cfg.allow_lan_fallback);
     }
 
     /// D11: a cap of 0 is a Vault no phone can ever reach again, and the Settings

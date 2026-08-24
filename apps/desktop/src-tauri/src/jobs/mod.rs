@@ -825,6 +825,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // pending and drain the first time it's on, which is the behaviour you want when
     // you flip it after pasting a batch of links.
     if crate::vault::read_config(app).is_some_and(|c| c.fetch_link_previews) {
+        // v0.24.11 (ADR-0039): read once for the whole phase. Re-reading per job would
+        // let a mid-drain Settings change apply to half a batch, which is a state
+        // nothing on screen could explain.
+        let allow_private =
+            crate::vault::read_config(app).is_some_and(|c| c.allow_private_link_previews);
         loop {
             let batch = {
                 let guard = state.db.lock().unwrap();
@@ -862,7 +867,8 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                     }
                 };
 
-                let fetched = crate::link_preview::fetch_preview(url.trim()).await;
+                let fetched =
+                    crate::link_preview::fetch_preview(url.trim(), allow_private).await;
 
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;

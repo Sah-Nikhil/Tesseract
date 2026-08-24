@@ -260,6 +260,11 @@ function LinkPreviewRow() {
     await qc.invalidateQueries({ queryKey: ["settings"] });
   };
 
+  const setPrivate = async (checked: boolean) => {
+    await api.updateSettings({ allowPrivateLinkPreviews: checked });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
   return (
     <div className={cn(settingsCard, "mt-4")}>
       <label className="flex items-center gap-2.5 text-[13px]">
@@ -277,6 +282,29 @@ function LinkPreviewRow() {
         and choose <strong>Fetch preview</strong>; turning it back on picks up
         everything pasted in the meantime.
       </p>
+      {/* v0.24.11 (ADR-0039). Nested rather than a sibling card, because it is a
+          qualifier on the switch above and means nothing on its own — and disabled
+          with it, so it can't read as active while nothing is fetching at all. The
+          copy says "your own machine or network" rather than naming address ranges:
+          the ranges are what the code checks, not what the user is deciding. */}
+      <label className="mt-3 flex items-start gap-2.5 border-t border-border pt-3 text-[13px]">
+        <Switch
+          checked={cfg?.allowPrivateLinkPreviews ?? false}
+          disabled={!cfg || !cfg.fetchLinkPreviews}
+          onCheckedChange={(c) => void setPrivate(c)}
+          className="mt-0.5"
+        />
+        <span className="text-[12.5px] leading-[1.55] text-muted-foreground">
+          Also preview pages on your own machine or network — a NAS, a router page, a
+          local dev server, anything on your tailnet. Off by default because a bookmark
+          can arrive from your phone, and{" "}
+          <strong className="text-warn">
+            fetching one is this computer reaching somewhere your phone can&apos;t
+          </strong>
+          , with the page&apos;s title stored on the card afterwards. Links to the public
+          web are unaffected either way.
+        </span>
+      </label>
     </div>
   );
 }
