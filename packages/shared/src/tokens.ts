@@ -317,3 +317,42 @@ export const HEX = {
 export const TYPE_TINTS_HEX: Record<string, string> = Object.fromEntries(
   Object.entries(TYPE_TINTS).map(([k, v]) => [k, toHex(v)]),
 );
+
+/**
+ * The mark's metallic treatment — the ONE gradient in the system, and it belongs
+ * to the app icon rather than to any UI.
+ *
+ * It is here, and not in `Palette`, because a `Palette` entry becomes a CSS custom
+ * property in both generated stylesheets and a gradient is not a colour a token can
+ * hold. Nothing in either app's UI reads it: the only consumer is
+ * `brand/build.ts`, which paints the plated icon rasters and the Android launcher
+ * foreground with it.
+ *
+ * The stops are the palette's own warm range, not a grey ramp. Both apps are lit by
+ * a single warm light (ADR-0036) — every surface edge, hairline and bloom is warmed
+ * from `primary` — so a cold silver mark would be the one element in the product
+ * not lit by that light. The midpoint is `DARK.primary` exactly, which is why the
+ * icon and the flat-cream splash read as the same mark.
+ *
+ * **Three surfaces deliberately do NOT take it, and each for a format reason, not a
+ * taste one.** The tray glyph must be a single flat colour — Windows composites it
+ * against a taskbar and there is no plate to light. The Android monochrome layer is
+ * a stencil whose colour Android replaces with the wallpaper palette, so only its
+ * alpha survives. And the splash drawables must equal `tokens.primary`, because
+ * `components/splash.tsx` draws the identical mark in flat `useTokens().primary`
+ * one frame later and any difference is a visible flash at the hand-off.
+ */
+export const MARK_GRADIENT = {
+  /** Gradient axis in the mark's own author units (see brand/geometry.ts). Runs
+   *  top-left to bottom-right, i.e. lit from the same corner as every `Surface`. */
+  x1: -160,
+  y1: -180,
+  x2: 160,
+  y2: 180,
+  stops: [
+    { offset: 0, color: '#fff6ea' },
+    { offset: 0.35, color: '#ffe0c2' },
+    { offset: 0.65, color: '#d8b696' },
+    { offset: 1, color: '#a8836a' },
+  ],
+} as const;

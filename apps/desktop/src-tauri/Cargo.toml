@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.9.4"
+version = "0.9.5"
 description = "Tesseract - local-first knowledge canvas (desktop)"
 authors = ["Nikhil Sah <sah.nikhil11@gmail.com>"]
 edition = "2021"
@@ -18,7 +18,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+# `image-png` is what gives `tauri::image::Image::from_bytes` a PNG decoder;
+# without it the type only takes raw RGBA and `tray.rs`'s embedded glyphs cannot be
+# loaded. (`decode_rgba` in commands/attachments.rs stays on the `image` crate —
+# Tauri's decoder is png/ico only and is not a general one.)
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 # v0.20: the app's own right-click menu for text fields needs to READ the clipboard
@@ -91,3 +95,14 @@ tauri-plugin-single-instance = "2"
 # rendered inside the app is invisible by construction.
 tauri-plugin-notification = "2"
 
+
+[target.'cfg(windows)'.dependencies]
+# v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`
+# reads `SystemUsesLightTheme` to pick between them, then blocks a thread on
+# `RegNotifyChangeKeyValue` to swap when it changes. Both are plain Win32 registry
+# calls; nothing else in this crate needs the `windows` crate.
+#
+# Pinned to the same major Tauri already depends on (0.61 is in Cargo.lock via
+# tauri's own tree) so the two share one compiled copy rather than each building
+# their own.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }

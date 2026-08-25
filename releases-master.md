@@ -17,8 +17,8 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.9.3** (2026-08-16) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.24.10** (v0.24.7 and v0.24.8 are committed but unreleased, v0.24.10 is uncommitted; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.9.5** (2026-08-25) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.24.12** (v0.24.8, v0.24.9 and v0.24.10 are committed but were never in a build; v0.24.11 and v0.24.12 are the two 0.9.5 carries; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -43,6 +43,8 @@ Which working-tree work is inside which build:
 | 0.9.1 | 2026-08-15 | v0.24.5 — artifacts archived in `releases/v0.8.2-v0.9.1.7z`, contents unchecked |
 | 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — installer **and APK** |
 | 0.9.3 | 2026-08-16 | v0.24.7 (desktop card heights from the CSS) — installer **and APK**. Cut from `ab0a299`, so **nothing mobile is new in it**: its APK carries the same v0.24.6 as 0.9.2's. v0.24.8 merged afterwards and is in no build. |
+| 0.9.4 | 2026-08-19 | v0.24.8 (the phone's Browse grid), v0.24.9 (the desktop's box menu, locking and the one-time layout pass) and v0.24.10 (the phone's Timeline date filter) — installer **and APK**. Cut from `aa7b119`, i.e. *before* v0.24.11. |
+| 0.9.5 | 2026-08-25 | v0.24.11 (the security pass — LAN fallback off by default, the link-preview address guard, `POST /pair` throttling) and v0.24.12 (one mark, one generator — every icon regenerated, the green gone, a two-polarity tray glyph). **Desktop installer only so far**; the APK needs the WSL2 half, which needs this commit pushed. |
 
 Two consequences worth holding onto:
 

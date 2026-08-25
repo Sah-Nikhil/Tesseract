@@ -1426,3 +1426,27 @@ Fixes vuln-0018 / 0019 / 0020 from `security_findings.md` and 13 of its 17 depen
 | **image-size's two CVEs have no published fix** | 🔍 Open, upstream | `image-size@1.2.1`, reached through metro/expo. JXL/HEIF and ICNS infinite loops. Nothing to bump to; revisit when metro or react-native moves. Dev/build-time only. |
 | **The §4 hardening watchlist is untouched** | 🔍 Open, next phase | `tauri.conf.json` still ships `"csp": null` while exposing ~100 IPC commands; `opener` permissions are unscoped; path-taking commands have no vault-root containment; model and llama-server downloads have no digest pinning; mobile `allowBackup="true"` includes the unencrypted vault DB and expo-updates has no code signing. All real, all deliberately left out — folding them in would have turned four verified changes into one unverified one. |
 | **Nothing verified in the running app** | 🔍 Needs verification | The suite settles the address arithmetic, the budget arithmetic and that the guard is *wired* rather than merely present. It cannot settle the one regression that matters — whether a real redirecting bookmark still gets its title and thumbnail — because no test here may make a network request. `user_test.md` § v0.24.11. |
+
+---
+
+## v0.24.12 — One mark, one generator (both apps, in no release yet)
+
+**Nothing in this phase has been seen running**, and unusually little of it *can* be:
+every claim it makes is about how something looks in a taskbar, a launcher or a splash
+hand-off. See `user_test.md` § v0.24.12 and `mobile_test.md` § v0.24.12.
+
+| Issue | Status | Detail / resolution |
+|---|---|---|
+| The mark's path data existed in **seven** files, with the `MARK_DP` / `0.4507` pair breaking *silently* if either moved | ✅ Fixed | `brand/geometry.ts` is the only source; both halves are now emitted as `MARK_DP` and `MARK_DP / BOX.h`. ADR-0040. |
+| The icon plate was `#7C9082`, a Diktafone-fork green in no palette in either app | ✅ Fixed | `DARK.background` `#111111` everywhere. ADR-0017 removed this green from mobile's *UI* in v0.24 and never reached the icons. |
+| The glyph was a cold metal gradient (`#fbfbfc`→`#83898f`), likewise in no palette | ✅ Fixed | `MARK_GRADIENT` in `tokens.ts` — four warm stops, midpoint exactly `DARK.primary`. ADR-0036's one warm light is why it is warm and not silver. |
+| `apps/desktop/index.html` asked for `/icon.png`; the app had no `public/` directory | ✅ Fixed | The request had 404'd since the project was scaffolded and the WebView showed Vite's default. `public/{favicon.svg,favicon.ico,icon.png,mark.svg}` are generated now. |
+| No tray glyph existed — `tray.rs` used the plated app icon in a 16px slot | ✅ Fixed | Two polarities, picked from `SystemUsesLightTheme` and swapped by a thread on `RegNotifyChangeKeyValue`. 🔍 **Both the legibility at 16px and the runtime swap need eyes.** |
+| Rasters were downscales of one large source, so the favicon read as a smudge | ✅ Fixed | Every raster is authored at its own size, with each layer floored in device pixels (`MIN_PX`). |
+| First cut of the optical sizing used fixed per-tier stroke constants and was **not monotonic** — the 64px icon rendered with less of the mark than the 48px one | ✅ Fixed before commit | Caught by looking at a contact sheet, which is not a mechanism. Replaced by a floor, which makes the mistake unwriteable. Worth remembering: this is the same shape as every other "a green suite certified a wrong feature" entry here. |
+| A generated module shipped `outer: undefined` — a template literal interpolated `DETAIL.outer` after `DETAIL` stopped having that field | ✅ Fixed | Caught by adding `brand` to `typecheck` and `lint:ts`. A generator that is not typechecked emits `undefined` into a real file with nothing failing. |
+| The whole generated tree was written to `brand/apps/…` on the first run | ✅ Fixed | Targets are repo-relative and were being resolved against the process cwd; `bun run --cwd brand build` runs from inside `brand/`. Resolved against `import.meta.dir` now. |
+| **API 24–25 still shows the green launcher icon** | 🔴 Open | `mipmap-*/ic_launcher_*.webp` cannot be regenerated (resvg writes PNG; a same-named PNG beside a `.webp` is a duplicate resource) and cannot be deleted (`android:icon="@mipmap/ic_launcher"` needs a non-v26 fallback). The adaptive XMLs are re-pointed instead, so API 26+ is correct. Android 7.x only. **Expected fix:** a webp encoder in `brand/build.ts`, or `minSdk` 26. |
+| The splash hand-off is now generated on both sides — a generator bug would break it in a *new* way | 🔍 Needs GUI verification | The emitted drawables are byte-identical to the committed v0.24.6 geometry, transform, stroke widths and colours; only the header comment differs. That equality was checked with `diff`, but "the file matches" is not "the launch looks right". |
+| The launcher foreground is a PNG where the monochrome layer is a vector | ⚪ Deliberate | A vector drawable *can* carry a gradient stroke (`aapt:attr`, API 24+), but one an OEM's renderer declines is an invisible icon at runtime with a clean build. A raster cannot fail that way. |
+| `@resvg/resvg-js` is a new native devDependency | ⚪ Deliberate | In its own `brand` workspace so the addon stays out of both apps' trees. Build-time only; neither shipped binary contains it. |

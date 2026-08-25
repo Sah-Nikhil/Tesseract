@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // build.ts is run by bun and imports node builtins plus Bun.file/Bun.write.
+    "types": ["bun", "node"],
+    "incremental": true,
+    "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
+  },
+  // Deliberately reaches outside this package: build.ts imports the palette from
+  // packages/shared, and typechecking it against a stub would defeat the point.
+  // This is the seam that catches the interpolation bugs a generator is prone to —
+  // `${DETAIL.outer}` in a template literal where `DETAIL` has no `outer` is a
+  // silent `undefined` in the emitted file and a type error here.
+  "include": ["*.ts", "../packages/shared/src/**/*.ts"]
+}

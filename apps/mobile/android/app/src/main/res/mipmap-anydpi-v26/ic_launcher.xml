@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The adaptive launcher icon (API 26+).
+
+  All three layers are generated or palette-driven, and none of them is a mipmap
+  bitmap any more. The per-density `mipmap-*/ic_launcher_{background,foreground,
+  monochrome}.webp` files this used to point at were baked by `expo prebuild` from
+  the old #7C9082 green; `bun run brand` writes PNG and a same-named PNG beside a
+  .webp is a duplicate resource, so the layers are re-pointed rather than replaced.
+  The stale webps stay on disk because `android:icon="@mipmap/ic_launcher"` needs a
+  non-v26 fallback to resolve against on API 24-25 — see brand/README.md.
+
+  Background is a colour, not a drawable: it is one flat fill, and a colour is the
+  one form of it that cannot go stale against the palette.
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@mipmap/ic_launcher_background"/>
-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+    <background android:drawable="@color/iconBackground"/>
+    <foreground android:drawable="@drawable/ic_launcher_fg"/>
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
 </adaptive-icon>

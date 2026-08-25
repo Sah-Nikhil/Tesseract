@@ -117,6 +117,12 @@ time. The common shape: **no error, no warning, correct-looking code.**
   `Errors_Test.md` log.
 - **`bun run tokens` after editing `tokens.ts`.** The three generated files are never
   hand-edited; `tokens:check` fails if they are stale.
+- **`bun run brand` after editing `brand/geometry.ts` or the palette (v0.24.12, ADR-0040).**
+  47 icon files are generated from those two — every Tauri icon, both tray polarities,
+  `apps/desktop/public/`, the mobile launcher layers, both Android splash drawables *and*
+  their `res/` copies, and `packages/shared/src/mark.ts`. `brand:check` fails if they are
+  stale. **Never run `tauri icon`** — it overwrites the whole `icons/` directory with
+  Tauri's default artwork and drops the tray pair entirely.
 - **`android/` is committed and hand-patched.** Three things must be re-applied if anyone
   ever runs `expo prebuild --clean`: the ABI pin, the release signing block, and the splash
   plugin config. `git-release.md` § Gotchas lists all three.

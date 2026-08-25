@@ -1,7 +1,7 @@
 {
   "name": "@tesseract/mobile",
   "main": "expo-router/entry",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "dependencies": {
     "@10play/tentap-editor": "^1.0.1",

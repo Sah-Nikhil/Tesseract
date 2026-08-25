@@ -5,6 +5,13 @@
        which meant every cold start on a dark-themed phone flashed white before a
        #111111 app. The two files must move together with the palette. -->
   <color name="splashscreen_background">#f9f9f9</color>
-  <color name="iconBackground">#7C9082</color>
+  <!-- The adaptive launcher icon's background layer, referenced from
+       mipmap-anydpi-v26/ic_launcher{,_round}.xml. This is the `background` token
+       (DARK) from packages/shared/src/tokens.ts — the icon takes the dark frame on
+       both themes, because a launcher tile cannot follow one. It was `#7C9082`
+       until the brand pass, a green that appeared in no palette in either app and
+       had been carried since the project was scaffolded. Keep it equal to
+       brand/build.ts's PLATE, which paints every other surface of the icon. -->
+  <color name="iconBackground">#111111</color>
   <color name="colorPrimary">#023c69</color>
 </resources>

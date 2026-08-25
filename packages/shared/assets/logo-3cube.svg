@@ -1,36 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-200 -200 400 400">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-177.5 -177.5 355 355" width="355" height="355">
   <defs>
-    <linearGradient id="tesseractMetal3" x1="-160" y1="-180" x2="160" y2="180" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#fbfbfc"/>
-      <stop offset="0.35" stop-color="#d7dade"/>
-      <stop offset="0.65" stop-color="#a8adb4"/>
-      <stop offset="1" stop-color="#83898f"/>
+    <linearGradient id="markMetal" gradientUnits="userSpaceOnUse"
+        x1="-160" y1="-180" x2="160" y2="180">
+      <stop offset="0" stop-color="#fff6ea"/>
+      <stop offset="0.35" stop-color="#ffe0c2"/>
+      <stop offset="0.65" stop-color="#d8b696"/>
+      <stop offset="1" stop-color="#a8836a"/>
     </linearGradient>
   </defs>
-
-  <!-- truss: outer <-> medium only (thinnest) -->
-  <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
-    <path d="M-148.49,-85.73 L-83.16,-48.01 M0,-171.46 L0,-96.02 M148.49,-85.73 L83.16,-48.01 M148.49,85.73 L83.16,48.01 M0,171.46 L0,96.02 M-148.49,85.73 L-83.16,48.01 M-148.49,-85.73 L0,-96.02 M0,-171.46 L-83.16,-48.01 M0,-171.46 L83.16,-48.01 M148.49,-85.73 L0,-96.02 M148.49,-85.73 L83.16,48.01 M148.49,85.73 L83.16,-48.01 M148.49,85.73 L0,96.02 M0,171.46 L83.16,48.01 M0,171.46 L-83.16,48.01 M-148.49,85.73 L0,96.02 M-148.49,85.73 L-83.16,-48.01 M-148.49,-85.73 L-83.16,48.01 M0,-96.02 L0,-46.3 M0,96.02 L0,46.3 M83.16,48.01 L40.09,23.15 M-83.16,48.01 L-40.09,23.15"/>
-  </g>
-
-  <!-- outer cube (bold, beveled, silhouette only) -->
-  <g fill="none" stroke="#565c63" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73"/>
-  </g>
-  <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73"/>
-  </g>
-
-  <!-- medium cube (bold, beveled, complete with near-corner edges) -->
-  <g fill="none" stroke="#565c63" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02"/>
-  </g>
-  <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02"/>
-  </g>
-
-  <!-- inner cube (thin, drawn last so it stays on top of the medium cube's near-corner lines) -->
-  <g fill="none" stroke="url(#tesseractMetal3)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M-40.09,-23.15 L0,-46.3 M0,-46.3 L40.09,-23.15 M40.09,-23.15 L40.09,23.15 M40.09,23.15 L0,46.3 M0,46.3 L-40.09,23.15 M-40.09,23.15 L-40.09,-23.15 M0,0 L-40.09,-23.15 M0,0 L40.09,-23.15 M0,0 L0,46.3"/>
-  </g>
+  <path d="M-148.49,-85.73 L-83.16,-48.01 M0,-171.46 L0,-96.02 M148.49,-85.73 L83.16,-48.01 M148.49,85.73 L83.16,48.01 M0,171.46 L0,96.02 M-148.49,85.73 L-83.16,48.01 M-148.49,-85.73 L0,-96.02 M0,-171.46 L-83.16,-48.01 M0,-171.46 L83.16,-48.01 M148.49,-85.73 L0,-96.02 M148.49,-85.73 L83.16,48.01 M148.49,85.73 L83.16,-48.01 M148.49,85.73 L0,96.02 M0,171.46 L83.16,48.01 M0,171.46 L-83.16,48.01 M-148.49,85.73 L0,96.02 M-148.49,85.73 L-83.16,-48.01 M-148.49,-85.73 L-83.16,48.01 M0,-96.02 L0,-46.3 M0,96.02 L0,46.3 M83.16,48.01 L40.09,23.15 M-83.16,48.01 L-40.09,23.15" fill="none" stroke="url(#markMetal)" stroke-width="2.2" stroke-opacity="0.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73" fill="none" stroke="url(#markMetal)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02" fill="none" stroke="url(#markMetal)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M-40.09,-23.15 L0,-46.3 M0,-46.3 L40.09,-23.15 M40.09,-23.15 L40.09,23.15 M40.09,23.15 L0,46.3 M0,46.3 L-40.09,23.15 M-40.09,23.15 L-40.09,-23.15 M0,0 L-40.09,-23.15 M0,0 L40.09,-23.15 M0,0 L0,46.3" fill="none" stroke="url(#markMetal)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -1387,3 +1387,57 @@ about what the database returned.
       is screen-local, so note **whether the filter survived** — either answer is
       acceptable, but write down which one happened, because it depends on whether Expo
       Router kept the tab screen mounted and that is not something the code asserts.
+
+# v0.24.12 — One mark, one generator
+
+The phone's half of the brand pass. Two things changed and one deliberately did not.
+
+**What changed:** the launcher icon's ground is `#111111` instead of the sage green
+`#7C9082`, its mark is the warm metallic gradient, and the adaptive icon's three
+layers are now a colour plus two generated assets rather than per-density bitmaps
+Expo baked at some point in the past.
+
+**What did not:** the splash. The generated drawables reproduce the committed
+v0.24.6 geometry, transform, stroke widths and colours byte for byte — only the
+header comment differs. Steps 5–7 exist to confirm that, and a difference there is a
+regression, never an improvement.
+
+## 1. The launcher icon
+
+- [ ] **Home screen and app drawer** show a near-black tile with a warm metallic
+      wireframe mark. **No green.** If it is still green, the install did not replace
+      the icon — uninstall and reinstall rather than upgrading over the top.
+- [ ] **Long-press the icon and drag it.** The adaptive icon's parallax must show the
+      near-black ground behind the mark on every edge, with no green fringe. A fringe
+      means a launcher is still resolving `@mipmap/ic_launcher_background`.
+- [ ] **Recents / task switcher** shows the same icon.
+- [ ] Try a **round-mask launcher** if you have one. `ic_launcher_round.xml` carries
+      the identical layers, so it must look the same, just circular.
+
+## 2. Themed icons (Android 13+)
+
+- [ ] Turn on **themed icons** (Settings → Wallpaper & style → Themed icons, name
+      varies by OEM). Tesseract must take the wallpaper tint like every other app —
+      the mark as a tinted stencil, not a black square and not the untinted icon.
+- [ ] The themed mark is **the same shape** as the untinted one. The monochrome layer
+      is generated at the same framing; a mismatch means it is not.
+
+## 3. The splash must be unchanged
+
+- [ ] **Cold start in light mode.** Brown mark on near-white, then the bloom rises
+      and "Tesseract" fades in below it. Exactly as v0.24.6.
+- [ ] **Cold start in dark mode.** Cream mark on `#111111`.
+- [ ] **Watch the hand-off.** The mark must not move, resize, or change colour when
+      the native splash gives way to the JS one. This is the `MARK_DP` / group-scale
+      contract, and it is now emitted from one file rather than typed twice — so a
+      jump here means the *generator* is wrong, which is worse than the old failure
+      and worth reporting loudly.
+- [ ] **The mark is not metallic on the splash.** Flat `primary`, both themes. If it
+      has a gradient, the gradient reached a surface it must not.
+
+## 4. Nothing else moved
+
+- [ ] The mark wherever else it appears in the UI renders normally — it now reads its
+      path data from `@tesseract/shared` rather than from a local constant.
+- [ ] Sync, pairing and capture are untouched by this phase; a smoke test of each is
+      enough.

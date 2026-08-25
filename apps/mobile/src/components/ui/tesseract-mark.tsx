@@ -1,19 +1,23 @@
 // The Tesseract mark, as geometry rather than an image.
 //
-// Source: `packages/shared/assets/logo-3cube-mono.svg`. This file and the two
-// Android vector drawables in `assets/splash/` are three renderings of one shape
-// and must change together — react-native-svg cannot read an Android vector
-// drawable, and the native splash runs before React exists, so the duplication is
-// structural rather than lazy.
+// **The path data is no longer here.** It comes from `@tesseract/shared`'s
+// `mark.ts`, which `bun run brand` generates from `brand/geometry.ts` — the same
+// file that emits the two Android vector drawables under `assets/splash/`, the
+// launcher layers, and every icon in the repo. The three renderings of this shape
+// still exist (react-native-svg cannot read an Android vector drawable, and the
+// native splash runs before React exists, so the duplication is structural) but
+// they can no longer disagree about what the shape *is*.
 //
-// **The framing is the contract.** The viewBox is the mark's own bounding box —
-// ±154.5 in x, ±177.5 in y, i.e. the extreme vertices plus half the widest stroke —
-// so `size` is literally the rendered height in dp, with no padding to guess at.
-// `assets/splash/splashscreen_logo.xml` scales the identical 355-unit box into the
-// same 160dp on its 288dp canvas. That equality is the only reason the hand-off
-// from the native splash to the JS one reads as one continuous image instead of a
-// jump, so changing `MARK_DP` here without changing the 0.4507 group scale there
-// (160/355) breaks it silently — nothing will fail to build.
+// **The framing is the contract, and it is now generated on both sides.** The
+// viewBox is the mark's own bounding box (`MARK_BOX`) — the extreme vertices plus
+// half the widest stroke — so `size` is literally the rendered height in dp, with
+// no padding to guess at. `assets/splash/splashscreen_logo.xml` scales the
+// identical 355-unit box into the same `MARK_DP` on its 288dp canvas, and its
+// group scale is emitted as `MARK_DP / MARK_BOX.h` rather than typed out. Before
+// that, changing `MARK_DP` here without changing `0.4507` there broke the
+// native-to-JS hand-off silently — clean typecheck, clean lint, clean bundle, and
+// a mark that jumps at launch. Changing `MARK_DP` now means editing
+// `brand/geometry.ts` and re-running `bun run brand`, which moves both.
 //
 // **This draws the whole mark and takes no `layers` prop, deliberately (v0.24.6).**
 // v0.24.5 made it layer-addressable so the splash could animate the inner cube and the
@@ -21,41 +25,47 @@
 // reverted: on a real launch the native frame is read as *the logo*, so the mark
 // arrived looking unfinished and then grew parts. Adding the prop back means bringing
 // that design back with it — see `components/splash.tsx`'s header for the argument.
+//
+// The icon generator's optical sizing (thicker strokes and dropped layers below
+// 128px, `brand/geometry.ts`'s `tierFor`) deliberately does not reach here. That
+// exists so a 16px taskbar raster is drawn rather than smeared; this component is
+// never rendered below `MARK_DP`.
 
 import Svg, { G, Path } from 'react-native-svg';
+import {
+  MARK_BOX,
+  MARK_DP,
+  MARK_INNER,
+  MARK_MIDDLE,
+  MARK_OUTER,
+  MARK_STROKE,
+  MARK_WEB,
+} from '@tesseract/shared';
 
-/** Height of the mark on the splash, in dp. Mirrored by the native drawables. */
-export const MARK_DP = 160;
-
-/** The tesseract's projected edges. Near-invisible by design; it is what stops the
- *  mark reading as a plain hexagon with a cube in it. */
-const WEB =
-  'M-148.49,-85.73 L-83.16,-48.01 M0,-171.46 L0,-96.02 M148.49,-85.73 L83.16,-48.01 M148.49,85.73 L83.16,48.01 M0,171.46 L0,96.02 M-148.49,85.73 L-83.16,48.01 M-148.49,-85.73 L0,-96.02 M0,-171.46 L-83.16,-48.01 M0,-171.46 L83.16,-48.01 M148.49,-85.73 L0,-96.02 M148.49,-85.73 L83.16,48.01 M148.49,85.73 L83.16,-48.01 M148.49,85.73 L0,96.02 M0,171.46 L83.16,48.01 M0,171.46 L-83.16,48.01 M-148.49,85.73 L0,96.02 M-148.49,85.73 L-83.16,-48.01 M-148.49,-85.73 L-83.16,48.01 M0,-96.02 L0,-46.3 M0,96.02 L0,46.3 M83.16,48.01 L40.09,23.15 M-83.16,48.01 L-40.09,23.15';
-
-const OUTER =
-  'M-148.49,-85.73 L0,-171.46 M0,-171.46 L148.49,-85.73 M148.49,-85.73 L148.49,85.73 M148.49,85.73 L0,171.46 M0,171.46 L-148.49,85.73 M-148.49,85.73 L-148.49,-85.73';
-
-const MIDDLE =
-  'M-83.16,-48.01 L0,-96.02 M0,-96.02 L83.16,-48.01 M83.16,-48.01 L83.16,48.01 M83.16,48.01 L0,96.02 M0,96.02 L-83.16,48.01 M-83.16,48.01 L-83.16,-48.01 M0,0 L-83.16,-48.01 M0,0 L83.16,-48.01 M0,0 L0,96.02';
-
-const INNER =
-  'M-40.09,-23.15 L0,-46.3 M0,-46.3 L40.09,-23.15 M40.09,-23.15 L40.09,23.15 M40.09,23.15 L0,46.3 M0,46.3 L-40.09,23.15 M-40.09,23.15 L-40.09,-23.15 M0,0 L-40.09,-23.15 M0,0 L40.09,-23.15 M0,0 L0,46.3';
+export { MARK_DP };
 
 export interface TesseractMarkProps {
   /** Rendered height in dp. Defaults to the splash's `MARK_DP`. */
   size?: number;
-  /** Stroke colour. Always pass a token (`useTokens().primary`), never a literal. */
+  /** Stroke colour. Always pass a token (`useTokens().primary`), never a literal.
+   *  The icon's metallic gradient (`MARK_GRADIENT`) is deliberately not available
+   *  here: the splash must equal `primary`, because the native frame this replaces
+   *  is drawn flat and any difference is a visible flash at the hand-off. */
   color: string;
 }
 
 export function TesseractMark({ size = MARK_DP, color }: TesseractMarkProps) {
   return (
-    <Svg width={size} height={size} viewBox="-177.5 -177.5 355 355">
+    <Svg
+      width={size}
+      height={size}
+      viewBox={`${MARK_BOX.y} ${MARK_BOX.y} ${MARK_BOX.h} ${MARK_BOX.h}`}
+    >
       <G fill="none" stroke={color} strokeLinecap="round" strokeLinejoin="round">
-        <Path d={WEB} strokeWidth={2.2} strokeOpacity={0.9} />
-        <Path d={OUTER} strokeWidth={12} />
-        <Path d={MIDDLE} strokeWidth={9} />
-        <Path d={INNER} strokeWidth={4} />
+        <Path d={MARK_WEB} strokeWidth={MARK_STROKE.web} strokeOpacity={MARK_STROKE.webAlpha} />
+        <Path d={MARK_OUTER} strokeWidth={MARK_STROKE.outer} />
+        <Path d={MARK_MIDDLE} strokeWidth={MARK_STROKE.middle} />
+        <Path d={MARK_INNER} strokeWidth={MARK_STROKE.inner} />
       </G>
     </Svg>
   );

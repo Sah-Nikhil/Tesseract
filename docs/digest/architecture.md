@@ -18,7 +18,8 @@ Three things live in `packages/shared` because two apps must not disagree about 
 generated CSS), the **API contract**, and **what counts as a link** (`parseLinkCapture`).
 
 Commands: `bun run dev` · `bun run typecheck && bun run lint` · `bun run test` ·
-`bun run tokens` / `tokens:check` · `bun run bump <version>` · `bun run release`.
+`bun run tokens` / `tokens:check` · `bun run brand` / `brand:check` ·
+`bun run bump <version>` · `bun run release`.
 
 ## The two ends
 

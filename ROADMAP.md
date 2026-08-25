@@ -2783,3 +2783,100 @@ a connection error instead of a refusal if `fetch_preview` ever stops calling it
 cannot settle the one regression that matters — whether a real redirecting bookmark still
 gets its title and thumbnail — because no test in this repo may make a network request.
 `user_test.md` § v0.24.11 is the only thing that closes it.
+
+## v0.24.12 — One mark, one generator (both apps)
+
+Extends ADR-0017's "one palette, generated" to the mark itself. **ADR-0040.** The
+green is gone from every live surface; nothing here has been seen running.
+
+### The mark stops existing in seven places
+
+- [x] **`brand/` is a new workspace** — `geometry.ts` (path data, stroke widths, the
+  optical-sizing rule), `build.ts`, `README.md`. `bun run brand` regenerates; `bun run
+  brand:check` fails on stale output, same shape as `bun run tokens`
+- [x] **Colour comes from `packages/shared/src/tokens.ts`**, not a local `tokens.json`
+  — takyon carries one because its palette is unlocked and this one is not (ADR-0017).
+  That is why the build step is `bun` and not `node`
+- [x] **`packages/shared/src/mark.ts` is generated** and exported from the package
+  index; `tesseract-mark.tsx` holds no path data any more
+- [x] **The `MARK_DP` / `0.4507` hazard is closed by construction.** Both halves are
+  emitted from `MARK_DP` and `MARK_DP / BOX.h`. The three renderings still exist —
+  react-native-svg cannot read a vector drawable and the native splash runs before
+  React — but they cannot disagree about the shape
+- [x] **47 generated files**, every one carrying a do-not-edit header where the format
+  allows one
+
+### No green anywhere
+
+- [x] **Plate is `DARK.background` `#111111`, glyph is a warm four-stop gradient**
+  (`MARK_GRADIENT` in `tokens.ts`) whose midpoint is exactly `DARK.primary`. The icon
+  takes the dark frame on **both** themes because a taskbar button and a launcher tile
+  cannot follow one
+- [x] **Warm, not the pre-existing cold silver** — ADR-0036 makes one warm light the
+  premise of both apps, and a grey mark would be the only element not lit by it
+- [x] **`#7C9082` removed from `app.json`, `values/colors.xml`, `logo-3cube-bg.svg` and
+  every raster.** It was inherited from the Diktafone fork and appears in no palette;
+  ADR-0017 removed it from mobile's UI in v0.24 and never reached the icons
+- [x] **The gradient is icon-only.** Tray (one flat colour by format), Android
+  monochrome (a stencil — only alpha survives) and the splash drawables (must equal
+  `tokens.primary`, or the hand-off flashes) all stay flat
+
+### Optical sizing, because a wireframe does not downscale
+
+- [x] **Each layer is floored in device pixels** (`MIN_PX`); a tier decides only the
+  canvas fraction and which layers exist. Below 32px the web and inner cube are dropped
+- [x] **Fixed per-tier stroke constants were the first cut and are rejected** — they
+  were not monotonic and nothing checked it: a hand-tuned 32–63px recipe carried the
+  web while the 64–127px one above it dropped it, so a 64px icon rendered with visibly
+  *less* of the mark than the 48px one beside it. Caught by looking at a contact sheet,
+  which is not a mechanism; deriving from a floor makes it unwriteable
+- [x] **Every raster is authored at its own size**, never downscaled — including each
+  ICO frame and each tray polarity
+
+### The tray, which did not exist
+
+- [x] **Two polarities**, `tray-{dark,light}.{png,ico}`, embedded via `include_bytes!`
+  because the tray is built first in `setup`
+- [x] **`SystemUsesLightTheme`, not `AppsUseLightTheme` and not `config.json`'s
+  `theme`.** Windows lets those disagree ("Choose your mode: Custom") and the
+  notification area follows the system one; `config.json`'s theme is a claim about this
+  Vault's UI, not this machine's shell (ADR-0026)
+- [x] **A thread blocked on `RegNotifyChangeKeyValue`, not a timer** — this process is
+  long-lived by design since v0.19.7, so a poll runs for the life of the machine to
+  catch an event that happens a handful of times
+- [x] **Falls back to the window icon if the PNG will not decode.** A wrong-shaped tray
+  icon is cosmetic; a tray that failed to build is an unkillable invisible process
+- [x] `tauri`'s **`image-png`** feature enabled — `Image::from_bytes` has no decoder
+  without it. `decode_rgba` stays on the `image` crate, whose coverage is wider
+
+### The favicon that had been a 404 since the project was scaffolded
+
+- [x] **`apps/desktop/public/` now exists.** `index.html` had asked for `/icon.png` with
+  no public directory in the app, so the WebView showed Vite's default mark for the
+  whole life of the project. SVG first, PNG fallback
+
+### Android's launcher layers are re-pointed, not replaced
+
+- [x] `mipmap-anydpi-v26/ic_launcher{,_round}.xml` now name `@color/iconBackground`,
+  `@drawable/ic_launcher_fg` (PNG) and `@drawable/ic_launcher_monochrome` (vector)
+- [x] **Foreground is a raster and monochrome is a vector, deliberately.** A vector
+  drawable can carry a gradient stroke (`aapt:attr`, API 24+), but one an OEM's renderer
+  declines leaves an invisible icon at runtime with nothing failing at build time
+- [ ] **The stale green webps cannot be removed.** `android:icon="@mipmap/ic_launcher"`
+  needs a non-v26 fallback to resolve against, so **API 24–25 still shows green**.
+  Android 7.x only; tracked in `KNOWN_ISSUES.md`
+
+### Verification
+
+`typecheck` / `lint:ts` / `lint:rust` / `tokens:check` / `brand:check` all green, and
+`brand` is now inside `typecheck` and `lint:ts` — that seam is what catches a generator
+interpolating a field that does not exist, which happened once during this phase and
+produced `outer: undefined` in a generated module. **cargo 403 (+3) / bun 130 / jest
+228** — 761 total. `apps/desktop` also builds (`vite build`), which is what confirms
+`public/` reaches `dist/`.
+
+**Nothing here has been seen running, and the suite cannot help.** Three Rust tests pin
+that both tray polarities exist, decode, and are different files — the third would catch
+a palette edit that made them the same colour, which is silent otherwise. Nothing in the
+repo can look at a taskbar, a launcher tile or a splash hand-off. `user_test.md` §
+v0.24.12 and `mobile_test.md` § v0.24.12 are the only things that close this.

@@ -62,5 +62,6 @@ hand or not at all.
 ## Before calling a release done
 
 `bun run typecheck && bun run lint` · `bun run test` · `bun run tokens:check` ·
+`bun run brand:check` ·
 then the manual checklists — `user_test.md` for desktop, `mobile_test.md` for the phone.
 The suite settles arithmetic; the checklists are where a claim actually gets settled.

@@ -2073,3 +2073,58 @@ private address (`127.0.0.1.nip.io`) is refused by code that no test and no step
 reaches, because it needs a live lookup. If you want to settle it, paste
 `http://127.0.0.1.nip.io/` as a bookmark and confirm the Job queue reason says it
 *resolves to* a private address rather than simply failing to connect.
+
+## v0.24.12 — One mark, one generator (2026-08-25, desktop)
+
+Everything in this phase is judged by eye, and almost none of it is reachable from
+inside the app — the icon that matters is the one Windows draws in a taskbar, a Start
+tile and an uninstall entry. Nothing in the suite can see any of it: the Rust tests
+pin that both tray polarities exist, decode, and are different files, and the
+typecheck pins that the generator's interpolations are real values. That is all.
+
+**This needs a real installed build, not `bun run dev`.** A dev build shows the
+WebView favicon and the tray, and nothing else on this list.
+
+### The tray, which is entirely new
+
+1. **Look at the notification area.** It must be the mark as a flat cream wireframe
+   on nothing — outer hexagon and middle cube only, no plate. If it is the rounded
+   black plate, `current_icon()` fell through to `default_window_icon()` and the
+   embedded PNG failed to decode; the message is on stderr.
+2. **Confirm it is legible, not a blob.** 16px is the hard constraint and the tier
+   thresholds in `brand/geometry.ts` are a judgement made off a contact sheet, never
+   off a taskbar. If it reads as a filled hexagon, `MIN_PX` is too generous — say so.
+3. **Switch Windows to light mode** (Settings → Personalisation → Colours →
+   *Windows mode*, not *App mode*). The glyph must flip to dark brown **without a
+   restart**. This is the `RegNotifyChangeKeyValue` thread; if it only changes after
+   a relaunch, the watcher died and the initial read is doing all the work.
+4. **Set Colours → Custom, with Windows mode dark and App mode light** (or the
+   reverse). The glyph must follow *Windows* mode. Following App mode means someone
+   changed `SystemUsesLightTheme` to `AppsUseLightTheme` and the mixed-mode case is
+   broken again.
+5. **Tray menu still works** — Open, Run Sync, Quit — and left-click still restores
+   the window. The icon changed; nothing about the menu did.
+
+### The app icon
+
+6. **Taskbar, Alt-Tab and the Start tile** show a rounded near-black plate with a
+   warm metallic wireframe mark. **No green anywhere.** If you see the sage green,
+   an old cached icon is being served — clear the icon cache or reinstall.
+7. **Look at the taskbar icon closely.** It is rendered from a 32px source, so it
+   has no fine web and no inner cube by design. Compare with the Start tile (larger,
+   so it has both). They should read as the same mark at different distances, not as
+   two logos. **If they don't, that is the finding this phase most needs.**
+8. **The uninstall entry in Apps & Features**, and the installer's own window, carry
+   the same icon.
+
+### The WebView
+
+9. **The window/tab favicon is the mark**, not Vite's default lightning bolt. This
+   had been a 404 since the project was scaffolded, so anything at all here is new.
+
+### What this section cannot tell you
+
+Nothing here settles macOS (`icon.icns` is generated but that target does not exist),
+and nothing here settles the Windows Store tiles (`Square*Logo.png`), which are built
+but never installed from. Both are generated on the same path as the icons above, so
+a fault in them would be a fault in all of them.
