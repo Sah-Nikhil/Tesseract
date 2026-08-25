@@ -63,6 +63,36 @@ The corollary: **every raster is rendered from a source authored at its own size
 
 The swap is a thread blocked on `RegNotifyChangeKeyValue`, not a timer. Since v0.19.7 this process is long-lived by design, so a poll would burn a wakeup every interval for the whole time the machine is on, to catch an event that happens a handful of times in a machine's life.
 
+### Amended v0.24.13 — a bare mark is not the plated mark
+
+The plate was applied to every desktop raster, including the one Windows draws in the
+**titlebar**. That was wrong, and it took looking at it to see why: the plate is right
+wherever the icon is an object among other objects — a Start tile, a launcher, a
+downloads folder — and wrong in the app's own chrome, where a near-black rounded square
+16px tall on a `#f9f9f9` titlebar reads as a hole punched in the window frame.
+
+So the **window icon is a separate asset from the app icon**. `icons/window-icon.png`
+is plateless; `icon.ico` keeps its plate. Windows uses the window icon for the titlebar,
+the taskbar button while the app runs, and Alt-Tab; everything else uses the bundle.
+Tauri v2's `WindowConfig` has no `icon` field, so it is set from Rust
+(`tray::apply_window_icon`, called before `win.show()` — swapping it after is a visible
+flicker on a cold start).
+
+That forces a **second gradient ramp**, `MARK_GRADIENT_BARE`, and the reason is worth
+stating because it looks like duplication. `MARK_GRADIENT` runs from near-white down to
+a mid tan, which is only legible because every stop has `#111111` under it. Put that
+same ramp on transparency and its light half is gone — on a light titlebar the top-left
+third of the mark simply is not drawn. The bare ramp is the same hues shifted down so
+the lightest stop still reads on near-white and the darkest still reads on near-black.
+Same metal under a different light; not a second brand colour.
+
+It is one **fixed** asset rather than a theme-swapped pair like the tray, because a
+single image serves both the titlebar (which follows the *app* theme) and the taskbar
+button (which follows the *system* theme), and Windows lets those disagree.
+
+The Android launcher is untouched: an adaptive icon's background layer is mandatory and
+a transparent one renders as a solid square anyway, so there is nothing to remove.
+
 ## Consequences
 
 - **The `MARK_DP` / `0.4507` hazard is closed by construction.** Both are emitted from `MARK_DP` and `MARK_DP / BOX.h`. The three renderings still exist; they can no longer disagree about the shape.

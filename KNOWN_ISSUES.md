@@ -1450,3 +1450,17 @@ hand-off. See `user_test.md` § v0.24.12 and `mobile_test.md` § v0.24.12.
 | The splash hand-off is now generated on both sides — a generator bug would break it in a *new* way | 🔍 Needs GUI verification | The emitted drawables are byte-identical to the committed v0.24.6 geometry, transform, stroke widths and colours; only the header comment differs. That equality was checked with `diff`, but "the file matches" is not "the launch looks right". |
 | The launcher foreground is a PNG where the monochrome layer is a vector | ⚪ Deliberate | A vector drawable *can* carry a gradient stroke (`aapt:attr`, API 24+), but one an OEM's renderer declines is an invisible icon at runtime with a clean build. A raster cannot fail that way. |
 | `@resvg/resvg-js` is a new native devDependency | ⚪ Deliberate | In its own `brand` workspace so the addon stays out of both apps' trees. Build-time only; neither shipped binary contains it. |
+
+---
+
+## v0.24.13 — the titlebar is not a launcher (desktop, in no release yet)
+
+| Issue | Status | Detail / resolution |
+|---|---|---|
+| The plated icon read as a black hole in the app's own titlebar | ✅ Fixed | The window icon is now a separate plateless asset (`icons/window-icon.png`); `icon.ico` keeps its plate. Reported from a screenshot, not found by any check — nothing in the repo renders a titlebar. |
+| `MARK_GRADIENT` is unusable on transparency | ✅ Fixed | It runs from near-white down, which only works over `#111111`. `MARK_GRADIENT_BARE` is the same hues shifted down. Two ramps is the cost of one mark serving both a plate and an unknown ground. |
+| `tauri.conf.json` cannot set a window icon | ⚪ Not a bug | Tauri v2's `WindowConfig` has no `icon` field — verified against `gen/schemas/desktop-schema.json`, not assumed. Hence `tray::apply_window_icon` from `lib.rs`. |
+| `type Ramp = typeof MARK_GRADIENT` broke the moment a second ramp existed | ✅ Fixed | `as const` makes the stop colours string *literal* types, so `"#e8c9a8"` was not assignable to `"#fff6ea"`. Caught by the brand typecheck added in v0.24.12 — second time that seam has paid for itself. |
+| Matching the pre-v0.24.12 cold silver exactly | ⚪ Rejected | It is what "same as previous versions" literally meant, and a rendered comparison showed it washed out on a light titlebar (`#fbfbfc` into `#f9f9f9`). The old icons had that flaw; reproducing it would have inherited it. |
+| The window icon is one fixed asset, not a theme-swapped pair | ⚪ Deliberate | One image serves the titlebar (app theme) and the taskbar button (system theme), and Windows lets those disagree. A pair would be right for one surface and wrong for the other. |
+| Nobody has launched the app with this build | 🔍 Needs GUI verification | A 1:1 titlebar mock was rendered and looked at. That is not the titlebar. |

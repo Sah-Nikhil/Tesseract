@@ -130,6 +130,40 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 const TRAY_DARK: &[u8] = include_bytes!("../icons/tray-dark.png");
 const TRAY_LIGHT: &[u8] = include_bytes!("../icons/tray-light.png");
 
+/// The main window's icon — **not** the app icon, and deliberately different from it.
+///
+/// Windows draws this in three places: the titlebar, the taskbar button while the
+/// app is running, and Alt-Tab. Everything else — the installer, the Explorer icon,
+/// the Start tile, the uninstall entry — uses the bundled `icon.ico` and keeps its
+/// plate.
+///
+/// The split exists because the titlebar is the app's *own chrome*. A near-black
+/// rounded plate is right on a launcher or a Start tile, where the icon is an object
+/// among other objects; sitting 16px tall on a `#f9f9f9` titlebar it reads as a hole
+/// punched in the window frame. So the window gets the mark on transparency, which
+/// is the same treatment the tray glyph already gets and for the same reason.
+///
+/// It is a *fixed* asset rather than a theme-swapped pair like the tray, because one
+/// image serves both the titlebar (which follows the app theme) and the taskbar
+/// button (which follows the system theme) and those two can disagree. Hence
+/// `MARK_GRADIENT_BARE`: the same warm metal, re-ranged so its lightest stop still
+/// reads on a near-white titlebar and its darkest still reads on a dark taskbar.
+const WINDOW_ICON: &[u8] = include_bytes!("../icons/window-icon.png");
+
+/// Apply it. Failure is logged and ignored: the window falls back to the bundled
+/// app icon, which is merely the wrong *look*, and refusing to show a window over an
+/// icon would be the worst trade in this file.
+pub fn apply_window_icon(win: &tauri::WebviewWindow) {
+    match tauri::image::Image::from_bytes(WINDOW_ICON) {
+        Ok(icon) => {
+            if let Err(e) = win.set_icon(icon) {
+                eprintln!("[tesseract] could not set the window icon: {e}");
+            }
+        }
+        Err(e) => eprintln!("[tesseract] window-icon.png would not decode: {e}"),
+    }
+}
+
 fn current_icon() -> tauri::Result<tauri::image::Image<'static>> {
     let bytes = if taskbar_is_light() { TRAY_LIGHT } else { TRAY_DARK };
     tauri::image::Image::from_bytes(bytes)
@@ -458,6 +492,22 @@ mod tests {
         assert_ne!(
             TRAY_DARK, TRAY_LIGHT,
             "the two tray polarities are identical; one taskbar theme will show nothing"
+        );
+    }
+
+    /// The window icon must decode, and must NOT be the same bytes as the plated
+    /// app icon — if someone re-points the generator at the plated raster, the
+    /// titlebar silently goes back to the black square this split exists to remove.
+    #[test]
+    fn v0_24_13_the_window_icon_is_a_distinct_decodable_png() {
+        const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G'];
+        assert!(WINDOW_ICON.starts_with(PNG_MAGIC), "window-icon.png is not a PNG");
+        let icon = tauri::image::Image::from_bytes(WINDOW_ICON).expect("must decode");
+        assert!(icon.width() > 0 && icon.height() > 0);
+        assert_ne!(
+            WINDOW_ICON,
+            include_bytes!("../icons/32x32.png").as_slice(),
+            "the window icon is the plated app icon again"
         );
     }
 

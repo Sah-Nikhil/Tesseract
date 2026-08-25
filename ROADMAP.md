@@ -2880,3 +2880,57 @@ that both tray polarities exist, decode, and are different files — the third w
 a palette edit that made them the same colour, which is silent otherwise. Nothing in the
 repo can look at a taskbar, a launcher tile or a splash hand-off. `user_test.md` §
 v0.24.12 and `mobile_test.md` § v0.24.12 are the only things that close this.
+
+## v0.24.13 — the titlebar is not a launcher (desktop)
+
+A same-day follow-up to v0.24.12, found by looking at the app rather than at a
+contact sheet. **ADR-0040 amended.** Nothing mobile changed.
+
+### The window icon splits off from the app icon
+
+- [x] **`icons/window-icon.png` is plateless; `icon.ico` keeps its plate.** Windows
+  draws the *window* icon in the titlebar, the taskbar button while the app runs, and
+  Alt-Tab; the installer, Explorer, the Start tile and the uninstall entry use the
+  bundle. v0.24.12 gave all of them the same plated raster
+- [x] **The plate is right where the icon is an object among other objects** — a Start
+  tile, a launcher, a downloads folder — and wrong in the app's own chrome, where a
+  near-black rounded square 16px tall on a `#f9f9f9` titlebar reads as a hole punched
+  in the window frame
+- [x] **Set from Rust** (`tray::apply_window_icon`, called from `lib.rs` **before**
+  `win.show()` — swapping after is a visible flicker on cold start). It cannot be done
+  in `tauri.conf.json`: **Tauri v2's `WindowConfig` has no `icon` field**, which was
+  checked against the generated schema rather than assumed
+- [x] **Decode failure logs and falls back to the bundled icon.** The wrong look is a
+  far better outcome than a window that does not appear
+
+### A second gradient ramp, and why that is not duplication
+
+- [x] **`MARK_GRADIENT_BARE`** — the same warm hues shifted down. `MARK_GRADIENT` runs
+  from near-white to a mid tan and is only legible because every stop has `#111111`
+  under it; on transparency its light half is simply not drawn, and on a light titlebar
+  the top-left third of the mark disappears
+- [x] **One fixed asset, not a theme-swapped pair like the tray** — a single image
+  serves both the titlebar (which follows the *app* theme) and the taskbar button
+  (which follows the *system* theme), and Windows lets those disagree
+- [x] **The cold silver of the pre-v0.24.12 icons was considered and rejected.** It is
+  what "the same as previous versions" literally meant, but a rendered comparison
+  showed it washed out on a light titlebar — its `#fbfbfc` end vanishes into
+  `#f9f9f9`. The old icons had this problem; matching them would have inherited it
+- [x] **Android is untouched.** An adaptive icon's background layer is mandatory and a
+  transparent one renders as a solid square anyway, so there is nothing to remove
+
+### Verification
+
+`typecheck` / `lint` / `brand:check` / `tokens:check` green. **cargo 404 (+1).** The
+brand typecheck earned its place again: `type Ramp = typeof MARK_GRADIENT` compiled
+until a second ramp existed, then failed with *"Type `"#e8c9a8"` is not assignable to
+type `"#fff6ea"`"* — the `as const` objects have string *literal* stop types. Fixed
+with a structural interface.
+
+The new test asserts the window icon decodes **and is not byte-identical to
+`32x32.png`** — re-pointing the generator at the plated raster would otherwise put the
+black square back silently.
+
+**A mock of the titlebar at 1:1 was rendered and looked at**; the app itself has not
+been launched with this build. `user_test.md` § v0.24.13 is what settles it, and step 4
+is the one that catches the split having been applied too widely.

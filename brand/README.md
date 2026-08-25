@@ -48,7 +48,8 @@ v0.24 without ever reaching the icons.
 | | |
 |---|---|
 | Plate | `DARK.background`, `#111111` |
-| Glyph, dressed | `MARK_GRADIENT` — four warm stops, midpoint exactly `DARK.primary` |
+| Glyph on the plate | `MARK_GRADIENT` — four warm stops, midpoint exactly `DARK.primary` |
+| Glyph on transparency | `MARK_GRADIENT_BARE` — the same hues, shifted down so both ends survive an unknown ground |
 | Glyph, flat | `DARK.primary` `#ffe0c2` / `LIGHT.primary` `#644a40` |
 
 The app icon takes the **dark** frame on both themes, because a taskbar button and
@@ -95,11 +96,12 @@ not a downscale of the 32px tray PNG.
 
 | Surface | File | Notes |
 |---|---|---|
-| Installer, taskbar, Alt-Tab, Start, uninstall entry | `apps/desktop/src-tauri/icons/icon.ico` | 16/24/32/48/64/128/256, PNG frames |
+| Installer, Explorer, Start, uninstall entry | `apps/desktop/src-tauri/icons/icon.ico` | 16/24/32/48/64/128/256, PNG frames. **Not** the titlebar or the running taskbar button — those are the window icon below |
 | Tauri bundle set | `apps/desktop/src-tauri/icons/{32x32,64x64,128x128,128x128@2x,icon}.png` | names are fixed; `tauri.conf.json` refers to them literally |
 | MSIX / Store tiles | `apps/desktop/src-tauri/icons/Square*Logo.png`, `StoreLogo.png` | |
 | macOS, when that target exists | `apps/desktop/src-tauri/icons/icon.icns` | ic07–ic14, PNG payloads |
 | System tray | `apps/desktop/src-tauri/icons/tray-{dark,light}.{png,ico}` | two polarities — see below |
+| Titlebar, taskbar button, Alt-Tab | `apps/desktop/src-tauri/icons/window-icon.png` | **plateless** — see below. Set from Rust; Tauri v2's `WindowConfig` has no `icon` field |
 | WebView tab / dev server | `apps/desktop/public/{favicon.svg,favicon.ico,icon.png}` | `index.html` links the first two |
 | UI that wants the raw shape | `apps/desktop/public/mark.svg` | transparent, `currentColor` |
 | Android launcher | `res/values/colors.xml` `iconBackground` + `res/drawable-xxxhdpi/ic_launcher_fg.png` + `res/drawable/ic_launcher_monochrome.xml` | referenced from `mipmap-anydpi-v26/ic_launcher{,_round}.xml` |
@@ -107,6 +109,30 @@ not a downscale of the 32px tray PNG.
 | Android splash | `apps/mobile/assets/splash/splashscreen_logo{,_night}.xml` + the `res/drawable{,-night}/` copies | committed twice on purpose — see below |
 | The mark in React Native | `packages/shared/src/mark.ts` → `apps/mobile/src/components/ui/tesseract-mark.tsx` | |
 | Docs, site, README | `brand/svg/*.svg` | |
+
+### The window icon is not the app icon
+
+Windows draws the *window* icon in the titlebar, the taskbar button while the app is
+running, and Alt-Tab. Everything else — the installer, the Explorer icon, the Start
+tile, the uninstall entry — uses the bundled `icon.ico`.
+
+They are deliberately different. The plate is right where the icon is an object among
+other objects: a launcher, a Start tile, a downloads folder. It is wrong in the
+titlebar, which is the app's *own chrome* — a near-black rounded square 16px tall on a
+`#f9f9f9` titlebar reads as a hole punched in the window frame rather than as an icon.
+So the window gets the mark on transparency, which is the same treatment the tray
+glyph gets and for the same reason.
+
+That is why there are **two gradient ramps**. `MARK_GRADIENT` is designed against
+`#111111` and runs from near-white down to a mid tan, which only works because every
+stop has a near-black ground under it; on transparency its light half disappears.
+`MARK_GRADIENT_BARE` is the same hues shifted down, so the lightest stop still reads on
+a near-white titlebar and the darkest still reads on a dark taskbar. Same metal, a
+different light — not a second brand colour.
+
+It is a **fixed** asset, not a theme-swapped pair like the tray, because one image
+serves both the titlebar (which follows the app theme) and the taskbar button (which
+follows the system theme), and Windows lets those two disagree.
 
 ### The tray needs both polarities
 

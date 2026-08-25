@@ -100,6 +100,10 @@ pub fn run() {
                 && tray::wants_minimized(std::env::args())
                 && vault::read_config(&app.handle().clone()).is_some_and(|c| c.start_minimized);
             if let Some(win) = app.get_webview_window("main") {
+                // Before `show()`: the titlebar is painted with whatever icon the
+                // window has at the moment it first appears, and swapping it after
+                // is a visible flicker on a cold start.
+                tray::apply_window_icon(&win);
                 if !start_hidden {
                     let _ = win.show();
                 }

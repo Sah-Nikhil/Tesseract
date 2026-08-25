@@ -15,7 +15,7 @@
 
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
-import { DARK, LIGHT, MARK_GRADIENT } from '../packages/shared/src/tokens';
+import { DARK, LIGHT, MARK_GRADIENT, MARK_GRADIENT_BARE } from '../packages/shared/src/tokens';
 import { toHex } from '../packages/shared/src/oklch';
 import {
   AUTHORED,
@@ -61,23 +61,48 @@ const GLYPH_LIGHT = toHex(LIGHT.primary); // #644a40
  * splash drawables (which must equal `tokens.primary`, because `splash.tsx` redraws
  * the identical mark in flat `useTokens().primary` one frame later).
  */
+/** A gradient ramp, structurally. Deliberately NOT `typeof MARK_GRADIENT`: those
+ *  objects are `as const`, so their stop colours are string *literal* types and the
+ *  second ramp is not assignable to the first. */
+interface Ramp {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  stops: readonly { readonly offset: number; readonly color: string }[];
+}
+
+function gradientDef(id: string, ramp: Ramp): string {
+  return [
+    `<defs>`,
+    `  <linearGradient id="${id}" gradientUnits="userSpaceOnUse"`,
+    `      x1="${ramp.x1}" y1="${ramp.y1}" x2="${ramp.x2}" y2="${ramp.y2}">`,
+    ...ramp.stops.map((s) => `    <stop offset="${s.offset}" stop-color="${s.color}"/>`),
+    `  </linearGradient>`,
+    `</defs>`,
+  ].join('\n  ');
+}
+
+/** On the plate. Runs near-white to mid-tan, which only works because every stop
+ *  has a near-black ground under it. */
 const GRADIENT_ID = 'markMetal';
 const GRADIENT_PAINT = `url(#${GRADIENT_ID})`;
-const GRADIENT_DEF = [
-  `<defs>`,
-  `  <linearGradient id="${GRADIENT_ID}" gradientUnits="userSpaceOnUse"`,
-  `      x1="${MARK_GRADIENT.x1}" y1="${MARK_GRADIENT.y1}" x2="${MARK_GRADIENT.x2}" y2="${MARK_GRADIENT.y2}">`,
-  ...MARK_GRADIENT.stops.map(
-    (s) => `    <stop offset="${s.offset}" stop-color="${s.color}"/>`,
-  ),
-  `  </linearGradient>`,
-  `</defs>`,
-].join('\n  ');
+
+/** On transparency. The same hues shifted down, so the lightest stop still reads on
+ *  a near-white titlebar and the darkest still reads on a dark taskbar. See
+ *  `MARK_GRADIENT_BARE` for why this is a second ramp and not a second colour. */
+const BARE_ID = 'markMetalBare';
+const BARE_PAINT = `url(#${BARE_ID})`;
+
+const DEFS: Record<string, string> = {
+  [GRADIENT_PAINT]: gradientDef(GRADIENT_ID, MARK_GRADIENT),
+  [BARE_PAINT]: gradientDef(BARE_ID, MARK_GRADIENT_BARE),
+};
 
 /** A gradient painted in `userSpaceOnUse` author units resolves inside whatever
  *  transform its geometry sits in, so the `<defs>` block is emitted alongside the
  *  mark's own `<g>` and needs no per-canvas rescaling. */
-const defsFor = (paint: string) => (paint === GRADIENT_PAINT ? [GRADIENT_DEF] : []);
+const defsFor = (paint: string) => (DEFS[paint] ? [DEFS[paint]] : []);
 
 /** Corner radius of the desktop plate, as a fraction of its width. Desktop only:
  *  Windows does not mask an icon, so the plate has to round itself. Android and
@@ -471,6 +496,24 @@ const targets: Target[] = [
   {
     path: `${ICONS}/tray-light.ico`,
     contents: ico([16, 20, 24, 32].map((size) => ({ size, data: trayPng(GLYPH_LIGHT, size) }))),
+  },
+
+  // --- desktop: the WINDOW icon, which is NOT the app icon -------------------
+  // Windows draws this in the titlebar, the taskbar button and Alt-Tab, and it is
+  // set from Rust (`lib.rs` -> `tray::apply_window_icon`) because Tauri v2's
+  // WindowConfig has no `icon` field. Everything else keeps the plate: the
+  // installer, the Explorer icon, the Start tile and the Android launcher.
+  //
+  // It is plateless because the titlebar is the app's own chrome and a near-black
+  // rounded square sitting on a #f9f9f9 titlebar reads as a hole, not an icon. The
+  // taskbar button inherits it, which is the same treatment the tray already gets.
+  //
+  // 32px: the taskbar draws it at 24-32 and the titlebar downsamples it to 16. A
+  // 16px-authored source would be upscaled and blurry in the taskbar, which is the
+  // larger and more-looked-at of the two.
+  {
+    path: `${ICONS}/window-icon.png`,
+    contents: png(markSvg(32, BARE_PAINT, SMALL, 0.92), 32),
   },
 
   // --- desktop: what the WebView itself loads --------------------------------

@@ -2128,3 +2128,22 @@ Nothing here settles macOS (`icon.icns` is generated but that target does not ex
 and nothing here settles the Windows Store tiles (`Square*Logo.png`), which are built
 but never installed from. Both are generated on the same path as the icons above, so
 a fault in them would be a fault in all of them.
+
+## v0.24.13 — the titlebar is not a launcher (2026-08-25, desktop)
+
+One change, on the surface that prompted it. Needs an installed build.
+
+1. **Look at the app's own titlebar while the window is active.** The icon must be the
+   bare mark — no black rounded plate. That plate is what this phase removes.
+2. **Switch the app between light and dark** (Settings → Appearance). The titlebar
+   ground changes; the mark must stay legible in both. It is one fixed asset, so if it
+   works in one theme and vanishes in the other, `MARK_GRADIENT_BARE`'s range is wrong
+   and that is the finding.
+3. **Look at the taskbar button while the app is running.** It takes the same plateless
+   icon. This is the deliberate trade — one image serves the titlebar and the taskbar
+   button, and those follow *different* theme settings.
+4. **Confirm the plate is still there where it should be:** the Start tile, the icon in
+   Explorer / the Downloads folder, the installer, and the Apps & Features entry. Those
+   come from `icon.ico` and must be unchanged. If any of them lost its plate, the split
+   was applied too widely.
+5. **Alt-Tab** shows the plateless mark. Same asset as the titlebar.

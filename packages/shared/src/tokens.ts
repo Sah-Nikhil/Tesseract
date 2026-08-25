@@ -356,3 +356,35 @@ export const MARK_GRADIENT = {
     { offset: 1, color: '#a8836a' },
   ],
 } as const;
+
+/**
+ * The mark's metallic treatment when there is **no plate under it**.
+ *
+ * `MARK_GRADIENT` is designed against `#111111`: it runs from near-white down to a
+ * mid tan, because everything in it has a near-black ground to sit on. Put that
+ * same ramp on transparency and its light half disappears — on the app's own
+ * titlebar, which is `#f9f9f9` in the light theme, the top-left third of the mark
+ * simply is not there.
+ *
+ * So a bare mark gets its own ramp: the same warm hue family, shifted down so the
+ * lightest stop still reads on a near-white ground and the darkest still reads on
+ * a near-black one. It is the same metal under a different light, not a second
+ * brand colour — the hues are `MARK_GRADIENT`'s, only the lightness range moves.
+ *
+ * The one consumer is the **window icon** (`tray.rs`'s `WINDOW_ICON`, set on the
+ * main window in `lib.rs`), which is what Windows draws in the titlebar, the
+ * taskbar button and Alt-Tab. The installer, the Start tile, the Explorer icon and
+ * the Android launcher all keep their plate and therefore keep `MARK_GRADIENT`.
+ */
+export const MARK_GRADIENT_BARE = {
+  x1: -160,
+  y1: -180,
+  x2: 160,
+  y2: 180,
+  stops: [
+    { offset: 0, color: '#e8c9a8' },
+    { offset: 0.35, color: '#d8b696' },
+    { offset: 0.65, color: '#a8836a' },
+    { offset: 1, color: '#6b4f3d' },
+  ],
+} as const;
