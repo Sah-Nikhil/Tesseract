@@ -44,7 +44,7 @@ Which working-tree work is inside which build:
 | 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — installer **and APK** |
 | 0.9.3 | 2026-08-16 | v0.24.7 (desktop card heights from the CSS) — installer **and APK**. Cut from `ab0a299`, so **nothing mobile is new in it**: its APK carries the same v0.24.6 as 0.9.2's. v0.24.8 merged afterwards and is in no build. |
 | 0.9.4 | 2026-08-19 | v0.24.8 (the phone's Browse grid), v0.24.9 (the desktop's box menu, locking and the one-time layout pass) and v0.24.10 (the phone's Timeline date filter) — installer **and APK**. Cut from `aa7b119`, i.e. *before* v0.24.11. |
-| 0.9.5 | 2026-08-25 | v0.24.11 (the security pass — LAN fallback off by default, the link-preview address guard, `POST /pair` throttling) and v0.24.12 (one mark, one generator — every icon regenerated, the green gone, a two-polarity tray glyph). Installer **and APK**, both built locally from `dc1ef79`. Unpublished: no `v0.9.5` tag, no GitHub Release. |
+| 0.9.5 | 2026-08-25 | v0.24.11 (the security pass — LAN fallback off by default, the link-preview address guard, `POST /pair` throttling) and v0.24.12 (one mark, one generator — every icon regenerated, the green gone, a two-polarity tray glyph), plus **v0.24.13 on the desktop only** (the plateless window icon). Installer **and APK**, both built locally. **Mobile content is v0.24.12**: the APK was cut from `dc1ef79` and v0.24.13 is desktop-only, so it was deliberately not rebuilt — the only change reaching mobile is one unreferenced exported const in `tokens.ts`. Unpublished: no `v0.9.5` tag, no GitHub Release. |
 
 Two consequences worth holding onto:
 
