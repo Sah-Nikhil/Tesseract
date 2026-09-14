@@ -3179,6 +3179,41 @@ it. Two counters unchanged; nothing here ships in a build by itself.
   force-run on Node 24. **`setup-java` and `setup-gradle` deliberately stay at
   v4**: takyon has no Android job, so no newer major has been seen working here,
   and bumping them blind would put an unrelated failure inside a release build
+
+### `--all`, the third door
+
+- [x] **`bun run release --all <version>`** is `releases-master.md`'s mode D as one
+  command: `--git` with a full **signed** local build wedged between the push and
+  the tag. Bump, preflight, commit, push `main`, then `scripts/local-release.ps1`
+  (signed installer here, signed APK out of WSL2, `latest.json`), and only if that
+  succeeds, wait for CI and push the tag
+- [x] **Neither position in that sequence is a preference.** The local build runs
+  *after* the push because the WSL half fetches `origin/main` into its own
+  long-lived checkout and refuses if the version there is not the one being built
+  (exit 11) — an unpushed bump fails it every time. It runs *before* the tag
+  because pushing the tag starts a publish, and a rehearsal after that is a
+  post-mortem
+- [x] **Its two extra refusals fire before `gh auth`, ahead of every other check**:
+  Windows host, and `scripts/release.secrets.ps1` present. They have to be first —
+  the expensive half runs after a push, so discovering a missing secrets file then
+  would strand a bump on `main` with no release behind it. Verified by running
+  `--all 0.9.6` in a checkout without the secrets file: it refused with git
+  untouched
+- [x] **It does not build macOS and nothing local can.** Tauri cannot
+  cross-compile to macOS from Windows and there is no Mac in this project, so the
+  `.dmg` comes only from CI's `build-desktop-mac` — best-effort, and unable to
+  block the release in either direction. `--all` means both *local* platforms plus
+  everything CI builds, which is the honest reading of the word here
+- [x] **A failed local build leaves a bump on `main` and no tag**, so nothing
+  published; the failure prints both ways forward (rerun the local half, or skip it
+  and tag the commit already pushed). It also recomputes
+  `SHA256SUMS-android.txt` on the Windows side, because the WSL half copies the APK
+  back but not its checksum file — without that a local `--all` and a CI release
+  would put different file sets in `releases/v<version>/`
+- [x] **`--all` inherits every one of `--git`'s refusals** rather than being a
+  softer alias: no `--skip-preflight`, no `--allow-debug-signing`, no
+  `--android`/`--no-android`. 2 new bun tests, and the "exactly one mode" test now
+  covers all three pairings
 ### Verification
 
 `typecheck`, `lint`, `tokens:check`, `brand:check` green; the suite green at **cargo
