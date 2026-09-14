@@ -59,9 +59,30 @@ describe("v0_27 parseReleaseArgs", () => {
   });
 
   /** A command that can push must never run by default. */
-  test("v0_27 no mode, or both, is refused", () => {
-    expect(() => parseReleaseArgs([])).toThrow("--local or --git");
-    expect(() => parseReleaseArgs(["--local", "--git", "0.9.6"])).toThrow("--local or --git");
+  test("v0_27 no mode, or more than one, is refused", () => {
+    expect(() => parseReleaseArgs([])).toThrow("exactly one");
+    expect(() => parseReleaseArgs(["--local", "--git", "0.9.6"])).toThrow("exactly one");
+    expect(() => parseReleaseArgs(["--git", "0.9.6", "--all", "0.9.6"])).toThrow("exactly one");
+    expect(() => parseReleaseArgs(["--local", "--all", "0.9.6"])).toThrow("exactly one");
+  });
+
+  /**
+   * `--all` is `--git` plus a local build, so it inherits every one of --git's
+   * refusals rather than being a softer alias for it.
+   */
+  test("v0_27_1 --all takes a version and refuses the local-only flags", () => {
+    expect(parseReleaseArgs(["--all", "0.9.6"])).toEqual({ mode: "all", version: "0.9.6" });
+    expect(() => parseReleaseArgs(["--all"])).toThrow("--all needs a version");
+    expect(() => parseReleaseArgs(["--all", "v0.9.6"])).toThrow("--all needs a version");
+    expect(() => parseReleaseArgs(["--all", "0.9.6", "--skip-preflight"])).toThrow("preflight");
+    expect(() => parseReleaseArgs(["--all", "0.9.6", "--allow-debug-signing"])).toThrow("debug-signed");
+    expect(() => parseReleaseArgs(["--all", "0.9.6", "--no-android"])).toThrow("local-only");
+  });
+
+  /** The error names the flag the caller actually typed, not the other one. */
+  test("v0_27_1 a bad version is reported against its own flag", () => {
+    expect(() => parseReleaseArgs(["--git"])).toThrow("--git needs a version");
+    expect(() => parseReleaseArgs(["--all"])).toThrow("--all needs a version");
   });
 });
 

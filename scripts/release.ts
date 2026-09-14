@@ -4,6 +4,12 @@
  *
  *   bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android]
  *   bun run release --git <major.minor.patch>
+ *   bun run release --all <major.minor.patch>
+ *
+ * `--all` is `--git` with a full signed local build wedged between the push and the
+ * tag: bump, preflight, commit, push, then scripts/local-release.ps1 (signed
+ * installer here, signed APK out of WSL2, latest.json), and only if that succeeds,
+ * tag. Windows only, and it does NOT produce a macOS build — nothing local can.
  *
  * `--local` builds into `releases/v{version}/` with checksum files and publishes
  * nothing: no push, no tag, so release.yml (tag-triggered) never fires. The
@@ -37,11 +43,12 @@ try {
   console.error((e as Error).message);
   console.error("\n  bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android]");
   console.error("  bun run release --git <major.minor.patch>");
+  console.error("  bun run release --all <major.minor.patch>   (--git plus a signed local build first)");
   process.exit(1);
 }
 
 if (args.mode === "local") local(args);
-else await git(args.version);
+else await git(args.version, args.mode === "all");
 
 // --- local --------------------------------------------------------------------
 
@@ -132,11 +139,85 @@ function fail(message: string, recovery?: string): never {
   process.exit(1);
 }
 
-async function git(version: string) {
+/**
+ * The signed local build, run between the push and the tag when `--all` asked for
+ * it. Delegates to `scripts/local-release.ps1` rather than reimplementing it: that
+ * script owns the updater key handling, the WSL2 Android build and the
+ * `latest.json` assembly, and all three are things you want in exactly one place.
+ *
+ * It is called AFTER the bump has been pushed, and that order is not a preference.
+ * The WSL half does `git fetch origin && git merge --ff-only origin/main` in its
+ * own long-lived checkout and then refuses if the version it finds there is not
+ * the one being built (exit 11). An unpushed bump fails it every time.
+ */
+function localRehearsal(version: string) {
+  console.log(`\n=== Local build (scripts/local-release.ps1 -Version ${version}) ===`);
+  console.log("Signed installer here, signed APK out of WSL2, latest.json assembled.");
+  console.log("Expect 20-40 minutes for the Android half; it must run in the foreground.\n");
+
+  const code = runInherit(
+    [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "scripts/local-release.ps1",
+      "-Version",
+      version,
+      // Preflight already ran, before the commit. Running it again here would add
+      // several minutes and could only tell us what we already know.
+      "-SkipPreflight",
+    ],
+    ROOT,
+  );
+
+  if (code !== 0) {
+    fail(
+      `local-release.ps1 failed (exit ${code}). The bump is committed and pushed; NO TAG was written, so nothing published.`,
+      `Fix the local build, then either rerun the local half alone:\n` +
+        `  .\\scripts\\local-release.ps1 -Version ${version}\n` +
+        `or skip the rehearsal and cut the CI release from the commit that is already on main:\n` +
+        `  git tag -a v${version} -m "Release v${version}" && git push origin v${version}`,
+    );
+  }
+
+  // The WSL half copies the APK back to Windows but not its checksum file, which
+  // is written inside the WSL checkout. Recompute it here so a local `--all` and a
+  // CI release put the same pair of files in releases/v<version>/.
+  const releaseDir = join(ROOT, "releases", `v${version}`);
+  const apkName = `Tesseract_${version}_android.apk`;
+  const apk = join(releaseDir, apkName);
+  if (existsSync(apk)) {
+    writeChecksum(apk, join(releaseDir, "SHA256SUMS-android.txt"), apkName);
+    console.log(`\nWrote releases/v${version}/SHA256SUMS-android.txt`);
+  }
+}
+
+async function git(version: string, withLocalBuild: boolean) {
   const tag = `v${version}`;
 
   // Everything that can refuse, refused before anything is written. The order is
   // deliberate: the checks that need no network first, then the ones that do.
+  //
+  // `--all`'s own prerequisites come first of all, because the expensive half runs
+  // after a push: discovering then that the secrets file is missing would leave a
+  // bump on main with no release behind it.
+  if (withLocalBuild) {
+    if (process.platform !== "win32") {
+      fail(
+        "--all runs scripts/local-release.ps1, which is PowerShell and drives WSL2 — Windows only.",
+        `On any other host: bun run release --git ${version}, and let CI build everything.`,
+      );
+    }
+    if (!existsSync(join(ROOT, "scripts/release.secrets.ps1"))) {
+      fail(
+        "--all needs scripts/release.secrets.ps1 (updater key path + password, keystore paths, WSL distro and repo path).",
+        "Copy scripts/release.secrets.example.ps1 and fill it in — see local_release.md § 0.",
+      );
+    }
+  }
+
   capture(["gh", "auth", "status"]);
   const repo = capture(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
 
@@ -184,6 +265,11 @@ async function git(version: string) {
     "The bump is committed locally. Fix the push, then rerun from `git push origin main`.",
   );
 
+  // Between the push and the tag, deliberately. Everything up to here is cheap and
+  // reversible; the tag is the point of no return, because pushing it starts a
+  // publish. A rehearsal that runs after the tag would be a post-mortem.
+  if (withLocalBuild) localRehearsal(version);
+
   // release.yml refuses a tag whose commit has no CI run at all, so wait for
   // ci.yml to register one before tagging. Pushing both at once is the race this
   // avoids: the tag can otherwise arrive first and be refused outright.
@@ -208,4 +294,15 @@ async function git(version: string) {
   console.log(`\nRelease ${tag} pushed, ${tag} tagged.`);
   console.log(`release.yml waits for CI on ${sha.slice(0, 7)}, then publishes:`);
   console.log(`  https://github.com/${repo}/actions/workflows/release.yml`);
+
+  if (withLocalBuild) {
+    console.log(`
+The local artefacts in releases/${tag}/ are a rehearsal and are NOT what ships.
+CI rebuilds from this same commit and publishes its own — do not 'gh release
+create' them on top. Keep them to smoke-test now, while CI runs.
+
+The macOS .dmg exists only on the CI side: Tauri cannot cross-compile to macOS
+from Windows and there is no Mac here, so the local half never produces one
+(local_release.md). It is best-effort there too and can never block the release.`);
+  }
 }

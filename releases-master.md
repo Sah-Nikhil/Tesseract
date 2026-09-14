@@ -110,12 +110,14 @@ Two consequences worth holding onto:
 
 ## D. Run git workflow with local also on (local build as a rehearsal before CI ships)
 
+- **`bun run release --all <version>`** is this whole mode as one command: it bumps, preflights, commits, pushes `main`, runs `local-release.ps1` for the signed local pair, and only then waits for CI and pushes the tag. It refuses up front if the host is not Windows or `scripts/release.secrets.ps1` is missing, because the expensive half runs after the push. If the local build fails, the bump is on `main` and no tag exists — nothing published, and it prints both ways forward
+- By hand, the same sequence:
 - `bun run bump <version>`
 - `git add -A && git commit -m "Release v<version>"`
 - `git push origin main`
 - `.\scripts\local-release.ps1 -Version <version>` — build and sanity-check locally (installer runs, APK sideloads, signing verifies) but **do not run `gh release create`** in this mode
 - Once satisfied: `git tag -a v<version> -m "Release v<version>"` then `git push origin v<version>` — CI now does its own from-scratch build and is the one that actually publishes. The `main` push happened several steps ago here, so ci.yml has long since started on that commit and preflight's refusal cannot bite
-- `bun run release --git <version>` does **not** fit this mode: it bumps and tags in one run, leaving no gap for the local rehearsal in between
+- `bun run release --git <version>` does **not** fit this mode: it bumps and tags in one run, leaving no gap for the local rehearsal in between. `--all` is that gap, made explicit
 - The local build in this mode is a dry run only — CI doesn't reuse its artifacts, it rebuilds independently from the same source commit
 
 ---

@@ -7,6 +7,7 @@ they share every check:
 |---|---|---|---|
 | **CI release** | `bun run release --git <version>` | GitHub Actions | a GitHub Release, the updater manifest and the OTA update |
 | **Local release** | `bun run release --local` | this machine | nothing |
+| **Both** | `bun run release --all <version>` | this machine *and* Actions | same as `--git` — the local build is a rehearsal |
 
 For the *why* behind the pipeline (Android-on-CI, keystore, artifacts) see
 [`git-release.md`](git-release.md) and
@@ -90,6 +91,43 @@ This build is **unsigned** for the updater, so it writes no `latest.json`. Use
 
 `bun run release:desktop` and `bun run release:android` are the same two steps
 individually.
+
+## Both at once
+
+```bash
+bun run release --all 0.9.6
+```
+
+`--git` with a **signed** local build wedged between the push and the tag. It is
+`releases-master.md`'s mode D as one command:
+
+1. `--git`'s refusals, plus two of its own, all before anything is written:
+   Windows host (it drives PowerShell and WSL2) and `scripts/release.secrets.ps1`
+   present. Those come **first**, because the expensive half runs after a push and
+   finding a missing secrets file then would strand a bump on `main`.
+2. Bump, preflight, commit, push `main` — same as `--git`.
+3. **`scripts/local-release.ps1`**: signed installer here, signed APK out of WSL2,
+   `latest.json` assembled. 20–40 minutes, foreground.
+4. Only if that succeeds: wait for CI, tag, push the tag.
+
+The order is forced, not chosen. The WSL half fetches `origin/main` into its own
+checkout and refuses if the version there isn't the one being built, so the bump
+**must** be pushed before it runs. And the rehearsal sits before the tag because
+the tag is the point of no return — pushing it starts a publish, and a rehearsal
+after that is a post-mortem.
+
+If the local build fails, the bump is on `main` and no tag was written, so nothing
+published. The script prints both ways out: rerun the local half alone, or skip it
+and tag the commit that is already there.
+
+**It does not build macOS, and nothing local can.** Tauri cannot cross-compile to
+macOS from Windows and there is no Mac in this project, so the `.dmg` only ever
+comes from CI's `build-desktop-mac` — best-effort there, and unable to block the
+release either way. `--all` gets you Windows + Android locally, all three from CI.
+
+**The local artefacts are not what ships.** CI rebuilds from the same commit and
+publishes its own; don't `gh release create` the local ones on top. They are there
+to smoke-test while CI runs.
 
 ---
 

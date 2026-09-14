@@ -31,11 +31,16 @@ export const BUMP_COMMIT_FILES = [
 
 export type ReleaseArgs =
   | { mode: "local"; skipPreflight: boolean; allowDebugSigning: boolean; android: boolean }
-  | { mode: "git"; version: string };
+  | { mode: "git"; version: string }
+  | { mode: "all"; version: string };
 
 /**
- * `--local` builds here and publishes nothing; `--git <version>` bumps, checks,
- * commits, pushes and tags so release.yml publishes.
+ * Three modes, and the difference between them is what they publish:
+ *
+ *   --local <no version>   builds here, publishes nothing, touches no git
+ *   --git <version>        bumps, checks, commits, pushes, tags — CI builds
+ *   --all <version>        --git with a full signed local build wedged in the
+ *                          middle, as a rehearsal, before the tag is pushed
  *
  * No default mode on purpose: a command that can push must never run because
  * someone forgot a flag.
@@ -46,7 +51,9 @@ export type ReleaseArgs =
 export function parseReleaseArgs(argv: string[], platform: string = process.platform): ReleaseArgs {
   const local = argv.includes("--local");
   const git = argv.includes("--git");
-  if (local === git) throw new Error("Pass exactly one of --local or --git <version>.");
+  const all = argv.includes("--all");
+  const modes = [local, git, all].filter(Boolean).length;
+  if (modes !== 1) throw new Error("Pass exactly one of --local, --git <version> or --all <version>.");
 
   const skipPreflight = argv.includes("--skip-preflight");
   const allowDebugSigning = argv.includes("--allow-debug-signing");
@@ -71,19 +78,20 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
     return { mode: "local", skipPreflight, allowDebugSigning, android };
   }
 
-  const version = argv[argv.indexOf("--git") + 1];
+  const flag = git ? "--git" : "--all";
+  const version = argv[argv.indexOf(flag) + 1];
   if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error("--git needs a version: bun run release --git 0.9.6");
+    throw new Error(`${flag} needs a version: bun run release ${flag} 0.9.6`);
   }
   // Each refusal is about what the flag would mean here, not tidiness: release.yml
   // refuses a red tree anyway; a debug-signed APK can never be published because it
   // carries a different signing certificate from every install already out there;
   // and CI builds the APK from the tag whatever this host can manage.
-  if (skipPreflight) throw new Error("--git never skips preflight: release.yml would refuse a red tree anyway.");
+  if (skipPreflight) throw new Error(`${flag} never skips preflight: release.yml would refuse a red tree anyway.`);
   if (allowDebugSigning) throw new Error("--allow-debug-signing is a local-only escape hatch; a debug-signed APK cannot be published.");
   if (forceAndroid || refuseAndroid) throw new Error("--android/--no-android are local-only: release.yml always builds the APK from the tag.");
 
-  return { mode: "git", version };
+  return git ? { mode: "git", version } : { mode: "all", version };
 }
 
 /** Spawns `cmd` with stdio inherited (live build output), returns its exit code. */
