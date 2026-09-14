@@ -28,6 +28,10 @@ import { CaptureBubble, type StreamObject } from '@/components/stream/CaptureBub
 import { DeletedBubble } from '@/components/stream/DeletedBubble';
 import { InputBar } from '@/components/stream/InputBar';
 import { SyncStatusDot, SYNC_STATUS_QUERY_KEY } from '@/components/stream/SyncStatusDot';
+import {
+  TranscriptionQueueDot,
+  TRANSCRIPTION_QUEUE_KEY,
+} from '@/components/stream/TranscriptionQueueDot';
 import { Marker } from '@/components/ui/marker';
 
 const STREAM_QUERY_KEY = ['captureStream'];
@@ -87,6 +91,9 @@ export default function StreamScreen() {
   const refresh = useCallback(() => {
     void qc.invalidateQueries({ queryKey: STREAM_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: SYNC_STATUS_QUERY_KEY });
+    // v0.26: the header's second dot counts what is still waiting to be
+    // transcribed, and a recording that just landed is exactly a change to it.
+    void qc.invalidateQueries({ queryKey: TRANSCRIPTION_QUEUE_KEY });
   }, [qc]);
 
   const syncThenRefresh = useCallback(() => {
@@ -254,7 +261,16 @@ export default function StreamScreen() {
         // v0.19.3: the sync state is a dot beside the title, not a banner under it —
         // a permanently-parked red strip costs a row of the Stream and stops being
         // read. `SyncStatusDot` owns the SYNC_STATUS_QUERY_KEY query now.
-        accessory={<SyncStatusDot />}
+        accessory={
+          <>
+            <SyncStatusDot />
+            {/* v0.26 (ADR-0041): the transcription queue's second entry point, which
+                the user asked for alongside the one in Settings. A dot rather than a
+                second bloom — `ui/bloom.tsx` is one per screen (ADR-0036) — and it
+                renders nothing at all while the queue is empty. */}
+            <TranscriptionQueueDot />
+          </>
+        }
         right={
           <IconButton
             icon="settings-outline"

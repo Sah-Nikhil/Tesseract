@@ -3292,3 +3292,154 @@ ci.yml's first real test, and the next `--git` release is release.yml's. The two
 highest-risk edits are the `ignore-checks` list (a name that does not match a job's
 `name:` exactly puts the deadlock back) and the refusal path, which by construction
 only fires on a tag pushed onto a commit CI never saw.
+
+## v0.26 — The transcription queue outlives the screen (2026-09-15, mobile + one desktop line)
+
+A voice memo gets transcribed whether or not anyone is looking at the phone. **Migration
+10**, **ADR-0041**, the repo's **first hand-written native module**, and one new route.
+`apps/mobile` almost entirely, plus `titleFor`'s voice-memo arm on the desktop. Numbered
+below v0.27 and landed after it — the counter records which phase a change belongs to,
+not what merged first.
+
+Prompted by "if I record multiple voice recordings back to back, they never get
+transcribed… I get gibberish in the actual desktop view and even on the mobile, and the
+transcription isn't visible to me" — reported against a Vault holding four untranscribed
+memos, three of them recorded inside the same 65-second window.
+
+### The premise had to be corrected first
+
+- [x] **Memos are not sent anywhere to be transcribed.** It runs on the phone:
+  `whisper.rn` + `ggml-large-v3-turbo-q5_0.bin` (574 MB, CPU-only on Android — `useGpu`
+  is iOS-only), then Qwen3-1.7B for the mold. `ai/slots.rs` registers four slots and none
+  of them is audio; the audio uploads to the desktop as a stored file and nothing more.
+  "Send them sequentially to be transcribed" is not a thing that can be fixed
+- [x] **Three separate faults stack, and none is a regression.** All three have been true
+  since v0.12 and only become visible when more than one memo is queued at once
+
+### Fault 1 — the drain was foreground-only JS
+
+- [x] **Android suspends the JS thread on lock, mid-whisper.** Progress is persisted
+  *between* stages and never *within* one, so the next foreground restarted that memo
+  from zero. One memo finishes inside a phone session; four cannot — which is why the
+  report says back-to-back specifically
+- [x] **An Android foreground service** (`modules/pipeline-service/`, Kotlin + a TS
+  wrapper), `dataSync`, `stopWithTask="false"`, `IMPORTANCE_LOW` channel `transcription`,
+  a Stop action that reaches JS, and a `PARTIAL_WAKE_LOCK`
+- [x] **Not `expo-background-task`** — WorkManager is deferred, ~15-minute granular and
+  killed on a time budget, the worst possible fit for minutes of continuous CPU. **Not
+  `expo-keep-awake`**, which covers only the case that already worked
+- [x] **No headless JS.** Android does not freeze a process holding a foreground service,
+  so the ordinary `runPipelineQueue` keeps running on the ordinary thread. A second JS
+  context would mean a second op-sqlite connection to the same file and a re-entrancy
+  problem the module-level `running` flag cannot see
+- [x] **The wake lock has a 2-hour ceiling**, releases in `onDestroy`, and the service is
+  stopped in the drain's `finally`. `START_NOT_STICKY`, because a service restarted after
+  a process kill would hold a lock over a queue that no longer exists
+- [x] **One heavy model at a time, unchanged.** The service changes *when* the queue runs,
+  never how many things run at once (ADR-0009 D5)
+- [x] `plugins/withPipelineService.ts` + the `app.config.ts` entry, alongside the
+  hand-patched `android/` manifest — both halves, so a `prebuild --clean` regenerates
+  what is already there instead of silently dropping it
+
+### Fault 2 — failures were silent and burnt three retries in a second
+
+- [x] **`pipeline.ts`'s bare `catch {}` is gone.** `pipeline_error` records why (ADR-0030
+  applied to mobile by citation, not re-derivation), shown on the queue row **and** on
+  the Stream bubble
+- [x] **Cleared by success and only by success.** Not by a retry, not by "Retry all
+  failed" — or the screen blanks at the moment the user is trying to read it
+- [x] **`nextRetryDelayMs`: 30 s, then 2 min.** `listPendingPipeline` skips a row inside
+  its backoff window, and the drain sleeps until the earliest wake rather than handing
+  the work back to "whenever the app is next opened"
+- [x] **A missing WAV fails once, terminally, and says so.** whisper.rn needs 16 kHz PCM
+  and there is no m4a decoder on the phone, so the surviving compressed copy is useless
+  as input and three attempts on it would be theatre
+
+### Fault 3 — a memo with no transcript could never be named
+
+- [x] **Desktop `titleFor` gains a `voice_memo` arm**, matched to `MemoView.tsx`'s
+  `title ?? aiTitle ?? "Voice memo"`. It used to fall through to
+  `fileName(attachmentPath)`, and an upload is stored as `attachments/{uuidv7}.m4a` —
+  that filename is the reported "gibberish", and the card and the detail view were
+  disagreeing about the same row
+- [x] **`enqueue_enrichment`'s `has_content` gate is deliberately not loosened.** It is
+  correct that the laptop cannot title a memo it has no transcript for
+
+### The queue becomes something you can see
+
+- [x] **`/transcription-queue`**, a route rather than a sheet: drag-to-reorder inside
+  `ui/sheet.tsx` fights the sheet's own pan gesture, and the row needs the width for a
+  stage, an attempt count and an error string at once
+- [x] **Default order unchanged.** `pipeline_priority` is NULL everywhere, so
+  `COALESCE(pipeline_priority, created_at) ASC` is exactly today's oldest-first — the
+  Capture Stream's own order, which is why shortest-first was offered and declined
+- [x] **A pinned priority is in the same units (epoch ms)**, so a dragged row can land
+  anywhere in that order including *below* rows nothing has touched. Pinned-rows-as-a-block
+  could not express "send the 28-minute memo to the bottom", which is the actual ask
+- [x] **`lib/queue-reorder.ts` is a pure module** and the only part of the feature the
+  suite can reach; the gesture and the row live in the screen, which it cannot
+- [x] **Drag is hand-rolled** on `Gesture.Pan` over fixed-height rows — no new npm
+  dependency stacked on top of the native module this phase already adds — with **Move
+  to top / Move to bottom** beside it, so reordering has a non-gesture path
+- [x] **Two entry points, both asked for**: a Settings section under the Voice memo models
+  block, and a second header dot on the Capture Stream that renders nothing while the
+  queue is empty. A dot, not a second bloom (ADR-0036: one per screen)
+- [x] **Live without a poll** — `isPipelineRunning` / `subscribePipelineActivity` as a
+  `useSyncExternalStore` pair, the same shape as `sync.ts`'s `isSyncing`. A 4-second
+  refetch would miss most short stages entirely
+
+### Migration 10
+
+- [x] Four nullable `ALTER TABLE objects ADD COLUMN` — `pipeline_error TEXT`,
+  `pipeline_next_at`, `pipeline_started_at`, `pipeline_priority`. No backfill, no index,
+  no rebuild
+- [x] **Local-only, and never in the push allowlist.** `api/sync.ts`'s `IncomingObject`
+  literal *is* that allowlist; these four join `wav_path` / `pending_pipeline` /
+  `draft_tags` outside it. Under ADR-0028's test they move neither clock
+- [x] **Mobile-only, with no desktop twin**, like `stream_tombstones`
+- [x] A pre-migration row shows **"reason not recorded"**, never "no reason"
+
+### Verification
+
+`typecheck` and `lint` green; the suite green at **cargo 417 / bun 163 / jest 260**.
+**25 new jest tests** — `lib/queue-reorder.test.ts`, `ai/pipelineStage.test.ts`'s
+`v0_26` block, and `db/migrations.test.ts`'s MIGRATION_10 block, which also takes over
+the "is now the highest" assertion from the v0_20_1 block so that exactly one describe
+makes that claim — plus **7 new bun tests**,
+`scripts/lib/pipeline-service-manifest.test.ts`, pinning the committed
+`AndroidManifest.xml` against `plugins/withPipelineService.ts` and both against the
+Kotlin class names, `expo-module.config.json` and the JS lookup string. That file sits
+in `scripts/` rather than `apps/mobile/src/` because it reads files off disk and
+`apps/mobile` has no node types resolvable — `node:fs` there is a typecheck error whose
+only fix is a `bun install` a worktree must not do.
+
+**Proven non-vacuous, all four groups.** Relaxing `moveToIndex`'s midpoint guard from
+`hi - lo > 1` to `> 0` fails the two respace tests; flattening `nextRetryDelayMs` to
+1 ms / 2 ms fails both the schedule test and the "more than a second across three
+attempts" one; merging two of migration 10's `ADD COLUMN`s into a single array entry
+fails the one-statement-per-entry test; and flipping `android:stopWithTask` in the
+plugin alone, or deleting the `<service>` from the manifest, or dropping the plugin
+entry from `app.config.ts`, each fail the manifest test. Every break was reverted and
+the suite re-run.
+
+**That manifest test's own first draft was vacuous, and trying the break is what found
+it.** `toContain("return START_NOT_STICKY")` still passed with the flag flipped to
+sticky, because `onStartCommand` returns in two places and the ACTION_STOP branch went
+on satisfying it. It asserts the absence of the sticky form plus an occurrence count
+now. A test agreeing with the code by construction is this repo's recurring failure —
+writing the break is the only thing that has ever caught it.
+
+**What none of that settles is whether any of this works.** The suite covers reorder
+arithmetic, the backoff schedule and the migration's column list, and nothing else.
+Every load-bearing claim here is about a phone with its screen off, and there is no
+emulator in CI. `mobile_test.md` § v0.26 and `user_test.md` § v0.26 are the only things
+that close it, and they need a real APK.
+
+**Two of the native unknowns were closed by running Gradle rather than reasoning about
+them.** `./gradlew projects` lists `:pipeline-service`, so autolinking does find
+`./modules` with no registration anywhere, and
+`./gradlew :pipeline-service:compileDebugKotlin` is BUILD SUCCESSFUL with no warnings
+from these sources. What is still open is **runtime** — whether the module registers
+under the name JS asks for, and whether Android grants the service — which only a
+launch settles, and the APK it lands in already carries four other versions nobody has
+run.

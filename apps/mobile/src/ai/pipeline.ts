@@ -1,35 +1,154 @@
 import { File } from 'expo-file-system'
 
-import { getDb } from '@/db'
+import { getDb, nowMs } from '@/db'
 import {
   applyMoldResult,
   applyTranscript,
+  clearMissingWav,
   getContentText,
   listPendingPipeline,
-  setPipelineStage,
+  markPipelineStarted,
+  nextPipelineWakeAt,
+  recordPipelineFailure,
 } from '@/db/queries'
 import { wrapPlainText } from '@/lib/tiptap'
+import {
+  addPipelineStopListener,
+  startPipelineService,
+  stopPipelineService,
+  updatePipelineService,
+} from '@modules/pipeline-service'
 
 import { isModelDownloaded, MODELS } from './modelManager'
 import { moldTranscript } from './molding'
-import { nextStageOnFailure, parseStage } from './pipelineStage'
+import {
+  describeFailure,
+  MISSING_WAV_REASON,
+  nextRetryDelayMs,
+  nextStageOnFailure,
+  parseStage,
+  queueNotificationText,
+} from './pipelineStage'
 import { transcribeAudio } from './transcription'
 
 let running = false
+let currentMemoId: string | null = null
+let cancelled = false
+
+/** How long the drain is willing to sit waiting for a backed-off row before
+ * returning. Longer than the 2-minute second backoff, so both waits are servable in
+ * one run; short enough that a run cannot park for an hour holding the service open
+ * over nothing. */
+const MAX_SLEEP_MS = 5 * 60 * 1000
+
+/** How long a single wait slice lasts before the queue is re-read. See the wait
+ * branch in the drain for why this is not simply the whole remaining backoff. */
+const WAIT_SLICE_MS = 5000
+
+// v0.26 (ADR-0041): "is the queue working, and on what?" as a `useSyncExternalStore`
+// pair, the same shape as `api/sync.ts`'s `isSyncing`/`subscribeSyncActivity` and
+// for the same reason: a 4-second refetch would miss most short stages entirely, and
+// the queue screen's whole job is to show what is happening right now.
+type ActivityListener = () => void
+const activityListeners = new Set<ActivityListener>()
+
+export function isPipelineRunning(): boolean {
+  return running
+}
+
+/** The Object id currently being worked, or null. */
+export function currentPipelineMemo(): string | null {
+  return currentMemoId
+}
+
+export function subscribePipelineActivity(listener: ActivityListener): () => void {
+  activityListeners.add(listener)
+  return () => {
+    activityListeners.delete(listener)
+  }
+}
+
+function emitActivity(): void {
+  // `.forEach`, not `for…of` — see `api/sync.ts`'s note on babel runtime helpers.
+  activityListeners.forEach((listener) => {
+    listener()
+  })
+}
+
+// The notification's Stop action has to reach JS: stopping the service alone would
+// leave this loop running in a process Android is then free to freeze mid-stage,
+// which is the exact state the service exists to prevent. Armed once, for the
+// module's lifetime — there is one queue.
+//
+// **`cancelled` is checked between memos, not inside one.** A `whisper.rn` call
+// cannot be cancelled once it has started, so Stop means "stop after this one" and
+// the checklist says so. Pretending otherwise would mean either lying about it or
+// abandoning a transcript the phone has already paid for.
+let stopListenerArmed = false
+function armStopListener(): void {
+  if (stopListenerArmed) return
+  stopListenerArmed = true
+  addPipelineStopListener(() => {
+    cancelled = true
+  })
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Whether the WAV this row needs is still on disk. A `transcribe` row whose file is
+ * gone cannot be retried into existence — whisper.rn takes 16 kHz PCM and there is
+ * no m4a decoder on the phone, so the surviving compressed copy is useless as input.
+ * Treated as present when the check itself throws: refusing to transcribe because a
+ * filesystem probe failed would turn a transient error into a terminal one. */
+function wavIsMissing(wavPath: string | null): boolean {
+  if (!wavPath) return true
+  try {
+    return !new File(wavPath).exists
+  } catch {
+    return false
+  }
+}
 
 /**
- * v0.12 D3: the foreground pipeline queue — one memo at a time, models loaded per
- * task and released. Call on app foreground and right after every recording (the
- * two trigger points D3 names); re-entrant-safe via the module-level `running` guard,
- * so an overlapping trigger just no-ops rather than double-processing a row.
+ * v0.12 D3: the pipeline queue — one memo at a time, models loaded per task and
+ * released. Re-entrant-safe via the module-level `running` guard, so an overlapping
+ * trigger no-ops rather than double-processing a row.
  *
- * Crash/kill-safe by construction: progress is persisted in `pending_pipeline`
- * after every step (queries.ts), so a relaunch's next call to this function simply
- * resumes whatever stage each row was last left at (D3).
+ * Crash/kill-safe by construction: progress is persisted in `pending_pipeline` after
+ * every step (queries.ts), so a relaunch's next call simply resumes whatever stage
+ * each row was last left at.
+ *
+ * **v0.26 (ADR-0041) — this is no longer foreground-only.** The trigger points are
+ * unchanged and so is the loop's shape (D2: no headless JS, no second JS context, no
+ * second op-sqlite connection). What changed is that the drain now holds an Android
+ * foreground service for its whole lifetime, and Android does not freeze a process
+ * that holds one. Before this, locking the screen suspended the JS thread mid-whisper
+ * and the next foreground restarted that memo from zero — which is why a single memo
+ * always worked and four recorded back to back never finished: progress is persisted
+ * *between* stages but never *within* one, and `created_at ASC` put the longest memo
+ * at the head of the queue starving the short ones behind it.
+ *
+ * Three more things this loop now does, each of them one of the three faults:
+ *  - a failure records **why** (`pipeline_error`) instead of a bare `catch {}`;
+ *  - a failure **backs off** (30 s, then 2 min) instead of spending all three
+ *    auto-attempts inside one second;
+ *  - a `transcribe` row with no WAV fails **once, terminally**, and says so.
+ *
+ * **One heavy model at a time, still.** Whisper is 574 MB and Qwen3 is 1.83 GB and
+ * `transcription.ts`'s `finally { ctx.release() }` is what stops them being resident
+ * together. The service changes *when* the queue runs, never how many things run at
+ * once — the phone's version of the desktop's `make_room_for` (ADR-0009 D5).
  */
 export async function runPipelineQueue(): Promise<void> {
   if (running) return
   running = true
+  cancelled = false
+  armStopListener()
+  emitActivity()
+
+  let serviceStarted = false
   try {
     const db = await getDb()
     // Rows whose required model isn't downloaded are skipped for this whole run
@@ -37,9 +156,30 @@ export async function runPipelineQueue(): Promise<void> {
     // tracked locally so the loop doesn't spin on the same un-processable row.
     const modelMissingFor = new Set<string>()
     for (;;) {
+      if (cancelled) break
+
       const pending = (await listPendingPipeline(db)).filter((r) => !modelMissingFor.has(r.id))
       const row = pending[0]
-      if (!row) break
+      if (!row) {
+        // Nothing workable *now*. Something may still be inside its backoff window,
+        // and the service is already holding the process open — so wait for it
+        // rather than handing the work back to "whenever the app is next opened",
+        // which is the behaviour this phase removes.
+        const wakeAt = await nextPipelineWakeAt(db)
+        if (wakeAt === null) break
+        const waitMs = wakeAt - nowMs()
+        if (waitMs <= 0) continue
+        if (waitMs > MAX_SLEEP_MS) break
+        // **Waited in slices, not in one go**, and the slice length is the whole
+        // point. `running` is true for as long as this drain is alive, so every
+        // other trigger — the post-recording one especially — no-ops while it is
+        // parked. Sleeping the full two minutes would mean a memo recorded during
+        // a backoff sits untouched until that unrelated row's timer expires, which
+        // is a worse version of the starvation this phase exists to fix. Each slice
+        // re-reads the queue, so a new capture is picked up within `WAIT_SLICE_MS`.
+        await sleep(Math.min(waitMs, WAIT_SLICE_MS))
+        continue
+      }
 
       const { step } = parseStage(row.stage)
       const modelReady =
@@ -49,17 +189,42 @@ export async function runPipelineQueue(): Promise<void> {
         continue
       }
 
+      // A recording that is gone is terminal on the first attempt. Burning three
+      // attempts and two backoffs on it is theatre, and worse than theatre: it puts
+      // a row in the queue that looks like it is still being worked on.
+      if (step === 'transcribe' && wavIsMissing(row.wavPath)) {
+        await recordPipelineFailure(db, row.id, `${step}:failed`, MISSING_WAV_REASON, null)
+        // And stop pointing at a file that is not there, so `hasWav` on the queue
+        // row means what it says and the row menu stops offering a retry that can
+        // only fast-fail again.
+        await clearMissingWav(db, row.id)
+        continue
+      }
+
+      if (!serviceStarted) {
+        // Started on the first real row, not on entry: a drain that finds nothing to
+        // do must not flash a notification.
+        serviceStarted = startPipelineService(queueNotificationText(step, pending.length))
+      } else {
+        updatePipelineService(queueNotificationText(step, pending.length))
+      }
+
+      currentMemoId = row.id
+      emitActivity()
+      await markPipelineStarted(db, row.id)
+
       try {
         if (step === 'transcribe') {
-          if (!row.wavPath) throw new Error('missing wav_path for a transcribe-stage row')
-          const { transcript } = await transcribeAudio(row.wavPath, { memoId: row.id })
+          // `wavIsMissing` already rejected a null path; this narrows it for TS.
+          const wavPath = row.wavPath ?? ''
+          const { transcript } = await transcribeAudio(wavPath, { memoId: row.id })
           await applyTranscript(db, row.id, wrapPlainText(transcript))
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
             // synchronous. The await was on `undefined` and did nothing — the
             // try/catch is what makes this best-effort, and it still does, because
             // a synchronous throw is exactly what it catches.
-            new File(row.wavPath).delete()
+            new File(wavPath).delete()
           } catch {
             // best-effort — a leftover WAV wastes space but never blocks the pipeline
           }
@@ -68,11 +233,29 @@ export async function runPipelineQueue(): Promise<void> {
           const mold = await moldTranscript(contentText, { memoId: row.id })
           await applyMoldResult(db, row.id, mold)
         }
-      } catch {
-        await setPipelineStage(db, row.id, nextStageOnFailure(row.stage))
+      } catch (e) {
+        const stage = nextStageOnFailure(row.stage)
+        const delayMs = nextRetryDelayMs(parseStage(stage).attempts)
+        await recordPipelineFailure(
+          db,
+          row.id,
+          stage,
+          describeFailure(e),
+          delayMs > 0 ? nowMs() + delayMs : null,
+        )
+      } finally {
+        currentMemoId = null
+        emitActivity()
       }
     }
   } finally {
+    // In a `finally` so a throw anywhere above — including from `getDb` — cannot
+    // leave a foreground service and its wake lock running over a dead drain. That
+    // is the one defect here that costs the user something whether or not they
+    // notice it.
+    if (serviceStarted) stopPipelineService()
     running = false
+    currentMemoId = null
+    emitActivity()
   }
 }

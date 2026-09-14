@@ -7,6 +7,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@/assets/*": ["./assets/*"],
+      "@modules/*": ["./modules/*"],
       "whisper.rn": ["./node_modules/whisper.rn/lib/typescript/index.d.ts"]
     }
   },

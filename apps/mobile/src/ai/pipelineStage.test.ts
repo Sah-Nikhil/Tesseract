@@ -1,4 +1,10 @@
-import { MAX_AUTO_RETRIES, nextStageOnFailure, parseStage } from './pipelineStage';
+import {
+  MAX_AUTO_RETRIES,
+  nextRetryDelayMs,
+  nextStageOnFailure,
+  parseStage,
+  stageLabel,
+} from './pipelineStage';
 
 describe('v0_12 parseStage', () => {
   it('parses a bare step with zero attempts', () => {
@@ -35,5 +41,44 @@ describe('v0_12 nextStageOnFailure', () => {
     expect(nextStageOnFailure('mold')).toBe('mold:1');
     expect(nextStageOnFailure('mold:1')).toBe('mold:2');
     expect(nextStageOnFailure('mold:2')).toBe('mold:failed');
+  });
+});
+
+describe('v0_26 nextRetryDelayMs', () => {
+  it('v0_26 spends more than a second on the three auto-attempts', () => {
+    // The actual claim of exit criterion 4, stated as arithmetic: whatever the
+    // schedule is, the two waits it inserts have to add up to something a person
+    // would notice, or the retry budget is gone before they can look at the phone.
+    const total = nextRetryDelayMs(1) + nextRetryDelayMs(2);
+    expect(total).toBeGreaterThan(60_000);
+  });
+
+  it('v0_26 backs off 30s then 2min, keyed on the attempt the failure produced', () => {
+    expect(nextRetryDelayMs(1)).toBe(30_000);
+    expect(nextRetryDelayMs(2)).toBe(120_000);
+  });
+
+  it('v0_26 returns 0 once the attempt count is terminal — there is nothing to wait for', () => {
+    // `nextStageOnFailure` writes ':failed' at MAX_AUTO_RETRIES, and a failed row
+    // leaves the automatic queue entirely. A non-zero delay here would park a
+    // `pipeline_next_at` in the future on a row nothing will ever re-read.
+    expect(nextRetryDelayMs(MAX_AUTO_RETRIES)).toBe(0);
+    expect(nextRetryDelayMs(MAX_AUTO_RETRIES + 5)).toBe(0);
+  });
+
+  it('v0_26 returns 0 for a non-failure, so a success path can call it blindly', () => {
+    expect(nextRetryDelayMs(0)).toBe(0);
+    expect(nextRetryDelayMs(-1)).toBe(0);
+  });
+
+  it('v0_26 never decreases across the attempts it schedules', () => {
+    expect(nextRetryDelayMs(2)).toBeGreaterThan(nextRetryDelayMs(1));
+  });
+});
+
+describe('v0_26 stageLabel', () => {
+  it('v0_26 names both steps the way the queue screen and the bubble both say them', () => {
+    expect(stageLabel('transcribe')).toBe('Transcription');
+    expect(stageLabel('mold')).toBe('Drafting');
   });
 });

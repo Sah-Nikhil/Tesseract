@@ -360,6 +360,49 @@ const MIGRATION_9: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_stream_tombstones_created_at ON stream_tombstones(created_at)`,
 ];
 
+// v0.26 (ADR-0041): what the phone remembers about its own transcription work.
+//
+// Four nullable columns, no backfill, no index, no rebuild — MIGRATION_7's
+// landmines (rowid, FTS, triggers) are all about rebuilding `objects`, and this
+// does not. An existing stuck row keeps its `pending_pipeline` string and gains a
+// NULL `pipeline_error`, which `/transcription-queue` renders as "reason not
+// recorded" — the same fallback ADR-0030 wrote for pre-v0.20.5 desktop rows.
+//
+// **Local-only, and they must never enter the push allowlist.** `api/sync.ts`'s
+// `IncomingObject` literal IS that allowlist (it is spelled out, not spread), and
+// `wav_path`/`pending_pipeline`/`draft_tags` already sit outside it by the rule at
+// IMPLEMENTATION_PLAN.md § mobile-local columns. These four describe the phone's own
+// CPU, not the Object, so under ADR-0028's test ("a new mobile-visible write must
+// decide which clock it moves") they move neither: not `modified_at`, not the pull
+// cursor. There is no desktop twin and there must not be one, exactly as with
+// `stream_tombstones`.
+//
+// One-way, like every migration here: a build carrying 10 puts the phone's DB at 10
+// and an older APK will not take it back. The columns are additive and every read
+// in `queries.ts` spells its columns out, so an older build ignores them rather than
+// breaking — but it also ignores a pinned priority and works the queue in its own
+// order.
+const MIGRATION_10: string[] = [
+  // Why the last failure happened, in words, cleared by success and ONLY by
+  // success (ADR-0030 Part 2) — it has to survive the reset "Retry all failed"
+  // performs, or the screen goes blank at the moment the user is trying to find
+  // out what went wrong.
+  `ALTER TABLE objects ADD COLUMN pipeline_error TEXT`,
+  // Earliest time this row may be attempted again. `listPendingPipeline` skips a
+  // backed-off row rather than spinning on it, which is what stops three attempts
+  // being spent inside one second.
+  `ALTER TABLE objects ADD COLUMN pipeline_next_at INTEGER`,
+  // When the current attempt began. Written at the top of a stage and cleared when
+  // it ends, so the queue screen can say "working on this one" without a second
+  // source of truth.
+  `ALTER TABLE objects ADD COLUMN pipeline_started_at INTEGER`,
+  // D3: NULL for everything by default, which sorts exactly as today's
+  // `created_at ASC`. A dragged row pins a number that survives a relaunch — the
+  // order becomes visible and movable instead of the 28-minute memo silently
+  // starving three short ones behind it.
+  `ALTER TABLE objects ADD COLUMN pipeline_priority INTEGER`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -370,4 +413,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [7, MIGRATION_7],
   [8, MIGRATION_8],
   [9, MIGRATION_9],
+  [10, MIGRATION_10],
 ];

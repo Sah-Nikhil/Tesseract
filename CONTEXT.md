@@ -111,6 +111,11 @@ The Insights-tab step where a user confirms — or defers to a later **Sync** pa
 Mobile's chat-styled rendering of the Inbox capture flow — a text/voice input bar plus a permanent scrollback of bubbles. Not a separate data concept: each bubble is a live view into a real Object, filtered to Objects created via this surface (so rendering fidelity is guaranteed — it never has to display a desktop-pasted PDF or Canvas drawing). An AI reply bubble following a capture is the same Sync outcome or Insight suggestion surfaced elsewhere in the app, not a special chat-only interaction. Functionally: Timeline, filtered to stream-of-origin, bubble-rendered, with an input bar attached.
 _Avoid_: Chat, Inbox chat, messages (the bubbles are Objects, not messages)
 
+**Transcription Queue**:
+<!-- (v0.26, ADR-0041) -->
+The phone's own backlog of voice memos waiting to be transcribed and drafted — on the phone, by the phone. Each entry is a real Object carrying a stage (transcribe or mold), an attempt count, and, when something went wrong, the reason it did. It is worked strictly one memo at a time, because the two models involved are 574 MB and 1.83 GB and only one of them may be resident; it keeps running with the screen off and the app backgrounded; and its order is the capture order until a person drags something, which pins that row's position permanently. A failed entry leaves the automatic queue and waits for an explicit retry.
+_Avoid_: Job queue (that is the desktop's `sync_jobs`, a different thing on a different machine — the phone never sees it and the two never exchange work), pipeline (fine in code for the transcribe→mold sequence itself; the Queue is the list of memos waiting to go through it), background task (Android's WorkManager idea, which this deliberately is not)
+
 **Trash**:
 <!-- (v0.8.5, ADR-0014) -->
 The state an **Object** enters when deleted: it keeps everything — Collection, Tags, relationships, embeddings, Canvas position — and is simply excluded from every browsing view, for 15 days. Deletion is never immediate and never destructive; restoring is a plain undo that puts the Object back exactly as it was. Only Objects have a Trash: deleting a **Collection** or a Tag is a membership/vocabulary operation, not a deletion.

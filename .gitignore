@@ -19,6 +19,19 @@ models/
 # Expo local state (machine-specific device history + dev server settings)
 apps/mobile/.expo/
 
+# Gradle output for mobile's LOCAL Expo modules (v0.26).
+# `apps/mobile/android/.gitignore` has carried `build/` since the project was
+# scaffolded, but it only governs that directory — and a local module lives in
+# `apps/mobile/modules/`, outside its reach. Building one (e.g.
+# `./gradlew :pipeline-service:compileDebugKotlin`) therefore dumped ~108
+# untracked files into the working tree with nothing ignoring them.
+#
+# Directory patterns (trailing slash), so `build.gradle` — a real, committed
+# source file sitting right beside `build/` — is never caught by this.
+apps/mobile/modules/*/android/build/
+apps/mobile/modules/*/android/.gradle/
+apps/mobile/modules/*/android/.cxx/
+
 # OS / editor
 .DS_Store
 Thumbs.db
