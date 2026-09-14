@@ -32,7 +32,7 @@ jobs:
       contents: read
       checks: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
 
@@ -109,7 +109,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       # In step with rust-toolchain.toml and ci.yml.
       - uses: dtolnay/rust-toolchain@1.96.1
@@ -127,7 +127,7 @@ jobs:
           # release artefacts.
           shared-key: rust-desktop-test
           save-if: false
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~\.bun\install\cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -155,7 +155,7 @@ jobs:
           cd apps/desktop/src-tauri/target/release/bundle/nsis
           for f in *-setup.exe; do sha256sum "$f"; done > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-nsis
           path: |
@@ -185,7 +185,7 @@ jobs:
     timeout-minutes: 90
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - uses: dtolnay/rust-toolchain@1.96.1
         with:
@@ -198,7 +198,7 @@ jobs:
           # Own key (no ci.yml mac job warms a shared one); rust-cache already
           # scopes by runner OS/arch so this can't collide with build-desktop.
           shared-key: rust-desktop-mac
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -222,7 +222,7 @@ jobs:
           cat SHA256SUMS-macos.txt
       # .dmg is the first-install download; .app.tar.gz(+.sig) is the updater
       # artifact publish wires into latest.json's darwin-aarch64 entry.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-dmg-mac
           if-no-files-found: warn
@@ -238,7 +238,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Android native builds (NDK + llama.rn/whisper.rn .so libs) exhaust the
       # ~14GB free on ubuntu-latest. Drop unused preinstalled toolchains first.
       - name: Free up runner disk space
@@ -246,6 +246,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: oven-sh/setup-bun@v2
+      # setup-java and setup-gradle stay at v4 while everything else moved up
+      # (checkout v7, cache v6, upload/download-artifact v7/v8, gh-release v3).
+      # Not an oversight: those bumps match versions takyon already runs green,
+      # and takyon has no Android job, so nothing here has been seen working at a
+      # newer major. Bump them on their own, where a failure is unambiguous.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -256,7 +261,7 @@ jobs:
       # bun global install cache: speeds `bun install` by reusing downloaded
       # packages. (Not node_modules itself — workspace layout makes a partial
       # node_modules restore under --frozen-lockfile risky.)
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -274,7 +279,7 @@ jobs:
       # exist until install runs, and restoring into node_modules/<pkg>/android
       # before the fresh package is unpacked there risks bun's install
       # overwriting/clobbering the just-restored .cxx dir.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             apps/mobile/node_modules/llama.rn/android/.cxx
@@ -325,7 +330,7 @@ jobs:
           cd apps/mobile/android/app/build/outputs/apk/release
           sha256sum Tesseract_*_android.apk > SHA256SUMS-android.txt
           cat SHA256SUMS-android.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: |
@@ -344,7 +349,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
           path: dist
@@ -390,7 +395,7 @@ jobs:
           }
           EOF
           cat dist/latest.json
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
@@ -418,7 +423,7 @@ jobs:
     timeout-minutes: 30
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # --platform android only: the app ships Android-only (iOS is far-future,

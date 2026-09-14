@@ -3150,6 +3150,35 @@ it. Two counters unchanged; nothing here ships in a build by itself.
   bytes that were built — and the sum is the one a person can check by hand. It is
   **not** a reproducibility claim: Rust release builds are not bit-identical
 
+
+### Two follow-ups, same phase
+
+- [x] **The desktop lint had been red on CI since 2026-08-25** and nothing in this
+  repo could see it: four consecutive failed runs on `main`, all at
+  `bun run --filter=@tesseract/desktop lint`, all invisible because CI was never
+  read. `recommendedTypeChecked` reported ~890 errors across the nine `src/**/*.test.ts`
+  files, every `describe`, `test` and `expect` an unresolved type. **`tsc -p
+  tsconfig.json` passed on the same checkout, on a cold buildinfo cache** (run
+  34820484034 logs "Cache not found", so nothing was skipped) — so the two tools
+  disagree about the same files in the same tree, and a passing typecheck is **not**
+  evidence that bun's types resolve. `src/vite-env.d.ts` now names them with a
+  triple-slash reference, which is additive; `"types": ["bun"]` in the tsconfig —
+  the answer `packages/shared` uses and the first thing to reach for — switches
+  automatic inclusion off and would take @types/react with it
+- [x] **Reproduced and verified on Linux, not guessed at.** WSL2 Ubuntu 24.04, the
+  runner's image family, `bun install --frozen-lockfile`, A/B on the one line:
+  with the reference eslint exits 0; without it, **890 problems / 889 errors** —
+  the CI failure to the digit; without it with a cold buildinfo, tsc still exits 0.
+  The cause is the install layout rather than the dependency: on Linux bun
+  **symlinks** `apps/desktop/node_modules/@types/bun` into `node_modules/.bun/…`,
+  on Windows it copies, which is why every local run was green and every CI run red
+- [x] **Action versions moved up**: checkout v4 → **v7**, cache v4 → **v6**,
+  upload-artifact v4 → **v7**, download-artifact v4 → **v8**, action-gh-release
+  v2 → **v3** — the set takyon already runs green. The prompt was GitHub
+  annotating the run: the v4 actions target Node 20, which is deprecated and now
+  force-run on Node 24. **`setup-java` and `setup-gradle` deliberately stay at
+  v4**: takyon has no Android job, so no newer major has been seen working here,
+  and bumping them blind would put an unrelated failure inside a release build
 ### Verification
 
 `typecheck`, `lint`, `tokens:check`, `brand:check` green; the suite green at **cargo

@@ -55,11 +55,11 @@ jobs:
     # cache fits and a hung process does not burn GitHub's 6-hour default.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # No `bun-version`: setup-bun reads the lockfile's bun, which is the pin for
       # every job here and in release.yml.
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -69,7 +69,7 @@ jobs:
       # `incremental`/`tsBuildInfoFile` keys). Keyed to github.sha so each run
       # saves a fresh cache; restore-keys drops the sha to fall back to the most
       # recent prior build's buildinfo when this exact sha has no cache yet.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             apps/desktop/tsconfig.tsbuildinfo
@@ -98,13 +98,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: apps/mobile/tsconfig.tsbuildinfo
           key: ts-mobile-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/mobile/tsconfig.json') }}-${{ github.sha }}
@@ -127,9 +127,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -148,7 +148,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Pinned, and in step with rust-toolchain.toml. `@stable` let a Rust release
       # add a clippy lint and fail `-D warnings` with no commit behind it.
       - uses: dtolnay/rust-toolchain@1.96.1
@@ -171,7 +171,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.96.1
         with:
           components: clippy
