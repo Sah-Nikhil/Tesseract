@@ -3075,3 +3075,99 @@ aggregate. **Every exit criterion of this phase is two devices talking to each o
 which nothing in this repo can observe — `user_test.md` § v0.27 and `mobile_test.md` §
 v0.27 are the only things that close it, and step 3 (the phone on a network with no route
 to the desktop) is the one that proves the error path is real rather than present.
+
+## v0.27.1 — the release has one door (2026-09-14, repo)
+
+No product change and no migration. The CI and release machinery was brought into
+step with takyon's, which had drifted ahead of this repo's after being forked from
+it. Two counters unchanged; nothing here ships in a build by itself.
+
+### One command, two flows
+
+- [x] **`bun run release --local | --git <version>`** replaces the split between
+  `release-all.ts` and a page of hand-run git commands. `--local` builds here and
+  publishes nothing; `--git` bumps, preflights, commits, pushes, waits and tags.
+  **No default mode** — a command that can push must never run because someone
+  forgot a flag
+- [x] **`--git` waits for a CI run to exist on the commit before pushing the tag.**
+  Pushing both together can land the tag first, and release.yml now refuses a tag
+  whose commit never ran CI (below), so the old "push them together" advice was a
+  race that would start failing the day the refusal landed
+- [x] **Its refusals all fire before anything is written**: `gh` not logged in, not
+  on `main`, `main` behind `origin/main`, changes outside the version files, tag
+  already present locally or on the remote
+- [x] **`--local` no longer tries to build the APK on Windows.** `release-all.ts`
+  ran `assembleRelease` unconditionally, on the one host where it is *known
+  impossible* (CMake object-path limit, lightningcss — `git-release.md`). It is now
+  platform-defaulted with `--android` / `--no-android` overrides, so the same
+  command is correct inside WSL2, where `local-release.ps1` already invokes it
+- [x] **`release-all.ts` forwards rather than disappears** — the old name is written
+  into `releases-master.md`, `local_release.md` and older ROADMAP sections
+
+### The gate stops lying by omission
+
+- [x] **release.yml refuses a tag whose commit never ran CI.** It used to fall back
+  to running checks inline, and that fallback could only ever run the Linux-able
+  layer — not `cargo test` (Windows-only, `ort`'s directml feature), not the mobile
+  build. It reported a release as checked while the entire Rust core went untested
+- [x] **The wait no longer deadlocks on its own siblings.** With no `ignore-checks`,
+  preflight waited for every check on the ref — including `build-desktop`,
+  `build-mobile` and `publish`, which `needs:` preflight. They are listed now, and
+  the reason they must be is the second one: a failed tag leaves them `skipped` on
+  that commit, and a skipped check is not a success, so every later tag on it would
+  have refused forever
+- [x] **`cargo clippy` is its own CI job.** It ran as the step after `cargo test` in
+  one job, and a step after a failed one never runs — a red test hid the lint
+  entirely. They now run side by side with a cache key each, because a cache is
+  written once per key and two jobs saving under one lose the race
+- [x] **`tokens:check` and `brand:check` joined CI** (the `generated` job), along
+  with `brand`'s own typecheck and lint, which no CI job had ever run. CLAUDE.md has
+  asked for both checks before a release since v0.24.12; nothing enforced it. Stale
+  generated output compiles perfectly and ships the wrong colour
+- [x] **The Rust toolchain is pinned** — `rust-toolchain.toml` and both workflows'
+  `dtolnay/rust-toolchain@` refs at **1.96.1**, which is the exact build `stable`
+  already resolved to here (`31fca3adb`), so nothing compiles differently. Clippy
+  runs with `-D warnings`, which is what made `@stable` a standing hazard: a lint
+  that did not exist yesterday is not a regression in this repo
+- [x] **`cargo fmt --check` was deliberately left out** — the tree is not formatted
+  and reformatting it is its own change. Said out loud in `rust-toolchain.toml`
+  rather than left as a gap someone rediscovers
+- [x] **A daily schedule and `workflow_dispatch`**, for what breaks with no commit
+  behind it, plus a concurrency group that cancels superseded PR runs and never
+  cancels a push on `main` — a cancelled run there would leave that commit
+  permanently untaggable
+- [x] **Every job has a timeout** (GitHub's default is six hours) and every job an
+  explicit `name:`, which is what preflight's filter and `ignore-checks` match on
+
+### Checksums, and what they are not
+
+- [x] **`SHA256SUMS.txt`, `SHA256SUMS-android.txt`, `SHA256SUMS-macos.txt`** are
+  written by both flows, in `sha256sum` format (two spaces) so `sha256sum -c`
+  verifies a download directly. Three names, not one, because `merge-multiple`
+  flattens every artifact into one directory before publishing
+- [x] **This is a different question from the `.sig`.** The signature says the bytes
+  were signed by this project's key; the sum says the bytes that arrived are the
+  bytes that were built — and the sum is the one a person can check by hand. It is
+  **not** a reproducibility claim: Rust release builds are not bit-identical
+
+### Verification
+
+`typecheck`, `lint`, `tokens:check`, `brand:check` green; the suite green at **cargo
+417 / bun 152 / jest 235**. **7 new bun tests** (`scripts/lib/release-utils.test.ts`)
+over the argument parser, the checksum format and the platform default, and `scripts`
+was added to the bun test scope in three places (`test:ts`, `run-tests.ts`, ci.yml)
+because it was outside the suite entirely — the same hole `packages/shared` had
+before v0.24.12.
+
+The `BUMP_COMMIT_FILES` test is the one that earns its place and it was **proven
+non-vacuous**: it reads `bump-version.ts` and asserts the two lists are equal in both
+directions, and removing `apps/mobile/app.json` from the array fails it. A file the
+bump writes and the commit list forgets is staged by neither, which ships a version
+the files only partly agree on.
+
+**What none of this settles is whether the workflows run.** A workflow is verified by
+GitHub executing it, and nothing in this repo can do that: the next push to `main` is
+ci.yml's first real test, and the next `--git` release is release.yml's. The two
+highest-risk edits are the `ignore-checks` list (a name that does not match a job's
+`name:` exactly puts the deadlock back) and the refusal path, which by construction
+only fires on a tag pushed onto a commit CI never saw.

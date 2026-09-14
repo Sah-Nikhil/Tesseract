@@ -1,13 +1,45 @@
 name: CI
 
-# Dormant until this repo is pushed to GitHub — see git-release.md. Runs the same
-# checks as the pre-release gate, on every push/PR against main.
+# The automated half of the pre-release gate: everything `bun run test` runs
+# locally, plus typecheck, lint and the two generated-output checks. release.yml's
+# preflight waits on this run rather than repeating it, so a job added here gates a
+# release from the moment it lands.
+#
+# What is NOT here, and why:
+#
+#   - No macOS job. The desktop crate's `ort` dependency is built with the
+#     `directml` feature, which is Windows-only, and release.yml's macOS build is
+#     explicitly best-effort (`continue-on-error`). A gate that is allowed to fail
+#     is not a gate, and one that is not allowed to fail would block every release.
+#   - No `cargo fmt --check`. The Rust tree is not formatted and reformatting it is
+#     its own change; see rust-toolchain.toml.
+#   - No Android build. The APK is built by release.yml on a tag, and takes long
+#     enough (NDK + llama.rn/whisper.rn native compiles) that running it per push
+#     would cost more than it catches.
+#
+# Every job runs on every event and none sits behind an `if:`. release.yml waits
+# for all checks on the tagged commit to succeed, and a skipped job is not a
+# success.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  # Daily, for what breaks with no commit: a runner image, a transitive dependency
+  # published under a caret range, a cache that stops restoring. A scheduled
+  # failure emails the repo owner.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+# PRs: one run per PR, and a new push cancels the old one. Everything else gets a
+# group per commit and is never cancelled — release.yml needs a finished,
+# successful run on the exact commit it tags, and cancelling a push run on main
+# would leave that commit permanently untaggable.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,8 +51,13 @@ jobs:
   ts-desktop:
     name: Desktop typecheck + lint + tests
     runs-on: ubuntu-latest
+    # Every timeout is roughly three times the job's measured warm run, so a cold
+    # cache fits and a hung process does not burn GitHub's 6-hour default.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # No `bun-version`: setup-bun reads the lockfile's bun, which is the pin for
+      # every job here and in release.yml.
       - uses: oven-sh/setup-bun@v2
       - uses: actions/cache@v4
         with:
@@ -42,16 +79,24 @@ jobs:
             ts-desktop-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/desktop/tsconfig.json', 'packages/shared/tsconfig.json') }}-
       - run: bun install --frozen-lockfile
       - run: bun run --filter=@tesseract/desktop typecheck
-      - run: bun run --filter=@tesseract/desktop lint
-      - run: bun run --filter=@tesseract/shared lint
+      # `success() || failure()` from here down: every check reports, so a failing
+      # typecheck cannot hide a lint failure behind it. A step after a failed one
+      # never runs by default, which is how a whole layer stays invisible for weeks.
+      - if: success() || failure()
+        run: bun run --filter=@tesseract/desktop lint
+      - if: success() || failure()
+        run: bun run --filter=@tesseract/shared lint
       # Raw test command, not `bun run test` — that wrapper appends failures to
       # Errors_Test.md for local triage, which isn't the right shape for CI logs.
-      # Matches root `test:ts` script's scope (desktop + packages/shared).
-      - run: bun test apps/desktop packages/shared
+      # Matches the root `test:ts` script's scope (desktop + packages/shared +
+      # scripts, the last for the release-argument parser).
+      - if: success() || failure()
+        run: bun test apps/desktop packages/shared scripts
 
   ts-mobile:
     name: Mobile typecheck + lint + tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -67,27 +112,71 @@ jobs:
             ts-mobile-buildinfo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/mobile/tsconfig.json') }}-
       - run: bun install --frozen-lockfile
       - run: bun run --filter=@tesseract/mobile typecheck
-      - run: bun run --filter=@tesseract/mobile lint
-      - run: cd apps/mobile && bunx jest --silent
+      - if: success() || failure()
+        run: bun run --filter=@tesseract/mobile lint
+      - if: success() || failure()
+        run: cd apps/mobile && bunx jest --silent
 
-  rust:
-    name: cargo test (Windows — ort's directml feature doesn't build on Linux)
-    runs-on: windows-latest
+  # The generated output CLAUDE.md says must never be hand-edited, and which
+  # nothing else in CI notices going stale: the palette (`bun run tokens`) and the
+  # mark (`bun run brand`). Both write files that are committed, so a stale one is
+  # a real diff waiting to surprise the next person who runs the generator.
+  # Linux: neither compiles anything.
+  generated:
+    name: Generated output (tokens + brand)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter=@tesseract/brand typecheck
+      - if: success() || failure()
+        run: bun run --filter=@tesseract/brand lint
+      - if: success() || failure()
+        run: bun run tokens:check
+      - if: success() || failure()
+        run: bun run brand:check
+
+  rust-test:
+    name: cargo test (Windows)
+    # Windows because `ort`'s `directml` feature does not build on Linux.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned, and in step with rust-toolchain.toml. `@stable` let a Rust release
+      # add a clippy lint and fail `-D warnings` with no commit behind it.
+      - uses: dtolnay/rust-toolchain@1.96.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          # One key per job that builds. A cache is written once per key, and two
+          # jobs saving under one lose the race — which is what the single
+          # `rust-desktop` key here used to do between this job and clippy.
+          shared-key: rust-desktop-test
+      # First uncached run is slow (~15+ min) — the `ort` crate fetches onnxruntime
+      # binaries at build time.
+      - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+  # Its own job rather than a step after `cargo test`, so the two run side by side
+  # and a failing test can no longer hide a lint failure: the step after a failed
+  # one never runs, which is how clippy stayed effectively off for a release.
+  rust-clippy:
+    name: cargo clippy (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96.1
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
-          # Shared with release.yml's build-desktop job so a tag push restores the
-          # cache main saved (GitHub only exposes default-branch caches to tag
-          # refs — a tag-scoped cache would never help the next tag). debug
-          # (this job) vs release (tauri build) profiles differ, so this mainly
-          # warms the registry + dependency build, not the final profile output.
-          shared-key: rust-desktop
-      # First uncached run is slow (~15+ min) — the `ort` crate fetches onnxruntime
-      # binaries at build time.
-      - run: cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+          shared-key: rust-desktop-clippy
       - run: cargo clippy --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings

@@ -7,7 +7,7 @@
 
 import { readFileSync, mkdirSync, copyFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, runInherit, preflight } from "./lib/release-utils";
+import { ROOT, runInherit, preflight, writeChecksum } from "./lib/release-utils";
 
 const args = process.argv.slice(2);
 const skipPreflight = args.includes("--skip-preflight");
@@ -51,9 +51,19 @@ if (!existsSync(apkPath)) {
 const releaseDir = join(ROOT, "releases", `v${version}`);
 mkdirSync(releaseDir, { recursive: true });
 const destName = `Tesseract_${version}_android.apk`;
-copyFileSync(apkPath, join(releaseDir, destName));
+const dest = join(releaseDir, destName);
+copyFileSync(apkPath, dest);
+
+// Its own filename, not SHA256SUMS.txt: the desktop installer's sums file already
+// takes that name in the same directory, and release.yml flattens every artifact
+// into one folder before publishing, where a shared name would overwrite.
+// A sideloaded APK has no store vouching for it, so this is the only check a
+// person can make before installing.
+const hash = writeChecksum(dest, join(releaseDir, "SHA256SUMS-android.txt"), destName);
 
 console.log(`\nAndroid APK ready: releases/v${version}/${destName}`);
+console.log(`SHA-256: ${hash}`);
+console.log(`  recorded in releases/v${version}/SHA256SUMS-android.txt`);
 if (!existsSync(keystorePropsPath)) {
   console.log("WARNING: this APK is DEBUG-signed (--allow-debug-signing) — do not distribute.");
 }

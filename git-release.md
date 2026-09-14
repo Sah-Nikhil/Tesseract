@@ -108,31 +108,45 @@ Gradle warning; `release-android.ts` refuses to copy the result unless you pass
 ## Cutting a release
 
 ```powershell
-bun run bump 0.2.0                          # syncs version across all 6 files + versionCode
-git add -A && git commit -m "Release v0.2.0"
-git push origin main
-git tag v0.2.0 && git push origin v0.2.0    # the TAG push is what triggers release.yml
+bun run release --git 0.2.0
 ```
-Watch the Actions run. When both builds pass, a GitHub Release appears with the installer
-+ APK. Then work the smoke checklist (mirrors `docs/plans/v1.0-polish.md` §5.5) before
-calling it good: install the installer, sideload the APK, exercise pairing / sync /
-models / voice memo.
 
-**Re-running a failed release:** if a build fails, fix it, commit, then move the tag onto
-the new commit — `git tag -d v0.2.0; git push origin :refs/tags/v0.2.0; git tag v0.2.0;
+One command. It bumps all 9 version sites, runs the full preflight, commits and pushes
+`Release v0.2.0` to `main`, **waits for ci.yml to start on that commit**, and only then
+pushes the tag — which is what triggers `release.yml`. See `release-flow.md` for each
+step and every way it refuses.
+
+> **Push the tag after CI has started, never with the commit.** `release.yml`'s preflight
+> refuses a tag whose commit has no CI run at all, so the two-pushes-at-once shape that
+> used to be documented here is a race. `release --git` is what removes the race; doing
+> it by hand means watching the Actions tab before you tag.
+
+Watch the Actions run. When both builds pass, a GitHub Release appears with the installer,
+the APK, `latest.json` and a checksum file per artefact. Then work the smoke checklist
+(mirrors `docs/plans/v1.0-polish.md` §5.5) before calling it good: install the installer,
+sideload the APK, exercise pairing / sync / models / voice memo.
+
+**Re-running a failed release:** `release --git` refuses a tag that already exists, on
+purpose — re-cutting a version is a manual act. Fix it, commit, then move the tag onto
+the new commit: `git tag -d v0.2.0; git push origin :refs/tags/v0.2.0; git tag v0.2.0;
 git push origin v0.2.0`. (Safe while the release hasn't published — publish only fires when
 both builds pass.)
 
-### Desktop-only cut (no CI needed)
-Desktop builds locally, so to ship just the installer:
+### Local cut (no CI needed)
 ```powershell
-bun run release:desktop                                  # preflight + Tauri build → releases/v<ver>/
-gh release create v0.2.0 releases\v0.2.0\*.exe --generate-notes
+bun run release --local                                  # preflight + build → releases/v<ver>/
+gh release create v0.2.0 releases\v0.2.0\* --generate-notes
 ```
-`bun run release` (both apps) and `release:android` also exist, but `release:android` does
-not run on the Windows host — use CI, or WSL2 (see the Android section above). All accept
-`--skip-preflight` (skip the typecheck+test gate; **required under WSL**, which has no Rust
-toolchain for `cargo test`); `release:android` also takes `--allow-debug-signing`.
+On the Windows host that builds the **installer only**, with its `SHA256SUMS.txt`: the
+Android half is skipped because `assembleRelease` cannot run here (see "Why Android
+builds on CI" above). Run the identical command inside WSL2 and it builds the APK too,
+or pass `--android` to attempt it anyway.
+
+`bun run release:desktop` and `bun run release:android` are those two steps individually.
+All of them accept `--skip-preflight` (skip the typecheck+lint+test gate; **required under
+WSL**, which has no Rust toolchain for `cargo test`); the Android ones also take
+`--allow-debug-signing`. None of it is signed for the updater — that is
+`scripts/local-release.ps1` and `local_release.md`.
 
 ## Gotchas (learned the hard way — see KNOWN_ISSUES.md § v0.1.0)
 

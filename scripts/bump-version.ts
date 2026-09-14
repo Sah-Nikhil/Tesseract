@@ -170,7 +170,13 @@ try {
   // not a git repo, or (for the tag check) the tag doesn't exist yet — the common case.
 }
 
-console.log(`\nNext — run these git commands:\n`);
+// `release --git` calls this script and then does all of the below itself, in an
+// order that cannot race (it waits for a CI run to exist on the commit before
+// pushing the tag — release.yml refuses a tag whose commit never ran CI). These
+// commands stay printed because they are the recovery path when it dies partway.
+console.log(`\nNext: 'bun run release --git ${newVersion}' does the rest.`);
+console.log(`Or, to finish by hand — and note the tag must be pushed AFTER ci.yml`);
+console.log(`has started on the commit, not with it:\n`);
 console.log(`  git add -A`);
 console.log(`  git commit -m "Release ${tag}"`);
 console.log(`  git push origin ${branch}`);

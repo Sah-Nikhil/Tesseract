@@ -1,2 +1,20 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Generated output must check out with the line endings its generator writes.
+#
+# `bun run tokens` and `bun run brand` emit LF and compare byte-for-byte, so on a
+# Windows host with `core.autocrlf=true` a FRESH checkout hands them CRLF and every
+# generated file reports STALE — 3 token files and 18 brand assets, none of which
+# has a single changed character. That failure is not hypothetical: it is what a
+# clone, or a new git worktree, does today, and `tokens:check` / `brand:check` are
+# now part of both CI and the release preflight.
+#
+# These rules change no committed bytes (git already normalises to LF in the index)
+# — only what lands in the working tree. `.bat` files are deliberately not listed
+# anywhere here: CMD is the one consumer that genuinely wants CRLF.
+*.svg text eol=lf
+*.css text eol=lf
+*.xml text eol=lf
+apps/desktop/index.html text eol=lf
+packages/shared/src/mark.ts text eol=lf

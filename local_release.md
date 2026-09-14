@@ -76,8 +76,13 @@ One version drives both apps and the tag.
 bun run bump 0.4.0
 ```
 
-Syncs 6 files (desktop `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`;
-mobile `package.json`, `app.json`) plus Android `versionName` + `versionCode`, where
+Syncs 8 files (desktop `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`;
+mobile `package.json`, `app.json`, `android/app/build.gradle`, and the manifest's
+`EXPO_RUNTIME_VERSION`, which decides which installs an OTA update reaches) —
+9 edits in all, since build.gradle takes two. That list is mirrored as
+`BUMP_COMMIT_FILES` in `scripts/lib/release-utils.ts`, which is what
+`bun run release --git` stages; a test asserts the two stay equal.
+It also writes Android `versionName` + `versionCode`, where
 `versionCode = major*1_000_000 + minor*1_000 + patch` (0.4.0 → `4000`). It refuses to run
 if the new versionCode isn't strictly greater than the current one, and hard-fails if any
 anchor pattern doesn't match exactly once.
@@ -107,10 +112,12 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<password>"
 bun run release:desktop
 ```
 
-Runs preflight (typecheck + full test suite), then the Tauri NSIS build, then copies the
-installer to `releases/v0.4.0/Tesseract_0.4.0_x64-setup.exe` and prints its SHA-256.
-Add `--skip-preflight` if you just ran the tests. Budget ~20 minutes; the first build ever
-also downloads onnxruntime binaries (needs network).
+Runs preflight (typecheck, lint, `tokens:check`, `brand:check`, the full test suite), then
+the Tauri NSIS build, then copies the installer to
+`releases/v0.4.0/Tesseract_0.4.0_x64-setup.exe` and writes its SHA-256 into
+`releases/v0.4.0/SHA256SUMS.txt` — the same file a CI release publishes, verifiable with
+`sha256sum -c`. Add `--skip-preflight` if you just ran the tests. Budget ~20 minutes; the
+first build ever also downloads onnxruntime binaries (needs network).
 
 The env vars only exist in that shell — close it and they're gone, which is the point.
 
@@ -169,7 +176,13 @@ bun run release:android --skip-preflight
 
 `--skip-preflight` is **mandatory here** — preflight runs `bun run test`, which includes
 `cargo test`, and Rust isn't installed in WSL (nor needed; the desktop half builds on
-Windows). Output: `releases/v0.4.0/Tesseract_0.4.0_android.apk`.
+Windows). Output: `releases/v0.4.0/Tesseract_0.4.0_android.apk`, plus its
+`SHA256SUMS-android.txt` (its own filename, not `SHA256SUMS.txt`, because the desktop
+installer's sums file already holds that name in the same directory).
+
+`bun run release --local --skip-preflight` is the same thing plus the desktop build, and
+it builds the APK here because WSL reports a non-Windows platform — on the Windows host
+the Android half is skipped instead of failing at the CMake path wall.
 
 Run it as a **foreground command in an interactive terminal**. Background-launched builds
 don't survive in WSL (`nohup`/`setsid` don't help), and a cold build takes 20–40 minutes.

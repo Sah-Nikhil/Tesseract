@@ -7,8 +7,7 @@
 
 import { readFileSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
-import { ROOT, runInherit, preflight } from "./lib/release-utils";
+import { ROOT, runInherit, preflight, writeChecksum } from "./lib/release-utils";
 
 const skipPreflight = process.argv.includes("--skip-preflight");
 
@@ -44,6 +43,12 @@ const destName = `Tesseract_${version}_x64-setup.exe`;
 const dest = join(releaseDir, destName);
 copyFileSync(join(nsisDir, installers[0]), dest);
 
-const hash = createHash("sha256").update(readFileSync(dest)).digest("hex");
+// Written beside the installer, not only printed — the same SHA256SUMS.txt
+// release.yml publishes on a tag, so a locally-built installer and a CI-built one
+// are verified the same way (`sha256sum -c SHA256SUMS.txt`). Not a reproducibility
+// check: Rust release builds are not bit-identical, so a rebuild hashes
+// differently and that is expected.
+const hash = writeChecksum(dest, join(releaseDir, "SHA256SUMS.txt"), destName);
 console.log(`\nDesktop installer ready: releases/v${version}/${destName}`);
 console.log(`SHA-256: ${hash}`);
+console.log(`  recorded in releases/v${version}/SHA256SUMS.txt`);

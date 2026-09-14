@@ -88,11 +88,14 @@ Two consequences worth holding onto:
 
 ## B. Switch to git-only (CI), no local build
 
-- `bun run bump <version>`
-- `git add -A && git commit -m "Release v<version>"`
-- `git push origin main`
-- `git tag -a v<version> -m "Release v<version>"`
-- `git push origin v<version>` — this is the entire trigger
+- `bun run release --git <version>` — the whole sequence below, in an order that cannot race. It bumps, preflights, commits, pushes `main`, **waits for ci.yml to appear on that commit**, then tags and pushes the tag
+- By hand, if you must — and note the wait is not optional:
+  - `bun run bump <version>`
+  - `git add -A && git commit -m "Release v<version>"`
+  - `git push origin main`
+  - **Wait for ci.yml to start on that commit.** `release.yml`'s preflight refuses a tag whose commit has no CI run at all (it no longer falls back to running a reduced set of checks inline, which could never cover the Rust core), and pushing commit and tag together can land the tag first
+  - `git tag -a v<version> -m "Release v<version>"`
+  - `git push origin v<version>` — this is the entire trigger
 - Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself) → `publish-ota` (auto EAS update, non-fatal if it fails)
 - The macOS (Apple Silicon `.dmg`) build runs here too, automatically — **best-effort only** (`continue-on-error`, ADR-0019): a Mac failure never blocks the Windows + Android release, and its artifact just doesn't appear if it failed. This is the **only** way to get a Mac build — there's no local-mode equivalent (mode A doesn't produce one)
 - The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see KNOWN_ISSUES.md § "macOS (Apple Silicon)")
@@ -111,7 +114,8 @@ Two consequences worth holding onto:
 - `git add -A && git commit -m "Release v<version>"`
 - `git push origin main`
 - `.\scripts\local-release.ps1 -Version <version>` — build and sanity-check locally (installer runs, APK sideloads, signing verifies) but **do not run `gh release create`** in this mode
-- Once satisfied: `git tag -a v<version> -m "Release v<version>"` then `git push origin v<version>` — CI now does its own from-scratch build and is the one that actually publishes
+- Once satisfied: `git tag -a v<version> -m "Release v<version>"` then `git push origin v<version>` — CI now does its own from-scratch build and is the one that actually publishes. The `main` push happened several steps ago here, so ci.yml has long since started on that commit and preflight's refusal cannot bite
+- `bun run release --git <version>` does **not** fit this mode: it bumps and tags in one run, leaving no gap for the local rehearsal in between
 - The local build in this mode is a dry run only — CI doesn't reuse its artifacts, it rebuilds independently from the same source commit
 
 ---
