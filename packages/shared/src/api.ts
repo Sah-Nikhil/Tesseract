@@ -201,3 +201,60 @@ export interface AddTagRequest {
 //   DELETE /objects/:id/tags/:tagId        -> 200                             (v0.11, pins the object — ADR-0002)
 //   GET  /objects/:id/relationships        -> RelationshipList (read-only)    (v0.11)
 //   POST /pair                             <- PairRequest      -> PairResponse (v0.21, UNAUTHENTICATED)
+//   POST /devices/me/sync-report           <- SyncReportRequest -> 200         (v0.27, ADR-0042)
+//   GET  /devices/me/commands              -> DeviceCommandsResponse           (v0.27, ADR-0042 — blocks up to 25s)
+
+// --- v0.27 (ADR-0042): the phone reports itself, and parks a channel ---
+
+/**
+ * What the phone tells the desktop at the end of every sync run.
+ *
+ * D1: the desktop stores this rather than inferring it. `devices.last_seen_at` is
+ * written by the auth middleware and throttled to a minute, so it cannot tell a pull
+ * from a health probe and cannot see the phone's push queue at all — and the push
+ * queue is the thing the user means when they ask whether the phone is synced.
+ *
+ * It is sent on **both** the success and the failure path: a run that threw is
+ * exactly the run the desktop most needs to know about.
+ */
+export interface SyncReportRequest {
+  /** `objects.needs_push` on the phone, after the run being reported. */
+  pendingObjects: number;
+  /** `attachments.needs_push` on the phone. */
+  pendingAttachments: number;
+  /**
+   * `'ok'`, or the run's own error string. Stored and rendered verbatim by the
+   * desktop — it is the only diagnostic that device has — but the route clamps it to
+   * 500 characters, because it is remote text on its way into the desktop's UI.
+   */
+  status: string;
+}
+
+/**
+ * The two `status` values that are not an error message.
+ *
+ * A report is sent at the **start** of a run as well as at the end, which is the only
+ * way the desktop can ever show "syncing right now": the phone is the only party that
+ * knows a run began, and a desktop that waited for the end could never distinguish
+ * "in progress" from "finished a while ago". A run that starts and never reports its
+ * end leaves `'syncing'` on the row forever, so the desktop treats that value as live
+ * only while the phone is also holding its command channel open — otherwise it falls
+ * back to what the report already told it.
+ */
+export const SYNC_STATUS_OK = 'ok';
+export const SYNC_STATUS_RUNNING = 'syncing';
+
+/** The one thing the desktop can ask a phone to do today (v0.27). */
+export type DeviceCommand = 'sync';
+
+/**
+ * The answer to a parked `GET /devices/me/commands`.
+ *
+ * Empty is the normal case: the request blocks for ~25s and then returns nothing, and
+ * the phone immediately parks another. A server-controlled timeout returns a clean
+ * empty list where a dropped idle socket would return an error the phone would have
+ * to classify.
+ */
+export interface DeviceCommandsResponse {
+  commands: DeviceCommand[];
+}

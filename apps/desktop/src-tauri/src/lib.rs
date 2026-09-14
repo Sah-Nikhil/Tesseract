@@ -69,6 +69,10 @@ pub fn run() {
         ));
     builder
         .manage(AppState::new())
+        // v0.27 (ADR-0042): who is holding a long-poll open right now. Separate from
+        // `AppState` because nothing about it is the Vault — it is empty at launch,
+        // empty again at shutdown, and correct either way.
+        .manage(server::presence::Presence::new())
         .setup(|app| {
             // D1: the tray is built before anything decides whether to show a window,
             // because **every** way of withholding the window depends on it existing.
@@ -303,6 +307,8 @@ pub fn run() {
             // `revoke_device`, and the two are no longer the same button.
             pairing::list_devices,
             pairing::revoke_device,
+            // v0.27 (ADR-0042): the desktop end of the phone's parked long-poll.
+            pairing::request_device_sync,
             pairing::rename_device,
             pairing::answer_pairing,
             pairing::pending_pairing,

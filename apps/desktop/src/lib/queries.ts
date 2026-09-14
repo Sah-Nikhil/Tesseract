@@ -594,3 +594,28 @@ export const useRetagCollection = () => {
     },
   });
 };
+
+/**
+ * v0.27 (ADR-0042): the paired phones, for the Inbox pill and the Settings list.
+ *
+ * The 30s interval is a **fallback under the events, not the primary path** — the
+ * desktop emits `device-presence` when a phone arrives or leaves and `device-report`
+ * when one reports, and `DeviceSyncPill` invalidates this key on both. The poll is
+ * what covers the cases an event cannot: the app was closed when the phone left, an
+ * emit was dropped, or the query mounted mid-flight. Same cadence as the Insights and
+ * failed-job badges, and the same reasoning — a count over one small indexed table.
+ *
+ * `["devices"]` is the key `Settings.tsx` has always used, deliberately: one cache
+ * entry means the pill and the device list cannot disagree about what is paired.
+ */
+export const useDevices = (enabled = true) =>
+  useQuery({
+    queryKey: ["devices"],
+    queryFn: api.listDevices,
+    enabled,
+    refetchInterval: 30_000,
+  });
+
+/** The `serverEnabled` / `maxDevices` half of the pill's question. */
+export const useSettings = () =>
+  useQuery({ queryKey: ["settings"], queryFn: api.getSettings });

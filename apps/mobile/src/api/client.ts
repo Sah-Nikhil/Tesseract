@@ -3,6 +3,7 @@ import type {
   AddTagRequest,
   Attachment,
   Collection,
+  DeviceCommandsResponse,
   HealthResponse,
   IncomingObject,
   Insight,
@@ -13,6 +14,7 @@ import type {
   Relationship,
   RelationshipList,
   RemoteSearchResponse,
+  SyncReportRequest,
   Tag,
   TesseractObject,
   Tombstone,
@@ -211,6 +213,10 @@ async function request<T>(
      * or an attachment transfer is background work that is allowed to take its time,
      * and capping those would turn a slow link into a failed pull. */
     timeoutMs?: number;
+    /** v0.27: cancel from outside. The command channel parks a request for ~25s and
+     * has to be able to abandon it the instant the app backgrounds — a timeout cannot
+     * express that, because the wait is the point. */
+    signal?: AbortSignal;
   },
 ): Promise<T> {
   const { base, token } = await resolveBaseUrl();
@@ -233,10 +239,18 @@ async function request<T>(
       method: init?.method ?? 'GET',
       headers,
       body,
-      signal: controller?.signal,
+      // A caller-supplied signal wins: only one route sets each, and the timeout is
+      // the wrong tool for a request whose whole job is to wait.
+      signal: init?.signal ?? controller?.signal,
     });
   } catch (e) {
-    cached = null; // force re-resolution (transport may have changed) on the next call
+    // v0.27: an abort we asked for is not evidence of anything. The command channel
+    // cancels its parked request on every background transition, and treating that as
+    // a transport change would drop the resolved base URL — and so buy a fresh
+    // `/health` probe walk — every time the app leaves the screen.
+    if (!init?.signal?.aborted) {
+      cached = null; // force re-resolution (transport may have changed) on the next call
+    }
     throw e;
   } finally {
     if (timer !== null) clearTimeout(timer);
@@ -418,6 +432,14 @@ export const api = {
   removeTag: (objectId: string, tagId: string) =>
     request<void>(`/objects/${objectId}/tags/${tagId}`, { method: 'DELETE' }),
   listRelationships: (objectId: string) => request<RelationshipList>(`/objects/${objectId}/relationships`),
+
+  // v0.27 (ADR-0042). `sendSyncReport` is how the desktop learns anything true about
+  // this phone's queue; `pollCommands` is the parked long-poll that gives a desktop
+  // "Sync now" somewhere to land. Both are about the *device*, not the Vault.
+  sendSyncReport: (body: SyncReportRequest) =>
+    request<void>('/devices/me/sync-report', { method: 'POST', body }),
+  pollCommands: (signal: AbortSignal) =>
+    request<DeviceCommandsResponse>('/devices/me/commands', { signal }),
 };
 
 export type { Relationship };

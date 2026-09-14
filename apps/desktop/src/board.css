@@ -61,3 +61,71 @@
   max-width: 90vw;
   max-height: 90vh;
 }
+
+/* v0.27 (ADR-0042): the phone-sync pill, bottom-right of the Inbox.
+
+   Inbox-only, like the boxes above — it renders through CanvasSurface's `chrome`
+   slot, which sits outside the pan/zoom transform but inside `.board` (the only
+   positioned ancestor here). `overlay` would have scaled and panned it with the
+   world.
+
+   Everything about its look is chosen to be NOT the toolbar's Sync button: bottom
+   corner rather than top centre, `--card` rather than `--popover`, a phone glyph
+   rather than spinning arrows, and a state rather than an action. Same `z-index: 5`,
+   because they are the same layer of chrome. */
+.device-pill {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 280px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.device-pill:hover {
+  background: var(--secondary);
+}
+.device-pill-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.device-pill-glyph {
+  flex-shrink: 0;
+  /* The halo is what makes a 14px glyph read as a *status* rather than as an icon —
+     the same job mobile's `shadowRadius: 6` does around its 10px dot. `currentColor`
+     keeps the glow and the stroke from ever naming two different colours. */
+  filter: drop-shadow(0 0 4px currentColor);
+}
+/* Only `syncing` animates. A static blue glyph is a static green glyph at a glance,
+   which is the whole reason mobile's dot pulses in exactly one state and no other. */
+.device-pill-glyph-pulse {
+  animation: device-pill-pulse 1.2s ease-in-out infinite;
+}
+@keyframes device-pill-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.3;
+    transform: scale(0.86);
+  }
+}
+/* An animation that conveys "working" must not be the only thing conveying it, and a
+   viewer who has asked for stillness gets the colour and the word instead. */
+@media (prefers-reduced-motion: reduce) {
+  .device-pill-glyph-pulse {
+    animation: none;
+  }
+}

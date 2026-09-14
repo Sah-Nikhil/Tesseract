@@ -4,6 +4,7 @@
 //! each. Runs only while "Phone sync" is enabled in Settings (D1, off by default).
 
 mod handlers;
+pub mod presence;
 
 use crate::vault::AppState;
 use axum::extract::{Request, State};
@@ -79,7 +80,7 @@ pub fn detect_lan_addr() -> Option<String> {
 /// This trades v0.10's per-request config file read for a per-request indexed lookup,
 /// plus a `last_seen_at` write that is throttled to once a minute per device (D10) —
 /// unthrottled, that write would land on the hot path of every page of every pull.
-async fn auth_middleware(State(app): State<AppHandle>, req: Request, next: Next) -> Response {
+async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: Next) -> Response {
     let provided = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -90,7 +91,7 @@ async fn auth_middleware(State(app): State<AppHandle>, req: Request, next: Next)
         return unauthorized();
     };
 
-    let authorized = {
+    let device_id = {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
         let Some(conn) = guard.as_ref() else {
@@ -102,18 +103,30 @@ async fn auth_middleware(State(app): State<AppHandle>, req: Request, next: Next)
                 // Best-effort: a failed last-seen write must not fail the request the
                 // user is actually making.
                 let _ = crate::pairing::touch_device_if_stale(conn, &id, last_seen, now);
-                true
+                Some(id)
             }
-            _ => false,
+            _ => None,
         }
     };
 
-    if authorized {
-        next.run(req).await
-    } else {
-        unauthorized()
+    match device_id {
+        Some(id) => {
+            // v0.27: the two `/devices/me/...` routes act on *the caller*, and the
+            // only place the caller's identity exists is the lookup above. Putting it
+            // in the request rather than re-deriving it in the handler is what stops
+            // a second token→device lookup that could forget `revoked_at IS NULL`.
+            req.extensions_mut().insert(CallerDevice(id));
+            next.run(req).await
+        }
+        None => unauthorized(),
     }
 }
+
+/// The authenticated device behind the current request, inserted by
+/// `auth_middleware`. Present on every route inside `authenticated()` and nowhere
+/// else, so a handler that asks for it cannot be mounted without auth.
+#[derive(Debug, Clone)]
+pub(crate) struct CallerDevice(pub String);
 
 fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
@@ -274,6 +287,21 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/objects/:id/tags", get(handlers::list_object_tags).post(handlers::add_tag))
         .route("/objects/:id/tags/:tag_id", axum::routing::delete(handlers::remove_tag))
         .route("/objects/:id/relationships", get(handlers::list_relationships))
+        // v0.27 (ADR-0042): the two routes that are about the *phone* rather than
+        // about the Vault. `sync-report` is how the desktop learns what the phone's
+        // own queue looks like — it cannot be inferred from `last_seen_at` — and
+        // `commands` is the long-poll the phone parks so a desktop "Sync now" has
+        // somewhere to land. Both act on the caller, via `CallerDevice`.
+        .route(
+            "/devices/me/sync-report",
+            // Its own small limit, for the same reason `/pair` has one: a report is a
+            // few hundred bytes, and inheriting the 210MB attachment cap below would
+            // make it a memory-exhaustion vector. A route-level layer runs inside the
+            // router-level one, so this is what the handler sees.
+            post(handlers::sync_report)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route("/devices/me/commands", get(handlers::device_commands))
         .layer(axum::extract::DefaultBodyLimit::max(210 * 1024 * 1024)) // ~200MB cap + headroom
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
@@ -356,6 +384,13 @@ pub async fn stop(app: &AppHandle) {
         handle.abort();
     }
     crate::pairing::stop_mdns(app);
+    // v0.27: aborting the accept loop does not cancel the per-connection tasks hyper
+    // already spawned, so a parked long-poll can outlive the listener by up to its
+    // 25s timeout — and its `Registration` would keep that phone marked connected
+    // while Phone sync is switched off. Clearing the map is the statement that
+    // nothing is reachable any more; the stale handlers then find their slot gone
+    // and free nothing on the way out.
+    app.state::<presence::Presence>().clear();
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ import {
   useInbox,
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
+import { DeviceSyncPill } from "../components/DeviceSyncPill";
 import { pasteToInbox } from "../lib/inbox-paste";
 import { CARD_H, CARD_W, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
@@ -61,6 +62,7 @@ export default function Board({
   onOpenMemo,
   onOpenInsights,
   onNavigateToInsights,
+  onOpenPhoneSettings,
 }: {
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
@@ -69,6 +71,8 @@ export default function Board({
   onOpenMemo: (id: string) => void;
   onOpenInsights?: (id: string) => void;
   onNavigateToInsights?: () => void;
+  /** v0.27: where the phone-sync pill's "Open phone sync settings" goes. */
+  onOpenPhoneSettings?: () => void;
 }) {
   const qc = useQueryClient();
   const inbox = useInbox();
@@ -690,6 +694,12 @@ export default function Board({
             )}
 
             {preview && <ImageLightbox preview={preview} onClose={() => setPreview(null)} />}
+
+            {/* v0.27 (ADR-0042): whether the phone is actually synced, without a trip
+                to Settings. In `chrome` rather than `overlay` so it stays put while
+                the canvas pans and zooms under it, and Inbox-only — a Custom Canvas
+                has no Sync button either (v0.17 D14). */}
+            <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
           </>
         }
       />

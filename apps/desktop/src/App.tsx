@@ -40,7 +40,7 @@ import Folders from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
 import Timeline from "./screens/Timeline";
-import Settings from "./screens/Settings";
+import Settings, { type SettingsPage } from "./screens/Settings";
 import Trash from "./screens/Trash";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
@@ -87,7 +87,10 @@ export type Route =
   | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
   | { kind: "folders" }
   | { kind: "insights"; filterObjectId: string | null }
-  | { kind: "settings" }
+  // v0.27: `page` is optional and defaults to Appearance, so every existing
+  // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
+  // behaving exactly as it did.
+  | { kind: "settings"; page?: SettingsPage }
   | { kind: "trash" }
   | { kind: "search"; query: string }
   | { kind: "timeline" };
@@ -142,6 +145,18 @@ export default function App() {
       if (!e.payload.notified) toast(e.payload.message);
     });
     return () => void un.then((f) => f());
+  }, [qc]);
+
+  // v0.27 (ADR-0042): a phone arriving, leaving, or reporting. Listened for once, at
+  // the app root, rather than inside `DeviceSyncPill` — Settings → Phone sync renders
+  // the same states from the same `["devices"]` cache, and would otherwise sit on a
+  // 30s poll whenever the Inbox happens not to be mounted.
+  useEffect(() => {
+    const invalidate = () => void qc.invalidateQueries({ queryKey: ["devices"] });
+    const subs = [listen("device-presence", invalidate), listen("device-report", invalidate)];
+    return () => {
+      for (const s of subs) void s.then((un) => un());
+    };
   }, [qc]);
 
   // v0.20.5: a drain left new permanently-failed jobs behind. Same contract as the
@@ -540,6 +555,7 @@ export default function App() {
             onOpenMemo={openMemo}
             onOpenInsights={openInsightsFor}
             onNavigateToInsights={openInsights}
+            onOpenPhoneSettings={() => reset({ kind: "settings", page: "sync" })}
           />
         ) : route.kind === "memo" ? (
           // v0.18: keyed, so pushing a second memo (e.g. from the Inspector's
@@ -574,7 +590,7 @@ export default function App() {
             onNavigateToBoard={() => reset({ kind: "board" })}
           />
         ) : route.kind === "settings" ? (
-          <Settings onNavigateToInsights={openInsights} />
+          <Settings onNavigateToInsights={openInsights} initialPage={route.page} />
         ) : route.kind === "insights" ? (
           <Insights filterObjectId={route.filterObjectId} />
         ) : route.kind === "trash" ? (

@@ -2934,3 +2934,144 @@ black square back silently.
 **A mock of the titlebar at 1:1 was rendered and looked at**; the app itself has not
 been launched with this build. `user_test.md` § v0.24.13 is what settles it, and step 4
 is the one that catches the split having been applied too widely.
+
+## v0.27 — The desktop stops guessing whether the phone is synced
+
+A pill in the bottom-right of the Inbox answers "is my phone synced?" without a trip to
+Settings — and answers it from the phone's own account of itself. **Migration 0017**
+(schema 16 → 17), **ADR-0042**, two new authenticated routes, one new Tauri command, one
+new mobile trigger. Both apps.
+
+Prompted by "there's no proper location in the desktop app for me to see if the mobile is
+synced up or not", and then, on being shown what the desktop actually knew, "but that
+isn't the best way to get the information about the sync?" — which was correct, and is
+why this is a phase rather than a pill.
+
+### What the desktop knew, and why it was not enough
+
+- [x] **`devices.last_seen_at` witnesses that the phone *spoke*, never what it said.** It
+  is written from `auth_middleware`, throttled to once a minute, and a pull, a push, an
+  attachment upload and a bare `/health` probe are the same event to it
+- [x] **It cannot see the phone's queue at all.** `objects.needs_push` lives on the phone,
+  and an unsent capture in a pocket is exactly what a person means by "not synced"
+- [x] **And there was no channel to ask through.** Every exchange is the phone's idea —
+  launch, foreground, a 60s interval. A desktop "Sync now" could only set a flag the
+  phone would read on its next sync, which is the moment it would have synced anyway
+
+### The phone reports itself
+
+- [x] **`POST /devices/me/sync-report`** carrying `{ pendingObjects, pendingAttachments,
+  status }`, stored on the `devices` row by migration 0017
+- [x] **Sent at the start of a run as well as the end.** That is the only way "syncing
+  right now" can exist on the desktop — the phone is the only party that knows a run
+  began, and a report sent only on completion cannot tell in-flight from long-finished
+- [x] **`status` is stored and rendered verbatim**, clamped to 500 chars. Mobile calls
+  that string the only diagnostic the device has. The clamp — and the floor that stops
+  a negative pending count reading as an all-clear — live in `record_sync_report`, not
+  in the handler, because the axum layer is untested by policy and a rule written there
+  is a rule with no test
+- [x] **All four columns nullable, no backfill.** NULL means *has told us nothing* — a
+  third state, distinct from a failure. A backfill of `0 pending, 'ok'` would tell the
+  user every phone ever paired is synced
+- [x] **Best-effort on the phone**, on both the success and the throw path. A reporting
+  feature must never be able to break syncing, and a desktop older than v0.27 404s here
+
+### The phone holds a channel, and that is what "connected" means
+
+- [x] **`GET /devices/me/commands`** blocks ~25s and returns a possibly-empty command list.
+  While parked, that device is connected — the only exact presence signal in the system,
+  and it refreshes `last_seen_at` for free on its way through the auth middleware
+- [x] **A blocking GET, not SSE and not a WebSocket.** It rides whatever HTTP client
+  exists, so **v0.22/ADR-0033's native pinned-HTTPS module carries it unchanged**; RN has
+  no `EventSource`, and a WebSocket would need a second pinning path of its own
+- [x] **Registration is RAII**, with a sequence number so a late `Drop` cannot evict the
+  replacement registration of a phone that already reconnected. A ghost connection is the
+  failure that makes "Sync now" lie
+- [x] **One parked request per device** — a second displaces the first. Bounds the
+  resource with no rate limiter, mirroring `pending_pair`'s refuse-rather-than-queue
+- [x] **Revoking drops the channel**, same rule as every auth lookup filtering
+  `revoked_at IS NULL`
+- [x] **Foreground-only, and the UI says so.** Android suspends the JS thread, so the
+  desktop's "Sync now" works only while the phone's app is open — `request_device_sync`
+  refuses with `device is not connected` and the button is disabled with the reason beside it
+
+### The pill
+
+- [x] **`components/DeviceSyncPill.tsx`**, bottom-right of the Inbox via `CanvasSurface`'s
+  `chrome` slot — outside the pan/zoom transform, inside `.board`. Inbox-only, the same
+  rule boxes and the Sync button follow (v0.17 D14)
+- [x] **A noun, where the toolbar's button is a verb.** Phone glyph, device name, a state,
+  on `--card` in the opposite corner. **No `RefreshCw`, no `animate-spin`** — the toolbar's
+  Sync is the local clustering pass and has nothing to do with the phone
+- [x] **Mobile's five states, plus a staleness override** — `info` syncing · `destructive`
+  failed · `warn` waiting · `success` clean · `muted-foreground` never/unpaired/off. A
+  report over an hour old from a disconnected phone drops to `warn` whatever it said,
+  because a stale all-clear is worse than no claim. It never softens a reported failure
+- [x] **`--info` gets its first desktop consumer**, four phases after it was added for
+  mobile's dot. `tokens.ts`'s "desktop has no consumer yet" comment corrected
+- [x] **Only `syncing` animates.** A static blue glyph is a static green glyph at a
+  glance — the same reason mobile's dot pulses in exactly one state. Honours
+  `prefers-reduced-motion`
+- [x] **The popover carries the phone's own error verbatim**, a per-device Sync now, and a
+  link straight to Settings → Phone sync (the route gained an optional `page`)
+- [x] **One vocabulary at last.** `lib/device-link.ts` owns every device-time string on the
+  desktop and words them exactly as the phone does. `Settings.tsx`'s `lastSeenLabel` is
+  **deleted** — it rendered `last_seen_at` as "syncing now" under two minutes, which is
+  the desktop inferring a sync state from a timestamp that cannot carry one
+
+### Verification
+
+`typecheck` / `lint` / `tokens:check` / `brand:check` all green, and `vite build`
+passes. **cargo 417 (+13) / bun 145 (+15) / jest 235 (+7)** — 797 total.
+
+**`scripts/api-smoke.ps1` covers both new routes**, which matters more here than the
+unit count: the axum layer is untested by policy, so that script is the only automated
+thing that ever calls them. It checks 401 without a token on both, a 413 past the
+route's own 4KB limit, and — the one that earns its place — that
+`GET /devices/me/commands` **blocks for 20s or more** before returning empty. A fast
+empty answer would mean it is not parking, which would turn the presence signal into a
+lie and "Sync now" into a button that does nothing.
+
+### Found by auditing the phase against itself
+
+- [x] **The mobile channel could run two loops at once — and it is now the one thing
+  here with a test that proves it.** Backgrounding aborts the parked request, but the
+  rejection lands a microtask later, so a fast background→foreground toggle let the old
+  run see the flag already flipped back and continue beside the new one. A boolean
+  cannot express "am I still the current run?"; it is a **generation counter**. The rule
+  was lifted out of the hook into `lib/command-loop.ts` (the `moldParse.ts` split) so
+  jest can reach it, and the test was **proven non-vacuous by reverting the guard**:
+  against the boolean it reports **9** concurrent runs across eight toggles, not 2
+- [x] **That test is the first `async` test the mobile suite has ever run.**
+  `@babel/runtime` was unresolvable from `apps/mobile`, so `async`/`await` in a test
+  *or in anything it imports* failed the whole file at import — a standing hole that
+  silently excluded every asynchronous seam in an app whose hard parts are all
+  asynchronous. Fixed with a dev-only dependency, pinned to the 7.29.7 already in the
+  tree
+- [x] **Stopping the server did not clear the presence map.** Aborting the accept loop
+  does not cancel the per-connection tasks hyper already spawned, so a phone parked
+  when Phone sync was switched off stayed "connected" for up to 25s. `server::stop`
+  clears it
+- [x] **The channel looped every 15s on an unpaired phone.** It now reads the same
+  pairing store `PairingGate` watches and simply does not start — and stops for good
+  when a revoke clears the store, instead of retrying for the life of the app
+- [x] **A negative pending count would have read as an all-clear.** `pending > 0` is
+  what paints amber, so `-5` was quieter than the truth. Floored — and floored in
+  `record_sync_report` rather than the handler, **beside the status clamp**, because
+  the axum layer is untested by policy and a rule written there is a rule with no test
+- [x] **The pill flashed "No phone paired" on every Board mount**, before the devices
+  query resolved. A wrong *and* alarming sentence, which is how a status indicator
+  teaches you to distrust it. It renders nothing until both answers are in
+- [x] **The `device-presence` / `device-report` listeners moved to `App.tsx`.** They
+  were inside the pill, so Settings — which renders the same states from the same
+  cache — went stale whenever the Inbox was not mounted
+
+**Nothing here has been seen running, and the suite cannot settle it.** The Rust tests
+pin the presence guard's release semantics (including the late-`Drop` case), the 500-char
+clamp on a character boundary, and that migration 0017 leaves an existing device's
+credential alone and its report NULL. The bun tests pin the precedence order, the
+staleness override applying to an all-clear but not to a failure, and the multi-device
+aggregate. **Every exit criterion of this phase is two devices talking to each other**,
+which nothing in this repo can observe — `user_test.md` § v0.27 and `mobile_test.md` §
+v0.27 are the only things that close it, and step 3 (the phone on a network with no route
+to the desktop) is the one that proves the error path is real rather than present.

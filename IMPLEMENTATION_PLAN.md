@@ -314,16 +314,34 @@ CREATE TABLE object_tombstones (
 -- re-authenticates every device ever removed, with no error anywhere.
 --
 -- `last_seen_at` is written from the auth middleware, throttled to at most once a minute per device (D10), so
--- it is approximate by design and must not be rendered as a precise timestamp for a recent value.
+-- it is approximate by design and must not be rendered as a precise timestamp for a recent value. **It witnesses
+-- that the phone spoke, never what it said** — a pull, a push, an upload and a bare /health probe are the same
+-- event to it, and none of them can see the phone's own push queue. That is why v0.27 (ADR-0042) added the four
+-- reported columns below instead of inferring a sync state from this one.
+--
+-- The four `*_sync_*` / `pending_*` columns are written ONLY by `POST /devices/me/sync-report`, i.e. by the phone
+-- describing itself. All four are NULL on a device that has never reported — a phone paired before v0.27, or one
+-- that has not synced since. **NULL is a third state, "has told us nothing", and must never render as a failure.**
+-- There is deliberately no backfill: seeding `0 pending, 'ok'` would tell the user every phone ever paired is
+-- synced, which is a claim nothing has made.
+--
+-- Whether a device is connected RIGHT NOW is not here and must not be added. That is the parked long-poll on
+-- `GET /devices/me/commands`, held in memory in `server::presence` — a connection that survived a restart would
+-- be a connection to nothing (same reasoning as `pairing_code`).
 CREATE TABLE devices (
-  id            TEXT PRIMARY KEY,       -- UUIDv7, minted server-side on approval
-  name          TEXT NOT NULL,          -- as reported by the phone; shown in the approval dialog and the list
-  platform      TEXT NOT NULL,          -- 'ios' | 'android'
-  token_hash    TEXT NOT NULL UNIQUE,   -- sha256 hex of the bearer token
-  token_prefix  TEXT NOT NULL,          -- first 6 chars, display only — tells two rows apart without holding anything usable
-  created_at    INTEGER NOT NULL,
-  last_seen_at  INTEGER,
-  revoked_at    INTEGER
+  id                  TEXT PRIMARY KEY, -- UUIDv7, minted server-side on approval
+  name                TEXT NOT NULL,    -- as reported by the phone; shown in the approval dialog and the list
+  platform            TEXT NOT NULL,    -- 'ios' | 'android'
+  token_hash          TEXT NOT NULL UNIQUE, -- sha256 hex of the bearer token
+  token_prefix        TEXT NOT NULL,    -- first 6 chars, display only — tells two rows apart without holding anything usable
+  created_at          INTEGER NOT NULL,
+  last_seen_at        INTEGER,
+  revoked_at          INTEGER,
+  -- v0.27 (ADR-0042), migration 0017:
+  last_sync_at        INTEGER,          -- when the phone last reported, start or end of a run
+  last_sync_status    TEXT,             -- 'ok' | 'syncing' | the phone's own error string, clamped to 500 chars
+  pending_objects     INTEGER,          -- objects.needs_push ON THE PHONE
+  pending_attachments INTEGER           -- attachments.needs_push ON THE PHONE
 );
 CREATE INDEX idx_devices_token_hash ON devices(token_hash);
 ```
@@ -603,6 +621,26 @@ POST /pair                             <- PairRequest { code, deviceName, platfo
                                             Carries its own 4KB body limit rather than the 210MB attachment
                                             one — an unauthenticated route inheriting that is a memory
                                             exhaustion vector needing no credential.
+
+POST /devices/me/sync-report           <- SyncReportRequest { pendingObjects, pendingAttachments, status }
+                                       -> 200
+                                            v0.27 (ADR-0042). The phone describing ITSELF, at the start and at
+                                            the end of every run. `status` is 'ok' | 'syncing' | the run's own
+                                            error string, stored and rendered verbatim (it is the only
+                                            diagnostic that device has) and clamped to 500 chars server-side,
+                                            because it is remote text on its way into the desktop's UI.
+                                            Best-effort on the phone: it must never fail the sync it reports on.
+                                            Its own 4KB body limit, same reasoning as /pair's.
+
+GET  /devices/me/commands              -> DeviceCommandsResponse { commands: ('sync')[] }
+                                            v0.27 (ADR-0042). BLOCKS for up to 25s, then returns an empty list.
+                                            The phone parks one of these while it is foregrounded; while it is
+                                            parked, that device is "connected", and that is the only exact
+                                            presence signal in the system. It is also the wire a desktop
+                                            "Sync now" rides. One parked request per device — a second
+                                            displaces the first. Deliberately a blocking GET rather than SSE or
+                                            a WebSocket, so v0.22/ADR-0033's native pinned-HTTPS client carries
+                                            it unchanged instead of needing a second pinning path.
 ```
 
 Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/health` included — no authenticated route is exempt, since an open health probe would leak Vault existence. Tailscale encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate.
@@ -610,6 +648,8 @@ Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/
 **v0.21 amendment (ADR-0032) — the token is per-device and the QR no longer carries one.** Until v0.21 the bearer token was a single shared string in `config.json`, generated once and placed *inside* the pairing QR. Three consequences, all fixed here: seeing the pairing screen (a photo, a screenshot, a screen share) granted permanent access; the server had no device identity at all, so it could not count, name or distinguish phones; and the only revocation was rotating the token, which cut off every device at once.
 
 The QR now encodes `{ tsAddr, lanAddr, port, vaultId, code }` — a **Pairing Code**, not a token: 16 random bytes, in memory only, valid 120s, single-use, dead after 5 wrong attempts. Claiming it raises an approval prompt on the desktop; only an Approve mints a token, which is returned exactly once by `POST /pair` and stored server-side as a sha256 in the `devices` table. `lanAddr` is null whenever `allowLanFallback` is off. Revocation is per-device (`revoke_device`), and every auth lookup filters `revoked_at IS NULL` — a query that forgets that clause silently re-authenticates every device ever revoked.
+
+**v0.27 amendment (ADR-0042) — the phone reports its own sync state, and the desktop asks it nothing.** `devices.last_seen_at` witnesses that a phone *spoke*, never what it said, and it cannot see the phone's push queue at all — so the desktop could not answer "is my phone synced?" and had no channel through which to ask for one. Both are fixed by the two routes above: the phone volunteers `{ pendingObjects, pendingAttachments, status }` on every run, and holds a long-poll open while its app is foregrounded. The held request is what "connected" means, and the honest limit is that **a desktop-initiated sync only works while the phone's app is open** — Android suspends the JS thread otherwise, so `request_device_sync` refuses rather than pretending.
 
 **A 401 on any other endpoint is terminal, not transient.** It means this device's token is no longer live (revoked, or minted before v0.21), and the client must clear its stored pairing and send the user to re-pair rather than retry — mobile's `probeHealth` distinguishes it from unreachable for exactly this reason (ADR-0032 D13).
 

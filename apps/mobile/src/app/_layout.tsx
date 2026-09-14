@@ -17,6 +17,7 @@ import { ThemePreferenceProvider, useThemeHydrated } from '@/lib/theme-preferenc
 import { PairingGate } from '@/components/pairing-gate';
 import { Splash } from '@/components/splash';
 import { runPipelineQueue } from '@/ai/pipeline';
+import { useCommandChannel } from '@/api/use-command-channel';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
 import { checkOtaSilently } from '@/lib/updates';
 
@@ -111,6 +112,10 @@ export default function RootLayout() {
   // trigger — a capture made while the desktop was unreachable sat unpushed
   // until the next capture happened to retry it.
   useSyncTrigger(splashDone);
+  // v0.27 (ADR-0042): the channel the desktop reaches this phone through. Gated on
+  // `splashDone` for the same reason as the two triggers above — it is a held socket,
+  // not a deadline, and nothing about it can matter before the app is on screen.
+  useCommandChannel(splashDone);
   // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
   // "On launch" tolerates a second: the update it fetches is for the *next* start.
   useEffect(() => {

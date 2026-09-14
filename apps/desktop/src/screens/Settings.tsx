@@ -50,7 +50,8 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import { checkForUpdatesManual } from "../lib/updater";
-import { useSetAiDataDir } from "../lib/queries";
+import { useDevices, useSetAiDataDir, useSettings } from "../lib/queries";
+import { deviceLink, fmtWhen, linkPhrase, toneFor } from "../lib/device-link";
 // v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
 // future section big enough to warrant its own file) can use them without a cycle.
 import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
@@ -693,6 +694,14 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(device.name);
   const revoked = device.revokedAt !== null;
+  // v0.27: one derivation for the pill and this row, and one clock read for both
+  // halves of it — two `Date.now()` calls would describe one row at two instants.
+  // Reading the clock at render is fine here where it is not on the pill: the row is
+  // re-rendered by the 30s `["devices"]` poll it shares with the pill, and this pane
+  // is read rather than watched.
+  const now = Date.now();
+  const link = deviceLink(device, now);
+  const tone = toneFor(link);
 
   const commitRename = async () => {
     const next = nameDraft.trim();
@@ -732,7 +741,13 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
 
   return (
     <div className="group/row flex items-center gap-3 border-b border-border py-2 last:border-b-0">
-      <Smartphone className={cn("size-4 shrink-0", revoked && "text-muted-foreground")} />
+      {/* v0.27: the same glyph, in the same colour, as the Inbox pill's — the two
+          surfaces answer one question and must not answer it differently. Revoked
+          rows stay grey: the state below is history, not a link. */}
+      <Smartphone
+        className="size-4 shrink-0"
+        style={{ color: revoked ? "var(--muted-foreground)" : `var(--${tone})` }}
+      />
       <div className="min-w-0 flex-1">
         {editing ? (
           <Input
@@ -762,7 +777,9 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
           </div>
         )}
         <div className="text-[12px] text-muted-foreground">
-          {device.platform} · {revoked ? `revoked ${fmtWhen(device.revokedAt)}` : lastSeenLabel(device.lastSeenAt)}
+          {device.platform} ·{" "}
+          {revoked ? `revoked ${fmtWhen(device.revokedAt)}` : linkPhrase(link, device, now)}
+          {!revoked && device.connected ? " · connected" : ""}
         </div>
       </div>
       {!revoked && !editing && (
@@ -779,29 +796,12 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
   );
 }
 
-function fmtWhen(ms: number | null): string {
-  if (ms == null) return "never";
-  return new Date(ms).toLocaleString();
-}
-
-function lastSeenLabel(ms: number | null): string {
-  if (ms == null) return "never synced";
-  const mins = Math.floor((Date.now() - ms) / 60_000);
-  if (mins < 2) return "syncing now";
-  if (mins < 60) return `last seen ${mins} min ago`;
-  // D10 throttles the write to once a minute, so this is approximate by design —
-  // never render it as a precise timestamp for a recent value.
-  return `last seen ${fmtWhen(ms)}`;
-}
-
 function PhoneSyncSection() {
   const qc = useQueryClient();
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const devices = useQuery({
-    queryKey: ["devices"],
-    queryFn: api.listDevices,
-    enabled: !!settings.data?.serverEnabled,
-  });
+  const settings = useSettings();
+  // v0.27: the same hook the Inbox pill uses, so this pane inherits its 30s poll and
+  // the two cannot sit on different snapshots of who is paired and connected.
+  const devices = useDevices(!!settings.data?.serverEnabled);
   // v0.21 D1: NOT a query. Every call mints a fresh Pairing Code and discards the
   // last, so a `useQuery` here would silently reissue on every refocus and remount —
   // and a QR permanently on screen is exactly what this release removes. It is
@@ -847,7 +847,6 @@ function PhoneSyncSection() {
       // post-write state rather than racing the query invalidation underneath it.
       const cfg = await api.updateSettings({ serverEnabled: enabled });
       await qc.invalidateQueries({ queryKey: ["settings"] });
-      await qc.invalidateQueries({ queryKey: ["pairingInfo"] });
       // D2b: the moment "keep running so your phone can sync" becomes a true
       // sentence. Only on the way ON, only where the switch exists (D17), only if
       // the behaviour isn't already on, and only if nobody has asked before.
@@ -1554,7 +1553,7 @@ function AboutSection() {
 
 // --- Settings shell: left nav rail + a routed content pane ------------------
 
-type SettingsPage =
+export type SettingsPage =
   | "appearance"
   | "keyboard"
   | "models"
@@ -1564,8 +1563,17 @@ type SettingsPage =
   | "import"
   | "about";
 
-export default function Settings({ onNavigateToInsights }: { onNavigateToInsights?: () => void }) {
-  const [page, setPage] = useState<SettingsPage>("appearance");
+export default function Settings({
+  onNavigateToInsights,
+  // v0.27: the Inbox pill links straight to Phone sync. Landing on Appearance and
+  // asking the user to find the right pane is the trip to Settings the pill exists
+  // to remove, not a shorter version of it.
+  initialPage = "appearance",
+}: {
+  onNavigateToInsights?: () => void;
+  initialPage?: SettingsPage;
+}) {
+  const [page, setPage] = useState<SettingsPage>(initialPage);
   const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
     { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
     { id: "keyboard", label: "Keyboard", icon: Keyboard, render: () => <KeyboardSection /> },

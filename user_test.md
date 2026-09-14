@@ -2147,3 +2147,97 @@ One change, on the surface that prompted it. Needs an installed build.
    come from `icon.ico` and must be unchanged. If any of them lost its plate, the split
    was applied too widely.
 5. **Alt-Tab** shows the plateless mark. Same asset as the titlebar.
+
+## v0.27 — the Inbox says whether the phone is synced (2026-09-14, desktop + mobile)
+
+**This one cannot be checked on the desktop alone.** Every step below is two devices
+talking to each other, and the phone has to be running a v0.27 build too — an older
+APK reports nothing, which is a valid state (step 7) but not a test of the feature.
+
+Have the desktop on the Inbox, and the phone in your hand.
+
+### 1. It exists, and it is not the Sync button
+
+1. **Look at the bottom-right of the Inbox.** A pill: a phone glyph, your device's
+   name, and a state. It must not be mistaken for the Sync button top-centre — that
+   one is spinning arrows and runs the *local* clustering pass. Different corner,
+   different glyph, different surface. If the pill has a spinner, that is the finding.
+2. **Pan and zoom the canvas.** The pill stays exactly where it is. It is in the
+   `chrome` slot, outside the transform; if it slides or scales, it is in `overlay`.
+3. **Open the Inspector** (double-click a card, then the Inspector). The pill slides
+   left with the shrinking canvas rather than disappearing under the panel.
+4. **Open a Custom Canvas.** There must be **no pill** — it is Inbox-only, the same
+   rule the Collection boxes and the Sync button follow.
+
+### 2. It goes green on its own
+
+5. **Capture something on the phone** (a note in the Capture Stream) and put the phone
+   down, app still open. The pill goes green within a few seconds and reads
+   `<phone> · synced just now`. **It must not need a click, a navigation or a window
+   refocus.** This is the `device-report` event; if it takes 30s, the event is not
+   arriving and the poll is doing the work alone.
+6. **Watch for the blue.** During the run the glyph turns blue and pulses. It is brief
+   — a second or two on a small Vault — so look at the pill as you hit send.
+
+### 3. It says "unknown", not "broken"
+
+7. **First launch after the upgrade, before the phone has synced once.** The pill reads
+   `<phone> · never synced` in grey. It must **not** be red and must not claim a
+   failure — the phone has told the desktop nothing, which is not the same as telling
+   it something is wrong. This is the state every already-paired phone starts in.
+8. **Switch Phone sync off** (Settings → Phone sync). The pill reads `Phone sync off`
+   in grey. Switch it back on.
+9. **Revoke every device.** The pill reads `No phone paired`, and the popover offers
+   the route to the pairing code. Re-pair afterwards.
+
+### 4. Sync now, and the refusal that proves it is honest
+
+10. **With the phone's app open**, click the pill, then **Sync now** on that device's
+    row. A toast says it was asked, and the phone syncs — confirm on the phone (its own
+    dot goes blue) rather than on the desktop.
+11. **Close the phone's app entirely** (swipe it away, do not just lock the screen).
+    Within a few seconds the pill's popover stops saying `connected` and **Sync now is
+    disabled**, with "Open the app on the phone to reach it" beside it. This is the
+    whole honesty of the feature: the desktop cannot wake a sleeping phone, so it must
+    not offer a button that pretends otherwise. **A Sync now that is still enabled here
+    is the most important bug this phase can have** — it means a connection leaked.
+12. **Lock the phone's screen with the app in the foreground.** Same result as step 11;
+    Android suspends the JS thread either way.
+
+### 5. The error path — the step that actually needs setting up
+
+13. **Put the phone on a network with no route to the desktop.** Mobile data with
+    Tailscale off is the easiest version; turning the desktop's Phone sync off does
+    *not* reproduce this (that is step 8). Capture something so the phone tries to sync.
+14. **The pill turns red** and reads `<phone> · sync failed`. Open it: the popover shows
+    the phone's **own error string, verbatim and selectable**. It must be the real
+    message, not "sync failed" repeated. If it is truncated mid-word at exactly 500
+    characters that is correct and deliberate.
+15. **Put the phone back on the network.** It recovers on its own within a minute — do
+    not press anything. The pill goes green.
+
+### 6. Waiting, and going quiet
+
+16. **With the desktop unreachable, capture two or three things on the phone.** Bring
+    it back. Before the queue drains the pill is amber and reads `<phone> · N waiting`,
+    counting Objects and attachments together.
+17. **Leave the phone off for an hour or more**, then look at the desktop. The pill is
+    amber and reads `synced Xh ago`. Green after an hour of silence would be the bug —
+    a stale all-clear is a claim the desktop is no longer entitled to make.
+
+### 7. The two surfaces must agree
+
+18. **Open Settings → Phone sync** and compare. Each device row shows the same coloured
+    glyph and the **same words** the pill used, plus `· connected` when it is. If the
+    row says "last seen 14 min ago" anywhere, the old vocabulary survived the change.
+19. **A revoked device's row** still shows `revoked <date>` in grey with a strikethrough
+    name, unchanged from before.
+20. **Click "Open phone sync settings"** in the pill's popover. It must land on the
+    **Phone sync** pane, not on Appearance.
+
+### What this section cannot tell you
+
+Nothing here settles two phones at once — the pill takes the loudest state and names
+the phone responsible, and that is covered only by unit tests. Nothing settles iOS.
+And nothing settles what happens when the desktop restarts while a phone is parked: the
+phone should reconnect within its backoff (~15s), but that path has no test.

@@ -208,10 +208,31 @@ pub struct Device {
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
     pub revoked_at: Option<i64>,
+    /// v0.27 (ADR-0042): what the phone last said about **itself**. All four are
+    /// `None` on a device that has never reported — a phone paired before v0.27, or
+    /// one that has not synced since. That is a third state, not a failure: "has told
+    /// us nothing" must not render as "told us it is broken".
+    pub last_sync_at: Option<i64>,
+    /// `"ok"`, or the phone's own error string for its last run, verbatim.
+    pub last_sync_status: Option<String>,
+    pub pending_objects: Option<i64>,
+    pub pending_attachments: Option<i64>,
+    /// **Not a column.** Whether this device is holding a long-poll open right now,
+    /// filled in from `server::presence`, which is in memory on purpose. It is the
+    /// one exact signal here — `last_seen_at` is throttled to a minute and
+    /// `last_sync_at` is whenever the phone last finished a run.
+    #[serde(default)]
+    pub connected: bool,
 }
 
-const DEVICE_COLS: &str =
-    "id, name, platform, token_prefix, created_at, last_seen_at, revoked_at";
+/// **`token_hash` is deliberately absent and must stay absent.** These columns are
+/// what `Device` serialises to the frontend, and a field that exists gets rendered
+/// eventually — `token_prefix` is enough to tell two rows apart without the list
+/// ever holding anything usable.
+const DEVICE_COLS: &str = concat!(
+    "id, name, platform, token_prefix, created_at, last_seen_at, revoked_at, ",
+    "last_sync_at, last_sync_status, pending_objects, pending_attachments"
+);
 
 fn row_to_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
     Ok(Device {
@@ -222,6 +243,13 @@ fn row_to_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
         created_at: r.get(4)?,
         last_seen_at: r.get(5)?,
         revoked_at: r.get(6)?,
+        last_sync_at: r.get(7)?,
+        last_sync_status: r.get(8)?,
+        pending_objects: r.get(9)?,
+        pending_attachments: r.get(10)?,
+        // Filled by `list_devices` from the presence map; a `*_core` fn holding only
+        // a `Connection` has no way to know and must not guess.
+        connected: false,
     })
 }
 
@@ -328,6 +356,50 @@ pub fn revoke_device_core(conn: &Connection, id: &str, now: i64) -> rusqlite::Re
     )
 }
 
+/// D7. Long enough for a real stack-less error message, short enough that a
+/// pathological one cannot be used to bloat the row or the Inbox pill's popover.
+const MAX_SYNC_STATUS_LEN: usize = 500;
+
+/// Clamp a reported status to something the desktop is willing to store and render.
+///
+/// Truncation is by **character**, not byte: `String::truncate` panics mid-codepoint,
+/// and an error message is exactly where a non-ASCII byte turns up.
+fn clamp_sync_status(status: &str) -> String {
+    status.chars().take(MAX_SYNC_STATUS_LEN).collect()
+}
+
+/// v0.27 (ADR-0042) D1: store what the phone said about its own sync run.
+///
+/// **This function, not the handler, is where a report is made safe to store**, for
+/// the same reason `cap_reached` lives here: the axum layer is deliberately untested
+/// (`src-tauri/CLAUDE.md`), so a rule written there is a rule with no test. Every
+/// argument below arrives from the network.
+pub fn record_sync_report(
+    conn: &Connection,
+    id: &str,
+    now: i64,
+    status: &str,
+    pending_objects: i64,
+    pending_attachments: i64,
+) -> rusqlite::Result<usize> {
+    // A negative count is not a smaller backlog, it is a phone claiming something
+    // impossible — and `pending > 0` would read it as "nothing waiting", i.e. as an
+    // all-clear. Floor it, so a malformed report can never be quieter than an honest
+    // one.
+    let pending_objects = pending_objects.max(0);
+    let pending_attachments = pending_attachments.max(0);
+    // `revoked_at IS NULL` for the same reason every other device lookup carries it:
+    // a revoked row must stop accepting writes, not merely stop authenticating.
+    conn.execute(
+        concat!(
+            "UPDATE devices SET last_sync_at = ?1, last_sync_status = ?2, ",
+            "pending_objects = ?3, pending_attachments = ?4 ",
+            "WHERE id = ?5 AND revoked_at IS NULL"
+        ),
+        params![now, clamp_sync_status(status), pending_objects, pending_attachments, id],
+    )
+}
+
 pub fn rename_device_core(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<usize> {
     let name = name.trim();
     if name.is_empty() {
@@ -352,13 +424,37 @@ fn with_db<T>(
 
 #[tauri::command]
 pub fn list_devices(app: AppHandle) -> Result<Vec<Device>, String> {
-    with_db(&app, list_devices_core)
+    let mut devices = with_db(&app, list_devices_core)?;
+    // v0.27: the one field that is not in the database. Read once, outside the row
+    // loop, so the whole list is a single consistent snapshot of who is parked.
+    let connected = app.state::<crate::server::presence::Presence>().connected_ids();
+    for d in &mut devices {
+        d.connected = connected.iter().any(|id| id == &d.id);
+    }
+    Ok(devices)
 }
 
 #[tauri::command]
 pub fn revoke_device(app: AppHandle, id: String) -> Result<(), String> {
     let now = crate::commands::objects::now_ms();
-    with_db(&app, |c| revoke_device_core(c, &id, now)).map(|_| ())
+    with_db(&app, |c| revoke_device_core(c, &id, now))?;
+    // v0.27: cut the live channel too. Leaving it parked would let a revoked phone
+    // keep receiving commands until its current long-poll happened to time out —
+    // the same class of mistake as an auth lookup forgetting `revoked_at IS NULL`.
+    app.state::<crate::server::presence::Presence>().disconnect(&id);
+    Ok(())
+}
+
+/// v0.27 (ADR-0042) D6: tell a phone to sync now.
+///
+/// The refusal when nothing is parked is the feature, not an edge case. The desktop
+/// cannot wake a phone whose app is closed — Android suspends the JS thread — so a
+/// button that appeared to work would be a button that lies. The UI disables it and
+/// says why.
+#[tauri::command]
+pub fn request_device_sync(app: AppHandle, id: String) -> Result<(), String> {
+    app.state::<crate::server::presence::Presence>()
+        .send_command(&id, crate::server::presence::DeviceCommand::Sync)
 }
 
 #[tauri::command]
@@ -739,5 +835,102 @@ mod tests {
         let v = TestVault::new();
         let (d, _t) = register_device_core(&v.conn, "   ", "ios", 0).unwrap();
         assert_eq!(d.name, "Unnamed device");
+    }
+
+    /// v0.27 D1: the four reported columns are the whole point of the phase, and the
+    /// state that matters most is the one *before* any report — a device paired under
+    /// an older build must read as "has told us nothing", never as a failure.
+    #[test]
+    fn v0_27_a_device_reports_nothing_until_it_reports() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel 8", "android", 100).unwrap();
+        assert_eq!(d.last_sync_at, None);
+        assert_eq!(d.last_sync_status, None);
+        assert_eq!(d.pending_objects, None);
+        assert_eq!(d.pending_attachments, None);
+
+        assert_eq!(record_sync_report(&v.conn, &d.id, 5_000, "ok", 3, 1).unwrap(), 1);
+
+        let listed = &list_devices_core(&v.conn).unwrap()[0];
+        assert_eq!(listed.last_sync_at, Some(5_000));
+        assert_eq!(listed.last_sync_status.as_deref(), Some("ok"));
+        assert_eq!(listed.pending_objects, Some(3));
+        assert_eq!(listed.pending_attachments, Some(1));
+        assert!(!listed.connected, "a `*_core` fn cannot know, so it must not claim");
+    }
+
+    /// Same rule as every auth lookup: a revoked row stops being reachable, not just
+    /// stops authenticating. A report accepted after revocation would put a cut-off
+    /// phone back on the Inbox pill.
+    #[test]
+    fn v0_27_a_revoked_device_cannot_report() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel 8", "android", 100).unwrap();
+        revoke_device_core(&v.conn, &d.id, 200).unwrap();
+
+        assert_eq!(
+            record_sync_report(&v.conn, &d.id, 5_000, "ok", 0, 0).unwrap(),
+            0,
+            "the UPDATE must match no row"
+        );
+        assert_eq!(list_devices_core(&v.conn).unwrap()[0].last_sync_at, None);
+    }
+
+    /// D7: the status is remote text on its way into the desktop's UI. It is stored
+    /// verbatim because it is the only diagnostic that phone has — but it is bounded,
+    /// and the bound must not split a codepoint.
+    ///
+    /// Asserted through `record_sync_report` rather than against the clamp directly:
+    /// the clamp being correct is worth nothing if the writer forgets to call it, and
+    /// the writer is the only thing the untested handler reaches.
+    #[test]
+    fn v0_27_a_reported_status_is_clamped_on_a_character_boundary() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel 8", "android", 0).unwrap();
+        let stored = |conn: &Connection| -> String {
+            conn.query_row(
+                "SELECT last_sync_status FROM devices WHERE id = ?1",
+                params![d.id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+
+        record_sync_report(&v.conn, &d.id, 1, "ok", 0, 0).unwrap();
+        assert_eq!(stored(&v.conn), "ok", "a short status is untouched");
+
+        // Multi-byte on purpose: a byte-wise truncate panics here, and an error
+        // message is exactly where a non-ASCII character turns up.
+        let accented = "é".repeat(MAX_SYNC_STATUS_LEN + 50);
+        record_sync_report(&v.conn, &d.id, 2, &accented, 0, 0).unwrap();
+        let clamped = stored(&v.conn);
+        assert_eq!(clamped.chars().count(), MAX_SYNC_STATUS_LEN);
+        assert!(clamped.ends_with('é'), "and it must still be a valid string");
+    }
+
+    /// A phone cannot report its way into looking clean. `pending > 0` is what the
+    /// desktop paints amber, so a negative count would read as an all-clear.
+    #[test]
+    fn v0_27_a_negative_pending_count_floors_at_zero_rather_than_reading_as_clean() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel 8", "android", 0).unwrap();
+        record_sync_report(&v.conn, &d.id, 1, "ok", -5, -1).unwrap();
+
+        let listed = &list_devices_core(&v.conn).unwrap()[0];
+        assert_eq!(listed.pending_objects, Some(0));
+        assert_eq!(listed.pending_attachments, Some(0));
+    }
+
+    /// The failure path stores the phone's words, not a summary of them.
+    #[test]
+    fn v0_27_a_failed_run_stores_the_phones_own_error() {
+        let v = TestVault::new();
+        let (d, _t) = register_device_core(&v.conn, "Pixel 8", "android", 100).unwrap();
+        record_sync_report(&v.conn, &d.id, 1_000, "ok", 0, 0).unwrap();
+        record_sync_report(&v.conn, &d.id, 2_000, "Network request failed", 2, 0).unwrap();
+
+        let listed = &list_devices_core(&v.conn).unwrap()[0];
+        assert_eq!(listed.last_sync_status.as_deref(), Some("Network request failed"));
+        assert_eq!(listed.last_sync_at, Some(2_000), "the newest report replaces the last");
     }
 }

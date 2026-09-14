@@ -70,7 +70,8 @@ export interface Palette {
   /** "In progress", as distinct from `warn` (something needs attention) and
    *  `success` (done). Blue on purpose: it is the one status that means *wait*,
    *  and the warm palette has nothing that reads that way. Added v0.19.3 for
-   *  mobile's sync dot; desktop has no consumer yet. */
+   *  mobile's sync dot; the desktop's first consumer is v0.27's Inbox pill
+   *  (`lib/device-link.ts`), which paints the same five states. */
   info: string;
   'accent-subtle': string;
   'accent-text': string;

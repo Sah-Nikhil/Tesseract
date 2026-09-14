@@ -274,8 +274,87 @@ Step "GET /objects/:id/relationships (v0.11 D11, read-only)" {
   Write-Host "  outgoing=$($r.outgoing.Count) incoming=$($r.incoming.Count)"
 }
 
+# --- v0.27 the device's own routes (ADR-0042) --------------------------------------
+# Same reason the /search block above exists: the Rust suite covers the decisions these
+# routes make as pure functions, but the axum layer needs a live AppHandle and is
+# untested by policy (apps/desktop/src-tauri/CLAUDE.md). These are the newest routes in
+# the app, and the only automated exercise either of them gets.
+
+Step "POST /devices/me/sync-report (no token) -> 401" {
+  try {
+    Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -ContentType "application/json" -Body "{}" -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+Step "GET /devices/me/commands (no token) -> 401" {
+  try {
+    Invoke-RestMethod "$base/devices/me/commands" -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+Step "POST /devices/me/sync-report (authenticated) -> 200, and the row is this caller's" {
+  # There is deliberately no device id in the body: the handler takes it from the
+  # authenticated caller alone, so there is nothing here that could address another
+  # phone's row. Check it in Settings > Phone sync — this device ("api-smoke") should
+  # now read "2 waiting" rather than "never synced".
+  $body = @{ pendingObjects = 2; pendingAttachments = 0; status = "ok" } | ConvertTo-Json
+  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
+}
+
+Step "POST /devices/me/sync-report stores a failure string verbatim" {
+  # D7: this is the only diagnostic the phone has, so the desktop must not summarise
+  # it. Settings > Phone sync and the Inbox pill should both now show this sentence.
+  $body = @{ pendingObjects = 1; pendingAttachments = 1; status = "api-smoke: a deliberate failure string" } | ConvertTo-Json
+  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
+}
+
+Step "POST /devices/me/sync-report clamps an oversized status instead of storing it" {
+  # The clamp is at 500 chars and is unobservable over HTTP — what this checks is that
+  # a long-but-legal body is ACCEPTED rather than rejected or crashing the handler.
+  # Look at the pill's popover afterwards: the text must be cut, not the row empty.
+  $long = "x" * 2000
+  $body = @{ pendingObjects = 0; pendingAttachments = 0; status = $long } | ConvertTo-Json
+  Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body | Out-Null
+}
+
+Step "POST /devices/me/sync-report rejects a body past its own 4KB limit -> 413" {
+  # Its own limit, not the 210MB attachment one — an oversized report must not be
+  # buffered just because the attachment route on the same router may be.
+  $body = @{ pendingObjects = 0; pendingAttachments = 0; status = ("y" * 8192) } | ConvertTo-Json
+  try {
+    Invoke-RestMethod "$base/devices/me/sync-report" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $body -ErrorAction Stop | Out-Null
+    throw "expected 413 — the route-level body limit did not apply"
+  } catch {
+    $status = $_.Exception.Response.StatusCode.value__
+    if ($status -ne 413) { throw "expected 413, got $status" }
+  }
+}
+
+Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll parks)" {
+  # The whole point of the route. A fast empty answer means it is not parking, which
+  # would turn the desktop's presence signal into a lie and make "Sync now" useless.
+  # While this is parked, Settings > Phone sync shows "api-smoke" as connected.
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $r = Invoke-RestMethod "$base/devices/me/commands" -Headers $authHeaders -TimeoutSec 60
+  $sw.Stop()
+  if ($null -eq $r.commands) { throw "response had no commands array" }
+  if ($r.commands.Count -ne 0) { throw "expected an empty list; got $($r.commands -join ',')" }
+  if ($sw.Elapsed.TotalSeconds -lt 20) {
+    throw "returned after $([math]::Round($sw.Elapsed.TotalSeconds,1))s — it is not parking, it is answering immediately"
+  }
+  Write-Host "  parked for $([math]::Round($sw.Elapsed.TotalSeconds,1))s, then returned empty"
+}
+
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
 Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, mDNS discovery, and attachment PUT/GET (needs a real file — see docs/plans/v0.10-desktop-backend.md §8 items 6/8)."
+Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you revoke it. That is the check: read the pill, then revoke." -ForegroundColor Yellow
+Write-Host "Also not covered here: whether a desktop 'Sync now' reaches a real phone (v0.27 D6) — that needs the phone, see user_test.md section v0.27."
 if ($script:lanFallback) {
   Write-Host "Also not covered this run: GET /search's 200 path — the LAN fallback is on, so it correctly refused. Turn it off in Settings > Phone sync (needs Tailscale) and re-run." -ForegroundColor Yellow
 }

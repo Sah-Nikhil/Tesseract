@@ -579,12 +579,40 @@ export interface Device {
   // Non-null means cut off. Revoked rows stay in the list on purpose: the list's job
   // is to explain what happened to a phone that stopped syncing.
   revokedAt: number | null;
+  // v0.27 (ADR-0042): what the phone last said about **itself**, via
+  // `POST /devices/me/sync-report`. All four are null on a device that has never
+  // reported — a phone paired before v0.27, or one that has not synced since. That is
+  // a third state, not a failure, and `lib/device-link.ts` renders it as one.
+  lastSyncAt: number | null;
+  /** `"ok"`, `"syncing"`, or the phone's own error string, verbatim. */
+  lastSyncStatus: string | null;
+  pendingObjects: number | null;
+  pendingAttachments: number | null;
+  /**
+   * **Not a column.** Whether the phone is holding its command channel open right
+   * now. This is the exact signal — `lastSeenAt` is throttled to a minute and
+   * `lastSyncAt` is whenever the phone last finished a run — and it is also what
+   * decides whether "Sync now" can do anything at all.
+   */
+  connected: boolean;
 }
 
 export const listDevices = () => invoke<Device[]>("list_devices");
 export const revokeDevice = (id: string) => invoke<void>("revoke_device", { id });
 export const renameDevice = (id: string, name: string) =>
   invoke<void>("rename_device", { id, name });
+
+// v0.27 (ADR-0042) D6: ask a phone to sync now. Rejects with "device is not
+// connected" when nothing is parked, which is the honest answer — the desktop cannot
+// wake a phone whose app is closed, so the UI disables the button rather than
+// offering one that quietly does nothing.
+export const requestDeviceSync = (id: string) => invoke<void>("request_device_sync", { id });
+
+/** The `device-presence` event payload: a phone arrived, or a phone left. */
+export interface PresenceEvent {
+  deviceId: string;
+  connected: boolean;
+}
 
 // The `pairing-request` event payload, and what `pendingPairing` returns.
 export interface PairingRequest {

@@ -1,6 +1,7 @@
 import { File } from 'expo-file-system';
 import type { DB } from '@op-engineering/op-sqlite';
 import type { IncomingObject, PatchRequest } from '@tesseract/shared';
+import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
 import { api, ConflictError } from './client';
 import { getDb } from '../db';
@@ -17,6 +18,7 @@ import {
   upsertFromServer,
 } from '../db/queries';
 import { deleteCachedAttachmentFiles } from './attachments';
+import { reportSyncOutcome } from './sync-report';
 
 const CURSOR_KEY = 'tesseract.syncCursor';
 const LAST_SYNC_AT_KEY = 'tesseract.lastSyncAt';
@@ -129,15 +131,32 @@ async function runSyncRecorded(): Promise<SyncResult> {
   // § "Mobile sync wedged permanently on a re-created tag id". This string is the
   // only diagnostic the phone has.
   const errors: string[] = [];
+  // v0.27: say that a run has begun. This is the only way the desktop can ever show
+  // "syncing right now" — it is not on this wire until the phone puts it there, and a
+  // report sent only at the end could never tell an in-flight run from a finished one.
+  // Deliberately NOT written to `sync_meta`: the phone has `isSyncing` for its own dot
+  // and must not persist a status that a crash would leave behind.
+  await reportSyncOutcome(SYNC_STATUS_RUNNING);
   try {
     const result = await runSyncInner(errors);
+    const status = result.errors[0] ?? 'ok';
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
-    await setMeta(db, LAST_SYNC_STATUS_KEY, result.errors[0] ?? 'ok');
+    await setMeta(db, LAST_SYNC_STATUS_KEY, status);
+    // v0.27 (ADR-0042): the same sentence the phone's own dot reads, sent on to the
+    // desktop so its Inbox pill can stop guessing. After the local write, never
+    // before — the phone's account of itself must survive a desktop that is gone.
+    await reportSyncOutcome(status);
     return result;
   } catch (e) {
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
-    await setMeta(db, LAST_SYNC_STATUS_KEY, `${String(e)}${swallowed}`);
+    const status = `${String(e)}${swallowed}`;
+    await setMeta(db, LAST_SYNC_STATUS_KEY, status);
+    // The failure path reports too, and usually cannot: if the run threw because the
+    // desktop was unreachable, this will not reach it either. It is here for the runs
+    // that failed for some *other* reason — a conflict, a bad row, a full disk — where
+    // the desktop is right there and has no other way to learn what went wrong.
+    await reportSyncOutcome(status);
     throw e;
   }
 }

@@ -622,3 +622,94 @@ pub(crate) async fn list_relationships(
     let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
     Ok(Json(crate::commands::relationships::list_relationships_core(conn, &object_id)?))
 }
+
+// --- v0.27 (ADR-0042): the phone reports itself, and parks a channel ---
+
+/// What the phone says about its own sync state, at the end of every run.
+///
+/// D1: the desktop stores this rather than working it out. `last_seen_at` cannot
+/// distinguish a pull from a health probe and cannot see the phone's push queue at
+/// all, so a status the desktop inferred would be confidently wrong exactly when it
+/// mattered.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncReport {
+    /// `objects.needs_push` on the phone, after the run it is reporting on.
+    pending_objects: i64,
+    /// `attachments.needs_push` on the phone.
+    pending_attachments: i64,
+    /// `"ok"`, `"syncing"`, or the phone's own error string for the run. Stored and
+    /// rendered verbatim — mobile calls it the only diagnostic that device has.
+    ///
+    /// Every field here is remote text or a remote number on its way into the
+    /// desktop's UI, and **none of it is sanitised in this file**:
+    /// `record_sync_report` owns that, because the axum layer is untested by policy
+    /// and a guard written here would be a guard with no test.
+    status: String,
+}
+
+pub(crate) async fn sync_report(
+    State(app): State<AppHandle>,
+    axum::Extension(caller): axum::Extension<super::CallerDevice>,
+    Json(body): Json<SyncReport>,
+) -> Result<StatusCode, ApiError> {
+    let now = crate::commands::objects::now_ms();
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::pairing::record_sync_report(
+            conn,
+            &caller.0,
+            now,
+            &body.status,
+            body.pending_objects,
+            body.pending_attachments,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // So the Inbox pill repaints on the report rather than on its 30s fallback poll.
+    let _ = app.emit("device-report", &caller.0);
+    Ok(StatusCode::OK)
+}
+
+/// How long a parked long-poll waits before answering "nothing".
+///
+/// Under a minute on purpose: many mobile networks and proxies drop an idle
+/// connection at 60s, and a timeout the *server* controls returns a clean empty list
+/// where a dropped socket returns an error the phone would have to classify.
+pub(crate) const COMMAND_POLL_SECS: u64 = 25;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandsResponse {
+    commands: Vec<super::presence::DeviceCommand>,
+}
+
+/// D3/D4: an ordinary authenticated GET that blocks. Being ordinary is the point —
+/// it rides whatever HTTP transport exists, so v0.22's native pinned-HTTPS module
+/// (ADR-0033 D8) carries it unchanged, where a WebSocket would need a second pinning
+/// path of its own.
+///
+/// While parked this holds **no database lock**: `auth_middleware` takes and releases
+/// it before `next.run`, and holding one across a 25-second await would serialise
+/// every other request in the app behind this one.
+pub(crate) async fn device_commands(
+    State(app): State<AppHandle>,
+    axum::Extension(caller): axum::Extension<super::CallerDevice>,
+) -> Json<CommandsResponse> {
+    let (rx, _registration) = super::presence::register(&app, &caller.0);
+    // `_registration` is the RAII guard. It must live to the end of this function:
+    // dropping it early — or never creating it — leaves the device marked connected
+    // after the request is gone, which is what makes the desktop's "Sync now" lie.
+    let waited =
+        tokio::time::timeout(std::time::Duration::from_secs(COMMAND_POLL_SECS), rx).await;
+    let commands = match waited {
+        // A command arrived.
+        Ok(Ok(cmd)) => vec![cmd],
+        // Timed out, or this park was displaced by a newer one (D5). Both mean "go
+        // away with nothing" — the phone reconnects either way.
+        _ => vec![],
+    };
+    Json(CommandsResponse { commands })
+}

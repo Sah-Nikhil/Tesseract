@@ -11,7 +11,7 @@
     },
     "apps/desktop": {
       "name": "@tesseract/desktop",
-      "version": "0.9.4",
+      "version": "0.9.5",
       "dependencies": {
         "@excalidraw/excalidraw": "^0.18",
         "@tailwindcss/vite": "^4.3.2",
@@ -65,7 +65,7 @@
     },
     "apps/mobile": {
       "name": "@tesseract/mobile",
-      "version": "0.9.4",
+      "version": "0.9.5",
       "dependencies": {
         "@10play/tentap-editor": "^1.0.1",
         "@expo/vector-icons": "^15.0.2",
@@ -122,6 +122,7 @@
         "whisper.rn": "^0.6.0",
       },
       "devDependencies": {
+        "@babel/runtime": "^7.29.7",
         "@types/jest": "^29",
         "@types/react": "~19.2.2",
         "babel-preset-expo": "~56.0.6",

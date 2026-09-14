@@ -1441,3 +1441,62 @@ regression, never an improvement.
       path data from `@tesseract/shared` rather than from a local constant.
 - [ ] Sync, pairing and capture are untouched by this phase; a smoke test of each is
       enough.
+
+## v0.27 — the phone reports itself, and holds a channel (2026-09-14)
+
+The phone gains no new screen this phase. What it gains is two things it says to the
+desktop, so **every check here is read on the laptop** — `user_test.md` § v0.27 is the
+other half and the two are meant to be walked together, once, with both devices out.
+
+Needs a v0.27 desktop build. Against an older one both routes 404, which is a valid
+outcome (§4) and not a test.
+
+## 1. Nothing on the phone changed
+
+- [ ] **The header dot behaves exactly as it did.** Blue while syncing, amber with a
+      backlog, red on failure, green when clean. This phase adds a reporting call
+      beside it and must not have altered what the dot itself decides.
+- [ ] **Capture still works with the desktop switched off.** Text, a photo and a voice
+      memo. The report is best-effort: if a failed report can block a capture or a
+      sync, that is the one regression this phase can cause and it is severe.
+- [ ] **Sync still recovers by itself** after the desktop comes back. No taps.
+- [ ] **Battery and warmth over an hour of the app being open.** The channel is a held
+      request reconnecting every ~25s, which should be unnoticeable — if the phone is
+      warm or the battery is visibly draining, the loop is spinning rather than parking.
+
+## 2. What the desktop learns
+
+- [ ] **Capture something, then look at the laptop's Inbox pill.** It goes green within
+      seconds and names *this* phone.
+- [ ] **The name is the one you gave it.** Rename the device on the desktop (Settings →
+      Phone sync → double-click the name); the pill follows.
+- [ ] **Queue something up while the desktop is unreachable** — two notes and a photo.
+      When the desktop returns, the pill is briefly amber with a count, then green.
+- [ ] **Force a failure** (mobile data, Tailscale off) and check that the desktop shows
+      **the phone's own error text**, not a generic one. Compare it against the string
+      in the phone's own sync sheet — they must be the same sentence.
+
+## 3. The channel
+
+- [ ] **With the app open, "Sync now" on the desktop makes this phone sync.** Watch the
+      phone's own dot go blue. The desktop's toast only says it asked.
+- [ ] **Background the app** (home button) and try again from the desktop. The button is
+      disabled there within a few seconds. Bring the app back — it becomes available
+      again without a restart on either side.
+- [ ] **Swipe the app away entirely**, then reopen it. Same: available again.
+- [ ] **Airplane mode for a minute, then off.** The channel comes back on its own inside
+      its backoff (~15s). No tap, no restart.
+- [ ] **Restart the desktop while the phone's app is open.** The phone reconnects on its
+      own; the desktop's pill shows it as connected again within a minute.
+
+## 4. Compatibility, both directions
+
+- [ ] **This build against a pre-v0.27 desktop** (0.9.5 or older): syncing is completely
+      unaffected. Both new routes 404, the phone swallows it, nothing appears on screen
+      and nothing is logged at the user. **This is the check that protects everyone who
+      does not upgrade both at once.**
+- [ ] **A phone paired before v0.27**, on a v0.27 desktop, before its first sync: the
+      desktop reads `never synced` in grey, not a failure. One sync fixes it.
+- [ ] **Revoke this device from the desktop while its app is open.** Sync stops, the
+      phone lands on the pairing screen, and the desktop's pill stops listing it as
+      connected — the revoke must cut the live channel, not only the next request.

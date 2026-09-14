@@ -44,6 +44,7 @@ const MIGRATION_0013: &str = include_str!("migrations/0013_job_last_error.sql");
 const MIGRATION_0014: &str = include_str!("migrations/0014_collection_tag.sql");
 const MIGRATION_0015: &str = include_str!("migrations/0015_devices.sql");
 const MIGRATION_0016: &str = include_str!("migrations/0016_box_layout_lock.sql");
+const MIGRATION_0017: &str = include_str!("migrations/0017_device_sync_report.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -63,10 +64,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (14, MIGRATION_0014),
     (15, MIGRATION_0015),
     (16, MIGRATION_0016),
+    (17, MIGRATION_0017),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 16;
+pub(crate) const LATEST_VERSION: i64 = 17;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1041,6 +1043,48 @@ mod tests {
             })
             .unwrap();
         assert_eq!(watermark, 10, "and must not re-date a row into every phone's next pull");
+    }
+
+    /// v0.27: 0017 is four plain `ADD COLUMN`s, and the property that matters is
+    /// what it leaves alone — an existing device keeps its credential and its row,
+    /// and reports NULL until the phone next syncs. A backfill here (0 pending,
+    /// status 'ok') would tell the Inbox pill that every phone ever paired is
+    /// synced, which is a claim nothing has made.
+    #[test]
+    fn v0_27_migration_0017_adds_the_report_columns_and_keeps_the_device() {
+        let mut v = TestVault::at_version(16);
+        v.conn
+            .execute(
+                "INSERT INTO devices (id, name, platform, token_hash, token_prefix, created_at, last_seen_at)                  VALUES ('d1', 'Pixel 8', 'android', 'hash', 'abcdef', 100, 150)",
+                [],
+            )
+            .unwrap();
+
+        let before = columns_of(&v.conn, "devices");
+        let before_names: Vec<&str> = before.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(
+            !before_names.contains(&"last_sync_at"),
+            "the columns must not exist before 0017 — otherwise this test proves nothing"
+        );
+
+        v.migrate_to(17);
+
+        let names: Vec<String> = columns_of(&v.conn, "devices").into_iter().map(|(n, _)| n).collect();
+        for col in ["last_sync_at", "last_sync_status", "pending_objects", "pending_attachments"] {
+            assert!(names.contains(&col.to_string()), "0017 must add `{col}`");
+        }
+
+        let (hash, seen, sync): (String, Option<i64>, Option<i64>) = v
+            .conn
+            .query_row(
+                "SELECT token_hash, last_seen_at, last_sync_at FROM devices WHERE id = 'd1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(hash, "hash", "an existing phone keeps working across the upgrade");
+        assert_eq!(seen, Some(150));
+        assert_eq!(sync, None, "and has reported nothing, which is not the same as 'ok'");
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two
