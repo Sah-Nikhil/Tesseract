@@ -1,4 +1,4 @@
-# Fetch a llama.cpp Windows build and place llama-server.exe + its DLLs into the
+﻿# Fetch a llama.cpp Windows build and place llama-server.exe + its DLLs into the
 # app's bundled-binaries folder (apps/desktop/src-tauri/resources/bin).
 #
 # Usage:   pwsh scripts/fetch-llama-server.ps1 [variant]

@@ -1,4 +1,4 @@
-<#
+﻿<#
 Local, no-CI release: builds the signed desktop installer, hands off to WSL2 for
 the signed Android APK, assembles the updater manifest, and stops there — it never
 pushes a git tag and never publishes, so GitHub Actions (release.yml, tag-triggered

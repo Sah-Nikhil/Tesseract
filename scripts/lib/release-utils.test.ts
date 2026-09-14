@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -98,6 +98,39 @@ describe("v0_27 writeChecksum", () => {
     // Two spaces exactly: one space is BSD format and `sha256sum -c` rejects it.
     expect(readFileSync(sums, "utf-8")).toBe(`${digest}  Tesseract_9.9.9_x64-setup.exe\n`);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("v0_27_1 PowerShell scripts survive both editions", () => {
+  const scriptsDir = join(import.meta.dir, "..");
+  const ps1 = readdirSync(scriptsDir).filter((f) => f.endsWith(".ps1"));
+
+  /**
+   * Windows PowerShell 5.1 reads a .ps1 with no byte-order mark as ANSI, so any
+   * non-ASCII character in it decodes to mojibake. In local-release.ps1 the em
+   * dashes inside its own error strings were enough to stop the file parsing —
+   * three errors, the first "The string is missing the terminator: '", none of
+   * them near the real problem. pwsh 7 parsed the identical file with zero.
+   *
+   * The repo is written for pwsh and `release --all` now pins it, but these
+   * scripts are also run by hand, and a file that only parses under one shell is
+   * a trap. A BOM makes both editions read it as UTF-8.
+   */
+  test("v0_27_1 a .ps1 with non-ASCII carries a UTF-8 BOM", () => {
+    expect(ps1.length).toBeGreaterThan(0);
+    for (const name of ps1) {
+      const bytes = readFileSync(join(scriptsDir, name));
+      if (!bytes.some((b) => b > 127)) continue;
+      const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      expect(`${name}: ${bom ? "has BOM" : "non-ASCII with NO BOM"}`).toBe(`${name}: has BOM`);
+    }
+  });
+
+  /** 5.1 is not a substitute, so the spawn must not quietly fall back to it. */
+  test("v0_27_1 release.ts spawns pwsh, never bare powershell", () => {
+    const source = readFileSync(join(scriptsDir, "release.ts"), "utf-8");
+    expect(source).toContain('"pwsh"');
+    expect(source).not.toContain('"powershell"');
   });
 });
 

@@ -3214,6 +3214,33 @@ it. Two counters unchanged; nothing here ships in a build by itself.
   softer alias: no `--skip-preflight`, no `--allow-debug-signing`, no
   `--android`/`--no-android`. 2 new bun tests, and the "exactly one mode" test now
   covers all three pairings
+
+### The first `--all` run, and what it cost
+
+- [x] **`--all`'s first real run died in the local build, and the bug was one
+  word**: `release.ts` spawned `powershell` (Windows PowerShell 5.1) rather than
+  `pwsh` (7). 5.1 reads a `.ps1` with no byte-order mark as **ANSI**, so the em
+  dashes inside `local-release.ps1`'s own error strings decoded to mojibake and the
+  file stopped parsing — three errors, the first *"The string is missing the
+  terminator: '"*, none of them within thirty lines of anything wrong. Parsed the
+  same file under both to be sure: **5.1 → 3 errors, 7.6.5 → 0**
+- [x] **The design held even though the code did not.** The failure landed exactly
+  where the ordering intended: bump committed and pushed to `main`, **no tag**,
+  nothing published, both recovery paths printed. That is the whole reason the
+  rehearsal sits before the tag
+- [x] **Fixed in three places, because one of them was the instance and two were
+  the class**: `release.ts` pins `pwsh`; a `Bun.which("pwsh")` check joins the
+  other `--all` prerequisites, ahead of `gh auth`, so a missing shell refuses
+  *before* the push rather than one step after it; and **all four `scripts/*.ps1`
+  gained a BOM** — `api-smoke.ps1` (73 non-ASCII bytes),
+  `fetch-llama-server.ps1` and `release.secrets.example.ps1` had the identical
+  trap waiting, and `api-smoke.ps1` is the only automated exercise the axum layer
+  ever gets
+- [x] **Two tests, and the first was proven non-vacuous** by stripping the BOM
+  from `api-smoke.ps1` and watching it fail: every `.ps1` containing a non-ASCII
+  byte must carry a BOM, and `release.ts` must spawn `pwsh` and never bare
+  `powershell`. Both scripts now parse under 5.1 *and* 7, though `--all` still
+  pins 7
 ### Verification
 
 `typecheck`, `lint`, `tokens:check`, `brand:check` green; the suite green at **cargo
