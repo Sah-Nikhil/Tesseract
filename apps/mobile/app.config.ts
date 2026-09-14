@@ -54,6 +54,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         iosConfig: { microphoneUsageDescription: 'Allow Tesseract to record voice memos.' },
       },
     ],
+    // v0.26 (ADR-0041) — the transcription queue's Android foreground service.
+    //
+    // Referenced by path, not imported and passed as a function: `ExpoConfig`'s
+    // `plugins` type admits `string | [string, any]` and nothing else, so an inline
+    // `ConfigPlugin` fails the typecheck (checked — it is not a style choice).
+    //
+    // Same standing as the splash entry above: `android/` is committed and already
+    // carries the `<service>` and the permission, so this exists to keep a future
+    // `expo prebuild --clean` from silently dropping them. Change one, change the
+    // other.
+    './plugins/withPipelineService',
     // QR pairing scan (v0.10 D3 payload).
     [
       'expo-camera',

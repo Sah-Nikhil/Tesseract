@@ -1,0 +1,28 @@
+// v0.26: the first native module written in this repo. Everything native before it
+// arrived as a published package carrying its own Expo plugin, so the shape here is
+// copied from one (`node_modules/expo-network/android/build.gradle`) rather than
+// invented: SDK 56 modules apply the `expo-module-gradle-plugin` gradle plugin,
+// which supplies the compile/target SDK, the Kotlin setup and the
+// `expo-modules-core` dependency.
+//
+// Nothing registers this directory anywhere. `expo-modules-autolinking` scans
+// `./modules` at the app root by default (its `commands/autolinkingOptions.ts`
+// resolves `'./modules'` when no path is configured), which is why there is no
+// entry for it in `package.json`, `app.config.ts` or `settings.gradle` — and why a
+// typo in `expo-module.config.json` shows up as "the module is simply not there"
+// at runtime rather than as a build error.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.v3sper.tesseract.pipelineservice'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.pipelineservice"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}

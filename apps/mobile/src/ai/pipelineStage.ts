@@ -33,3 +33,66 @@ export function nextStageOnFailure(raw: string): string {
   const attempts = parsed.attempts + 1;
   return attempts >= MAX_AUTO_RETRIES ? `${parsed.step}:failed` : `${parsed.step}:${attempts}`;
 }
+
+// --- v0.26 (ADR-0041) ---
+
+/** Backoff after a failed attempt, keyed on the attempt count the failure produced
+ * (i.e. what `nextStageOnFailure` just wrote: 1, then 2).
+ *
+ * This exists because `pipeline.ts`'s `for(;;)` had no delay at all: a stage that
+ * fails fast — a native OOM inside `initWhisper`, a truncated WAV — walked
+ * `transcribe` → `transcribe:1` → `transcribe:2` → `transcribe:failed` in about a
+ * second, spending the entire auto-retry budget before the user could look at the
+ * screen. Three attempts inside one second are not three attempts; they are one
+ * attempt repeated, because nothing about the phone changed between them.
+ *
+ * 30 s then 2 min, and no further: attempt 3 is terminal, so there is nothing to
+ * wait for. Arithmetic, which is why it lives in this file — the no-native-imports
+ * pure seam the suite can actually reach. */
+export function nextRetryDelayMs(attempts: number): number {
+  if (attempts <= 0) return 0;
+  if (attempts >= MAX_AUTO_RETRIES) return 0;
+  return attempts === 1 ? 30_000 : 120_000;
+}
+
+/** How a step is named to the user. One spelling, shared by the Stream bubble and
+ * the queue screen — they disagreed by construction while each had its own inline
+ * ternary. */
+export function stageLabel(step: PipelineStep): string {
+  return step === 'transcribe' ? 'Transcription' : 'Drafting';
+}
+
+/** The reason a `transcribe` row whose WAV is gone fails **terminally**, first
+ * attempt, with no backoff.
+ *
+ * whisper.rn takes 16 kHz PCM and there is no m4a decoder on the phone, so the
+ * surviving compressed copy is useless as input and the file cannot be retried into
+ * existence. Burning three attempts and two backoffs on it is theatre — and worse
+ * than theatre, because it puts a row in the queue that looks like it is still
+ * being worked on. */
+export const MISSING_WAV_REASON = 'The recording is no longer on this device.';
+
+/** What the foreground notification says while a memo is being worked.
+ *
+ * `remaining` counts everything still queued **including** the memo named, so
+ * "1 left" is the last one rather than an off-by-one promise of more work. A count
+ * is the honest thing to show: the memo has no title yet — that is what the mold
+ * step is for — so naming it individually would mean showing a UUID, which is
+ * precisely the "gibberish" this phase is fixing elsewhere. */
+export function queueNotificationText(step: PipelineStep, remaining: number): string {
+  const what = step === 'transcribe' ? 'Transcribing a voice memo' : 'Drafting a title and tags';
+  if (remaining <= 1) return what;
+  return `${what} · ${remaining - 1} more queued`;
+}
+
+/** A thrown value turned into something worth storing in `pipeline_error`.
+ *
+ * The old code was a bare `catch {}` — the error was discarded, nothing was logged,
+ * and the only trace left anywhere was a red bubble with no reason on it. Anything
+ * is better than that, but not anything will do: `String(e)` on a plain object
+ * yields "[object Object]", which is a reason-shaped string carrying no reason. */
+export function describeFailure(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === 'string' && e.length > 0) return e;
+  return 'Unknown failure.';
+}

@@ -173,11 +173,13 @@ describe('v0_18_2 MIGRATION_8 (bookmark comments)', () => {
 const m9 = MIGRATIONS.find((m) => m[0] === 9)?.[1];
 
 describe('v0_20_1 MIGRATION_9 (Capture Stream deletion markers)', () => {
-  it('v0_20_1 is registered at key 9, exactly once, and is now the highest', () => {
+  it('v0_20_1 is registered at key 9, exactly once', () => {
     expect(m9).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys.filter((n) => n === 9)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(9);
+    // "…and is now the highest" moved to the v0_26 block below, which owns the top
+    // of the list. Exactly one describe may make that claim, or adding a migration
+    // means editing two of them and being told about it twice.
   });
 
   it('v0_20_1 has NO foreign key to objects — the marker must outlive the row', () => {
@@ -213,5 +215,63 @@ describe('v0_20_1 MIGRATION_9 (Capture Stream deletion markers)', () => {
     expect(sql9).not.toContain('DROP TRIGGER');
     // The Stream re-reads this every 4s, ordered by created_at.
     expect(sql9).toContain('CREATE INDEX IF NOT EXISTS idx_stream_tombstones_created_at');
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m10 = MIGRATIONS.find((m) => m[0] === 10)?.[1];
+
+// v0.26 (ADR-0041): the transcription queue's four local-only columns, in the order
+// the migration adds them.
+const PIPELINE_COLUMNS = ['pipeline_error', 'pipeline_next_at', 'pipeline_started_at', 'pipeline_priority'];
+
+describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', () => {
+  it('v0_26 is registered at key 10, exactly once, and is now the highest', () => {
+    expect(m10).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 10)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(10);
+  });
+
+  it('v0_26 adds exactly the four pipeline columns, each as its own statement', () => {
+    const statements = m10 ?? [];
+    // One `db.execute()` per entry is this array's contract (MIGRATION_1's header),
+    // and SQLite's ALTER TABLE takes one ADD COLUMN at a time — four columns in one
+    // string is a syntax error at first launch on a real phone and nowhere else.
+    expect(statements).toHaveLength(4);
+    for (let i = 0; i < PIPELINE_COLUMNS.length; i++) {
+      const type = PIPELINE_COLUMNS[i] === 'pipeline_error' ? 'TEXT' : 'INTEGER';
+      expect(statements[i]).toBe(`ALTER TABLE objects ADD COLUMN ${PIPELINE_COLUMNS[i]} ${type}`);
+    }
+  });
+
+  it('v0_26 is additive only — no rebuild, no backfill, no NOT NULL', () => {
+    const sql10 = (m10 ?? []).join('\n');
+    // A rebuild here would drag MIGRATION_7's whole rowid/FTS/trigger problem back
+    // for four nullable columns.
+    expect(sql10).not.toContain('objects_new');
+    expect(sql10).not.toContain('DROP TABLE');
+    expect(sql10).not.toContain('DROP TRIGGER');
+    expect(sql10).not.toContain('CREATE INDEX');
+    // `ADD COLUMN ... NOT NULL` with no default is rejected outright by SQLite once
+    // the table has rows, and every one of these is legitimately absent on an
+    // existing row.
+    expect(sql10).not.toContain('NOT NULL');
+    // No UPDATE anywhere: an already-stuck row keeps the `pending_pipeline` it has
+    // and gains a NULL error, which the queue screen renders as "reason not
+    // recorded".
+    expect(sql10).not.toContain('UPDATE ');
+  });
+
+  it('v0_26 s columns stay out of MIGRATION_7 s pinned column list', () => {
+    // The two lists must not converge. MIGRATION_7 rebuilt `objects` long before
+    // these columns existed, so a phone that has run 7 and then 10 has 28 columns
+    // while 7's CREATE still declares 24 — adding them to OBJECT_COLUMNS would
+    // assert a rebuild that never happened.
+    for (const col of PIPELINE_COLUMNS) {
+      expect(OBJECT_COLUMNS).not.toContain(col);
+    }
+    expect(OBJECT_COLUMNS).toHaveLength(24);
   });
 });

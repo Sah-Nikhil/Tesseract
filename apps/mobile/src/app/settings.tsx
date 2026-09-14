@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Switch } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 
 import { View, ScrollView } from '@/tw';
@@ -17,6 +18,10 @@ import { formatMs, formatTimingLine, memoTotalMs } from '@/ai/pipelineTimings';
 import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
 import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
 import { checkForUpdatesManual } from '@/lib/updates';
+import { getDb } from '@/db';
+import { countPipelineQueue } from '@/db/queries';
+import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
+import { isPipelineServiceAvailable } from '@modules/pipeline-service';
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
@@ -193,11 +198,76 @@ export default function SettingsScreen() {
           </GroupRow>
         </Group>
 
+        <TranscriptionQueueSection />
+
         <PipelineTimingsSection />
 
         <UpdatesSection />
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * v0.26 (ADR-0041) — the queue's other entry point.
+ *
+ * Sits directly under the Voice memo models block because it is about the same
+ * subject: those two downloads are what does the work, and this is the work waiting
+ * for them. The counts are here rather than only on the Stream's dot so that a
+ * person who came to Settings wondering why a memo never got a title finds the
+ * answer on the way, without having to know the queue exists.
+ */
+function TranscriptionQueueSection() {
+  const router = useRouter();
+
+  const { data: counts = { pending: 0, failed: 0 } } = useQuery({
+    queryKey: TRANSCRIPTION_QUEUE_KEY,
+    queryFn: async () => {
+      const db = await getDb();
+      return countPipelineQueue(db);
+    },
+    refetchInterval: 4000,
+  });
+
+  // v0.26: the footnote must not promise background work on a build that cannot do
+  // it. `modules/pipeline-service/` is the repo's first hand-written native module
+  // and a linking mistake is invisible — `requireOptionalNativeModule` returns null
+  // and every call no-ops — so the one visible symptom would otherwise be memos
+  // quietly not finishing, which is the exact bug this phase fixed. Saying so here
+  // turns a silent regression into a sentence.
+  const background = isPipelineServiceAvailable();
+
+  return (
+    <Group
+      label="Transcription queue"
+      footnote={
+        background
+          ? 'Memos keep transcribing with the screen off — a notification shows while it runs.'
+          : 'Transcription only runs while this screen is open on this build — leaving the app pauses it.'
+      }
+      className="mb-6"
+    >
+      <GroupRow>
+        <View className="flex-row items-center justify-between">
+          <View className="flex-1 pr-3">
+            <Text variant="bodyStrong">
+              {counts.pending + counts.failed === 0
+                ? 'Nothing waiting'
+                : `${counts.pending} waiting${counts.failed > 0 ? `, ${counts.failed} failed` : ''}`}
+            </Text>
+            <Text variant="caption" className="mt-0.5">
+              Reorder what runs first, and see why anything failed.
+            </Text>
+          </View>
+          <Button
+            label="Open"
+            size="sm"
+            onPress={() => router.push('/transcription-queue')}
+            accessibilityLabel="Open the transcription queue"
+          />
+        </View>
+      </GroupRow>
+    </Group>
   );
 }
 

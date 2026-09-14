@@ -6,7 +6,7 @@ import { View, Text, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
-import { parseStage } from '@/ai/pipelineStage';
+import { parseStage, stageLabel } from '@/ai/pipelineStage';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
@@ -17,6 +17,10 @@ import { useIconMuted } from '@/components/ui/primitives';
 export type StreamObject = TesseractObject & {
   needsPush: boolean;
   pendingPipeline: string | null;
+  /** v0.26 (ADR-0041/ADR-0030): why the last attempt failed. NULL on a row that
+   *  failed before migration 10 existed, which is a different claim from "there was
+   *  no reason" and is rendered as such. */
+  pipelineError: string | null;
   draftTags: string[] | null;
   attachmentPending: boolean;
 };
@@ -84,7 +88,15 @@ function VoiceMemoBubble({
         <BubbleContent onPress={() => onRetryPipeline?.(object.id)} accessibilityLabel="Retry">
           <VoiceMemoLabel durationMs={object.durationMs} />
           <Text className="text-destructive text-xs mt-1">
-            {step === 'transcribe' ? 'Transcription' : 'Drafting'} failed — Tap to retry
+            {stageLabel(step)} failed — Tap to retry
+          </Text>
+          {/* v0.26 (ADR-0030 applied to mobile): the bubble used to say only that
+              something failed. The reason is the whole difference between a message
+              a person can act on and one they can only be annoyed by — and the
+              fallback says "not recorded", never "no reason", because a row that
+              failed before migration 10 genuinely has none stored. */}
+          <Text className="text-muted-foreground text-xs mt-0.5">
+            {object.pipelineError ?? 'Reason not recorded.'}
           </Text>
         </BubbleContent>
       );

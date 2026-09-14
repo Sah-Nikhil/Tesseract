@@ -1500,3 +1500,93 @@ outcome (§4) and not a test.
 - [ ] **Revoke this device from the desktop while its app is open.** Sync stops, the
       phone lands on the pairing screen, and the desktop's pill stops listing it as
       connected — the revoke must cut the live channel, not only the next request.
+
+## v0.26 — the transcription queue outlives the screen (2026-09-15)
+
+**This section is the only thing that can close v0.26.** The suite settles the reorder
+arithmetic, the backoff schedule and migration 10's column list, and nothing else —
+every other claim the phase makes is about a phone with its screen off.
+
+Needs both models downloaded (Settings → Voice memo models) and a phone that is not on
+a battery saver that kills background services. Set aside an hour: one of the memos is
+meant to be long, and a long memo is the case this whole phase exists for.
+
+**Before starting, note which build you are on.** This is the repo's first hand-written
+native module. The module does compile and autolinking does pick it up — both were run
+(`./gradlew projects`, `./gradlew :pipeline-service:compileDebugKotlin`) — so what is
+left is runtime: whether it registers under the name JS asks for, and whether Android
+grants the service on *this* phone. If the app will not start at all, this is still the
+first suspect, and the APK also carries v0.24.8, v0.24.10, v0.24.12 and v0.24.13, none
+of which has ever run.
+
+**The fastest tell that the native module did not load:** open Settings →
+Transcription queue. If its footnote reads "Transcription only runs while this screen
+is open on this build", the module is missing and nothing in §1 or §2 can pass. That
+sentence exists precisely so this failure is a sentence rather than a mystery.
+
+## 1. It keeps working with the screen off
+
+- [ ] **Record four memos back to back**, one of them several minutes long. Lock the
+      phone straight away and put it down.
+- [ ] **A notification appears and stays**, on a silent channel, naming what is being
+      worked on and how many are behind it. Tapping its body opens the app.
+- [ ] **Come back after a while: the transcripts have landed.** This is the whole
+      phase. Before it, locking the screen restarted the current memo from zero every
+      time and four memos never finished.
+- [ ] **Switch to another app instead of locking** and repeat. Same outcome.
+- [ ] **The phone is not hot and the battery has not visibly collapsed.** One memo at a
+      time is the rule; two models resident at once would be the symptom.
+
+## 2. Killing the app loses nothing
+
+- [ ] **Kill the app from Recents mid-transcribe.** Relaunch. The queue resumes at the
+      same stage — not from the beginning of that memo, and nothing is missing.
+- [ ] **Note whether the notification survived the swipe.** `stopWithTask="false"` says
+      it should; some OEMs tear the RN host down anyway. Either is an acceptable
+      result — write down which one this phone does, because it is the one thing here
+      that is genuinely device-dependent.
+
+## 3. The queue screen
+
+- [ ] **Open it from Settings** (Transcription queue → Open) **and from the Stream's
+      second header dot.** Both exist because both were asked for.
+- [ ] **The dot is absent when the queue is empty.** A status indicator that is always
+      there stops being read.
+- [ ] **The order matches the Capture Stream's** — oldest first — before anything is
+      dragged.
+- [ ] **Long-press the handle and drag the long memo to the bottom.** Force-quit,
+      relaunch, reopen the queue: it is still at the bottom.
+- [ ] **Do the same with the row menu's Move to top / Move to bottom.** Same result, no
+      gesture needed.
+- [ ] **A row being worked right now says so immediately**, not up to four seconds
+      later.
+
+## 4. Failures say why
+
+- [ ] **Force a failure.** The simplest is to delete a model mid-queue (Settings → Voice
+      memo models → Remove) so the stage cannot run.
+- [ ] **The queue row shows a reason, and so does the Stream bubble.** Not just
+      "failed".
+- [ ] **The three attempts are not spent in one second.** The row says "Retrying in 30s",
+      then a longer wait, before it goes terminal.
+- [ ] **The reason survives a retry.** Tap Retry and watch: the message stays until a
+      run actually succeeds. A screen that blanks at the moment you are reading it is
+      the bug this rule prevents.
+- [ ] **"Retry all failed" clears the memos stuck in the live Vault** — the four from
+      the original report. Their titles and tags then appear on both apps.
+- [ ] **A memo whose WAV is gone fails once and says so**, and the row menu offers no
+      retry for it. It explains that the recording is no longer on the device rather
+      than offering a button that cannot work.
+
+## 5. The wake lock — the one that costs something
+
+- [ ] **Let the queue drain completely. The notification disappears.**
+- [ ] **It stays gone.** Check again ten minutes later, and again after the phone has
+      been idle a while. A held wake lock is invisible, expensive and outlives the app;
+      a notification that lingers over an empty queue is the visible half of it.
+- [ ] **Tap Stop on the notification mid-run.** The notification goes away and the
+      queue stops taking new memos. **The memo already in flight finishes its current
+      stage first** — a `whisper.rn` call cannot be cancelled once it has started, so
+      Stop is "stop after this one", not "stop now". What must not happen is the queue
+      moving on to the *next* memo after Stop, or the notification reappearing without
+      the app being opened.

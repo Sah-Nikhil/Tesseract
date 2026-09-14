@@ -19,7 +19,12 @@ import type { DeletedCapture } from '../lib/stream-entries';
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
   'primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at, ' +
-  'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format, duration_ms';
+  'ai_enriched_by, needs_push, pending_pipeline, draft_tags, content_format, duration_ms, ' +
+  // v0.26 (ADR-0041): why the last attempt failed, in words. Local-only like
+  // `pending_pipeline` beside it, and carried on every object read for the same
+  // reason that one is — the Stream bubble has to say what went wrong, and a bubble
+  // that knows a memo failed but not why is the state this phase exists to end.
+  'pipeline_error';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -34,9 +39,12 @@ const OBJECT_COLS_QUALIFIED = OBJECT_COLS.split(', ')
   .map((c) => `o.${c}`)
   .join(', ');
 
-function rowToObject(
-  row: Record<string, Scalar>,
-): TesseractObject & { needsPush: boolean; pendingPipeline: string | null; draftTags: string[] | null } {
+function rowToObject(row: Record<string, Scalar>): TesseractObject & {
+  needsPush: boolean;
+  pendingPipeline: string | null;
+  pipelineError: string | null;
+  draftTags: string[] | null;
+} {
   return {
     id: row.id as string,
     type: row.type as ObjectType,
@@ -72,6 +80,11 @@ function rowToObject(
     // never part of the cross-platform TesseractObject shape, same bolt-on pattern
     // as `needsPush` above.
     pendingPipeline: (row.pending_pipeline as string) ?? null,
+    // v0.26 (ADR-0041): ADR-0030's rule, applied to the phone — a job that gives up
+    // records the reason, and the app volunteers it. NULL on every row written
+    // before migration 10, which the UI renders as "reason not recorded" rather
+    // than as "no failure".
+    pipelineError: (row.pipeline_error as string) ?? null,
     draftTags: row.draft_tags ? (JSON.parse(row.draft_tags as string) as string[]) : null,
   };
 }
@@ -89,6 +102,7 @@ export async function listCaptureStream(
     TesseractObject & {
       needsPush: boolean;
       pendingPipeline: string | null;
+      pipelineError: string | null;
       draftTags: string[] | null;
       attachmentPending: boolean;
     }
@@ -357,10 +371,16 @@ async function upsertFromServerInTx(
   }
 
   // Explicit column list rather than interpolating OBJECT_COLS (which also carries
-  // v0.12's local-only pending_pipeline/draft_tags) — a server pull must never
-  // touch mobile-local pipeline state, so those two columns are deliberately absent
-  // from both the INSERT and the ON CONFLICT UPDATE below (left as whatever they
-  // already are locally; default NULL on a genuinely first-seen row).
+  // v0.12's local-only pending_pipeline/draft_tags, and v0.26's pipeline_error) — a
+  // server pull must never touch mobile-local pipeline state, so those columns are
+  // deliberately absent from both the INSERT and the ON CONFLICT UPDATE below (left
+  // as whatever they already are locally; default NULL on a genuinely first-seen
+  // row).
+  //
+  // **This is why OBJECT_COLS must never be interpolated into a write.** It is a
+  // read list and it grows: v0.26 added `pipeline_error` to it, and had that string
+  // been spliced in here the pull would have blanked the reason a memo failed on
+  // every cycle — silently, and only on rows the desktop happened to send back.
   await tx.execute(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
@@ -486,22 +506,184 @@ export async function loadKnownTagIds(db: DB): Promise<Set<string>> {
   return ids;
 }
 
-/** v0.12 §5.2: rows with a pipeline stage still pending (transcribe/mold), oldest
- * first — the queue processes one memo at a time (D3's serial discipline). Excludes
- * the terminal `:failed` marker (D8) — those wait for an explicit manual retry
- * (`retryPipelineStage`) rather than being picked up by the automatic scan. */
+// v0.26 (ADR-0041) D3: the one ordering expression for the transcription queue, and
+// `lib/queue-reorder.ts`'s `sortQueue` must stay equal to it — the screen sorts in
+// JS what this sorts in SQL, and a disagreement shows up as a row that jumps when
+// the list refetches.
+//
+// `pipeline_priority` is NULL for every row until something is dragged, so
+// COALESCE collapses to `created_at ASC`: exactly the order this query has always
+// used, and exactly the order the Capture Stream shows. A pinned priority is in the
+// same units (epoch ms), so a dragged row can land anywhere in that sequence
+// including below rows that were never touched.
+const PIPELINE_ORDER = 'ORDER BY COALESCE(pipeline_priority, created_at) ASC, created_at ASC';
+
+/** v0.12 §5.2: rows with a pipeline stage still pending (transcribe/mold) — the
+ * queue processes one memo at a time (D3's serial discipline). Excludes the
+ * terminal `:failed` marker (D8) — those wait for an explicit manual retry
+ * (`retryPipelineStage`, or v0.26's `retryAllStuckPipeline`) rather than being
+ * picked up by the automatic scan.
+ *
+ * v0.26: two changes, and both are about not spinning. The order is now D3's
+ * (above), and a row inside its backoff window is skipped rather than retried —
+ * without that predicate the `for(;;)` in `pipeline.ts` would simply re-select the
+ * row it just failed and burn the whole auto-retry budget in under a second, which
+ * is fault 2 of the three this phase fixes. */
 export async function listPendingPipeline(
   db: DB,
+  now: number = nowMs(),
 ): Promise<Array<{ id: string; stage: string; wavPath: string | null }>> {
   const r = await db.execute(
     `SELECT id, pending_pipeline, wav_path FROM objects WHERE pending_pipeline IS NOT NULL ` +
-      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ORDER BY created_at ASC`,
+      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
+      `AND (pipeline_next_at IS NULL OR pipeline_next_at <= ?) ${PIPELINE_ORDER}`,
+    [now],
   );
   return r.rows.map((row) => ({
     id: row.id as string,
     stage: row.pending_pipeline as string,
     wavPath: (row.wav_path as string) ?? null,
   }));
+}
+
+/** v0.26: the earliest time a backed-off row becomes workable again, or null if
+ * nothing is waiting. The drain uses it to sleep rather than return: it is holding a
+ * foreground service and the whole point of that service is that waiting 30 seconds
+ * is now something the phone can do. Without this, a backoff would mean "nothing
+ * happens until the user next opens the app", which is the foreground-only
+ * behaviour this phase exists to remove. */
+export async function nextPipelineWakeAt(db: DB, now: number = nowMs()): Promise<number | null> {
+  const r = await db.execute(
+    'SELECT MIN(pipeline_next_at) AS at FROM objects WHERE pending_pipeline IS NOT NULL ' +
+      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL AND pipeline_next_at > ?`,
+    [now],
+  );
+  return (r.rows[0]?.at as number) ?? null;
+}
+
+/** v0.26 (ADR-0041): a row of `/transcription-queue`. Everything still carrying a
+ * pipeline stage, failed ones included — the screen's whole point is that the queue
+ * stops being a thing nobody can see, so it shows the rows the automatic scan is
+ * deliberately ignoring too. */
+export interface PipelineQueueRow {
+  id: string;
+  stage: string;
+  title: string | null;
+  createdAt: number;
+  durationMs: number | null;
+  error: string | null;
+  nextAt: number | null;
+  startedAt: number | null;
+  priority: number | null;
+  /** The WAV is the only possible input to `transcribe`; without it the row is
+   *  terminal no matter how many times it is retried. */
+  hasWav: boolean;
+}
+
+export async function listPipelineQueue(db: DB, limit = 200): Promise<PipelineQueueRow[]> {
+  const r = await db.execute(
+    'SELECT id, pending_pipeline, title, ai_title, created_at, duration_ms, wav_path, ' +
+      'pipeline_error, pipeline_next_at, pipeline_started_at, pipeline_priority ' +
+      `FROM objects WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL ` +
+      `${PIPELINE_ORDER} LIMIT ?`,
+    [limit],
+  );
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    stage: row.pending_pipeline as string,
+    // A memo in the queue has no transcript yet, so `ai_title` is normally null
+    // too — the screen falls back to "Voice memo" and the capture time, which is
+    // the same thing the desktop card now says (v0.26 step 9).
+    title: ((row.title as string) ?? (row.ai_title as string)) ?? null,
+    createdAt: row.created_at as number,
+    durationMs: (row.duration_ms as number) ?? null,
+    error: (row.pipeline_error as string) ?? null,
+    nextAt: (row.pipeline_next_at as number) ?? null,
+    startedAt: (row.pipeline_started_at as number) ?? null,
+    priority: (row.pipeline_priority as number) ?? null,
+    hasWav: !!row.wav_path,
+  }));
+}
+
+/** The two counts the Stream's queue sheet and the Settings row show. Kept as one
+ * statement rather than reading `listPipelineQueue` and counting in JS: both
+ * surfaces refetch on a timer and neither needs the rows. */
+export async function countPipelineQueue(db: DB): Promise<{ pending: number; failed: number }> {
+  const r = await db.execute(
+    'SELECT ' +
+      `SUM(CASE WHEN pending_pipeline LIKE '%:failed' THEN 0 ELSE 1 END) AS pending, ` +
+      `SUM(CASE WHEN pending_pipeline LIKE '%:failed' THEN 1 ELSE 0 END) AS failed ` +
+      'FROM objects WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL',
+  );
+  return {
+    // SUM over zero rows is NULL, not 0.
+    pending: (r.rows[0]?.pending as number) ?? 0,
+    failed: (r.rows[0]?.failed as number) ?? 0,
+  };
+}
+
+/** "Retry all failed" — the button that has to clear the four memos already stuck
+ * in the live Vault (exit criterion 6). Resets every terminal row to its bare step
+ * name and drops the backoff, so the next drain picks them all up.
+ *
+ * **`pipeline_error` is deliberately NOT cleared.** ADR-0030 Part 2: the reason is
+ * cleared by success and only by success. Wiping it here would blank the screen at
+ * the exact moment the user is trying to find out what went wrong, and if the retry
+ * fails the same way they would have learnt nothing. */
+export async function retryAllStuckPipeline(db: DB): Promise<number> {
+  const r = await db.execute(
+    'UPDATE objects SET pending_pipeline = substr(pending_pipeline, 1, instr(pending_pipeline, ' +
+      "':') - 1), pipeline_next_at = NULL, pipeline_started_at = NULL " +
+      `WHERE pending_pipeline LIKE '%:failed' AND deleted_at IS NULL`,
+  );
+  return r.rowsAffected;
+}
+
+/** D3: pin a row's position in the worked order. `lib/queue-reorder.ts` computes
+ * the number; this only stores it. */
+export async function setPipelinePriority(db: DB, id: string, priority: number): Promise<void> {
+  await db.execute('UPDATE objects SET pipeline_priority = ? WHERE id = ?', [priority, id]);
+}
+
+/** Stamped at the top of a stage and cleared when it ends — what lets the queue
+ * screen say "working on this one" without inventing a second source of truth. */
+export async function markPipelineStarted(db: DB, id: string, at: number = nowMs()): Promise<void> {
+  await db.execute('UPDATE objects SET pipeline_started_at = ? WHERE id = ?', [at, id]);
+}
+
+/** ADR-0030 applied to mobile: a stage that fails records WHY, alongside the stage
+ * string the old bare `catch {}` was the only thing to write.
+ *
+ * `nextAt` is the backoff (`nextRetryDelayMs`); pass `null` for a terminal failure,
+ * where there is nothing left to wait for. */
+export async function recordPipelineFailure(
+  db: DB,
+  id: string,
+  stage: string,
+  reason: string,
+  nextAt: number | null,
+): Promise<void> {
+  await db.execute(
+    'UPDATE objects SET pending_pipeline = ?, pipeline_error = ?, pipeline_next_at = ?, ' +
+      'pipeline_started_at = NULL WHERE id = ?',
+    [stage, reason, nextAt, id],
+  );
+}
+
+/** v0.26: the WAV this row points at is gone, so stop pointing at it.
+ *
+ * Without this, `wav_path` stays set on a row whose file no longer exists and
+ * `listPipelineQueue`'s `hasWav` — which is what the row menu uses to decide whether
+ * a retry is worth offering — reports a recording that is not there. The menu would
+ * then offer a Retry that can only fast-fail again, which is the one thing the
+ * terminal-on-first-attempt rule exists to avoid. Clearing the path makes `hasWav`
+ * mean what its name says.
+ *
+ * Deliberately a separate statement from `recordPipelineFailure` rather than a fifth
+ * parameter on it: every other failure must leave `wav_path` exactly alone, because
+ * losing it is what makes a memo unrecoverable. */
+export async function clearMissingWav(db: DB, id: string): Promise<void> {
+  await db.execute('UPDATE objects SET wav_path = NULL WHERE id = ?', [id]);
 }
 
 /** Set (or clear, with `null`) the local pipeline stage marker directly (D8's
@@ -517,7 +699,12 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
 export async function applyTranscript(db: DB, id: string, contentJson: string): Promise<void> {
   const contentText = flattenTiptap(contentJson);
   await db.execute(
-    `UPDATE objects SET content = ?, content_text = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1 ` +
+    `UPDATE objects SET content = ?, content_text = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
+      // v0.26 (ADR-0030 Part 2, ADR-0041): success is the ONLY thing that clears
+      // the reason. Nothing else in this file writes NULL to `pipeline_error` —
+      // not the retry, not the bulk retry — so a memo that finally transcribes is
+      // the only way the message goes away.
+      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
       'WHERE id = ?',
     [contentJson, contentText, id],
   );
@@ -532,7 +719,12 @@ export async function applyMoldResult(
 ): Promise<void> {
   await db.execute(
     `UPDATE objects SET ai_title = ?, ai_summary = ?, draft_tags = ?, ai_enriched_by = 'mobile_draft', ` +
-      `pending_pipeline = NULL, needs_push = 1 WHERE id = ?`,
+      `pending_pipeline = NULL, needs_push = 1, ` +
+      // v0.26: the pipeline is finished for this row, so all of its bookkeeping
+      // goes — including the error, which is cleared here and in `applyTranscript`
+      // and nowhere else (ADR-0030 Part 2).
+      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL, pipeline_priority = NULL ' +
+      'WHERE id = ?',
     [result.title, result.summary, JSON.stringify(result.tags), id],
   );
 }
@@ -544,7 +736,13 @@ export async function retryPipelineStage(db: DB, id: string): Promise<void> {
   const raw = r.rows[0]?.pending_pipeline as string | undefined;
   if (!raw) return;
   const step = raw.split(':')[0];
-  await db.execute('UPDATE objects SET pending_pipeline = ? WHERE id = ?', [step, id]);
+  // v0.26: drop the backoff too, or a manual retry on a row that failed 20 seconds
+  // ago does nothing visible and looks like a dead button. The error string stays
+  // (ADR-0030 Part 2) until a run actually succeeds.
+  await db.execute(
+    'UPDATE objects SET pending_pipeline = ?, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
+    [step, id],
+  );
 }
 
 /** The flattened transcript for the mold step to read (already written by

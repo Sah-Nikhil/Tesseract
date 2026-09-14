@@ -2241,3 +2241,30 @@ Nothing here settles two phones at once — the pill takes the loudest state and
 the phone responsible, and that is covered only by unit tests. Nothing settles iOS.
 And nothing settles what happens when the desktop restarts while a phone is parked: the
 phone should reconnect within its backoff (~15s), but that path has no test.
+
+## v0.26 — a voice memo is called "Voice memo" (2026-09-15, desktop)
+
+The desktop's share of v0.26 is one line of `titleFor`. Everything else in the phase is
+on the phone; `mobile_test.md` § v0.26 is the real checklist and this is the other half
+of its step 4.
+
+1. **Find an untranscribed voice memo on the Canvas or in the Inbox** — one that
+   synced from the phone but never got a transcript. The card reads **`Voice memo`**.
+   Before this it read a long hex string ending in `.m4a`: the attachment's own id,
+   which is not a name anyone typed and which nothing on the desktop would ever have
+   replaced.
+2. **Open it.** The detail view says `Voice memo` too. The card and the detail view were
+   disagreeing about the same row, and that is what this fixes — the detail view was
+   already right.
+3. **A memo that *does* have a transcript is unchanged**: it shows its AI title, and a
+   memo you renamed yourself still shows your name for it. If either regressed, the
+   fallback was put in the wrong place in the chain.
+4. **Nothing else changed.** A photo, a PDF and a bookmark still title themselves
+   exactly as they did — only the `voice_memo` arm is new.
+
+### What this section cannot tell you
+
+Whether any memo ever gets transcribed. The desktop has no whisper binary and no audio
+slot at all — transcription runs on the phone, which is the entire subject of
+`mobile_test.md` § v0.26. What you can check here is that an untranscribed memo stops
+looking like corrupt data while it waits.
