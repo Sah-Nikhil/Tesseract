@@ -157,7 +157,19 @@ function localRehearsal(version: string) {
 
   const code = runInherit(
     [
-      "powershell",
+      // `pwsh` (PowerShell 7), never `powershell` (Windows PowerShell 5.1).
+      //
+      // 5.1 reads a .ps1 with no byte-order mark as ANSI, so the em dashes in
+      // local-release.ps1's own error messages decode to mojibake and the file
+      // stops parsing — three errors, the first "The string is missing the
+      // terminator: '", none of them anywhere near the real problem. The script
+      // is fine; 5.1 cannot read it. Parsed under both to confirm: 5.1 gives 3
+      // errors, 7.6.5 gives 0.
+      //
+      // The file now carries a BOM as well, so a hand-run under 5.1 works too,
+      // but this stays pinned to pwsh because that is the shell the repo is
+      // written for and the one the script has actually been released with.
+      "pwsh",
       "-NoProfile",
       "-ExecutionPolicy",
       "Bypass",
@@ -214,6 +226,15 @@ async function git(version: string, withLocalBuild: boolean) {
       fail(
         "--all needs scripts/release.secrets.ps1 (updater key path + password, keystore paths, WSL distro and repo path).",
         "Copy scripts/release.secrets.example.ps1 and fill it in — see local_release.md § 0.",
+      );
+    }
+    // Checked here, with the other prerequisites, rather than discovered when the
+    // build is spawned — by then the bump is committed and pushed. The first run
+    // of --all died exactly one step later than this, for a PowerShell reason.
+    if (!Bun.which("pwsh")) {
+      fail(
+        "--all runs scripts/local-release.ps1 under pwsh (PowerShell 7) and pwsh is not on PATH.",
+        "Install PowerShell 7 (winget install Microsoft.PowerShell). Windows PowerShell 5.1 is not a substitute: it reads the script's non-ASCII characters as ANSI and fails to parse it.",
       );
     }
   }

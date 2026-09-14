@@ -1,4 +1,4 @@
-# v0.10 §8: scripted API smoke test against a running desktop app (localhost only —
+﻿# v0.10 §8: scripted API smoke test against a running desktop app (localhost only —
 # Tailscale/LAN reachability, the Firewall prompt, and mDNS discovery from a second
 # device need your machine, see KNOWN_ISSUES.md §v0.10).
 #

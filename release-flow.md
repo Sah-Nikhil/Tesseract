@@ -101,10 +101,11 @@ bun run release --all 0.9.6
 `--git` with a **signed** local build wedged between the push and the tag. It is
 `releases-master.md`'s mode D as one command:
 
-1. `--git`'s refusals, plus two of its own, all before anything is written:
-   Windows host (it drives PowerShell and WSL2) and `scripts/release.secrets.ps1`
-   present. Those come **first**, because the expensive half runs after a push and
-   finding a missing secrets file then would strand a bump on `main`.
+1. `--git`'s refusals, plus three of its own, all before anything is written:
+   Windows host, `scripts/release.secrets.ps1` present, and **`pwsh` on PATH**.
+   Those come **first**, because the expensive half runs after a push and finding
+   a missing prerequisite then would strand a bump on `main` — which is exactly
+   what happened on the first real run.
 2. Bump, preflight, commit, push `main` — same as `--git`.
 3. **`scripts/local-release.ps1`**: signed installer here, signed APK out of WSL2,
    `latest.json` assembled. 20–40 minutes, foreground.
@@ -128,6 +129,12 @@ release either way. `--all` gets you Windows + Android locally, all three from C
 **The local artefacts are not what ships.** CI rebuilds from the same commit and
 publishes its own; don't `gh release create` the local ones on top. They are there
 to smoke-test while CI runs.
+
+**Every `.ps1` here needs PowerShell 7 (`pwsh`), not Windows PowerShell 5.1.** 5.1
+reads a script with no byte-order mark as ANSI, so a single em dash inside an error
+string is enough to stop the file parsing, with three errors that point nowhere
+near the cause. All four `scripts/*.ps1` now carry a BOM so 5.1 can read them too,
+and a test enforces that, but `--all` still pins `pwsh` and refuses without it.
 
 ---
 

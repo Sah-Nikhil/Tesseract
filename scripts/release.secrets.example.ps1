@@ -1,4 +1,4 @@
-# Copy this file to scripts/release.secrets.ps1 (gitignored) and fill in real values.
+﻿# Copy this file to scripts/release.secrets.ps1 (gitignored) and fill in real values.
 # Loaded by scripts/local-release.ps1 — never commit the filled-in copy.
 
 $DesktopKeyPath      = "C:\path\to\tesseract-updater.key"
