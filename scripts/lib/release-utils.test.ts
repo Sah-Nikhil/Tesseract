@@ -1,0 +1,100 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BUMP_COMMIT_FILES, parseReleaseArgs, writeChecksum } from "./release-utils";
+
+describe("v0_27 parseReleaseArgs", () => {
+  test("v0_27 --local builds here and may skip preflight or debug-sign", () => {
+    expect(parseReleaseArgs(["--local"], "linux")).toEqual({
+      mode: "local",
+      skipPreflight: false,
+      allowDebugSigning: false,
+      android: true,
+    });
+    expect(parseReleaseArgs(["--local", "--skip-preflight", "--allow-debug-signing"], "linux")).toEqual({
+      mode: "local",
+      skipPreflight: true,
+      allowDebugSigning: true,
+      android: true,
+    });
+  });
+
+  /**
+   * The rule this encodes is not a preference: a Windows host CANNOT run
+   * assembleRelease (CMake object-path limit, lightningcss — git-release.md), so
+   * the old unconditional Android step could only ever fail there.
+   */
+  test("v0_27 --local skips Android on Windows and builds it elsewhere", () => {
+    const androidOf = (argv: string[], platform: string) => {
+      const args = parseReleaseArgs(argv, platform);
+      if (args.mode !== "local") throw new Error("expected local");
+      return args.android;
+    };
+
+    expect(androidOf(["--local"], "win32")).toBe(false);
+    expect(androidOf(["--local"], "linux")).toBe(true);
+    expect(androidOf(["--local"], "darwin")).toBe(true);
+    // Both overrides beat the platform default, in both directions.
+    expect(androidOf(["--local", "--android"], "win32")).toBe(true);
+    expect(androidOf(["--local", "--no-android"], "linux")).toBe(false);
+    expect(() => parseReleaseArgs(["--local", "--android", "--no-android"], "linux")).toThrow("at most one");
+  });
+
+  test("v0_27 --git needs a major.minor.patch version", () => {
+    expect(parseReleaseArgs(["--git", "0.9.6"])).toEqual({ mode: "git", version: "0.9.6" });
+    expect(() => parseReleaseArgs(["--git"])).toThrow("version");
+    // The tag carries the `v`, the argument does not — passing the tag would
+    // produce `vv0.9.6` everywhere the script builds one.
+    expect(() => parseReleaseArgs(["--git", "v0.9.6"])).toThrow("version");
+    expect(() => parseReleaseArgs(["--git", "0.9"])).toThrow("version");
+  });
+
+  test("v0_27 --git refuses every local-only flag", () => {
+    expect(() => parseReleaseArgs(["--git", "0.9.6", "--skip-preflight"])).toThrow("preflight");
+    expect(() => parseReleaseArgs(["--git", "0.9.6", "--allow-debug-signing"])).toThrow("debug-signed");
+    expect(() => parseReleaseArgs(["--git", "0.9.6", "--no-android"])).toThrow("local-only");
+    expect(() => parseReleaseArgs(["--git", "0.9.6", "--android"])).toThrow("local-only");
+  });
+
+  /** A command that can push must never run by default. */
+  test("v0_27 no mode, or both, is refused", () => {
+    expect(() => parseReleaseArgs([])).toThrow("--local or --git");
+    expect(() => parseReleaseArgs(["--local", "--git", "0.9.6"])).toThrow("--local or --git");
+  });
+});
+
+describe("v0_27 writeChecksum", () => {
+  test("v0_27 writes sha256sum format: digest, two spaces, name", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tesseract-sums-"));
+    const artefact = join(dir, "Tesseract_9.9.9_x64-setup.exe");
+    writeFileSync(artefact, "installer bytes");
+    const sums = join(dir, "SHA256SUMS.txt");
+
+    const digest = writeChecksum(artefact, sums, "Tesseract_9.9.9_x64-setup.exe");
+
+    // Two spaces exactly: one space is BSD format and `sha256sum -c` rejects it.
+    expect(readFileSync(sums, "utf-8")).toBe(`${digest}  Tesseract_9.9.9_x64-setup.exe\n`);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("v0_27 BUMP_COMMIT_FILES", () => {
+  /**
+   * Non-vacuity guard for the list itself. `release --git` both decides the tree
+   * is clean and stages the bump from this array, so a file that bump-version.ts
+   * writes and this forgets is committed by neither — the release would carry a
+   * version that only some of the files agree on. Reading the real script keeps
+   * the two in step without duplicating the paths by hand.
+   */
+  test("v0_27 lists every file bump-version.ts rewrites", () => {
+    const bump = readFileSync(join(import.meta.dir, "..", "bump-version.ts"), "utf-8");
+    const written = new Set(
+      [...bump.matchAll(/replaceOnce\(\s*"([^"]+)"/g)].map((m) => m[1]),
+    );
+    for (const file of written) expect(BUMP_COMMIT_FILES).toContain(file);
+    // And nothing in the list that the bump does not touch.
+    for (const file of BUMP_COMMIT_FILES) expect(written.has(file)).toBe(true);
+  });
+});

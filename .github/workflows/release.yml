@@ -1,105 +1,142 @@
 name: release
 
-# Dormant until this repo is pushed to GitHub and the 4 secrets below are set —
-# see git-release.md for the one-time setup and how to cut a release.
+# Runs on a pushed `v*` tag. The supported way to cut one is
+# `bun run release --git <version>`, which bumps, runs preflight, commits, pushes
+# the commit, waits for a CI run to exist on it and only then pushes the tag —
+# see release-flow.md. `bun run release --local` is the other half: it builds the
+# same artefacts here and publishes nothing.
 #
-# Secrets required: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD (the same release keystore used for
-# local builds — see git-release.md).
+# Secrets required: TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# (ADR-0018, the updater's minisign pair) and ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD (the same
+# release keystore used for local builds — see git-release.md).
 
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   preflight:
+    name: Verify the tag and wait for CI
     runs-on: ubuntu-latest
-    # Scoped down from the workflow-level `contents: write` (only publish needs
-    # that, for creating the release) — this job just reads tag/commit + checks.
+    # Long enough for ci.yml's slowest job on a cold Rust cache (`rust-test`, ~15
+    # min uncached because `ort` fetches onnxruntime at build time) plus the wait
+    # loop's own polling.
+    timeout-minutes: 70
+    # Scoped down from the workflow default (only publish needs write) — this job
+    # just reads tag/commit + checks.
     permissions:
       contents: read
       checks: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - name: Verify tag matches repo version
+
+      # Both files, not one. `bun run bump` moves all nine version sites together,
+      # but they are read by different things: package.json is what this check used
+      # to compare, while tauri.conf.json is what the installer filename is built
+      # from — and the filename is what `release-desktop.ts` and latest.json's URL
+      # both assume. A half-applied bump has to fail here, not at download time.
+      - name: Verify the tag matches the repo version
         run: |
-          V=$(bun -e "console.log(require('./apps/desktop/package.json').version)")
-          if [ "v$V" != "${GITHUB_REF_NAME}" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match apps/desktop/package.json version v$V"
+          PKG=$(bun -e "console.log(require('./apps/desktop/package.json').version)")
+          CONF=$(bun -e "console.log(require('./apps/desktop/src-tauri/tauri.conf.json').version)")
+          if [ "$PKG" != "$CONF" ]; then
+            echo "apps/desktop/package.json is v$PKG but tauri.conf.json is v$CONF — run 'bun run bump' rather than hand-editing."
+            exit 1
+          fi
+          if [ "v$PKG" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match the repo version v$PKG"
             exit 1
           fi
 
-      # v0.15.2: this used to re-run typecheck/lint/tests directly (~9m21s),
-      # duplicating ci.yml's ts-desktop/ts-mobile/rust jobs on the SAME commit —
-      # the normal flow here pushes the commit and its tag together, so ci.yml is
-      # already running (or done) for this SHA by the time this job starts.
-      # Confirmed with user: the wait path below is the norm, not the exception.
-      # Only a tag pushed onto an old commit that never triggered ci.yml (no
-      # matching check runs found) falls back to running the checks inline.
-      - name: Check for a CI run on this commit
+      # The normal flow pushes the commit and its tag together, so ci.yml is
+      # already running (or done) for this SHA by the time this job starts. This
+      # counts the check runs that prove it started.
+      - name: Find this commit's CI run
         id: ci_run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
-            --jq '[.check_runs[] | select(.name == "ts-desktop" or .name == "ts-mobile" or (.name | startswith("cargo test")))] | length')
+            --jq '[.check_runs[] | select(.name | startswith("Desktop typecheck") or startswith("Mobile typecheck") or startswith("cargo test"))] | length')
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+
+      # Refused, not run inline. This step used to fall back to running
+      # typecheck/lint/desktop-tests/jest here — but that fallback can only run the
+      # Linux-able layer: not `cargo test` (Windows-only, `ort`'s directml feature)
+      # and not the mobile build. It therefore reported a release as checked while
+      # the entire Rust core went untested, which is worse than refusing.
+      - name: Refuse a tag whose commit never ran CI
+        if: steps.ci_run.outputs.count == '0'
+        run: |
+          echo "No CI run on ${GITHUB_SHA}. Push the commit to main first, let ci.yml start, then push the tag."
+          echo "'bun run release --git <version>' does this in the right order."
+          exit 1
 
       - name: Wait for CI to pass on this commit
         if: steps.ci_run.outputs.count != '0'
-        timeout-minutes: 25
-        # Pinned to v1.8.1. No check-name/check-regexp given -> waits for every
-        # check on this ref except this job itself (running-workflow-name must
-        # match this job's id, since it has no `name:` override).
+        timeout-minutes: 60
+        # Pinned to v1.8.1.
         uses: lewagon/wait-on-check-action@1d57e2c51a58d812d2765e036a028b6bdb5a6154 # v1.8.1
         with:
           ref: ${{ github.sha }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           wait-interval: 30
-          running-workflow-name: preflight
+          # The job's `name:`, not its id — the action skips the check whose name
+          # matches this exactly. Keep the two in step or this job waits on itself
+          # until the step times out.
+          running-workflow-name: Verify the tag and wait for CI
+          # This workflow's own jobs. Without them listed, this job waits on the
+          # very jobs that `needs:` it — they are queued check runs on the same
+          # commit — and deadlocks until the timeout. They also stay `skipped` on a
+          # commit whose tag failed, and a skipped check is not a success, so every
+          # later tag on that commit would refuse forever.
+          #
+          # This list is comma-separated, which is why no job below is allowed a
+          # comma in its `name:` — one would split into two names that match
+          # nothing, and the deadlock would come back silently.
+          ignore-checks: Build Windows installer,Build macOS app (Apple Silicon ad-hoc signed),Build Android release APK,Publish the GitHub release,Publish the OTA update (EAS)
           allowed-conclusions: success
-
-      - name: No CI run found for this commit — run checks inline
-        if: steps.ci_run.outputs.count == '0'
-        run: |
-          bun run typecheck
-          bun run lint:ts
-          bun --cwd apps/desktop test
-          cd apps/mobile && bunx jest --silent
 
   build-desktop:
     name: Build Windows installer
     needs: preflight
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - uses: dtolnay/rust-toolchain@stable
+      # In step with rust-toolchain.toml and ci.yml.
+      - uses: dtolnay/rust-toolchain@1.96.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
-          # Shared with ci.yml's rust job's cache (same key there) so this tag
-          # build restores what main already warmed — GitHub only exposes
-          # default-branch caches to tag refs, so a tag-scoped save would never
-          # help the next tag. debug (ci.yml) vs release (this tauri build)
-          # profiles differ, so this mainly warms the registry + dependency
-          # build, not the final release-profile artifacts.
-          shared-key: rust-desktop
-      - uses: actions/cache@v4
+          # ci.yml's `rust-test` job saves this key on main, and GitHub only
+          # exposes default-branch caches to tag refs — so reading it here is the
+          # only way a tag build starts warm at all. `save-if: false` because a
+          # tag-scoped save is never visible to anything: it would evict main's
+          # entry from the repo's cache budget and warm nothing.
+          #
+          # That job is a debug build and this is a release one, so what carries
+          # over is the fetched registry and dependency sources, not compiled
+          # release artefacts.
+          shared-key: rust-desktop-test
+          save-if: false
+      - uses: actions/cache@v6
         with:
           path: ~\.bun\install\cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
       # v0.15.2: cargo test --lib + clippy dropped here — preflight now waits on
-      # ci.yml's rust job, which already ran both against this exact commit
-      # (build-desktop can't even start until preflight, hence that job, is
-      # green). Re-running them is pure duplication (8m02s cold test + clippy)
-      # for zero added safety. Rely on ci.yml's clippy instead.
+      # ci.yml's rust-test and rust-clippy jobs, which already ran both against
+      # this exact commit (build-desktop can't even start until preflight, hence
+      # those jobs, is green). Re-running them is pure duplication for zero added
+      # safety.
       # ADR-0018: the signing key + password sign the NSIS installer so the
       # auto-updater can verify it against the pubkey in tauri.conf.json.
       # createUpdaterArtifacts (tauri.conf.json) makes this emit the `.sig` too.
@@ -107,12 +144,24 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      # `sha256sum` format, two spaces, so `sha256sum -c SHA256SUMS.txt` verifies a
+      # download directly. The `.sig` answers "did we sign this"; the sum answers
+      # "did the bytes survive the download", which is a different question and the
+      # only one a person can check by hand. Same file `bun run release --local`
+      # writes into releases/v<version>/.
+      - name: Record the installer hash
+        shell: bash
+        run: |
+          cd apps/desktop/src-tauri/target/release/bundle/nsis
+          for f in *-setup.exe; do sha256sum "$f"; done > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-nsis
           path: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
             apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            apps/desktop/src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
 
   # Best-effort, experimental macOS (Apple Silicon) add-on. Deliberately NOT
   # gating the release: continue-on-error means a Mac build failure reports as
@@ -124,17 +173,21 @@ jobs:
   # "-"), which is the minimum Apple Silicon needs to launch at all — end users
   # still must right-click -> Open on first run to get past Gatekeeper.
   build-desktop-mac:
-    name: Build macOS app (Apple Silicon, ad-hoc signed)
+    # No comma in this name on purpose — preflight's `ignore-checks` is a
+    # comma-separated list and one here would split it into two names that match
+    # no job at all.
+    name: Build macOS app (Apple Silicon ad-hoc signed)
     needs: preflight
     # macos-latest is Apple-Silicon (aarch64) now that GitHub deprecated the
     # Intel macos runners; the build below pins the aarch64-apple-darwin target
     # explicitly regardless, so this stays aarch64-only even if that shifts.
     runs-on: macos-latest
+    timeout-minutes: 90
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.96.1
         with:
           # The runner's host toolchain is already aarch64-apple-darwin, but
           # pin it explicitly so `--target aarch64-apple-darwin` never misses.
@@ -145,7 +198,7 @@ jobs:
           # Own key (no ci.yml mac job warms a shared one); rust-cache already
           # scopes by runner OS/arch so this can't collide with build-desktop.
           shared-key: rust-desktop-mac
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -159,14 +212,23 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Its own filename: `merge-multiple: true` flattens every artifact into one
+      # directory, and three jobs each writing `SHA256SUMS.txt` would overwrite
+      # each other there.
+      - name: Record the disk image hash
+        run: |
+          cd apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg
+          for f in *.dmg; do shasum -a 256 "$f"; done > SHA256SUMS-macos.txt
+          cat SHA256SUMS-macos.txt
       # .dmg is the first-install download; .app.tar.gz(+.sig) is the updater
       # artifact publish wires into latest.json's darwin-aarch64 entry.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-dmg-mac
           if-no-files-found: warn
           path: |
             apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/SHA256SUMS-macos.txt
             apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
             apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
 
@@ -174,8 +236,9 @@ jobs:
     name: Build Android release APK
     needs: preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Android native builds (NDK + llama.rn/whisper.rn .so libs) exhaust the
       # ~14GB free on ubuntu-latest. Drop unused preinstalled toolchains first.
       - name: Free up runner disk space
@@ -183,6 +246,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: oven-sh/setup-bun@v2
+      # setup-java and setup-gradle stay at v4 while everything else moved up
+      # (checkout v7, cache v6, upload/download-artifact v7/v8, gh-release v3).
+      # Not an oversight: those bumps match versions takyon already runs green,
+      # and takyon has no Android job, so nothing here has been seen working at a
+      # newer major. Bump them on their own, where a failure is unambiguous.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -193,7 +261,7 @@ jobs:
       # bun global install cache: speeds `bun install` by reusing downloaded
       # packages. (Not node_modules itself — workspace layout makes a partial
       # node_modules restore under --frozen-lockfile risky.)
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -211,7 +279,7 @@ jobs:
       # exist until install runs, and restoring into node_modules/<pkg>/android
       # before the fresh package is unpacked there risks bun's install
       # overwriting/clobbering the just-restored .cxx dir.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             apps/mobile/node_modules/llama.rn/android/.cxx
@@ -255,22 +323,37 @@ jobs:
         run: |
           APK_DIR=apps/mobile/android/app/build/outputs/apk/release
           cp "$APK_DIR/app-release.apk" "$APK_DIR/Tesseract_${GITHUB_REF_NAME#v}_android.apk"
-      - uses: actions/upload-artifact@v4
+      # A sideloaded APK has no store to vouch for it, so the sum is the only
+      # thing a person can check before installing.
+      - name: Record the APK hash
+        run: |
+          cd apps/mobile/android/app/build/outputs/apk/release
+          sha256sum Tesseract_*_android.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
-          path: apps/mobile/android/app/build/outputs/apk/release/Tesseract_*_android.apk
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/Tesseract_*_android.apk
+            apps/mobile/android/app/build/outputs/apk/release/SHA256SUMS-android.txt
 
   publish:
+    name: Publish the GitHub release
     # build-desktop-mac is continue-on-error, so a failed Mac build still
     # reports success here and never blocks the release; when it does produce
     # artifacts, the latest.json step below picks up its darwin-aarch64 entry.
     needs: [build-desktop, build-desktop-mac, build-mobile]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The one job that writes: it creates the release.
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
           path: dist
+      - run: ls -la dist
       # ADR-0018: build the Tauri updater manifest the desktop app polls at
       # releases/latest/download/latest.json. tauri build emits the installer +
       # its detached `.sig`, but not this manifest — assemble it from the sig and
@@ -312,21 +395,35 @@ jobs:
           }
           EOF
           cat dist/latest.json
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
+          # Says what each checksum file covers, so a person can verify a download
+          # without reading the workflow. The macOS line is only true when that
+          # best-effort job produced anything; it costs nothing when it did not.
+          body: |
+            Verify a download against its checksum file:
+
+            - Windows installer — `sha256sum -c SHA256SUMS.txt`
+            - Android APK — `sha256sum -c SHA256SUMS-android.txt`
+            - macOS disk image, when present — `shasum -a 256 -c SHA256SUMS-macos.txt`
+
+            `latest.json` and the `.sig` files are the in-app updater's manifest
+            and signatures (ADR-0018), not something to download by hand.
 
   # ADR-0018: publish the JS bundle as an EAS Update so existing installs on the
   # SAME native runtime get the change without reinstalling the APK. Runs only
   # after the GitHub Release publishes (both builds passed). Non-fatal — the core
   # release is already out; a missing EXPO_TOKEN or channel just skips OTA.
   publish-ota:
+    name: Publish the OTA update (EAS)
     needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # --platform android only: the app ships Android-only (iOS is far-future,

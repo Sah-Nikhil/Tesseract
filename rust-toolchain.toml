@@ -1,0 +1,19 @@
+# One Rust for this machine and every CI job.
+#
+# `lint:rust` runs clippy with `-D warnings`, so an unpinned toolchain lets a new
+# Rust release fail CI with no commit behind it — a lint that did not exist
+# yesterday is not a regression in this repo. `dtolnay/rust-toolchain@stable` in
+# the workflows had exactly that shape.
+#
+# 1.96.1 is the version this tree is known to build and lint clean under (it is
+# what `stable` resolved to on the dev machine when this file was written).
+# Bumping it is a deliberate act, not a drive-by: change the channel here AND the
+# `dtolnay/rust-toolchain@` refs in .github/workflows/ci.yml and release.yml
+# together, then run `bun run lint:rust` and `bun run test:rust` before pushing.
+#
+# rustfmt is listed so `cargo fmt` is available locally, NOT because formatting is
+# gated — the Rust tree is not currently `cargo fmt --check` clean and reformatting
+# it is its own change.
+[toolchain]
+channel = "1.96.1"
+components = ["clippy", "rustfmt"]
