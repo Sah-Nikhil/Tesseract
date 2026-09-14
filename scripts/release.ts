@@ -33,6 +33,7 @@ import {
   parseReleaseArgs,
   preflight,
   runInherit,
+  writeChecksum,
   type ReleaseArgs,
 } from "./lib/release-utils";
 

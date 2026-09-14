@@ -1,0 +1,35 @@
+{
+  // `scripts/` was in no typecheck and no lint. That is how `release --all`
+  // shipped a call to `writeChecksum` with no import for it: bun strips types at
+  // runtime, so nothing failed until the line actually ran — which it does only
+  // after a 20-40 minute local build, one step before the tag. A ReferenceError
+  // that any typechecker sees for free cost a full release run to discover.
+  //
+  // The awkward part is `typeRoots`. These scripts run under bun and need
+  // @types/bun, but the root node_modules holds only eslint and typescript-eslint
+  // — every real dependency lives under a workspace — so automatic type inclusion
+  // from here finds nothing. Pointing at the desktop workspace's @types is what
+  // makes this work with no new root dependency and no lockfile change.
+  //
+  // The cleaner shape is takyon's: `typescript` and `@types/bun` in the root
+  // devDependencies, then plain automatic inclusion. That needs a `bun install`
+  // and a lockfile commit; do it that way if the root ever grows real deps, and
+  // delete `typeRoots` when you do.
+  //
+  // `types: ["bun"]` is deliberate and not the same trap as apps/desktop's: there
+  // is no React here, nothing else to auto-include, and naming it explicitly is
+  // what makes `bun:test`, `Bun.spawnSync` and `import.meta.dir` resolve.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "typeRoots": ["./apps/desktop/node_modules/@types"],
+    "types": ["bun"],
+    "lib": ["ES2022"],
+    // These scripts are bun-run, never bundled, and import each other by
+    // extensionless relative path.
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true
+  },
+  "include": ["scripts"]
+}
