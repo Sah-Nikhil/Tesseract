@@ -84,6 +84,13 @@ jobs:
       # never runs by default, which is how a whole layer stays invisible for weeks.
       - if: success() || failure()
         run: bun run --filter=@tesseract/desktop lint
+      # `scripts/` was in no typecheck at all until v0.27.1, which is how
+      # `release.ts` shipped a call with no import for it: bun strips types at
+      # runtime, so it surfaced as a ReferenceError after a 20-40 minute local
+      # build, one step before the tag. Cheap, and it runs here because the
+      # release scripts are the least-exercised code in the repo.
+      - if: success() || failure()
+        run: bun run typecheck:scripts
       - if: success() || failure()
         run: bun run --filter=@tesseract/shared lint
       # Raw test command, not `bun run test` — that wrapper appends failures to

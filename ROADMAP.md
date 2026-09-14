@@ -3241,6 +3241,36 @@ it. Two counters unchanged; nothing here ships in a build by itself.
   byte must carry a BOM, and `release.ts` must spawn `pwsh` and never bare
   `powershell`. Both scripts now parse under 5.1 *and* 7, though `--all` still
   pins 7
+
+### `scripts/` joins the typecheck, one release too late
+
+- [x] **`release --all 0.10.1` built everything and then crashed on
+  `ReferenceError: writeChecksum is not defined`** — the function was called in
+  `localRehearsal` and never added to the import list. bun strips types at
+  runtime, so nothing complained until that line actually executed, which happens
+  **after** the 20-40 minute local build and one step before the tag. The
+  artefacts were all correct; only the tag was missing
+- [x] **The cause was a gap this phase opened and then declined to close.**
+  `tsconfig.scripts.json` was written during the original port, found to need
+  `typescript` and `@types/bun` as root devDependencies, and deleted rather than
+  touch the lockfile — with the gap recorded as a known omission. Two releases
+  later it cost a full `--all` run. A typechecker sees `TS2304: Cannot find name
+  'writeChecksum'` in seconds, and **that was verified by deleting the import
+  again and watching it fail**
+- [x] **`bun run typecheck:scripts` now exists** and is part of the root
+  `typecheck`, so it gates preflight and CI alike. It runs `tsc` out of the
+  desktop workspace and points `typeRoots` at that workspace's `@types`: the root
+  `node_modules` holds only eslint and typescript-eslint, so automatic inclusion
+  from the repo root finds nothing at all. Ugly, deliberate, and documented in the
+  file — **it needs no new dependency and no lockfile change**, which is what made
+  it possible to add without another install
+- [x] **The cleaner shape is takyon's** — `typescript` and `@types/bun` in the
+  root devDependencies and plain automatic inclusion. Worth switching to the next
+  time the root grows real dependencies; `typeRoots` goes away in the same edit
+- [x] **Second time `--all` failed after the push and before the tag, and both
+  times that was the design working.** Bump committed and pushed, no tag, nothing
+  published, artefacts intact on disk — recoverable with two commands. The ordering
+  is the only reason neither failure cost a published release
 ### Verification
 
 `typecheck`, `lint`, `tokens:check`, `brand:check` green; the suite green at **cargo
