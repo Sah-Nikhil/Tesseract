@@ -1,12 +1,12 @@
-# Errors_Test.md
+# docs/records/Errors_Test.md
 
 Append-only log of automated test failures, written by `bun run test`
 (scripts/run-tests.ts). Newest run at the bottom. Tick a box once the failure
-is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;
+is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past entries;
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-09-14T19:59:11.640Z — 840/840 passed, 0 failed
+**Last run:** 2026-09-15T06:46:00.590Z — 840/840 passed, 0 failed
 **Last run:** 2026-08-05T14:31:37.212Z — 589/589 passed, 0 failed
 
 ---

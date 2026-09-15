@@ -1,4 +1,6 @@
-# Desktop app is Tauri, not Electron or fully native; Rust core stays thin
+# 0010 — Desktop app is Tauri, not Electron or fully native; Rust core stays thin
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 The desktop app is built with Tauri: a React/TypeScript frontend (reusing/forking Excalidraw for the Canvas) wrapped in Tauri's native shell, which uses the OS's own webview instead of bundling Chromium. This was chosen over Electron primarily for RAM/disk footprint — the laptop already carries local LLM inference (ADR-0008) on top of the UI, and 16GB of system RAM is a real constraint (ADR-0009), so avoiding an extra bundled Chromium+Node runtime matters more here than in a typical app. It was chosen over a fully native app (and over a plain unwrapped web app) because OS-level integration is required regardless — a system tray/background worker indicator, and detecting external-drive connection for backup (ADR-0009) — and because Excalidraw's canvas is a mature, MIT-licensed, React-based library not worth reimplementing from scratch in a native toolkit.
 

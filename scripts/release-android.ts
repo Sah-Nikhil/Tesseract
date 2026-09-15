@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Builds the signed Android release APK (local Gradle, no EAS) and copies it into
-// releases/v{version}/. See git-release.md for one-time keystore setup and the
+// releases/v{version}/. See docs/ops/git-release.md for one-time keystore setup and the
 // full release flow.
 //
 // Usage: bun run release:android [--skip-preflight] [--allow-debug-signing]
@@ -19,7 +19,7 @@ const keystorePropsPath = join(ROOT, "apps/mobile/android/keystore.properties");
 if (!existsSync(keystorePropsPath) && !allowDebugSigning) {
   console.error(
     "apps/mobile/android/keystore.properties not found — release build would be DEBUG-signed (not distributable).\n" +
-      "See git-release.md to generate a release keystore, or pass --allow-debug-signing to build anyway.",
+      "See docs/ops/git-release.md to generate a release keystore, or pass --allow-debug-signing to build anyway.",
   );
   process.exit(1);
 }

@@ -564,7 +564,7 @@ const targets: Target[] = [
   // expo-splash-screen entry points at, so a future `prebuild --clean` reproduces
   // this instead of restoring Expo's white placeholder; `res/` is what the
   // committed, hand-patched android/ project actually builds. Generating both is
-  // what stops them drifting (git-release.md's Gotchas).
+  // what stops them drifting (docs/ops/git-release.md's Gotchas).
   ...(
     [
       ['light', GLYPH_LIGHT, `${SPLASH}/splashscreen_logo.xml`, `${RES}/drawable/splashscreen_logo.xml`],

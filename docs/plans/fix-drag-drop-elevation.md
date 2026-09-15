@@ -1,6 +1,6 @@
 # Fix: drag-and-drop onto the Inbox never fires
 
-> One-off bugfix plan (2026-07-08), companion to `KNOWN_ISSUES.md` (v0.3 drag-drop row). Not a version plan — kept here because it's standalone and agent-executable like the rest of `docs/plans/`.
+> One-off bugfix plan (2026-07-08), companion to `docs/records/KNOWN_ISSUES.md` (v0.3 drag-drop row). Not a version plan — kept here because it's standalone and agent-executable like the rest of `docs/plans/`.
 
 ## Context
 
@@ -24,12 +24,12 @@ The bug hunt exposed two silent-failure holes to close so the *next* issue is di
 - Keep `getCurrentWebviewWindow()` (valid per the matcher — no churn back).
 
 ### 3. Docs
-- **`KNOWN_ISSUES.md`** (v0.3 drag-drop row + cross-version map): rewrite the resolution — real root cause is admin-elevation UIPI blocking; note the target-kind theory was disproven with source evidence; status ✅ pending user re-test from a non-admin terminal.
-- **`user_test.md`** troubleshooting table: add row — "Dragging files shows 🚫 and nothing happens → you're running the app elevated; Windows blocks drag-drop from normal Explorer into admin apps. Run `bun run dev` from a regular terminal."
+- **`docs/records/KNOWN_ISSUES.md`** (v0.3 drag-drop row + cross-version map): rewrite the resolution — real root cause is admin-elevation UIPI blocking; note the target-kind theory was disproven with source evidence; status ✅ pending user re-test from a non-admin terminal.
+- **`docs/records/user_test.md`** troubleshooting table: add row — "Dragging files shows 🚫 and nothing happens → you're running the app elevated; Windows blocks drag-drop from normal Explorer into admin apps. Run `bun run dev` from a regular terminal."
 
 ## Files
 - `apps/desktop/src/screens/Board.tsx` — hardening (§2)
-- `KNOWN_ISSUES.md`, `user_test.md` — docs (§3)
+- `docs/records/KNOWN_ISSUES.md`, `docs/records/user_test.md` — docs (§3)
 
 No Rust/config changes. `dragDropEnabled: true` stays.
 

@@ -42,7 +42,7 @@ pub(crate) fn with_tags(conn: &Connection, objects: Vec<TesseractObject>) -> rus
 }
 
 /// v0.11 D11 amendment: shared by the desktop IPC command and `GET /tags` (added
-/// past v0.10's original contract — see KNOWN_ISSUES.md §v0.10/§v0.11).
+/// past v0.10's original contract — see docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
 pub(crate) fn list_tags_core(conn: &Connection) -> Result<Vec<Tag>, String> {
     let mut stmt = conn
         .prepare("SELECT id, name FROM tags ORDER BY name")

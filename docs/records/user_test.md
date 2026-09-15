@@ -1,6 +1,6 @@
 # Tesseract — Desktop Verification Checklist
 
-What to click through and check on the **desktop** app, phase by phase. For install/run/test *commands*, see [`run.md`](./run.md) — this doc is checklist-only. For the **mobile** app, see [`mobile_test.md`](./mobile_test.md) (needs a paired, running desktop — v0.10/§v0.10 below — to be useful at all).
+What to click through and check on the **desktop** app, phase by phase. For install/run/test *commands*, see [`docs/ops/run.md`](../ops/run.md) — this doc is checklist-only. For the **mobile** app, see [`docs/records/mobile_test.md`](../records/mobile_test.md) (needs a paired, running desktop — v0.10/§v0.10 below — to be useful at all).
 
 **Current state:** the last full *numbered* UI phase is **v0.10** (on top of v0.9 Search & Timeline, v0.8 Filing System, v0.8.5 Trash, v0.7/v0.7.5 Insights + SigLIP2), but a run of interstitials has landed on top of it and each has its own section below: the post-v0.12 **UI overhaul** (theme/shadcn/Geist/lucide), **v0.14.5** (AI storage location), **v0.15.3** (box auto-grow + auto-file on create), **v0.16** (keyboard shortcuts, global paste-to-Inbox, undo) and **v0.16.1** (voice-memo titles, duration, audio playback). v0.12 itself added small, no-new-UI backend changes (§v0.12) for the mobile voice-memo pipeline. **v0.17 (Custom Canvas) is only partly built** — the Inbox was refactored onto a shared `<CanvasSurface>` and a schema migration landed, but the Custom Canvas screen itself does not exist yet (§v0.17). Canvas connector arrows are still **deferred**, not built (§v0.6).
 
@@ -52,7 +52,7 @@ The app opens on the **Inbox**: a custom pan/zoom DOM board (not Excalidraw — 
 
 ## v0.4 — Sync
 
-**Setup:** `llama-server` binary + EmbeddingGemma model — see [`run.md` §3](./run.md#3-ai-model-setup-desktop--one-time-needed-for-syncgenerativecaptioningimage-embedding). Settings (⚙️) should show ✓ under "Text embedding" before testing.
+**Setup:** `llama-server` binary + EmbeddingGemma model — see [`docs/ops/run.md` §3](../ops/run.md#3-ai-model-setup-desktop--one-time-needed-for-syncgenerativecaptioningimage-embedding). Settings (⚙️) should show ✓ under "Text embedding" before testing.
 
 Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust snippets) plus 3 you manually drag into a box named "Keep" (pinned):
 
@@ -73,7 +73,7 @@ Placeholder names ("Cluster 1"…) only appear without the generative model (v0.
 
 ## v0.5 — Generative layer
 
-**Setup:** Settings (⚙️) is a model manager — download Generative (Qwen3-8B) and Captioning (SmolVLM2) there; see `run.md` §3. Downloads resume if interrupted. A queue counter shows pending enrichment jobs (first launch queues the whole existing corpus).
+**Setup:** Settings (⚙️) is a model manager — download Generative (Qwen3-8B) and Captioning (SmolVLM2) there; see `docs/ops/run.md` §3. Downloads resume if interrupted. A queue counter shows pending enrichment jobs (first launch queues the whole existing corpus).
 
 - [ ] **Titles/summaries**: let the queue drain → every Object gets `ai_title`+`ai_summary` in the DB; your own note titles are never overwritten.
 - [ ] **Captions**: an image Object's `content` fills with a description + legible text, gains a text embedding → clusters with related text in Sync.
@@ -193,7 +193,7 @@ No migration, no model. No phone existed yet when this shipped — the phone is 
 
 **Setup:** Settings → **Phone sync** → enable → note the port (default `7414`), QR code, both addresses (Tailscale + LAN). First enable may trigger a Windows Firewall prompt — allow it. Get the token from `%APPDATA%\com.v3sper.tesseract\config.json`'s `apiToken` field.
 
-- [ ] **API smoke test** (`run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
+- [ ] **API smoke test** (`docs/ops/run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
 - [ ] **Firewall self-test**: `http://localhost:7414/health` in a browser shows a 401 JSON body (confirms the port is listening).
 - [ ] **QR renders** as a real scannable code with a Tailscale address (`100.x.x.x`, if running) and a LAN address (`192.168.x.x`/`10.x.x.x`) — a missing Tailscale install should show its "(not detected)" placeholder, not an error.
 - [ ] **Re-pair**: token changes in `config.json`; the smoke-test script with the *old* token now 401s.
@@ -209,11 +209,11 @@ No migration, no model. No phone existed yet when this shipped — the phone is 
 
 ## v0.12 — Voice Memo pipeline (desktop-side changes only)
 
-No new UI, no migration. Almost all of v0.12 is on the phone (`mobile_test.md`'s Voice Memo pipeline section) — this covers the three small desktop changes that make the round trip land correctly. All three already have unit coverage (`cargo test --lib v0_12`, 5 tests: the upsert guard, the draft-tag apply, `enqueue_enrichment`'s rerun/skip, `normalize_tag`); this is the live-corpus version of the same checks.
+No new UI, no migration. Almost all of v0.12 is on the phone (`docs/records/mobile_test.md`'s Voice Memo pipeline section) — this covers the three small desktop changes that make the round trip land correctly. All three already have unit coverage (`cargo test --lib v0_12`, 5 tests: the upsert guard, the draft-tag apply, `enqueue_enrichment`'s rerun/skip, `normalize_tag`); this is the live-corpus version of the same checks.
 
 **Setup:** none beyond v0.4/v0.5's models — a mobile-drafted voice memo goes through the exact same `title_summary` job and `suggest_tags_pass` step as any other Object.
 
-Needs a paired phone that's recorded at least one voice memo (`mobile_test.md`'s Voice Memo pipeline section):
+Needs a paired phone that's recorded at least one voice memo (`docs/records/mobile_test.md`'s Voice Memo pipeline section):
 
 - [ ] **Draft arrives**: after the phone's first sync push, the memo shows on the Inbox with whatever draft title/tags the phone's on-device Qwen3 produced — don't wait for a Sync click.
 - [ ] **Re-enrichment fires despite an existing title**: `ai_title`/`ai_summary` update again once the queue drains (the 8B model re-running) — the one case where a non-null `ai_title` still gets a fresh `title_summary` job.
@@ -222,7 +222,7 @@ Needs a paired phone that's recorded at least one voice memo (`mobile_test.md`'s
 - [ ] **A stale re-push can't undo it**: if the phone re-sends the same memo later, its already-`desktop`-refined fields/tags are unaffected.
 - [ ] **Manual tag edit still pins normally**: edit tags on the memo before the next Sync pass → pins (ADR-0002), Sync's replacement step leaves it alone from then on.
 
-**Unverified beyond the standing disclaimer:** the entire phone→desktop round trip above — no Android device was attached while building v0.11/v0.12 (see `KNOWN_ISSUES.md` §v0.11/§v0.12).
+**Unverified beyond the standing disclaimer:** the entire phone→desktop round trip above — no Android device was attached while building v0.11/v0.12 (see `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12).
 
 ---
 
@@ -260,7 +260,7 @@ Canvas connector arrows (deferred, §v0.6), `collection_suggestion` insights (ki
 
 ## UI overhaul (post-v0.12) — theme, shadcn primitives, fonts, icons
 
-Run everything below **twice — once in Dark, once in Light** (Settings → Appearance), plus the System checks at the end. This is the full manual pass for the visual overhaul (KNOWN_ISSUES.md § "UI overhaul"); nothing here was clickable in the environment it was built in.
+Run everything below **twice — once in Dark, once in Light** (Settings → Appearance), plus the System checks at the end. This is the full manual pass for the visual overhaul (docs/records/KNOWN_ISSUES.md § "UI overhaul"); nothing here was clickable in the environment it was built in.
 
 1. **Cold start / no flash:** quit fully, set Windows to dark mode, relaunch — the window must come up dark immediately (no white flash before the UI paints). Repeat with Windows in light mode.
 2. **Appearance toggle:** Settings → Appearance — Dark / Light / System pills apply instantly, persist across an app restart (stored in `config.json`, mirrored to localStorage).
@@ -1749,7 +1749,7 @@ code, Local network fallback — plus Port at the bottom.
    naming the device list, and **no approval dialog may appear on the desktop**.
 8. **Revoke is surgical.** With two devices paired (raise the cap to 2), revoke one. It stays in
    the list, struck through, marked revoked. The other device must keep syncing. The revoked one
-   must land on its pairing screen with an explanation — check `mobile_test.md` § v0.21 step 4.
+   must land on its pairing screen with an explanation — check `docs/records/mobile_test.md` § v0.21 step 4.
 9. **Lowering the cap revokes nothing.** With 2 devices live, set Maximum devices to 1. Both must
    keep syncing; only the *next* pairing is refused.
 10. **Tray path (D8).** Enable close-to-tray, ✕ the window so only the tray icon remains. Scan a
@@ -2245,7 +2245,7 @@ phone should reconnect within its backoff (~15s), but that path has no test.
 ## v0.26 — a voice memo is called "Voice memo" (2026-09-15, desktop)
 
 The desktop's share of v0.26 is one line of `titleFor`. Everything else in the phase is
-on the phone; `mobile_test.md` § v0.26 is the real checklist and this is the other half
+on the phone; `docs/records/mobile_test.md` § v0.26 is the real checklist and this is the other half
 of its step 4.
 
 1. **Find an untranscribed voice memo on the Canvas or in the Inbox** — one that
@@ -2266,5 +2266,5 @@ of its step 4.
 
 Whether any memo ever gets transcribed. The desktop has no whisper binary and no audio
 slot at all — transcription runs on the phone, which is the entire subject of
-`mobile_test.md` § v0.26. What you can check here is that an untranscribed memo stops
+`docs/records/mobile_test.md` § v0.26. What you can check here is that an untranscribed memo stops
 looking like corrupt data while it waits.

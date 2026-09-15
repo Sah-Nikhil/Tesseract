@@ -94,7 +94,7 @@ jobs:
       - if: success() || failure()
         run: bun run --filter=@tesseract/shared lint
       # Raw test command, not `bun run test` — that wrapper appends failures to
-      # Errors_Test.md for local triage, which isn't the right shape for CI logs.
+      # docs/records/Errors_Test.md for local triage, which isn't the right shape for CI logs.
       # Matches the root `test:ts` script's scope (desktop + packages/shared +
       # scripts, the last for the release-argument parser).
       - if: success() || failure()

@@ -1,5 +1,5 @@
 // Shared helpers for the local release scripts (release.ts, release-desktop.ts,
-// release-android.ts). See release-flow.md for the two flows and git-release.md
+// release-android.ts). See docs/ops/release-flow.md for the two flows and docs/ops/git-release.md
 // for the one-time secrets setup.
 
 import { createHash } from "node:crypto";
@@ -65,7 +65,7 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
     /*
       Off by default on Windows, and this is not caution: a local Windows
       `assembleRelease` is *known impossible* — the CMake object-path limit and
-      lightningcss both wall it, with no local workaround (git-release.md, "Why
+      lightningcss both wall it, with no local workaround (docs/ops/git-release.md, "Why
       Android builds on CI"). The old `release-all.ts` ran it unconditionally and
       so could only ever fail on the machine it was written for. WSL2 and CI both
       report a non-Windows platform, and inside WSL2 this is exactly the right
@@ -137,7 +137,7 @@ export function preflight(skip: boolean) {
     console.log(`\nPreflight: bun run ${step} ...\n`);
     const code = runInherit(["bun", "run", step], ROOT);
     if (code !== 0) {
-      const hint = step === "test" ? " — see Errors_Test.md" : "";
+      const hint = step === "test" ? " — see docs/records/Errors_Test.md" : "";
       console.error(`\n${step} failed (exit ${code})${hint}. Nothing was built, committed or pushed.`);
       process.exit(code);
     }

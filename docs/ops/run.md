@@ -1,6 +1,6 @@
 # Run — command reference (desktop + mobile)
 
-Every command needed to install, run, build, and test Tesseract. This is the "just tell me the command" doc — for *what to click and check once it's running*, see [`user_test.md`](./user_test.md) (desktop) and [`mobile_test.md`](./mobile_test.md) (mobile).
+Every command needed to install, run, build, and test Tesseract. This is the "just tell me the command" doc — for *what to click and check once it's running*, see [`docs/records/user_test.md`](../records/user_test.md) (desktop) and [`docs/records/mobile_test.md`](../records/mobile_test.md) (mobile).
 
 ---
 
@@ -110,7 +110,7 @@ cd apps/desktop/src-tauri
 cargo test --lib v0_7_        # only v0.7's Rust tests
 ```
 
-**Never run bare `bun test`, `cargo test`, or `jest`** — they skip the `Errors_Test.md` failure log. Always use `bun run test` (or the `test:*` variants above, which do call the right underlying tool). A failed run appends the test name/phase/error excerpt to repo-root `Errors_Test.md`; a clean run only updates its one-line status header.
+**Never run bare `bun test`, `cargo test`, or `jest`** — they skip the `docs/records/Errors_Test.md` failure log. Always use `bun run test` (or the `test:*` variants above, which do call the right underlying tool). A failed run appends the test name/phase/error excerpt to repo-root `docs/records/Errors_Test.md`; a clean run only updates its one-line status header.
 
 ### API smoke test (desktop's local HTTP surface, no phone needed)
 

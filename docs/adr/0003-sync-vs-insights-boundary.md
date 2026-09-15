@@ -1,4 +1,6 @@
-# Sync mutates, Insights only ever suggests
+# 0003 — Sync mutates, Insights only ever suggests
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 The "AI organizes my stuff" concept is split into two processes with a hard boundary. Sync is explicit and button-triggered, and is the only process allowed to mutate an Object's Primary Collection, Tags, or Collections. Insights (aka Nudges) runs continuously/in the background and only ever surfaces suggestions (duplicates, related Objects, "this belongs to Startup X") that the user must approve before anything actually changes.
 

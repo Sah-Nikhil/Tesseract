@@ -139,7 +139,7 @@ rows.push({
 // update applies" and only logs a warning (UpdatesController.kt:80).
 // replaceOnce's exactly-once contract is the guard: if a future `expo prebuild`
 // rewrites this key (or drops it), the bump fails loudly instead of shipping a
-// stale runtime version. See KNOWN_ISSUES.md § "OTA was inert from 2026-07-18".
+// stale runtime version. See docs/records/KNOWN_ISSUES.md § "OTA was inert from 2026-07-18".
 rows.push({
   file: "apps/mobile/android/app/src/main/AndroidManifest.xml",
   old: replaceOnce(

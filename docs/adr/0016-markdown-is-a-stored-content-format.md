@@ -1,4 +1,6 @@
-# Markdown is a stored content format, chosen per Note at creation
+# 0016 — Markdown is a stored content format, chosen per Note at creation
+
+**Status:** accepted (2026-07-17). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 IMPLEMENTATION_PLAN.md's schema section has stated since v0.1 that "Note editor content format: Tiptap (ProseMirror-based) ... its document is plain JSON that maps cleanly onto the `content` column" (line 237), and the canonical `objects` DDL documents `content` as "Note: Tiptap/ProseMirror JSON doc" (line 54) with no alternative. v0.13 amends this: a Note's body can now be stored as either format, and both are edited through the same Tiptap editor.
 

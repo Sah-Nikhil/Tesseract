@@ -127,7 +127,7 @@ async function runSyncRecorded(): Promise<SyncResult> {
   // it. Steps 1-3 swallow their failures by design (a failed push retries next
   // cycle), and for a full release that meant the phone displayed a downstream
   // `FOREIGN KEY constraint failed` while the `UNIQUE constraint failed: tags.name`
-  // that actually caused it was never written anywhere — see KNOWN_ISSUES.md
+  // that actually caused it was never written anywhere — see docs/records/KNOWN_ISSUES.md
   // § "Mobile sync wedged permanently on a re-created tag id". This string is the
   // only diagnostic the phone has.
   const errors: string[] = [];
@@ -173,7 +173,7 @@ async function runSyncRecorded(): Promise<SyncResult> {
  *     yet on a first sync, or after desktop filed a memo into a brand-new
  *     Collection; pulling+replacing these first means step 4's rows and Part A2's
  *     per-object tag links always resolve against vocabulary that's already
- *     there — this ordering is the actual fix for the FK crash (KNOWN_ISSUES.md
+ *     there — this ordering is the actual fix for the FK crash (docs/records/KNOWN_ISSUES.md
  *     §v0.15), not just an optimization. Tags-before-Collections vs. the reverse
  *     doesn't matter to each other, only that both precede step 4.
  *  4. Pull `/objects?since=cursor` (paginate on `nextCursor` while present) —
@@ -253,7 +253,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   }
 
   // 3. Tag vocabulary + Collections — MUST run before step 4's object pull (see
-  // the doc comment above; this ordering is the FK-crash fix, KNOWN_ISSUES.md §v0.15).
+  // the doc comment above; this ordering is the FK-crash fix, docs/records/KNOWN_ISSUES.md §v0.15).
   try {
     const tags = await api.listTags();
     await replaceTags(db, tags);

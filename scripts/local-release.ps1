@@ -4,9 +4,9 @@ the signed Android APK, assembles the updater manifest, and stops there — it n
 pushes a git tag and never publishes, so GitHub Actions (release.yml, tag-triggered
 only) never fires. Publish yourself with `gh release create` when you're ready.
 
-Prereqs (see local_release.md): version already bumped (`bun run bump <version>`)
+Prereqs (see docs/ops/local_release.md): version already bumped (`bun run bump <version>`)
 and committed/pushed to main; scripts/release.secrets.ps1 filled in (copy from
-release.secrets.example.ps1); WSL2 Ubuntu toolchain set up per KNOWN_ISSUES.md.
+release.secrets.example.ps1); WSL2 Ubuntu toolchain set up per docs/records/KNOWN_ISSUES.md.
 
 Usage:
   .\scripts\local-release.ps1 -Version 0.3.5
@@ -202,6 +202,6 @@ Write-Host @"
     releases\v$Version\latest.json ``
     --generate-notes
 
-Run the local_release.md §6 verification checklist before announcing.
+Run the docs/ops/local_release.md §6 verification checklist before announcing.
 Push the git tag later (or never) if/when you want release.yml to also run.
 "@

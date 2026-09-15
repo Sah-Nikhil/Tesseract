@@ -1,12 +1,12 @@
 # Tesseract Mobile — Verification Checklist
 
-What to click through and check on the Android app, phase by phase. For install/run/test *commands*, see [`run.md`](./run.md) — this doc is checklist-only.
+What to click through and check on the Android app, phase by phase. For install/run/test *commands*, see [`docs/ops/run.md`](../ops/run.md) — this doc is checklist-only.
 
 **Current state:** **v0.12 — Voice Memo pipeline end-to-end**, built against the desktop's v0.10 API (plus v0.12's small `POST /objects` amendment — see `IMPLEMENTATION_PLAN.md`). Code-complete and unit-tested at its pure-logic seams.
 
-> ⚠️ **Standing disclaimer:** everything compiles/typechecks/passes its unit tests, but **hardware-unverified** — no Android device or emulator was attached while building either v0.11 or v0.12 (see `KNOWN_ISSUES.md` §v0.11/§v0.12). Treat every unchecked box below as genuinely unverified until you check it yourself on a real device.
+> ⚠️ **Standing disclaimer:** everything compiles/typechecks/passes its unit tests, but **hardware-unverified** — no Android device or emulator was attached while building either v0.11 or v0.12 (see `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12). Treat every unchecked box below as genuinely unverified until you check it yourself on a real device.
 
-**Needs a paired, running desktop first** — `run.md` §2/§3 to get it running, `user_test.md` §v0.10 to enable + verify Phone sync.
+**Needs a paired, running desktop first** — `docs/ops/run.md` §2/§3 to get it running, `docs/records/user_test.md` §v0.10 to enable + verify Phone sync.
 
 ---
 
@@ -101,7 +101,7 @@ Settings → new "Appearance" section (above "Voice memo models") — System/Lig
 ## Trash / tombstone propagation
 
 - [ ] Desktop soft-delete of an already-synced note → next phone sync → disappears from Stream/Notes/Browse/Timeline/Search.
-- [ ] **Purge test** (desktop backdate trick, `user_test.md` §v0.8.5, or wait 15 days): once desktop hard-deletes + tombstones, the next phone sync hard-deletes the local row too, and any cached photo/audio file is also gone.
+- [ ] **Purge test** (desktop backdate trick, `docs/records/user_test.md` §v0.8.5, or wait 15 days): once desktop hard-deletes + tombstones, the next phone sync hard-deletes the local row too, and any cached photo/audio file is also gone.
 
 ---
 
@@ -123,11 +123,11 @@ Full script: `docs/plans/v0.12-voice-memo-pipeline.md` §8; this is the condense
 
 ## Automated test coverage (context for the checklist above)
 
-Mobile *is* unit-tested, but only at its pure-logic seams — `flattenTiptap`, `wrapPlainText`, `unsupportedContentReasons`, `bucketTimeline`, `uuidv7`'s byte layout, plus v0.12's `parseStage`/`nextStageOnFailure` (the pipeline's retry state machine) and `parseMold` (the mold-output JSON repair) — 39 tests, phase-tagged `v0_11 ...`/`v0_12 ...`. The DB layer (`op-sqlite`), API client, sync engine, and any module with a top-level native import (`transcription.ts`, `molding.ts`) are deliberately **not** unit-tested (native-bound, heavy mocking for shallow payoff) — that's what every checklist item above is for. Run them with `bun run test:mobile` (see `run.md` §4). Desktop's matching v0.12 changes (`upsert_object_core`'s mobile-draft guard, `enqueue_enrichment`'s mobile_draft re-run, `normalize_tag`) have their own tests: `cargo test --lib v0_12`.
+Mobile *is* unit-tested, but only at its pure-logic seams — `flattenTiptap`, `wrapPlainText`, `unsupportedContentReasons`, `bucketTimeline`, `uuidv7`'s byte layout, plus v0.12's `parseStage`/`nextStageOnFailure` (the pipeline's retry state machine) and `parseMold` (the mold-output JSON repair) — 39 tests, phase-tagged `v0_11 ...`/`v0_12 ...`. The DB layer (`op-sqlite`), API client, sync engine, and any module with a top-level native import (`transcription.ts`, `molding.ts`) are deliberately **not** unit-tested (native-bound, heavy mocking for shallow payoff) — that's what every checklist item above is for. Run them with `bun run test:mobile` (see `docs/ops/run.md` §4). Desktop's matching v0.12 changes (`upsert_object_core`'s mobile-draft guard, `enqueue_enrichment`'s mobile_draft re-run, `normalize_tag`) have their own tests: `cargo test --lib v0_12`.
 
 ## Troubleshooting
 
-See [`run.md` §6](./run.md#6-troubleshooting) for command-level issues (`expo run:android` can't find a device, prebuild/build slowness, etc.). Mobile-specific behavior:
+See [`docs/ops/run.md` §6](../ops/run.md#6-troubleshooting) for command-level issues (`expo run:android` can't find a device, prebuild/build slowness, etc.). Mobile-specific behavior:
 
 | Symptom | Cause / fix |
 |---|---|
@@ -244,7 +244,7 @@ thing being tested; a fresh install skips it entirely and proves nothing.
 
 **Known gap:** `MIGRATION_7` has **no automated coverage at all** — mobile's migration runner
 is `op-sqlite` (JSI-native, deliberately outside the jest suite), so only its desktop twin is
-tested. This checklist is the only check on it. See KNOWN_ISSUES.md § v0.17.
+tested. This checklist is the only check on it. See docs/records/KNOWN_ISSUES.md § v0.17.
 
 ---
 
@@ -460,7 +460,7 @@ amber = items waiting, last attempt was fine · green = all clear · grey = neve
 
 The phone reported `[op-sqlite] statement execution error: FOREIGN KEY constraint
 failed` on every sync attempt, with nothing waiting to upload. Cause and fix:
-`KNOWN_ISSUES.md` § "Mobile sync wedged permanently on a re-created tag id". Both
+`docs/records/KNOWN_ISSUES.md` § "Mobile sync wedged permanently on a re-created tag id". Both
 halves were reproduced and re-verified in real SQLite against this app's own
 migrations — **none of it has run on a phone.** The device stays broken until it
 runs a build containing the fix.
@@ -520,7 +520,7 @@ attached since v0.11, so this is the first time any of it has been seen.
 
 **Purge (the part that needs the backdate trick)**
 
-- [ ] Trash the memo again, then use `user_test.md` § v0.8.5's trick to backdate
+- [ ] Trash the memo again, then use `docs/records/user_test.md` § v0.8.5's trick to backdate
       `deleted_at` 16 days and let the desktop purge it (or "Delete now").
 - [ ] Phone → sync → the marker is **still there**, and the "In Trash — restore on
       desktop" line is **gone**. This is the case the whole `stream_tombstones` table
@@ -646,7 +646,7 @@ each — the fix is one shared function, but three screens call it.
 
 ## v0.21 — Pairing is a device, not a secret (ADR-0032)
 
-Phone half; pairs with `user_test.md` § v0.21. **Unverified** — no Android device has been attached
+Phone half; pairs with `docs/records/user_test.md` § v0.21. **Unverified** — no Android device has been attached
 in any environment since v0.11, so every step below is a first run.
 
 **Before anything:** this build must be installed *before or with* the v0.21 desktop. An older
@@ -1445,7 +1445,7 @@ regression, never an improvement.
 ## v0.27 — the phone reports itself, and holds a channel (2026-09-14)
 
 The phone gains no new screen this phase. What it gains is two things it says to the
-desktop, so **every check here is read on the laptop** — `user_test.md` § v0.27 is the
+desktop, so **every check here is read on the laptop** — `docs/records/user_test.md` § v0.27 is the
 other half and the two are meant to be walked together, once, with both devices out.
 
 Needs a v0.27 desktop build. Against an older one both routes 404, which is a valid

@@ -154,7 +154,7 @@ this and nothing else.
 a future `expo prebuild --clean` reproduces this splash instead of restoring Expo's
 white placeholder. `res/drawable{,-night}/` is what the committed, hand-patched
 `android/` project actually builds. Generating both is what stops them drifting;
-see `git-release.md`'s Gotchas for why `android/` is committed at all.
+see `docs/ops/git-release.md`'s Gotchas for why `android/` is committed at all.
 
 ### The stale launcher webps
 

@@ -33,7 +33,7 @@ import { Image } from '@/tw/image';
  *
  * Deliberately **not** carrying desktop's "Copy image": that needs a share/clipboard
  * dependency this app doesn't have, and the phone's own share sheet is the native
- * gesture for it. Noted in KNOWN_ISSUES.md § v0.20.7.
+ * gesture for it. Noted in docs/records/KNOWN_ISSUES.md § v0.20.7.
  */
 export default function ImageViewerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();

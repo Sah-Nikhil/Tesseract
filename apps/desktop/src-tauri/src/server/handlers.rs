@@ -560,7 +560,7 @@ pub(crate) async fn run_sync(
     crate::sync::run_sync(app, Some(true)).await.map(Json).map_err(ApiError::from)
 }
 
-// --- Tags / relationships (v0.11 D11 amendment — see KNOWN_ISSUES.md §v0.10/§v0.11:
+// --- Tags / relationships (v0.11 D11 amendment — see docs/records/KNOWN_ISSUES.md §v0.10/§v0.11:
 // these were never in v0.10's original contract; mobile's object detail sheet needs
 // tag read+write and read-only backlinks) ---
 
@@ -575,7 +575,7 @@ pub(crate) async fn list_tags(
 
 /// v0.11 D11: a single object's current tags — the note detail sheet's read side
 /// (added alongside `list_tags` once it became clear there was no way to show a
-/// note's own tags without this; see KNOWN_ISSUES.md §v0.10/§v0.11).
+/// note's own tags without this; see docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
 pub(crate) async fn list_object_tags(
     State(app): State<AppHandle>,
     Path(object_id): Path<String>,

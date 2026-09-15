@@ -1,4 +1,6 @@
-# Search results render on a separate, ephemeral canvas, disconnected from Sync
+# 0006 — Search results render on a separate, ephemeral canvas, disconnected from Sync
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 A broad or question-shaped Search query renders matching Objects on a distinct, dashed-bordered Search Results Canvas — never inserted into the user's real Sync-managed canvas layout. It disappears on navigating away or running a new search, unless the user explicitly saves it as a Saved Search, which then persists independently of Sync and Collections.
 

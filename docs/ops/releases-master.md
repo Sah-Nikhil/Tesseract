@@ -3,8 +3,8 @@
 One version counter (`apps/desktop/package.json` etc., synced by `bun run bump`)
 feeds both pipelines — there is no separate "local" or "git" version sequence.
 The only rule either path enforces: the next versionCode must be strictly greater
-than whatever is currently committed. See `local_release.md` (manual/local build)
-and `git-release.md` (CI build) for full detail; this file is just the switch-flip
+than whatever is currently committed. See `docs/ops/local_release.md` (manual/local build)
+and `docs/ops/git-release.md` (CI build) for full detail; this file is just the switch-flip
 sequences between the two.
 
 ---
@@ -18,7 +18,7 @@ and they are currently far apart:
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
 | **Release version** | **0.9.5** (2026-08-25) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.24.12** (v0.24.8, v0.24.9 and v0.24.10 are committed but were never in a build; v0.24.11 and v0.24.12 are the two 0.9.5 carries; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `KNOWN_ISSUES.md`, `docs/plans/`, `user_test.md`, `mobile_test.md` | written by hand when a phase lands |
+| **Working-tree version** | **v0.24.12** (v0.24.8, v0.24.9 and v0.24.10 are committed but were never in a build; v0.24.11 and v0.24.12 are the two 0.9.5 carries; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -82,7 +82,7 @@ Two consequences worth holding onto:
 - **Do not** create/push a `v<version>` tag — `release.yml` only triggers on `push: tags: ["v*"]`, so skipping the tag push is the entire "CI off" switch
 - Confirm `scripts/release.secrets.ps1` is filled in
 - `.\scripts\local-release.ps1 -Version <version>`
-- Run the `local_release.md` §6 verification checklist
+- Run the `docs/ops/local_release.md` §6 verification checklist
 - `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --generate-notes` (CI's auto-publish never ran, so this step is still manual)
 - Optional: `cd apps/mobile && bunx eas-cli update --branch production --platform android --message "v<version>"` (CI's `publish-ota` job also never ran)
 
@@ -98,9 +98,9 @@ Two consequences worth holding onto:
   - `git push origin v<version>` — this is the entire trigger
 - Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself) → `publish-ota` (auto EAS update, non-fatal if it fails)
 - The macOS (Apple Silicon `.dmg`) build runs here too, automatically — **best-effort only** (`continue-on-error`, ADR-0019): a Mac failure never blocks the Windows + Android release, and its artifact just doesn't appear if it failed. This is the **only** way to get a Mac build — there's no local-mode equivalent (mode A doesn't produce one)
-- The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see KNOWN_ISSUES.md § "macOS (Apple Silicon)")
+- The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see docs/records/KNOWN_ISSUES.md § "macOS (Apple Silicon)")
 - Nothing to run locally — no `scripts/release.secrets.ps1`, no WSL, no `local-release.ps1` involved; CI has its own copies of every secret
-- Download the published APK for the manual smoke checklist (`mobile_test.md` / `user_test.md`) — CI can't sideload it for you
+- Download the published APK for the manual smoke checklist (`docs/records/mobile_test.md` / `docs/records/user_test.md`) — CI can't sideload it for you
 
 ## C. Switch back from git to local
 

@@ -282,7 +282,7 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/sync/run", post(handlers::run_sync))
         // v0.11 D11 amendment: tags/relationships were never in v0.10's original
         // contract, but mobile's object detail sheet needs to read/write tags and
-        // read backlinks (see KNOWN_ISSUES.md §v0.10/§v0.11).
+        // read backlinks (see docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
         .route("/tags", get(handlers::list_tags))
         .route("/objects/:id/tags", get(handlers::list_object_tags).post(handlers::add_tag))
         .route("/objects/:id/tags/:tag_id", axum::routing::delete(handlers::remove_tag))

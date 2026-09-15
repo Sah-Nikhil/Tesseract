@@ -15,7 +15,7 @@ now — see that ADR). The 2026-07-20 re-check reconfirmed deferral, for reasons
 are about readiness, not feasibility:
 
 - **Android itself isn't soak-tested yet.** v0.11/v0.12 shipped code-complete but
-  hardware-unverified in the environment they were built in (`KNOWN_ISSUES.md`
+  hardware-unverified in the environment they were built in (`docs/records/KNOWN_ISSUES.md`
   §v0.11/§v0.12); shipping a second platform before the first one has seen real daily
   use multiplies the surface being debugged blind.
 - **No Mac for on-device iOS debugging.** EAS can build an `.ipa` from Windows (see
@@ -52,7 +52,7 @@ and v1.0 has landed.
 - A near-zero-minutes CI **submit** job (EAS handles the actual build remotely; CI just
   triggers it and waits, unlike `build-mobile`'s ~39min local-runner Android build).
 - `ios_test.md` — the manual verification checklist for the one thing Android's
-  `mobile_test.md` can't cover: on-device iOS-specific behavior (§6).
+  `docs/records/mobile_test.md` can't cover: on-device iOS-specific behavior (§6).
 
 **Out (unless the calculus above changes):**
 - Public App Store listing / App Store review — internal TestFlight only, one tester.
@@ -181,7 +181,7 @@ describes today's Android-only OTA scope and would go stale).
 ## 5. CI shape — a submit job, not a build job
 
 Android's `build-mobile` job is a real ~39-minute local-runner Gradle build
-(`KNOWN_ISSUES.md`/`ROADMAP.md` v0.15.2 entry — the CI speed pass). iOS via EAS is
+(`docs/records/KNOWN_ISSUES.md`/`ROADMAP.md` v0.15.2 entry — the CI speed pass). iOS via EAS is
 structurally different and should be **near-zero CI-minutes**:
 
 ```yaml
@@ -213,11 +213,11 @@ Whether this becomes its own job or folds into the existing `build-mobile` job (
 would then build+submit both platforms) is a call to make at implementation time based
 on how `publish.needs` should gate — probably its own job so an iOS EAS outage can't
 block the Android release the way a red `build-mobile` already deliberately blocks
-`publish` today (`git-release.md`'s "self-protecting" note).
+`publish` today (`docs/ops/git-release.md`'s "self-protecting" note).
 
 ## 6. `ios_test.md` — concept
 
-Mirrors `mobile_test.md`'s existing shape (a manual checklist, phase-organized) but
+Mirrors `docs/records/mobile_test.md`'s existing shape (a manual checklist, phase-organized) but
 scoped to *iOS-specific* behavior only — anything that's already covered by shared
 Expo/RN code and already verified on Android doesn't need a duplicate entry. Concept
 outline, to be fleshed out into a real checklist when iOS is actually built:

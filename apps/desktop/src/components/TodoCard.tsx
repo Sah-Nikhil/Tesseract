@@ -10,7 +10,7 @@ import "./canvas-card.css";
  * The contrast that makes ADR-0001 concrete: a checklist typed *inside* a text
  * card is Tiptap `TaskList`/`TaskItem` nodes in that Note's body and creates no
  * Objects whatsoever. This card is one Object. Same visual, different model —
- * which is exactly why `user_test.md` checks both directions.
+ * which is exactly why `docs/records/user_test.md` checks both directions.
  */
 export default function TodoCard({
   object,

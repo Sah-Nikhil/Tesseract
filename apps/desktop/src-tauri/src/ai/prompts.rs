@@ -55,7 +55,7 @@ pub const TITLE_SUMMARY_SCHEMA: &str = r#"{
 /// nearest tags, D7, and the note's Collection vocabulary, D8). Tightened rubric +
 /// invention bar: the un-rubric'd v2 prompt let the model mint junk one-off tags
 /// ("internship-reflection", "crush", "financial-insecurity") that then polluted
-/// the vocabulary the prompt itself said to "prefer" — see KNOWN_ISSUES.md §v0.15.
+/// the vocabulary the prompt itself said to "prefer" — see docs/records/KNOWN_ISSUES.md §v0.15.
 pub const SUGGEST_TAGS_SYSTEM: &str = "/no_think You tag personal notes. A tag is a \
 reusable topic, project, person, or domain — before applying one, ask: would 5+ \
 future notes plausibly share this tag? If not, skip it. Never tag emotions, moods, \

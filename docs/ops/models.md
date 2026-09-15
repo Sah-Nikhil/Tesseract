@@ -1,6 +1,6 @@
 # Models
 
-Every AI model Tesseract uses or plans to use: what task it does, where it's defined in code, its status, and its fallback/alternative story. Companion to [`ADR-0008`](docs/adr/0008-ai-layer-architecture.md) (the architecture this all follows: classical ML/embeddings for anything retrieval-shaped, small generative models only where generation is unavoidable, everything on-device, swappable slots) and [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) (per-model verification status).
+Every AI model Tesseract uses or plans to use: what task it does, where it's defined in code, its status, and its fallback/alternative story. Companion to [`ADR-0008`](../adr/0008-ai-layer-architecture.md) (the architecture this all follows: classical ML/embeddings for anything retrieval-shaped, small generative models only where generation is unavoidable, everything on-device, swappable slots) and [`docs/records/KNOWN_ISSUES.md`](../records/KNOWN_ISSUES.md) (per-model verification status).
 
 **Runtime split:** desktop models run via `llama-server` subprocess (GGUF, HTTP) except image embedding, which runs in-process via ONNX Runtime (`ort` crate). Mobile models (v0.12) run in-process via `llama.rn`/`whisper.rn` (React Native bindings), forked from the Diktafone project.
 
@@ -46,7 +46,7 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 - **Default:** **SigLIP2 base/256**, vision-tower-only (fp16 ONNX), run in-process via ONNX Runtime (`ort` crate) — no subprocess, no HTTP. ~186MB.
 - **Why this model:** ADR-0008 names SigLIP2 explicitly for image embeddings. No llama.cpp path exists for a standalone vision-embedding model, hence the separate ONNX runtime (v0.4 D2) instead of reusing the `llama-server` pattern.
 - **History:** deferred at v0.4 (D4 fallback — ship without it), deferred again at v0.5, built at **v0.7.5** (a named-but-unnumbered interstitial phase) specifically to unblock v0.7 Insights' image-space detector. See `docs/plans/v0.4-sync-core.md`'s "Revision (v0.7.5)" note.
-- **Deviation from the original plan:** v0.4 D2's work-breakdown named a local one-time Python export script (`scripts/export_siglip2_onnx.py`, needing transformers+optimum) as the ONNX source. Built instead against `onnx-community/siglip2-base-patch16-256-ONNX`'s pre-exported file — same Settings-screen download-button UX as every other slot, no Python needed. User-confirmed deviation (see `KNOWN_ISSUES.md` §v0.7.5).
+- **Deviation from the original plan:** v0.4 D2's work-breakdown named a local one-time Python export script (`scripts/export_siglip2_onnx.py`, needing transformers+optimum) as the ONNX source. Built instead against `onnx-community/siglip2-base-patch16-256-ONNX`'s pre-exported file — same Settings-screen download-button UX as every other slot, no Python needed. User-confirmed deviation (see `docs/records/KNOWN_ISSUES.md` §v0.7.5).
 - **Fallback:** none registered. `ai/slots.rs::IMAGE_MODELS` has exactly one entry (v1.0-polish's plan explicitly anticipates this: "if a fallback was registered; else record 'no fallback registered'").
 - **Config knobs:** `models_host::SIGLIP2_IMAGE_SIZE/MEAN/STD` (preprocessing constants, verified against the model's `preprocessor_config.json`), `insights/config.rs::DUPLICATE_THRESHOLD_IMAGE=0.96`.
 - **Genuinely unverified:** which of DirectML or CPU actually runs (no GPU in the build sandbox), and whether the ONNX export's pooled-output tensor is really named `pooler_output` (best-guess fallback logic in `ImageEmbedder::pooled_output_index`).
@@ -79,7 +79,7 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 
 ## Mobile slots (v0.12 — built, hardware-unverified)
 
-Mobile reuses the exact model choices already validated in the Diktafone project (ADR-0011: "reuse Diktafone's proven on-device model integration"), via `llama.rn`/`whisper.rn` React Native bindings forked into this repo's `apps/mobile`. The registry (`apps/mobile/src/ai/modelManager.ts::MODELS`) was actually built dormant during v0.11's scaffold and activated by v0.12's pipeline (`src/ai/transcription.ts`, `src/ai/molding.ts`) — no Android device has run any of it (same standing caveat as the rest of `apps/mobile`, see `KNOWN_ISSUES.md` §v0.11/§v0.12).
+Mobile reuses the exact model choices already validated in the Diktafone project (ADR-0011: "reuse Diktafone's proven on-device model integration"), via `llama.rn`/`whisper.rn` React Native bindings forked into this repo's `apps/mobile`. The registry (`apps/mobile/src/ai/modelManager.ts::MODELS`) was actually built dormant during v0.11's scaffold and activated by v0.12's pipeline (`src/ai/transcription.ts`, `src/ai/molding.ts`) — no Android device has run any of it (same standing caveat as the rest of `apps/mobile`, see `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12).
 
 ### Transcription
 

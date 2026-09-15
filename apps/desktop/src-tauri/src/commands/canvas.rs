@@ -3534,7 +3534,7 @@ mod tests {
     /// `row_to_object` always leaves that `None` (v0.15 Part A2 populated it only on
     /// the sync-pull payload). Without the batched attach in `list_canvas_objects_core`
     /// the box drew unticked forever, no matter what the DB said — the exact
-    /// "tick it, relaunch, still ticked" step in user_test.md would have failed.
+    /// "tick it, relaunch, still ticked" step in docs/records/user_test.md would have failed.
     #[test]
     fn v0_17_list_canvas_objects_attaches_task_status() {
         let v = TestVault::new();

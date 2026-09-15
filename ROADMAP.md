@@ -4,7 +4,7 @@ A phased, dependency-ordered roadmap. Each phase ends with something you can act
 
 Reference: domain terms are defined in [`CONTEXT.md`](./CONTEXT.md); architectural decisions are in [`docs/adr/`](./docs/adr/); detailed per-version build plans live in [`docs/plans/`](./docs/plans/), one per version, v0.1 through v1.0.
 
-v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; see CLAUDE.md § Testing) covering their non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
+v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; see CLAUDE.md § Testing) covering their non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `docs/records/mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
 
 ---
 
@@ -129,7 +129,7 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 - [x] Trash view: shows deleted Objects with days remaining before permanent removal (15-day window)
 - [x] Restore action: plain undo, syncs like any other edit
 - [x] Opportunistic purge job (same cadence as Sync jobs): hard-deletes Objects past the 15-day window, removes attachment files from disk, writes a tombstone
-- [ ] Mobile sync pulls tombstones alongside changed Objects, so a purged Object doesn't silently reappear — **not yet buildable**: no mobile app or sync API exist until v0.10/v0.11; this phase delivers the desktop-side tombstone rows only (see KNOWN_ISSUES)
+- [x] Mobile sync pulls tombstones alongside changed Objects, so a purged Object doesn't silently reappear — **deferred out of this phase and delivered in v0.11**, which is why it stayed unticked for eight phases: no mobile app or sync API existed until v0.10/v0.11, so v0.8.5 shipped the desktop-side tombstone rows alone. `GET /tombstones?since=` plus mobile's step-5 pull (`apps/mobile/src/api/client.ts`, `api/sync.ts`) close it, and `api/attachments.ts` drops the cached files too. Ticked 2026-09-15 by the plan/ADR audit (see docs/records/KNOWN_ISSUES.md)
 
 **Exit criteria:** deleting something is never a moment of panic — you have 15 days to change your mind, and a device that was offline during a purge doesn't resurrect the deleted Object.
 
@@ -184,29 +184,31 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 - [x] Transcript molded into a structured Voice Memo Object (title, summary, tags) — on-device via `llama.rn`/Qwen3-1.7B for an immediate draft, refined by the bigger desktop Qwen3 on next Sync
 - [x] Voice Memo appears in Capture Stream with an AI reply bubble showing its filed state
 
-**Exit criteria:** recording a voice memo on your phone produces a usable, titled, tagged, filed Object with no manual steps. **Code complete, hardware-unverified** — no Android device attached in this environment (same standing caveat as v0.11); see KNOWN_ISSUES.md §v0.12 and `docs/plans/v0.12-voice-memo-pipeline.md` §8 for the verification script to run on-device.
+**Exit criteria:** recording a voice memo on your phone produces a usable, titled, tagged, filed Object with no manual steps. **Code complete, hardware-unverified** — no Android device attached in this environment (same standing caveat as v0.11); see docs/records/KNOWN_ISSUES.md §v0.12 and `docs/plans/v0.12-voice-memo-pipeline.md` §8 for the verification script to run on-device.
 
 ---
 
-> **UI overhaul (post-v0.12, interstitial — same pattern as v0.7.5):** full desktop visual overhaul landed ahead of v1.0's polish phase — theme token layer + Dark/Light/System toggle (config.json `theme`), shadcn/ui + Tailwind v4 primitives, bundled Geist fonts, lucide icons replacing all emoji. Code complete + tests green, GUI-unverified — see KNOWN_ISSUES.md § "UI overhaul" and `user_test.md`'s matching section.
+> **UI overhaul (post-v0.12, interstitial — same pattern as v0.7.5):** full desktop visual overhaul landed ahead of v1.0's polish phase — theme token layer + Dark/Light/System toggle (config.json `theme`), shadcn/ui + Tailwind v4 primitives, bundled Geist fonts, lucide icons replacing all emoji. Code complete + tests green, GUI-unverified — see docs/records/KNOWN_ISSUES.md § "UI overhaul" and `docs/records/user_test.md`'s matching section.
 
-> **Release tooling (post-v0.12, interstitial):** repo-wide version unified (`scripts/bump-version.ts`, one `vX.Y.Z` tag releases both apps), local build scripts (`bun run release`) produce a Windows NSIS installer + signed Android release APK, and `.github/workflows/ci.yml`/`release.yml` are written (dormant until the repo is pushed to GitHub). See `docs/adr/0015-release-and-distribution.md` and `git-release.md`. v1.0 §5.5's packaged-build verification checklist remains the acceptance gate — this only lands the tooling to produce those builds.
+> **Release tooling (post-v0.12, interstitial):** repo-wide version unified (`scripts/bump-version.ts`, one `vX.Y.Z` tag releases both apps), local build scripts (`bun run release`) produce a Windows NSIS installer + signed Android release APK, and `.github/workflows/ci.yml`/`release.yml` are written (dormant until the repo is pushed to GitHub). See `docs/adr/0015-release-and-distribution.md` and `docs/ops/git-release.md`. v1.0 §5.5's packaged-build verification checklist remains the acceptance gate — this only lands the tooling to produce those builds.
 
-> **Auto-update (post-release, interstitial):** both apps now self-update from the GitHub Release instead of a manual uninstall/reinstall — desktop via the Tauri updater plugin (signed `latest.json`), mobile via EAS Update OTA for JS changes + a GitHub-API APK check for native changes, plus a manual "Check for updates" in both Settings screens. Code complete + typecheck/tests green; the mobile OTA/APK path is CI/device-verified only, so the **next release cut is its acceptance gate**. See `docs/adr/0018-auto-update.md`, `docs/plans/auto-update.md`, and KNOWN_ISSUES.md § "Auto-update". Needs 3 GitHub secrets set first (`git-release.md`).
+> **Auto-update (post-release, interstitial):** both apps now self-update from the GitHub Release instead of a manual uninstall/reinstall — desktop via the Tauri updater plugin (signed `latest.json`), mobile via EAS Update OTA for JS changes + a GitHub-API APK check for native changes, plus a manual "Check for updates" in both Settings screens. Code complete + typecheck/tests green; the mobile OTA/APK path is CI/device-verified only, so the **next release cut is its acceptance gate**. See `docs/adr/0018-auto-update.md`, `docs/plans/auto-update.md`, and docs/records/KNOWN_ISSUES.md § "Auto-update". Needs 3 GitHub secrets set first (`docs/ops/git-release.md`).
 
 ## v0.13 — Markdown Notes & Obsidian Import
 
 **Goal:** Notes can be stored and edited as markdown, and a real Obsidian vault can be imported wholesale — folders, tags, wikilinks, and images intact — without the user manually rebuilding it.
 
-- [ ] `content_format` column (ADR-0016): per-Note choice of `'tiptap'` | `'markdown'`, fixed at creation
-- [ ] Markdown Notes edit through the existing Tiptap editor via a load/save codec (Obsidian-style live preview) — not a separate plain-text editor
-- [ ] Note creation UX offers tiptap vs markdown; existing Notes unaffected
-- [ ] `import_obsidian_vault`: one-time bulk import of an external Obsidian vault — folders → flat path-named Collections, `tags:`/inline `#tags`, `[[wikilinks]]`, image embeds → attachments — as a single transaction with progress reporting
-- [ ] Imported Notes land unpinned; `import_placement` Insight (one per imported Collection per batch) drives review — approve pins, dismiss leaves unpinned but reviewed
-- [ ] Sync blocks with an explicit warning while `import_placement` Insights are pending; declining cancels the Sync run
-- [ ] Mobile shows a read-only banner for markdown Notes (no markdown editor there this phase)
+- [x] `content_format` column (ADR-0016): per-Note choice of `'tiptap'` | `'markdown'`, fixed at creation
+- [x] Markdown Notes edit through the existing Tiptap editor via a load/save codec (Obsidian-style live preview) — not a separate plain-text editor
+- [x] Note creation UX offers tiptap vs markdown; existing Notes unaffected
+- [x] `import_obsidian_vault`: one-time bulk import of an external Obsidian vault — folders → flat path-named Collections, `tags:`/inline `#tags`, `[[wikilinks]]`, image embeds → attachments — as a single transaction with progress reporting
+- [x] Imported Notes land unpinned; `import_placement` Insight (one per imported Collection per batch) drives review — approve pins, dismiss leaves unpinned but reviewed
+- [x] Sync blocks with an explicit warning while `import_placement` Insights are pending; declining cancels the Sync run
+- [x] Mobile shows a read-only banner for markdown Notes (no markdown editor there this phase)
 
 **Exit criteria:** you can import a real Obsidian vault and every note opens formatted and editable, with tags/folders/links/images intact; running Sync while placements are unreviewed warns you first instead of silently reorganizing imported content.
+
+> **Boxes ticked 2026-09-15 by the plan/ADR audit, not by new work.** All seven shipped with the phase and have been in the tree since; the checkboxes were simply never marked. Verified in code: `content_format` (`apps/mobile/src/db/migrations.ts` M4 and the desktop `objects` table), `src/lib/markdown.ts` + `markdown.test.ts`, `Notes.tsx`'s new-note format menu, `src-tauri/src/obsidian/mod.rs`'s `import_obsidian_vault`, the `import_placement` insight kind in `queries.ts`/`Insights.tsx`, `sync::check_unreviewed_imports` behind `Board.tsx`'s `unreviewedImports` dialog, and `app/note/[id].tsx`'s `isMarkdown` read-only gate. It sits below the verification waterline (release 0.9.0) and was daily-driven, which is not the same as being worked through in `docs/records/user_test.md`.
 
 ---
 
@@ -226,21 +228,21 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 ---
 
-> **v0.14.5 — Configurable AI storage location (post-v0.14, interstitial — same pattern as the UI overhaul):** all AI artifacts (models/, the llama-server binary) used to hang unconditionally off `app_data_dir()` (`C:\Users\<user>\AppData\Roaming\...`), multi-GB on the C: drive with no way to move them. `VaultConfig.aiDataDir` (`None` = old behavior) now overrides the root via a single `vault::ai_root` helper every AI path resolves through. First-run gained a second step ("Where should AI models go?" — Default / Inside the Vault / Custom folder); Settings' AI models section gained a "Change…"/"Reset to default" control (`set_ai_data_dir`) that shuts down every running AI host (Windows file locks), preflights disk space, and moves `models/`+`bin/` (rename fast path, copy+delete fallback) before writing the config — failure leaves the old files in place and doesn't touch the config. Tests: old-config-deserializes-to-`None`, `move_ai_tree` temp-dir cases (`v0_14_5_*`). Code complete + typecheck/lint/tests green, **GUI-unverified** — see KNOWN_ISSUES.md and `user_test.md`.
+> **v0.14.5 — Configurable AI storage location (post-v0.14, interstitial — same pattern as the UI overhaul):** all AI artifacts (models/, the llama-server binary) used to hang unconditionally off `app_data_dir()` (`C:\Users\<user>\AppData\Roaming\...`), multi-GB on the C: drive with no way to move them. `VaultConfig.aiDataDir` (`None` = old behavior) now overrides the root via a single `vault::ai_root` helper every AI path resolves through. First-run gained a second step ("Where should AI models go?" — Default / Inside the Vault / Custom folder); Settings' AI models section gained a "Change…"/"Reset to default" control (`set_ai_data_dir`) that shuts down every running AI host (Windows file locks), preflights disk space, and moves `models/`+`bin/` (rename fast path, copy+delete fallback) before writing the config — failure leaves the old files in place and doesn't touch the config. Tests: old-config-deserializes-to-`None`, `move_ai_tree` temp-dir cases (`v0_14_5_*`). Code complete + typecheck/lint/tests green, **GUI-unverified** — see docs/records/KNOWN_ISSUES.md and `docs/records/user_test.md`.
 
-> **v0.15 — Sync Reliability + Image Preview + Tag Quality (post-v0.14.5, interstitial — same pattern as v0.14.5):** three user-reported bugs. (1) Mobile sync threw a persistent Foreign key constraint failed error on every retry — `runSyncInner` pulled objects before pulling+replacing Collections/tags, so an object referencing a not-yet-local Collection (or a wholesale `DELETE FROM collections`/`tags` while objects still referenced rows) violated the FK; fixed by reordering the pull (tags + Collections before objects) and rewriting `replaceCollections`/`replaceTags` as upsert + targeted-stale-delete (pre-clearing `primary_collection_id` before dropping a stale Collection, mirroring desktop's v0.8.5 discipline), plus a defensive null-out in `upsertFromServer` for the remaining same-page race. (2) `GET /objects` never carried tags or task/contact extension data, so a desktop-tagged note arrived tagless on the phone (closes the v0.11 "no bulk object_tags pull" gap) — `list_since_core` now attaches each object's tags (always present, empty if untagged, so removals reconcile too) and `extTask`/`extContact` via batched joins; mobile's `upsertFromServer` reconciles the corresponding local tables. (3) Desktop image previews (Board/lightbox/inline Note images) never rendered — `resolve_attachment` did a single `vault.join(stored)`, yielding mixed path separators on Windows that could mismatch the asset-protocol scope glob; fixed with component-wise path joining (old absolute-path rows still resolve, regression-tested), plus logging `vault.rs`'s previously-silent scope-registration failure. Also tightened the AI tag-suggestion rubric (`SUGGEST_TAGS_SYSTEM`/`SUGGEST_TAGS_SCHEMA`) to stop minting one-off junk tags, mirrored lighter in mobile's mold prompt, and added an orphaned-tag sweep after mobile-draft tag replacement. Code complete + typecheck/lint/tests green, **GUI-unverified** — see KNOWN_ISSUES.md § "v0.15" and `mobile_test.md`'s new sync-reliability section.
+> **v0.15 — Sync Reliability + Image Preview + Tag Quality (post-v0.14.5, interstitial — same pattern as v0.14.5):** three user-reported bugs. (1) Mobile sync threw a persistent Foreign key constraint failed error on every retry — `runSyncInner` pulled objects before pulling+replacing Collections/tags, so an object referencing a not-yet-local Collection (or a wholesale `DELETE FROM collections`/`tags` while objects still referenced rows) violated the FK; fixed by reordering the pull (tags + Collections before objects) and rewriting `replaceCollections`/`replaceTags` as upsert + targeted-stale-delete (pre-clearing `primary_collection_id` before dropping a stale Collection, mirroring desktop's v0.8.5 discipline), plus a defensive null-out in `upsertFromServer` for the remaining same-page race. (2) `GET /objects` never carried tags or task/contact extension data, so a desktop-tagged note arrived tagless on the phone (closes the v0.11 "no bulk object_tags pull" gap) — `list_since_core` now attaches each object's tags (always present, empty if untagged, so removals reconcile too) and `extTask`/`extContact` via batched joins; mobile's `upsertFromServer` reconciles the corresponding local tables. (3) Desktop image previews (Board/lightbox/inline Note images) never rendered — `resolve_attachment` did a single `vault.join(stored)`, yielding mixed path separators on Windows that could mismatch the asset-protocol scope glob; fixed with component-wise path joining (old absolute-path rows still resolve, regression-tested), plus logging `vault.rs`'s previously-silent scope-registration failure. Also tightened the AI tag-suggestion rubric (`SUGGEST_TAGS_SYSTEM`/`SUGGEST_TAGS_SCHEMA`) to stop minting one-off junk tags, mirrored lighter in mobile's mold prompt, and added an orphaned-tag sweep after mobile-draft tag replacement. Code complete + typecheck/lint/tests green, **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § "v0.15" and `docs/records/mobile_test.md`'s new sync-reliability section.
 
-> **v0.15.1 — Repo-wide lint script + mobile Appearance toggle (post-v0.15, interstitial — same pattern as v0.14.5/v0.15):** two follow-ups. (1) "Definition of done" requires `bun run lint`, but only `apps/mobile` had one — desktop, `packages/shared`, and Rust had zero lint tooling. Added `eslint`+`typescript-eslint` at the root, new flat `eslint.config.js` for `apps/desktop` (ts-eslint recommended + `eslint-plugin-react-hooks`, scoped to just `rules-of-hooks`/`exhaustive-deps` since v7 of that plugin's own recommended set is React-Compiler-specific and irrelevant here) and `packages/shared` (ts-eslint recommended), composed via `bun run lint`/`lint:ts`/`lint:rust` (root `package.json`, mirroring the existing `typecheck` filter pattern) plus `cargo clippy -D warnings` for the Rust core. Fixed everything the new linters surfaced: two mis-named non-hook functions in `FirstRun.tsx` that tripped `rules-of-hooks` purely on their `use*` name (`useDefaultVault`/`useVaultAiFolder` → `pickDefaultVault`/`pickVaultAiFolder`), three ternary-as-statement toggle idioms rewritten as `if`/`else` (`Folders.tsx`×2, `Search.tsx`), four `useMemo`-wrapped derived-array fixes for genuine `exhaustive-deps` staleness (`Board.tsx`, `Folders.tsx`, `Notes.tsx`, `Timeline.tsx`), a stale `eslint-disable` comment removed, a `react/display-name` fix on mobile's tab-icon factory, an unescaped-apostrophe fix, and 8 real `cargo clippy` findings (a `.truncate` on file `OpenOptions`, a `transmute` missing type annotations, `manual_range_contains`, `single_match`→`if let`, `sort_by`→`sort_by_key`, `map_or`→`is_none_or`). Two deliberate config-level rule adjustments, each with an inline reason comment (never scattered): an `argsIgnorePattern`/`varsIgnorePattern: '^_'` override for `@typescript-eslint/no-unused-vars` (matches tsc's own underscore-means-intentionally-unused convention already used repo-wide), and `#![allow(clippy::type_complexity)]` crate-wide (SQL row-mapping code legitimately returns nested tuple types; a one-off `type` alias per query wouldn't clarify anything). Mobile's own pre-existing `expo lint` also gained one narrow override (`react-hooks/set-state-in-effect` off for `use-color-scheme.web.ts` — Expo's stock hydration-guard idiom, plus web isn't a shipped platform, ADR-0011). CI (`ci.yml`) and the release preflight (`release.yml`) both gained a `bun run lint`/`lint:ts` step after typecheck, and `cargo clippy -D warnings` after `cargo test` in their respective Rust jobs. (2) Mobile Settings lacked the light/dark/system control desktop has, even though the theme *controller* (`theme-preference.tsx`) was already fully built — added a new "Appearance" section to `settings.tsx` (above "Voice memo models"): a 3-way System/Light/Dark segmented pill control following the existing `ModelRow` pill idiom (`bg-primary`/`bg-muted`), wired straight to `useThemePreference()`, icons via `useTokens()`/`useIconMuted()` (zero hardcoded hex, ADR-0017). Code complete + `bun run lint`/`typecheck`/`test` all green (297 tests, unchanged), **GUI-unverified** — see `mobile_test.md`'s new "Appearance toggle" section.
+> **v0.15.1 — Repo-wide lint script + mobile Appearance toggle (post-v0.15, interstitial — same pattern as v0.14.5/v0.15):** two follow-ups. (1) "Definition of done" requires `bun run lint`, but only `apps/mobile` had one — desktop, `packages/shared`, and Rust had zero lint tooling. Added `eslint`+`typescript-eslint` at the root, new flat `eslint.config.js` for `apps/desktop` (ts-eslint recommended + `eslint-plugin-react-hooks`, scoped to just `rules-of-hooks`/`exhaustive-deps` since v7 of that plugin's own recommended set is React-Compiler-specific and irrelevant here) and `packages/shared` (ts-eslint recommended), composed via `bun run lint`/`lint:ts`/`lint:rust` (root `package.json`, mirroring the existing `typecheck` filter pattern) plus `cargo clippy -D warnings` for the Rust core. Fixed everything the new linters surfaced: two mis-named non-hook functions in `FirstRun.tsx` that tripped `rules-of-hooks` purely on their `use*` name (`useDefaultVault`/`useVaultAiFolder` → `pickDefaultVault`/`pickVaultAiFolder`), three ternary-as-statement toggle idioms rewritten as `if`/`else` (`Folders.tsx`×2, `Search.tsx`), four `useMemo`-wrapped derived-array fixes for genuine `exhaustive-deps` staleness (`Board.tsx`, `Folders.tsx`, `Notes.tsx`, `Timeline.tsx`), a stale `eslint-disable` comment removed, a `react/display-name` fix on mobile's tab-icon factory, an unescaped-apostrophe fix, and 8 real `cargo clippy` findings (a `.truncate` on file `OpenOptions`, a `transmute` missing type annotations, `manual_range_contains`, `single_match`→`if let`, `sort_by`→`sort_by_key`, `map_or`→`is_none_or`). Two deliberate config-level rule adjustments, each with an inline reason comment (never scattered): an `argsIgnorePattern`/`varsIgnorePattern: '^_'` override for `@typescript-eslint/no-unused-vars` (matches tsc's own underscore-means-intentionally-unused convention already used repo-wide), and `#![allow(clippy::type_complexity)]` crate-wide (SQL row-mapping code legitimately returns nested tuple types; a one-off `type` alias per query wouldn't clarify anything). Mobile's own pre-existing `expo lint` also gained one narrow override (`react-hooks/set-state-in-effect` off for `use-color-scheme.web.ts` — Expo's stock hydration-guard idiom, plus web isn't a shipped platform, ADR-0011). CI (`ci.yml`) and the release preflight (`release.yml`) both gained a `bun run lint`/`lint:ts` step after typecheck, and `cargo clippy -D warnings` after `cargo test` in their respective Rust jobs. (2) Mobile Settings lacked the light/dark/system control desktop has, even though the theme *controller* (`theme-preference.tsx`) was already fully built — added a new "Appearance" section to `settings.tsx` (above "Voice memo models"): a 3-way System/Light/Dark segmented pill control following the existing `ModelRow` pill idiom (`bg-primary`/`bg-muted`), wired straight to `useThemePreference()`, icons via `useTokens()`/`useIconMuted()` (zero hardcoded hex, ADR-0017). Code complete + `bun run lint`/`typecheck`/`test` all green (297 tests, unchanged), **GUI-unverified** — see `docs/records/mobile_test.md`'s new "Appearance toggle" section.
 
-> **v0.15.2 — CI + release workflow speed (post-v0.15.1, interstitial — CI/infra only, no app code):** measured baseline CI 5m27s (typecheck alone 4m52s, sequential desktop-then-mobile) and release 51m57s (build-mobile's gradle assembleRelease 39m06s dominant, its `.cxx` cache always missing; build-desktop redundantly re-ran `cargo test --lib`+clippy already covered by CI; preflight redundantly re-ran typecheck+tests, ~9m21s). Fixes, no behavior change to what's checked: (1) `ci.yml`'s single `ts` job split into parallel `ts-desktop`/`ts-mobile`, each with its own bun-install cache; (2) desktop's and `packages/shared`'s `tsconfig.json` gained `incremental`+explicit `tsBuildInfoFile` (mobile already had this) and both jobs cache the `.tsbuildinfo` files keyed on `bun.lock`+tsconfig hash+`github.sha` with a no-sha `restore-keys` fallback — confirmed locally a warm buildinfo still catches a deliberately introduced type error (incremental doesn't mask errors) and cuts a full `bun run typecheck` from ~2m41s cold to ~3s warm; (3) `release.yml`'s `build-desktop` dropped its duplicate `cargo test --lib`+clippy (both already gated by `preflight` waiting on CI's rust job for the same commit) and gained a bun-install cache; (4) `preflight` now polls the GitHub Checks API for `ci.yml` runs on `github.sha` (via `lewagon/wait-on-check-action`, pinned) instead of re-running typecheck/lint/test inline, falling back to running them inline only when no CI run exists for that SHA (e.g. a tag pushed on an old commit) — the wait path is the normal case since tag+commit push together; (5) `ci.yml`'s rust job and `build-desktop` share a `rust-cache` `shared-key` (`rust-desktop`) so a tag build restores what `main` already warmed (GitHub scopes caches to default-branch-visible only — a tag-only cache never helps the next tag); (6) `build-mobile`'s `.cxx` cache was diagnosed as pointing at the wrong directory the whole time — it cached `apps/mobile/android/app/.cxx` (the app module, which has no native code) instead of where llama.rn/whisper.rn actually write NDK/CMake intermediates (`node_modules/{llama.rn,whisper.rn}/android/.cxx`), and was ordered before `bun install` (before `node_modules` even existed) — fixed paths, moved after install, added a `restore-keys` fallback. ccache evaluated for the same job and skipped: llama.rn/whisper.rn hardcode their CMake args inside their own vendored `build.gradle`, with no env/gradle.properties hook to inject `CMAKE_CXX_COMPILER_LAUNCHER` short of patching those files, which was out of scope. `bun run typecheck`/`lint`/`test` all green locally (297 tests, unchanged); both workflow YAMLs pass `actionlint` clean. Real timing only lands on the next push/tag — see KNOWN_ISSUES.md § "v0.15.2".
+> **v0.15.2 — CI + release workflow speed (post-v0.15.1, interstitial — CI/infra only, no app code):** measured baseline CI 5m27s (typecheck alone 4m52s, sequential desktop-then-mobile) and release 51m57s (build-mobile's gradle assembleRelease 39m06s dominant, its `.cxx` cache always missing; build-desktop redundantly re-ran `cargo test --lib`+clippy already covered by CI; preflight redundantly re-ran typecheck+tests, ~9m21s). Fixes, no behavior change to what's checked: (1) `ci.yml`'s single `ts` job split into parallel `ts-desktop`/`ts-mobile`, each with its own bun-install cache; (2) desktop's and `packages/shared`'s `tsconfig.json` gained `incremental`+explicit `tsBuildInfoFile` (mobile already had this) and both jobs cache the `.tsbuildinfo` files keyed on `bun.lock`+tsconfig hash+`github.sha` with a no-sha `restore-keys` fallback — confirmed locally a warm buildinfo still catches a deliberately introduced type error (incremental doesn't mask errors) and cuts a full `bun run typecheck` from ~2m41s cold to ~3s warm; (3) `release.yml`'s `build-desktop` dropped its duplicate `cargo test --lib`+clippy (both already gated by `preflight` waiting on CI's rust job for the same commit) and gained a bun-install cache; (4) `preflight` now polls the GitHub Checks API for `ci.yml` runs on `github.sha` (via `lewagon/wait-on-check-action`, pinned) instead of re-running typecheck/lint/test inline, falling back to running them inline only when no CI run exists for that SHA (e.g. a tag pushed on an old commit) — the wait path is the normal case since tag+commit push together; (5) `ci.yml`'s rust job and `build-desktop` share a `rust-cache` `shared-key` (`rust-desktop`) so a tag build restores what `main` already warmed (GitHub scopes caches to default-branch-visible only — a tag-only cache never helps the next tag); (6) `build-mobile`'s `.cxx` cache was diagnosed as pointing at the wrong directory the whole time — it cached `apps/mobile/android/app/.cxx` (the app module, which has no native code) instead of where llama.rn/whisper.rn actually write NDK/CMake intermediates (`node_modules/{llama.rn,whisper.rn}/android/.cxx`), and was ordered before `bun install` (before `node_modules` even existed) — fixed paths, moved after install, added a `restore-keys` fallback. ccache evaluated for the same job and skipped: llama.rn/whisper.rn hardcode their CMake args inside their own vendored `build.gradle`, with no env/gradle.properties hook to inject `CMAKE_CXX_COMPILER_LAUNCHER` short of patching those files, which was out of scope. `bun run typecheck`/`lint`/`test` all green locally (297 tests, unchanged); both workflow YAMLs pass `actionlint` clean. Real timing only lands on the next push/tag — see docs/records/KNOWN_ISSUES.md § "v0.15.2".
 
-> **v0.15.3 — Collection-box auto-grow + auto-file on create (post-v0.15.2, interstitial — same pattern as v0.15.1/v0.15.2):** two related Board gaps. (1) `materialize` only ever sized a Collection's Canvas box the moment it was first created — every later member added by drag, Move-to/File-as, Sync filing, mobile push, or import approval kept the box at its original stored size, so members silently overflowed the visible box (flagged as a candidate v0.5 polish back in the v0.4 plan, and listed as an open row in `docs/plans/v1.0-polish.md`). New shared `pub(crate) fn ensure_box_fits` (`commands/canvas.rs`) grows a box's `w`/`h` to fit its current members — grid-capacity floor (member count vs. columns derived from the box's own width, matching `place_object_in_box_core`'s derivation) and a position-bounding floor (covers pinned/dragged members sitting near an edge) — grow-only, `x`/`y` never touched (ADR-0002/D10 still holds: only the user repositions a box). Wired into every member-add path: Board drag (`assign_to_collection_core`), Move-to/File-as (`place_object_in_box_core`, grown *before* the slot is computed so the new slot always fits), Sync's `materialize` existing-box branch, a mobile push landing on an object already filed into a box (`upsert_object_core`, checked post-upsert since the wire type carries no membership field), and import-placement approval (`apply_import_placement`, safety net). Grid/box metrics (`CELL_W`/`CELL_H`/`BOX_PAD`, now also `HEADER`) unified into `sync/config.rs` as the single source of truth. (2) **Auto-file on create**: pasting an image, creating a note/drawing/bookmark, or dropping a file whose spawn point lands inside a box now files it into that Collection (pinned, same as a drag) — Board.tsx's drag hit-test was extracted into a shared `hitTestBox`/`fileIfInsideBox` reused by every creation path; fixed a `boxPos` seed-once bug found along the way (box bounds now re-sync from every `collections` refetch, not just once, so a server-side auto-grow is actually visible without a drag). Tests: 7 new `v0_15_3_*` (`cargo test --lib`: 191/191). Code complete + typecheck/lint/tests green, **GUI-unverified** — see KNOWN_ISSUES.md § "v0.15.3" and `user_test.md`'s matching section.
+> **v0.15.3 — Collection-box auto-grow + auto-file on create (post-v0.15.2, interstitial — same pattern as v0.15.1/v0.15.2):** two related Board gaps. (1) `materialize` only ever sized a Collection's Canvas box the moment it was first created — every later member added by drag, Move-to/File-as, Sync filing, mobile push, or import approval kept the box at its original stored size, so members silently overflowed the visible box (flagged as a candidate v0.5 polish back in the v0.4 plan, and listed as an open row in `docs/plans/v1.0-polish.md`). New shared `pub(crate) fn ensure_box_fits` (`commands/canvas.rs`) grows a box's `w`/`h` to fit its current members — grid-capacity floor (member count vs. columns derived from the box's own width, matching `place_object_in_box_core`'s derivation) and a position-bounding floor (covers pinned/dragged members sitting near an edge) — grow-only, `x`/`y` never touched (ADR-0002/D10 still holds: only the user repositions a box). Wired into every member-add path: Board drag (`assign_to_collection_core`), Move-to/File-as (`place_object_in_box_core`, grown *before* the slot is computed so the new slot always fits), Sync's `materialize` existing-box branch, a mobile push landing on an object already filed into a box (`upsert_object_core`, checked post-upsert since the wire type carries no membership field), and import-placement approval (`apply_import_placement`, safety net). Grid/box metrics (`CELL_W`/`CELL_H`/`BOX_PAD`, now also `HEADER`) unified into `sync/config.rs` as the single source of truth. (2) **Auto-file on create**: pasting an image, creating a note/drawing/bookmark, or dropping a file whose spawn point lands inside a box now files it into that Collection (pinned, same as a drag) — Board.tsx's drag hit-test was extracted into a shared `hitTestBox`/`fileIfInsideBox` reused by every creation path; fixed a `boxPos` seed-once bug found along the way (box bounds now re-sync from every `collections` refetch, not just once, so a server-side auto-grow is actually visible without a drag). Tests: 7 new `v0_15_3_*` (`cargo test --lib`: 191/191). Code complete + typecheck/lint/tests green, **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § "v0.15.3" and `docs/records/user_test.md`'s matching section.
 
-> **v0.16 — Keyboard shortcuts, global paste-to-Inbox & undo (post-v0.15.3, interstitial — same pattern as v0.14.5/v0.15.x):** the app was mouse-only apart from two hardcoded, screen-local key handlers (App.tsx's `Ctrl+K` search, Notes.tsx's `Ctrl+N`), neither rebindable and the latter dead unless the Notes screen happened to be mounted. Three parts. (1) **A real keymap**: one registry of 15 named actions with default bindings (`src/lib/shortcuts.ts`), dispatched by a single global `keydown` listener (`src/lib/use-shortcuts.ts`) mounted once in App.tsx — nav `Ctrl+1..6`, `Ctrl+,` Settings, `Ctrl+K` search, `Ctrl+N` new note (navigates to Notes *and* creates one), `Ctrl+Shift+N/B/L` drawing/box/bookmark, `Ctrl+/` cheat sheet. Bindings are user-rebindable and persist as an **overrides-only** map in `config.json` (`VaultConfig.shortcuts`, D1 — absent rows fall back to the shipped default, so a later release can improve a default without every config having pinned the old one); new Settings → **Keyboard** page rebinds by capture with conflict detection, reserved-combo rejection, per-row and global reset. Dispatch is suppressed under an open Radix modal, and per-action `allowInEditable` keeps `Ctrl+Z`/`Ctrl+V` from fighting tiptap's own history/paste inside a note (D6). (2) **Global paste-to-Inbox**: Board's `window` `paste` listener moved up to App.tsx so `Ctrl+V` works from *every* screen (toast + "View" action when off-Board), with the Board still owning placement when it's live — viewport-centre spawn + v0.15.3's `fileIfInsideBox` auto-filing — via a small `registerBoardActions` bridge (`src/lib/board-actions.ts`, same module-singleton reasoning as the undo stack). Paste logic itself extracted to `src/lib/inbox-paste.ts` and gained the case it used to drop silently: **plain non-URL text now becomes a Note** instead of being ignored. `paste.inbox` is deliberately **not** rebindable (D3) — clipboard contents only reach the page through the native `paste` event, and routing it through `navigator.clipboard.read()` to honour an arbitrary combo is permission-gated and doesn't reliably yield images in WebView2. (3) **Undo** (`Ctrl+Z`, `src/lib/undo.ts`): a session-scoped, **route-tagged** stack (cap 50, D4 — `Ctrl+Z` on the Notes screen won't silently reverse a Board card move) covering paste, every create path, card move, card move-into-box, box move, delete-to-Trash. No new Rust commands and no schema change: every inverse is an existing command that already pairs with its forward op (`update_object_position`, `assign_to_collection`, `delete_object` ↔ `restore_object` per ADR-0014, `delete_collection`), and a failing inverse still consumes its entry so `Ctrl+Z` can't wedge. Persisted/cross-restart undo was explicitly rejected as out of scope — Trash's 15-day window already covers "I deleted something last week", and a durable undo log would need a new table plus a schema amendment. Tests: 24 new TS (`v0_16 …` — combo encoding incl. caps-lock/layout safety via `e.code`, modifier ordering, override merge/round-trip, unknown-id tolerance, fixed-action guard, conflict + reserved-combo rejection, registry duplicate checks; undo LIFO/route-scoping/cap/throwing-inverse) + 3 new Rust (`v0_16_*` — old-config-deserializes-to-empty-map, patch empty-vs-absent, config file round-trip). `cargo test --lib` 194/194, `bun test` 73/73, jest 72/72; typecheck + lint green. **GUI-unverified** — see KNOWN_ISSUES.md § "v0.16" and `user_test.md`'s matching section. Plan: `docs/plans/v0.16-keyboard-shortcuts.md`.
+> **v0.16 — Keyboard shortcuts, global paste-to-Inbox & undo (post-v0.15.3, interstitial — same pattern as v0.14.5/v0.15.x):** the app was mouse-only apart from two hardcoded, screen-local key handlers (App.tsx's `Ctrl+K` search, Notes.tsx's `Ctrl+N`), neither rebindable and the latter dead unless the Notes screen happened to be mounted. Three parts. (1) **A real keymap**: one registry of 15 named actions with default bindings (`src/lib/shortcuts.ts`), dispatched by a single global `keydown` listener (`src/lib/use-shortcuts.ts`) mounted once in App.tsx — nav `Ctrl+1..6`, `Ctrl+,` Settings, `Ctrl+K` search, `Ctrl+N` new note (navigates to Notes *and* creates one), `Ctrl+Shift+N/B/L` drawing/box/bookmark, `Ctrl+/` cheat sheet. Bindings are user-rebindable and persist as an **overrides-only** map in `config.json` (`VaultConfig.shortcuts`, D1 — absent rows fall back to the shipped default, so a later release can improve a default without every config having pinned the old one); new Settings → **Keyboard** page rebinds by capture with conflict detection, reserved-combo rejection, per-row and global reset. Dispatch is suppressed under an open Radix modal, and per-action `allowInEditable` keeps `Ctrl+Z`/`Ctrl+V` from fighting tiptap's own history/paste inside a note (D6). (2) **Global paste-to-Inbox**: Board's `window` `paste` listener moved up to App.tsx so `Ctrl+V` works from *every* screen (toast + "View" action when off-Board), with the Board still owning placement when it's live — viewport-centre spawn + v0.15.3's `fileIfInsideBox` auto-filing — via a small `registerBoardActions` bridge (`src/lib/board-actions.ts`, same module-singleton reasoning as the undo stack). Paste logic itself extracted to `src/lib/inbox-paste.ts` and gained the case it used to drop silently: **plain non-URL text now becomes a Note** instead of being ignored. `paste.inbox` is deliberately **not** rebindable (D3) — clipboard contents only reach the page through the native `paste` event, and routing it through `navigator.clipboard.read()` to honour an arbitrary combo is permission-gated and doesn't reliably yield images in WebView2. (3) **Undo** (`Ctrl+Z`, `src/lib/undo.ts`): a session-scoped, **route-tagged** stack (cap 50, D4 — `Ctrl+Z` on the Notes screen won't silently reverse a Board card move) covering paste, every create path, card move, card move-into-box, box move, delete-to-Trash. No new Rust commands and no schema change: every inverse is an existing command that already pairs with its forward op (`update_object_position`, `assign_to_collection`, `delete_object` ↔ `restore_object` per ADR-0014, `delete_collection`), and a failing inverse still consumes its entry so `Ctrl+Z` can't wedge. Persisted/cross-restart undo was explicitly rejected as out of scope — Trash's 15-day window already covers "I deleted something last week", and a durable undo log would need a new table plus a schema amendment. Tests: 24 new TS (`v0_16 …` — combo encoding incl. caps-lock/layout safety via `e.code`, modifier ordering, override merge/round-trip, unknown-id tolerance, fixed-action guard, conflict + reserved-combo rejection, registry duplicate checks; undo LIFO/route-scoping/cap/throwing-inverse) + 3 new Rust (`v0_16_*` — old-config-deserializes-to-empty-map, patch empty-vs-absent, config file round-trip). `cargo test --lib` 194/194, `bun test` 73/73, jest 72/72; typecheck + lint green. **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § "v0.16" and `docs/records/user_test.md`'s matching section. Plan: `docs/plans/v0.16-keyboard-shortcuts.md`.
 
-> **macOS (Apple Silicon) desktop build (post-v0.16, interstitial — CI/infra only, no app code):** the desktop app now also builds for aarch64 macOS, added as a third, best-effort target in `release.yml` (a `continue-on-error` `build-desktop-mac` job on `macos-latest`) alongside the Windows installer + Android APK. It's **CI-only** (Tauri can't cross-compile macOS from the Windows host, and there's no local Mac — no WSL2-style escape hatch this time), **ad-hoc-signed only** (no Apple Developer Program membership, so no notarization — downloaded builds hit Gatekeeper's "can't verify" block, worked around per-install with right-click → Open), and reuses the existing Tauri updater secrets (no new GitHub secret; `latest.json` gains a `darwin-aarch64` key). Tauri v2 per-platform config overrides (`tauri.macos.conf.json` = `dmg`, `tauri.windows.conf.json` = `nsis` preserving ADR-0015's choice) pin each host's bundle target. There is **no way to verify any of this locally or in CI-local** — the first tagged release is the acceptance gate. See `docs/adr/0019-macos-apple-silicon-ci-build.md`, KNOWN_ISSUES.md § "macOS (Apple Silicon)", and `git-release.md`.
+> **macOS (Apple Silicon) desktop build (post-v0.16, interstitial — CI/infra only, no app code):** the desktop app now also builds for aarch64 macOS, added as a third, best-effort target in `release.yml` (a `continue-on-error` `build-desktop-mac` job on `macos-latest`) alongside the Windows installer + Android APK. It's **CI-only** (Tauri can't cross-compile macOS from the Windows host, and there's no local Mac — no WSL2-style escape hatch this time), **ad-hoc-signed only** (no Apple Developer Program membership, so no notarization — downloaded builds hit Gatekeeper's "can't verify" block, worked around per-install with right-click → Open), and reuses the existing Tauri updater secrets (no new GitHub secret; `latest.json` gains a `darwin-aarch64` key). Tauri v2 per-platform config overrides (`tauri.macos.conf.json` = `dmg`, `tauri.windows.conf.json` = `nsis` preserving ADR-0015's choice) pin each host's bundle target. There is **no way to verify any of this locally or in CI-local** — the first tagged release is the acceptance gate. See `docs/adr/0019-macos-apple-silicon-ci-build.md`, docs/records/KNOWN_ISSUES.md § "macOS (Apple Silicon)", and `docs/ops/git-release.md`.
 
-> **v0.16.1 — Voice memo titles, duration & audio playback (post-v0.16, interstitial — same pattern as v0.15.x):** every voice memo displayed as "Voice memo (0:12)" forever, even though v0.12's on-device mold step and the desktop's `title_summary` job had both already written a real title. Cause: mobile's `onVoiceMemoRecorded` wrote that duration string into `objects.title`, and `title` is the **user-owned** field that beats the AI-owned `ai_title` in every display fallback chain (`objectLabel`, each screen's `titleFor`, mobile's `title || aiTitle || label`) — so the placeholder permanently masked the generated title, and also leaked into the enrichment prompt's own input (`embed_input_for` prefixes `title`). No new title-generation code was needed; the fix is (1) **capture `title: null`** so the chain falls through to `ai_title`, plus a data migration on both sides that clears the legacy placeholder from existing rows — desktop `0005_voice_memo_title.sql` (`user_version` 4 → 5), mobile `MIGRATION_5` — scoped by a narrow `GLOB 'Voice memo ([0-9]*:[0-9][0-9])'` + `type = 'voice_memo'` so a memo the user genuinely named that keeps its title. Legacy rows that never got an `ai_title` are picked up by `enqueue_backlog`'s existing every-start scan. (2) **Rename, everywhere the fix makes it necessary** — with `title` no longer set at capture, overriding an AI title needed a UI: desktop Inbox card context-menu → **Rename** (`TextPromptDialog`, new opt-in `allowEmpty` prop so clearing the box stores NULL and *drops* the override rather than being rejected), mobile long-press on a Timeline row or a Browse → folder member (new `components/ui/rename-title-dialog.tsx`, the app's first RN `Modal` — `Alert.prompt` is iOS-only). Both seed the field with the currently-displayed title, so renaming an AI-titled memo means editing that title, not retyping it. Mobile writes through `patchLocalObject` (local-first, `needs_push=1`, pushed on the next sync) — the same path the note editor's title field already used. The duration string is simply dropped, not relocated: there is no duration column, and the Stream bubble already renders per-memo state. (3) **Duration became a real field.** The placeholder had been the only place a memo's length was ever shown, and deleting it exposed that `v0.11-mobile.md` D6's bubble spec ("duration + pending-transcript state") had never actually been built. New `objects.duration_ms` (desktop `0006_duration.sql`, `user_version` 5 → 6; mobile `MIGRATION_6`), on `TesseractObject` + `IncomingObject`, written by the phone at capture from `useMemoRecorder`'s `durationMs` and pushed with the row. It sits beside v0.12's mobile-local `pending_pipeline`/`wav_path`/`draft_tags` but is deliberately **in** the push allowlist — mobile-authored is not the same as mobile-local. Both upserts `COALESCE` rather than overwrite, so an older client (or any push that doesn't re-send it) can't blank a stored length; not backfilled, since the recording that knew the length is gone. Rendered via a single shared `formatDuration` (`packages/shared/src/duration.ts` — same "one implementation or it drifts" reasoning as `tokens.ts`) on the desktop card meta row + Inspector header, and the mobile Stream bubble + Timeline row. (4) **Audio playback, both apps** — the AAC copy `useMemoRecorder` has produced since v0.11 ("the kept, listenable copy") was being pushed to the desktop Vault all along, and nothing in either app could play it: desktop double-click fell through to `openPath` (OS default player), mobile had no affordance at all. Desktop gets an `<audio controls>` section in the Inspector via `convertFileSrc` (the asset protocol image previews already use); mobile gets `components/ui/audio-player.tsx` (expo-audio's `useAudioPlayer`/`useAudioPlayerStatus` — the dependency was already there for mic permissions) in the voice-memo bubble, fed by the same lazily-downloaded primary attachment path images use (`CaptureBody`'s `imageUri` prop renamed `attachmentUri`, and the Stream's download list widened from images to images + voice memos). Tests: 2 new Rust (`v0_16_1_migration_clears_only_placeholder_voice_memo_titles`, `v0_16_1_upsert_stores_duration_and_never_clears_it`) + 5 new shared-package TS (`v0_16_1 formatDuration` — padding, rounding, the hours threshold, null-for-unrenderable). `cargo test --lib` 196/196, `bun test` 78/78, jest 72/72; typecheck + lint green. **GUI-unverified** — see KNOWN_ISSUES.md § "v0.16.1", `user_test.md` and `mobile_test.md`'s matching sections.
+> **v0.16.1 — Voice memo titles, duration & audio playback (post-v0.16, interstitial — same pattern as v0.15.x):** every voice memo displayed as "Voice memo (0:12)" forever, even though v0.12's on-device mold step and the desktop's `title_summary` job had both already written a real title. Cause: mobile's `onVoiceMemoRecorded` wrote that duration string into `objects.title`, and `title` is the **user-owned** field that beats the AI-owned `ai_title` in every display fallback chain (`objectLabel`, each screen's `titleFor`, mobile's `title || aiTitle || label`) — so the placeholder permanently masked the generated title, and also leaked into the enrichment prompt's own input (`embed_input_for` prefixes `title`). No new title-generation code was needed; the fix is (1) **capture `title: null`** so the chain falls through to `ai_title`, plus a data migration on both sides that clears the legacy placeholder from existing rows — desktop `0005_voice_memo_title.sql` (`user_version` 4 → 5), mobile `MIGRATION_5` — scoped by a narrow `GLOB 'Voice memo ([0-9]*:[0-9][0-9])'` + `type = 'voice_memo'` so a memo the user genuinely named that keeps its title. Legacy rows that never got an `ai_title` are picked up by `enqueue_backlog`'s existing every-start scan. (2) **Rename, everywhere the fix makes it necessary** — with `title` no longer set at capture, overriding an AI title needed a UI: desktop Inbox card context-menu → **Rename** (`TextPromptDialog`, new opt-in `allowEmpty` prop so clearing the box stores NULL and *drops* the override rather than being rejected), mobile long-press on a Timeline row or a Browse → folder member (new `components/ui/rename-title-dialog.tsx`, the app's first RN `Modal` — `Alert.prompt` is iOS-only). Both seed the field with the currently-displayed title, so renaming an AI-titled memo means editing that title, not retyping it. Mobile writes through `patchLocalObject` (local-first, `needs_push=1`, pushed on the next sync) — the same path the note editor's title field already used. The duration string is simply dropped, not relocated: there is no duration column, and the Stream bubble already renders per-memo state. (3) **Duration became a real field.** The placeholder had been the only place a memo's length was ever shown, and deleting it exposed that `v0.11-mobile.md` D6's bubble spec ("duration + pending-transcript state") had never actually been built. New `objects.duration_ms` (desktop `0006_duration.sql`, `user_version` 5 → 6; mobile `MIGRATION_6`), on `TesseractObject` + `IncomingObject`, written by the phone at capture from `useMemoRecorder`'s `durationMs` and pushed with the row. It sits beside v0.12's mobile-local `pending_pipeline`/`wav_path`/`draft_tags` but is deliberately **in** the push allowlist — mobile-authored is not the same as mobile-local. Both upserts `COALESCE` rather than overwrite, so an older client (or any push that doesn't re-send it) can't blank a stored length; not backfilled, since the recording that knew the length is gone. Rendered via a single shared `formatDuration` (`packages/shared/src/duration.ts` — same "one implementation or it drifts" reasoning as `tokens.ts`) on the desktop card meta row + Inspector header, and the mobile Stream bubble + Timeline row. (4) **Audio playback, both apps** — the AAC copy `useMemoRecorder` has produced since v0.11 ("the kept, listenable copy") was being pushed to the desktop Vault all along, and nothing in either app could play it: desktop double-click fell through to `openPath` (OS default player), mobile had no affordance at all. Desktop gets an `<audio controls>` section in the Inspector via `convertFileSrc` (the asset protocol image previews already use); mobile gets `components/ui/audio-player.tsx` (expo-audio's `useAudioPlayer`/`useAudioPlayerStatus` — the dependency was already there for mic permissions) in the voice-memo bubble, fed by the same lazily-downloaded primary attachment path images use (`CaptureBody`'s `imageUri` prop renamed `attachmentUri`, and the Stream's download list widened from images to images + voice memos). Tests: 2 new Rust (`v0_16_1_migration_clears_only_placeholder_voice_memo_titles`, `v0_16_1_upsert_stores_duration_and_never_clears_it`) + 5 new shared-package TS (`v0_16_1 formatDuration` — padding, rounding, the hours threshold, null-for-unrenderable). `cargo test --lib` 196/196, `bun test` 78/78, jest 72/72; typecheck + lint green. **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § "v0.16.1", `docs/records/user_test.md` and `docs/records/mobile_test.md`'s matching sections.
 
 ---
 
@@ -251,7 +253,7 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 - [x] `<CanvasSurface>` extraction (Commit A): `Board.tsx` 965 → 610 lines, with pan/zoom/drag, `ObjectCard`, the card context menu and file-drop moved into reusable components; `board.css` 200 → 48 lines split into `canvas-surface.css` / `object-card.css` / `ctx-menu.css`. Zero new features by design — a second surface reuses the Inbox's, rather than forking it
 - [x] Viewport math extracted to `src/lib/canvasView.ts` (`clientToWorld`/`worldToClient`/`zoomAtCursor`/`hitTestBox`) + unit tests (Commit B) — previously trapped in a component closure and untestable
 - [x] Migration `0007_custom_canvas.sql` (`user_version` 6 → 7): `objects` rebuilt **without** the `type` CHECK (removed, not widened — ADR-0004 Revision), `canvases.kind` → `('inbox','custom')`, new `object_ext_canvas`, `'fetch_link_preview'` pre-declared in `sync_jobs.job_type`
-- [x] Migration runner hardened for table rebuilds: FK enforcement off *outside* the transaction + a `foreign_key_check` gate before commit — `DROP TABLE` fires `ON DELETE CASCADE`s and `defer_foreign_keys` does not stop it (KNOWN_ISSUES.md § v0.17)
+- [x] Migration runner hardened for table rebuilds: FK enforcement off *outside* the transaction + a `foreign_key_check` gate before commit — `DROP TABLE` fires `ON DELETE CASCADE`s and `defer_foreign_keys` does not stop it (docs/records/KNOWN_ISSUES.md § v0.17)
 - [x] Mobile mirrors both rebuilds (`MIGRATION_7`) — must ship in the **same release**, or the phone's next pull hits a constraint failure and wedges its sync loop
 - [x] Shared types: `ObjectType` gains `'custom_canvas'`; `Canvas`, `CanvasCrumb`, `CustomCanvasView`, `CanvasPreview` added
 - [x] Rust commands: `create_custom_canvas` / `get_custom_canvas` (server-computed breadcrumb) / `rename_custom_canvas` / `canvas_previews` (batched, never stored) / `set_task_status`
@@ -266,7 +268,7 @@ v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; 
 
 **Exit criteria:** `＋ Canvas` on the Inbox creates a named board that opens full-screen with pan/zoom identical in feel to the Inbox; notes, todos, bookmarks, pasted images and dropped files created there are real Objects reachable from Ctrl+K, Timeline, Folders, Tags and the Inspector graph; running Sync with children on that canvas moves **zero** of them and grows **no** Inbox box; back-navigation returns to the Inbox and the Inbox behaves exactly as it did before the `<CanvasSurface>` refactor.
 
-Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and **entirely GUI-unverified** — nothing in v0.17 has been clicked through, and the Inbox regression sweep that the refactor's whole ship-it-alone strategy depends on has not been run. See KNOWN_ISSUES.md § v0.17, `user_test.md` § v0.17 and `mobile_test.md` § v0.17. Plan: `docs/plans/v0.17-custom-canvas.md`.
+Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and **entirely GUI-unverified** — nothing in v0.17 has been clicked through, and the Inbox regression sweep that the refactor's whole ship-it-alone strategy depends on has not been run. See docs/records/KNOWN_ISSUES.md § v0.17, `docs/records/user_test.md` § v0.17 and `docs/records/mobile_test.md` § v0.17. Plan: `docs/plans/v0.17-custom-canvas.md`.
 
 ---
 
@@ -287,9 +289,9 @@ Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and
 
 **Exit criteria:** double-clicking a voice memo anywhere on the desktop opens a screen that plays the recording and shows its whole transcript; Back returns to the surface it was opened from; a memo whose audio hasn't synced yet, and one that has no transcript yet, each say so instead of rendering an empty panel.
 
-**Code complete** (`typecheck`/`lint` green; cargo 221 / bun 88 / jest 79 pass) and **GUI-unverified** — see KNOWN_ISSUES.md § v0.18 and `user_test.md` § v0.18. Plan: `docs/plans/v0.18-memo-view.md`.
+**Code complete** (`typecheck`/`lint` green; cargo 221 / bun 88 / jest 79 pass) and **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.18 and `docs/records/user_test.md` § v0.18. Plan: `docs/plans/v0.18-memo-view.md`.
 
-A whole-app adversarial pass ran after the suite was green (KNOWN_ISSUES.md § "v0.18 — post-implementation stress test"). Three fixes landed out of it, only one of them in v0.18's own code:
+A whole-app adversarial pass ran after the suite was green (docs/records/KNOWN_ISSUES.md § "v0.18 — post-implementation stress test"). Three fixes landed out of it, only one of them in v0.18's own code:
 
 - [x] `PUT /attachments/:id` path traversal — client-supplied `id` and `Content-Type` subtype both reached `vault.join` unvalidated; arbitrary file write outside the Vault for anyone holding the API token. Allowlisted via `is_safe_component` + regression test
 - [x] `["attachments"]` was invalidated by nothing in the app — stale audio/inline images until a window blur/focus. Added to `invalidateObjectViews` **and** given the 15s poll (a mobile push fires no local mutation to invalidate on)
@@ -309,11 +311,11 @@ Mobile's Capture Stream had no URL detection at all — `onSendText` created `ty
 - [x] Mobile bookmark detail view: read-only URL + **Open link**. It previously fell through the "any non-JSON string is plain text" branch and handed the URL to tentap as **editable prose** — a papercut while links were desktop-only, the default outcome once the phone starts making them
 - [x] Composes with v0.17.2 for free: a link pushed from the phone arrives with no `ai_title`, so the desktop's `enqueue_enrichment` queues `fetch_link_preview` — send a link from the phone, it comes back with a title and cached thumbnail
 
-**Deliberately not done:** a distinct comment *field*. That needs `object_ext_bookmark` (+ desktop migration 0008 + mobile MIGRATION_8 in the same release), which is the same cost that deferred `og:description` in v0.17.2 — and `title` renders correctly today in the mobile bubble, the desktop card, search, and Timeline. Graduating later is a data move, not a redesign. See KNOWN_ISSUES.md § v0.18.1.
+**Deliberately not done:** a distinct comment *field*. That needs `object_ext_bookmark` (+ desktop migration 0008 + mobile MIGRATION_8 in the same release), which is the same cost that deferred `og:description` in v0.17.2 — and `title` renders correctly today in the mobile bubble, the desktop card, search, and Timeline. Graduating later is a data move, not a redesign. See docs/records/KNOWN_ISSUES.md § v0.18.1.
 
 **Exit criteria:** sending `great thread https://…` from the phone produces a Bookmark whose card reads "great thread" over the URL, which opens in the browser from both apps and picks up a preview on the next desktop sync; sending prose still produces a Note.
 
-**Code complete** (`typecheck`/`lint` green; cargo 229 / bun 98 / jest 79) and **GUI-unverified on both apps** — see KNOWN_ISSUES.md § v0.18.1, `user_test.md` § v0.18.1, `mobile_test.md` § v0.18.1.
+**Code complete** (`typecheck`/`lint` green; cargo 229 / bun 98 / jest 79) and **GUI-unverified on both apps** — see docs/records/KNOWN_ISSUES.md § v0.18.1, `docs/records/user_test.md` § v0.18.1, `docs/records/mobile_test.md` § v0.18.1.
 
 ---
 
@@ -331,7 +333,7 @@ Mobile's Capture Stream had no URL detection at all — `onSendText` created `ty
 
 **Exit criteria:** a link sent from either app keeps your remark in its own field, visible beside the link on the card/bubble and editable on both; renaming the link does not touch the comment and fetching a preview does not either; typing in the Stream keeps the input bar and its attach buttons above the keyboard.
 
-**Code complete** (`typecheck`/`lint` green; cargo 231 / bun 98 / jest 82) and **GUI-unverified on both apps**, with no Android device attached — see KNOWN_ISSUES.md § v0.18.2.
+**Code complete** (`typecheck`/`lint` green; cargo 231 / bun 98 / jest 82) and **GUI-unverified on both apps**, with no Android device attached — see docs/records/KNOWN_ISSUES.md § v0.18.2.
 
 ---
 
@@ -398,7 +400,7 @@ link twice gives one card and a toast that points at it; pasting it again with a
 remark annotates that card; Ctrl+Z after a refused paste never removes anything.
 
 **Code complete** (`typecheck`/`lint` green; cargo 231 / bun 108 / jest 82) and
-**GUI-unverified** — see KNOWN_ISSUES.md § v0.18.3, `user_test.md` § v0.18.3.
+**GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.18.3, `docs/records/user_test.md` § v0.18.3.
 
 ---
 
@@ -448,7 +450,7 @@ corner keeps both its position and the box's size; trash a member and Ctrl+Z, an
 box is back where it was.
 
 **Code complete** (`typecheck`/`lint`/`clippy` green; cargo 242 / bun 108 / jest 82)
-and **GUI-unverified** — see KNOWN_ISSUES.md § v0.18.4, `user_test.md` § v0.18.4.
+and **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.18.4, `docs/records/user_test.md` § v0.18.4.
 
 ---
 
@@ -496,7 +498,7 @@ there still isn't one, which is exactly what makes automatic sizing safe.
 **Migration note:** existing boxes **re-flow once**. 0009 backfills `box_placed = 0`
 for every row; backfilling `1` to preserve appearances would reproduce this bug
 permanently for every box that exists today. No card leaves its box and nothing is
-deleted — see KNOWN_ISSUES.md § v0.19.
+deleted — see docs/records/KNOWN_ISSUES.md § v0.19.
 
 **Exit criteria:** drop a card into a box and it snaps into the grid while the box
 re-shapes around it; drag it to a corner of that box and it stays there through every
@@ -504,7 +506,7 @@ later add and removal; a box tends toward square rather than into a strip; a car
 eighth inside a box files into it.
 
 **Code complete** (`typecheck`/`lint`/`clippy` green; cargo 251 / bun 114 / jest 82)
-and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19, `user_test.md` § v0.19.
+and **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.19, `docs/records/user_test.md` § v0.19.
 
 ---
 
@@ -562,7 +564,7 @@ permanent; pinning a card holds it exactly where it is and the box works around 
 Sync leaves boxes in the same shape a drag-and-drop would.
 
 **Code complete** (`typecheck`/`lint`/`clippy` green; cargo 248 / bun 114 / jest 82)
-and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.1, `user_test.md` § v0.19.1.
+and **GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.19.1, `docs/records/user_test.md` § v0.19.1.
 
 ---
 
@@ -605,7 +607,7 @@ and **GUI-unverified** — see KNOWN_ISSUES.md § v0.19.1, `user_test.md` § v0.
 
 **Scope:** `apps/mobile` only. No schema change, no migration, no desktop change, no
 new dependency. Search and Browse have the same untested keyboard question and were
-deliberately left alone (`mobile_test.md` § v0.19.2 asks about them).
+deliberately left alone (`docs/records/mobile_test.md` § v0.19.2 asks about them).
 
 **Exit criteria:** the composer sits directly on the keyboard with no band between
 them; the caret is visibly inset in the pill and on-palette; the composer reads as a
@@ -613,8 +615,8 @@ distinct surface in the dark theme; a recording can be paused, resumed and finis
 one memo, and discarded without creating an Object.
 
 **Code complete** (`typecheck`/`lint` green; jest 82) and **GUI-unverified** — no
-Android device has been attached in any environment since v0.11. See KNOWN_ISSUES.md
-§ v0.19.2, `mobile_test.md` § v0.19.2.
+Android device has been attached in any environment since v0.11. See docs/records/KNOWN_ISSUES.md
+§ v0.19.2, `docs/records/mobile_test.md` § v0.19.2.
 
 ---
 
@@ -652,7 +654,7 @@ read, and it spent a row of the capture surface on one word.
 tells you the state at a glance and the sheet answers "why" without leaving the tab.
 
 **Code complete** (`typecheck`/`lint` green; `tokens:check` ok; jest 91 / bun 114) and
-**GUI-unverified** — see KNOWN_ISSUES.md § v0.19.3, `mobile_test.md` § v0.19.3.
+**GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.19.3, `docs/records/mobile_test.md` § v0.19.3.
 
 ## v0.19.4 — Filing is not pinning (ADR-0024)
 
@@ -701,7 +703,7 @@ them costs you Sync; Pin is the only thing that does, and it is the only thing t
 claims to.
 
 **Code complete** (`typecheck`/`lint`/clippy green; cargo 258 / bun 114 / jest 91) and
-**GUI-unverified** — see KNOWN_ISSUES.md § v0.19.4, `user_test.md` § v0.19.4.
+**GUI-unverified** — see docs/records/KNOWN_ISSUES.md § v0.19.4, `docs/records/user_test.md` § v0.19.4.
 
 ---
 
@@ -763,7 +765,7 @@ says so. Verified: cargo 267 / bun 114 / jest 91, typecheck + lint + clippy gree
 
 **Not verified:** the end-to-end recovery on the real vault — the 15 stuck jobs
 draining, embeddings appearing, and a Collection forming out of the tesseract memos.
-That needs the app relaunched against `D:\Tesseract Vault`. See `user_test.md`
+That needs the app relaunched against `D:\Tesseract Vault`. See `docs/records/user_test.md`
 § v0.19.5.
 
 ---
@@ -824,7 +826,7 @@ unrelated bookmark stops being handed the vocabulary of the largest box.
 **Not verified:** any of it, on the real Vault. Every number above comes from read-only
 probes run against `D:\Tesseract Vault` — the arithmetic is measured, the *outcome*
 (a box appearing, better tags coming back from the generative model) is not. See
-`user_test.md` § v0.19.6. Suite: cargo 271 / bun 114 / jest 91, typecheck + lint + clippy
+`docs/records/user_test.md` § v0.19.6. Suite: cargo 271 / bun 114 / jest 91, typecheck + lint + clippy
 green.
 
 **Expected side effect, not a regression:** `hackerhut_logo.png` scores only **+0.144**
@@ -937,7 +939,7 @@ login, which is ADR-0019 territory.
 
 **Code complete** and **GUI-unverified** — none of this has been clicked, and the tray,
 the notification, the reboot behaviour and the uninstall hook are all things only a
-real install can settle. See KNOWN_ISSUES.md § v0.19.7, `user_test.md` § v0.19.7.
+real install can settle. See docs/records/KNOWN_ISSUES.md § v0.19.7, `docs/records/user_test.md` § v0.19.7.
 
 ## v0.19.8 — A Canvas opens on its own content
 
@@ -977,7 +979,7 @@ change — shows all of its cards, and nothing you deliberately panned or zoomed
 taken away from you.
 
 **GUI-unverified.** The arithmetic is unit-tested; that a real Inbox frames itself
-correctly is `user_test.md` § v0.19.8.
+correctly is `docs/records/user_test.md` § v0.19.8.
 
 ## v0.20 — The Folder view's front door (Quick Open)
 
@@ -1052,7 +1054,7 @@ you what kind of thing is inside it.
 **Code complete** and **GUI-unverified.** `bun run test` is green (cargo 296 / bun 122 / jest 91,
 nine new `v0_20_` tests) and typecheck / lint / `tokens:check` all pass — but that settles the
 rank arithmetic and the type histogram, not the screen. Nothing here has been clicked. See
-`KNOWN_ISSUES.md` § v0.20, `user_test.md` § v0.20.
+`docs/records/KNOWN_ISSUES.md` § v0.20, `docs/records/user_test.md` § v0.20.
 
 ## v0.20.1 — A deleted capture leaves a mark (mobile)
 
@@ -1100,7 +1102,7 @@ jest 108, eleven new `v0_20_1` tests) and typecheck / lint pass — but that set
 ordering and the migration's SQL, not the screen. No Android device has been attached since v0.11,
 so nothing here has been seen rendering. This does **not** tick v0.8.5's open mobile-tombstone box:
 that box wants an end-to-end check on real hardware, and the marker is now part of what it must
-confirm. See `KNOWN_ISSUES.md` § v0.20.1, `mobile_test.md` § v0.20.1.
+confirm. See `docs/records/KNOWN_ISSUES.md` § v0.20.1, `docs/records/mobile_test.md` § v0.20.1.
 
 ---
 
@@ -1159,8 +1161,8 @@ reading the same after a Sync run.
 **Code complete** and **device-unverified.** `bun run test` is green (cargo 302 / bun 122 /
 jest 108, six new `v0_20_2` tests) and typecheck / lint / clippy pass. That settles the cursor
 arithmetic and the migration's shape, not the two screens. **Already-drifted rows do not repair
-themselves** — the repair is one Sync run on the desktop; see `KNOWN_ISSUES.md` § v0.20.2,
-`user_test.md` § v0.20.2, `mobile_test.md` § v0.20.2.
+themselves** — the repair is one Sync run on the desktop; see `docs/records/KNOWN_ISSUES.md` § v0.20.2,
+`docs/records/user_test.md` § v0.20.2, `docs/records/mobile_test.md` § v0.20.2.
 
 ---
 
@@ -1215,7 +1217,7 @@ failing input was replayed against a live embeddinggemma-300M before the fix (50
 and after (HTTP 200, one 768-dim vector; a full 16-item batch containing it also 200; 8000
 uncapped characters, which used to fail, now 200). What is **not** verified is the app doing it —
 no Tesseract build has been launched, and the caption cap has not been watched producing a real
-caption. See `KNOWN_ISSUES.md` § v0.20.3, `user_test.md` § v0.20.3.
+caption. See `docs/records/KNOWN_ISSUES.md` § v0.20.3, `docs/records/user_test.md` § v0.20.3.
 
 ## v0.20.4 — A new card lands where the work is (ADR-0029)
 
@@ -1249,7 +1251,7 @@ overlapping a card, and never inside a Collection box they don't belong to.
 tests) and clippy is clean. The TypeScript half — `api.ts`'s `nextSpawnSpot` and the rewritten
 `defaultSpot` — was written in a worktree with no `node_modules`, so it went untypechecked
 there; **typecheck, lint and `bun run test` have since run green from the main checkout (2026-08-01)**. See
-`KNOWN_ISSUES.md` § v0.20.4 and `user_test.md` § v0.20.4.
+`docs/records/KNOWN_ISSUES.md` § v0.20.4 and `docs/records/user_test.md` § v0.20.4.
 ## v0.20.5 — A failed job says why, and says it unprompted (ADR-0030)
 
 *The follow-on from v0.20.3, and the more important half. That phase fixed one bug;
@@ -1309,7 +1311,7 @@ TypeScript gate did not run in the worktree (`typecheck`, `lint`, `bun test`, `j
 it has no `node_modules`. **It has since run green from the main checkout (2026-08-01)**,
 so the frontend here — the badge, the toast, the two Settings cards, the Inspector row —
 is compiler-checked, though still never clicked. Do not read that as GUI verification of
-any of it. See `KNOWN_ISSUES.md` § v0.20.5, `user_test.md` § v0.20.5.
+any of it. See `docs/records/KNOWN_ISSUES.md` § v0.20.5, `docs/records/user_test.md` § v0.20.5.
 ## v0.20.6 — A Collection stamps its name as a Tag (ADR-0031)
 
 Reported as capture: new cards could not be caught by the same Tag filter that catches
@@ -1358,7 +1360,7 @@ is had already been made.
 - [ ] **Renaming a Collection does not rename or re-stamp its Tag** — deliberately out of scope,
   and a real rough edge. Coupling them would let a Collection rename silently mutate a Tag other
   Objects carry for unrelated reasons, and a rename colliding with an existing Tag would merge
-  across Objects that were never in that Collection. See `KNOWN_ISSUES.md` § v0.20.6
+  across Objects that were never in that Collection. See `docs/records/KNOWN_ISSUES.md` § v0.20.6
 
 **Exit criteria:** filing a card into a box makes it findable by that Collection's name in
 FilterBar's **Tag** chip on both Search and Timeline, and on the Folders **Tags** tab; Sync
@@ -1368,7 +1370,7 @@ filing produces a card in Insights rather than a silent tag write.
 / bun 130, clippy clean, tsc clean on `packages/shared`, `apps/desktop` and `apps/mobile`,
 eslint clean on desktop and shared. That settles the migration's shape, the opt-out precedence
 and the detector's exclusions — not one click of the Insights card, not one drag, and no
-backfilled tag has been seen rendering. See `KNOWN_ISSUES.md` § v0.20.6 and `user_test.md`
+backfilled tag has been seen rendering. See `docs/records/KNOWN_ISSUES.md` § v0.20.6 and `docs/records/user_test.md`
 § v0.20.6.
 
 ## v0.20.7 — Tapping a photo on the phone opens it
@@ -1399,7 +1401,7 @@ so a tap did nothing at all. The desktop has had `components/ImageLightbox.tsx` 
   everything in `app/_layout.tsx` rather than the one screen so a second gesture surface doesn't
   have to rediscover this
 - [ ] **No share / save-to-camera-roll and no swipe between photos** — deliberately out of scope;
-  both need a dependency this app doesn't carry. See `KNOWN_ISSUES.md` § v0.20.7
+  both need a dependency this app doesn't carry. See `docs/records/KNOWN_ISSUES.md` § v0.20.7
 
 **Exit criteria:** tapping an image bubble in the Capture Stream opens the photo full-screen,
 pinch and double-tap zoom it, and Back returns to the Stream at its previous scroll position.
@@ -1408,7 +1410,7 @@ pinch and double-tap zoom it, and Back returns to the Stream at its previous scr
 (eleven new `v0_20_7`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings
 are all pre-existing). That settles the clamp arithmetic and nothing else: no gesture has been
 made on a device, and no Android device has been attached in any environment since v0.11. See
-`mobile_test.md` § v0.20.7.
+`docs/records/mobile_test.md` § v0.20.7.
 
 ## v0.20.8 — Everything opens on the phone
 
@@ -1449,7 +1451,7 @@ note in the editor, and everything else as a named read-only detail.
 **Code complete** and **GUI-unverified.** Full gate green — cargo 330 / bun 130 / jest 129 (ten
 new `v0_20_8`), tsc clean and eslint clean on `apps/mobile` (0 errors; the 13 warnings are all
 pre-existing). That settles the routing table's totality and nothing else: no row has been
-tapped. See `mobile_test.md` § v0.20.8.
+tapped. See `docs/records/mobile_test.md` § v0.20.8.
 
 ## v0.21 — Pairing is a device, not a secret (ADR-0032)
 
@@ -1515,7 +1517,7 @@ granted access that never expired and could only be revoked by cutting off every
   neither encrypts anything, and hashing the tokens protects the database, not the wire. **v0.22 /
   ADR-0033** (planned in `docs/plans/v0.22-encrypted-transport.md`) takes the per-Vault self-signed cert with its fingerprint pinned out-of-band through
   the pairing QR — which is the right trust channel and is available precisely *because* of this
-  release. See `KNOWN_ISSUES.md` § v0.21
+  release. See `docs/records/KNOWN_ISSUES.md` § v0.21
 
 **Exit criteria:** a photographed QR pairs nothing two minutes later; a valid scan raises an
 Approve/Deny naming the phone and grants nothing until Approve; a second phone scanning the same
@@ -1530,7 +1532,7 @@ jest 122 (twenty-one new `v0_21_` Rust tests, fourteen new `v0_21` jest), tsc cl
 `cargo clippy --lib -D warnings` clean. That settles the code policy, the migration and the
 wording, and it settles **none** of the seven manual steps: no QR has been scanned, no dialog has
 been approved, no device has been revoked mid-sync, and no second machine has been pointed at the
-port with the fallback off. See `user_test.md` § v0.21 and `mobile_test.md` § v0.21.
+port with the fallback off. See `docs/records/user_test.md` § v0.21 and `docs/records/mobile_test.md` § v0.21.
 
 
 ## The pull stops paying per statement (2026-08-05, no version — performance)
@@ -1590,7 +1592,7 @@ pre-existing), `cargo clippy --lib -D warnings` clean. That settles that the Rus
 compile and behave and that nothing in the typed surface moved. It settles **nothing** about
 the mobile half: `db/queries.ts` imports op-sqlite and is outside the jest suite by policy,
 no Android device has been attached since v0.11, and **no timing has been measured** — the
-claim above is an argument from statement counts, not a benchmark. See `mobile_test.md`
+claim above is an argument from statement counts, not a benchmark. See `docs/records/mobile_test.md`
 § "The pull stops paying per statement".
 
 
@@ -1665,7 +1667,7 @@ with an idiom and are configured off with the reason recorded at the config site
   `player.seekTo(0)` is async while `player.play()` is not, so replay may start before the
   seek lands, which could be the very dead button that branch exists to fix. Awaiting it
   retimes playback on a path never exercised on a device, so it is flagged in the code and
-  in `mobile_test.md` as a hardware question. `void` keeps the shipped behaviour exactly
+  in `docs/records/mobile_test.md` as a hardware question. `void` keeps the shipped behaviour exactly
 
 **Exit criteria:** `bun run lint` green with type-aware rules on across all three packages,
 and no behaviour change except `DrawingEditor`'s new failure toast and `pairing-gate`'s
@@ -1678,7 +1680,7 @@ pre-existing and untouched — its `expo lint` is a separate config and was **no
 packages, so `ci.yml`'s lint step is slower than it was.
 
 **The `pairing-gate` fix is the one to actually verify**, and it is above the verification
-waterline twice over — it is v0.21 code, and it is today's. `mobile_test.md` § this section
+waterline twice over — it is v0.21 code, and it is today's. `docs/records/mobile_test.md` § this section
 step 1 is the script.
 
 ## v0.21.2 — The pipeline says where the time went (2026-08-10, mobile performance)
@@ -1909,7 +1911,7 @@ same behaviour. This is a new visual world over the existing app, not a redesign
   pre-existing warnings, unchanged); 671 tests pass
 - [x] `bunx expo export --platform android` bundles without error — every import
   resolves and the react-native-css pipeline runs over the new CSS
-- [ ] **Install the APK on real hardware and work `mobile_test.md` § v0.24 section by
+- [ ] **Install the APK on real hardware and work `docs/records/mobile_test.md` § v0.24 section by
   section.** Nothing here has rendered on a device
 - [ ] **Confirm the four new native deps survive a prebuild** — this is the first build
   containing any of them
@@ -2045,7 +2047,7 @@ own local rows. Payload is a few hundred bytes and carries no Object content.
   `clamp_remote_limit`, `remote_search_allowed`, `orderByIds`, `ftsMatchQuery`
 - [x] `scripts/api-smoke.ps1` extended with `/search` — 401 unauthenticated, 401 wrong
   token, 403 while the fallback is on, and the 200 path when it is off
-- [ ] **`mobile_test.md` § v0.25 worked through on real hardware.** Nothing above is
+- [ ] **`docs/records/mobile_test.md` § v0.25 worked through on real hardware.** Nothing above is
   settled by the suite: the route, the transport, the id resolution and the fallback
   are all untested layers by standing policy, and this lands on top of three phases
   that have never met a device either. §1 of that section proves the route with `curl`
@@ -2100,7 +2102,7 @@ drawable as the window background behind every screen for the whole session.
   not configure the build we ship — `android/` is committed and hand-patched — it exists
   so a future `expo prebuild --clean` regenerates this splash instead of restoring the
   placeholder. Third instance of that trap class, alongside the ABI pin and the release
-  signing block; `git-release.md`'s Gotchas now lists all three
+  signing block; `docs/ops/git-release.md`'s Gotchas now lists all three
 
 ### The JS half — `components/splash.tsx`
 The native splash can draw a ground and a mark and nothing else. This mounts over the
@@ -2109,7 +2111,7 @@ app, reproduces that frame exactly, and adds what the system splash cannot.
   viewBox is the mark's own bounding box, so `MARK_DP` (160) is its rendered height; the
   vector drawable scales the identical 355-unit box into the same 160dp on the 288dp
   canvas Android hands a splash icon. Break that and the mark jumps at hand-off —
-  **nothing will fail to build**, so `mobile_test.md` checks it by eye
+  **nothing will fail to build**, so `docs/records/mobile_test.md` checks it by eye
 - [x] **`hideAsync` moved to the overlay's own `onLayout`**, from an effect keyed on
   fonts. The native splash is now dismissed only once its replacement is on screen
 - [x] The warm bloom rises behind the mark, the wordmark fades in under it as `overline`
@@ -2159,7 +2161,7 @@ app, reproduces that frame exactly, and adds what the system splash cannot.
 - [ ] **Nothing here has been on a device**, and it is below none of the waterline: it
   touches the Android manifest theme chain and `MainActivity.onCreate`, so the first
   build is the test. A wrong `Theme.App.SplashScreen` parent or a missing
-  `registerOnActivity` fails at *launch*, not at compile. See `mobile_test.md` § v0.24.4
+  `registerOnActivity` fails at *launch*, not at compile. See `docs/records/mobile_test.md` § v0.24.4
 
 ## v0.24.5 — The splash assembles (2026-08-15, mobile)
 
@@ -2193,7 +2195,7 @@ drawn without un-drawing it first. So the two were split along the shape's own s
 - [x] **`ui/tesseract-mark.tsx` became layer-addressable.** `NATIVE_LAYERS` /
   `ASSEMBLED_LAYERS` name the split in TS; the drawables are the other half of the same
   decision. **They can disagree silently** — a layer that pops at hand-off, or one that
-  never arrives — so `mobile_test.md` checks it by eye
+  never arrives — so `docs/records/mobile_test.md` checks it by eye
 - [x] **The bloom rises with it**, and reaches the mark for the first time: `Bloom`'s
   default 0.42 height is anchored for screens whose content is at the top, and at
   centre-screen the ramp finished *above* the mark, leaving it in flat unlit ground
@@ -2247,7 +2249,7 @@ drawn without un-drawing it first. So the two were split along the shape's own s
   intent, not of the app**
 - [ ] **Still nothing on a device.** The layer split makes the hand-off newly visible:
   if `NATIVE_LAYERS` and the drawables disagree, the failure is a pop at the exact
-  moment the eye is on the mark. See `mobile_test.md` § v0.24.5
+  moment the eye is on the mark. See `docs/records/mobile_test.md` § v0.24.5
 
 ## v0.24.6 — The splash stops assembling (2026-08-15, mobile)
 
@@ -2326,7 +2328,7 @@ frame it replaced, and the still frame is free.
 - [ ] **Nothing on a device.** An APK carrying this now exists — releases 0.9.2 and 0.9.3
   each built one — so the blocker is no longer the build, it is that nobody has installed
   it. The check is by eye and it is one question: does the mark hold perfectly still
-  across the hand-off from the system splash to the JS one? See `mobile_test.md` § v0.24.6
+  across the hand-off from the system splash to the JS one? See `docs/records/mobile_test.md` § v0.24.6
 
 ---
 
@@ -2388,7 +2390,7 @@ height.
   the CSS-derived bound it passes. That check was run, not assumed
 - [ ] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
   pass, so existing boxes keep their too-short height until something touches them.
-  See `user_test.md` § v0.24.7 — the check is the screenshot that started this
+  See `docs/records/user_test.md` § v0.24.7 — the check is the screenshot that started this
 
 ---
 
@@ -2477,7 +2479,7 @@ prints "5 files". This brings that card to the phone as a two-column grid. Plann
   fixture is ordered so a stable sort alone cannot pass it. That was run, not assumed
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the drawn folder,
   the odd-tile case and both themes are eye checks, and none of them can happen until an
-  APK is built. See `mobile_test.md` § v0.24.8
+  APK is built. See `docs/records/mobile_test.md` § v0.24.8
 
 ---
 
@@ -2569,7 +2571,7 @@ the reason it looked intermittent is that only portrait sources hit the cap.
   controls (a resize carries nothing, a Custom Canvas child is untouched, a
   Collection with no box is not counted), which is what they should do
 - [ ] **Nothing seen in the app.** Everything here is judged by watching a box move.
-  See `user_test.md` § v0.24.9 — and note the first step is the one that finally
+  See `docs/records/user_test.md` § v0.24.9 — and note the first step is the one that finally
   settles v0.24.7 as well
 
 ---
@@ -2656,12 +2658,12 @@ when you leave the tab**.
   agreement tests. Run, not assumed
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the band across a
   week, the chip, the sheet's height while paging and both themes are eye checks, and none
-  can happen until an APK is built. See `mobile_test.md` § v0.24.10
+  can happen until an APK is built. See `docs/records/mobile_test.md` § v0.24.10
 
 ## v0.24.11 — The security pass (2026-08-22, desktop)
 
 **Assessment-driven, not user-requested.** A white-box review of the monorepo
-(`strix_runs/tesseract_2f14/`, summarised in `security_findings.md`) returned 20 findings:
+(`strix_runs/tesseract_2f14/`, summarised in `docs/ops/security_findings.md`) returned 20 findings:
 3 application-level and 17 dependency CVEs. All three application findings were traced to
 source and confirmed before any code moved; each is fixed here, one at a time, with its own
 gate. **Desktop only — no mobile change, no migration.** Settles **ADR-0039**.
@@ -2756,7 +2758,7 @@ or `169.254.169.254` and read the page title back out of `ai_title`.
   eslint's and jest's globbing, where nothing would typecheck it first. 2 CVEs unfixed, both
   dev-only
 - [ ] **image-size `1.2.1` has no published fix** (vuln-0009/0010). It arrives through
-  metro/expo; tracked in `KNOWN_ISSUES.md`, not fixed
+  metro/expo; tracked in `docs/records/KNOWN_ISSUES.md`, not fixed
 
 ### Untouched on purpose
 
@@ -2782,7 +2784,7 @@ budget arithmetic and the fact that the guard is *wired* rather than merely pres
 a connection error instead of a refusal if `fetch_preview` ever stops calling it). It
 cannot settle the one regression that matters — whether a real redirecting bookmark still
 gets its title and thumbnail — because no test in this repo may make a network request.
-`user_test.md` § v0.24.11 is the only thing that closes it.
+`docs/records/user_test.md` § v0.24.11 is the only thing that closes it.
 
 ## v0.24.12 — One mark, one generator (both apps)
 
@@ -2864,7 +2866,7 @@ green is gone from every live surface; nothing here has been seen running.
   declines leaves an invisible icon at runtime with nothing failing at build time
 - [ ] **The stale green webps cannot be removed.** `android:icon="@mipmap/ic_launcher"`
   needs a non-v26 fallback to resolve against, so **API 24–25 still shows green**.
-  Android 7.x only; tracked in `KNOWN_ISSUES.md`
+  Android 7.x only; tracked in `docs/records/KNOWN_ISSUES.md`
 
 ### Verification
 
@@ -2878,8 +2880,8 @@ produced `outer: undefined` in a generated module. **cargo 403 (+3) / bun 130 / 
 **Nothing here has been seen running, and the suite cannot help.** Three Rust tests pin
 that both tray polarities exist, decode, and are different files — the third would catch
 a palette edit that made them the same colour, which is silent otherwise. Nothing in the
-repo can look at a taskbar, a launcher tile or a splash hand-off. `user_test.md` §
-v0.24.12 and `mobile_test.md` § v0.24.12 are the only things that close this.
+repo can look at a taskbar, a launcher tile or a splash hand-off. `docs/records/user_test.md` §
+v0.24.12 and `docs/records/mobile_test.md` § v0.24.12 are the only things that close this.
 
 ## v0.24.13 — the titlebar is not a launcher (desktop)
 
@@ -2932,7 +2934,7 @@ The new test asserts the window icon decodes **and is not byte-identical to
 black square back silently.
 
 **A mock of the titlebar at 1:1 was rendered and looked at**; the app itself has not
-been launched with this build. `user_test.md` § v0.24.13 is what settles it, and step 4
+been launched with this build. `docs/records/user_test.md` § v0.24.13 is what settles it, and step 4
 is the one that catches the split having been applied too widely.
 
 ## v0.27 — The desktop stops guessing whether the phone is synced
@@ -2982,8 +2984,12 @@ why this is a phase rather than a pill.
   While parked, that device is connected — the only exact presence signal in the system,
   and it refreshes `last_seen_at` for free on its way through the auth middleware
 - [x] **A blocking GET, not SSE and not a WebSocket.** It rides whatever HTTP client
-  exists, so **v0.22/ADR-0033's native pinned-HTTPS module carries it unchanged**; RN has
-  no `EventSource`, and a WebSocket would need a second pinning path of its own
+  exists, so **v0.22/ADR-0033's native pinned-HTTPS module will carry it unchanged**; RN has
+  no `EventSource`, and a WebSocket would need a second pinning path of its own. (**That
+  module does not exist yet** — v0.22 is planned and unbuilt, and `apps/mobile/modules/`
+  holds only v0.26's `pipeline-service`. The claim is about what v0.22 will not have to
+  redo, not about something already in the tree; flagged 2026-09-15 by the plan/ADR audit
+  because the same sentence in `CLAUDE.md` read as though the module were already there.)
 - [x] **Registration is RAII**, with a sequence number so a late `Drop` cannot evict the
   replacement registration of a phone that already reconnected. A ghost connection is the
   failure that makes "Sync now" lie
@@ -3072,7 +3078,7 @@ clamp on a character boundary, and that migration 0017 leaves an existing device
 credential alone and its report NULL. The bun tests pin the precedence order, the
 staleness override applying to an all-clear but not to a failure, and the multi-device
 aggregate. **Every exit criterion of this phase is two devices talking to each other**,
-which nothing in this repo can observe — `user_test.md` § v0.27 and `mobile_test.md` §
+which nothing in this repo can observe — `docs/records/user_test.md` § v0.27 and `docs/records/mobile_test.md` §
 v0.27 are the only things that close it, and step 3 (the phone on a network with no route
 to the desktop) is the one that proves the error path is real rather than present.
 
@@ -3098,11 +3104,11 @@ it. Two counters unchanged; nothing here ships in a build by itself.
   already present locally or on the remote
 - [x] **`--local` no longer tries to build the APK on Windows.** `release-all.ts`
   ran `assembleRelease` unconditionally, on the one host where it is *known
-  impossible* (CMake object-path limit, lightningcss — `git-release.md`). It is now
+  impossible* (CMake object-path limit, lightningcss — `docs/ops/git-release.md`). It is now
   platform-defaulted with `--android` / `--no-android` overrides, so the same
   command is correct inside WSL2, where `local-release.ps1` already invokes it
 - [x] **`release-all.ts` forwards rather than disappears** — the old name is written
-  into `releases-master.md`, `local_release.md` and older ROADMAP sections
+  into `docs/ops/releases-master.md`, `docs/ops/local_release.md` and older ROADMAP sections
 
 ### The gate stops lying by omission
 
@@ -3182,7 +3188,7 @@ it. Two counters unchanged; nothing here ships in a build by itself.
 
 ### `--all`, the third door
 
-- [x] **`bun run release --all <version>`** is `releases-master.md`'s mode D as one
+- [x] **`bun run release --all <version>`** is `docs/ops/releases-master.md`'s mode D as one
   command: `--git` with a full **signed** local build wedged between the push and
   the tag. Bump, preflight, commit, push `main`, then `scripts/local-release.ps1`
   (signed installer here, signed APK out of WSL2, `latest.json`), and only if that
@@ -3432,7 +3438,7 @@ writing the break is the only thing that has ever caught it.
 **What none of that settles is whether any of this works.** The suite covers reorder
 arithmetic, the backoff schedule and the migration's column list, and nothing else.
 Every load-bearing claim here is about a phone with its screen off, and there is no
-emulator in CI. `mobile_test.md` § v0.26 and `user_test.md` § v0.26 are the only things
+emulator in CI. `docs/records/mobile_test.md` § v0.26 and `docs/records/user_test.md` § v0.26 are the only things
 that close it, and they need a real APK.
 
 **Two of the native unknowns were closed by running Gradle rather than reasoning about
@@ -3443,3 +3449,92 @@ from these sources. What is still open is **runtime** — whether the module reg
 under the name JS asks for, and whether Android grants the service — which only a
 launch settles, and the APK it lands in already carries four other versions nobody has
 run.
+
+---
+
+## Docs audit and reorganization (2026-09-15, repo — no version, no code)
+
+A full audit of `docs/plans/` and `docs/adr/` against the code at `7e8a9b8`, plus the docs
+cleanup it turned up. **No product change, no migration, no test change.**
+
+### What the audit found
+
+- [x] **Four numbered phases are planned in full and have no code**: v0.17.1 (the ink
+  overlay, ADR-0021), v0.21.5 (generative concurrency), v0.22 (encrypted transport,
+  ADR-0033) and v0.23 (a mobile draft is a title, ADR-0034). Each was checked in the
+  source rather than read off a checkbox — `ai/chat.rs` still passes no `-np`,
+  `app.config.ts` still sets `usesCleartextTraffic: true`, `modelManager.ts` still loads
+  Qwen3-1.7B-Q8_0, and `CanvasSurface.tsx`'s ink slot is still empty
+- [x] **Three standalone plans are part-built** and their own status headers disagreed with
+  their bodies. Tailwind consolidation said "phases 4–6 outstanding" while its §5 marked
+  Phase 4 done the same day; phases **5–7** are the real remainder, and Phase 6 is gated on
+  a GUI pass nobody has run. `launch-at-startup.md` phase 3 (macOS) is unstarted.
+  `v1.0-polish.md` lists two ADR debts that were paid elsewhere — the tray landed in
+  v0.19.7 and got its glyph in v0.24.12, packaged builds landed via ADR-0015/0018
+- [x] **Three phases were built and never ticked.** v0.13's seven boxes (all seven verified
+  in code, from `content_format` through `import_obsidian_vault` to the mobile read-only
+  gate), v0.8.5's mobile tombstone pull (deferred out of that phase, delivered in v0.11),
+  and `v0.16-keyboard-shortcuts.md`, whose header still read "planned → in progress" for a
+  feature that has shipped since the v0.16 interstitial
+- [x] **`docs/plans/OPEN.md` is the standing answer**, so the next session does not repeat
+  this. It names the file and symbol that would exist if each open item were built
+
+### ADR-0035 exists, a month late
+
+- [x] **Written** — *a tag you wrote outranks similarity; a drag outranks a tag*. v0.21.4
+  built the rule in August and the section above it in this file says outright "**Wants an
+  ADR (0035 is free)**". It also carries v0.21.4's **amendment to ADR-0031** (un-filing
+  drops that Collection's stamp), which had lived only in this file — an amendment to a
+  settled decision recorded nowhere but a build log is exactly the drift ADRs exist to stop
+- [x] **Three numbers remain reserved**, all for unbuilt work: 0021, 0033, 0034. Next free
+  is **0043**
+- [x] **ADRs 0001–0017 gained a `Status` line and a numbered title.** They predate the
+  shape every ADR from 0018 on follows. Their bodies were not touched — rewriting them into
+  Context/Decision/Consequences would mean inventing rationale nobody recorded
+
+### The root holds five markdown files now
+
+- [x] **Twelve moved, none changed.** `docs/records/` takes the working records
+  (`KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md`) and `docs/ops/`
+  takes the operational docs (`releases-master.md`, `release-flow.md`, `git-release.md`,
+  `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md`).
+  `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md` and `IMPLEMENTATION_PLAN.md` stay
+- [x] **~530 references rewritten** across 94 files, `git mv` so history follows. The only
+  functional one is `run-tests.ts`'s `ERRORS_FILE`; the rest are prose and comments in
+  `.md`, `.ts`, `.tsx`, `.rs`, `.yml` and `.ps1`. Full paths rather than bare filenames,
+  because this repo is read by agents that will try to open what a sentence names
+- [x] **`docs/README.md` is new** — the index of the five-directory tree, and where to start
+  for each of the five questions people actually arrive with
+
+### What was stale enough to be misleading
+
+- [x] **`CLAUDE.md`'s "In flight right now" described a tree four releases out of date.**
+  It listed v0.24.11, v0.24.12, v0.24.13, v0.26, v0.27 and v0.27.1 as "uncommitted
+  working-tree state"; all six are committed and all six are inside published release
+  0.11.0. Rewritten
+- [x] **"Nothing since 0.9.0 is published" was false.** `v0.10.1` and `v0.11.0` are tags on
+  `origin` with GitHub Releases, from 2026-09-14 and 2026-09-15 — the desktop updater is
+  live again. Corrected in `CLAUDE.md`, `docs/digest/state.md` and `docs/digest/releasing.md`
+- [x] **"No APK contains v0.24.8 / v0.24.10" was false**, and this is the one that changes
+  what to do next: `releases/v0.11.0/Tesseract_0.11.0_android.apk` is published and carries
+  **six** unrun mobile phases at once
+- [x] **v0.27.1's one open claim is closed.** ci.yml and release.yml both ran green on the
+  `v0.11.0` push (runs `34919254699` and `34919475583`). A workflow is verified by GitHub
+  executing it, and GitHub has now executed both
+- [x] **One sentence read as though v0.22 were built** — § v0.27's "v0.22/ADR-0033's native
+  pinned-HTTPS module carries it unchanged". `apps/mobile/modules/` holds only v0.26's
+  `pipeline-service`. Marked inline as a claim about future work
+- [x] **`docs/digest/` refreshed**: `state.md` rewritten against 0.11.0, `decisions.md`
+  extended to 39 ADRs, `history.md` extended through v0.26, `doc-map.md` re-pointed at the
+  new tree, plus the two corrected release facts. `glossary.md`, `architecture.md` and
+  `traps.md` were **not** re-read line by line, and the digest's own README says so
+
+### Verification
+
+`typecheck`, `lint`, `tokens:check`, `brand:check` and the full suite green — unchanged at
+**cargo 417 / bun 163 / jest 260**, because nothing in this pass is executable.
+
+**What none of that settles:** a docs pass is verified by someone reading the docs. The
+suite cannot see a broken link or a sentence that is true of a tree four releases ago. What
+it *can* see is `run-tests.ts` finding `docs/records/Errors_Test.md`, which is the only
+moved path any code depends on — and this run found it.

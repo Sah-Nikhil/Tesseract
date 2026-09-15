@@ -112,7 +112,7 @@ fn fetch_relationship(c: &Connection, id: &str) -> Result<Relationship, String> 
 /// v0.11 D11 amendment: shared by the desktop IPC command and the read-only
 /// `GET /objects/:id/relationships` (added past v0.10's original contract — mobile
 /// renders backlinks read-only in v0.11, no relationship editing — see
-/// KNOWN_ISSUES.md §v0.10/§v0.11). Outgoing + incoming edges, joined with the peer
+/// docs/records/KNOWN_ISSUES.md §v0.10/§v0.11). Outgoing + incoming edges, joined with the peer
 /// Object's summary (title/ai_title/type), excluding trashed peers.
 pub(crate) fn list_relationships_core(conn: &Connection, object_id: &str) -> Result<RelationshipList, String> {
     let mut out_stmt = conn

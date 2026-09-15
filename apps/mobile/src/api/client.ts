@@ -424,7 +424,7 @@ export const api = {
   runSync: () => request<unknown>('/sync/run', { method: 'POST' }),
 
   // v0.11 D11 amendment (never in v0.10's original contract — see
-  // KNOWN_ISSUES.md §v0.10/§v0.11).
+  // docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).
   listTags: () => request<Tag[]>('/tags'),
   listObjectTags: (objectId: string) => request<Tag[]>(`/objects/${objectId}/tags`),
   addTag: (objectId: string, name: string) =>

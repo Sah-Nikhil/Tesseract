@@ -1,4 +1,6 @@
-# Canvas, not Note, is the atomicity boundary for Objects
+# 0001 — Canvas, not Note, is the atomicity boundary for Objects
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 Objects — independently tagged, related, AI-summarized, and movable by Sync — exist only for things placed directly on a Canvas (including a Note itself). Content embedded inside a Note's body (inline images, drawings, tables) is part of that Note's content, not an independent Object, mirroring Apple Notes. We chose this over "every embed is its own Object" because that would let Sync silently pull an image out of a note's body into its own category, breaking the "1:1 Apple Notes" behavior the note editor is required to have.
 

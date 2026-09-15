@@ -10,10 +10,10 @@ they share every check:
 | **Both** | `bun run release --all <version>` | this machine *and* Actions | same as `--git` — the local build is a rehearsal |
 
 For the *why* behind the pipeline (Android-on-CI, keystore, artifacts) see
-[`git-release.md`](git-release.md) and
-[`docs/adr/0015-release-and-distribution.md`](docs/adr/0015-release-and-distribution.md).
+[`docs/ops/git-release.md`](../ops/git-release.md) and
+[`docs/adr/0015-release-and-distribution.md`](../adr/0015-release-and-distribution.md).
 For the **signed** local build (updater `.sig`, APK out of WSL2) see
-[`local_release.md`](local_release.md) and `scripts/local-release.ps1` — that is a
+[`docs/ops/local_release.md`](../ops/local_release.md) and `scripts/local-release.ps1` — that is a
 third, heavier path and `--local` is not a replacement for it.
 
 ---
@@ -73,7 +73,7 @@ nothing and writes no tag**, so `release.yml` (tag-triggered) never fires.
 **On Windows it builds the desktop installer only.** A local Windows
 `assembleRelease` is not merely discouraged, it is impossible — the CMake
 object-path limit and lightningcss both wall it, with no local workaround
-(`git-release.md`, "Why Android builds on CI"). Run the same command *inside
+(`docs/ops/git-release.md`, "Why Android builds on CI"). Run the same command *inside
 WSL2* and it builds the APK too, which is what `scripts/local-release.ps1`
 does for you.
 
@@ -99,7 +99,7 @@ bun run release --all 0.9.6
 ```
 
 `--git` with a **signed** local build wedged between the push and the tag. It is
-`releases-master.md`'s mode D as one command:
+`docs/ops/releases-master.md`'s mode D as one command:
 
 1. `--git`'s refusals, plus three of its own, all before anything is written:
    Windows host, `scripts/release.secrets.ps1` present, and **`pwsh` on PATH**.
@@ -212,7 +212,7 @@ Releases page, or the re-run may fail to recreate it.
   commit behind it.
 - Desktop builds fine locally on Windows. Android cannot: two Windows-host walls
   (CMake object-path length, lightningcss) block `assembleRelease` with no local
-  fix, and neither occurs under Linux — see `git-release.md`. CI or WSL2, always.
+  fix, and neither occurs under Linux — see `docs/ops/git-release.md`. CI or WSL2, always.
 - The signing keystore is the one unrecoverable asset — back up
   `apps/mobile/android/app/tesseract-release.keystore` and its passwords in a
-  password manager (details in `git-release.md`).
+  password manager (details in `docs/ops/git-release.md`).

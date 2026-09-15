@@ -6,22 +6,24 @@ be wrong in a way `IMPLEMENTATION_PLAN.md` is not. When a digest and a source do
 disagree, the source doc wins.
 
 Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Refreshed 2026-08-18
-for **v0.24.10** (`state.md`, `releasing.md`, `open-issues.md` — the corrected release and APK
-facts) and 2026-08-19 for **v0.24.9** (those three again, plus `decisions.md`, `glossary.md`,
-`history.md`, `traps.md` and `architecture.md`). `doc-map.md` has not been re-read against its
-sources since 08-15.
+and 2026-08-19, and again **2026-09-15** against release **0.11.0** / working-tree **v0.26**
+by the plan/ADR audit, which rewrote `state.md`, `decisions.md`, `doc-map.md` and this page.
+`history.md`, `architecture.md`, `open-issues.md`, `glossary.md`, `releasing.md` and
+`traps.md` were **not** re-read line by line in that pass and may still describe the tree as
+it stood at v0.24.10 — check them against their sources before relying on a detail.
 
 | Read this | For |
 |---|---|
 | [state.md](state.md) | Where the build actually is: both version counters, what has run on hardware, what is next |
 | [history.md](history.md) | Every version, one or two lines each, v0.1 → v0.25 |
 | [glossary.md](glossary.md) | The domain words, one line each |
-| [decisions.md](decisions.md) | All 34 ADRs in a table, plus the four reserved numbers |
+| [decisions.md](decisions.md) | All 39 ADRs in a table, plus the three reserved numbers |
 | [architecture.md](architecture.md) | Monorepo layout, the 21 tables, the HTTP contract, the AI slots |
 | [open-issues.md](open-issues.md) | Only what is still open. The 1300-line log minus everything already fixed |
 | [traps.md](traps.md) | The rules that bite — the things that compile clean and are wrong |
 | [releasing.md](releasing.md) | How a build gets out, in one page |
 | [doc-map.md](doc-map.md) | Which canonical file owns what, and which are safe to skim |
+| [`../plans/OPEN.md`](../plans/OPEN.md) | **Not a digest** — the audited list of what is still unbuilt |
 
 ## The one-paragraph version
 

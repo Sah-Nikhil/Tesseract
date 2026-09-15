@@ -849,7 +849,7 @@ mod tests {
     /// Deliberately no hostname case — that would put a live DNS lookup in the suite,
     /// which is a network dependency, not a test. `preview_host_of` above covers the
     /// parsing half and `is_forbidden_preview_target` covers the deciding half; the
-    /// resolve-and-check loop between them is the part `user_test.md` settles.
+    /// resolve-and-check loop between them is the part `docs/records/user_test.md` settles.
     #[tokio::test]
     async fn v0_24_11_ensure_previewable_refuses_literals_and_honours_the_opt_out() {
         // Off (the default): a private literal is refused, and the message says where

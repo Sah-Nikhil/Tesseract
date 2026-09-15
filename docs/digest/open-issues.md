@@ -1,6 +1,6 @@
 # Open issues — what is actually still open
 
-`KNOWN_ISSUES.md` is ~1,350 lines and most of it is resolved history. This page keeps only
+`docs/records/KNOWN_ISSUES.md` is ~1,350 lines and most of it is resolved history. This page keeps only
 the rows still marked 🔴 open / 🟡 partial, grouped by how much they should worry you.
 Full detail and the fixed history stay in the source file.
 
@@ -58,13 +58,14 @@ These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
   real model failure end to end.
 - **v0.20.7 / v0.20.8** — the gesture-driven image viewer and the routing rewrite. Both
   have shipped and been used since, so they are not inert; the checklist is still unrun.
-- **v0.24.5 and v0.24.6** — the splash, both directions. Both shipped (0.9.1, 0.9.2), and an
-  APK carrying v0.24.6 exists in both `releases/v0.9.2/` and `releases/v0.9.3/` — but nothing
-  records either being installed, so the checklist is unrun for want of someone running it,
-  not for want of a build. One question by eye: does the mark hold still across the hand-off?
-- **v0.24.8 and v0.24.10** — the phone's Browse grid and the Timeline's date filter. Neither
-  is in any APK: both landed after 0.9.3 was cut, so these need a build before they need a
-  checklist.
+- **Every mobile phase since v0.24.5** — the splash and its revert (v0.24.5/v0.24.6), the
+  Browse grid (v0.24.8), the Timeline date filter (v0.24.10), the regenerated launcher icons
+  (v0.24.12) and the foreground-service transcription queue (v0.26). **Corrected 2026-09-15:
+  the "needs a build first" half of this row is gone** — `releases/v0.11.0/` holds a
+  published APK carrying all six, so every one of them is unrun for want of someone running
+  it. That also makes it the riskiest single artifact in the project: six phases, one
+  install, and a dead launch would have six candidate causes. One question by eye for the
+  splash: does the mark hold still across the hand-off?
 - **v0.24.9** — the box menu, box locking, box-carries-its-members, and the one-time launch
   pass. Entirely GUI: nothing here can be settled by the suite. It is also the only chance to
   confirm **v0.24.7** ever worked, since that fix reaches a stored box only once something

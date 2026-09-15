@@ -28,7 +28,7 @@ the Diktafone fork it grew from:
 - **No type scale.** ~120 ad-hoc Tailwind class strings across 21 files spanning
   nine sizes, with no rule about which meant what.
 - **A third, unrelated hardcoded palette** in `constants/theme.ts` plus
-  `AVATAR_TINTS`, both dead — logged in `KNOWN_ISSUES.md` and awaiting a call.
+  `AVATAR_TINTS`, both dead — logged in `docs/records/KNOWN_ISSUES.md` and awaiting a call.
 - **Almost no motion**: one list-entrance animation, one pulsing dot, and an
   explicitly suppressed Android ripple.
 
@@ -158,7 +158,7 @@ Light will not look like the reference shots. It should not.
   changed is only that mobile's stack is now bundled rather than the platform's.
 - **The Timeline's serif is gone.** `font-serif` was used in exactly two places and
   was the app's only serif. Against a bundled family it reads as an accident.
-- **~8 dead components deleted**, closing `KNOWN_ISSUES.md`'s "Dead Diktafone
+- **~8 dead components deleted**, closing `docs/records/KNOWN_ISSUES.md`'s "Dead Diktafone
   leftovers still hold a third palette".
 - **Four new native dependencies** — `expo-linear-gradient`, `react-native-svg`,
   `@gorhom/bottom-sheet`, `expo-blur` — so the next device build is also the first
@@ -169,7 +169,7 @@ Light will not look like the reference shots. It should not.
   opaque.
 - **None of this has rendered on a device.** The Android bundle compiles and the
   suite is green, which proves it builds, not that it looks right. See
-  `mobile_test.md` § v0.24.
+  `docs/records/mobile_test.md` § v0.24.
 
 ## Rejected alternatives
 

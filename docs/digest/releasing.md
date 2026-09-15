@@ -1,7 +1,7 @@
 # Releasing — one page
 
-Sources: `releases-master.md` (the mode switch), `local_release.md` (manual build),
-`git-release.md` (CI build), `release-flow.md`. Read those before an actual release; this
+Sources: `docs/ops/releases-master.md` (the mode switch), `docs/ops/local_release.md` (manual build),
+`docs/ops/git-release.md` (CI build), `docs/ops/release-flow.md`. Read those before an actual release; this
 is the shape.
 
 ## One version, two pipelines
@@ -18,7 +18,7 @@ increasing, so a bump cannot be walked back.
 
 **A — local.** Bump, commit, push `main` (WSL's Android build fetches that commit), do
 **not** push a tag, run `.\scripts\local-release.ps1 -Version <v>`, work the
-`local_release.md` §6 checklist, then `gh release create` by hand. The OTA push is manual
+`docs/ops/local_release.md` §6 checklist, then `gh release create` by hand. The OTA push is manual
 too. Costs no Actions minutes; ties up the machine for the 20–40 minute Android build; easy
 to forget the publish step.
 
@@ -33,16 +33,20 @@ while CI's publish silently overwrites. Bump a patch instead.
 
 ## What actually happened here
 
-Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`.
-Local-only, tagged but never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`.
+Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`,
+**`v0.10.1`, `v0.11.0`**.
+Local-only, never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`, `v0.9.4`,
+`v0.9.5`. `0.10.0` is a fourth category — bumped and pushed to `main`, but `--all` died in
+the local build before the tag, so there is no `v0.10.0` tag and no `releases/v0.10.0/`.
 
-**So the newest published Release is 0.9.0, three behind the working tree.** Anything built
-in mode A that is meant to reach an installed copy needs the manual `gh release create`;
-without it the auto-updater never sees it. Corrected 2026-08-18: this page used to say 0.9.1
-and 0.9.2 shipped no APK — 0.9.2 and 0.9.3 each built one (`releases/v<version>/
-Tesseract_<version>_android.apk`). The phone side of a release still does not travel by
-updater, though: `latest.json` carries `windows-x86_64` only, so an APK reaches a phone by
-hand or not at all.
+**Corrected 2026-09-15: publishing resumed.** This page said "the newest published Release
+is 0.9.0" for a month, and that stopped being true on 2026-09-14. **0.11.0 is the newest
+published Release**, so the desktop auto-updater is live again after the 0.9.1–0.9.5 gap,
+which was never published and never will be. Anything built in mode A that is meant to reach
+an installed copy still needs the manual `gh release create`. And the phone side of a release
+still does not travel by updater at all: `latest.json` carries `windows-x86_64` only, so an
+APK reaches a phone by hand or not at all — including 0.11.0's, which is the first one to
+contain v0.24.8, v0.24.10 and v0.26.
 
 ## Traps that have each cost a release
 
@@ -63,5 +67,5 @@ hand or not at all.
 
 `bun run typecheck && bun run lint` · `bun run test` · `bun run tokens:check` ·
 `bun run brand:check` ·
-then the manual checklists — `user_test.md` for desktop, `mobile_test.md` for the phone.
+then the manual checklists — `docs/records/user_test.md` for desktop, `docs/records/mobile_test.md` for the phone.
 The suite settles arithmetic; the checklists are where a claim actually gets settled.

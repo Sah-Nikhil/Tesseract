@@ -1,4 +1,6 @@
-# Mobile app is Expo/React Native, reusing proven on-device model bindings from Diktafone
+# 0011 — Mobile app is Expo/React Native, reusing proven on-device model bindings from Diktafone
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 The Android app (iOS deferred, far-future) is built with Expo, using a custom dev client/prebuild (not the managed Expo Go sandbox), reusing `llama.rn` and `whisper.rn` for on-device Qwen3 and Whisper inference, and `@siteed/audio-studio` for recording — all already proven working on the author's own device in the Diktafone project. This reverses an earlier lean toward native Kotlin/Jetpack Compose: the original reasoning was that iOS being far-future weakens the cross-platform argument, but that reasoning assumed cross-platform cost something on Android in exchange. Diktafone proves it doesn't — the hardest mobile problem (on-device GGUF model inference) is already solved in Expo, so there is no real tradeoff left, only upside (free iOS-readiness later, one codebase now, reuse of already-working code).
 

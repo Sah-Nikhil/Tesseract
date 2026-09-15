@@ -169,7 +169,7 @@ export interface PairResponse {
 // --- GET /tags, POST/DELETE /objects/:id/tags, GET /objects/:id/relationships
 // (v0.11 D11 amendment — these were NOT in v0.10's original contract; added while
 // building the mobile client once it became clear the object detail sheet needs
-// tag read+write and read-only backlinks. See KNOWN_ISSUES.md §v0.10/§v0.11.) ---
+// tag read+write and read-only backlinks. See docs/records/KNOWN_ISSUES.md §v0.10/§v0.11.) ---
 
 export interface AddTagRequest {
   name: string;

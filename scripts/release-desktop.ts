@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Builds the Windows desktop installer (Tauri NSIS bundle, see tauri.conf.json's
-// bundle.targets) and copies it into releases/v{version}/. See git-release.md for
+// bundle.targets) and copies it into releases/v{version}/. See docs/ops/git-release.md for
 // the full release flow.
 //
 // Usage: bun run release:desktop [--skip-preflight]

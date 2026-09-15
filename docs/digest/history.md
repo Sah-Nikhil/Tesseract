@@ -1,6 +1,6 @@
 # History — every version in a line or two
 
-Condensed from `ROADMAP.md` (2,200+ lines). Sections there are ordered by when they were
+Condensed from `ROADMAP.md` (3,400+ lines). Extended through v0.26 on 2026-09-15. Sections there are ordered by when they were
 *written*, which is why v0.24.4 and v0.24.5 sit after v0.25. Everything below is built
 unless marked otherwise.
 
@@ -69,13 +69,23 @@ a mistake in the code.
 | **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Neither has been on a device. |
 
 | **v0.24.7** | Card heights stop being a guess. `nominal_card_h` was a per-type estimate rounded *toward* the cards, and `layout_box` spends it twice — on the row cursor and on the box's own height — so an under-estimate made the box too short and the last row hung out. Now upper bounds derived from the stylesheet. Shipped in 0.9.3 and visibly changed nothing, because no stored box re-lays out on launch. |
-| **v0.24.8** | The phone's Browse folders become a grid of tiles with per-collection counts. Merged *after* 0.9.3 was cut, so no APK contains it. |
+| **v0.24.8** | The phone's Browse folders become a grid of tiles with per-collection counts. First shipped in an APK by release 0.11.0. |
 | **v0.24.9** | A box you arrange yourself. A right-click menu on a box at last (it used to open the Rename dialog outright), `layout_locked` (ADR-0038, migration 0016), a box that carries its members when dragged — which it never did, so dragging a box used to slide the frame off its own cards — and a one-time launch pass that lays every existing box out once, which is what finally delivers v0.24.7. |
 | **v0.24.10** | The phone's Timeline gets a date filter — five presets plus a drawn month calendar for a custom range, applied as a WHERE clause rather than a `.filter()` on an already-capped 100-row read. No migration. Numbered above v0.24.9 and merged before it: parallel work on different apps. |
+| **v0.24.11** | The security pass, from the 2026-08-21 assessment. The cleartext LAN fallback stops being the shipped default, the link-preview fetcher gains an address guard that runs on every redirect hop (**ADR-0039**), `POST /pair` gains a per-source token bucket, and 13 of 17 dependency CVEs clear. No migration. |
+| **v0.24.12** | One mark, one generator (**ADR-0040**). The mark's path data existed in seven files; `brand/geometry.ts` becomes the only one and `bun run brand` writes all 47 icons. The sage green `#7C9082`, in no palette, leaves every live surface. Adds a two-polarity tray glyph and `apps/desktop/public/`, which the scaffold never created. |
+| **v0.24.13** | The titlebar is not a launcher. v0.24.12 gave the Windows titlebar the same plated icon as everything else, where a near-black square on a `#f9f9f9` bar reads as a hole in the window frame. The window icon splits off as a plateless asset applied from Rust — Tauri v2's `WindowConfig` has no `icon` field — forcing a second gradient ramp for transparency. |
+| **v0.27** | The desktop stops guessing whether the phone is synced (**ADR-0042**, migration 0017). `last_seen_at` witnesses that a phone spoke, never what it said, so the phone now reports itself at the start and end of every run and parks a ~25s long-poll that is both the presence signal and the wire a desktop "Sync now" rides. A blocking GET on purpose, not SSE or a WebSocket. The Inbox gains a `DeviceSyncPill`. |
+| **v0.27.1** | The release has one door. `bun run release --local \| --git \| --all` becomes the single entry point, and release.yml refuses a tag whose commit never ran CI. Three fixes in the gate itself, a pinned Rust toolchain, and `scripts/` joins the bun test scope — which it had never been in, and whose absence had already cost a full `--all` run. |
+| **v0.26** | The transcription queue outlives the screen (**ADR-0041**, migration 10). Three faults stacked since v0.12: the drain was foreground-only JS so every screen-lock restarted the current memo from zero, failures were silent and burnt three retries in about a second, and a memo with no transcript could never be named. Adds the repo's first hand-written native module — an Android foreground service deliberately carrying no headless JS — and a draggable `/transcription-queue`. |
 
 ## Not built
 
+See [`../plans/OPEN.md`](../plans/OPEN.md) for the audited version, with the file and symbol
+that would exist if each were built.
+
+- **v0.17 sub-phase (b)** — the ink overlay (ADR-0021 reserved). Also blocks v0.6's deferred connector arrows.
+- **v0.21.5** — generative concurrency. `llama-server` still starts without `-np` and all three callers still hold the mutex across the request.
 - **v0.22** — encrypted transport (ADR-0033 reserved), planned in full.
 - **v0.23** — a mobile draft is a title, not an enrichment (ADR-0034 reserved), planned in full.
 - **v1.0** — polish. Has no tests because it does not exist.
-- **v0.17 sub-phase (b)** — the ink overlay (ADR-0021 reserved).

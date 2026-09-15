@@ -1,4 +1,6 @@
-# Classical algorithms for retrieval/clustering/similarity; small local generative models only where generation is unavoidable; fully on-device
+# 0008 — Classical algorithms for retrieval/clustering/similarity; small local generative models only where generation is unavoidable; fully on-device
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 Most of the "AI layer" — duplicate detection, existing-Collection assignment, new-cluster discovery, search ranking, relationship suggestion — runs on embeddings plus classical ML (cosine similarity, density-based clustering, hybrid BM25+vector search). No LLM is involved in any of that. Generative models are reserved only for tasks that are inherently generative: naming a newly-discovered cluster, AI titles/summaries, tag suggestion (grounded by retrieval over the existing tag vocabulary), voice-transcript-to-Object molding, and image captioning.
 

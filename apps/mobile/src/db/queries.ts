@@ -361,7 +361,7 @@ async function upsertFromServerInTx(
   // should already exist locally; if it's still somehow absent, null the FK
   // column instead of letting op-sqlite's FK constraint abort the whole sync (the
   // next cycle repairs it once the collection genuinely lands). See
-  // KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
+  // docs/records/KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
   let primaryCollectionId = obj.primaryCollectionId;
   if (primaryCollectionId != null) {
     const coll = await tx.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
@@ -494,7 +494,7 @@ async function upsertFromServerInTx(
  * The predicate it stands in for is load-bearing, not an optimisation: `INSERT OR
  * IGNORE` does **not** suppress a foreign-key violation, so linking an object to a
  * tag id this phone hasn't got throws out of the pull before the cursor commits and
- * wedges every later sync (KNOWN_ISSUES.md § "Mobile sync wedged permanently on a
+ * wedges every later sync (docs/records/KNOWN_ISSUES.md § "Mobile sync wedged permanently on a
  * re-created tag id"). Skipping the link is what lets the next cycle repair it.
  */
 export async function loadKnownTagIds(db: DB): Promise<Set<string>> {
@@ -813,11 +813,11 @@ export async function listCollections(db: DB): Promise<Collection[]> {
  * no cursor) — upsert + targeted-stale-delete, NOT a wholesale `DELETE FROM
  * collections`. The old delete-all violated `objects.primary_collection_id`'s FK
  * (NO ACTION = restrict) the moment any local object was filed — caught into the
- * sync run's `errors[]` every cycle after the first (KNOWN_ISSUES.md §v0.15).
+ * sync run's `errors[]` every cycle after the first (docs/records/KNOWN_ISSUES.md §v0.15).
  * Before deleting a stale (server no longer has it) collection row, any local
  * object still filed into it is un-filed first — mirrors desktop's own
  * pre-clear-before-delete discipline for the identical FK class
- * (KNOWN_ISSUES.md §v0.8.5).
+ * (docs/records/KNOWN_ISSUES.md §v0.8.5).
  */
 export async function replaceCollections(db: DB, collections: Collection[]): Promise<void> {
   await db.transaction(async (tx) => {
@@ -920,7 +920,7 @@ export async function listPrimaryAttachmentPaths(db: DB, objectIds: string[]): P
 
 // --- Tags. D11: vocabulary (`listTags`/`replaceTags`) plus Browse's per-object
 // on-demand fetch (`GET /objects/:id/tags`) for the Tag detail view. v0.15 Part A2
-// closed the bulk-membership gap KNOWN_ISSUES.md §v0.11 flagged — `GET /objects`'s
+// closed the bulk-membership gap docs/records/KNOWN_ISSUES.md §v0.11 flagged — `GET /objects`'s
 // enriched pull payload now carries each object's tags, reconciled into
 // `object_tags` by `upsertFromServer` above, so a desktop-tagged note arrives
 // pre-tagged on the phone without a per-object round trip. ---
@@ -948,7 +948,7 @@ export async function listTags(db: DB): Promise<Tag[]> {
  * back — so the vocabulary froze, and the object pull immediately afterwards hit
  * `FOREIGN KEY constraint failed` inserting `object_tags` for the new id. That FK
  * error escapes `runSyncInner`, so the cursor never advanced and every sync failed
- * forever with a message that named the wrong table (KNOWN_ISSUES.md §v0.20).
+ * forever with a message that named the wrong table (docs/records/KNOWN_ISSUES.md §v0.20).
  *
  * So a superseded row is moved out of the way **before** the upserts (its name is
  * parked under a per-id sentinel), its `object_tags` memberships are re-pointed at

@@ -3,13 +3,13 @@ name: release
 # Runs on a pushed `v*` tag. The supported way to cut one is
 # `bun run release --git <version>`, which bumps, runs preflight, commits, pushes
 # the commit, waits for a CI run to exist on it and only then pushes the tag —
-# see release-flow.md. `bun run release --local` is the other half: it builds the
+# see docs/ops/release-flow.md. `bun run release --local` is the other half: it builds the
 # same artefacts here and publishes nothing.
 #
 # Secrets required: TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 # (ADR-0018, the updater's minisign pair) and ANDROID_KEYSTORE_BASE64,
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD (the same
-# release keystore used for local builds — see git-release.md).
+# release keystore used for local builds — see docs/ops/git-release.md).
 
 on:
   push:

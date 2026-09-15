@@ -4,7 +4,7 @@ One version, one git tag, both apps. Desktop = Windows NSIS installer, built on
 Windows. Mobile = signed Android release APK (sideload), built on **Linux via
 GitHub Actions** — not locally on Windows (see "Why Android builds on CI"). See
 `docs/adr/0015-release-and-distribution.md` for why the pipeline is shaped this way,
-and `KNOWN_ISSUES.md` § v0.1.0 for the full diagnosis behind the notes below.
+and `docs/records/KNOWN_ISSUES.md` § v0.1.0 for the full diagnosis behind the notes below.
 
 ## The pipeline in one picture
 
@@ -52,7 +52,7 @@ Linux, so the Android APK is a CI artifact, not a local one:
 Desktop builds fine locally on Windows. Android cannot be built on the Windows host —
 but **WSL2 is a working local alternative**: both walls above are properties of the
 Windows host, not the project, and neither occurs under Linux. See
-`KNOWN_ISSUES.md` § "Local Android builds via WSL2" for the full setup (userspace
+`docs/records/KNOWN_ISSUES.md` § "Local Android builds via WSL2" for the full setup (userspace
 JDK/Node/SDK — WSL sudo needs a password; the repo must live in `$HOME`, never
 `/mnt/c`; and raise WSL's default memory or the OOM killer takes Gradle mid-bundle
 with no error marker). Short version, once set up:
@@ -113,7 +113,7 @@ bun run release --git 0.2.0
 
 One command. It bumps all 9 version sites, runs the full preflight, commits and pushes
 `Release v0.2.0` to `main`, **waits for ci.yml to start on that commit**, and only then
-pushes the tag — which is what triggers `release.yml`. See `release-flow.md` for each
+pushes the tag — which is what triggers `release.yml`. See `docs/ops/release-flow.md` for each
 step and every way it refuses.
 
 > **Push the tag after CI has started, never with the commit.** `release.yml`'s preflight
@@ -146,9 +146,9 @@ or pass `--android` to attempt it anyway.
 All of them accept `--skip-preflight` (skip the typecheck+lint+test gate; **required under
 WSL**, which has no Rust toolchain for `cargo test`); the Android ones also take
 `--allow-debug-signing`. None of it is signed for the updater — that is
-`scripts/local-release.ps1` and `local_release.md`.
+`scripts/local-release.ps1` and `docs/ops/local_release.md`.
 
-## Gotchas (learned the hard way — see KNOWN_ISSUES.md § v0.1.0)
+## Gotchas (learned the hard way — see docs/records/KNOWN_ISSUES.md § v0.1.0)
 
 - **versionCode only ever goes up.** `bump` derives the Android versionCode from semver
   (`0.2.0` → `2000`) and *refuses* to bump to a value ≤ the current one — Android won't
@@ -176,7 +176,7 @@ WSL**, which has no Rust toolchain for `cargo test`); the Android ones also take
   `git update-index --chmod=+x apps/mobile/android/gradlew`.
 - **Release signing wiring — same trap class as the ABI pin above.** `expo prebuild --clean`
   regenerates `apps/mobile/android/app/build.gradle` wholesale, which silently drops the
-  `keystore.properties`-loading block (found regressed once already — see KNOWN_ISSUES.md §
+  `keystore.properties`-loading block (found regressed once already — see docs/records/KNOWN_ISSUES.md §
   "Android release-signing regression"). Symptom: `assembleRelease` succeeds but the release
   buildType is debug-signed (check with `apksigner verify --print-certs` — a debug-signed APK's
   cert CN is `CN=Android Debug, O=Android`). If a prebuild is ever re-run, re-apply the
@@ -201,8 +201,8 @@ required for that one.
 ## Auto-update (ADR-0018 — wired; needs 3 secrets before first use)
 
 Both apps now self-update from the GitHub Release the pipeline already produces —
-see [`docs/adr/0018-auto-update.md`](docs/adr/0018-auto-update.md) and
-[`docs/plans/auto-update.md`](docs/plans/auto-update.md). Three secrets must be set
+see [`docs/adr/0018-auto-update.md`](../adr/0018-auto-update.md) and
+[`docs/plans/auto-update.md`](../plans/auto-update.md). Three secrets must be set
 in the repo (Settings → Secrets and variables → Actions) before the update paths work:
 
 ### Desktop updater signing — `TAURI_SIGNING_PRIVATE_KEY` + `..._PASSWORD`
@@ -245,4 +245,4 @@ don't need an APK reinstall. Native changes (llama.rn/whisper.rn) bump the
 The OTA publish job (`publish-ota`) runs *after* the GitHub Release publishes and is
 **`continue-on-error`** — until `EXPO_TOKEN` + the channel exist it simply skips, and
 the core release (installer + APK) still ships. The mobile OTA native binding is
-**verified on the first real CI release + a device** — see `KNOWN_ISSUES.md`.
+**verified on the first real CI release + a device** — see `docs/records/KNOWN_ISSUES.md`.

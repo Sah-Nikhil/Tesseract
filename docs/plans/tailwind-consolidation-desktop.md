@@ -1,8 +1,8 @@
 # Desktop Tailwind consolidation — what converts, what never does
 
-> **Status** (written 2026-07-30): **Phases 1–3 done 2026-07-31, all GUI-unverified.** Phases 4–6 outstanding. **Phase 7 (type scale) added 2026-07-31** and is the one phase permitted to change how the app looks — see §1 non-goals. Standalone and agent-executable like the rest of `docs/plans/`; version-agnostic filename, same as `auto-update.md` / `launch-at-startup.md` / `fix-drag-drop-elevation.md`.
+> **Status** (written 2026-07-30; corrected 2026-09-15 by the plan/ADR audit): **Phases 1–4 done 2026-07-31, all GUI-unverified.** This line said "Phases 1–3 done … Phases 4–6 outstanding" while §5 marked Phase 4 DONE on the same day — §5 was right. **Phases 5–7 outstanding:** Phase 5 (docs) is all but done, missing only the `docs/records/user_test.md` ticks; Phase 6 (`ctx-menu.css`, still 43 lines) is gated on those ticks; Phase 7 (the type scale) is not started — `styles/global.css` has no `--text-*` block and 51 inline `fontSize:` sites remain. **Phase 7 (type scale) added 2026-07-31** and is the one phase permitted to change how the app looks — see §1 non-goals. Standalone and agent-executable like the rest of `docs/plans/`; version-agnostic filename, same as `auto-update.md` / `launch-at-startup.md` / `fix-drag-drop-elevation.md`.
 > **Depends on:** the post-v0.12 UI overhaul (Tailwind v4 via `@tailwindcss/vite`, shadcn vendored in `src/components/ui/`), ADR-0017 (one generated palette), ADR-0023 (a box owns its layout).
-> **Reading order:** `KNOWN_ISSUES.md` § "UI overhaul (post-v0.12)" first — the row **"Tailwind adoption is deliberately partial"** is the constraint this plan operates under, not a bug it fixes.
+> **Reading order:** `docs/records/KNOWN_ISSUES.md` § "UI overhaul (post-v0.12)" first — the row **"Tailwind adoption is deliberately partial"** is the constraint this plan operates under, not a bug it fixes.
 
 ---
 
@@ -14,7 +14,7 @@ Reduce the desktop app's *accidental* styling surface — duplicated inline `CSS
 
 ### Non-goals
 
-- "Finishing the Tailwind migration." There is no migration to finish. `KNOWN_ISSUES.md` records the split as a scoped decision; §3's **Category D** is permanently out of scope and this plan does not revisit it.
+- "Finishing the Tailwind migration." There is no migration to finish. `docs/records/KNOWN_ISSUES.md` records the split as a scoped decision; §3's **Category D** is permanently out of scope and this plan does not revisit it.
 - Any visual change. If a phase changes how something looks, that is a regression, even if the new look is nicer. Restyling is a separate piece of work. **One declared exception: Phase 7 (the type scale), added 2026-07-31, whose entire purpose is to change pixels.** It is numbered last and gated on 1–6 precisely so that "identical" stays the pass condition everywhere else.
 - Touching mobile. `apps/mobile` has its own (worse) constraint — `className` only works on the `src/tw/index.tsx` wrappers, see CLAUDE.md § Mobile conventions.
 
@@ -23,8 +23,8 @@ Reduce the desktop app's *accidental* styling surface — duplicated inline `CSS
 1. `cardStyle` exists in exactly one place and is a class, not a `CSSProperties` object. `screens/Insights.tsx`'s duplicate copy is gone.
 2. Phases 1–4 complete: `Settings.tsx`, `settings-ui.tsx`, `KeyboardSection.tsx`, `StartupSection.tsx`, `Insights.tsx`, `Trash.tsx`, `rail.css`, `bookmark-card.css` carry no ad-hoc layout `style={{}}` and no hand-written layout CSS.
 3. `bun run typecheck && bun run lint` green, `bun run test` green, `bun run tokens:check` green (proves no one hand-edited `tokens.css`).
-4. A `user_test.md` section exists for this work with one checklist row per converted screen, and each row is ticked from an actual click-through in **both** themes.
-5. `KNOWN_ISSUES.md`'s "Tailwind adoption is deliberately partial" row is amended to name Category D explicitly, so the next session doesn't re-ask this question.
+4. A `docs/records/user_test.md` section exists for this work with one checklist row per converted screen, and each row is ticked from an actual click-through in **both** themes.
+5. `docs/records/KNOWN_ISSUES.md`'s "Tailwind adoption is deliberately partial" row is amended to name Category D explicitly, so the next session doesn't re-ask this question.
 
 ---
 
@@ -131,9 +131,9 @@ Ordering rationale: the shared primitive first (so consumers convert once, consi
 > - **`cardStyle` is now `settingsCard`**, a class string (`rounded-xl border border-border bg-card px-4 py-3.5`). Renamed rather than kept, because a `cn(cardStyle, …)` call reads as a bug. Consumers compose with `cn()` as §4.2 requires; `tailwind-merge` resolves the two overriding sites (`p-0` over `px-4 py-3.5`, `border-destructive`/`bg-danger-subtle` over the card's own).
 > - **There is a fourth `Kbd` consumer the table missed: `components/ShortcutsHelp.tsx`** (the `Ctrl+/` overlay). Verification for `Kbd` is two surfaces, not one.
 > - **§4.1's arbitrary-value advice is stale.** `tokens.css`'s `@theme inline` block already aliases *every* Tesseract extra (`--color-accent-subtle`, `--color-danger-subtle`, `--color-warn`, `--color-box-fill`, …), so `bg-danger-subtle` is a real utility. Use it; `bg-[var(--danger-subtle)]` is only for a token with no `--color-*` alias, and there aren't any.
-> - **Insights' card was a near-duplicate, not a duplicate** — `borderRadius: 14, padding: 12` against settings' `12 / 14px 16px`. Adopting the shared class is therefore a small *visual* change (2px less rounding, 2–4px more padding) in a plan whose §1 forbids visual change. Taken deliberately: exit criterion 1 asks for one card, and two cards differing by 2px is the drift the criterion exists to end. `user_test.md`'s row 5 names it so it isn't reported as a regression.
+> - **Insights' card was a near-duplicate, not a duplicate** — `borderRadius: 14, padding: 12` against settings' `12 / 14px 16px`. Adopting the shared class is therefore a small *visual* change (2px less rounding, 2–4px more padding) in a plan whose §1 forbids visual change. Taken deliberately: exit criterion 1 asks for one card, and two cards differing by 2px is the drift the criterion exists to end. `docs/records/user_test.md`'s row 5 names it so it isn't reported as a regression.
 >
-> Typecheck, lint, `tokens:check` and `bun run test` all green — which, per §2, proves nothing about the CSS. `user_test.md` § "Tailwind consolidation — Phase 1" is written and **unticked**.
+> Typecheck, lint, `tokens:check` and `bun run test` all green — which, per §2, proves nothing about the CSS. `docs/records/user_test.md` § "Tailwind consolidation — Phase 1" is written and **unticked**.
 
 
 **Why first:** `cardStyle` is imported by `Settings.tsx`, `KeyboardSection.tsx` and `StartupSection.tsx`, and *re-declared independently* in `Insights.tsx`. Convert consumers first and you make four inconsistent decisions about what a card is.
@@ -186,7 +186,7 @@ Keep `ProgressBar`'s fill width inline (§4.4). The three repeated `<h3 style={{
 Now that the seam is settled, finish these three. One commit each.
 
 - `KeyboardSection` — mostly rows of `Kbd`; Phase 1 did the hard part.
-- `StartupSection` — 11 inline sites, three switches (v0.19.7, itself still GUI-unverified — see `user_test.md` § v0.19.7). **Do not conflate**: if a switch misbehaves after this, it was probably already broken. Verify the switches work *before* converting.
+- `StartupSection` — 11 inline sites, three switches (v0.19.7, itself still GUI-unverified — see `docs/records/user_test.md` § v0.19.7). **Do not conflate**: if a switch misbehaves after this, it was probably already broken. Verify the switches work *before* converting.
 - `Insights.tsx` — 38 sites, its own screen, no canvas coupling.
 
 ### Phase 4 — Category B CSS files — **DONE 2026-07-31, GUI-unverified**
@@ -218,20 +218,20 @@ One commit each, in this order:
 
 ### Phase 5 — docs (not optional, same session as Phase 4)
 
-- **`KNOWN_ISSUES.md`** § UI overhaul: amend the "Tailwind adoption is deliberately partial" row — name Category D's files explicitly as permanently out of scope, and record what Phases 1–4 converted.
-- **`user_test.md`**: add a section for this work, one row per converted screen, "must look identical to before" as the pass condition.
+- **`docs/records/KNOWN_ISSUES.md`** § UI overhaul: amend the "Tailwind adoption is deliberately partial" row — name Category D's files explicitly as permanently out of scope, and record what Phases 1–4 converted.
+- **`docs/records/user_test.md`**: add a section for this work, one row per converted screen, "must look identical to before" as the pass condition.
 - **`ROADMAP.md`**: only if this gets a version number. It probably shouldn't — it's an interstitial refactor like the UI overhaul itself.
 - This plan: mark phases done inline, the way `launch-at-startup.md` does.
 
 ### Phase 6 — Category C — **decided 2026-07-31, one file left, blocked on the GUI gate**
 
-> **`folders.css` is out of scope permanently** (user's decision, 2026-07-31) and has moved to §3's Category D table. **Category C is now `ctx-menu.css` alone**, and it is **not started**: the gate below is Phases 1–5 landing *clean*, and clean means `user_test.md`'s Phase 1–4 rows are ticked from a real click-through. They aren't yet. §6.1 is the ready-to-execute assessment.
+> **`folders.css` is out of scope permanently** (user's decision, 2026-07-31) and has moved to §3's Category D table. **Category C is now `ctx-menu.css` alone**, and it is **not started**: the gate below is Phases 1–5 landing *clean*, and clean means `docs/records/user_test.md`'s Phase 1–4 rows are ticked from a real click-through. They aren't yet. §6.1 is the ready-to-execute assessment.
 
 Reopen `ctx-menu.css` and `folders.css` as **their own decision**, with fresh estimates. Do not roll them into Phase 4 because momentum feels good. `folders.css`'s drag/drop states in particular need the same care as `fix-drag-drop-elevation.md`'s subject matter, and drag-drop on Windows has already burned a week.
 
 #### 6.1 The fresh estimates, taken 2026-07-31 (assessment only — nothing converted)
 
-**Not executed.** The gate above is "Phases 1–5 landed clean", and clean means the `user_test.md` rows for Phases 1–4 are ticked from a real click-through. They are not. This section is the decision the phase asks for, so it is ready when the gate opens.
+**Not executed.** The gate above is "Phases 1–5 landed clean", and clean means the `docs/records/user_test.md` rows for Phases 1–4 are ticked from a real click-through. They are not. This section is the decision the phase asks for, so it is ready when the gate opens.
 
 **`ctx-menu.css` — 43 lines, 5 rules. Recommend: convert.** Smaller than §3 implies and the two hard parts are now solved problems.
 
@@ -338,7 +338,7 @@ Hence D4 — **two commits:**
 - **Screenshot every screen before starting.** Not per phase — per *screen*, both themes. This is the only phase where the before/after comparison is the deliverable rather than a safety net.
 - Expect and accept the §7.3 deltas. Anything **not** in that table is a bug.
 - The two screens that will show it most: **Settings › Models** (the densest list of mixed sizes) and the **Inspector** (nine distinct sizes in a 320px column, and it is rendered by six hosts).
-- Add a `user_test.md` section whose rows say *what should have changed*, not "identical to before" — the opposite of Phases 1–4's rows.
+- Add a `docs/records/user_test.md` section whose rows say *what should have changed*, not "identical to before" — the opposite of Phases 1–4's rows.
 
 #### 7.7 Out of scope for Phase 7
 
@@ -373,8 +373,8 @@ Rough, assuming a manual click-through per commit (which is most of the cost, no
 | **A regression ships and surfaces weeks later in an unrelated manual pass.** The standing risk in this repo; a green suite has certified wrong layout three times. | One file per commit, so `git bisect` is meaningful. Devtools computed-style comparison (§4.6), not eyeballing. |
 | **A descendant selector loses a child.** `.rail button span`, `.audio-player .ap-time`, `.bookmark-card-host`. | Before deleting a CSS file, list its selectors and check each one off against a call site. The selector lists are in §3 for exactly this. |
 | **Someone hand-edits `tokens.css` while "tokenizing".** | `bun run tokens:check` in the exit criteria; run it per commit, not just at the end. |
-| **Scope creep into restyling.** A conversion is the ideal moment to "also fix" spacing. | Any visual change is a regression by definition here (§1 non-goals). If something genuinely looks wrong, note it in `KNOWN_ISSUES.md` and leave it. |
-| **Someone reads "partial Tailwind" as unfinished and starts on Category D.** | Phase 5's `KNOWN_ISSUES.md` amendment names the files. That's the whole point of Phase 5. |
+| **Scope creep into restyling.** A conversion is the ideal moment to "also fix" spacing. | Any visual change is a regression by definition here (§1 non-goals). If something genuinely looks wrong, note it in `docs/records/KNOWN_ISSUES.md` and leave it. |
+| **Someone reads "partial Tailwind" as unfinished and starts on Category D.** | Phase 5's `docs/records/KNOWN_ISSUES.md` amendment names the files. That's the whole point of Phase 5. |
 | **`tailwind-merge` silently drops a class** when `cn()` merges two utilities in the same group. | Prefer one utility per property. If a `cn()` result looks wrong, inspect the resolved `class` attribute in devtools before assuming the CSS is at fault. |
 | **Phase 7 gets started early**, because `text-[13.5px]` looks like debt while you're typing it. | It *is* debt, and Phase 7 is the payment — but it changes how the app looks, so starting it mid-Phase-4 destroys the "identical or it's a regression" rule that makes 1–6 reviewable. Finish 1–6 first; that is the only reason Phase 7 is numbered last rather than done alongside. |
 | **Phase 7's scale is defined and then bypassed** — a new component lands with `text-[12px]` six weeks later. | §7.5's last step: the rule goes in CLAUDE.md § Desktop UI conventions, not only in this plan. A plan in `docs/plans/` is read once, at execution; CLAUDE.md is read every session. |
@@ -404,4 +404,4 @@ Then, in the running app, for each screen touched in that phase:
 2. Toggle Dark → Light → System in Settings › Appearance. Check the screen in both resolved themes.
 3. Exercise the screen's interactive controls (switches, buttons, the audio transport, the rail's `Ctrl+1..6`).
 4. Resize the window narrow. Inline flex layout hid no breakpoints; utilities shouldn't add any.
-5. Tick the row in `user_test.md`, naming what you actually clicked. An untested row stays unticked — a compile is not verification.
+5. Tick the row in `docs/records/user_test.md`, naming what you actually clicked. An untested row stays unticked — a compile is not verification.

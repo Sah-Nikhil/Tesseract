@@ -56,7 +56,7 @@ export const AUTHORED = { web: 2.2, outer: 12, middle: 9, inner: 4 } as const;
  * outer reads heaviest, web lightest, at every size.
  *
  * The four numbers are a judgement made off a rendered contact sheet at 16/32/48,
- * not a measurement. `user_test.md` is what settles them on a real taskbar.
+ * not a measurement. `docs/records/user_test.md` is what settles them on a real taskbar.
  */
 export const MIN_PX = { web: 0.9, inner: 1.1, middle: 1.5, outer: 2.0 } as const;
 

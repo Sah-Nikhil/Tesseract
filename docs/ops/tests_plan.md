@@ -1,12 +1,12 @@
-# Per-phase unit tests + Errors_Test.md failure log
+# Per-phase unit tests + docs/records/Errors_Test.md failure log
 
-> **Status:** the original design doc below (§1-§4, "Execution order," "Verification") was written and executed for **v0.1–v0.10** and is now historical — that infrastructure (`test_support.rs`, `scripts/run-tests.ts`, the `Errors_Test.md` format, the phase-prefix convention) is exactly what's running today, unchanged in shape. **v0.11 and v0.12 later added their own tests on top of it** (mobile `jest`/`jest-expo`, wired into the same `run-tests.ts` runner) without a fresh design session like this one — they just followed the conventions already established here. §3's per-phase list has been extended below to keep this doc an accurate map; nothing else in the original plan needed to change to support them. Total **at v0.12**: **85 Rust + 12 desktop `bun test` + 39 mobile `jest` = 136 tests** (the post-v0.12 UI overhaul added 2 `vault.rs` serde tests for the config `theme` field, name-prefixed `ui_theme_...` → attributed `unphased` by the runner, which is fine — they're interstitial, not a numbered phase). v1.0 still doesn't exist, so it's still N/A.
+> **Status:** the original design doc below (§1-§4, "Execution order," "Verification") was written and executed for **v0.1–v0.10** and is now historical — that infrastructure (`test_support.rs`, `scripts/run-tests.ts`, the `docs/records/Errors_Test.md` format, the phase-prefix convention) is exactly what's running today, unchanged in shape. **v0.11 and v0.12 later added their own tests on top of it** (mobile `jest`/`jest-expo`, wired into the same `run-tests.ts` runner) without a fresh design session like this one — they just followed the conventions already established here. §3's per-phase list has been extended below to keep this doc an accurate map; nothing else in the original plan needed to change to support them. Total **at v0.12**: **85 Rust + 12 desktop `bun test` + 39 mobile `jest` = 136 tests** (the post-v0.12 UI overhaul added 2 `vault.rs` serde tests for the config `theme` field, name-prefixed `ui_theme_...` → attributed `unphased` by the runner, which is fine — they're interstitial, not a numbered phase). v1.0 still doesn't exist, so it's still N/A.
 >
 > **That count is a v0.12 snapshot and is not maintained here.** At v0.21 it is **351 Rust + 130 desktop `bun test` + 143 mobile `jest` = 624**. `bun run test` prints the live figure; each `ROADMAP.md` section records the count as of that version. Don't read the number above as current — the shape of the infrastructure is what this doc still documents accurately.
 
 ## Context
 
-*(as of when this was written — v0.1-v0.10 test-infra rollout)* Tesseract was built through v0.10 but had only 5 automated tests (Rust, in `db/mod.rs` + `search/mod.rs`). Each `docs/plans/v*.md` has a manual §8 verification script — nothing automated. User wanted unit tests mapped to each version phase so they or an AI agent can run them, plus a repo-root `Errors_Test.md` that gets appended on every failed test for later triage.
+*(as of when this was written — v0.1-v0.10 test-infra rollout)* Tesseract was built through v0.10 but had only 5 automated tests (Rust, in `db/mod.rs` + `search/mod.rs`). Each `docs/plans/v*.md` has a manual §8 verification script — nothing automated. User wanted unit tests mapped to each version phase so they or an AI agent can run them, plus a repo-root `docs/records/Errors_Test.md` that gets appended on every failed test for later triage.
 
 Constraints from exploration:
 - All 13 Rust modules in `apps/desktop/src-tauri/src/lib.rs` are **private**; domain seams are `pub(crate)`/private free functions taking `&Connection`. So tests go **inline** (`#[cfg(test)] mod tests` per module) — matches the 5 existing tests, needs no visibility churn, one fast test binary.
@@ -32,9 +32,9 @@ Constraints from exploration:
   1. Runs `cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml`, then `bun test` (cwd `apps/desktop`), capturing output.
   2. Parses failures — cargo: `test <name> ... FAILED` lines + `---- <name> stdout ----` blocks (excerpt ≤15 lines); bun: `(fail)` lines + error block. Compile/crash with no parsed tests → single `[build]` entry with last ~30 lines stderr.
   3. Derives phase from the name prefix; no match → `unphased`.
-  4. On any failure: appends a dated run section to repo-root `Errors_Test.md` (creates with header if missing). Green runs append nothing.
+  4. On any failure: appends a dated run section to repo-root `docs/records/Errors_Test.md` (creates with header if missing). Green runs append nothing.
   5. Exits non-zero on failure.
-- **`Errors_Test.md` format** (append-only, checkbox per failure):
+- **`docs/records/Errors_Test.md` format** (append-only, checkbox per failure):
   ```markdown
   ## Run <ISO timestamp> — 2 failed / 56 passed (cargo 2/44, bun 0/12)
 
@@ -74,21 +74,21 @@ Seams and what each verifies (assertion sources = plan D-decisions/exit criteria
 - **v0.8** (`canvas.rs`, `tags.rs`): folder counts match membership, merge-collections moves+deletes, delete-collection unpin flag both branches, `add_tag_core` normalizes+pins (D6), rename-collision merges, rename drops stale `tag_embeddings` (D5), delete-tag doesn't pin.
 - **v0.8.5** (`trash.rs`, `objects.rs`): soft-delete sets `deleted_at`+bumps `modified_at` (ADR-0014), restore clears, `run_purge_pass` 15-day window (16d purged / 5d kept), purge writes tombstone, purge removes attachment files, default lists exclude trashed.
 - **v0.9** (`search/`): 4 renamed existing + `FilterSpec::where_clause` executed against seeded DB, `keyword_search` title+body, `materialize_in_order` preserves fused rank, `list_timeline_core` cursor pagination desc (D5), search-history dedupe+cap.
-- **v0.10** (`objects.rs`, `pairing.rs`, `backup.rs`): `list_since_core` includes soft-deleted (D7/ADR-0014), exclusive-ascending-capped cursor, `upsert_object_core` idempotent retry + LWW older-loses (D8), patch bumps `modified_at` (D11), `generate_token` format, `prune_snapshots` retention + date math. **Deliberately untested**: axum handlers/auth middleware (need live `AppHandle`; HTTP surface already covered by `scripts/api-smoke.ps1`) — recorded in KNOWN_ISSUES.md.
-- **v0.11** (`apps/mobile` `jest`/`jest-expo`, added later per the same conventions as above): pure-logic seams only — `flattenTiptap`, `wrapPlainText`, `unsupportedContentReasons`, `bucketTimeline`, `uuidv7`'s RFC 9562 byte layout. DB layer (`op-sqlite`), API client, and sync engine deliberately untested (native-bound, heavy mocking for shallow payoff) — `mobile_test.md`'s manual checklist covers them instead. `scripts/run-tests.ts` extended to also run+parse `apps/mobile`'s `jest --json` output.
+- **v0.10** (`objects.rs`, `pairing.rs`, `backup.rs`): `list_since_core` includes soft-deleted (D7/ADR-0014), exclusive-ascending-capped cursor, `upsert_object_core` idempotent retry + LWW older-loses (D8), patch bumps `modified_at` (D11), `generate_token` format, `prune_snapshots` retention + date math. **Deliberately untested**: axum handlers/auth middleware (need live `AppHandle`; HTTP surface already covered by `scripts/api-smoke.ps1`) — recorded in docs/records/KNOWN_ISSUES.md.
+- **v0.11** (`apps/mobile` `jest`/`jest-expo`, added later per the same conventions as above): pure-logic seams only — `flattenTiptap`, `wrapPlainText`, `unsupportedContentReasons`, `bucketTimeline`, `uuidv7`'s RFC 9562 byte layout. DB layer (`op-sqlite`), API client, and sync engine deliberately untested (native-bound, heavy mocking for shallow payoff) — `docs/records/mobile_test.md`'s manual checklist covers them instead. `scripts/run-tests.ts` extended to also run+parse `apps/mobile`'s `jest --json` output.
 - **v0.12** (Rust: `commands/objects.rs`, `jobs/mod.rs`, `sync/mod.rs`; mobile `jest`): `upsert_object_core`'s mobile-draft field/tag apply + the desktop-wins-on-conflict guard, `enqueue_enrichment`'s mobile_draft re-run vs. skip-when-desktop-enriched, `normalize_tag` kebab-case; mobile's `parseStage`/`nextStageOnFailure` (the transcribe→mold retry state machine) and `parseMold` (defensive JSON repair on molding output, isolated into its own no-native-imports module specifically so it could be tested). Same DB/native-module/sync-engine exclusions as v0.11, extended to any module with a top-level `llama.rn`/`whisper.rn` import (`transcription.ts`, `molding.ts`).
 - **v1.0**: N/A (doesn't exist yet) — documented, no placeholder files.
 
 ### 4. Doc updates (same session, per repo convention)
 
-- `CLAUDE.md`: "Testing" subsection — `bun run test` entry point + Errors_Test.md behavior, `v<maj>_<min>_` naming rule, per-phase filter, N/A phases, HTTP = api-smoke.ps1.
-- `user_test.md`: short "Run the automated tests" step in §3/§6 area.
-- `KNOWN_ISSUES.md`: untested-by-design surfaces (axum middleware, model-dependent drain paths).
+- `CLAUDE.md`: "Testing" subsection — `bun run test` entry point + docs/records/Errors_Test.md behavior, `v<maj>_<min>_` naming rule, per-phase filter, N/A phases, HTTP = api-smoke.ps1.
+- `docs/records/user_test.md`: short "Run the automated tests" step in §3/§6 area.
+- `docs/records/KNOWN_ISSUES.md`: untested-by-design surfaces (axum middleware, model-dependent drain paths).
 - `ROADMAP.md`: one header line noting phase plans now have phase-prefixed unit tests.
 
 ## Execution order
 
-1. Infra (test_support, runner script, package.json, Errors_Test.md header, rename 5 existing tests) → verify runner end-to-end.
+1. Infra (test_support, runner script, package.json, docs/records/Errors_Test.md header, rename 5 existing tests) → verify runner end-to-end.
 2. v0.1–v0.4 Rust + v0.2 TS (incl. `list_objects_core`, canvas cores).
 3. v0.5–v0.8 (incl. tags cores, `reconcile_wikilinks_core`).
 4. v0.8.5–v0.10 + doc sweep.
@@ -97,7 +97,7 @@ TDD loop within each phase: one test red → confirm it fails for the right reas
 
 ## Verification
 
-1. `bun run test` on clean tree → exit 0, both suites run, nothing appended to `Errors_Test.md`.
+1. `bun run test` on clean tree → exit 0, both suites run, nothing appended to `docs/records/Errors_Test.md`.
 2. Temporarily break one Rust + one TS assertion → exit non-zero, exactly 2 entries appended with correct `[v0.x]` tags + error excerpts; revert.
 3. `cargo test --lib v0_8_5_ --manifest-path apps/desktop/src-tauri/Cargo.toml` runs only trash tests (3-segment prefix works).
 4. `bun run typecheck` clean and `cargo check` clean after `_core` extractions (`invoke_handler` list untouched).

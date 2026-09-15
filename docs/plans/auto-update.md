@@ -17,7 +17,7 @@ so the user never again manually uninstalls/reinstalls to update.
 - Both: Settings → "Check for updates" reports up-to-date vs. available and
   errors, on demand.
 
-## Prereqs (one-time — see `git-release.md`)
+## Prereqs (one-time — see `docs/ops/git-release.md`)
 
 1. **Desktop updater keypair** — generated (`bunx tauri signer generate`). Pubkey
    is committed in `tauri.conf.json`. Set two GitHub secrets from the generated key:
@@ -82,11 +82,11 @@ ADR-0011); delta/patch installers; staged rollouts.
 - Desktop: `bun --cwd apps/desktop run typecheck`; `cargo build --lib` in
   `src-tauri`. Runtime update loop needs an actual older-vs-newer Release pair —
   cut one test release, install it, cut a second, confirm the prompt. (Manual;
-  see `user_test.md`.)
+  see `docs/records/user_test.md`.)
 - Mobile: `bun --cwd apps/mobile run typecheck`; `bunx jest src/lib/semver.test.ts`.
 - Mobile OTA/APK: **CI + device only** — the fingerprint handshake with
   `u.expo.dev` and the APK-URL hand-off can't be exercised in this environment.
-  See `KNOWN_ISSUES.md` and `mobile_test.md`.
+  See `docs/records/KNOWN_ISSUES.md` and `docs/records/mobile_test.md`.
 
 ## Risks
 

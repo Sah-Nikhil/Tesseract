@@ -14,7 +14,7 @@
  * `--local` builds into `releases/v{version}/` with checksum files and publishes
  * nothing: no push, no tag, so release.yml (tag-triggered) never fires. The
  * desktop installer always; the Android APK only where `assembleRelease` can
- * actually run, which is not the Windows host (git-release.md). Use
+ * actually run, which is not the Windows host (docs/ops/git-release.md). Use
  * `scripts/local-release.ps1` when the build has to be signed for the updater and
  * the APK has to come out of WSL2 — this path is the unsigned one.
  *
@@ -22,7 +22,7 @@
  * for CI to exist on that commit and then pushes the tag, which is what starts
  * release.yml. It commits and pushes, so an agent never runs it (CLAUDE.md, Git).
  *
- * See release-flow.md for which to use when.
+ * See docs/ops/release-flow.md for which to use when.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -87,7 +87,7 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
     ? `  Tesseract_${version}_android.apk    +  SHA256SUMS-android.txt`
     : `  (no APK — Android was skipped: a Windows host cannot run assembleRelease.
    Build it in WSL2 with 'bun run release --local --android', or use
-   scripts/local-release.ps1, which drives WSL2 for you. See git-release.md.)`;
+   scripts/local-release.ps1, which drives WSL2 for you. See docs/ops/git-release.md.)`;
 
   console.log(`
 === Built into releases/v${version}/ ===
@@ -226,7 +226,7 @@ async function git(version: string, withLocalBuild: boolean) {
     if (!existsSync(join(ROOT, "scripts/release.secrets.ps1"))) {
       fail(
         "--all needs scripts/release.secrets.ps1 (updater key path + password, keystore paths, WSL distro and repo path).",
-        "Copy scripts/release.secrets.example.ps1 and fill it in — see local_release.md § 0.",
+        "Copy scripts/release.secrets.example.ps1 and fill it in — see docs/ops/local_release.md § 0.",
       );
     }
     // Checked here, with the other prerequisites, rather than discovered when the
@@ -262,7 +262,7 @@ async function git(version: string, withLocalBuild: boolean) {
   if (capture(["git", "tag", "--list", tag]) || capture(["git", "ls-remote", "--tags", "origin", tag])) {
     fail(
       `${tag} already exists.`,
-      "Re-cutting the same version means deleting the GitHub Release and force-moving the tag by hand — see release-flow.md. This script will not do it for you.",
+      "Re-cutting the same version means deleting the GitHub Release and force-moving the tag by hand — see docs/ops/release-flow.md. This script will not do it for you.",
     );
   }
 
@@ -325,6 +325,6 @@ create' them on top. Keep them to smoke-test now, while CI runs.
 
 The macOS .dmg exists only on the CI side: Tauri cannot cross-compile to macOS
 from Windows and there is no Mac here, so the local half never produces one
-(local_release.md). It is best-effort there too and can never block the release.`);
+(docs/ops/local_release.md). It is best-effort there too and can never block the release.`);
   }
 }

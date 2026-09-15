@@ -12,7 +12,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
     // v0.24.4 — the splash. This entry does NOT configure the build we ship:
-    // `android/` is committed and hand-patched in this project (git-release.md's
+    // `android/` is committed and hand-patched in this project (docs/ops/git-release.md's
     // Gotchas), so the real configuration is the native files themselves —
     // res/values{,-night}/colors.xml, res/values/styles.xml, MainActivity.kt and the
     // two vector drawables copied from assets/splash/. It exists so that a future

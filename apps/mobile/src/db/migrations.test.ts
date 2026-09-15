@@ -6,7 +6,7 @@ import { MIGRATIONS } from './migrations';
 // MIGRATION_7 needs: every way it can go wrong goes wrong *silently* (a dropped
 // column, a reassigned rowid, a missing trigger), and the one thing that would fail
 // loudly — the migration itself erroring — surfaces on first launch anyway.
-// Behavioural verification lives in mobile_test.md and in desktop's Rust suite,
+// Behavioural verification lives in docs/records/mobile_test.md and in desktop's Rust suite,
 // which runs the identical rebuild against a real SQLite file.
 
 // No array destructuring and no spread anywhere in this file. `@babel/runtime` is

@@ -2,7 +2,7 @@
 
 How to cut a complete, properly signed release entirely on this machine, when GitHub
 Actions is unavailable (private repo, metered minutes) or you just want the artifacts in
-hand. CI (`git-release.md`) remains the canonical path for tagged releases — this is the
+hand. CI (`docs/ops/git-release.md`) remains the canonical path for tagged releases — this is the
 manual equivalent, and it produces the same three assets:
 
 | Asset | Built where | Purpose |
@@ -12,14 +12,14 @@ manual equivalent, and it produces the same three assets:
 | `Tesseract_<ver>_android.apk` | WSL2 Ubuntu | Android app |
 
 Android **cannot** be built on the Windows host — two Windows-only walls (CMake object-path
-limit, lightningcss) block it. WSL2 clears both. See `KNOWN_ISSUES.md` § "Local Android
+limit, lightningcss) block it. WSL2 clears both. See `docs/records/KNOWN_ISSUES.md` § "Local Android
 builds via WSL2" for why and for first-time setup.
 
 **No macOS asset here.** The Apple Silicon `.dmg` (ADR-0019) only ever builds on GitHub
 Actions' `macos-latest` runner (`build-desktop-mac` in `release.yml`) — Tauri can't
 cross-compile to macOS from Windows, and there's no Mac in this setup to build on directly.
 A local-only release (this file) never produces a Mac artifact; if you need one, that's
-`releases-master.md`'s mode B or D (the git/CI path), not this one.
+`docs/ops/releases-master.md`'s mode B or D (the git/CI path), not this one.
 
 ---
 
@@ -61,7 +61,7 @@ keyPassword=<key password>
 ```
 
 > **Free do-over, for now.** Because of the signing regression fixed in v0.15.3
-> (`KNOWN_ISSUES.md` § "Android release-signing regression"), **no APK ever shipped was
+> (`docs/records/KNOWN_ISSUES.md` § "Android release-signing regression"), **no APK ever shipped was
 > actually release-signed** — every one was debug-signed. So if the keystore is lost,
 > regenerating today costs nothing. That stops being true the moment you ship one
 > genuinely release-signed APK. Back it up before you do.
@@ -136,7 +136,7 @@ The signature covers file *bytes*, not the filename, so it stays valid after the
 
 ## 3. Android APK (WSL2)
 
-First time only: follow `KNOWN_ISSUES.md` § "Local Android builds via WSL2" to install the
+First time only: follow `docs/records/KNOWN_ISSUES.md` § "Local Android builds via WSL2" to install the
 userspace toolchain (JDK 17, Node 22, bun, SDK/NDK) and create `~/env.sh`. Two rules that
 save an hour each: the repo must live in `$HOME`, never `/mnt/c`; and WSL needs its memory
 raised in `%USERPROFILE%\.wslconfig` (`[wsl2] memory=10GB`, `swap=8GB`) or the OOM killer
@@ -270,7 +270,7 @@ consequences:
   does nothing for anyone on `0.4.1`. That is the accepted cost of the policy.
 - **It no longer self-checks native compatibility.** The old note claimed fingerprint
   "self-checks", which was doubly untrue: OTA was inert on every shipped APK until
-  2026-08-14 (no `EXPO_RUNTIME_VERSION` in the manifest at all — see `KNOWN_ISSUES.md`),
+  2026-08-14 (no `EXPO_RUNTIME_VERSION` in the manifest at all — see `docs/records/KNOWN_ISSUES.md`),
   and `appVersion` has no native-state check by construction. **So: never publish an OTA
   for a version whose native code you changed without bumping.** Ship a new APK instead.
   The version bump is the only thing separating compatible installs from incompatible
@@ -295,7 +295,7 @@ op-sqlite's Node fallback.
 - [ ] Installer runs; app opens an existing Vault without re-onboarding
 - [ ] `latest.json` `url` exactly matches the uploaded `.exe` asset name
 - [ ] APK sideloads onto the phone
-- [ ] Pairing / sync / voice memo smoke pass (`mobile_test.md`, `user_test.md`)
+- [ ] Pairing / sync / voice memo smoke pass (`docs/records/mobile_test.md`, `docs/records/user_test.md`)
 
 > **Install-over-update will fail once.** Every previously shipped APK was debug-signed,
 > so Android refuses to install this correctly-signed one over it ("App not installed —
@@ -310,7 +310,7 @@ op-sqlite's Node fallback.
 |---|---|
 | `tauri build` fails complaining about a private key | `TAURI_SIGNING_PRIVATE_KEY` not set in *this* shell. `tauri.conf.json` has `createUpdaterArtifacts: true`, so signing isn't optional. |
 | Android build stops silently, no `BUILD FAILED` | OOM killer. Raise WSL memory (`.wslconfig`), then `wsl --shutdown`. Confirm with `dmesg \| grep -i "killed process"`. Also check for stale daemons: `./gradlew --stop`. |
-| `ninja: manifest 'build.ninja' still dirty` | You're building on Windows, or from `/mnt/c` inside WSL. The repo must be in the WSL filesystem. The `subst` drive workaround is disproven — see `KNOWN_ISSUES.md`. |
+| `ninja: manifest 'build.ninja' still dirty` | You're building on Windows, or from `/mnt/c` inside WSL. The repo must be in the WSL filesystem. The `subst` drive workaround is disproven — see `docs/records/KNOWN_ISSUES.md`. |
 | `release:android` refuses to copy the APK | `keystore.properties` missing → it would be debug-signed. Add the file, or pass `--allow-debug-signing` for a throwaway test build only. |
 | `node not found` in WSL | `source ~/env.sh` first. Ubuntu's `.bashrc` returns early for non-interactive shells, so scripted calls don't inherit PATH. |
 | Desktop app never offers an update | `latest.json` missing from the release, or its `url` doesn't match the uploaded asset name. |
@@ -318,7 +318,7 @@ op-sqlite's Node fallback.
 
 ## See also
 
-- `git-release.md` — the CI release path, one-time secret setup, disaster recovery
-- `KNOWN_ISSUES.md` § "Local Android builds via WSL2" — full WSL setup and the traps
+- `docs/ops/git-release.md` — the CI release path, one-time secret setup, disaster recovery
+- `docs/records/KNOWN_ISSUES.md` § "Local Android builds via WSL2" — full WSL setup and the traps
 - `docs/adr/0015-release-and-distribution.md` — why one version drives both apps
 - `docs/adr/0018` / `docs/plans/auto-update.md` — updater design

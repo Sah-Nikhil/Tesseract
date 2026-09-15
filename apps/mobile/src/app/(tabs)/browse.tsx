@@ -86,7 +86,7 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
 
 // v0.11 D9/§5.5: Folder view works fully (Collections + counts are synced). Tag
 // view is vocabulary-only this phase — no bulk tag↔object membership sync exists
-// yet (see KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go.
+// yet (see docs/records/KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go.
 //
 // v0.24: that inertness is now *stated* rather than merely true. A tag row used to
 // be styled identically to a folder row — same padding, same divider, same weight —

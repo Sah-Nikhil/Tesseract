@@ -308,7 +308,7 @@ export default function TimelineScreen() {
           <TimelineRow
             object={item}
             index={index}
-            // v0.20.8: every type opens now (mobile_test.md's v0.11 note that "other
+            // v0.20.8: every type opens now (docs/records/mobile_test.md's v0.11 note that "other
             // types are non-navigable for now" no longer holds).
             onPress={() => router.push(openRouteFor(item.type, item.id))}
             onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}

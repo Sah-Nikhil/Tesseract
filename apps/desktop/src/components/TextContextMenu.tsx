@@ -16,7 +16,7 @@ import "../ctx-menu.css";
  * **What it deliberately does not have is spellcheck suggestions.** No web API exposes
  * Chromium's suggestion list to JS; only the native menu has them. Misspellings still
  * get the red underline, there is just no way to offer a correction without bundling a
- * dictionary and doing our own checking (see `KNOWN_ISSUES.md` § v0.20).
+ * dictionary and doing our own checking (see `docs/records/KNOWN_ISSUES.md` § v0.20).
  *
  * Hand-rolled rather than Radix for the same reason `CardContextMenu` is: it opens at
  * pointer coordinates against a target we found ourselves, not against a trigger

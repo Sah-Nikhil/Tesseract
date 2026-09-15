@@ -341,7 +341,7 @@ const MIGRATION_8: string[] = [
 // `PRAGMA foreign_keys` is ON (db/index.ts), so the row this table exists to outlive
 // would take the marker with it on `ON DELETE CASCADE`, and without a cascade the
 // hard delete would abort on the constraint instead — wedging the tombstone step of
-// every later sync (the same failure shape as KNOWN_ISSUES.md's re-created tag id).
+// every later sync (the same failure shape as docs/records/KNOWN_ISSUES.md's re-created tag id).
 // This table is intentionally orphaned from birth.
 //
 // Cheap like MIGRATION_8: one CREATE, no rebuild, so none of MIGRATION_7's

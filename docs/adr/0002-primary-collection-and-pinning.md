@@ -1,4 +1,6 @@
-# Objects have one Primary Collection for canvas placement, and manual edits are pinned
+# 0002 — Objects have one Primary Collection for canvas placement, and manual edits are pinned
+
+**Status:** accepted (2026-07-13). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 An Object can belong to unlimited Collections via Tags (visible in Folders and search), but has exactly one Primary Collection, used to place it in a single Canvas box. Any Object a user manually places on the Canvas, or manually re-tags, becomes pinned — permanently excluded from future Sync re-categorization until explicitly un-pinned.
 

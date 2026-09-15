@@ -114,7 +114,7 @@ time. The common shape: **no error, no warning, correct-looking code.**
 ## Process
 
 - **`bun run test` is the entry point.** Bare `bun test` / `cargo test` / `jest` bypass the
-  `Errors_Test.md` log.
+  `docs/records/Errors_Test.md` log.
 - **`bun run tokens` after editing `tokens.ts`.** The three generated files are never
   hand-edited; `tokens:check` fails if they are stale.
 - **`bun run brand` after editing `brand/geometry.ts` or the palette (v0.24.12, ADR-0040).**
@@ -125,6 +125,6 @@ time. The common shape: **no error, no warning, correct-looking code.**
   Tauri's default artwork and drops the tray pair entirely.
 - **`android/` is committed and hand-patched.** Three things must be re-applied if anyone
   ever runs `expo prebuild --clean`: the ABI pin, the release signing block, and the splash
-  plugin config. `git-release.md` § Gotchas lists all three.
+  plugin config. `docs/ops/git-release.md` § Gotchas lists all three.
 - **Never `bun run bump` to a working-tree version number.** `versionCode` is strictly
   increasing and cannot be walked back.

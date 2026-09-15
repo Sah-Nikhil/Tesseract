@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // Runs the whole automated test suite: Rust `cargo test --lib` (apps/desktop),
 // TS `bun test` (apps/desktop), and TS `jest` (apps/mobile — v0.11's pure-logic-
-// seam suite, see KNOWN_ISSUES.md §v0.11 for what mobile testing does and doesn't
-// cover). Every run updates repo-root Errors_Test.md's "Last run" status line (so
+// seam suite, see docs/records/KNOWN_ISSUES.md §v0.11 for what mobile testing does and doesn't
+// cover). Every run updates docs/records/Errors_Test.md's "Last run" status line (so
 // a clean run is visible without re-running); a run with failures also appends a
 // dated entry per failure for later triage. Entry point is `bun run test` (bare
 // `bun test`/`jest` bypass this and the error log).
@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SCRIPT_DIR, "..");
-const ERRORS_FILE = join(ROOT, "Errors_Test.md");
+const ERRORS_FILE = join(ROOT, "docs/records/Errors_Test.md");
 const EXCERPT_LINES = 15;
 const BUILD_FAILURE_TAIL_LINES = 30;
 
@@ -138,7 +138,7 @@ interface JestJsonOutput {
 }
 
 /** v0.11: `apps/mobile`'s pure-logic-seam suite (no device/native runtime needed —
- * see KNOWN_ISSUES.md §v0.11 for what mobile testing deliberately does NOT cover). */
+ * see docs/records/KNOWN_ISSUES.md §v0.11 for what mobile testing deliberately does NOT cover). */
 function runMobileJest(): SuiteResult {
   const cwd = join(ROOT, "apps/mobile");
   const proc = Bun.spawnSync(["bunx", "jest", "--json", "--silent"], { cwd, stdout: "pipe", stderr: "pipe" });
@@ -186,11 +186,11 @@ function upsertStatusLine(cargo: SuiteResult, bunRes: SuiteResult, jestRes: Suit
     writeFileSync(
       ERRORS_FILE,
       [
-        "# Errors_Test.md",
+        "# docs/records/Errors_Test.md",
         "",
         "Append-only log of automated test failures, written by `bun run test`",
         "(scripts/run-tests.ts). Newest run at the bottom. Tick a box once the failure",
-        'is triaged (fixed, or filed in KNOWN_ISSUES.md). Never rewrite past entries;',
+        'is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past entries;',
         'add notes under "Triage:" instead. The line below is the only part this',
         "script overwrites — it always reflects the most recent run, pass or fail.",
         "",
@@ -249,8 +249,8 @@ console.log(
 );
 console.log(
   totalFailed > 0
-    ? `${totalFailed} failure(s) appended to Errors_Test.md`
-    : "Errors_Test.md status line updated (no failures to log).",
+    ? `${totalFailed} failure(s) appended to docs/records/Errors_Test.md`
+    : "docs/records/Errors_Test.md status line updated (no failures to log).",
 );
 
 process.exit(cargo.exitCode !== 0 || bunRes.exitCode !== 0 || jestRes.exitCode !== 0 ? 1 : 0);

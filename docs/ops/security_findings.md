@@ -6,8 +6,8 @@ White-box security assessment of the full monorepo: Tauri desktop app (`apps/des
 > All 3 application findings **fixed**; **13 of 17** dependency CVEs cleared. Remaining: 2
 > brace-expansion (won't fix — see §2), 2 image-size (no upstream fix). Two of the report's
 > own prescriptions were wrong and are corrected inline below. §4's hardening watchlist is
-> **untouched** and is the next phase. See `ROADMAP.md` § v0.24.11, `KNOWN_ISSUES.md`
-> § v0.24.11, `docs/adr/0039-*`, and `user_test.md` § v0.24.11 — **nothing here has been
+> **untouched** and is the next phase. See `ROADMAP.md` § v0.24.11, `docs/records/KNOWN_ISSUES.md`
+> § v0.24.11, `docs/adr/0039-*`, and `docs/records/user_test.md` § v0.24.11 — **nothing here has been
 > verified in the running app.**
 
 **Totals:** 20 findings — 8 High, 11 Medium, 1 Low. Full per-finding reports (PoC, evidence, CVSS breakdown, verbatim `fix_before`/`fix_after` blocks) live in `strix_runs/tesseract_2f14/vulnerabilities/vuln-0001.md` … `vuln-0020.md`, with the narrative report in `strix_runs/tesseract_2f14/penetration_test_report.md`.
@@ -121,7 +121,7 @@ For image-size (no upstream fix): track releases and bump metro/react-native whe
 
 > **Untouched as of v0.24.11 — this is the next phase.** Deliberately not folded into the
 > security pass: bundling it would have turned four separately-verified changes into one
-> unverified one. Tracked in `KNOWN_ISSUES.md` § v0.24.11.
+> unverified one. Tracked in `docs/records/KNOWN_ISSUES.md` § v0.24.11.
 
 - `tauri.conf.json` sets `"csp": null` while exposing ~100 IPC commands — add a strict CSP; scope `opener:allow-open-url`/`allow-open-path` permissions; add vault-root/dialog-provenance checks to path-taking commands (`import_files_to_vault`, `backup_now`, `set_ai_data_dir`, `copy_image_to_clipboard`, …).
 - Model/runtime downloads lack integrity pinning: desktop model registry sha256 pins are all `None`; llama-server release zip is executed without digest verification; mobile model downloads check size only. Pin hashes (llama.rn's manifest pattern is the in-repo precedent).

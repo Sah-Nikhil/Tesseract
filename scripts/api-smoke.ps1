@@ -1,6 +1,6 @@
 ﻿# v0.10 §8: scripted API smoke test against a running desktop app (localhost only —
 # Tailscale/LAN reachability, the Firewall prompt, and mDNS discovery from a second
-# device need your machine, see KNOWN_ISSUES.md §v0.10).
+# device need your machine, see docs/records/KNOWN_ISSUES.md §v0.10).
 #
 # Usage:
 #   1. Launch the app, Settings > Phone sync > enable it, click "Show pairing code".
@@ -169,7 +169,7 @@ Step "POST /sync/run" {
 }
 
 # --- v0.11 D8/D11 amendments (added while building the mobile client — see
-# KNOWN_ISSUES.md §v0.10/§v0.11) ---
+# docs/records/KNOWN_ISSUES.md §v0.10/§v0.11) ---
 
 Step "POST /objects with no canvasId -> lands on the Inbox (v0.11 D8)" {
   $id = [guid]::NewGuid().ToString()
@@ -354,7 +354,7 @@ Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
 Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, mDNS discovery, and attachment PUT/GET (needs a real file — see docs/plans/v0.10-desktop-backend.md §8 items 6/8)."
 Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you revoke it. That is the check: read the pill, then revoke." -ForegroundColor Yellow
-Write-Host "Also not covered here: whether a desktop 'Sync now' reaches a real phone (v0.27 D6) — that needs the phone, see user_test.md section v0.27."
+Write-Host "Also not covered here: whether a desktop 'Sync now' reaches a real phone (v0.27 D6) — that needs the phone, see docs/records/user_test.md section v0.27."
 if ($script:lanFallback) {
   Write-Host "Also not covered this run: GET /search's 200 path — the LAN fallback is on, so it correctly refused. Turn it off in Settings > Phone sync (needs Tailscale) and re-run." -ForegroundColor Yellow
 }

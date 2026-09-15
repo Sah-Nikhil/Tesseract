@@ -23,7 +23,7 @@ describe("v0_27 parseReleaseArgs", () => {
 
   /**
    * The rule this encodes is not a preference: a Windows host CANNOT run
-   * assembleRelease (CMake object-path limit, lightningcss — git-release.md), so
+   * assembleRelease (CMake object-path limit, lightningcss — docs/ops/git-release.md), so
    * the old unconditional Android step could only ever fail there.
    */
   test("v0_27 --local skips Android on Windows and builds it elsewhere", () => {

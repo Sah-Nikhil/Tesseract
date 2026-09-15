@@ -202,6 +202,8 @@ stopped opening Apple Notes, Obsidian, and Excalidraw alongside it.*
 The thinking behind the product, for anyone who wants it:
 
 - [`CONTEXT.md`](CONTEXT.md) — the vocabulary, defined precisely. Start here
+- [`docs/`](docs/) — index of everything else: decisions, plans, working records, release and run guides
+- [`docs/digest/`](docs/digest/) — nine short reading copies, if the canonical files are too long
 <!-- - [`docs/adr/`](docs/adr/) — the architectural decisions and the tradeoffs behind them
 - [`ROADMAP.md`](ROADMAP.md) — what's built, in the order it was built
-- [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) — what's rough, per version -->
+- [`docs/records/KNOWN_ISSUES.md`](docs/records/KNOWN_ISSUES.md) — what's rough, per version -->

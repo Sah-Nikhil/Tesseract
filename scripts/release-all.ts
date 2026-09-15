@@ -3,7 +3,7 @@
 // flows: `--local` (what this script did) and `--git <version>` (bump, push, tag).
 //
 // Kept as a forwarder rather than deleted because the old name is written down in
-// releases-master.md, local_release.md and older ROADMAP sections, and a script
+// docs/ops/releases-master.md, docs/ops/local_release.md and older ROADMAP sections, and a script
 // that vanished would read as a broken doc rather than a renamed one.
 
 import { ROOT, runInherit } from "./lib/release-utils";

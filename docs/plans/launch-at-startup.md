@@ -1,6 +1,6 @@
 # Launch at startup, and staying alive — Windows first
 
-**Status:** phases 1 and 2 **built** 2026-07-30 as v0.19.7 (code complete, GUI-unverified — see `user_test.md` § v0.19.7). Phase 3 (macOS) not started. Decisions reviewed and settled 2026-07-29; D17 revised at build time, §6's top risk corrected — both marked inline below.
+**Status:** phases 1 and 2 **built** 2026-07-30 as v0.19.7 (code complete, GUI-unverified — see `docs/records/user_test.md` § v0.19.7). Phase 3 (macOS) not started. Decisions reviewed and settled 2026-07-29; D17 revised at build time, §6's top risk corrected — both marked inline below.
 **Depends on:** v0.10 (the local REST server this exists to keep reachable), ADR-0009 (laptop-only backend), ADR-0018 (auto-update — it moves the binary this feature points at), ADR-0019 (macOS CI build — phase 3 cannot ship without it)
 **Numbering:** **phases 1 and 2 shipped together as v0.19.7.** (Written as v0.19.6; by build time that number was already taken by the in-flight mean-centred-Sync work, which was in the tree unreleased when this plan was drafted.) They only solve the problem together — autostart alone is undone by the first ✕, and the tray alone still needs someone to open the app once a day. Phase 3 (macOS) is its own release, whenever a signed build exists. Version-agnostic filename, like `auto-update.md` and `ios-eas-lane.md`.
 
@@ -110,7 +110,7 @@ Shipping the first without the second gives you an app that is reliably running 
 12. **Frontend wiring** — `isEnabled`/`enable`/`disable` straight from `@tauri-apps/plugin-autostart`; **no `api.ts` command and no `VaultConfig` field for this one** (D7). `close_to_tray`/`start_minimized` go through the existing `update_settings` path (D8). Refetch `isEnabled()` on section mount so an external change is picked up.
 13. **Self-heal** (D12) in the same startup task that runs `sweep_orphans`.
 14. **NSIS uninstall hook** (D14).
-15. **Docs, same session:** ROADMAP §v0.19.7, KNOWN_ISSUES §v0.19.7 (the risks in §6, including the `StartupApproved` caveat), `user_test.md` §v0.19.7, and **ADR-0026** for D7+D8 — the OS-state-vs-app-behaviour line, settled 2026-07-29. Number 0026 is next free; **0021 stays reserved** for v0.17's unbuilt ink overlay.
+15. **Docs, same session:** ROADMAP §v0.19.7, KNOWN_ISSUES §v0.19.7 (the risks in §6, including the `StartupApproved` caveat), `docs/records/user_test.md` §v0.19.7, and **ADR-0026** for D7+D8 — the OS-state-vs-app-behaviour line, settled 2026-07-29. Number 0026 is next free; **0021 stays reserved** for v0.17's unbuilt ink overlay.
 
 ### Phase 3 — macOS
 
@@ -140,7 +140,7 @@ No migration, no `objects` column, no REST endpoint.
 
 | Risk | Severity | Note |
 |---|---|---|
-| ~~**Windows' `StartupApproved` flag is invisible to the plugin**~~ **— corrected 2026-07-30: it isn't** | ⚪ Not a risk | The premise was wrong. `auto-launch` **0.5.0** (what `tauri-plugin-autostart` 2.5.1 pins) reads the flag: `is_enabled()` returns `al_enabled && task_manager_enabled`, and `enable()` writes the approving blob to `...\Explorer\StartupApproved\Run` alongside the Run key. So a Task Manager disable makes the switch read **off**, which is correct, and the probe this row declined to build stays unbuilt for a better reason than cost. Two things carried forward: the uninstall hook (D14) must delete **both** values, not just the Run key — it does; and `user_test.md` § v0.19.7 step 13 still checks this by hand, because it is inferred from the crate source rather than observed. |
+| ~~**Windows' `StartupApproved` flag is invisible to the plugin**~~ **— corrected 2026-07-30: it isn't** | ⚪ Not a risk | The premise was wrong. `auto-launch` **0.5.0** (what `tauri-plugin-autostart` 2.5.1 pins) reads the flag: `is_enabled()` returns `al_enabled && task_manager_enabled`, and `enable()` writes the approving blob to `...\Explorer\StartupApproved\Run` alongside the Run key. So a Task Manager disable makes the switch read **off**, which is correct, and the probe this row declined to build stays unbuilt for a better reason than cost. Two things carried forward: the uninstall hook (D14) must delete **both** values, not just the Run key — it does; and `docs/records/user_test.md` § v0.19.7 step 13 still checks this by hand, because it is inferred from the crate source rather than observed. |
 | **`auto-launch` writes the Run value unquoted** | 🟡 Latent, found while reading the crate | `format!("{} {}", app_path, args.join(" "))` — no quotes. A path with spaces yields `C:\Program Files\...\Tesseract.exe --minimized`, which only works via CreateProcess' successive-interpretation heuristic. Tauri's NSIS bundle installs per-user to `%LOCALAPPDATA%\Tesseract`, so it doesn't bite today; a per-machine install into `C:\Program Files` is the trigger, and it fails silently at boot. Not fixable in our code — upstream change or a hand-rolled registry write. |
 | **Windows hides new tray icons in the overflow chevron** | 🟠 Will happen to the first user, every time | A fresh tray icon is not pinned to the taskbar by default — it's behind the `^`. So "close to tray" looks exactly like "the app vanished" until the user goes looking. D4's one-time notification is the mitigation and it is why that decision is not optional. |
 | **An unquittable app** | 🟠 Mitigated by D3 | Close-to-tray with no visible icon and no Quit is a Task Manager job. Both halves must land in the same phase as the toggle. |
@@ -161,7 +161,7 @@ Unit tests buy little here — the interesting behaviour is all OS state and win
 - The `--minimized` argument parse, factored into a pure function testable without a window.
 - `close_to_tray` + `start_minimized` round-trip through `update_settings` and default correctly on a config written before this phase.
 
-Everything else is manual, in `user_test.md` §v0.19.7:
+Everything else is manual, in `docs/records/user_test.md` §v0.19.7:
 
 1. **Tray exists.** Icon appears; left-click restores; right-click → Open/Quit both work.
 2. **Close-to-tray off (default):** ✕ quits, exactly as today. `http://127.0.0.1:7414/health` stops answering.

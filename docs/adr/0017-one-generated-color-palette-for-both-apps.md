@@ -1,4 +1,6 @@
-# One generated color palette for both apps
+# 0017 — One generated color palette for both apps
+
+**Status:** accepted (2026-07-17). Status line added 2026-09-15 by the plan/ADR audit; the date is this file's first commit. ADRs 0001–0017 predate the `Status` / `## Context` / `## Decision` / `## Consequences` shape the numbered ADRs from 0018 on all follow — their bodies are left as written.
 
 Desktop and mobile each carried their own hand-written palette: `apps/desktop/src/styles/global.css` (indigo/violet on near-black, from the post-v0.12 UI overhaul) and `apps/mobile/src/global.css` (sage green `#7c9082` on warm off-white, inherited from the Diktafone fork). They were not drifted versions of one design — they were two different designs, sharing only shadcn's token *names*. Editing a color meant editing both, correctly, by hand.
 

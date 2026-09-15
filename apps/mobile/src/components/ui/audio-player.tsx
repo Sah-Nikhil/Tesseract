@@ -47,7 +47,7 @@ export function AudioPlayer({ uri, durationMs }: { uri: string | null; durationM
     // candidate fix, but that retimes playback on a path no one has ever exercised
     // on a device, so it is a hardware question, not a lint one. `void` keeps the
     // behaviour exactly as shipped and stops it being an unhandled rejection.
-    // See mobile_test.md § "The linter can see promises now" step 3.
+    // See docs/records/mobile_test.md § "The linter can see promises now" step 3.
     if (status.didJustFinish || (totalSeconds > 0 && status.currentTime >= totalSeconds - 0.05)) {
       void player.seekTo(0)
     }
