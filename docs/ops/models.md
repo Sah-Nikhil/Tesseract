@@ -19,9 +19,9 @@ Every AI model Tesseract uses or plans to use: what task it does, where it's def
 | Generative (text) | Cluster naming, AI titles/summaries, tag suggestion | Qwen3-8B (Q4_K_M GGUF) | ~5GB | ✅ Built, GPU-unverified | *(none yet)* | Qwen3-4B-Instruct-2507, LFM2 |
 | Captioning (vision-language) | Image captioning/description, OCR-fallback text extraction | SmolVLM2-2.2B-Instruct (Q4_K_M GGUF + mmproj) | ~2.2GB | ✅ Built, GPU-unverified | Moondream2 (~3.7GB) | LFM2-VL |
 | OCR (tier 1, desktop) | Fast printed-text extraction before the VLM fallback | `Windows.Media.Ocr` | *(OS-provided, no download)* | ⚪ Deferred, conditionally revisited in v1.0 | — | — |
-| Mobile transcription | Voice memo → text | Whisper large-v3-turbo (q5_0) | ~574MB | ✅ Built (v0.12), hardware-unverified | — | Whisper medium-class |
-| Mobile molding | Transcript → structured Object (title/summary/tags), on-device draft | Qwen3-1.7B (**Q8_0**, not the plan's original Q4_K_M — see below) | ~1.83GB | ✅ Built (v0.12), hardware-unverified | — | Qwen3-0.6B |
-| Mobile molding (refinement) | Re-runs the desktop 8B model over mobile drafts on next Sync | Qwen3-8B (same as desktop Generative) | ~5GB *(shared, no extra download)* | ✅ Built (v0.12), hardware-unverified | *(shares the Generative slot)* | — |
+| Mobile transcription | Voice memo → text | Whisper large-v3-turbo (q5_0) | ~574MB | ✅ Built (v0.12), **run on real hardware** | — | Whisper medium-class |
+| Mobile molding | Transcript → structured Object (title/summary/tags), on-device draft | Qwen3-1.7B (**Q8_0**, not the plan's original Q4_K_M — see below) | ~1.83GB | ✅ Built (v0.12), **run on real hardware**; **v0.23 plans to replace it** | — | Qwen3-0.6B |
+| Mobile molding (refinement) | Re-runs the desktop 8B model over mobile drafts on next Sync | Qwen3-8B (same as desktop Generative) | ~5GB *(shared, no extra download)* | ✅ Built (v0.12), **run on real hardware** | *(shares the Generative slot)* | — |
 | Mobile OCR | Text extraction from photos captured on-device | ML Kit (on-device, OS-provided) | *(OS-provided, no download)* | 📋 Planned (v0.11+) | — | — |
 | **Total (all defaults, both devices)** | — | — | **~10.1GB** *(desktop ~7.7GB + mobile ~2.4GB — refinement row shares the desktop Qwen3-8B, not double-counted; excludes OS-provided OCR and non-default fallbacks)* | — | — | — |
 
@@ -79,7 +79,14 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 
 ## Mobile slots (v0.12 — built, hardware-unverified)
 
-Mobile reuses the exact model choices already validated in the Diktafone project (ADR-0011: "reuse Diktafone's proven on-device model integration"), via `llama.rn`/`whisper.rn` React Native bindings forked into this repo's `apps/mobile`. The registry (`apps/mobile/src/ai/modelManager.ts::MODELS`) was actually built dormant during v0.11's scaffold and activated by v0.12's pipeline (`src/ai/transcription.ts`, `src/ai/molding.ts`) — no Android device has run any of it (same standing caveat as the rest of `apps/mobile`, see `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12).
+Mobile reuses the exact model choices already validated in the Diktafone project (ADR-0011: "reuse Diktafone's proven on-device model integration"), via `llama.rn`/`whisper.rn` React Native bindings forked into this repo's `apps/mobile`. The registry (`apps/mobile/src/ai/modelManager.ts::MODELS`) was built dormant during v0.11's scaffold and activated by v0.12's pipeline (`src/ai/transcription.ts`, `src/ai/molding.ts`).
+
+**Corrected 2026-09-15: "no Android device has run any of it" is no longer true, and had not been for a year of releases.** Both mobile models have run on real hardware since release 0.7.0, and v0.21.2 exists *because* a 90-second memo took 5-10 minutes on a real phone — that number is a measurement, not an estimate. What stays unverified is everything the phone does with its screen off (v0.26, ADR-0041), which release 0.11.0's APK carries and nobody has installed. The per-model caveat in `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12 predates the hardware runs.
+
+**Two planned changes touch this section and neither is built:**
+
+- **v0.23 replaces the molding model outright** (`docs/plans/v0.23-mobile-draft-is-a-title.md`, ADR-0034 reserved). The phone stops producing summary and tags — the desktop overwrites the first two and deletes the third — and produces a **title only**, on a model small enough that loading it stops dominating the wall clock. The 1.83GB Q8_0 below is the specific cost that plan spends.
+- **v0.21.5 makes the *desktop* generative slot concurrent** (`docs/plans/v0.21.5-generative-concurrency.md`). Today `llama-server` starts with no `-np`, so it has one slot, and all three callers hold a mutex across the request — two independent bottlenecks, each alone sufficient to force one-at-a-time.
 
 ### Transcription
 

@@ -17,8 +17,8 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.9.5** (2026-08-25) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.24.12** (v0.24.8, v0.24.9 and v0.24.10 are committed but were never in a build; v0.24.11 and v0.24.12 are the two 0.9.5 carries; v0.22 and v0.23 are planned but unbuilt) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.11.0** (2026-09-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.26** (0.11.0 carries every phase through it; v0.17.1, v0.21.5, v0.22 and v0.23 are planned but unbuilt — see `docs/plans/OPEN.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -45,6 +45,9 @@ Which working-tree work is inside which build:
 | 0.9.3 | 2026-08-16 | v0.24.7 (desktop card heights from the CSS) — installer **and APK**. Cut from `ab0a299`, so **nothing mobile is new in it**: its APK carries the same v0.24.6 as 0.9.2's. v0.24.8 merged afterwards and is in no build. |
 | 0.9.4 | 2026-08-19 | v0.24.8 (the phone's Browse grid), v0.24.9 (the desktop's box menu, locking and the one-time layout pass) and v0.24.10 (the phone's Timeline date filter) — installer **and APK**. Cut from `aa7b119`, i.e. *before* v0.24.11. |
 | 0.9.5 | 2026-08-25 | v0.24.11 (the security pass — LAN fallback off by default, the link-preview address guard, `POST /pair` throttling) and v0.24.12 (one mark, one generator — every icon regenerated, the green gone, a two-polarity tray glyph), plus **v0.24.13 on the desktop only** (the plateless window icon). Installer **and APK**, both built locally. **Mobile content is v0.24.12**: the APK was cut from `dc1ef79` and v0.24.13 is desktop-only, so it was deliberately not rebuilt — the only change reaching mobile is one unreferenced exported const in `tokens.ts`. Unpublished: no `v0.9.5` tag, no GitHub Release. |
+| 0.10.0 | 2026-09-14 | v0.27 (the desktop stops guessing whether the phone is synced — ADR-0042, migration 0017) and the first half of v0.27.1. **Bumped and pushed to `main` but never tagged**: `--all`'s first run died in the local build, because `release.ts` spawned `powershell` 5.1 rather than `pwsh` 7 and 5.1 read a BOM-less `.ps1` as ANSI. There is no `v0.10.0` tag and no `releases/v0.10.0/` — the artifacts were superseded by 0.10.1. |
+| 0.10.1 | 2026-09-14 | the rest of v0.27.1 (`release --all`, the `pwsh` pin, BOMs on all four `.ps1`, `scripts/` joining the typecheck). **Published** — CI built it, and it is the first GitHub Release since `v0.9.0`. |
+| **0.11.0** | **2026-09-15** | **v0.26** (the transcription queue outlives the screen — ADR-0041, mobile migration 10, the repo's first hand-written native module). **Published**, installer and APK. Its APK is the first to contain v0.24.8, v0.24.10, v0.24.12 and v0.26, so it carries six unrun mobile phases at once. |
 
 Two consequences worth holding onto:
 
@@ -54,21 +57,25 @@ Two consequences worth holding onto:
   (`scripts/bump-version.ts`) is strictly increasing, so it cannot be walked back.
 - **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
   each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
-  `v0.8.2`, `v0.9.0` — plus the old `v0.1.x`–`v0.3.1` set. Local-only (mode **A**, tagged
-  on this machine and never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`.
-- **Consequence to know (re-checked 2026-08-18 against `git ls-remote --tags origin`): the
-  newest published GitHub Release is `v0.9.0` — three releases behind the working tree.**
-  0.8.1, 0.8.3, 0.9.1, 0.9.2 and 0.9.3 exist in `releases/` on disk and nowhere else, so the
-  auto-updater (ADR-0018) has never offered them. If a mode-A build is meant to reach an
-  installed copy, the `gh release create` step in **A** is not optional — it is the whole
-  distribution.
-- **The APK situation, corrected 2026-08-18.** This file used to say 0.9.1 and 0.9.2 shipped
-  no APK and that 0.9.0's was the newest mobile artifact anywhere. That is wrong:
-  `releases/v0.9.2/` and `releases/v0.9.3/` each contain a `Tesseract_<version>_android.apk`
-  beside the installer. What stays true is that **no mobile change since v0.24.6 is in any
-  APK** — 0.9.3 was cut from `ab0a299`, a desktop-only phase — so v0.24.8 and v0.24.10 still
-  need a build. And an APK in a folder is not a verification: nothing records 0.9.2's or
-  0.9.3's being installed, so v0.24.5 and v0.24.6 remain unseen, just no longer unbuildable.
+  `v0.8.2`, `v0.9.0`, **`v0.10.1`, `v0.11.0`** — plus the old `v0.1.x`–`v0.3.1` set.
+  Local-only (mode **A**, never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
+  `v0.9.4`. **0.9.5 is not even that** — artifacts on disk with no tag at all, and 0.10.0 is
+  a fourth case: bumped and pushed, no tag, no `releases/` directory.
+- **Publishing resumed at 0.10.1 (re-checked 2026-09-15 against `git ls-remote --tags origin`
+  and `gh release list`).** This bullet said "the newest published GitHub Release is `v0.9.0`
+  — three releases behind" for a month; **0.11.0 is now the newest published Release**, so
+  the auto-updater (ADR-0018) is live again. The 0.9.1–0.9.5 run exists in `releases/` on
+  disk and nowhere else and never will — it is skipped, not pending. If a mode-A build is
+  meant to reach an installed copy, the `gh release create` step in **A** is not optional;
+  it is the whole distribution.
+- **The APK situation, re-corrected 2026-09-15.** This bullet has been wrong twice in
+  opposite directions. The 2026-08-18 correction (0.9.2 and 0.9.3 *do* each hold an APK) was
+  right; the half that said **"no mobile change since v0.24.6 is in any APK"** stopped being
+  true when 0.11.0 was cut. `releases/v0.11.0/Tesseract_0.11.0_android.apk` is published and
+  carries v0.24.8, v0.24.10, v0.24.12 and v0.26 as well. Nothing mobile is waiting on a
+  build any more. What stays true is the part that matters: **an APK in a folder is not a
+  verification.** Nothing records any build after 0.9.0 being installed, so six mobile
+  phases sit unseen in one artifact, and a dead launch would have six candidate causes.
   Note that `latest.json` lists `windows-x86_64` only; the updater never carried Android, so
   a phone is always a manual install.
 

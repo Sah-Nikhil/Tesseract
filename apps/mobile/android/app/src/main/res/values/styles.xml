@@ -24,7 +24,7 @@
        This is the exact shape `expo-splash-screen`'s config plugin emits, so a future
        `expo prebuild` reproduces it rather than fighting it (app.config.ts carries
        the matching plugin entry). `android/` is committed and hand-patched here — see
-       git-release.md's Gotchas — so the file is edited directly and the plugin config
+       docs/ops/git-release.md's Gotchas — so the file is edited directly and the plugin config
        exists to keep the two in agreement. -->
   <style name="Theme.App.SplashScreen" parent="Theme.SplashScreen">
     <item name="windowSplashScreenBackground">@color/splashscreen_background</item>

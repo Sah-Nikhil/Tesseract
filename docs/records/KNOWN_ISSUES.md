@@ -570,7 +570,7 @@ test** — three are fixed with tests, the rest are recorded.
 | **`put_with_id_core` didn't `create_dir_all`** | ✅ Fixed | Its two siblings do. `open_vault` self-heals `attachments/` on every open so this is normally masked; it would surface as a bare OS error on a push into a Vault whose folder was removed under the running app. Fixed in the same edit. |
 | **The asset-protocol scope turned out to be fine for audio** — the v0.16.1/v0.18 risk row is narrower than written | 🟡 Narrowed | `tauri.conf.json` has `assetProtocol.scope: []`, which reads alarming, but `open_vault` registers `<vault>/attachments` recursively at runtime via `asset_protocol_scope().allow_directory(…, true)` — it has to be runtime, the Vault path isn't known at build time. `csp` is `null`, so there is **no `media-src` to block audio** (a CSP was my first hypothesis and it's wrong). And a memo pushed with `Content-Type: audio/m4a` lands as `attachments/<uuid>.m4a`, a real extension the protocol's mime guess handles. So the residual risk for `docs/records/user_test.md` §v0.18 step 5 is **not** scope or CSP — it is narrowed to whether WebView2/WKWebView decode that particular AAC. Still unrun, but the failure mode to look for changed. |
 | **SQL construction is clean** | ✅ Verified, no action | Checked every `format!`-built query in `search/`, `filter.rs`, `commands/`: all interpolate only `COLS`, `?` placeholder runs, and fixed clause fragments — user values always go through `params!`/`params_from_iter`. FTS5 is the interesting one and `sanitize_fts_query` handles it correctly: each whitespace token is wrapped in its own quoted literal with embedded quotes doubled, which neutralises `-`, `:`, `*` and `NEAR` rather than letting a stray `"` throw a parse error at the user. |
-| **The API token is compared with `==`** | 🔴 Open (low) | `auth_middleware` does `p == e` on a 32-byte hex token, so comparison is not constant-time. Over a network, with jitter far exceeding the timing signal, this is close to untestable in practice — recorded for completeness rather than as something to act on before a real fix list. A constant-time compare is a one-line dependency-free change whenever this area is touched again. |
+| **The API token is compared with `==`** | ✅ Resolved by v0.21 (ADR-0032) — **row corrected 2026-09-15, it had stayed 🔴 Open for three phases after the code it describes was deleted** | The `p == e` this describes no longer exists. There is no single API token any more: `auth_middleware` hands the bearer to `pairing::device_for_token`, which is a SQLite lookup on `token_hash` filtered by `revoked_at IS NULL` (`pairing.rs:319`). Kept as history because the original wording is what a search will find. Original text: `auth_middleware` does `p == e` on a 32-byte hex token, so comparison is not constant-time. Over a network, with jitter far exceeding the timing signal, this is close to untestable in practice — recorded for completeness rather than as something to act on before a real fix list. A constant-time compare is a one-line dependency-free change whenever this area is touched again. |
 | **The tail of a memo can be un-resumable if the stored duration undercounts** | 🔴 Open (edge) | `AudioPlayer`'s "pressing play on a finished memo replays it" check is `positionMs >= totalMs - 250`, and `totalMs` falls back to `objects.duration_ms` when the element reports a non-finite duration. If the stored length is *shorter* than the real file and metadata never resolves, every play press past that point rewinds to 0. `preload="metadata"` normally resolves `mediaMs` before any play, so this needs a source that never reports a finite duration — but it's the concrete failure behind KNOWN_ISSUES' more general "the two lengths disagree" row. |
 | **Playback speed resets to 1× on every mount** | ⚪ Deliberate for now | Reasonable default, but if you listen at 1.5× you re-select it for every memo. It belongs in `config.json` next to `theme` rather than in component state — deferred, not forgotten. |
 | **`titleFor` exists three times** | 🔴 Open (drift risk) | `components/ObjectCard.tsx`, `screens/Timeline.tsx` and `lib/search.ts`'s `objectLabel` each implement "what do we call this Object", with slightly different fallbacks. They agree today for voice memos. This is the same class of drift `formatDuration` and `contentBlocks` were centralised to avoid, and it is the next one to collapse. |
@@ -1384,7 +1384,7 @@ not say.
 
 ---
 
-## v0.24.9 — A box you arrange yourself (desktop, in no release yet)
+## v0.24.9 — A box you arrange yourself (desktop, released in 0.9.4 and again in 0.11.0)
 
 `typecheck`/`lint:rust`/`lint:ts` green; cargo 389 (+8) / bun 130 / jest 188.
 **Nothing seen in the app**, and everything here is judged by watching a box move.
@@ -1404,7 +1404,7 @@ not say.
 | **`box_placed` is still the only per-card escape** | 🔍 Open | Locking is per-box. A user who wants one card held inside an otherwise self-arranging box still pins it, and the two mechanisms have no shared UI — the card menu says "Pin in place", the box menu says "Lock arrangement", and nothing explains that one is the other's finer grain. |
 | **Nothing verified in the running app** | 🔍 Needs verification | The suite settles the arithmetic and the lock's logic; it cannot settle whether the menu reads right, whether the glyph is legible at canvas zoom, or whether dragging a box with 13 cards feels instant. `docs/records/user_test.md` § v0.24.9. |
 
-## v0.24.11 — The security pass (desktop, in no release yet)
+## v0.24.11 — The security pass (desktop, released in 0.9.5 and again in 0.11.0)
 
 `typecheck`/`lint:ts`/`lint:rust`/`tokens:check` green; **cargo 400 (+11) / bun 130 / jest
 228**, all three re-run. The desktop frontend bundles. **Nothing seen in the app.**
@@ -1429,7 +1429,7 @@ Fixes vuln-0018 / 0019 / 0020 from `docs/ops/security_findings.md` and 13 of its
 
 ---
 
-## v0.24.12 — One mark, one generator (both apps, in no release yet)
+## v0.24.12 — One mark, one generator (both apps, released in 0.9.5 and again in 0.11.0)
 
 **Nothing in this phase has been seen running**, and unusually little of it *can* be:
 every claim it makes is about how something looks in a taskbar, a launcher or a splash
@@ -1453,7 +1453,7 @@ hand-off. See `docs/records/user_test.md` § v0.24.12 and `docs/records/mobile_t
 
 ---
 
-## v0.24.13 — the titlebar is not a launcher (desktop, in no release yet)
+## v0.24.13 — the titlebar is not a launcher (desktop, released in 0.10.0/0.10.1 and again in 0.11.0 — **not** in 0.9.5, whose APK predates it)
 
 | Issue | Status | Detail / resolution |
 |---|---|---|
@@ -1467,7 +1467,7 @@ hand-off. See `docs/records/user_test.md` § v0.24.12 and `docs/records/mobile_t
 
 ---
 
-## v0.27 — the desktop stops guessing whether the phone is synced (both apps, in no release yet)
+## v0.27 — the desktop stops guessing whether the phone is synced (both apps, released in 0.10.1 and again in 0.11.0)
 
 | Issue | Status | Detail / resolution |
 |---|---|---|
@@ -1495,7 +1495,7 @@ hand-off. See `docs/records/user_test.md` § v0.24.12 and `docs/records/mobile_t
 
 ---
 
-## v0.26 — the transcription queue outlives the screen (mobile + one desktop line, in no release yet)
+## v0.26 — the transcription queue outlives the screen (mobile + one desktop line, released in **0.11.0**)
 
 | Issue | Status | Detail / resolution |
 |---|---|---|

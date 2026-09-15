@@ -1,9 +1,11 @@
 # State of the build — 2026-09-15
 
-> **This commit:** `7e8a9b8`, **Release v0.11.0**. The working tree is clean and equals
-> `origin/main`. The newest working-tree phase in it is **v0.26** — the transcription queue
-> outlives the screen: an Android foreground service (ADR-0041), migration 10, the repo's
-> first hand-written native module, and a draggable `/transcription-queue` screen.
+> **This commit:** `5c9dfac`, the 2026-09-15 docs cleanup, sitting directly on **Release
+> v0.11.0** (`7e8a9b8`) and pushed. No code has changed since that release.
+>
+> The newest working-tree phase in the build is **v0.26** — the transcription queue outlives
+> the screen: an Android foreground service (ADR-0041), migration 10, the repo's first
+> hand-written native module, and a draggable `/transcription-queue` screen.
 >
 > **Two things changed shape since the last digest refresh (2026-08-19) and both were
 > wrong here:** publishing resumed — `v0.10.1` and `v0.11.0` are tags on `origin` *and*
@@ -36,7 +38,7 @@ screen gets looked at.
 | 0.9.1 | 08-15 | v0.24.5 — artifacts archived in a `.7z`, unchecked | local only |
 | 0.9.2 | 08-15 | v0.24.6 + the doc pass — installer **and APK** | local only |
 | 0.9.3 | 08-16 | v0.24.7 — cut from `ab0a299`, so **nothing mobile is new**; its APK is 0.9.2's v0.24.6 | local only |
-| 0.9.4 | 08-17 | v0.24.8, v0.24.9, v0.24.10 (`aa7b119`) | local only |
+| 0.9.4 | 08-17 | v0.24.8, v0.24.9, v0.24.10 (`aa7b119`) | local only, tagged `v0.9.4` but never pushed |
 | 0.9.5 | 08-25 | v0.24.11, v0.24.12, v0.24.13 — **desktop only**; its APK is `dc1ef79`, so mobile stops at v0.24.12 | local only, never tagged |
 | 0.10.0 | 09-14 | v0.27 and the first half of v0.27.1 | **bumped and pushed, never tagged** — `--all`'s first run died in the local build (`powershell` 5.1 vs `pwsh`). There is no `releases/v0.10.0/` |
 | 0.10.1 | 09-14 | the rest of v0.27.1 | CI, **published** |

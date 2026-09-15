@@ -35,9 +35,11 @@ while CI's publish silently overwrites. Bump a patch instead.
 
 Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`,
 **`v0.10.1`, `v0.11.0`**.
-Local-only, never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`, `v0.9.4`,
-`v0.9.5`. `0.10.0` is a fourth category — bumped and pushed to `main`, but `--all` died in
-the local build before the tag, so there is no `v0.10.0` tag and no `releases/v0.10.0/`.
+Local-only, tagged here and never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
+`v0.9.4`. **Two builds have no tag at all** — `0.9.5`, whose artifacts sit in `releases/`
+with nothing naming them, and `0.10.0`, which was bumped and pushed to `main` but died in
+the local build before the tag step (`powershell` 5.1 vs `pwsh`), leaving no
+`releases/v0.10.0/` either. Checked against `git tag -l` on 2026-09-15.
 
 **Corrected 2026-09-15: publishing resumed.** This page said "the newest published Release
 is 0.9.0" for a month, and that stopped being true on 2026-09-14. **0.11.0 is the newest

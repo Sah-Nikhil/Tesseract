@@ -3499,10 +3499,21 @@ cleanup it turned up. **No product change, no migration, no test change.**
   takes the operational docs (`releases-master.md`, `release-flow.md`, `git-release.md`,
   `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md`).
   `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md` and `IMPLEMENTATION_PLAN.md` stay
-- [x] **~530 references rewritten** across 94 files, `git mv` so history follows. The only
-  functional one is `run-tests.ts`'s `ERRORS_FILE`; the rest are prose and comments in
-  `.md`, `.ts`, `.tsx`, `.rs`, `.yml` and `.ps1`. Full paths rather than bare filenames,
-  because this repo is read by agents that will try to open what a sentence names
+- [x] **~540 references rewritten** across 99 files, `git mv` so history follows. The only
+  functional one is `run-tests.ts`'s `ERRORS_FILE`; the rest are prose and comments. Full
+  paths rather than bare filenames, because this repo is read by agents that will try to
+  open what a sentence names
+- [x] **The first pass missed seven of them, and the cause is worth keeping.** The rewrite
+  was scoped by extension — `.md`, `.ts`, `.tsx`, `.rs`, `.yml`, `.json`, `.ps1`, `.kt`,
+  `.html`, `.css` — which silently excluded every file that carries prose in some *other*
+  format: `.gitignore`, `android/app/build.gradle`, `android/gradle.properties`,
+  `res/values/styles.xml`, and a comment inside `db/migrations/0009_box_placement.sql`.
+  Found by listing what the filter had skipped rather than by trusting it. An
+  extension allowlist is a decision about which files may contain a broken link
+- [x] **Every relative markdown link in the repo re-verified** — all 400-odd targets
+  resolve. `docs/ops/` and `docs/records/` needed `../` prefixes their root-relative form
+  did not, and one pre-existing break in **ADR-0040** turned up on the way
+  (`0036-one-warm-light.md`, missing the rest of the filename)
 - [x] **`docs/README.md` is new** — the index of the five-directory tree, and where to start
   for each of the five questions people actually arrive with
 
@@ -3526,8 +3537,66 @@ cleanup it turned up. **No product change, no migration, no test change.**
   `pipeline-service`. Marked inline as a claim about future work
 - [x] **`docs/digest/` refreshed**: `state.md` rewritten against 0.11.0, `decisions.md`
   extended to 39 ADRs, `history.md` extended through v0.26, `doc-map.md` re-pointed at the
-  new tree, plus the two corrected release facts. `glossary.md`, `architecture.md` and
-  `traps.md` were **not** re-read line by line, and the digest's own README says so
+  new tree, plus the two corrected release facts
+- [x] **A second sweep found six more wrong numbers**, all of them the kind that compiles
+  clean: this file's header still said the release version was **0.9.3**; `CLAUDE.md` said
+  `allowLanFallback` was **on by default** when v0.24.11 flipped it off; `architecture.md`
+  said **21 tables** (22 — `object_ext_bookmark` was missing), **16 migrations** (17, since
+  v0.27's `0017_device_sync_report`) and listed neither of v0.27's two routes; and both
+  `CLAUDE.md` and `traps.md` said `bun run brand` writes **47** files, which was the
+  v0.24.12 count — `brand:check` prints **48**, v0.24.13's `window-icon.png` being the
+  48th. Also corrected the "a green suite has certified a wrong feature **three** times"
+  line, which then listed four
+- [x] **`traps.md` gained v0.26's manifest trap** — the foreground service is declared in
+  both the committed `AndroidManifest.xml` and `plugins/withPipelineService.ts`, which is
+  the two-copies-of-one-fact shape that `MARK_DP`/`0.4507` already cost this repo once
+- [x] `glossary.md` and `open-issues.md` were not re-read in the second pass — they were in
+  the third, below
+
+### A third pass, because "is that everything?" was a fair question
+
+The first two passes fixed what a sweep surfaces. Reading the remaining files end to end
+found ten more, and the pattern in them is worth naming: **every one is a sentence that was
+true when written and was never revisited when the thing it described changed.**
+
+- [x] **`docs/ops/releases-master.md` — the canonical version-counter doc — still said the
+  release version was 0.9.5 and the working-tree version v0.24.12.** It also carried the
+  "newest published Release is `v0.9.0`, three releases behind" bullet. Brought to 0.11.0
+  and v0.26, with 0.10.0, 0.10.1 and 0.11.0 added to its release table
+- [x] **`v0.9.5` and `v0.10.0` have no git tag at all**, which several docs implied they did
+  by listing them among "tagged locally, never pushed". Checked against `git tag -l`: the
+  local-only tags are `v0.8.1`, `v0.8.3`, `v0.9.1`–`v0.9.4`; 0.9.5 has artifacts and no tag;
+  0.10.0 has a pushed bump commit, no tag and no `releases/` directory
+- [x] **`KNOWN_ISSUES.md` headed six sections "in no release yet"** — v0.24.9, v0.24.11,
+  v0.24.12, v0.24.13, v0.27 and v0.26, every one of which is now in a build
+- [x] **"The API token is compared with `==`" had been open since v0.18, for code v0.21
+  deleted.** There is no single API token: `auth_middleware` goes through
+  `pairing::device_for_token`, a `token_hash` lookup filtered by `revoked_at IS NULL`
+  (`pairing.rs:319`). Marked resolved in `KNOWN_ISSUES.md`, removed from `open-issues.md`,
+  and noted in `security_findings.md`
+- [x] **`docs/ops/models.md` said "no Android device has run any of it"** about the mobile
+  transcription and molding models. Both have run since release 0.7.0 — v0.21.2 exists
+  *because* a 90-second memo took 5-10 minutes on a real phone, which is a measurement, not
+  an estimate. Corrected, and the two planned changes that touch those slots (v0.23,
+  v0.21.5) are now named there
+- [x] **`IMPLEMENTATION_PLAN.md` still said "mobile uses system fonts"** — false since
+  v0.24, and `CLAUDE.md` has carried a standing warning that this line is false *wherever it
+  survives*. It survived in the canonical plan, in **ADR-0017**, and in the Tailwind plan.
+  ADR-0017 gained a **Revisions** section rather than an edit to its decision text, because
+  what changed is the example, not the rule
+- [x] **`docs/digest/glossary.md` was missing three terms `CONTEXT.md` already had** —
+  **Transcription Queue** (v0.26) and **Sync Report** / **Connected** (v0.27)
+- [x] **`docs/ops/run.md`, the "just tell me the command" doc, listed no `lint`, no
+  `tokens:check`, no `brand:check` and no release command.** All four added, with what
+  `test:ts`'s three-directory scope means and why the API smoke script matters
+- [x] **`docs/ops/git-release.md` still described the release as "bump → commit → tag →
+  push".** release.yml now *refuses* a tag whose commit never ran CI, so that shape is
+  rejected — waiting for the run is the whole point of `bun run release --git`
+- [x] **`docs/digest/open-issues.md` was missing everything v0.24.11 left open** — token
+  expiry, the double DNS resolution, the two unfixable CVE pairs, and §4's untouched
+  hardening watchlist (`"csp": null` with ~100 IPC commands exposed). Added, plus a section
+  for accepted limits that read as bugs: v0.27's "Sync now" needing the phone's app open, a
+  locked box's cards overlapping, a failed transcription leaving the automatic queue
 
 ### Verification
 
@@ -3537,4 +3606,12 @@ cleanup it turned up. **No product change, no migration, no test change.**
 **What none of that settles:** a docs pass is verified by someone reading the docs. The
 suite cannot see a broken link or a sentence that is true of a tree four releases ago. What
 it *can* see is `run-tests.ts` finding `docs/records/Errors_Test.md`, which is the only
-moved path any code depends on — and this run found it.
+moved path any code depends on — and this run found it. Every relative markdown link in the
+repo was checked mechanically and all of them resolve; nothing checks whether a sentence is
+still true, which is why this took three passes and why the third one found ten things.
+
+**The one file left deliberately alone** is `docs/records/KNOWN_ISSUES.md`'s body — 1,500
+lines of per-version history, append-only by convention. Only its six stale section headers
+and the one wrong status row were touched. The same goes for `user_test.md` and
+`mobile_test.md`: their unticked boxes are the project's real backlog and ticking one from a
+desk is exactly the failure this repo keeps writing down.

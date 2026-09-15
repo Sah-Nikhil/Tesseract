@@ -29,11 +29,11 @@ Insights and an axum HTTP server the phone calls. There is no cloud tier and no 
 **Mobile is a capture device** with its own SQLite mirror, its own on-device Whisper/Qwen
 pipeline for voice memos, and a pull/push sync loop. It never runs the clustering.
 
-## Data — 21 tables
+## Data — 22 tables
 
 | Group | Tables |
 |---|---|
-| Core | `objects`, `object_ext_task`, `object_ext_contact`, `object_ext_canvas`, `attachments` |
+| Core | `objects`, `object_ext_task`, `object_ext_contact`, `object_ext_canvas`, `object_ext_bookmark`, `attachments` |
 | Vocabulary | `tags`, `object_tags`, `object_tag_optouts` |
 | Grouping | `collections`, `canvases` |
 | Search | `fts_objects` (FTS5, external-content over `objects`), `search_canvas_members`, `search_history` |
@@ -42,7 +42,7 @@ pipeline for voice memos, and a pull/push sync loop. It never runs the clusterin
 | Lifecycle | `object_tombstones` |
 | Pairing | `devices` |
 
-16 migrations, `0001_init` → `0016_box_layout_lock`. Two clocks on `objects` matter and are not
+**17 migrations**, `0001_init` → `0017_device_sync_report` (v0.27 — this line said 16 until 2026-09-15). Mobile keeps its own counter, at **10** since v0.26. Two clocks on `objects` matter and are not
 interchangeable: **`modified_at` is the content clock**, **`synced_at` is the sync
 watermark**, and the mobile pull reads `MAX(modified_at, synced_at)` — never either alone
 (ADR-0028). An expression index is built on exactly that string.
@@ -61,8 +61,14 @@ GET    /tags · GET/POST/DELETE /objects/:id/tags
 GET    /objects/:id/relationships  -> read-only on mobile
 POST   /sync/run                   -> trigger a desktop Sync pass
 GET    /search?q=&limit=           -> { ids, mode } — v0.25, ADR-0037
+POST   /devices/me/sync-report     -> the phone volunteers its own sync state (v0.27, ADR-0042)
+GET    /devices/me/commands        -> parks ~25s; the presence signal AND the "Sync now" wire
 POST   /pair                       -> the only unauthenticated route; blocks on a desktop Approve
 ```
+
+The last two were added by v0.27 and were missing from this page until 2026-09-15. The
+command channel is a **blocking GET on purpose** — React Native has no `EventSource`, and a
+WebSocket would need its own pinning path outside whatever v0.22 eventually builds.
 
 `GET /search` returns **ranked ids and nothing else** — no titles, no snippets, no
 content. The phone already holds the Objects; it materialises rows from its own SQLite,
@@ -83,8 +89,14 @@ space, and document↔tag-name comparison stays raw deliberately.
 ## Config (`config.json`, beside the Vault — never synced, never versioned)
 
 `vaultPath`, `vaultId`, `serverEnabled`, `serverPort` (7414), `maxDevices` (2),
-`allowLanFallback` (true), `backupRetention` (3), `theme`, `fetchLinkPreviews`,
-`suggestTagsForFiled`, `importTagKeys`, `aiDataDir`, `shortcuts` (overrides only).
+`allowLanFallback` (**false** since v0.24.11 — corrected here 2026-09-15, this line said
+`true`), `allowPrivateLinkPreviews` (false, ADR-0039), `backupRetention` (3), `theme`,
+`fetchLinkPreviews`, `suggestTagsForFiled`, `importTagKeys`, `aiDataDir`, `shortcuts`
+(overrides only).
+
+An existing `config.json` keeps whatever it already had: `write_config` spells every field
+out, so `#[serde(default)]` only ever fires for a field that is missing. **No upgrade was
+flipped by that change.**
 
 There is no `apiToken` any more — a credential is a `devices` row (ADR-0032). And there is
 deliberately **no** launch-at-startup field: OS state lives in the OS (ADR-0026).

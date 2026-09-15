@@ -8,8 +8,9 @@ and `docs/records/KNOWN_ISSUES.md` § v0.1.0 for the full diagnosis behind the n
 
 ## The pipeline in one picture
 
-`bun run bump <ver>` → commit → push a `v<ver>` tag → `.github/workflows/release.yml`
-runs on the tag:
+**`bun run release --git <ver>`** is the single entry point since v0.27.1 — it bumps,
+commits, pushes, **waits for a CI run to exist on that commit**, and only then pushes the
+`v<ver>` tag, which starts `.github/workflows/release.yml`:
 
 - **preflight** (ubuntu): typecheck + full test suite, and asserts the tag matches
   `apps/desktop/package.json`'s version.
@@ -25,7 +26,29 @@ runs on the tag:
   Mac artifact rides along if `build-desktop-mac` produced one, and is skipped silently if
   it didn't; `latest.json` gains a `darwin-aarch64` key **conditionally** for the same reason.
 
-So the normal release is just **bump → commit → tag → push**. CI does the rest.
+So the normal release is one command. **Do not hand-roll bump → commit → tag → push any
+more** (this line described that until 2026-09-15): release.yml now **refuses a tag whose
+commit never ran CI**, rather than falling back to a reduced inline check that could never
+cover the Rust core — so a tag pushed in the same breath as its commit is rejected, and
+waiting for that run is exactly what `--git` does for you.
+
+Three other things v0.27.1 changed in this gate, all invisible until they bite:
+
+- **preflight's wait gained an `ignore-checks` list**, because it had been waiting on the
+  very jobs that `needs:` it. Each name must match a job's `name:` exactly and may contain
+  no comma.
+- **`cargo clippy` moved ahead of `cargo test`** in its job — it had been the step *after*,
+  so a red test hid a clippy failure entirely.
+- **`tokens:check`, `brand:check` and the whole `brand` workspace joined CI.** They were in
+  no job at all.
+
+The Rust toolchain is pinned to **1.96.1** in `rust-toolchain.toml` and in both workflows —
+the same build `stable` already resolved to, so nothing compiles differently.
+`cargo fmt --check` is **deliberately absent**: the tree is not formatted.
+
+**Both workflows have now actually run.** ci.yml and release.yml went green on the `v0.11.0`
+push (2026-09-15, runs `34919254699` and `34919475583`). Until then nothing in this file's
+CI half had ever been executed by GitHub.
 
 ## Why Android builds on CI, not locally on Windows
 

@@ -342,7 +342,7 @@ Hence D4 — **two commits:**
 
 #### 7.7 Out of scope for Phase 7
 
-- **Mobile.** Same reason as §1: `apps/mobile` has its own font story (platform system fonts, `className` only on `src/tw/index.tsx` wrappers). If mobile wants a scale it gets its own, and ADR-0017's "fonts are deliberately not shared" is the precedent, not an obstacle.
+- **Mobile.** Same reason as §1: `apps/mobile` has its own font story (**Switzer since v0.24, ADR-0036 — not platform system fonts; corrected 2026-09-15**, `className` only on `src/tw/index.tsx` wrappers). If mobile wants a scale it gets its own, and ADR-0017's "fonts are deliberately not shared" is the precedent, not an obstacle.
 - **Font weights, letter-spacing, font families.** One variable at a time. Weights are a second accretion problem (`500`/`600` used interchangeably) and deserve their own look, not a ride-along.
 - **`28`** (`ObjectCard`) and any size arriving from state or the DB (§4.4 still holds).
 

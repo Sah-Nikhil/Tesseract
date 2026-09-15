@@ -10,10 +10,10 @@ they share every check:
 | **Both** | `bun run release --all <version>` | this machine *and* Actions | same as `--git` — the local build is a rehearsal |
 
 For the *why* behind the pipeline (Android-on-CI, keystore, artifacts) see
-[`docs/ops/git-release.md`](../ops/git-release.md) and
+[`docs/ops/git-release.md`](git-release.md) and
 [`docs/adr/0015-release-and-distribution.md`](../adr/0015-release-and-distribution.md).
 For the **signed** local build (updater `.sig`, APK out of WSL2) see
-[`docs/ops/local_release.md`](../ops/local_release.md) and `scripts/local-release.ps1` — that is a
+[`docs/ops/local_release.md`](local_release.md) and `scripts/local-release.ps1` — that is a
 third, heavier path and `--local` is not a replacement for it.
 
 ---

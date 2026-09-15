@@ -88,12 +88,26 @@ Not needed just to open the app and use Notes/Inbox — only for Sync (v0.4+), A
 ## 4. Typecheck, lint, test
 
 ```powershell
-# From repo root — typechecks both apps
+# From repo root — typechecks apps/desktop, apps/mobile, brand/ and scripts/
 bun run typecheck
 
-# Full automated suite: cargo test --lib (Rust) + bun test (desktop TS) + jest (mobile TS)
+# ESLint over both apps + `cargo clippy -- -D warnings` over the Rust core
+bun run lint
+
+# Full automated suite: cargo test --lib (Rust) + bun test (apps/desktop,
+# packages/shared, scripts) + jest (mobile TS)
 bun run test
 ```
+
+**Two generated-output gates that are easy to forget, and both fail a release if stale:**
+
+```powershell
+bun run tokens:check   # apps/*/styles/tokens.css + index.html's boot block (ADR-0017)
+bun run brand:check    # all 48 icon files (ADR-0040)
+```
+
+Run them with `typecheck` and `lint` before cutting anything. `bun run tokens` and
+`bun run brand` regenerate; nothing either writes may be hand-edited.
 
 Run one suite alone:
 
@@ -103,14 +117,19 @@ bun run test:ts       # bun test, apps/desktop
 bun run test:mobile   # jest, apps/mobile
 ```
 
-Filter to one version phase (every test name/title is prefixed `v0_1_` … `v0_8_5_` … `v0_12_`):
+`test:ts` covers **three** directories — `apps/desktop`, `packages/shared` and `scripts` —
+and the list is spelled out in three places (`test:ts`, `run-tests.ts`, `ci.yml`) that must
+stay equal. Leave one behind and a directory silently drops out of the suite with nothing
+failing; that is exactly how `scripts/` stayed untested until v0.27.1.
+
+Filter to one version phase (every test name/title is prefixed `v0_1_` … `v0_8_5_` … `v0_26_`):
 
 ```powershell
 cd apps/desktop/src-tauri
 cargo test --lib v0_7_        # only v0.7's Rust tests
 ```
 
-**Never run bare `bun test`, `cargo test`, or `jest`** — they skip the `docs/records/Errors_Test.md` failure log. Always use `bun run test` (or the `test:*` variants above, which do call the right underlying tool). A failed run appends the test name/phase/error excerpt to repo-root `docs/records/Errors_Test.md`; a clean run only updates its one-line status header.
+**Never run bare `bun test`, `cargo test`, or `jest`** — they skip the `docs/records/Errors_Test.md` failure log. Always use `bun run test` (or the `test:*` variants above, which do call the right underlying tool). A failed run appends the test name/phase/error excerpt to `docs/records/Errors_Test.md`; a clean run only updates its one-line status header.
 
 ### API smoke test (desktop's local HTTP surface, no phone needed)
 
@@ -125,6 +144,26 @@ pwsh scripts/api-smoke.ps1 -Code <the code printed under the QR>
 $env:TESSERACT_TOKEN = "<token printed by an earlier run>"
 pwsh scripts/api-smoke.ps1
 ```
+
+This script is **the only automated exercise the axum layer ever gets** — the HTTP surface
+is outside the unit suite by policy — so it is worth running when anything under
+`src-tauri/src/server/` changes. Since v0.27 it also covers `POST /devices/me/sync-report`
+and `GET /devices/me/commands`, and the long-poll step asserts the request actually *parks*
+for 20s or more rather than answering fast: a quick empty answer would mean it is not
+parking, which turns the presence signal into a lie.
+
+### Cutting a release
+
+```powershell
+bun run release --local <version>   # build here, tag here, publish by hand
+bun run release --git   <version>   # push the tag, let CI build and publish
+bun run release --all   <version>   # local rehearsal first, then the CI cut
+```
+
+One entry point since v0.27.1; `docs/ops/release-flow.md` says which to use when, and
+`docs/ops/releases-master.md` owns the version counters. **`<version>` is always the
+*release* version** — never `bun run bump 0.26.0` because `ROADMAP.md` says v0.26.
+`--all` needs `pwsh` 7 on PATH, not Windows PowerShell 5.1.
 
 ---
 

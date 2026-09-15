@@ -3,6 +3,10 @@
 Condensed from `CONTEXT.md`, which is canonical and also lists the *avoid* synonyms for
 each term. Use these words exactly; several of them resolve real ambiguities.
 
+Extended 2026-09-15 with the three terms this page had missed — **Transcription Queue**
+(v0.26) and **Sync Report** / **Connected** (v0.27). `CONTEXT.md` had all three; the digest
+had not been re-read against it since v0.24.10.
+
 ## The things
 
 | Term | Is |
@@ -20,6 +24,8 @@ each term. Use these words exactly; several of them resolve real ambiguities.
 | **Primary Collection** | The *one* Collection an Object is spatially placed under. It may belong to many; it is drawn under one. |
 | **Relationship** | A typed edge: `relatedTo`, `partOf`, `blocks`, `duplicateOf`, `mentions`. A backlink is the reverse view of one, not a separate thing. |
 | **Device** | One approved phone holding its own credential. Revocable individually; a revoked Device stays listed, because the list's job is to explain a phone that stopped syncing. |
+| **Sync Report** | What a Device last *said about itself* — when it last ran, whether that run was clean, how much it still has to send. Only the phone can know any of it (v0.27, ADR-0042). |
+| **Connected** | The phone is holding a channel open to the desktop **right now**, and it is the only condition under which the desktop can ask it to sync. Not the same as **last-seen**, which records only that the phone spoke, at most once a minute, and cannot tell a pull from a health probe. A Device that has never reported is *unknown*, deliberately not *failing*. |
 | **Pairing Code** | The 16 random bytes in the QR. In memory only, 120s, single-use, dead after 5 wrong attempts. **It grants nothing** — an Approve on the desktop mints the token. Never call it a token. |
 
 ## The claims a user makes (Sync must respect all three)
@@ -44,6 +50,7 @@ each term. Use these words exactly; several of them resolve real ambiguities.
 | **Import Review** | The Insight where you confirm the folder→Collection placement an import proposed. Approving Files the batch; it does not Pin it. |
 | **Trash** | The 15-day state a deleted Object enters keeping everything. Only Objects have one — deleting a Collection or Tag is a vocabulary operation. |
 | **Purge** | Permanent removal after 15 days. The only irreversible operation in the Vault. |
+| **Transcription Queue** | The phone's own backlog of voice memos waiting to be transcribed and drafted, **on the phone, by the phone** (v0.26, ADR-0041). Worked strictly one at a time, because the two models are 574MB and 1.83GB and only one may be resident; keeps running with the screen off; order is capture order until a person drags something, which pins that row permanently. A failed entry leaves the automatic queue and waits for an explicit retry. Never call it a job queue — that is the desktop's `sync_jobs`, a different thing on a different machine, and the two never exchange work. |
 | **Tombstone** | An id and a purge time, nothing else, so the other device can apply the same deletion. Without it a purged Object reappears from an offline phone. |
 
 ## The surfaces

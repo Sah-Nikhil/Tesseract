@@ -36,7 +36,7 @@ apps/mobile/modules/*/android/.cxx/
 .DS_Store
 Thumbs.db
 
-# Release artifacts + Android signing secrets (see git-release.md)
+# Release artifacts + Android signing secrets (see docs/ops/git-release.md)
 releases/
 *.keystore
 !apps/mobile/android/app/debug.keystore

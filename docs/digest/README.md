@@ -8,9 +8,10 @@ disagree, the source doc wins.
 Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Refreshed 2026-08-18
 and 2026-08-19, and again **2026-09-15** against release **0.11.0** / working-tree **v0.26**
 by the plan/ADR audit, which rewrote `state.md`, `decisions.md`, `doc-map.md` and this page.
-`history.md`, `architecture.md`, `open-issues.md`, `glossary.md`, `releasing.md` and
-`traps.md` were **not** re-read line by line in that pass and may still describe the tree as
-it stood at v0.24.10 — check them against their sources before relying on a detail.
+`history.md`, `architecture.md`, `releasing.md` and `traps.md` were corrected in the same
+pass. **`glossary.md` and `open-issues.md` were not re-read line by line** and may still
+describe the tree as it stood at v0.24.10 — check them against their sources before relying
+on a detail there.
 
 | Read this | For |
 |---|---|
@@ -18,7 +19,7 @@ it stood at v0.24.10 — check them against their sources before relying on a de
 | [history.md](history.md) | Every version, one or two lines each, v0.1 → v0.25 |
 | [glossary.md](glossary.md) | The domain words, one line each |
 | [decisions.md](decisions.md) | All 39 ADRs in a table, plus the three reserved numbers |
-| [architecture.md](architecture.md) | Monorepo layout, the 21 tables, the HTTP contract, the AI slots |
+| [architecture.md](architecture.md) | Monorepo layout, the 22 tables, the HTTP contract, the AI slots |
 | [open-issues.md](open-issues.md) | Only what is still open. The 1300-line log minus everything already fixed |
 | [traps.md](traps.md) | The rules that bite — the things that compile clean and are wrong |
 | [releasing.md](releasing.md) | How a build gets out, in one page |

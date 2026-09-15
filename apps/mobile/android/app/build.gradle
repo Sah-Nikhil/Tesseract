@@ -81,12 +81,12 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-// v0.15.3: release signing — restores the wiring documented in git-release.md:44-68
+// v0.15.3: release signing — restores the wiring documented in docs/ops/git-release.md:44-68
 // and ADR-0015:25 after it was found dropped (release buildType was plain
 // `signingConfigs.debug`, and nothing here read `keystore.properties` at all).
 //
 // PREBUILD-REGENERATION TRAP (same class as the arm64-v8a ABI pin, see
-// git-release.md's Gotchas § "CI disk + ABIs", git-release.md:119-125): running
+// docs/ops/git-release.md's Gotchas § "CI disk + ABIs", docs/ops/git-release.md:119-125): running
 // `expo prebuild --clean` regenerates this whole file from the Expo config
 // template, silently dropping this block back to `signingConfig
 // signingConfigs.debug` for release. **If a prebuild is ever re-run, re-apply this
@@ -147,7 +147,7 @@ android {
                 // build out of build/outputs unless `--allow-debug-signing` is
                 // passed (ADR-0015:25), so this can't silently ship.
                 logger.warn("\n\n*** WARNING: apps/mobile/android/keystore.properties not found — " +
-                    "release build type is DEBUG-SIGNED, not release-signed. See git-release.md " +
+                    "release build type is DEBUG-SIGNED, not release-signed. See docs/ops/git-release.md " +
                     "§ \"Android release keystore\" to generate/restore it. ***\n")
                 signingConfig signingConfigs.debug
             }

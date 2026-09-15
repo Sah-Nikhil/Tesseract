@@ -118,7 +118,9 @@ time. The common shape: **no error, no warning, correct-looking code.**
 - **`bun run tokens` after editing `tokens.ts`.** The three generated files are never
   hand-edited; `tokens:check` fails if they are stale.
 - **`bun run brand` after editing `brand/geometry.ts` or the palette (v0.24.12, ADR-0040).**
-  47 icon files are generated from those two — every Tauri icon, both tray polarities,
+  **48** icon files are generated from those two (this page said 47, the v0.24.12 count, until
+  2026-09-15; v0.24.13's plateless `icons/window-icon.png` is the 48th) — every Tauri icon,
+  both tray polarities,
   `apps/desktop/public/`, the mobile launcher layers, both Android splash drawables *and*
   their `res/` copies, and `packages/shared/src/mark.ts`. `brand:check` fails if they are
   stale. **Never run `tauri icon`** — it overwrites the whole `icons/` directory with
@@ -126,5 +128,12 @@ time. The common shape: **no error, no warning, correct-looking code.**
 - **`android/` is committed and hand-patched.** Three things must be re-applied if anyone
   ever runs `expo prebuild --clean`: the ABI pin, the release signing block, and the splash
   plugin config. `docs/ops/git-release.md` § Gotchas lists all three.
+- **v0.26's foreground service is declared twice and both copies must agree** — in the
+  committed `AndroidManifest.xml` and in `plugins/withPipelineService.ts`, which is what a
+  prebuild would regenerate it from. `scripts/lib/pipeline-service-manifest.test.ts` pins
+  the two against each other and both against the Kotlin class names, because two copies of
+  one fact is the failure `MARK_DP`/`0.4507` already cost this repo once. It lives in
+  `scripts/` and not `apps/mobile/src/` because it reads files off disk and `apps/mobile`
+  has no node types resolvable.
 - **Never `bun run bump` to a working-tree version number.** `versionCode` is strictly
   increasing and cannot be walked back.

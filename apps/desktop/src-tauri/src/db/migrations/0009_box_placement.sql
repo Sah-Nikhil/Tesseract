@@ -42,7 +42,7 @@
 -- unaffected either way: `compact_box` only ever looks at a Collection's members.
 --
 -- The cost is a one-time re-flow of existing boxes. It is recorded in
--- KNOWN_ISSUES.md § v0.19 and called out in user_test.md, because it is the kind of
+-- docs/records/KNOWN_ISSUES.md § v0.19 and called out in docs/records/user_test.md, because it is the kind of
 -- thing that reads as data loss when it is only a layout change — no card leaves its
 -- box, nothing is deleted, and dragging any card to where you want it makes that
 -- position stick from then on.

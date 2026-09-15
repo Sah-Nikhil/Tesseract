@@ -2,13 +2,24 @@
 
 White-box security assessment of the full monorepo: Tauri desktop app (`apps/desktop` — React/TS frontend + Rust core), Expo mobile app (`apps/mobile`), shared package (`packages/shared`), and workspace manifests.
 
-> **Status as of 2026-08-22 (working-tree v0.24.11, uncommitted, unreleased, not yet run).**
+> **Status as of 2026-09-15 (working-tree v0.24.11, committed as `e3a26f2`, shipped in
+> releases 0.9.5 and 0.11.0 — still not run).** The header said "uncommitted, unreleased"
+> until this date; it is now in a published build, which changes nothing about verification.
 > All 3 application findings **fixed**; **13 of 17** dependency CVEs cleared. Remaining: 2
 > brace-expansion (won't fix — see §2), 2 image-size (no upstream fix). Two of the report's
 > own prescriptions were wrong and are corrected inline below. §4's hardening watchlist is
-> **untouched** and is the next phase. See `ROADMAP.md` § v0.24.11, `docs/records/KNOWN_ISSUES.md`
-> § v0.24.11, `docs/adr/0039-*`, and `docs/records/user_test.md` § v0.24.11 — **nothing here has been
-> verified in the running app.**
+> **untouched** and is still the next phase — `"csp": null` with ~100 IPC commands exposed,
+> unscoped `opener` permissions, and no vault-root containment on path-taking commands.
+> See `ROADMAP.md` § v0.24.11, `docs/records/KNOWN_ISSUES.md` § v0.24.11, `docs/adr/0039-*`,
+> and `docs/records/user_test.md` § v0.24.11 — **nothing here has been verified in the
+> running app**, and the one genuine regression risk is whether a real redirecting bookmark
+> still gets its title through the new address guard.
+>
+> **One finding outside this report's scope was closed by re-reading the code on 2026-09-15:**
+> `docs/records/KNOWN_ISSUES.md` had carried "the API token is compared with `==`" as open
+> since v0.18, but v0.21 deleted that code — there is no single API token, and
+> `auth_middleware` goes through `pairing::device_for_token`, a `token_hash` lookup filtered
+> by `revoked_at IS NULL`.
 
 **Totals:** 20 findings — 8 High, 11 Medium, 1 Low. Full per-finding reports (PoC, evidence, CVSS breakdown, verbatim `fix_before`/`fix_after` blocks) live in `strix_runs/tesseract_2f14/vulnerabilities/vuln-0001.md` … `vuln-0020.md`, with the narrative report in `strix_runs/tesseract_2f14/penetration_test_report.md`.
 

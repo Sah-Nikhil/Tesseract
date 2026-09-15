@@ -44,7 +44,7 @@ default was wrong.
 | 0035 | **A tag you wrote outranks similarity; a drag outranks a tag.** Three-way filing precedence — a drag, then a `source <> 'ai'` tag naming a Collection, then centroid similarity. The AI's own tags never file. Amends 0031: un-filing drops that Collection's stamp. (Built v0.21.4; written 2026-09-15.) |
 | 0038 | **A locked box is not a pinned Object.** `collections.layout_locked` is a claim on the layout engine, not on Sync — locked stops the automatic arrange step and nothing the user does by hand. |
 | 0039 | **A preview is fetched from the desktop's position.** The link-preview fetcher refuses any address the requester could not have reached itself, on every redirect hop. Amends 0022. |
-| 0040 | **One mark, one generator.** `brand/geometry.ts` is the only place the mark's path data exists; `bun run brand` writes all 47 icon files. Extends 0017 from colour to shape. |
+| 0040 | **One mark, one generator.** `brand/geometry.ts` is the only place the mark's path data exists; `bun run brand` writes all 48 icon files. Extends 0017 from colour to shape. |
 | 0041 | **The phone keeps working with the screen off.** An Android foreground service with deliberately no headless JS, so the existing queue keeps draining. Applies 0030 to the phone's own pipeline. |
 | 0042 | **The phone reports itself, and holds the channel.** `last_seen_at` witnesses that a phone spoke, never what it said — so the phone volunteers its sync state and parks a long-poll that is both the presence signal and the desktop's only way to ask. Extends 0032, sequenced under 0033. |
 
