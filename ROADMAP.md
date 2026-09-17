@@ -3649,3 +3649,48 @@ desk is exactly the failure this repo keeps writing down.
 163 / jest 260** — unchanged, because nothing here is executable. Every relative markdown
 link in the repo re-checked mechanically: all resolve, and no reference to the old
 `docs/plans/OPEN.md` path survives except the one sentence recording the move.
+
+## v0.28 — The desktop transcribes what the phone cannot (planned 2026-09-17, desktop + one mobile line)
+
+**Nothing here is built.** Planned in `docs/plans/v0.28-the-desktop-transcribes-what-the-phone-cannot.md`,
+decided in ADR-0043 (the ownership rule) and ADR-0044 (the audio slot).
+
+Prompted by a live-Vault report: four voice memos (8 Sept, and three on 14 Sept) show
+"Transcription pending…" on the phone and do not appear in `/transcription-queue`, while their
+audio plays on both devices. Not a v0.26 regression — all three causes predate it. A memo
+restored by sync arrives with no `pending_pipeline` and no `wav_path` (`upsertFromServerInTx`
+excludes the mobile-local pipeline columns on purpose), so nothing enqueues it; the phone has no
+AAC decoder, so it could not transcribe it even if something did; and the Stream's label is
+computed from empty `content`, never from the queue. This recurs on **every reinstall**, which a
+CI-signed APK replacing a locally-signed one forces.
+
+- [ ] `Slot::Audio` — fifth slot, large-v3-turbo Q5_0 at the URL `modelManager.ts:17` already uses
+- [ ] `download_whisper_server`, mirroring `download_llama_server`
+- [ ] `symphonia` m4a → 16 kHz mono f32 decoder, a **pure function over bytes** so it is testable
+- [ ] `transcribe` `job_type` in `sync_jobs`; on success writes `content` and enqueues enrichment
+- [ ] Backlog enqueue, guarded by an **age window** (the desktop cannot see `wav_path`, so
+      "no content + has audio" alone would collide with a phone mid-transcribe)
+- [ ] Settings row for the fifth slot
+- [ ] `CaptureBubble` stops printing "Transcription pending…" for a row nothing owns — **done in
+      this branch, ahead of the rest of the phase, because it is three lines and independent**
+
+Exit criterion 7 is a human: the four reported memos gain transcripts on real hardware. Nothing
+green in CI substitutes for it.
+
+## v0.29 — The hand-off (planned 2026-09-17, mobile + desktop)
+
+**Nothing here is built.** Planned in `docs/plans/v0.29-the-handoff.md`. Depends on v0.28 —
+there is nothing to hand a memo to until the desktop has an audio slot.
+
+Replaces v0.28's age-window heuristic with ADR-0043's explicit one-owner state, and gives
+`/transcription-queue` the surface asked for: what is running now, a pause, and a per-memo
+hand-off to the desktop.
+
+- [ ] Hand-off as a `pending_pipeline` value (no migration) — `listPendingPipeline` excludes it
+- [ ] The one field of pipeline state that crosses the wire, with the allowlist comment saying why
+- [ ] **Now transcribing** section, from `pipeline_started_at` (present since v0.26's migration 10)
+- [ ] Pause via `whisper.rn`'s `stop()` — no attempt increment, no `:failed`, no `pipeline_error`
+- [ ] Row action to hand over, and to take back before the desktop starts
+- [ ] Reclaim timeout, so a hand-off to a wiped laptop cannot strand a memo forever
+- [ ] Desktop honours an explicit claim ahead of the heuristic; the window demotes to a fallback
+- [ ] "Transcribing on the desktop" in `CaptureBubble`

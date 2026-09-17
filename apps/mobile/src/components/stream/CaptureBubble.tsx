@@ -127,8 +127,18 @@ function VoiceMemoBubble({
     <BubbleContent>
       <VoiceMemoLabel durationMs={object.durationMs} />
       <AudioPlayer uri={audioUri} durationMs={object.durationMs} />
+      {/* v0.28 (ADR-0043): this used to read 'Transcription pending…' for every
+          memo with no content, which is a promise nothing had been asked to keep.
+          Reaching here means `pending_pipeline` is NULL — no stage, so no queue
+          entry, so nothing on this phone is going to transcribe it. That is the
+          normal state of a memo restored by sync: `upsertFromServerInTx` excludes
+          the mobile-local pipeline columns on purpose, so a pulled row arrives
+          with neither a stage nor a `wav_path` and the queue screen correctly
+          shows nothing. The old string is what made that look like a lost job.
+          Says "No transcript" until v0.29 gives this row an action worth
+          offering; the desktop is what actually transcribes it (v0.28). */}
       <Text className="text-muted-foreground text-xs mt-1">
-        {object.content ? flattenTiptap(object.content) : 'Transcription pending…'}
+        {object.content ? flattenTiptap(object.content) : 'No transcript'}
       </Text>
       {object.draftTags && object.draftTags.length > 0 && (
         <View className="flex-row flex-wrap gap-1 mt-1">
