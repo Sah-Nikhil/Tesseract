@@ -1,7 +1,8 @@
 # docs/
 
-Everything except the five files the repo root keeps: `README.md`, `CLAUDE.md`,
-`CONTEXT.md`, `ROADMAP.md`, `IMPLEMENTATION_PLAN.md`.
+Everything except the six files the repo root keeps: `README.md`, `CLAUDE.md`,
+`CONTEXT.md`, `ROADMAP.md`, `IMPLEMENTATION_PLAN.md` and
+[`WHATS_LEFT.md`](../WHATS_LEFT.md).
 
 Reorganized 2026-09-15. Before that, twelve markdown files sat at the root alongside those
 five; `docs/records/` and `docs/ops/` are new directories and nothing in them changed except
@@ -19,7 +20,7 @@ its path.
 
 - **"What is this project?"** → root `README.md`, then [`digest/glossary.md`](digest/glossary.md).
 - **"Where is the build up to?"** → [`digest/state.md`](digest/state.md), then `ROADMAP.md`'s last two or three sections.
-- **"What is left to build?"** → [`plans/OPEN.md`](plans/OPEN.md) — the standing list of unimplemented plans and plan portions.
+- **"What is left to build?"** → [`WHATS_LEFT.md`](../WHATS_LEFT.md), at the repo root — the standing list of unimplemented plans, half-built ones, and the verification backlog.
 - **"How do I run it?"** → [`ops/run.md`](ops/run.md).
 - **"How do I cut a release?"** → [`ops/releases-master.md`](ops/releases-master.md), then [`ops/release-flow.md`](ops/release-flow.md).
 - **"What will bite me?"** → [`digest/traps.md`](digest/traps.md).

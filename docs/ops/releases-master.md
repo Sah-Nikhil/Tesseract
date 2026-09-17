@@ -18,7 +18,7 @@ and they are currently far apart:
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
 | **Release version** | **0.11.0** (2026-09-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.26** (0.11.0 carries every phase through it; v0.17.1, v0.21.5, v0.22 and v0.23 are planned but unbuilt — see `docs/plans/OPEN.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
+| **Working-tree version** | **v0.26** (0.11.0 carries every phase through it; v0.17.1, v0.21.5, v0.22 and v0.23 are planned but unbuilt — see `WHATS_LEFT.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",

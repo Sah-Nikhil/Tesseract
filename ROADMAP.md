@@ -3476,7 +3476,7 @@ cleanup it turned up. **No product change, no migration, no test change.**
   gate), v0.8.5's mobile tombstone pull (deferred out of that phase, delivered in v0.11),
   and `v0.16-keyboard-shortcuts.md`, whose header still read "planned → in progress" for a
   feature that has shipped since the v0.16 interstitial
-- [x] **`docs/plans/OPEN.md` is the standing answer**, so the next session does not repeat
+- [x] **`WHATS_LEFT.md` is the standing answer**, so the next session does not repeat
   this. It names the file and symbol that would exist if each open item were built
 
 ### ADR-0035 exists, a month late
@@ -3492,7 +3492,7 @@ cleanup it turned up. **No product change, no migration, no test change.**
   shape every ADR from 0018 on follows. Their bodies were not touched — rewriting them into
   Context/Decision/Consequences would mean inventing rationale nobody recorded
 
-### The root holds five markdown files now
+### The root holds five markdown files now (six from 2026-09-17)
 
 - [x] **Twelve moved, none changed.** `docs/records/` takes the working records
   (`KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md`) and `docs/ops/`
@@ -3615,3 +3615,37 @@ lines of per-version history, append-only by convention. Only its six stale sect
 and the one wrong status row were touched. The same goes for `user_test.md` and
 `mobile_test.md`: their unticked boxes are the project's real backlog and ticking one from a
 desk is exactly the failure this repo keeps writing down.
+
+---
+
+## `WHATS_LEFT.md` moves to the root (2026-09-17, repo — no code)
+
+- [x] **`docs/plans/OPEN.md` becomes `WHATS_LEFT.md` at the repo root**, by `git mv` so the
+  history follows. It sat in `docs/plans/` for two days on the reasoning that the root
+  should stay at five files; it answers the question a session actually opens with, so it
+  earns a root slot the way `ROADMAP.md` does. The root is six markdown files now, and
+  `CLAUDE.md`, `README.md`, `docs/README.md` and three digest pages say so
+- [x] **Restructured around the question rather than around the audit.** A one-screen table
+  up front (4 planned-and-unbuilt · 3 partially built · 2 parked by decision · 6 open pieces
+  inside shipped phases · 3 reserved ADR numbers), then a section per pile, with the
+  **partially built** ones broken down phase by phase — which is the part the old shape
+  buried
+- [x] **Every "not built" claim re-checked against the code at `fea3ae3`**, not carried
+  forward from 2026-09-15: `ai/chat.rs` still has no `-np`, `app.config.ts:44` still sets
+  `usesCleartextTraffic: true`, `apps/mobile/modules/` still holds only `pipeline-service`,
+  `modelManager.ts` still loads `Qwen3-1.7B-Q8_0.gguf`, `ctx-menu.css` is still 43 lines,
+  `global.css` still has no `--text-*` scale, 51 inline `fontSize:` sites remain, and there
+  is still no `Media.Ocr` reference anywhere in `src-tauri`
+- [x] **Two things the old file did not say.** A **"if you want the cheapest one"** call —
+  v0.21.5, which needs no migration, no ADR, no dependency and no UI — and the note that
+  everything outstanding in the Tailwind plan is blocked on a click-through, not on code
+- [x] **v0.24.11's four open security items are listed there now** rather than only in
+  `KNOWN_ISSUES.md` § v0.24.11: no token expiry, the double DNS resolution, the two
+  unfixable CVE pairs, and §4's untouched hardening watchlist
+
+### Verification
+
+`typecheck`, `lint`, `tokens:check`, `brand:check` and the suite green at **cargo 417 / bun
+163 / jest 260** — unchanged, because nothing here is executable. Every relative markdown
+link in the repo re-checked mechanically: all resolve, and no reference to the old
+`docs/plans/OPEN.md` path survives except the one sentence recording the move.

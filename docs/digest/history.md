@@ -81,7 +81,7 @@ a mistake in the code.
 
 ## Not built
 
-See [`../plans/OPEN.md`](../plans/OPEN.md) for the audited version, with the file and symbol
+See [`WHATS_LEFT.md`](../../WHATS_LEFT.md) for the audited version, with the file and symbol
 that would exist if each were built.
 
 - **v0.17 sub-phase (b)** — the ink overlay (ADR-0021 reserved). Also blocks v0.6's deferred connector arrows.

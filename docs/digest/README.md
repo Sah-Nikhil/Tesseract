@@ -24,7 +24,7 @@ on a detail there.
 | [traps.md](traps.md) | The rules that bite — the things that compile clean and are wrong |
 | [releasing.md](releasing.md) | How a build gets out, in one page |
 | [doc-map.md](doc-map.md) | Which canonical file owns what, and which are safe to skim |
-| [`../plans/OPEN.md`](../plans/OPEN.md) | **Not a digest** — the audited list of what is still unbuilt |
+| [`WHATS_LEFT.md`](../../WHATS_LEFT.md) | **Not a digest** — the audited list of what is still unbuilt, and what is half-built |
 
 ## The one-paragraph version
 

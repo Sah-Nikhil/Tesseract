@@ -52,14 +52,17 @@ line here only when its section in one of those two files is worked through.
 
 ## Document architecture
 
-**The repo root holds five markdown files and nothing else** (2026-09-15 reorganization):
-`README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`, `IMPLEMENTATION_PLAN.md`. Everything
-else lives under `docs/`, in four directories:
+**The repo root holds six markdown files and nothing else** (2026-09-15 reorganization,
+2026-09-17 addition): `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`,
+`IMPLEMENTATION_PLAN.md` and **`WHATS_LEFT.md`** — the audited list of what is unbuilt,
+half-built and unverified, which lived at `docs/plans/OPEN.md` for two days and is at the
+root because it answers the question people arrive with. Everything else lives under
+`docs/`, in four directories:
 
 | Directory | Holds | Nature |
 |---|---|---|
 | `docs/adr/` | numbered ADRs | canonical — a settled decision |
-| `docs/plans/` | one plan per version, plus the version-agnostic standalone plans | canonical — the "how" for a phase |
+| `docs/plans/` | one plan per version, plus the version-agnostic standalone plans | canonical — the "how" for a phase. **`WHATS_LEFT.md` at the root says which of them have code behind them** |
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | append-only working records; a claim gets settled here |
 | `docs/ops/` | `releases-master.md`, `release-flow.md`, `git-release.md`, `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md` | operational — how to build, run, release, and what the suite covers |
 | `docs/digest/` | nine short reading copies of the above | **not canonical**; when a digest and its source disagree, the source wins |

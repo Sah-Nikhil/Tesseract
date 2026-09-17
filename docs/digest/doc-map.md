@@ -1,6 +1,6 @@
 # Doc map — which file owns what
 
-**Five markdown files at the repo root and five `docs/` trees**, ~1.2MB. This is what each
+**Six markdown files at the repo root and five `docs/` trees**, ~1.2MB. This is what each
 one is *for*, so you can skip the rest.
 
 **Reorganized 2026-09-15.** Until then, twelve more markdown files sat at the root; they now
@@ -16,7 +16,7 @@ their paths changed. [`../README.md`](../README.md) is the index of the new tree
 | `IMPLEMENTATION_PLAN.md` | 836 lines | The SQLite schema, the HTTP contract, `config.json` | Before any schema or API change — **and amend it in the same session** |
 | `ROADMAP.md` | 3,451 lines | What was built, in order, with exit criteria | Start of a session: read the last two or three sections, not the file |
 | `docs/plans/` | 38 files | One standalone, agent-executable plan per version, plus six version-agnostic ones | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22 and v0.23 all do) |
-| `docs/plans/OPEN.md` | — | **What is left to build**, audited against the code | Deciding what to work on next, or when a checkbox and the code disagree |
+| `WHATS_LEFT.md` | — | **What is left to build**, audited against the code | Deciding what to work on next, or when a checkbox and the code disagree |
 
 ## Working records — append, never rewrite
 

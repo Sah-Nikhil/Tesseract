@@ -112,7 +112,7 @@ search executed on the desktop (v0.25), and a visible, reorderable transcription
    releasing the mutex before the request.
 6. **v1.0 — polish.** Five open items, a soak test, and no tests by definition.
 
-The full audit of what is and is not built lives in [`../plans/OPEN.md`](../plans/OPEN.md).
+The full audit of what is and is not built lives in [`WHATS_LEFT.md`](../../WHATS_LEFT.md).
 
 ## The one number worth re-measuring
 
