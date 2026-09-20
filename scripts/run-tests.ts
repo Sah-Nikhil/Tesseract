@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Runs the whole automated test suite: Rust `cargo test --lib` (apps/desktop),
-// TS `bun test` (apps/desktop), and TS `jest` (apps/mobile — v0.11's pure-logic-
+// TS `bun test` (apps/desktop/src), and TS `jest` (apps/mobile — v0.11's pure-logic-
 // seam suite, see docs/records/KNOWN_ISSUES.md §v0.11 for what mobile testing does and doesn't
 // cover). Every run updates docs/records/Errors_Test.md's "Last run" status line (so
 // a clean run is visible without re-running); a run with failures also appends a
@@ -84,7 +84,12 @@ function runBunTests(): SuiteResult {
   // silently outside the suite otherwise. apps/mobile is deliberately excluded —
   // that's jest, run separately below. Keep this list equal to the root
   // `test:ts` script and to ci.yml's `bun test` step.
-  const proc = Bun.spawnSync(["bun", "test", "apps/desktop", "packages/shared", "scripts"], {
+  //
+  // `apps/desktop/src`, not `apps/desktop`: the visual specs under
+  // `apps/desktop/tests/` import `@playwright/test` and are not bun tests. Bare
+  // `bun test apps/desktop` sweeps them up and fails on the import, which reads as
+  // the whole desktop suite being broken.
+  const proc = Bun.spawnSync(["bun", "test", "apps/desktop/src", "packages/shared", "scripts"], {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",

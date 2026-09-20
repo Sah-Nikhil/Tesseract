@@ -16,6 +16,9 @@ name: CI
 #   - No Android build. The APK is built by release.yml on a tag, and takes long
 #     enough (NDK + llama.rn/whisper.rn native compiles) that running it per push
 #     would cost more than it catches.
+#   - No mobile screenshots. `bun run screens:mobile` drives a real phone over ADB;
+#     there is no emulator here and never has been, so every mobile claim is still a
+#     human saying so in docs/records/mobile_test.md.
 #
 # Every job runs on every event and none sits behind an `if:`. release.yml waits
 # for all checks on the tagged commit to succeed, and a skipped job is not a
@@ -95,10 +98,12 @@ jobs:
         run: bun run --filter=@tesseract/shared lint
       # Raw test command, not `bun run test` — that wrapper appends failures to
       # docs/records/Errors_Test.md for local triage, which isn't the right shape for CI logs.
-      # Matches the root `test:ts` script's scope (desktop + packages/shared +
-      # scripts, the last for the release-argument parser).
+      # Matches the root `test:ts` script's scope (desktop src + packages/shared +
+      # scripts, the last for the release-argument parser). `apps/desktop/src` and
+      # not `apps/desktop`: `apps/desktop/tests/` holds Playwright specs, which the
+      # `visual` job below runs and which bare `bun test` would try to import.
       - if: success() || failure()
-        run: bun test apps/desktop packages/shared scripts
+        run: bun test apps/desktop/src packages/shared scripts
 
   ts-mobile:
     name: Mobile typecheck + lint + tests
@@ -148,6 +153,50 @@ jobs:
         run: bun run tokens:check
       - if: success() || failure()
         run: bun run brand:check
+
+  # The desktop UI, rendered in a browser against the fixture Vault in
+  # `apps/desktop/src/mock/` and photographed surface by surface.
+  #
+  # Windows because the app is Windows and the glyphs are: the same Chromium on Linux
+  # rasterises text into slightly different pixels, and the 200px budget is tight
+  # enough to notice. It is also where a person would regenerate the shots.
+  #
+  # **The baselines are gitignored**, so this job writes every one of them on a cold
+  # checkout and compares nothing. That makes it a smoke test — every surface mounts,
+  # every command the app issues has a handler — not a regression gate. Committing
+  # `screenshots/` is the one change that would turn it into one; see
+  # docs/ops/visual-tests.md.
+  visual:
+    name: Playwright screenshots (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v6
+        with:
+          path: ~\.bun\install\cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      # Chromium alone: playwright.config.ts declares one project.
+      - run: bunx playwright install chromium
+        working-directory: apps/desktop
+      - run: bun run test:visual
+      # Every shot, and the actual/diff pair for anything that did fail — which is the
+      # only way to tell a real regression from a rasterisation drift without a local
+      # repro. Uploaded on success too, because generating these IS the job.
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with:
+          name: desktop-screenshots
+          path: |
+            screenshots/desktop/
+            apps/desktop/test-results/
+          retention-days: 14
 
   rust-test:
     name: cargo test (Windows)

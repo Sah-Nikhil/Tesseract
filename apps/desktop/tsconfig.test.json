@@ -1,0 +1,18 @@
+{
+  // The visual specs and the Playwright config, which `tsconfig.json` cannot cover:
+  // its `include` is `["src"]`, and widening that would put Playwright's types into
+  // the app's own program. Referenced from the `typecheck` script so a broken spec
+  // fails the gate rather than the next run of the suite.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // `bun`, not `node`: `@types/bun` is already a devDependency here and carries
+    // the node globals, so `process.env.CI` in playwright.config.ts typechecks
+    // without adding a second types package for three references.
+    "types": ["bun"],
+    "incremental": true,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
+  },
+  "include": ["tests", "playwright.config.ts"],
+  "references": []
+}
