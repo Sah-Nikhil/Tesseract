@@ -185,7 +185,17 @@ jobs:
       # Chromium alone: playwright.config.ts declares one project.
       - run: bunx playwright install chromium
         working-directory: apps/desktop
-      - run: bun run test:visual
+      # `--update-snapshots=all`, and only here: the baselines are gitignored
+      # (.gitignore § Screenshots), so a CI runner is always a fresh working copy with
+      # none of them. Playwright's default mode (`missing`) writes the absent snapshot
+      # and then FAILS the test to announce it, which made this job red the first time
+      # it ever ran (PR #18) and would have on every branch after. `all` writes and
+      # passes. Nothing is being suppressed: with no baseline to compare against there
+      # is no comparison to lose, and what CI still checks is that all 33 surfaces mount
+      # and photograph. Local runs keep the default, where a second run does compare
+      # against the first.
+      - run: bunx playwright test --update-snapshots=all
+        working-directory: apps/desktop
       # Every shot, and the actual/diff pair for anything that did fail — which is the
       # only way to tell a real regression from a rasterisation drift without a local
       # repro. Uploaded on success too, because generating these IS the job.

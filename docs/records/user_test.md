@@ -2268,3 +2268,199 @@ Whether any memo ever gets transcribed. The desktop has no whisper binary and no
 slot at all — transcription runs on the phone, which is the entire subject of
 `docs/records/mobile_test.md` § v0.26. What you can check here is that an untranscribed memo stops
 looking like corrupt data while it waits.
+
+## v0.28 — The desktop transcribes what the phone cannot (2026-09-17)
+
+Built, gates green. **The decoder has now been run against real Vault audio** (below);
+everything downstream of it is still unrun — the slot has never been downloaded and
+`whisper-server` has never been spawned by the app. The checklists below stand.
+
+### Settled 2026-09-21: the decoder, against the actual memos
+
+Not a checklist — a measurement that was taken, with its numbers, because it closes the
+risk this phase called its most severe. Run via a temporary env-gated probe against
+`D:\Tesseract Vault\attachments`, reverted afterwards; no personal path or audio entered
+the repo.
+
+**Every m4a in the Vault is 16 kHz mono AAC-LC at 64 kbps** — thirteen files, six
+measured in detail. That is a more useful fact than it looks: the phone already records
+at whisper's own rate, so `resample_linear` **never fires in production**, and the
+downmix never fires either. The decode path that actually runs on a real memo is
+demux → AAC decode → pass through.
+
+| Memo | Input | Decoded | `ffprobe` | Peak | Decode time |
+|---|---|---|---|---|---|
+| 8 Sept (the 28:30) | 13.8 MB | 1710.400 s, 27,366,400 samples | 1710.400000 | 0.93 | 3.6 s |
+| 14 Sept a | 208 KB | 25.600 s | 25.600000 | 0.50 | 58 ms |
+| 14 Sept b | 197 KB | 24.192 s | 24.192000 | 0.63 | 52 ms |
+| 14 Sept c | 87 KB | 10.752 s | 10.752000 | 0.67 | 23 ms |
+| 10 Aug | 1.2 MB | 148.288 s | 148.288000 | 0.66 | 316 ms |
+| 28 Jul | 133 KB | 16.256 s | — | 0.77 | 37 ms |
+
+Three things this settles:
+
+- **The decode is correct, not merely plausible.** Decoding one memo with ffmpeg as a
+  reference and comparing sample-for-sample: **100% of 409,600 samples within ±1 LSB**,
+  max difference 1, SNR 65.3 dB, identical sample count with no offset. The residue is
+  float→int rounding. This is the check that distinguishes a working decoder from one
+  returning confident garbage, and it is the reason the "silently wrong decode" risk is
+  struck from the plan.
+- **The WAV we would POST is well-formed.** The 28:30 memo framed by
+  `to_wav_16bit_mono` reads back under `ffprobe` as `pcm_s16le / 16000 Hz / mono /
+  16-bit / 1710.400000 s`, 54,732,844 bytes. The hand-rolled 44-byte header is right.
+- **The 28:30 memo decodes whole**, in 3.6 s, holding ~109 MB of `f32` plus ~55 MB of
+  `i16`. Nothing truncates it.
+
+What it does **not** settle, and what the checklists below are still for: whether
+`whisper-server` starts, whether it transcribes any of this, and whether the transcript
+reaches the phone. A decoder that works is a precondition, not the feature.
+
+### Settled 2026-09-21: `whisper-server` runs, and it transcribed the 28:30 memo
+
+Run **outside the app**, in a scratch directory, with the binary the picker resolves to,
+the model the registry declares, the flags `ai::transcribe` passes and the multipart form
+it builds. So it settles the *configuration* and not the plumbing — nothing below replaces
+the in-app checklists, and the app has still never spawned this process itself.
+
+- **The runtime resolves to `b5130` / `whisper-cublas-12.4.0-bin-x64.zip`**, as designed on
+  an NVIDIA machine. It is **674 MB**, not the ~8 MB this document used to claim — see the
+  corrected line below.
+- **`ReadyProbe` is right, and the old `/health` probe would have failed.** The server was
+  ready in **1.1 s** on `GET /`. There is no health route; polling one would have run the
+  full 180 s timeout against a server that was already correct.
+- **whisper-server parsed our hand-rolled WAV exactly**: it logged
+  `processing 'big.wav' (27366400 samples, 1710.4 sec)` — the same sample count and
+  duration our decoder produced. The 44-byte header is right by whisper's own reckoning.
+- **Our flags took effect**: `lang = en, task = transcribe, timestamps = 0`.
+- **CUDA engaged**: `using CUDA0 backend`, 573.45 MB on the GPU.
+- **The reply is `{"text": …}`** — the first shape `parse_transcript` tries.
+- **The 28:30 memo transcribed in 12.3 s**, about 140× realtime, 10,514 characters.
+
+**The run also found a defect in our own configuration, which is now fixed.** The first
+attempt used the flags as originally written and produced a classic Whisper repetition
+loop: it ended `"I am telling you. I am telling you. … Thank you."`, losing roughly the
+last forty seconds of speech and inventing a sign-off that is not in the recording.
+Transcribing the last two minutes *in isolation* returned real, different words, which is
+what proved the content was being destroyed rather than the speaker being repetitive.
+Adding `-mc 0` — do not carry decoded text into the next window's prompt — fixed it:
+
+| | default (`-mc -1`) | `-mc 0` |
+|---|---|---|
+| characters | 8,124 | **10,514** |
+| words | 1,537 | **2,044** |
+| duplicate 5-grams | **9.6%** | **1.0%** |
+| inference | 30.3 s | **12.3 s** |
+
+Temperature fallback was active in both runs (`--no-fallback` defaults false), so it is not
+the mitigation; carrying no prior context is. `v0_28_the_spawn_flags_are_the_ones_that_were_measured`
+pins it.
+
+**Still unsettled after this run**, and the checklists below are still the way to settle
+them: that the *app* spawns the server and drains a `transcribe` job; that the transcript
+reaches `content` and survives to the phone; that enrichment follows; and that the failure
+paths report the right missing half. **And transcript quality is mediocre on this
+recording regardless** — heavily accented, noisy lecture audio yields plenty of plain
+mis-hearings that no flag fixes.
+
+### Settled 2026-09-21: the app did it, end to end, on the real four memos
+
+Run in a **dev build against a copy of the live Vault** — `D:\tesseract-v028-test\vault`,
+a SQLite online-backup snapshot of the real database (taken read-only while Tesseract was
+running, so the real Vault was never touched) plus a copy of `attachments/` and `ai/`. The
+test build used a separate bundle identifier, so it had its own config directory and could
+not disturb the real one, and `serverEnabled` was false so it could not bind port 7414 or
+be reached by the phone.
+
+Nothing below was driven by a click. The vault-open path enqueues the backlog and
+`lib.rs`'s 20-second background loop drains it, so this is the app's own scheduling.
+
+- **Migration 0018 ran on a real database** — 10.2 MB, 57 objects, **519 existing
+  `sync_jobs` rows**, `user_version` 17 → 18. The table rebuild carried the real history;
+  no job lost its `last_error`. This is the first time that migration has run on anything
+  but a `TestVault`.
+- **The eligibility predicate found exactly the right four.** `transcribe=4` enqueued
+  against 13 voice memos — the 9 the phone had already transcribed were correctly left
+  alone, and no non-audio object was queued.
+- **All four transcribed: `done=4, failed=0, attempts=0`.** Voice memos carrying content
+  went 9 → 13. **This is exit criterion 7**, and exit criterion 3 with it.
+- **The 28:30 memo produced 10,514 characters — the same count as the standalone run**,
+  which is what confirms `-mc 0` is live on the app's path and not just in a hand-run.
+- **Criterion 5, the half v0.28 owns: enrichment fired because content now exists.**
+  Immediately after the transcriptions landed, `title_summary` and `embed_text` each had
+  **exactly 4 pending** jobs — the four memos that had just gained content. `has_content`
+  was *satisfied*, never loosened. **The titles themselves did not generate**, and that is
+  not a v0.28 fault: all four `title_summary` jobs failed with *"the generative model
+  failed: llama-server.exe (generative) exited before becoming ready (exit code:
+  0xc0000005)"*, i.e. the v0.12 generative slot crashing — the real Tesseract was running
+  throughout with its own `llama-server` and ~2 GB of VRAM in use on an 8 GB card, and
+  Qwen3-8B is 4.68 GB. Re-run with the real app closed to settle that half.
+- **Criterion 6: both halves, and they name the right one.** With `whisper-server.exe`
+  renamed away: *"the transcription runtime is not installed — download it in Settings →
+  AI models"*. With the binary restored and the model moved out instead: *"the
+  transcription model is not downloaded — get it in Settings → AI models"*. Two
+  independent downloads, two distinct reasons, neither sending the user to the wrong half.
+  The job reached `attempts=3` and `failed`, and `last_error` persisted.
+- **ADR-0030 demonstrated by accident.** The generative crash above was recorded with its
+  binary, its exit code and its port — an actionable reason for a failure nobody planned
+  for, which is exactly what that ADR asks of every job.
+
+**A pre-existing bug surfaced by this run, and it is not v0.28's** — recorded in
+`KNOWN_ISSUES.md` § v0.28: `retry_failed_on_launch` aborts wholesale on a UNIQUE
+collision, so *no* failed job is retried at launch even though Settings promises it.
+
+### Setup — the slot is two downloads, not one
+
+- [ ] **Settings → AI models shows a fifth slot, "Transcription".** It did not exist before.
+- [ ] **A "Transcription runtime" card offers "Download runtime"** when `whisper-server` is
+      absent. It is deliberately *not* styled as a red alert like the llama-server row — that
+      binary missing kills every slot; this one missing disables one optional feature.
+- [ ] **Download the runtime. It is not small on this machine — it is ~674 MB.** Corrected
+      2026-09-21 by measuring the asset the picker actually resolves to. The ~8 MB figure
+      this line used to give is `whisper-bin-x64.zip`, the **CPU** build; the cuBLAS build
+      bundles the CUDA runtime DLLs and is `b5130`'s 674,539,285 bytes. So an NVIDIA machine
+      downloads ~1.25 GB to enable this feature, not ~580 MB. On this machine (RTX 4060) it should
+      fetch the **cuBLAS 12.4** build; without an NVIDIA GPU it falls back to the CPU build.
+- [ ] **Download the model** (574 MB, `ggml-large-v3-turbo-q5_0.bin`) — the same file the phone
+      already downloads, deliberately, so a memo reads the same whichever machine got to it.
+- [ ] **"Download all defaults" fetches both**, runtime first, then the model.
+- [ ] **Abort works on both**, and leaves no partial file that makes the slot look installed.
+
+### The thing this phase exists for
+
+- [ ] **The four stranded memos gain transcripts** — 8 Sept (28:30) and three from 14 Sept.
+      They have audio on the desktop, no transcript, and no phone can still transcribe them
+      because the 16 kHz WAV is long gone. **This is exit criterion 7 and the only test that
+      actually settles the phase.**
+- [ ] **The 28:30 one completes.** It is why the request timeout is an hour. Cut off halfway
+      means the timeout or the GPU path is wrong, not the decoder.
+- [ ] **Each transcribed memo then gains a real title**, because `enqueue_enrichment`'s
+      `has_content` gate now passes. The gate was **not** loosened — it is being satisfied.
+      A memo that gets a transcript but keeps showing "Voice memo" means the follow-on
+      enrichment enqueue did not fire.
+- [ ] **The transcript reaches the phone by ordinary sync**, with no new transport.
+
+### The failure paths, which are most of the value here
+
+- [ ] **Delete `whisper-server.exe` and drain.** The job fails with *"the transcription runtime
+      is not installed"* — naming the binary, not the model.
+- [ ] **Delete the model instead.** The job names *the model*. Two independent downloads mean
+      two ways to be half-installed, and a generic "not set up" sends you to the wrong half.
+- [ ] **The reason shows on the rail badge and in the Job queue** like every other job
+      (ADR-0030), and survives "Retry failed" — cleared by success only.
+- [ ] **A memo with no audio attachment is never queued.** If the phone died before its first
+      sync there is nothing anywhere to transcribe, and offering the work would be a lie.
+- [ ] **A memo that produces no speech fails with the decoded duration in the message.**
+      "no speech found (0.4s of audio decoded)" against a 28-minute memo names a broken decode;
+      the same message with the full length means the recording really is silent.
+
+### What this section cannot tell you
+
+Whether the **CPU** path works. This machine has an NVIDIA GPU, so cuBLAS is what gets
+exercised; a machine without one takes a path nobody has run.
+
+Whether a **non-AAC-LC** recording decodes. `symphonia`'s AAC support is rated "Great", which
+is not a guarantee, and every file in this Vault came from one Android encoder. What is pinned
+is that an unsupported codec fails *by name* rather than producing silence.
+
+Whether the **age window** is the right number. Six hours is a heuristic standing in for the
+ownership state v0.29 adds — see KNOWN_ISSUES § v0.28.

@@ -278,6 +278,196 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// v0.28 (ADR-0044): the asset names whisper.cpp publishes for Windows, best first.
+///
+/// **Not the same shape as llama.cpp's** and the difference is the whole reason this
+/// is a separate function rather than a parameter on the llama one:
+///
+/// * There is **no Vulkan build**. Acceleration on Windows is cuBLAS or nothing, so
+///   an NVIDIA machine wants `cublas` and everything else takes the CPU build.
+/// * `arm64` variants exist and must never be picked on x64 — `contains("x64")`
+///   alone is not enough, because `whisper-bin-win-cuda-13.4-arm64.zip` contains
+///   neither "x64" nor anything else that distinguishes it from what we want.
+///
+/// CUDA 12.4 before 11.8: a 40-series card needs the newer runtime, and an older
+/// card that cannot use it falls through to the CPU build rather than failing.
+const WHISPER_ASSETS_NVIDIA: &[&str] = &[
+    "whisper-cublas-12.4.0-bin-x64.zip",
+    "whisper-cublas-11.8.0-bin-x64.zip",
+    "whisper-bin-x64.zip",
+];
+const WHISPER_ASSETS_CPU: &[&str] = &["whisper-bin-x64.zip"];
+
+/// Choose a release **and** an asset from GitHub's `/releases` listing.
+///
+/// A pure function over the API's JSON, because the selection rule is the one thing
+/// here most likely to be quietly wrong: whisper.cpp's semver tags (`v1.9.4`,
+/// `v1.9.3`) carry **zero assets** — the Windows builds live only on the nightly
+/// `b####` tags. Asking for `/releases/latest` the way `download_llama_server` does
+/// would therefore find nothing at all, forever, with a confusing error.
+///
+/// So: walk the listing newest-first and take the first release that actually has
+/// one of `wanted`, preferring earlier entries in `wanted` within a single release.
+pub(crate) fn pick_whisper_asset(
+    releases: &serde_json::Value,
+    wanted: &[&str],
+) -> Option<(String, String, String)> {
+    let list = releases.as_array()?;
+    for rel in list {
+        let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
+        let assets = rel["assets"].as_array()?;
+        for want in wanted {
+            if let Some(a) = assets
+                .iter()
+                .find(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(want)))
+            {
+                let url = a["browser_download_url"].as_str()?.to_string();
+                return Some((tag, (*want).to_string(), url));
+            }
+        }
+    }
+    None
+}
+
+/// Whether this machine has an NVIDIA GPU, and so wants the cuBLAS build.
+///
+/// Deliberately crude — `nvidia-smi` on PATH. The cost of being wrong is small in
+/// one direction (we fetch the CPU build on a CUDA machine and transcription is
+/// slower) and only slightly worse in the other (the cuBLAS build refuses to start
+/// and the job says so), which does not justify linking a GPU-enumeration crate.
+fn has_nvidia_gpu() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("nvidia-smi")
+            .arg("-L")
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("nvidia-smi")
+            .arg("-L")
+            .output()
+            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
+    }
+}
+
+/// Fetch whisper.cpp's `whisper-server` at runtime — the audio slot's half of what
+/// `download_llama_server` does for the other four. Same progress channel, keyed
+/// slot="server", modelId="whisper-server".
+#[tauri::command]
+pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
+    const SLOT: &str = "server";
+    const MODEL_ID: &str = "whisper-server";
+    let emit_err = |app: &AppHandle, file: &str, msg: String| {
+        emit(app, DownloadProgress {
+            slot: SLOT.into(), model_id: MODEL_ID.into(), file: file.into(),
+            downloaded: 0, total: 0, done: false, error: Some(msg),
+        });
+    };
+
+    if crate::models_host::whisper_server_path(&app).is_some() {
+        emit(&app, DownloadProgress {
+            slot: SLOT.into(), model_id: MODEL_ID.into(), file: MODEL_ID.into(),
+            downloaded: 1, total: 1, done: true, error: None,
+        });
+        return Ok(());
+    }
+
+    let dest = crate::models_host::llama_server_runtime_dir(&app)
+        .ok_or("could not resolve app data dir")?;
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+
+    let cancel_key = format!("{SLOT}:{MODEL_ID}");
+    take_cancel(&app, &cancel_key);
+
+    let client = reqwest::Client::new();
+
+    // `/releases`, not `/releases/latest` — see `pick_whisper_asset`.
+    let releases: serde_json::Value = client
+        .get("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=20")
+        .header("User-Agent", "tesseract-fetch")
+        .send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?
+        .json().await.map_err(|e| e.to_string())?;
+
+    let wanted = if has_nvidia_gpu() { WHISPER_ASSETS_NVIDIA } else { WHISPER_ASSETS_CPU };
+    let (tag, asset_name, url) = pick_whisper_asset(&releases, wanted).ok_or_else(|| {
+        format!(
+            "no Windows whisper-server build in the 20 most recent whisper.cpp releases \
+             (looked for {})",
+            wanted.join(", ")
+        )
+    })?;
+
+    let zip_path = std::env::temp_dir().join(format!("{tag}-{asset_name}"));
+    let resp = client.get(&url).header("User-Agent", "tesseract-fetch")
+        .send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        let msg = format!("whisper-server download failed: HTTP {}", resp.status());
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut downloaded = 0u64;
+    let mut file = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
+    while let Some(chunk) = stream.next().await {
+        if take_cancel(&app, &cancel_key) {
+            drop(file);
+            std::fs::remove_file(&zip_path).ok();
+            let msg = "whisper-server download aborted".to_string();
+            emit_err(&app, &asset_name, msg.clone());
+            return Err(msg);
+        }
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed().as_millis() > 250 {
+            last_emit = std::time::Instant::now();
+            emit(&app, DownloadProgress {
+                slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name.clone(),
+                downloaded, total, done: false, error: None,
+            });
+        }
+    }
+    drop(file);
+
+    // Every DLL, not just the obvious ones: the build ships nine per-microarchitecture
+    // `ggml-cpu-*.dll` variants and picks one at runtime (confirmed by running it —
+    // it loaded `ggml-cpu-cascadelake.dll`). Keeping only `whisper.dll` and `ggml.dll`
+    // would produce a binary that starts and then cannot find a backend.
+    let reader = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
+    let mut extracted = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if !entry.is_file() { continue; }
+        let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
+        let keep = name.eq_ignore_ascii_case(crate::sync::config::WHISPER_SERVER_BIN)
+            || name.to_ascii_lowercase().ends_with(".dll");
+        if !keep { continue; }
+        let mut out = std::fs::File::create(dest.join(&name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        extracted += 1;
+    }
+    std::fs::remove_file(&zip_path).ok();
+
+    if crate::models_host::whisper_server_path(&app).is_none() {
+        let msg = format!("extracted {extracted} file(s) but whisper-server was not among them");
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
+    emit(&app, DownloadProgress {
+        slot: SLOT.into(), model_id: MODEL_ID.into(), file: asset_name,
+        downloaded: total.max(1), total: total.max(1), done: true, error: None,
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub fn delete_model(app: AppHandle, slot: String, model_id: String) -> Result<(), String> {
     let slot_e = Slot::from_str(&slot).ok_or("unknown slot")?;
@@ -322,4 +512,85 @@ pub(crate) fn free_space_bytes(dir: &std::path::Path) -> u64 {
 #[cfg(not(windows))]
 pub(crate) fn free_space_bytes(_dir: &std::path::Path) -> u64 {
     u64::MAX
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The exact shape the API returned on 2026-09-17, trimmed to the fields the
+    /// picker reads: two semver tags carrying **no assets at all**, with the real
+    /// binaries only on the nightly `b####` tags below them.
+    fn releases_as_published() -> serde_json::Value {
+        let asset = |n: &str| json!({
+            "name": n,
+            "browser_download_url": format!("https://example.invalid/{n}")
+        });
+        json!([
+            { "tag_name": "v1.9.4", "assets": [] },
+            {
+                "tag_name": "b5130",
+                "assets": [
+                    asset("whisper-bin-win-cpu-arm64.zip"),
+                    asset("whisper-bin-win-cuda-13.4-arm64.zip"),
+                    asset("whisper-bin-Win32.zip"),
+                    asset("whisper-bin-x64.zip"),
+                    asset("whisper-blas-bin-x64.zip"),
+                    asset("whisper-cublas-11.8.0-bin-x64.zip"),
+                    asset("whisper-cublas-12.4.0-bin-x64.zip"),
+                ]
+            },
+            { "tag_name": "v1.9.3", "assets": [] },
+        ])
+    }
+
+    /// The bug this function exists to prevent: the newest release has no assets, so
+    /// anything modelled on `download_llama_server`'s `/releases/latest` call finds
+    /// nothing. The picker must skip past it to the nightly that actually has one.
+    #[test]
+    fn v0_28_skips_releases_that_carry_no_assets() {
+        let (tag, name, url) =
+            pick_whisper_asset(&releases_as_published(), WHISPER_ASSETS_CPU).unwrap();
+        assert_eq!(tag, "b5130", "must skip the asset-less v1.9.4");
+        assert_eq!(name, "whisper-bin-x64.zip");
+        assert!(url.ends_with("whisper-bin-x64.zip"));
+    }
+
+    /// Preference order within one release: CUDA 12.4 beats 11.8 beats CPU. A
+    /// 40-series card needs the newer runtime.
+    #[test]
+    fn v0_28_prefers_the_newest_cuda_build_on_nvidia() {
+        let (_, name, _) =
+            pick_whisper_asset(&releases_as_published(), WHISPER_ASSETS_NVIDIA).unwrap();
+        assert_eq!(name, "whisper-cublas-12.4.0-bin-x64.zip");
+    }
+
+    /// arm64 and Win32 assets are present in every real release and must never be
+    /// selected on x64. `whisper-bin-win-cuda-13.4-arm64.zip` is the trap: a
+    /// substring match on "cuda" or "win" picks it, and it will not run.
+    #[test]
+    fn v0_28_never_picks_an_arm64_or_win32_build() {
+        for wanted in [WHISPER_ASSETS_NVIDIA, WHISPER_ASSETS_CPU] {
+            let (_, name, _) = pick_whisper_asset(&releases_as_published(), wanted).unwrap();
+            assert!(!name.contains("arm64"), "picked an arm64 build: {name}");
+            assert!(!name.contains("Win32"), "picked a 32-bit build: {name}");
+            assert!(name.contains("x64"), "expected an x64 build, got {name}");
+        }
+    }
+
+    /// No Windows build anywhere in the window ⇒ `None`, so the caller can say so
+    /// instead of downloading whatever happened to be first.
+    #[test]
+    fn v0_28_returns_none_when_no_release_has_a_windows_build() {
+        let only_source = json!([
+            { "tag_name": "v1.9.4", "assets": [] },
+            { "tag_name": "b5130", "assets": [
+                { "name": "whisper-bin-win-cpu-arm64.zip",
+                  "browser_download_url": "https://example.invalid/arm" }
+            ]},
+        ]);
+        assert!(pick_whisper_asset(&only_source, WHISPER_ASSETS_CPU).is_none());
+        assert!(pick_whisper_asset(&json!([]), WHISPER_ASSETS_CPU).is_none());
+    }
 }

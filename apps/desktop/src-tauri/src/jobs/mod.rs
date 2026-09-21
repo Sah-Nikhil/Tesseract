@@ -384,6 +384,58 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
     Ok(())
 }
 
+/// Wrap plain text as the minimal Tiptap document `content` holds.
+///
+/// **Byte-for-byte the shape `apps/mobile/src/lib/tiptap.ts`'s `wrapPlainText`
+/// produces**, because a transcript must not be distinguishable by its JSON from
+/// one the phone wrote — every reader of `content` (the editor, `flattenTiptap`,
+/// the embed input, FTS) would otherwise have two shapes to handle.
+pub(crate) fn wrap_plain_text(text: &str) -> String {
+    let trimmed = text.trim();
+    let content = if trimmed.is_empty() {
+        serde_json::json!([])
+    } else {
+        serde_json::json!([{ "type": "text", "text": trimmed }])
+    };
+    serde_json::json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": content }]
+    })
+    .to_string()
+}
+
+/// v0.28 (ADR-0043): enqueue `transcribe` for voice memos the phone cannot do.
+///
+/// The desktop cannot see `wav_path` or `pending_pipeline` — both are mobile-local
+/// and deliberately never pushed — so its whole view of an un-transcribed memo is
+/// "has audio, has no content". That is **also** true of a memo recorded ninety
+/// seconds ago that a phone is transcribing right now, and enqueuing that one means
+/// two devices decoding the same audio and racing to write `content` under LWW.
+///
+/// `TRANSCRIBE_ABANDONED_AFTER_MS` is the guard, and it is a heuristic on purpose:
+/// see the constant for why six hours and why v0.29 replaces it with ADR-0043's
+/// explicit one-owner state.
+pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    let cutoff = now - config::TRANSCRIBE_ABANDONED_AFTER_MS;
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT o.id FROM objects o \
+             WHERE o.type = 'voice_memo' AND o.deleted_at IS NULL \
+             AND (o.content IS NULL OR TRIM(o.content) = '') \
+             AND o.modified_at < ?1 \
+             AND EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
+                         AND COALESCE(a.mime_type,'') LIKE 'audio/%')",
+        )?;
+        let rows = stmt.query_map([cutoff], |r| r.get::<_, String>(0))?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let n = ids.len();
+    for id in ids {
+        insert_job(conn, &id, "transcribe")?;
+    }
+    Ok(n)
+}
+
 /// First-launch (v0.5) backlog: enqueue enrichment for the whole corpus (§5.7).
 pub fn enqueue_backlog(conn: &Connection) -> rusqlite::Result<()> {
     let ids: Vec<String> = {
@@ -396,6 +448,10 @@ pub fn enqueue_backlog(conn: &Connection) -> rusqlite::Result<()> {
         enqueue_embed(conn, &id)?;
         enqueue_embed_image(conn, &id)?;
     }
+    // v0.28: the backlog is where the four stranded memos in the live Vault are
+    // actually picked up — they predate every phone install that could still
+    // transcribe them, so nothing else will ever enqueue them.
+    enqueue_transcriptions(conn, now_ms())?;
     Ok(())
 }
 
@@ -518,6 +574,15 @@ pub(crate) async fn make_room_for(app: &AppHandle, keep: &str) {
     if keep != "captioning" {
         if let Some(c) = state.captioner.lock().await.as_ref() {
             c.shutdown().await;
+        }
+    }
+    // v0.28: the audio slot joins the same rotation. ADR-0009 D5's one-heavy-model
+    // -at-a-time rule is not weakened by adding a fifth — it is why the fifth has
+    // to be listed here at all. 574 MB of whisper resident *alongside* a generative
+    // model is exactly the RAM budget that rule exists to protect.
+    if keep != "transcription" {
+        if let Some(t) = state.transcriber.lock().await.as_ref() {
+            t.shutdown().await;
         }
     }
 }
@@ -981,6 +1046,16 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // block text embeddings/enrichment.
     let _ = drain_embed_image(app).await;
 
+    // Phase 1c — transcribe (audio slot, v0.28/ADR-0044). **Before** title_summary,
+    // not after: the transcript is what `enqueue_enrichment`'s `has_content` gate is
+    // waiting for, so running it first means a memo transcribed on this pass can be
+    // titled on the same pass instead of waiting for the next drain.
+    //
+    // Best-effort like embed_image: the audio slot is the newest and heaviest thing
+    // here, and a machine that has never downloaded it must not lose its embeddings
+    // and enrichment to that.
+    let _ = drain_transcriptions(app).await;
+
     // Phase 2 — title_summary (generative slot).
     drain_title_summary(app).await?;
 
@@ -1141,6 +1216,149 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// v0.28 (ADR-0043/0044) — the transcription phase.
+///
+/// Unlike the other slots this does **not** silently skip when the slot is missing.
+/// Two independent downloads make the slot half-installable, and a memo that stays
+/// blank because a binary is absent must say so (ADR-0030) rather than look like a
+/// memo nobody has got to yet — which is precisely the invisible state this whole
+/// line of work exists to end.
+async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+
+    // Nothing claimed ⇒ nothing to report, and in particular no reason to complain
+    // that the slot is missing on a machine that has no memos waiting.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if claim(conn, "transcribe", 1)?.is_empty() {
+            return Ok(());
+        }
+    }
+
+    // Resolve both halves once, up front. `audio_slot_paths` names the missing one.
+    if let Err(reason) = crate::models_host::audio_slot_paths(app) {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        for (job_id, _) in claim(conn, "transcribe", 32)? {
+            mark(conn, &job_id, Err(reason.clone()));
+        }
+        return Ok(());
+    }
+
+    {
+        let mut t = state.transcriber.lock().await;
+        if t.is_none() {
+            *t = crate::ai::make_transcriber(app);
+        }
+        if t.is_none() {
+            return Ok(());
+        }
+    }
+    make_room_for(app, "transcription").await;
+
+    loop {
+        // One at a time, not a batch: whisper is the heaviest slot in the app and a
+        // 28-minute memo is a single job that runs for minutes. Claiming four would
+        // only make the failure blast radius bigger.
+        let batch = {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            claim(conn, "transcribe", 1)?
+        };
+        let Some((job_id, obj_id)) = batch.into_iter().next() else {
+            break;
+        };
+        let outcome = transcribe_one(app, &obj_id).await;
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let ok = outcome.is_ok();
+        mark(conn, &job_id, outcome);
+        if ok {
+            // The transcript is the thing `enqueue_enrichment`'s `has_content` gate
+            // was waiting for. ADR-0041 was explicit that the gate must not be
+            // loosened — giving it real content is the legitimate way past it, and
+            // it is what finally puts a title on these memos.
+            let _ = enqueue_enrichment(conn, &obj_id);
+            let _ = enqueue_embed(conn, &obj_id);
+        }
+    }
+    Ok(())
+}
+
+/// Decode one memo's audio and write its transcript.
+async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+
+    let (abs_path, ext) = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("no Vault is open")?;
+        let vault = state
+            .vault
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("no Vault is open")?;
+        let rel: String = conn
+            .query_row(
+                "SELECT file_path FROM attachments WHERE object_id = ?1 \
+                 AND COALESCE(mime_type,'') LIKE 'audio/%' ORDER BY created_at LIMIT 1",
+                [obj_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or("this memo has no audio on the desktop — nothing can transcribe it")?;
+        let abs = vault.join(&rel);
+        let ext = std::path::Path::new(&rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        (abs, ext)
+    };
+
+    let bytes = tokio::fs::read(&abs_path)
+        .await
+        .map_err(|e| format!("could not read the recording: {e}"))?;
+
+    // Decoding is CPU-bound and can run for seconds on a long memo, so it goes to a
+    // blocking thread rather than stalling the async runtime the whole app shares.
+    let pcm = tokio::task::spawn_blocking(move || {
+        crate::ai::audio::decode_to_mono_16k(bytes, ext.as_deref())
+    })
+    .await
+    .map_err(|e| format!("the decoder panicked: {e}"))??;
+
+    let transcript = {
+        let guard = state.transcriber.lock().await;
+        let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
+        t.transcribe(&pcm).await?
+    };
+
+    if transcript.trim().is_empty() {
+        // Not an error the user can act on, but not a success either: writing `""`
+        // would mark the memo permanently done and silently unre-tryable.
+        //
+        // The decoded length is carried because it separates the two causes a bare
+        // "no speech" cannot: a genuinely silent recording, and a decode that
+        // produced a fraction of the audio it should have. Reading "no speech in
+        // 0.4s" against a 28-minute memo names the second one immediately.
+        return Err(format!(
+            "no speech found in the recording ({:.1}s of audio decoded)",
+            pcm.duration_secs()
+        ));
+    }
+
+    let guard = state.db.lock().unwrap();
+    let conn = guard.as_ref().ok_or("no Vault is open")?;
+    conn.execute(
+        "UPDATE objects SET content = ?1, modified_at = ?2 WHERE id = ?3",
+        params![wrap_plain_text(&transcript), now_ms(), obj_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     {
@@ -1295,6 +1513,251 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::test_support::{embedding_vec, make_note, make_object, TestVault};
+
+    // ── v0.28: the transcription enqueue (ADR-0043) ────────────────────────────
+    //
+    // The eligibility rule is SQL, so it is tested against a real database rather
+    // than a reimplementation of the predicate — the failure mode worth catching is
+    // the rule admitting a memo it should not, and a mock of the rule agrees with
+    // the rule by construction.
+
+    /// Give `id` an audio attachment and an age, as the phone's sync would.
+    fn make_stranded_memo(conn: &Connection, title: &str, modified_at: i64) -> String {
+        let id = make_object(conn, "voice_memo", title);
+        conn.execute(
+            "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+             VALUES (?1, ?2, ?3, 'audio/m4a', ?4)",
+            params![
+                Uuid::now_v7().to_string(),
+                id,
+                format!("attachments/{id}.m4a"),
+                modified_at
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE objects SET content = NULL, modified_at = ?1 WHERE id = ?2",
+            params![modified_at, id],
+        )
+        .unwrap();
+        id
+    }
+
+    fn pending_transcribe_ids(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT object_id FROM sync_jobs WHERE job_type = 'transcribe'")
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        let mut v: Vec<String> = rows.filter_map(|r| r.ok()).collect();
+        v.sort();
+        v
+    }
+
+    /// **The bug that migration 0018 exists for, pinned so it cannot come back.**
+    ///
+    /// `sync_jobs.job_type` carries a CHECK constraint listing every legal value,
+    /// and `insert_job` is an `INSERT OR IGNORE` — which swallows a CHECK violation
+    /// exactly as quietly as the duplicate it was written to swallow. Before 0018
+    /// the enqueue reported the right number of eligible memos and wrote nothing at
+    /// all, with no error anywhere.
+    ///
+    /// Asserting on the *row* rather than on the return value is the whole point:
+    /// the return value was already correct while the table stayed empty.
+    #[test]
+    fn v0_28_the_transcribe_job_type_survives_the_check_constraint() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "voice_memo", "memo");
+
+        insert_job(&v.conn, &id, "transcribe").expect("insert_job must not error");
+
+        let n: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'transcribe' AND object_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "the row must actually be there, not merely not error");
+
+        // And the constraint still rejects a value nobody declared, so this test is
+        // pinning a specific addition rather than the removal of the guard.
+        let bogus = v.conn.execute(
+            "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+             VALUES ('x', ?1, 'not_a_job_type', 'pending', 0, 1)",
+            [&id],
+        );
+        assert!(bogus.is_err(), "the CHECK constraint must still be enforced");
+    }
+
+    /// The reported case: a memo from days ago, audio on the desktop, no transcript.
+    /// Nothing else in the app will ever enqueue it — it has no `pending_pipeline`
+    /// because the pull deliberately never writes one.
+    #[test]
+    fn v0_28_enqueues_a_memo_whose_audio_outlived_the_phone_that_recorded_it() {
+        let v = TestVault::new();
+        let now = now_ms();
+        let stranded = make_stranded_memo(&v.conn, "8 Sept", now - 9 * 24 * 3600 * 1000);
+
+        let n = enqueue_transcriptions(&v.conn, now).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(pending_transcribe_ids(&v.conn), vec![stranded]);
+    }
+
+    /// The collision this guard exists to prevent. The desktop cannot see
+    /// `wav_path`, so a freshly-recorded memo looks identical to a stranded one —
+    /// and transcribing it would race the phone that is working on it right now.
+    #[test]
+    fn v0_28_leaves_a_freshly_recorded_memo_to_the_phone() {
+        let v = TestVault::new();
+        let now = now_ms();
+        make_stranded_memo(&v.conn, "just now", now - 90_000);
+
+        assert_eq!(enqueue_transcriptions(&v.conn, now).unwrap(), 0);
+        assert!(pending_transcribe_ids(&v.conn).is_empty());
+    }
+
+    /// The window is a boundary and boundaries are where an off-by-one lives.
+    #[test]
+    fn v0_28_the_abandonment_window_is_the_boundary_it_claims_to_be() {
+        let v = TestVault::new();
+        let now = now_ms();
+        let cutoff = config::TRANSCRIBE_ABANDONED_AFTER_MS;
+
+        make_stranded_memo(&v.conn, "exactly at the window", now - cutoff);
+        assert_eq!(
+            enqueue_transcriptions(&v.conn, now).unwrap(),
+            0,
+            "a memo exactly at the window is not yet abandoned"
+        );
+
+        let older = make_stranded_memo(&v.conn, "just past it", now - cutoff - 1);
+        assert_eq!(enqueue_transcriptions(&v.conn, now).unwrap(), 1);
+        assert_eq!(pending_transcribe_ids(&v.conn), vec![older]);
+    }
+
+    /// Three rows that must never be picked up, each for a different reason.
+    #[test]
+    fn v0_28_refuses_memos_it_cannot_or_must_not_transcribe() {
+        let v = TestVault::new();
+        let now = now_ms();
+        let old = now - 9 * 24 * 3600 * 1000;
+
+        // Already transcribed — re-running would overwrite a good transcript.
+        let done = make_stranded_memo(&v.conn, "done", old);
+        v.conn
+            .execute(
+                "UPDATE objects SET content = ?1 WHERE id = ?2",
+                params![wrap_plain_text("already transcribed"), done],
+            )
+            .unwrap();
+
+        // Deleted.
+        let deleted = make_stranded_memo(&v.conn, "deleted", old);
+        v.conn
+            .execute(
+                "UPDATE objects SET deleted_at = ?1 WHERE id = ?2",
+                params![now, deleted],
+            )
+            .unwrap();
+
+        // No audio on the desktop at all — the phone died before its first sync.
+        // ADR-0043: honestly unrecoverable, and it must not be offered as work.
+        make_object(&v.conn, "voice_memo", "no audio anywhere");
+        v.conn
+            .execute(
+                "UPDATE objects SET content = NULL, modified_at = ?1 WHERE title = ?2",
+                params![old, "no audio anywhere"],
+            )
+            .unwrap();
+
+        // A note with an audio attachment is not a voice memo.
+        let note = make_note(&v.conn, "a note", "");
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
+                 VALUES (?1, ?2, 'attachments/x.m4a', 'audio/m4a', ?3)",
+                params![Uuid::now_v7().to_string(), note, old],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "UPDATE objects SET content = NULL, modified_at = ?1 WHERE id = ?2",
+                params![old, note],
+            )
+            .unwrap();
+
+        assert_eq!(enqueue_transcriptions(&v.conn, now).unwrap(), 0);
+        assert!(pending_transcribe_ids(&v.conn).is_empty());
+    }
+
+    /// Whitespace-only content is not a transcript. Without `TRIM`, a memo whose
+    /// content is `" "` would look done forever and never be picked up.
+    #[test]
+    fn v0_28_blank_content_counts_as_no_transcript() {
+        let v = TestVault::new();
+        let now = now_ms();
+        let id = make_stranded_memo(&v.conn, "blank", now - 9 * 24 * 3600 * 1000);
+        v.conn
+            .execute(
+                "UPDATE objects SET content = '   ' WHERE id = ?1",
+                params![id],
+            )
+            .unwrap();
+
+        assert_eq!(enqueue_transcriptions(&v.conn, now).unwrap(), 1);
+    }
+
+    /// Running twice must not queue the memo twice — `insert_job`'s dedupe is what
+    /// stops every drain pass stacking another copy of a long job.
+    #[test]
+    fn v0_28_enqueueing_twice_leaves_one_job() {
+        let v = TestVault::new();
+        let now = now_ms();
+        make_stranded_memo(&v.conn, "stranded", now - 9 * 24 * 3600 * 1000);
+
+        enqueue_transcriptions(&v.conn, now).unwrap();
+        enqueue_transcriptions(&v.conn, now).unwrap();
+
+        let n: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'transcribe'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    /// The desktop's transcript must be byte-identical in shape to the phone's, or
+    /// every reader of `content` has two shapes to handle. Pinned against
+    /// `apps/mobile/src/lib/tiptap.ts`'s `wrapPlainText`.
+    #[test]
+    fn v0_28_transcript_json_matches_what_the_phone_writes() {
+        // Parsed, not string-compared: key order is serde's business, the document
+        // structure is what every reader of `content` depends on.
+        let doc: serde_json::Value = serde_json::from_str(&wrap_plain_text("  hello  ")).unwrap();
+        assert_eq!(
+            doc,
+            serde_json::json!({
+                "type": "doc",
+                "content": [{ "type": "paragraph",
+                              "content": [{ "type": "text", "text": "hello" }] }]
+            }),
+            "the transcript must round-trip as one paragraph of trimmed text"
+        );
+        // An empty transcript yields an empty paragraph, never a text node with an
+        // empty string — the phone's shape exactly.
+        let empty: serde_json::Value = serde_json::from_str(&wrap_plain_text("   ")).unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({
+                "type": "doc",
+                "content": [{ "type": "paragraph", "content": [] }]
+            })
+        );
+    }
 
     #[test]
     fn v0_19_5_re_embedding_an_object_overwrites_instead_of_failing() {

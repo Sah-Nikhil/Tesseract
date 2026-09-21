@@ -10,6 +10,11 @@ use tauri::{AppHandle, Manager, State};
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
     pub llama_server_installed: bool,
+    /// v0.28 (ADR-0044): the audio slot's runtime binary. Separate from
+    /// `llama_server_installed` because they are two different upstream projects
+    /// downloaded independently — a Vault can have one and not the other, and the
+    /// Settings row has to be able to say which.
+    pub whisper_server_installed: bool,
     pub text_model_installed: bool,
     pub text_model_dir: String, // where to hand-place the GGUF
     pub server_dir: String,     // where the bundled binary is expected
@@ -36,6 +41,7 @@ pub fn model_status(app: AppHandle) -> Result<ModelStatus, String> {
         .unwrap_or_default();
     Ok(ModelStatus {
         llama_server_installed: llama_server_path(&app).is_some(),
+        whisper_server_installed: crate::models_host::whisper_server_path(&app).is_some(),
         text_model_installed: text_model_path(&app).is_some(),
         text_model_dir,
         server_dir,
@@ -65,7 +71,18 @@ pub struct SlotInfo {
 #[tauri::command]
 pub fn list_slots(app: AppHandle) -> Result<Vec<SlotInfo>, String> {
     let mut out = Vec::new();
-    for slot in [Slot::Text, Slot::Generative, Slot::Captioning, Slot::Image] {
+    // v0.28: `Slot::Audio` joins the list. Hand-written rather than derived, so a
+    // sixth slot added to the enum is invisible here until someone adds it — the
+    // cost of that is a slot with no Settings row and therefore no way to download
+    // it, which is why `v0_28_every_slot_round_trips_through_its_dir_name` asserts
+    // over the same set.
+    for slot in [
+        Slot::Text,
+        Slot::Generative,
+        Slot::Captioning,
+        Slot::Image,
+        Slot::Audio,
+    ] {
         let dir = crate::ai::slot_dir(&app, slot)?;
         let models = slots::models_for(slot)
             .iter()

@@ -17,6 +17,11 @@ pub struct AppState {
     /// v0.5: generative (Qwen3) and captioning (SmolVLM2) chat hosts.
     pub generative: tokio::sync::Mutex<Option<crate::ai::chat::LlamaChat>>,
     pub captioner: tokio::sync::Mutex<Option<crate::ai::chat::LlamaChat>>,
+    /// v0.28 (ADR-0044): the audio slot. Its own field rather than a third
+    /// `LlamaChat` because it is a different server binary with a different
+    /// readiness contract and a file-upload request shape — the supervision is
+    /// shared, the protocol is not.
+    pub transcriber: tokio::sync::Mutex<Option<crate::ai::transcribe::Transcriber>>,
     /// v0.4 D2 / v0.7.5: in-process SigLIP2 vision encoder (no subprocess).
     pub image_embedder: tokio::sync::Mutex<Option<crate::models_host::ImageEmbedder>>,
     pub sync_running: std::sync::atomic::AtomicBool,
@@ -58,6 +63,7 @@ impl AppState {
             embedder: tokio::sync::Mutex::new(None),
             generative: tokio::sync::Mutex::new(None),
             captioner: tokio::sync::Mutex::new(None),
+            transcriber: tokio::sync::Mutex::new(None),
             image_embedder: tokio::sync::Mutex::new(None),
             sync_running: std::sync::atomic::AtomicBool::new(false),
             draining: std::sync::atomic::AtomicBool::new(false),
@@ -656,6 +662,13 @@ pub async fn set_ai_data_dir(
         let mut g = state.captioner.lock().await;
         if let Some(c) = g.as_ref() {
             c.shutdown().await;
+        }
+        *g = None;
+    }
+    {
+        let mut g = state.transcriber.lock().await;
+        if let Some(t) = g.as_ref() {
+            t.shutdown().await;
         }
         *g = None;
     }
