@@ -3844,3 +3844,14 @@ unrun. The waterline has not moved.
 nothing here is in the shipped suite. (Those counts are this work's own tree, which did not
 yet carry v0.28's 31 cargo and 3 bun; merged with v0.28 the suite is 448 / 166 / 260.) `bun run test:visual` passes 33 and skips the tour.
 The 14 mobile shots and both tour recordings were taken on an A059P running 0.11.0.
+
+**Correction, 2026-09-21 (PR #18).** "Passes 33" is true of the *second* run of a working
+copy and of no other. The baselines are gitignored, and Playwright's default
+`--update-snapshots=missing` writes an absent snapshot and then fails the test to announce
+it — so the first run of any fresh checkout fails all 32 `toHaveScreenshot` tests, every
+time. A CI runner is always a fresh checkout, so the job was red the first time it ever ran,
+which was this PR: the commit that added it (`cd5fa79`) never had a CI run of its own. The
+job now runs `bunx playwright test --update-snapshots=all`, which writes and passes; local
+runs keep the default, where a second run still compares against the first. Nothing is
+suppressed by this — with no baseline on disk there was never a comparison to lose, and what
+CI checks is unchanged: that all 33 surfaces mount and photograph.
