@@ -63,6 +63,21 @@ export default defineConfig([
     extends: [tseslint.configs.disableTypeChecked],
   },
   {
+    // The visual specs and playwright.config.ts. `projectService` resolves a file to
+    // its nearest tsconfig, and the nearest one here is `tsconfig.json`, whose
+    // `include` is `["src"]` — so every file under `tests/` came back "not found by
+    // the project service", which is a parse error, not a lint failure, and takes the
+    // whole file with it. Naming the project explicitly is what covers them.
+    files: ["tests/**/*.ts", "playwright.config.ts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ["./tsconfig.test.json"],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
     ignores: ["dist/**", "src-tauri/**", "src/components/ui/**"],
   },
 ]);

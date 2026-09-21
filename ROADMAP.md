@@ -3766,3 +3766,81 @@ hand-off to the desktop.
 - [ ] Reclaim timeout, so a hand-off to a wiped laptop cannot strand a memo forever
 - [ ] Desktop honours an explicit claim ahead of the heuristic; the window demotes to a fallback
 - [ ] "Transcribing on the desktop" in `CaptureBubble`
+---
+
+## Visual tests and screenshots (2026-09-19, working tree)
+
+Ported from `takyon/apps/desktop/tests/visual` — one Playwright project, a mocked Tauri
+seam, one screenshot per surface — plus a mobile half that repo has no equivalent of.
+
+- [x] **`apps/desktop/src/mock/` — the browser-side Tauri bridge.** `tauri.ts` shims
+  `window.__TAURI_INTERNALS__` rather than `lib/api.ts`: thirteen files here import
+  `@tauri-apps/api` directly and five official plugins sit on top of it, so takyon's
+  one-seam mock has nothing to attach to. Every command in `lib/api.ts` has an entry,
+  plus `plugin:event|*`, dialog, opener, autostart, clipboard, updater and process.
+  Installed from `main.tsx` behind `if (!("__TAURI_INTERNALS__" in window))` — a
+  **runtime** check, not a build flag, so the browser build and the Tauri build stay
+  one bundle and a passing visual test is a test of shipped code
+- [x] **`vault.ts` — the fixture Vault.** A loose card and a filed one, a locked box and
+  an unlocked one, every Object Type with its own card body, a Custom Canvas with
+  children, a Trash holding a canvas, one Insight of each of the five kinds, a phone
+  connected and a phone revoked. Every timestamp is an absolute constant and the specs
+  pin the page clock to the same value, so no baseline is a picture of the day it was
+  taken
+- [x] **33 desktop screenshots**, one per surface and per second state worth having: the
+  Inbox (dark, light, empty), the Inspector, both canvas context menus, the pairing
+  request, Notes list / TipTap / markdown, Folders root / Collection / Tags, Timeline
+  (full and empty), Insights, Trash, the Ctrl+K popup, the Search board, the shortcuts
+  sheet, a Custom Canvas, the drawing editor, a Voice Memo, First run, and all eight
+  Settings panes including the pairing QR
+- [x] **Two assertions besides pixels.** `unhandledCommands(page)` is empty — an
+  unrouted command resolves `null` and photographs as a deliberate empty state, so this
+  is the only thing keeping the mock in step with `lib/api.ts` — and the rail reaches
+  every surface, because a screen that throws on mount leaves a blank pane that every
+  later shot would record as intentional
+- [x] **`bun run tour` records a walkthrough** (`tour.spec.ts`, gated on `TOUR=1`) for
+  what a still cannot carry: the Inspector sliding in, the canvas framing itself
+- [x] **`scripts/mobile-screens.ts` + `bun run screens:mobile`.** Drives the installed
+  APK over ADB: deep links where a route has one, taps resolved from a live
+  `uiautomator dump` where it does not, never a hardcoded coordinate. 14 shots — Stream,
+  composer, Notes, a note, Browse, Timeline, all four Search states, Settings ×2,
+  transcription queue, pairing — and `--video` records an mp4 tour
+- [x] **Search is captured as two machines.** Keyword runs on the phone's FTS5 with a
+  word that is literally in the Vault; semantic sends the query to the desktop with a
+  phrase that is not, because a query whose words appear in the text proves nothing
+  about which engine answered it
+- [x] **`visual` job in ci.yml** (Windows, for the rasterisation reason takyon's carries),
+  uploading the shots as an artifact on success as well as failure — generating them is
+  the job. No mobile job: there is no emulator here and never has been
+- [x] **`bun test` scope narrowed to `apps/desktop/src`** in all three places that declare
+  it, because `apps/desktop/tests/` now holds specs that import `@playwright/test`.
+  `tsconfig.test.json` covers them for `typecheck`, and `eslint.config.js` says the same
+  thing again because `projectService` resolves to the nearest tsconfig and would
+  otherwise parse-error on every file under `tests/`
+- [x] **Both sets land in `screenshots/` at the repo root** — `desktop/` and `mobile/` —
+  rather than inside either app: they are artifacts of the project, not source, and the
+  mobile set has no app directory it could sensibly live under. The directory is
+  gitignored whole, and `docs/ops/visual-tests.md` says
+  what that costs: with no committed baseline `toHaveScreenshot` writes instead of
+  comparing, so the desktop job is a generator plus a smoke test rather than a
+  cross-machine regression gate. Committing `screenshots/` is the one change that would
+  make it one — the config, the CI job and the diff budget are already written for it
+
+### What this does not settle
+
+**Nothing about the Rust.** Fixture data always renders beautifully; a screen that draws
+perfectly from a mock proves the component tree, not the Vault behind it. The same
+exposure takyon's config states, and the reason `docs/records/user_test.md` still exists.
+
+**Nothing about the mobile build.** The 14 mobile shots are a photograph of release
+0.11.0 running on a real phone, which is the first record in this repo of any build above
+0.9.0 being looked at — but looking is not the `docs/records/mobile_test.md` checklist,
+and the six unrun sections (v0.24.5, v0.24.6, v0.24.8, v0.24.10, v0.24.12, v0.26) stay
+unrun. The waterline has not moved.
+
+### Verification
+
+`typecheck`, `lint` and the suite green at cargo 417 / bun 163 / jest 260 — unchanged, as
+nothing here is in the shipped suite. (Those counts are this work's own tree, which did not
+yet carry v0.28's 31 cargo and 3 bun; merged with v0.28 the suite is 448 / 166 / 260.) `bun run test:visual` passes 33 and skips the tour.
+The 14 mobile shots and both tour recordings were taken on an A059P running 0.11.0.

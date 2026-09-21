@@ -58,3 +58,23 @@ scripts/release.secrets.ps1*
 # Security Check
 /strix_runs/
 
+
+# Screenshots — the images only. The specs, the fixture Vault, the ADB script and
+# the docs that explain all three are committed; what they PRODUCE is not.
+#
+# Mobile shots are photographs of the real Vault on the real phone, so they carry
+# whatever is actually in it. Desktop shots come from the invented fixture Vault and
+# carry nothing personal — they are ignored anyway, by the same rule, which is worth
+# stating because it has a cost: `toHaveScreenshot` compares against a committed
+# baseline, and with none committed the desktop suite generates rather than gates.
+# See docs/ops/visual-tests.md § What this does and does not catch. Ignoring the
+# directory rather than its contents keeps `screenshots/desktop/` and
+# `screenshots/mobile/` out without either of them needing to exist first.
+screenshots/
+apps/desktop/test-results/
+apps/desktop/playwright-report/
+
+# /brag output, whole. The videos, the posters, the plan, the brief and both
+# Hyperframes compositions — none of it is repo content, and re-running /brag
+# rebuilds all of it from the screenshots and the palette.
+brag-output/

@@ -1,0 +1,888 @@
+/**
+ * The fixture Vault the browser build renders.
+ *
+ * One deterministic snapshot of every shape the UI can draw: a loose card and a
+ * filed one, a box that is locked and a box that is not, each Object Type that has
+ * its own card body, a Custom Canvas with children, a Trash with a canvas in it, an
+ * Insight of every kind, a phone that is connected and a phone that is revoked. If a
+ * surface has a state no row here produces, that state has no screenshot.
+ *
+ * **Every timestamp is an absolute constant**, never an offset from `Date.now()`. A
+ * baseline built from offsets is a picture of the day it was taken; the specs pin the
+ * page clock to `FIXED_NOW` and the two agree by construction.
+ */
+
+import type {
+  Attachment,
+  Canvas,
+  CanvasObject,
+  Collection,
+  CollectionSummary,
+  Insight,
+  ObjectType,
+  Relationship,
+  Tag,
+  TesseractObject,
+  TypeCount,
+} from "@tesseract/shared";
+import type { Device, FailedJob, VaultConfig } from "../lib/api";
+
+/** The wall clock the fixtures were written against — `tests/visual/fixtures.ts` pins it. */
+export const FIXED_NOW = Date.UTC(2026, 8, 15, 12, 0, 0);
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+export const INBOX_CANVAS_ID = "cnv-inbox";
+export const FIELD_CANVAS_ID = "cnv-field";
+
+/** Host Object of the Custom Canvas — referenced from the board, the route and Trash. */
+export const FIELD_CANVAS_OBJECT_ID = "obj-canvas-field";
+
+// --- Objects ---------------------------------------------------------------
+
+type ObjectSeed = Partial<CanvasObject> & Pick<TesseractObject, "id" | "type">;
+
+/** Fills the columns every row has, so a seed states only what makes it different. */
+function seed(o: ObjectSeed): CanvasObject {
+  return {
+    title: null,
+    aiTitle: null,
+    aiSummary: null,
+    content: null,
+    source: "inbox",
+    createdAt: FIXED_NOW - 3 * DAY,
+    modifiedAt: FIXED_NOW - 2 * HOUR,
+    primaryCollectionId: null,
+    pinned: false,
+    filedByUser: false,
+    boxPlaced: false,
+    listPinned: false,
+    canvasId: null,
+    canvasX: null,
+    canvasY: null,
+    deletedAt: null,
+    aiEnrichedBy: null,
+    contentFormat: "tiptap",
+    durationMs: null,
+    attachmentPath: null,
+    ...o,
+  };
+}
+
+/** A TipTap document — the format `content` holds unless `contentFormat` says markdown. */
+function doc(...paragraphs: string[]): string {
+  return JSON.stringify({
+    type: "doc",
+    content: paragraphs.map((text) => ({
+      type: "paragraph",
+      content: text ? [{ type: "text", text }] : [],
+    })),
+  });
+}
+
+export const OBJECTS: CanvasObject[] = [
+  // --- loose on the Inbox, left of every box ---
+  seed({
+    id: "obj-note-review",
+    type: "note",
+    title: "Weekly review",
+    content: doc(
+      "Three things that moved: the pairing rewrite, the Timeline filter, the foreground service.",
+      "One that did not: nothing above release 0.9.0 has been looked at on hardware.",
+    ),
+    source: "note_editor",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 80,
+    canvasY: 60,
+    createdAt: FIXED_NOW - 6 * HOUR,
+    modifiedAt: FIXED_NOW - 40 * MIN,
+  }),
+  seed({
+    id: "obj-bookmark-adr",
+    type: "bookmark",
+    title: "Architecture Decision Records",
+    aiTitle: "How to write an ADR that survives the decision",
+    content: "https://adr.github.io/",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 80,
+    canvasY: 250,
+    attachmentPath: "C:/Vault/attachments/adr-preview.png",
+    extBookmark: { comment: "The Consequences section is the one that earns its keep." },
+    createdAt: FIXED_NOW - 2 * DAY,
+    modifiedAt: FIXED_NOW - 2 * DAY,
+  }),
+  seed({
+    id: "obj-memo-standup",
+    type: "voice_memo",
+    title: "Walk-and-talk: what 0.12 is for",
+    aiSummary:
+      "Verification, not features. Work mobile_test.md from v0.24.5 down before anything new is planned.",
+    source: "capture_stream",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 80,
+    canvasY: 470,
+    durationMs: 214_000,
+    aiEnrichedBy: "mobile_draft",
+    attachmentPath: "C:/Vault/attachments/standup.m4a",
+    createdAt: FIXED_NOW - 22 * HOUR,
+    modifiedAt: FIXED_NOW - 22 * HOUR,
+  }),
+  seed({
+    id: "obj-task-release",
+    type: "task",
+    title: "Install 0.11.0 on the phone and work through mobile_test.md",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 80,
+    canvasY: 650,
+    extTask: { status: "open", dueDate: FIXED_NOW + 2 * DAY },
+    createdAt: FIXED_NOW - 30 * HOUR,
+  }),
+  seed({
+    id: FIELD_CANVAS_OBJECT_ID,
+    type: "custom_canvas",
+    title: "Field notes",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 330,
+    canvasY: 60,
+    createdAt: FIXED_NOW - 9 * DAY,
+    modifiedAt: FIXED_NOW - 5 * HOUR,
+  }),
+  seed({
+    id: "obj-image-sketch",
+    type: "image",
+    title: "Whiteboard: the two version counters",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 330,
+    canvasY: 250,
+    attachmentPath: "C:/Vault/attachments/whiteboard.png",
+    thumbnailPath: "C:/Vault/attachments/whiteboard.png",
+    createdAt: FIXED_NOW - 4 * DAY,
+  }),
+  seed({
+    id: "obj-draw-sync",
+    type: "canvas_drawing",
+    title: "Sync, drawn",
+    content: "[]",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 330,
+    canvasY: 470,
+    createdAt: FIXED_NOW - 11 * DAY,
+  }),
+
+  // --- inside the Research box ---
+  seed({
+    id: "obj-note-embeddings",
+    type: "note",
+    title: "Mean-centred vector space",
+    aiSummary: "Why Sync subtracts the corpus centroid before it measures anything.",
+    content: doc(
+      "Cosine similarity over raw embeddings scores every pair high, because the corpus has a direction.",
+      "Subtract the mean first and the numbers start meaning what the UI claims they mean.",
+    ),
+    source: "note_editor",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 600,
+    canvasY: 120,
+    primaryCollectionId: "col-research",
+    createdAt: FIXED_NOW - 8 * DAY,
+    modifiedAt: FIXED_NOW - 3 * DAY,
+  }),
+  seed({
+    id: "obj-pdf-rag",
+    type: "pdf",
+    title: "Retrieval-augmented generation for knowledge-intensive tasks",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 860,
+    canvasY: 120,
+    primaryCollectionId: "col-research",
+    attachmentPath: "C:/Vault/attachments/rag.pdf",
+    createdAt: FIXED_NOW - 12 * DAY,
+  }),
+  seed({
+    id: "obj-note-vec0",
+    type: "note",
+    title: "vec0 has no ON CONFLICT",
+    content: doc(
+      "The virtual table takes the insert and drops the clause, so an upsert writes a second row.",
+      "Delete-then-insert inside the same transaction is the only shape that holds.",
+    ),
+    source: "note_editor",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 600,
+    canvasY: 300,
+    primaryCollectionId: "col-research",
+    filedByUser: true,
+    createdAt: FIXED_NOW - 5 * DAY,
+    modifiedAt: FIXED_NOW - 26 * HOUR,
+  }),
+  seed({
+    id: "obj-web-llama",
+    type: "website",
+    title: "llama.cpp server flags",
+    content: "https://github.com/ggml-org/llama.cpp",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 860,
+    canvasY: 300,
+    primaryCollectionId: "col-research",
+    createdAt: FIXED_NOW - 7 * DAY,
+  }),
+
+  // --- inside the Writing box ---
+  seed({
+    id: "obj-note-release",
+    type: "note",
+    title: "Release notes, 0.11.0",
+    contentFormat: "markdown",
+    content:
+      "## 0.11.0\n\n- The phone keeps transcribing with the screen off (ADR-0041).\n- One mark, one generator: `bun run brand` writes all 48 icons.\n",
+    source: "note_editor",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 600,
+    canvasY: 580,
+    primaryCollectionId: "col-writing",
+    pinned: true,
+    createdAt: FIXED_NOW - 36 * HOUR,
+    modifiedAt: FIXED_NOW - 90 * MIN,
+  }),
+  seed({
+    id: "obj-idea-stream",
+    type: "idea",
+    title: "Capture Stream should show what it is still holding",
+    canvasId: INBOX_CANVAS_ID,
+    canvasX: 860,
+    canvasY: 580,
+    primaryCollectionId: "col-writing",
+    createdAt: FIXED_NOW - 3 * DAY,
+  }),
+
+  // --- children of the Custom Canvas ---
+  seed({
+    id: "obj-note-field",
+    type: "note",
+    title: "Kitchen-table interview",
+    content: doc("They never named a folder. They searched for the word they remembered."),
+    source: "note_editor",
+    canvasId: FIELD_CANVAS_ID,
+    canvasX: 120,
+    canvasY: 100,
+    createdAt: FIXED_NOW - 9 * DAY,
+    modifiedAt: FIXED_NOW - 5 * HOUR,
+  }),
+  seed({
+    id: "obj-image-desk",
+    type: "image",
+    title: "Their actual desk",
+    canvasId: FIELD_CANVAS_ID,
+    canvasX: 400,
+    canvasY: 100,
+    attachmentPath: "C:/Vault/attachments/desk.png",
+    thumbnailPath: "C:/Vault/attachments/desk.png",
+    createdAt: FIXED_NOW - 9 * DAY,
+  }),
+  seed({
+    id: "obj-task-writeup",
+    type: "task",
+    title: "Write the second interview up",
+    canvasId: FIELD_CANVAS_ID,
+    canvasX: 120,
+    canvasY: 300,
+    extTask: { status: "done", dueDate: null },
+    createdAt: FIXED_NOW - 6 * DAY,
+  }),
+
+  // --- off-canvas: filed, or reached only from Notes / Timeline / Search ---
+  seed({
+    id: "obj-code-guard",
+    type: "code_snippet",
+    title: "RAII flag for the model supervisor",
+    content: doc("struct Running(Arc<AtomicBool>);"),
+    primaryCollectionId: "col-shipping",
+    createdAt: FIXED_NOW - 14 * DAY,
+    modifiedAt: FIXED_NOW - 14 * DAY,
+  }),
+  seed({
+    id: "obj-contact-reviewer",
+    type: "contact",
+    title: "Reviewer, Android release",
+    extContact: { email: "reviewer@example.com", phone: null, handle: "@reviewer" },
+    primaryCollectionId: "col-shipping",
+    createdAt: FIXED_NOW - 20 * DAY,
+  }),
+  seed({
+    id: "obj-project-waterline",
+    type: "project",
+    title: "Verification waterline",
+    aiSummary: "Nine releases above 0.9.0 and not one of them has run on hardware.",
+    primaryCollectionId: "col-shipping",
+    createdAt: FIXED_NOW - 25 * DAY,
+    modifiedAt: FIXED_NOW - 6 * HOUR,
+  }),
+  seed({
+    id: "obj-paper-hnsw",
+    type: "research_paper",
+    title: "Efficient and robust approximate nearest neighbour search",
+    primaryCollectionId: "col-research",
+    createdAt: FIXED_NOW - 18 * DAY,
+  }),
+  seed({
+    id: "obj-video-pairing",
+    type: "video",
+    title: "Screen recording: the pairing dialog",
+    attachmentPath: "C:/Vault/attachments/pairing.mp4",
+    createdAt: FIXED_NOW - 16 * DAY,
+  }),
+  seed({
+    id: "obj-note-scratch",
+    type: "note",
+    title: "Scratch: things the docs do not say",
+    content: doc("A green suite has certified a wrong feature four times."),
+    source: "note_editor",
+    listPinned: true,
+    createdAt: FIXED_NOW - 40 * DAY,
+    modifiedAt: FIXED_NOW - 12 * HOUR,
+  }),
+
+  // --- Trash (ADR-0014: a row with `deletedAt` set, not a missing row) ---
+  seed({
+    id: "obj-note-trashed",
+    type: "note",
+    title: "Old plan for v0.22",
+    content: doc("Superseded by ADR-0033."),
+    source: "note_editor",
+    deletedAt: FIXED_NOW - 4 * DAY,
+    createdAt: FIXED_NOW - 30 * DAY,
+  }),
+  seed({
+    id: "obj-bookmark-trashed",
+    type: "bookmark",
+    title: "Dead link",
+    content: "https://example.invalid/gone",
+    deletedAt: FIXED_NOW - 9 * DAY,
+    createdAt: FIXED_NOW - 21 * DAY,
+  }),
+  seed({
+    id: "obj-canvas-trashed",
+    type: "custom_canvas",
+    title: "Abandoned board",
+    deletedAt: FIXED_NOW - 11 * DAY,
+    createdAt: FIXED_NOW - 28 * DAY,
+  }),
+  // Children of the trashed canvas. `list_trash` hides them so one canvas delete is
+  // one row; `list_canvas_trash_children` expands that row on demand.
+  seed({
+    id: "obj-trashed-child-note",
+    type: "note",
+    title: "Half-written argument",
+    source: "note_editor",
+    deletedAt: FIXED_NOW - 11 * DAY,
+    createdAt: FIXED_NOW - 28 * DAY,
+  }),
+  seed({
+    id: "obj-trashed-child-image",
+    type: "image",
+    title: "Screenshot from the abandoned board",
+    deletedAt: FIXED_NOW - 11 * DAY,
+    createdAt: FIXED_NOW - 28 * DAY,
+  }),
+];
+
+export const TRASHED_CANVAS_CHILDREN = ["obj-trashed-child-note", "obj-trashed-child-image"];
+
+// --- Canvases --------------------------------------------------------------
+
+export const CANVASES: Record<string, Canvas> = {
+  [INBOX_CANVAS_ID]: {
+    id: INBOX_CANVAS_ID,
+    kind: "inbox",
+    name: null,
+    sceneJson: null,
+    createdAt: FIXED_NOW - 90 * DAY,
+  },
+  [FIELD_CANVAS_ID]: {
+    id: FIELD_CANVAS_ID,
+    kind: "custom",
+    name: "Field notes",
+    sceneJson: null,
+    createdAt: FIXED_NOW - 9 * DAY,
+  },
+};
+
+// --- Collections -----------------------------------------------------------
+
+export const COLLECTIONS: Collection[] = [
+  {
+    id: "col-research",
+    name: "Research",
+    createdBy: "sync",
+    createdAt: FIXED_NOW - 20 * DAY,
+    canvasBox: { x: 560, y: 60, w: 560, h: 420 },
+    suggestTags: true,
+    quickOpenRank: 0,
+    layoutLocked: false,
+  },
+  {
+    id: "col-writing",
+    name: "Writing",
+    createdBy: "user",
+    createdAt: FIXED_NOW - 15 * DAY,
+    canvasBox: { x: 560, y: 520, w: 560, h: 300 },
+    suggestTags: false,
+    quickOpenRank: 1,
+    // Locked: the box holds the arrangement it was left in (v0.24.9).
+    layoutLocked: true,
+  },
+  {
+    id: "col-shipping",
+    name: "Shipping",
+    createdBy: "user",
+    createdAt: FIXED_NOW - 26 * DAY,
+    // No box. A Collection with no Canvas rendering is still a Folder (ADR-0023).
+    canvasBox: null,
+    suggestTags: true,
+    quickOpenRank: null,
+    layoutLocked: false,
+  },
+];
+
+// --- Tags ------------------------------------------------------------------
+
+export const TAGS: Tag[] = [
+  { id: "tg-ai", name: "ai" },
+  { id: "tg-research", name: "research" },
+  { id: "tg-writing", name: "writing" },
+  { id: "tg-rust", name: "rust" },
+  { id: "tg-mobile", name: "mobile" },
+  { id: "tg-release", name: "release" },
+];
+
+/** Object id -> tag ids. The only place membership is declared. */
+export const OBJECT_TAGS: Record<string, string[]> = {
+  "obj-note-embeddings": ["tg-ai", "tg-research"],
+  "obj-pdf-rag": ["tg-ai", "tg-research"],
+  "obj-note-vec0": ["tg-rust", "tg-research"],
+  "obj-web-llama": ["tg-ai", "tg-rust"],
+  "obj-paper-hnsw": ["tg-research"],
+  "obj-note-release": ["tg-writing", "tg-release"],
+  "obj-idea-stream": ["tg-writing"],
+  "obj-code-guard": ["tg-rust"],
+  "obj-project-waterline": ["tg-release", "tg-mobile"],
+  "obj-contact-reviewer": ["tg-release"],
+  "obj-note-review": ["tg-writing"],
+  "obj-memo-standup": ["tg-mobile"],
+  "obj-task-release": ["tg-mobile", "tg-release"],
+};
+
+// --- Relationships ---------------------------------------------------------
+
+export const RELATIONSHIPS: Relationship[] = [
+  {
+    id: "rel-mentions",
+    fromObjectId: "obj-note-embeddings",
+    toObjectId: "obj-pdf-rag",
+    type: "mentions",
+    origin: "manual_wikilink",
+    createdAt: FIXED_NOW - 4 * DAY,
+    peer: {
+      id: "obj-pdf-rag",
+      title: "Retrieval-augmented generation for knowledge-intensive tasks",
+      aiTitle: null,
+      type: "pdf",
+    },
+  },
+  {
+    id: "rel-related",
+    fromObjectId: "obj-note-vec0",
+    toObjectId: "obj-note-embeddings",
+    type: "relatedTo",
+    origin: "ai_insight",
+    createdAt: FIXED_NOW - 2 * DAY,
+    peer: {
+      id: "obj-note-embeddings",
+      title: "Mean-centred vector space",
+      aiTitle: null,
+      type: "note",
+    },
+  },
+  {
+    id: "rel-partof",
+    fromObjectId: "obj-project-waterline",
+    toObjectId: "obj-task-release",
+    type: "partOf",
+    origin: "manual_picker",
+    createdAt: FIXED_NOW - 1 * DAY,
+    peer: {
+      id: "obj-task-release",
+      title: "Install 0.11.0 on the phone and work through mobile_test.md",
+      aiTitle: null,
+      type: "task",
+    },
+  },
+];
+
+// --- Insights: one card of every kind the screen can draw ------------------
+
+export const INSIGHTS: Insight[] = [
+  {
+    id: "ins-duplicate",
+    kind: "duplicate",
+    payload: {
+      objectIds: ["obj-note-embeddings", "obj-paper-hnsw"],
+      similarity: 0.91,
+      space: "text",
+    },
+    dedupeKey: "dup:obj-note-embeddings:obj-paper-hnsw",
+    status: "pending",
+    createdAt: FIXED_NOW - 3 * HOUR,
+  },
+  {
+    id: "ins-relationship",
+    kind: "relationship_suggestion",
+    payload: {
+      from: "obj-note-vec0",
+      to: "obj-web-llama",
+      suggestedType: "relatedTo",
+      similarity: 0.78,
+      evidence: ["vec0", "sqlite extension", "embedding"],
+    },
+    dedupeKey: "rel:obj-note-vec0:obj-web-llama",
+    status: "pending",
+    createdAt: FIXED_NOW - 5 * HOUR,
+  },
+  {
+    id: "ins-tag-duplicate",
+    kind: "tag_duplicate",
+    payload: {
+      tagIds: ["tg-ai", "tg-research"],
+      counts: { "tg-ai": 4, "tg-research": 5 },
+      defaultSurvivorId: "tg-research",
+    },
+    dedupeKey: "tagdup:tg-ai:tg-research",
+    status: "pending",
+    createdAt: FIXED_NOW - 8 * HOUR,
+  },
+  {
+    id: "ins-import-placement",
+    kind: "import_placement",
+    payload: {
+      batchId: "batch-1",
+      collectionId: "col-research",
+      collectionName: "Research",
+      objectIds: ["obj-note-embeddings", "obj-pdf-rag", "obj-paper-hnsw"],
+    },
+    dedupeKey: "import:batch-1:col-research",
+    status: "pending",
+    createdAt: FIXED_NOW - 26 * HOUR,
+  },
+  {
+    id: "ins-collection-tag",
+    kind: "collection_tag",
+    payload: {
+      collectionId: "col-writing",
+      collectionName: "Writing",
+      objectIds: ["obj-note-release", "obj-idea-stream"],
+    },
+    dedupeKey: "coltag:col-writing",
+    status: "pending",
+    createdAt: FIXED_NOW - 30 * HOUR,
+  },
+];
+
+// --- Attachments -----------------------------------------------------------
+
+export const ATTACHMENTS: Attachment[] = [
+  {
+    id: "att-whiteboard",
+    objectId: "obj-image-sketch",
+    filePath: "C:/Vault/attachments/whiteboard.png",
+    mimeType: "image/png",
+    extractedText: "release version vs working-tree version",
+    createdAt: FIXED_NOW - 4 * DAY,
+  },
+  {
+    id: "att-standup",
+    objectId: "obj-memo-standup",
+    filePath: "C:/Vault/attachments/standup.m4a",
+    mimeType: "audio/mp4",
+    extractedText: null,
+    createdAt: FIXED_NOW - 22 * HOUR,
+  },
+  {
+    id: "att-desk",
+    objectId: "obj-image-desk",
+    filePath: "C:/Vault/attachments/desk.png",
+    mimeType: "image/png",
+    extractedText: null,
+    createdAt: FIXED_NOW - 9 * DAY,
+  },
+  {
+    id: "att-adr",
+    objectId: "obj-bookmark-adr",
+    filePath: "C:/Vault/attachments/adr-preview.png",
+    mimeType: "image/png",
+    extractedText: null,
+    createdAt: FIXED_NOW - 2 * DAY,
+  },
+];
+
+// --- Devices (v0.27, ADR-0042) --------------------------------------------
+
+export const DEVICES: Device[] = [
+  {
+    id: "dev-pixel",
+    name: "Pixel 8",
+    platform: "android",
+    tokenPrefix: "tsr_9f2c",
+    createdAt: FIXED_NOW - 41 * DAY,
+    lastSeenAt: FIXED_NOW - 3 * MIN,
+    revokedAt: null,
+    lastSyncAt: FIXED_NOW - 4 * MIN,
+    lastSyncStatus: "ok",
+    pendingObjects: 0,
+    pendingAttachments: 0,
+    connected: true,
+  },
+  {
+    id: "dev-old",
+    name: "Old phone",
+    platform: "android",
+    tokenPrefix: "tsr_41ab",
+    createdAt: FIXED_NOW - 200 * DAY,
+    lastSeenAt: FIXED_NOW - 63 * DAY,
+    // Revoked rows stay in the list on purpose: the list's job is to explain what
+    // happened to a phone that stopped syncing.
+    revokedAt: FIXED_NOW - 62 * DAY,
+    lastSyncAt: null,
+    lastSyncStatus: null,
+    pendingObjects: null,
+    pendingAttachments: null,
+    connected: false,
+  },
+];
+
+// --- Settings --------------------------------------------------------------
+
+export const SETTINGS: VaultConfig = {
+  vaultPath: "C:/Vault",
+  vaultId: "8f14e45f-ea6d-4b1c-9c4a-2b0d9a7c1e33",
+  serverEnabled: true,
+  serverPort: 8787,
+  backupRetention: 5,
+  theme: "dark",
+  fetchLinkPreviews: true,
+  // v0.24.11 flipped both of these off by default (ADR-0039 / ADR-0032).
+  allowPrivateLinkPreviews: false,
+  suggestTagsForFiled: true,
+  importTagKeys: ["group", "project", "area", "category", "topic"],
+  aiDataDir: null,
+  shortcuts: {},
+  closeToTray: true,
+  startMinimized: false,
+  closeToTrayNoticeShown: true,
+  closeToTrayPromptShown: true,
+  notifyJobFailures: true,
+  maxDevices: 3,
+  allowLanFallback: false,
+};
+
+// --- The job queue, and what has gone wrong in it --------------------------
+
+export const QUEUE_ROWS = [
+  { jobType: "embed_text", status: "done", count: 148 },
+  { jobType: "embed_text", status: "pending", count: 2 },
+  { jobType: "caption_image", status: "done", count: 11 },
+  { jobType: "caption_image", status: "failed", count: 1 },
+  { jobType: "fetch_link_preview", status: "done", count: 27 },
+  { jobType: "summarize", status: "pending", count: 1 },
+];
+
+export const FAILED_JOBS: FailedJob[] = [
+  {
+    id: "job-caption-9",
+    jobType: "caption_image",
+    objectId: "obj-image-sketch",
+    objectTitle: "Whiteboard: the two version counters",
+    attempts: 5,
+    lastError: "captioning model not installed",
+    lastFailedAt: FIXED_NOW - 70 * MIN,
+  },
+];
+
+// --- Model manager ---------------------------------------------------------
+
+export const MODEL_STATUS = {
+  llamaServerInstalled: true,
+  textModelInstalled: true,
+  textModelDir: "C:/Users/you/AppData/Roaming/tesseract/models/text",
+  serverDir: "C:/Users/you/AppData/Roaming/tesseract/bin",
+  serverFilename: "llama-server.exe",
+  aiRootDir: "C:/Users/you/AppData/Roaming/tesseract",
+};
+
+export const SLOTS = [
+  {
+    slot: "text",
+    dir: "C:/Users/you/AppData/Roaming/tesseract/models/text",
+    models: [
+      { id: "bge-small-en-v1.5", label: "BGE Small EN v1.5", sizeMb: 133, installed: true },
+      { id: "e5-base-v2", label: "E5 Base v2", sizeMb: 438, installed: false },
+    ],
+  },
+  {
+    slot: "generative",
+    dir: "C:/Users/you/AppData/Roaming/tesseract/models/generative",
+    models: [
+      { id: "qwen2.5-3b-instruct", label: "Qwen2.5 3B Instruct", sizeMb: 2010, installed: true },
+      { id: "llama-3.2-3b-instruct", label: "Llama 3.2 3B Instruct", sizeMb: 2020, installed: false },
+    ],
+  },
+  {
+    slot: "captioning",
+    dir: "C:/Users/you/AppData/Roaming/tesseract/models/captioning",
+    models: [{ id: "florence-2-base", label: "Florence-2 Base", sizeMb: 464, installed: false }],
+  },
+  {
+    slot: "image",
+    dir: "C:/Users/you/AppData/Roaming/tesseract/models/image",
+    models: [{ id: "clip-vit-b32", label: "CLIP ViT-B/32", sizeMb: 338, installed: true }],
+  },
+];
+
+// --- Backup ----------------------------------------------------------------
+
+export const DRIVES = [
+  {
+    mountPoint: "E:/",
+    name: "BACKUP",
+    totalSpace: 512_110_190_592,
+    availableSpace: 291_035_119_616,
+  },
+];
+
+export const SNAPSHOTS = [
+  {
+    name: "2026-09-14T22-05-00",
+    path: "E:/tesseract-backups/2026-09-14T22-05-00",
+    sizeBytes: 418_004_992,
+  },
+  {
+    name: "2026-09-13T22-05-00",
+    path: "E:/tesseract-backups/2026-09-13T22-05-00",
+    sizeBytes: 411_238_400,
+  },
+  {
+    name: "2026-09-12T22-05-00",
+    path: "E:/tesseract-backups/2026-09-12T22-05-00",
+    sizeBytes: 406_847_488,
+  },
+];
+
+// --- Pairing (v0.21, ADR-0032) --------------------------------------------
+
+/**
+ * A fixed QR, drawn rather than encoded.
+ *
+ * The real `qrSvg` comes back from Rust carrying a live Pairing Code, so a generated
+ * one would differ every run and no baseline could hold it. Every rect here is
+ * written out, which is what makes it deterministic: this is a picture in the shape
+ * of a QR, and scanning it is not meant to do anything.
+ */
+export const PAIRING_QR_SVG = [
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges" width="180" height="180">',
+  '<rect width="29" height="29" fill="#fff"/>',
+  '<g fill="#000">',
+  '<path d="M1 1h7v7h-7z M2 2h5v5h-5z M3 3h3v3h-3z"/>',
+  '<path d="M21 1h7v7h-7z M22 2h5v5h-5z M23 3h3v3h-3z"/>',
+  '<path d="M1 21h7v7h-7z M2 22h5v5h-5z M3 23h3v3h-3z"/>',
+  '<path d="M10 1h1v1h-1z M12 2h1v1h-1z M10 4h2v1h-2z M13 5h1v1h-1z M11 7h1v1h-1z"/>',
+  '<path d="M10 10h1v1h-1z M12 11h2v1h-2z M15 10h1v1h-1z M17 12h1v1h-1z M19 11h1v1h-1z"/>',
+  '<path d="M21 10h1v1h-1z M23 12h1v1h-1z M25 10h2v1h-2z M22 14h1v1h-1z M26 15h1v1h-1z"/>',
+  '<path d="M10 16h1v1h-1z M13 17h1v1h-1z M16 16h2v1h-2z M19 18h1v1h-1z M11 19h1v1h-1z"/>',
+  '<path d="M10 22h1v1h-1z M12 24h1v1h-1z M15 22h1v1h-1z M17 26h1v1h-1z M19 24h1v1h-1z"/>',
+  '<path d="M21 21h1v1h-1z M23 23h2v1h-2z M26 22h1v1h-1z M22 26h1v1h-1z M25 25h1v1h-1z"/>',
+  "</g></svg>",
+].join("");
+
+export const PAIRING_INFO = {
+  tsAddr: "100.92.14.7",
+  // Null whenever the local-network fallback is off, which `SETTINGS` says it is.
+  lanAddr: null,
+  port: SETTINGS.serverPort,
+  vaultId: SETTINGS.vaultId ?? "",
+  code: "4718-2036",
+  expiresAt: FIXED_NOW + 2 * MIN,
+  qrSvg: PAIRING_QR_SVG,
+};
+
+export const SEARCH_HISTORY = ["vec0", "pairing code", "foreground service", "waterline"];
+
+// --- Derived views ---------------------------------------------------------
+
+export const objectById = (id: string): CanvasObject | undefined =>
+  OBJECTS.find((o) => o.id === id);
+
+export const tagsOf = (id: string): Tag[] =>
+  (OBJECT_TAGS[id] ?? [])
+    .map((t) => TAGS.find((x) => x.id === t))
+    .filter((t): t is Tag => t !== undefined);
+
+export const activeObjects = (): CanvasObject[] => OBJECTS.filter((o) => o.deletedAt === null);
+
+/** Members of a Collection — the `primaryCollectionId` join, active rows only. */
+export const membersOf = (collectionId: string): CanvasObject[] =>
+  activeObjects().filter((o) => o.primaryCollectionId === collectionId);
+
+export const tagCountsGlobal = () =>
+  TAGS.map((t) => ({
+    id: t.id,
+    name: t.name,
+    count: Object.entries(OBJECT_TAGS).filter(
+      ([objectId, tags]) => tags.includes(t.id) && objectById(objectId)?.deletedAt === null,
+    ).length,
+  }));
+
+function typeCounts(objects: TesseractObject[]): TypeCount[] {
+  const byType = new Map<ObjectType, number>();
+  for (const o of objects) byType.set(o.type, (byType.get(o.type) ?? 0) + 1);
+  // Same order the Rust histogram uses, and the phone's replica of it: count
+  // descending, then type ascending. The three must agree (apps/mobile/CLAUDE.md).
+  return [...byType]
+    .map(([type, count]) => ({ type, count }))
+    .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
+}
+
+export const collectionSummaries = (): CollectionSummary[] =>
+  COLLECTIONS.map((c) => {
+    const members = membersOf(c.id);
+    const tagIds = [...new Set(members.flatMap((m) => OBJECT_TAGS[m.id] ?? []))];
+    return {
+      ...c,
+      memberCount: members.length,
+      tags: tagIds.map((id) => ({
+        id,
+        name: TAGS.find((t) => t.id === id)?.name ?? id,
+        count: members.filter((m) => (OBJECT_TAGS[m.id] ?? []).includes(id)).length,
+      })),
+      typeCounts: typeCounts(members),
+    };
+  });
+
+export const unfiledCount = (): number =>
+  activeObjects().filter((o) => o.primaryCollectionId === null).length;
+
+/** Live-derived Custom Canvas previews (D5) — never stored, keyed by HOST object id. */
+export const canvasPreviewFor = (hostObjectId: string) => {
+  const canvasId = hostObjectId === FIELD_CANVAS_OBJECT_ID ? FIELD_CANVAS_ID : null;
+  const children = canvasId
+    ? activeObjects().filter((o) => o.canvasId === canvasId)
+    : [];
+  return {
+    objectId: hostObjectId,
+    childCount: children.length,
+    typeCounts: typeCounts(children),
+    coverAttachmentPath:
+      children.find((c) => c.type === "image")?.attachmentPath ?? null,
+    sampleTitles: children.slice(0, 3).map((c) => c.title ?? "Untitled"),
+  };
+};
