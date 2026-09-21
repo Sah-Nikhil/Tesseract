@@ -44,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
+import { jobLabel } from "../lib/jobs";
 import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
 import { cn, nativeControl } from "../lib/utils";
 
@@ -623,7 +624,7 @@ export default function Inspector({
             <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
               {failedJobs.data.map((j) => (
                 <li key={j.id} className="text-[11.5px] leading-[1.45]">
-                  <span className="text-muted-foreground">{j.jobType}: </span>
+                  <span className="text-muted-foreground">{jobLabel(j.jobType)}: </span>
                   {j.lastError ?? "reason not recorded"}
                 </li>
               ))}

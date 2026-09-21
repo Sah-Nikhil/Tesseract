@@ -55,6 +55,7 @@ import { deviceLink, fmtWhen, linkPhrase, toneFor } from "../lib/device-link";
 // v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
 // future section big enough to warrant its own file) can use them without a cycle.
 import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
+import { JobQueueView } from "@/components/JobQueueView";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -69,6 +70,10 @@ const SLOT_LABEL: Record<string, string> = {
   generative: "Generative (naming · titles · tags)",
   captioning: "Image captioning",
   image: "Image embedding (SigLIP2 — image↔image similarity)",
+  // v0.28 (ADR-0043): says what it is *for*, because this slot is the one whose
+  // purpose is not guessable from its name — the phone transcribes what it records,
+  // and this is what picks up the memos the phone can no longer reach.
+  audio: "Transcription (voice memos the phone can't transcribe)",
 };
 
 function fmtMb(mb: number): string {
@@ -450,7 +455,17 @@ function ModelsSection() {
   const missingSizeMb = missingDefaults.reduce((n, d) => n + d.model.sizeMb, 0);
   const serverMissing = !!status.data && !status.data.llamaServerInstalled;
   const serverProgress = progress["server:llama-server"] ?? null;
-  const nothingToGet = missingDefaults.length === 0 && !serverMissing;
+  // v0.28: a second runtime binary, independent of the first. Both are "server"
+  // slot keys so they share the progress channel, but a Vault can have either one
+  // without the other and the two must be reported separately.
+  const whisperMissing = !!status.data && !status.data.whisperServerInstalled;
+  const whisperProgress = progress["server:whisper-server"] ?? null;
+  // Derived from the llama binary's name rather than hardcoded, so the .exe suffix
+  // follows the platform the same way `config::WHISPER_SERVER_BIN` does in Rust.
+  const whisperServerFilename = status.data?.serverFilename?.endsWith(".exe")
+    ? "whisper-server.exe"
+    : "whisper-server";
+  const nothingToGet = missingDefaults.length === 0 && !serverMissing && !whisperMissing;
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
   const anyDownloading = bulkBusy || Object.values(progress).some((p) => !p.done);
@@ -465,6 +480,20 @@ function ModelsSection() {
         await qc.invalidateQueries({ queryKey: ["modelStatus"] });
       } catch (e) {
         toast.error(`llama-server failed: ${String(e)}`);
+      }
+    }
+    // v0.28: the transcription runtime, after llama-server and before the models.
+    // Its size depends on the GPU and the spread is large: the CPU build is ~8 MB,
+    // but the cuBLAS one bundles the CUDA runtime DLLs and is ~674 MB (measured
+    // 2026-09-21 against b5130). On an NVIDIA machine this step plus the audio
+    // slot's 574 MB model is a ~1.25 GB download, so it must not be described to
+    // the user as small — see the card's own copy below.
+    if (whisperMissing) {
+      try {
+        await api.downloadWhisperServer();
+        await qc.invalidateQueries({ queryKey: ["modelStatus"] });
+      } catch (e) {
+        toast.error(`whisper-server failed: ${String(e)}`);
       }
     }
     // Sequential, not parallel — multi-GB files back-to-back saturate bandwidth
@@ -553,6 +582,70 @@ function ModelsSection() {
                 <CircleStop /> Abort
               </Button>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* v0.28 (ADR-0044): the audio slot's runtime. Deliberately NOT styled as a
+          destructive alert the way the llama-server row above is — that binary is
+          missing means every slot is dead, whereas this one missing means one
+          optional feature is unavailable. Overstating it would put a red panel in
+          front of every user who never records a voice memo. */}
+      {whisperMissing && (
+        <div className={cn(settingsCard, "mb-3 text-[13px]")}>
+          <SectionHeading>Transcription runtime</SectionHeading>
+          <p className="text-muted-foreground">
+            <code>{whisperServerFilename}</code> is not installed. It is only needed to
+            transcribe voice memos this desktop picked up from the phone — the phone
+            transcribes what it records itself.
+          </p>
+          {/* The size range is stated because it is enormous and GPU-dependent: the
+              CPU zip is ~8 MB, the cuBLAS one ~670 MB because it carries the CUDA
+              runtime DLLs (measured against b5130, 2026-09-21). A user on an NVIDIA
+              machine clicking this unprompted was starting a ~670 MB download with
+              nothing on screen saying so, and then a 574 MB model after it. */}
+          <p className="mt-1.5 text-muted-foreground">
+            Roughly 670&nbsp;MB with an NVIDIA GPU, since that build includes the CUDA
+            runtime; about 8&nbsp;MB without one. The transcription model is a further
+            574&nbsp;MB.
+          </p>
+          {whisperProgress && !whisperProgress.done ? (
+            <div className="mt-2.5">
+              <ProgressBar
+                pct={
+                  whisperProgress.total > 0
+                    ? Math.min(100, Math.round((whisperProgress.downloaded / whisperProgress.total) * 100))
+                    : null
+                }
+              />
+              <Button
+                variant="ghost"
+                size="xs"
+                className="mt-2 text-muted-foreground hover:text-destructive"
+                onClick={() => void api.cancelDownload("server", "whisper-server")}
+              >
+                <CircleStop /> Abort
+              </Button>
+            </div>
+          ) : (
+            <Button
+              size="sm"
+              className="mt-2.5"
+              disabled={anyDownloading}
+              onClick={() => {
+                void (async () => {
+                  try {
+                    await api.downloadWhisperServer();
+                    await qc.invalidateQueries({ queryKey: ["modelStatus"] });
+                    toast.success("Transcription runtime installed.");
+                  } catch (e) {
+                    toast.error(`whisper-server failed: ${String(e)}`);
+                  }
+                })();
+              }}
+            >
+              Download runtime
+            </Button>
           )}
         </div>
       )}
@@ -1251,80 +1344,21 @@ function QueueInspectorSection() {
     await qc.invalidateQueries({ queryKey: ["settings"] });
   };
 
-  const hasFailed = summary.data?.some((r) => r.status === "failed" && r.count > 0);
-
   return (
     <>
       <PageHeader
         title="Job queue"
         description="Background enrichment work (embeddings, titles, captions) queued for this Vault."
       />
-      {!summary.data?.length ? (
-        <p className="m-0 text-[13px] text-muted-foreground">Nothing queued.</p>
-      ) : (
-        <div className={settingsCard}>
-          <table className="w-full border-collapse text-xs">
-            <thead>
-              <tr className="text-left text-muted-foreground">
-                <th className="pb-1 font-medium">Job type</th>
-                <th className="pb-1 font-medium">Status</th>
-                <th className="pb-1 font-medium">Count</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.data.map((r) => (
-                <tr key={`${r.jobType}:${r.status}`} className="border-t">
-                  <td className="py-1.5">{r.jobType}</td>
-                  <td className="py-1.5">{r.status}</td>
-                  <td className="py-1.5">{r.count}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {hasFailed && (
-            <Button variant="outline" size="sm" onClick={() => void retry()} disabled={busy} className="mt-3">
-              <RefreshCw /> {busy ? "Retrying…" : "Retry failed jobs"}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* v0.20.5: what actually failed, and why. The table above is counts by
-          type/status — it could say `embed_text | failed | 1` and nothing more,
-          which is all anyone had while one job failed on every drain for days. */}
-      {!!failed.data?.length && (
-        <div className={cn(settingsCard, "mt-3")}>
-          <SectionHeading>Failed jobs</SectionHeading>
-          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
-            These gave up after repeated attempts. Tesseract retries them once automatically the
-            next time it starts.
-          </p>
-          <ul className="m-0 list-none space-y-2 p-0">
-            {failed.data.map((j) => (
-              <li key={j.id} className="border-t border-border pt-2 text-xs first:border-t-0 first:pt-0">
-                <div className="flex items-baseline gap-2">
-                  <span className="font-medium">{j.jobType}</span>
-                  {j.objectTitle && (
-                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      {j.objectTitle}
-                    </span>
-                  )}
-                  {j.lastFailedAt && (
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {new Date(j.lastFailedAt).toLocaleString()}
-                    </span>
-                  )}
-                </div>
-                {/* A pre-v0.20.5 failure genuinely has no recorded reason. Say that
-                    rather than inventing one. */}
-                <div className="mt-0.5 text-[11px] break-words text-warn">
-                  {j.lastError ?? "Reason not recorded — this job failed before Tesseract kept them."}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {/* One component owns both panels, and it absorbed what used to be a separate
+          "Failed jobs" card below the table — the same failure was described twice on
+          this page, once as a bare count in the table and once with its reason here. */}
+      <JobQueueView
+        rows={summary.data ?? []}
+        failed={failed.data ?? []}
+        onRetry={() => void retry()}
+        retrying={busy}
+      />
 
       <div className={cn(settingsCard, "mt-3")}>
         <SectionHeading>Notify me when a job fails</SectionHeading>

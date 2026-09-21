@@ -211,6 +211,8 @@ export interface SyncSummary {
 
 export interface ModelStatus {
   llamaServerInstalled: boolean;
+  // v0.28: the audio slot's runtime, downloaded separately from llama-server.
+  whisperServerInstalled: boolean;
   textModelInstalled: boolean;
   textModelDir: string;
   serverDir: string;
@@ -262,7 +264,7 @@ export interface SlotModelInfo {
 }
 
 export interface SlotInfo {
-  slot: string; // "text" | "generative" | "captioning" | "image" (v0.7.5)
+  slot: string; // "text" | "generative" | "captioning" | "image" (v0.7.5) | "audio" (v0.28)
   dir: string;
   models: SlotModelInfo[];
 }
@@ -286,6 +288,13 @@ export const downloadModel = (slot: string, modelId: string) =>
 // build) into {app_data}/bin — the in-app equivalent of fetch-llama-server.ps1.
 // Progress arrives on "model-download-progress" keyed slot="server".
 export const downloadLlamaServer = () => invoke<void>("download_llama_server");
+
+// v0.28 (ADR-0044): fetches whisper.cpp's whisper-server into the same {app_data}/bin.
+// NOT the same release shape as llama.cpp — whisper.cpp's semver tags carry no
+// assets at all and the binaries live on its nightly b#### tags, which is why the
+// Rust side scans /releases rather than asking for /releases/latest.
+// Progress arrives on "model-download-progress" keyed slot="server".
+export const downloadWhisperServer = () => invoke<void>("download_whisper_server");
 
 export const deleteModel = (slot: string, modelId: string) =>
   invoke<void>("delete_model", { slot, modelId });

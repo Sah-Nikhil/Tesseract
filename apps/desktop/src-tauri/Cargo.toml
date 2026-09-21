@@ -37,7 +37,9 @@ uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 # v0.4 Sync: text embeddings via a bundled llama-server subprocess (HTTP), content
 # hashing for embed-staleness, async process/timer management.
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+# v0.28: `multipart` is what lets the audio slot POST a WAV to whisper-server's
+# /inference, which takes a file upload rather than a sample array.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["process", "time", "sync", "rt", "rt-multi-thread", "macros", "io-util", "net", "fs"] }
 # v0.5 generative layer: streamed model downloads, image base64 for VLM captioning,
@@ -59,6 +61,15 @@ strsim = "0.11"
 ort = { version = "2.0.0-rc.12", features = ["directml"] }
 ndarray = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# v0.28 (ADR-0044): decode the phone's m4a into the 16 kHz mono PCM whisper needs.
+# `whisper-server --convert` exists but *requires ffmpeg on the server*, which is a
+# second large runtime binary to fetch and keep — this is a crate instead.
+#
+# `isomp4` and `aac` are OPT-IN features, not defaults: drop either and the decoder
+# silently supports nothing, which is the failure this comment exists to prevent.
+# `default-features = false` keeps the other twenty-odd codecs out of the build.
+# Licence is MPL-2.0 (file-level copyleft; fine to link, unlike GPL).
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac"] }
 # v0.10 Desktop backend/infra (ADR-0009): local HTTP API surface for the future
 # mobile client. axum inside the existing Tauri/tokio runtime (D1).
 axum = "0.7"

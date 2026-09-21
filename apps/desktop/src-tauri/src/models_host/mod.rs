@@ -37,6 +37,54 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
+/// v0.28 (ADR-0044): resolve `whisper-server`, same candidate order as
+/// `llama_server_path` — runtime download first, then a bundled copy, then the dev
+/// fallback. It shares `{ai_root}/bin` with llama-server because they are both
+/// "the binaries this app fetched", not because they are related.
+pub fn whisper_server_path(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(rt) = llama_server_runtime_dir(app) {
+        candidates.push(rt.join(config::WHISPER_SERVER_BIN));
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        candidates.push(res.join("bin").join(config::WHISPER_SERVER_BIN));
+    }
+    candidates.push(
+        PathBuf::from("resources")
+            .join("bin")
+            .join(config::WHISPER_SERVER_BIN),
+    );
+    candidates.into_iter().find(|p| p.exists())
+}
+
+/// First `.bin` in `{ai_root}/models/audio/` — the same D8 slot-dir convention as
+/// text and image. `.bin` rather than `.gguf` because whisper.cpp's weights keep the
+/// older ggml extension, which is also why this cannot just reuse `text_model_path`.
+pub fn audio_model_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = crate::vault::ai_root(app).ok()?.join("models").join("audio");
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().and_then(|x| x.to_str()) == Some("bin"))
+}
+
+/// v0.28: both halves of the audio slot, or a reason naming the missing one.
+///
+/// ADR-0030 applied to a new failure surface: the binary and the model download
+/// separately, so "transcription is not set up" has two distinct causes and a job
+/// that fails must say which. A generic spawn error would send the user to the
+/// wrong half of Settings.
+pub fn audio_slot_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let bin = whisper_server_path(app).ok_or(
+        "the transcription runtime is not installed — download it in Settings → AI models",
+    )?;
+    let model = audio_model_path(app).ok_or(
+        "the transcription model is not downloaded — get it in Settings → AI models",
+    )?;
+    Ok((bin, model))
+}
+
 /// First `.gguf` in `{ai_root}/models/text/` (D8 — hand-placed, not bundled).
 pub fn text_model_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = crate::vault::ai_root(app).ok()?.join("models").join("text");

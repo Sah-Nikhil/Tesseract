@@ -1522,3 +1522,137 @@ hand-off. See `docs/records/user_test.md` § v0.24.12 and `docs/records/mobile_t
 | Settings promised background transcription unconditionally | ✅ Fixed in audit | On a build where the native module failed to link, `requireOptionalNativeModule` returns null and every call no-ops — so the only symptom would have been memos quietly not finishing, which is indistinguishable from the bug this phase fixed. The footnote reads from `isPipelineServiceAvailable()` and says so instead. Given that a linking mistake is this phase's top risk, that sentence is the cheapest diagnostic in it. |
 | Dragging does not push the other rows aside | ⚪ Deliberate, and forced | `react-hooks/immutability` is an error here and refuses an assignment to any shared value the component did not create — as a prop **and** at module scope, checked in that order. So there is no cross-row drag state: the dragged row rides over the slot it will take, and the list re-reads from the database after the drop. |
 | **Nothing here can be settled by the suite** | 🔍 Needs GUI verification, on a phone | 25 new jest tests cover reorder arithmetic, the backoff schedule and the migration's column list, and all three groups were proven non-vacuous. Every other claim this phase makes is about a phone with its screen off, and there is no emulator in CI. `docs/records/mobile_test.md` § v0.26 and `docs/records/user_test.md` § v0.26 are the only things that close it. |
+
+## v0.28 — the desktop transcribes what the phone cannot (desktop + one mobile line, unreleased)
+
+🔍 **The app has never done this end to end.** *Narrowed twice on 2026-09-21.* The decode is
+settled, and `whisper-server` has now transcribed the 28:30 memo outside the app with the
+binary the picker chooses, the model the registry declares and the flags `ai::transcribe`
+passes (12.3 s, 10,514 characters — `user_test.md` § v0.28). What remains unwitnessed is
+everything the **app** owns: that it spawns the slot, drains a `transcribe` job, writes
+`content`, enqueues enrichment, syncs to the phone, and names the right missing half when a
+download is incomplete. Those are the checklists, and exit criterion 7 is still a human.
+
+✅ **Settled 2026-09-21: the decoder, on the real memos.** All six measured Vault memos decode
+at exactly their `ffprobe` duration, including the 28:30 one (1710.400 s, 27.4M samples, 3.6 s),
+and one was compared sample-for-sample against an ffmpeg reference decode: **100% of 409,600
+samples within ±1 LSB, SNR 65.3 dB**. The framed WAV reads back as `pcm_s16le / 16000 / mono`.
+Numbers and method in `user_test.md` § v0.28.
+
+🐞 **`retry_failed_on_launch` retries nothing, whenever any failed job is also backlog-eligible.
+Pre-existing (v0.20.5), not v0.28 — found by v0.28's verification run on 2026-09-21.**
+
+`retry_failed` is one blanket statement:
+
+```sql
+UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'
+```
+
+`idx_sync_jobs_dedup` is UNIQUE on `(object_id, job_type)` **WHERE status = 'pending'** — a
+*partial* index, unchanged since migration 0001 and carried verbatim by 0018. So a **failed**
+row never blocks `enqueue_backlog` from inserting a **pending** row for the same object and job
+type; both then exist. `vault.rs` runs `enqueue_backlog` at line 506 and
+`retry_failed_on_launch` at line 511 — five lines apart, same function, that order, every vault
+open. The UPDATE hits the collision, **the whole statement aborts, and zero jobs are retried**,
+leaving only `[tesseract] could not retry failed jobs at launch: UNIQUE constraint failed`
+on stderr while Settings tells the user *"Tesseract retries them once automatically the next
+time it starts."*
+
+Observed live: four `title_summary` jobs failed, and the next launch retried none of them.
+
+**v0.28 does not cause it but makes it easy to reach**, because a memo that has just gained a
+transcript is precisely an object that becomes backlog-eligible for `title_summary`. A fix is
+small — skip rows that would collide, or delete the redundant failed row — but it is v0.20.5
+machinery and was left alone rather than folded into a desktop-transcription phase.
+
+⚠️ **The phone still has the repetition-loop default; the desktop no longer does.** Measured
+2026-09-21: whisper's unlimited decoder context (`-mc -1`) makes a long memo degenerate into a
+repetition loop — on the Vault's 28:30 memo it lost ~40 s of speech to *"I am telling you. I am
+telling you. … Thank you."* and ran 2.5× slower. The desktop now passes **`-mc 0`** and recovers
+a third more text at a tenth the repetition; `apps/mobile/src/ai/transcription.ts` sets
+`language`, `translate` and `temperature` but **not** `maxContext`, so `whisper.rn` is still on
+the unlimited default and a long memo transcribed *on the phone* still degenerates.
+
+This is a real divergence in what the two devices produce from the same audio, which is exactly
+what ADR-0043's one-owner rule is meant to keep from mattering — but the parity test
+(`whisper-model-parity.test.ts`) pins only the **model weights**, not the decoder parameters,
+so nothing catches it. **Not fixed here because v0.28 is explicitly desktop-only** (§ Scope
+puts any change to the phone's pipeline out). The fix is one option on the phone's
+`transcribe` call plus an extension of the parity test to cover decode params; it belongs with
+v0.29's mobile work.
+
+⚠️ **The whisper runtime is ~674 MB on an NVIDIA machine, not ~8 MB.** The ~8 MB figure is
+`whisper-bin-x64.zip`, the CPU build. `whisper-cublas-12.4.0-bin-x64.zip` is 674,539,285 bytes
+because it carries the CUDA runtime — `ggml-cuda.dll` alone is 520 MB and `cublasLt64_12.dll`
+452 MB, which is also why the extractor must keep **every** DLL. Enabling transcription on a
+GPU machine is therefore a **~1.25 GB** download once the 574 MB model is added, and the
+Settings card now says so rather than starting it unannounced.
+
+⚠️ **The resample and downmix paths never run in production.** Every m4a in the Vault is
+*already* 16 kHz mono — the phone records at whisper's own rate — so `resample_linear` and
+`downmix_to_mono` are both no-ops on every file this feature exists for. The plan called a
+wrong-rate resample the phase's highest-severity failure; on the actual data it cannot occur.
+They are exercised only by the 44.1 kHz fixture and the synthetic tests, and the case they
+genuinely cover is an **imported** recording, not a phone one.
+
+⚠️ **A decoded AAC file exceeds full scale.** Both fixtures decode to a peak of ~1.027, because
+a lossy transform codec does not reconstruct a clipped waveform inside ±1.0. Harmless, and
+handled — `to_wav_16bit_mono` clamps before casting — but worth knowing before anyone treats
+`decode_to_mono_16k`'s output as normalised, or adds gain anywhere in this path.
+
+✅ **Fixed here: eight decode tests that never decoded anything.** Every `ai::audio` test written
+during implementation ran on a `Vec<f32>` the test itself built, so removing `"aac"` from
+symphonia's cargo features — the most likely regression in this phase, since both features are
+opt-in and nothing else references them — left the entire suite green while the decoder
+supported no codec at all. Two committed fixtures (13 KB + 17 KB, AAC-LC at the Vault's exact
+parameters) close it: dropping the feature now fails exactly three tests with
+`unsupported audio codec (CodecType(4100))` and passes the other 27. **The generalisable form:
+a test that constructs its own input cannot witness a missing dependency.**
+
+⚠️ **The six-hour abandonment window is a heuristic, and it is load-bearing until v0.29.**
+`TRANSCRIBE_ABANDONED_AFTER_MS` decides which memos the desktop takes. It exists because the
+desktop **cannot see `wav_path` or `pending_pipeline`** — both are mobile-local and never
+pushed (`api/sync.ts`'s allowlist) — so its entire view of an un-transcribed memo is "has
+audio, has no content", which is equally true of a memo recorded ninety seconds ago that a
+phone is transcribing right now. Without the window, both devices decode the same audio and
+race to write `content` under last-write-wins.
+
+The known imperfection: **a phone offline for longer than the window comes back and re-does
+work the desktop already finished.** The cost is wasted CPU and an LWW overwrite with
+equivalent text, not data loss. ADR-0043's explicit one-owner state (v0.29) removes it, after
+which the window survives only as the fallback for a phone that has never reported.
+
+⚠️ **The CPU path will ship untested.** `whisper.cpp` publishes no Vulkan build for Windows, so
+acceleration is cuBLAS on NVIDIA and CPU everywhere else. The development machine has an
+RTX 4060, so cuBLAS is what gets exercised and the CPU branch is the one nobody will have run.
+
+⚠️ **The whisper runtime is pinned to a nightly tag, by necessity.** whisper.cpp's semver
+releases (`v1.9.4`, `v1.9.3`) carry **zero assets**; the Windows binaries exist only on its
+nightly `b####` tags. `download_whisper_server` therefore scans `/releases` for the newest one
+that actually has the asset it wants, rather than asking for `/releases/latest` the way
+`download_llama_server` does — a straight copy of that function would have downloaded nothing,
+forever, with an unhelpful error. A nightly is not a stability contract: if upstream renames
+its assets the download fails loudly naming what it looked for, which is the intended failure
+mode, but it is a maintenance edge that does not exist for llama-server.
+
+⚠️ **Only AAC-LC is covered.** `symphonia`'s AAC support is rated "Great" — "most streams play
+with potential minor issues". *Updated 2026-09-21*: that the common case decodes is no longer
+merely hoped for — all thirteen m4a files in this Vault are AAC-LC and six were decoded and
+checked against ffmpeg. What remains uncovered is everything else: **HE-AAC, ALAC, or an
+imported recording in any other container** fails by name rather than producing silence, and
+failing-by-name is still the only guarantee pinned for them.
+
+✅ **Fixed here: `sync_jobs.job_type`'s CHECK constraint silently discarding a new job type.**
+Worth recording because the mechanism generalises. `insert_job` is an `INSERT OR IGNORE`,
+written to swallow duplicate enqueues — and `OR IGNORE` swallows a **CHECK violation** exactly
+as quietly. Adding the `transcribe` job type without migration 0018 produced an enqueue that
+counted the right eligible memos, returned success, and wrote nothing at all, with no error at
+any layer. **Any future job type needs a migration**, and the test for one must assert on the
+row rather than on the call's return value — the return value was already correct while the
+table stayed empty.
+
+✅ **Fixed here: the Capture Stream promising transcription nobody was doing.**
+`CaptureBubble.tsx` printed "Transcription pending…" whenever `content` was empty, without
+consulting the queue, so a memo restored by sync claimed to be queued while
+`/transcription-queue` correctly showed nothing. The branch's own comment already said the two
+cases were different. It reads "No transcript" now, and gains an action in v0.29.

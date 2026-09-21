@@ -3650,10 +3650,11 @@ desk is exactly the failure this repo keeps writing down.
 link in the repo re-checked mechanically: all resolve, and no reference to the old
 `docs/plans/OPEN.md` path survives except the one sentence recording the move.
 
-## v0.28 — The desktop transcribes what the phone cannot (planned 2026-09-17, desktop + one mobile line)
+## v0.28 — The desktop transcribes what the phone cannot (2026-09-17, desktop + one mobile line)
 
-**Nothing here is built.** Planned in `docs/plans/v0.28-the-desktop-transcribes-what-the-phone-cannot.md`,
-decided in ADR-0043 (the ownership rule) and ADR-0044 (the audio slot).
+**Built, gates green, unverified on real audio.** Planned in
+`docs/plans/v0.28-the-desktop-transcribes-what-the-phone-cannot.md`, decided in ADR-0043
+(the ownership rule) and ADR-0044 (the audio slot).
 
 Prompted by a live-Vault report: four voice memos (8 Sept, and three on 14 Sept) show
 "Transcription pending…" on the phone and do not appear in `/transcription-queue`, while their
@@ -3664,18 +3665,89 @@ AAC decoder, so it could not transcribe it even if something did; and the Stream
 computed from empty `content`, never from the queue. This recurs on **every reinstall**, which a
 CI-signed APK replacing a locally-signed one forces.
 
-- [ ] `Slot::Audio` — fifth slot, large-v3-turbo Q5_0 at the URL `modelManager.ts:17` already uses
-- [ ] `download_whisper_server`, mirroring `download_llama_server`
-- [ ] `symphonia` m4a → 16 kHz mono f32 decoder, a **pure function over bytes** so it is testable
-- [ ] `transcribe` `job_type` in `sync_jobs`; on success writes `content` and enqueues enrichment
-- [ ] Backlog enqueue, guarded by an **age window** (the desktop cannot see `wav_path`, so
+- [x] `Slot::Audio` — fifth slot, large-v3-turbo Q5_0 at the URL `modelManager.ts:17` already uses
+- [x] `download_whisper_server`, mirroring `download_llama_server`
+- [x] `symphonia` m4a → 16 kHz mono f32 decoder, a **pure function over bytes** so it is testable
+- [x] `transcribe` `job_type` in `sync_jobs`; on success writes `content` and enqueues enrichment
+- [x] Backlog enqueue, guarded by an **age window** (the desktop cannot see `wav_path`, so
       "no content + has audio" alone would collide with a phone mid-transcribe)
-- [ ] Settings row for the fifth slot
-- [ ] `CaptureBubble` stops printing "Transcription pending…" for a row nothing owns — **done in
+- [x] Settings row for the fifth slot
+- [x] `CaptureBubble` stops printing "Transcription pending…" for a row nothing owns — **done in
       this branch, ahead of the rest of the phase, because it is three lines and independent**
 
-Exit criterion 7 is a human: the four reported memos gain transcripts on real hardware. Nothing
-green in CI substitutes for it.
+- [x] **Migration `0018_transcribe_job.sql`**, which the plan said would not be needed.
+      `sync_jobs.job_type` has a CHECK constraint and `transcribe` was not in it — and
+      `insert_job` is an `INSERT OR IGNORE`, which **swallows a CHECK violation exactly as
+      quietly as the duplicate it was written for**. The enqueue counted the right memos,
+      returned success and wrote nothing. `LATEST_VERSION` → 18
+- [x] **Three assumptions in ADR-0044 corrected against the live API and binary** before any
+      code was written: whisper.cpp's `/releases/latest` carries **zero assets** (the Windows
+      builds are on nightly `b####` tags), there is **no Vulkan build** (cuBLAS on NVIDIA,
+      CPU otherwise), and `symphonia` is **MPL-2.0** with `isomp4`/`aac` as opt-in features.
+      Downloading the zip confirmed `whisper-server.exe` is in it, that nine per-microarch
+      `ggml-cpu-*.dll` variants must all be extracted, and that `--convert` needs ffmpeg —
+      which is what makes the in-process decoder mandatory rather than merely tidy
+- [x] Suite **840 → 873** (cargo 417→447, bun 163→166, jest 260 unchanged). Non-vacuity
+      proven by breaking four things and watching the right tests fail: an identity
+      resample (3 fail), a zero abandonment window (the phone-collision guard fails),
+      `transcribe` removed from the CHECK (the row-presence assert fails), and **dropping
+      `"aac"` from symphonia's cargo features** (exactly the 3 container tests fail, the
+      other 27 pass)
+- [x] **Two committed AAC-LC fixtures (13 KB + 17 KB), added 2026-09-21** — the phase
+      first shipped eight `ai::audio` tests that never ran symphonia's demuxer at all,
+      because every one of them built its own `Vec<f32>`. Deleting a cargo feature the
+      decoder cannot work without left the whole suite green
+- [x] **The decoder checked against the real Vault**, since a generated tone cannot prove
+      Android compatibility: all six measured memos decode at exactly their `ffprobe`
+      duration (the 28:30 one included, 1710.400 s in 3.6 s), and one matched an ffmpeg
+      reference decode on **100% of 409,600 samples within ±1 LSB**, SNR 65.3 dB. Numbers
+      in `user_test.md` § v0.28. Also established there: **every memo is already 16 kHz
+      mono**, so the resample and downmix paths never run in production at all
+
+- [x] **`whisper-server` ran on the 28:30 memo, 2026-09-21** — outside the app, with the
+      binary the picker resolves to (`b5130` cuBLAS 12.4), the model the registry
+      declares and the flags `ai::transcribe` passes. Ready in **1.1 s** on the `/`
+      probe, confirming `ReadyProbe` was necessary — the old `/health` poll would have
+      burned the full 180 s against a healthy server. whisper logged our WAV back as
+      `27366400 samples, 1710.4 sec`, matching the decoder exactly. **12.3 s for 28:30**,
+      reply `{"text": …}`, 10,514 characters
+- [x] **A defect in our own flags, found by that run and fixed** — the original config
+      hit a Whisper repetition loop, losing ~40 s of speech to *"I am telling you. I am
+      telling you. … Thank you."* and inventing a sign-off. Transcribing the last two
+      minutes in isolation returned real, different words, which is what proved content
+      was being destroyed. **`-mc 0`** fixes it: 8,124 → 10,514 characters, duplicate
+      5-grams 9.6% → 1.0%, 30.3 s → 12.3 s. Pinned by
+      `v0_28_the_spawn_flags_are_the_ones_that_were_measured`
+- [x] **Two size errors corrected** — the runtime is **674 MB** on an NVIDIA machine, not
+      the ~8 MB claimed (that is the CPU zip; the cuBLAS one carries the CUDA runtime), so
+      enabling transcription is a ~1.25 GB download. The Settings card stated no size at
+      all and now states it
+
+- [x] **The app did it, 2026-09-21 — exit criteria 3, 5 (its v0.28 half), 6 and 7.** A dev
+      build against a SQLite online-backup copy of the live Vault (real DB untouched,
+      separate bundle identifier, `serverEnabled: false`). Migration 0018 ran on a real
+      10.2 MB database carrying **519 existing job rows**, 17 → 18. The predicate enqueued
+      **exactly the four** stranded memos and left the 9 the phone had done alone. All four
+      transcribed — `done=4, failed=0, attempts=0` — memos with content 9 → 13, the 28:30
+      producing the same 10,514 characters as the standalone run. `title_summary` and
+      `embed_text` then had exactly 4 pending each, so `has_content` passed by being
+      satisfied. Both failure paths name the right half: runtime missing → *"the
+      transcription runtime is not installed"*, model missing → *"the transcription model
+      is not downloaded"*. **None of it was driven by a click** — vault-open enqueues and
+      `lib.rs`'s 20 s loop drains
+
+**Not verified:** criterion 1 (the Settings slot rendering), criterion 4 (the transcript
+reaching the phone) and criterion 8 (`CaptureBubble` on the phone) — all three need eyes on
+a window or a device. **Title *generation* is also unsettled**: the four `title_summary`
+jobs failed because the v0.12 generative slot crashed (0xc0000005) while the real app held
+the GPU — unrelated to this phase, and worth a re-run with the real app closed.
+
+**Found, not fixed:** `retry_failed_on_launch` aborts wholesale on a UNIQUE collision so it
+retries nothing. Pre-existing v0.20.5 bug, surfaced by this run; `KNOWN_ISSUES.md` § v0.28.
+
+**Open, deliberately:** the phone still carries the unlimited-context default the desktop
+just abandoned, so a long memo transcribed *on the phone* still degenerates. v0.28 is
+desktop-only by scope; see `KNOWN_ISSUES.md` § v0.28.
 
 ## v0.29 — The hand-off (planned 2026-09-17, mobile + desktop)
 

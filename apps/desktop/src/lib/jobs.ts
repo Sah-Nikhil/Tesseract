@@ -1,0 +1,32 @@
+/**
+ * `sync_jobs.job_type` is a database enum (migration 0018's CHECK lists every legal
+ * value). This is the one place it becomes English.
+ *
+ * It lives in `lib/` rather than next to either screen because three surfaces render
+ * a job type — the Job queue, the Inspector's "Background work failed" panel, and
+ * Settings' failed-job list — and two copies of one fact is a mistake this repo has
+ * already paid for twice (`MARK_DP`/`0.4507`, and `tray::sync_summary_line` against
+ * the Board's toast wording).
+ *
+ * An unknown type falls back to its raw identifier rather than to a guess: a job type
+ * added in Rust and forgotten here should look obviously unfinished, not plausible.
+ */
+const JOB_LABEL: Record<string, string> = {
+  embed_text: "Text embeddings",
+  embed_image: "Image embeddings",
+  classify: "Classification",
+  caption: "Image captions",
+  title_summary: "Titles & summaries",
+  suggest_tags: "Tag suggestions",
+  extract_text: "Text extraction",
+  insight_scan: "Insight scan",
+  mold_transcript: "Transcript cleanup",
+  name_cluster: "Collection naming",
+  purge_trash: "Trash purge",
+  fetch_link_preview: "Link previews",
+  transcribe: "Voice transcripts",
+};
+
+export function jobLabel(jobType: string): string {
+  return JOB_LABEL[jobType] ?? jobType;
+}

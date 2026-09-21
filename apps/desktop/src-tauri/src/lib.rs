@@ -196,6 +196,16 @@ pub fn run() {
                             c.kill_if_idle().await;
                         }
                     }
+                    // v0.28: the audio slot is the heaviest resident of the five
+                    // (574 MB of weights), so leaving it loaded after a backlog
+                    // drains is the most expensive idle in the app.
+                    {
+                        let st = bg.state::<AppState>();
+                        let g = st.transcriber.lock().await;
+                        if let Some(t) = g.as_ref() {
+                            t.kill_if_idle().await;
+                        }
+                    }
                     // v0.7.5: drop the in-process ONNX session after idle (no subprocess to kill).
                     {
                         let st = bg.state::<AppState>();
@@ -265,6 +275,7 @@ pub fn run() {
             commands::system::list_slots,
             ai::download::download_model,
             ai::download::download_llama_server,
+            ai::download::download_whisper_server,
             ai::download::delete_model,
             ai::download::cancel_download,
             jobs::pending_jobs_count,

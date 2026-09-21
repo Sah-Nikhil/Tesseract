@@ -103,6 +103,56 @@ pub const LLAMA_SERVER_BIN: &str = "llama-server.exe";
 #[cfg(not(windows))]
 pub const LLAMA_SERVER_BIN: &str = "llama-server";
 
+/// v0.28 (ADR-0044): the audio slot's `whisper-server` binary, fetched at runtime
+/// into the same `{ai_root}/bin` as llama-server. Named separately because the two
+/// are different upstream projects on different release cadences — see
+/// `download_whisper_server` for why the *release selection* differs too.
+#[cfg(windows)]
+pub const WHISPER_SERVER_BIN: &str = "whisper-server.exe";
+#[cfg(not(windows))]
+pub const WHISPER_SERVER_BIN: &str = "whisper-server";
+
+/// Preferred port for the audio slot. Same "preference, not requirement" contract as
+/// `LLAMA_PORT` — `pick_port` falls back to an ephemeral one. Deliberately not
+/// adjacent to `LLAMA_PORT`: both slots can be live at once (the audio slot is
+/// unloaded by the same idle clock, not by mutual exclusion), and a neighbouring
+/// port makes an orphan from one look like the other in `netstat`.
+pub const WHISPER_PORT: u16 = 51749;
+
+/// Whisper's fixed input rate. Not a tunable — `whisper.cpp` resamples nothing and
+/// the log-mel front end is defined at 16 kHz. A decoder that emits any other rate
+/// produces a transcript that is confidently wrong rather than an error, which is
+/// why `ai::audio` asserts this and why its test does too.
+pub const WHISPER_SAMPLE_RATE: u32 = 16_000;
+
+/// How long the audio slot may take to load its model and start listening. Much
+/// longer than the embedding slot's 30s: large-v3-turbo is 574 MB and a cold read
+/// off a spinning disk or a cold page cache is genuinely slow, and a timeout here
+/// surfaces as "transcription is broken" rather than "transcription is starting".
+pub const WHISPER_READY_TIMEOUT_MS: u64 = 180_000;
+
+/// Ceiling on one `/inference` request. A 28-minute memo is the real case that
+/// motivated v0.28 and it must not be cut off halfway; this is sized for several
+/// times that on a CPU-only machine, because the CPU path is the one nobody will
+/// have tested (ADR-0044 § Consequences).
+pub const WHISPER_REQUEST_TIMEOUT_MS: u64 = 3_600_000;
+
+/// v0.28 (ADR-0043): how long a voice memo must have sat without a transcript before
+/// the desktop treats it as abandoned and transcribes it itself.
+///
+/// **This is a heuristic and it is deliberately temporary.** `wav_path` and
+/// `pending_pipeline` are mobile-local and never pushed (`api/sync.ts`'s allowlist),
+/// so the desktop cannot see whether a phone is mid-transcribe — its whole view is
+/// "has audio, has no content", which is *also* true of a memo recorded ninety
+/// seconds ago. Enqueuing that one would mean two devices decoding the same audio
+/// and racing to write `content` under last-write-wins.
+///
+/// Six hours because a memo the phone intends to finish is minutes old and one that
+/// is genuinely stranded is days old; nothing in between is worth optimising for.
+/// v0.29 replaces this with ADR-0043's explicit one-owner state, after which it
+/// survives only as the fallback for a phone that has never reported.
+pub const TRANSCRIBE_ABANDONED_AFTER_MS: i64 = 6 * 60 * 60 * 1000;
+
 /// EmbeddingGemma document-embedding prompt prefix. VERIFY against the model card
 /// before trusting clustering quality — mixing prefixed/unprefixed inputs silently
 /// degrades results and would require a full re-embed to fix (v0.4 risk note).

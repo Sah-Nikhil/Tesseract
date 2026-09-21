@@ -1,9 +1,11 @@
 //! v0.5 generative layer: slot registry, prompts, chat runtime, downloads.
 
+pub mod audio;
 pub mod chat;
 pub mod download;
 pub mod prompts;
 pub mod slots;
+pub mod transcribe;
 
 use crate::models_host::llama_server_path;
 use chat::LlamaChat;
@@ -41,6 +43,19 @@ pub fn make_generative(app: &AppHandle) -> Option<LlamaChat> {
         None,
         GENERATIVE_PORT,
     ))
+}
+
+/// v0.28 (ADR-0044): build the audio-slot host, if both halves are installed.
+///
+/// Returns `None` when either the `whisper-server` binary or the weights are
+/// missing, matching the other slots' "not installed ⇒ graceful skip" contract.
+/// The drain turns that `None` into a job failure carrying *which* half is absent
+/// (`models_host::audio_slot_paths`), because a slot with two independent downloads
+/// has two ways to be half-installed and a generic skip would hide both.
+pub fn make_transcriber(app: &AppHandle) -> Option<transcribe::Transcriber> {
+    let bin = crate::models_host::whisper_server_path(app)?;
+    let model = crate::models_host::audio_model_path(app)?;
+    Some(transcribe::Transcriber::new(bin, model))
 }
 
 /// Build the captioning-slot host (model + mmproj), if installed.

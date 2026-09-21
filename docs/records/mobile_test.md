@@ -1590,3 +1590,42 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
       Stop is "stop after this one", not "stop now". What must not happen is the queue
       moving on to the *next* memo after Stop, or the notification reappearing without
       the app being opened.
+
+## v0.28 — The Stream stops promising work nobody is doing (2026-09-17)
+
+One mobile change in this phase, three lines of it. Everything else in v0.28 is on the
+desktop; the phone's side of the hand-off is v0.29.
+
+The bug: `CaptureBubble` printed **"Transcription pending…"** for any voice memo with empty
+`content`, without ever consulting the queue. For a memo restored by sync that is a promise
+nothing had been asked to keep — the pull deliberately never writes `pending_pipeline`
+(`upsertFromServerInTx`), so the row has no stage, no queue entry, and nothing on the phone
+was ever going to transcribe it. The Stream said "pending" while `/transcription-queue`
+correctly said "The queue is empty", and the two reads of the same memo disagreed.
+
+- [ ] **A memo with no transcript and no queue entry now reads "No transcript"**, not
+      "Transcription pending…". This is the fix.
+- [ ] **`/transcription-queue` still says the queue is empty** for that memo. The two
+      surfaces now agree; before, one of them was lying.
+- [ ] **A memo actually in the queue is unchanged.** It still says "Transcribing…" or
+      "Drafting title & tags…" while it works — those branches were already correct and were
+      not touched.
+- [ ] **A failed memo is unchanged**: "… failed — Tap to retry" with the stored reason under
+      it, and tapping still retries.
+- [ ] **A memo whose models are not downloaded is unchanged**: "Tap to set up transcription",
+      still routing to Settings.
+- [ ] **A transcribed memo shows its transcript.** Only the empty-content fallback moved.
+
+### Then, once the desktop side has run
+
+- [ ] **Transcribe a stranded memo on the desktop and sync.** The phone pulls the transcript
+      through the ordinary path and the bubble shows the text — no new transport, no new
+      state on the phone.
+
+### What this section cannot tell you
+
+Anything about the desktop half — see `docs/records/user_test.md` § v0.28.
+
+Whether "No transcript" is the right *final* wording. It is honest today, when nothing on the
+phone can act on that row. v0.29 gives the row an action (hand it to the desktop, watch it
+transcribe there) and the string becomes "Transcribing on the desktop" when it is claimed.

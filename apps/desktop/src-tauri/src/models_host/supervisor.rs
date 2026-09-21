@@ -59,6 +59,40 @@ struct Running {
     port: u16,
 }
 
+/// How to tell that a spawned server has finished starting.
+///
+/// v0.28 (ADR-0044): this used to be the literal `/health` + `200`, which is
+/// llama-server's contract and **not** whisper-server's — `whisper-server --help`
+/// lists `--inference-path` and a static `--public` folder and no health route at
+/// all, so the old poll would have timed out against a server that was already
+/// listening and correct.
+///
+/// Rule 2 above is unaffected and is the reason this can be loosened safely: the
+/// liveness check runs *before* the probe on every tick, so "something answered"
+/// can never mean "an orphan answered" — our own child has to be alive for the
+/// answer to count at all.
+#[derive(Clone, Copy)]
+pub struct ReadyProbe {
+    /// Path to GET, e.g. `/health` or `/`.
+    pub path: &'static str,
+    /// When true, *any* HTTP response means ready — including 404.
+    ///
+    /// For whisper-server this is correct rather than lax: it binds the port only
+    /// after the model is loaded, so a reply of any kind proves the load finished,
+    /// and the only route it serves by default is a static folder that may not have
+    /// been extracted. Demanding `200` there would be asserting something about the
+    /// public directory, not about readiness.
+    pub accept_any_status: bool,
+}
+
+impl ReadyProbe {
+    /// llama-server's contract: `/health` flips to `200` once weights are resident.
+    pub const HEALTH: ReadyProbe = ReadyProbe {
+        path: "/health",
+        accept_any_status: false,
+    };
+}
+
 /// One supervised llama-server slot. Owns the spawn, the port, the readiness
 /// handshake and the kill; the caller owns only the HTTP requests it makes against
 /// [`LlamaServer::endpoint`].
@@ -71,12 +105,14 @@ pub struct LlamaServer {
     /// Slot name for error messages ("embedding" / "generative" / "captioning").
     label: &'static str,
     ready_timeout: Duration,
+    ready: ReadyProbe,
     health: reqwest::Client,
     running: Mutex<Option<Running>>,
     last_used: Mutex<Instant>,
 }
 
 impl LlamaServer {
+    /// A slot speaking llama-server's protocol, probed on `/health`.
     pub fn new(
         bin: PathBuf,
         args: Vec<String>,
@@ -84,12 +120,32 @@ impl LlamaServer {
         label: &'static str,
         ready_timeout: Duration,
     ) -> Self {
+        Self::with_probe(
+            bin,
+            args,
+            preferred_port,
+            label,
+            ready_timeout,
+            ReadyProbe::HEALTH,
+        )
+    }
+
+    /// v0.28: the same supervision for a server with a different readiness contract.
+    pub fn with_probe(
+        bin: PathBuf,
+        args: Vec<String>,
+        preferred_port: u16,
+        label: &'static str,
+        ready_timeout: Duration,
+        ready: ReadyProbe,
+    ) -> Self {
         Self {
             bin,
             args,
             preferred_port,
             label,
             ready_timeout,
+            ready,
             health: reqwest::Client::builder()
                 .timeout(HEALTH_TIMEOUT)
                 .build()
@@ -129,10 +185,10 @@ impl LlamaServer {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("failed to spawn llama-server ({}): {e}", self.label))?;
+            .map_err(|e| format!("failed to spawn {} ({}): {e}", self.bin_name(), self.label))?;
 
         let url = base_url(port);
-        let health = format!("{url}/health");
+        let health = format!("{url}{}", self.ready.path);
         let deadline = Instant::now() + self.ready_timeout;
         loop {
             // Rule 2. Liveness gates the health check, never the reverse: a dead
@@ -141,14 +197,16 @@ impl LlamaServer {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     return Err(format!(
-                        "llama-server ({}) exited before becoming ready ({status}) — \
+                        "{} ({}) exited before becoming ready ({status}) — \
                          port {port} may be held by another process",
+                        self.bin_name(),
                         self.label
                     ));
                 }
                 Err(e) => {
                     return Err(format!(
-                        "llama-server ({}) could not be watched: {e}",
+                        "{} ({}) could not be watched: {e}",
+                        self.bin_name(),
                         self.label
                     ));
                 }
@@ -156,7 +214,7 @@ impl LlamaServer {
             }
 
             if let Ok(resp) = self.health.get(&health).send().await {
-                if resp.status().is_success() {
+                if self.ready.accept_any_status || resp.status().is_success() {
                     *guard = Some(Running { child, port });
                     return Ok(url);
                 }
@@ -165,13 +223,25 @@ impl LlamaServer {
             if Instant::now() >= deadline {
                 let _ = kill_bounded(&mut child).await;
                 return Err(format!(
-                    "llama-server ({}) did not become ready within {}s",
+                    "{} ({}) did not become ready within {}s",
+                    self.bin_name(),
                     self.label,
                     self.ready_timeout.as_secs()
                 ));
             }
             tokio::time::sleep(POLL_INTERVAL).await;
         }
+    }
+
+    /// The binary's file name, for error messages. v0.28: these used to say
+    /// "llama-server" unconditionally, which became a lie the moment a second
+    /// server ran under this supervisor — and an error naming the wrong process is
+    /// worse than a vague one, because it sends the reader to the wrong slot.
+    fn bin_name(&self) -> String {
+        self.bin
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "model server".to_string())
     }
 
     /// Mark the slot as used *now* — the idle-unload clock (ADR-0009) reads this.
