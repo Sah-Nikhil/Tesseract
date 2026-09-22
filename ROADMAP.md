@@ -3890,3 +3890,57 @@ jest**, the 5 new cargo tests proven non-vacuous and separably so. `cargo clippy
 layout and the swap. Nothing has watched either server start from its new directory, and the
 machine that reported this still holds the poisoned flat `bin/`. The check is: re-download both
 slots, then retry the four failed embedding jobs and watch them succeed.
+
+## v0.30 — An empty feed says why it is empty (planned 2026-09-22, desktop)
+
+Planned in `docs/plans/v0.30-an-empty-feed-says-why.md`, reserves **ADR-0045**. Not a phase
+by v0.24.8's test: no migration, no schema change, no new route or command. It moves a
+readout and deletes one of its two homes.
+
+- [ ] **A Background work panel beside the Insights feed.** The empty-state sentence ("No
+  suggestions right now…") has two readings and the screen cannot tell you which applies:
+  nothing to suggest, or nothing processed yet. The Rust core already treats that exact
+  ambiguity as a defect (`SyncSummary.awaiting_embedding` exists only to separate a stalled
+  drain from an idle vault); this carries the distinction up to where a person meets it.
+- [ ] **The Job queue leaves Settings entirely.** A queue is state, not configuration.
+  "Strip and rebuild AI tags" stays behind under AI models, because it is a destructive
+  operation over the tag vocabulary rather than a readout.
+- [ ] **One rail badge, not two of the same shape.** Amber for failures, primary for waiting
+  suggestions, never a sum. The gear badge goes, and with it `App.tsx:511`'s comment
+  conceding that it borrowed "the Insights badge's shape but not its meaning".
+- [ ] **A work pill beside the sync pill**, Inbox-only through `CanvasSurface`'s `chrome`
+  slot (ADR-0042's precedent), rendering nothing while the queue is idle.
+
+**The risk worth naming up front** is layout, not logic: three columns at the default 1100px
+window leaves the feed near 428px with the Inspector open. A clean compile says nothing about
+it, and `docs/records/user_test.md` § v0.30 is where it gets settled.
+
+## v0.28.2 — the retry that retried nothing (2026-09-22, desktop)
+
+**Fixes bugs released in 0.12.0/0.12.1.** Found from a live Vault, and the diagnosis came
+from that Vault's own database rather than from reasoning about the code.
+
+- [x] **"Retry failed jobs" now retries.** `idx_sync_jobs_dedup` is a *partial* unique index
+  on `(object_id, job_type) WHERE status = 'pending'`, so a failed job and a pending job for
+  the same object coexist legally — and `retry_failed`'s blanket UPDATE, moving the failed
+  row *into* that predicate, collided with the twin and rolled back entirely. Zero jobs
+  retried on every press, and `retry_failed_on_launch` silently dead the same way. Both
+  statements now run in one transaction, twin deleted first, and the **failed** row is the
+  survivor because it carries `last_error` (ADR-0030).
+- [x] **The failure is no longer invisible.** The button had `try/finally` and no `catch`.
+  It reports the retried count, and the error.
+- [x] **"Download all defaults" describes what it will fetch.** It read
+  `(0 + server · 0 MB)` on a Vault whose models were all present and whose runtimes were
+  both missing — zero things, zero megabytes, on the control the error banner below it points
+  at. Runtimes are counted, whisper-server is named, and a size prints only when known.
+
+### Verification
+
+`typecheck`, `lint`, `tokens:check`, `brand:check` green; suite **457 cargo / 166 bun / 260
+jest**. The four new cargo tests were proven non-vacuous: restoring the shipped one-line
+UPDATE fails exactly the two that encode the collision.
+
+**Not verified in the app**, and it cannot be on the reporting machine: v0.28.1's directory
+split refuses that Vault's poisoned flat `bin/` until both runtimes are re-downloaded, so no
+job there can drain whether or not retry works. The check is to re-download, retry, and watch
+the eight stranded jobs move.
