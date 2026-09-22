@@ -2,7 +2,7 @@
   "expo": {
     "name": "Tesseract",
     "slug": "tesseract-mobile",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "runtimeVersion": {
       "policy": "appVersion"
     },
