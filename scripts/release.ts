@@ -60,7 +60,15 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
   preflight(args.skipPreflight);
 
   console.log("\n=== Desktop ===\n");
-  const desktopCode = runInherit(["bun", "scripts/release-desktop.ts", "--skip-preflight"], ROOT);
+  const desktopCode = runInherit(
+    [
+      "bun",
+      "scripts/release-desktop.ts",
+      "--skip-preflight",
+      ...(args.unsigned ? ["--unsigned"] : []),
+    ],
+    ROOT,
+  );
   if (desktopCode !== 0) process.exit(desktopCode);
 
   if (args.android) {
