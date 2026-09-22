@@ -655,11 +655,45 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
 /// deliberately left in place — only success clears them. A retry that wipes the
 /// reason blanks the rail badge and leaves the Job queue describing a job it can no
 /// longer explain, which is the state this phase exists to end.
+/// Move every `failed` job back to `pending`, clearing its attempt count.
+///
+/// **v0.28.2: the redundant pending twin is dropped first, and skipping that made this
+/// function a no-op on any Vault that had one.** `idx_sync_jobs_dedup` is a *partial*
+/// unique index — `(object_id, job_type) WHERE status = 'pending'` — so it forbids two
+/// pending jobs for one object and says nothing about a `failed` row beside them.
+/// `insert_job`'s `INSERT OR IGNORE` therefore happily enqueues a fresh pending job for
+/// an object whose previous attempt is sitting failed, and a real Vault accumulated four
+/// such pairs. The blanket UPDATE then tried to make the failed row pending too, hit
+/// `UNIQUE constraint failed: sync_jobs.object_id, sync_jobs.job_type`, and **rolled back
+/// entirely** — so "Retry failed jobs" retried nothing at all, and neither did
+/// `retry_failed_on_launch`, which only logs to stderr.
+///
+/// The failed row is the one kept, not the twin: it carries `last_error`, and ADR-0030
+/// requires the reason to survive the move back to `pending`. The twin is pure duplicate
+/// work on the same object, with no history.
+///
+/// The `object_id IS NOT NULL` guard matches the index exactly. SQLite treats NULLs as
+/// distinct in a unique index, so vault-wide jobs (`purge_trash`, `name_cluster`) never
+/// collide and must not be deleted as though they had.
 pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM sync_jobs
+           WHERE status = 'pending'
+             AND object_id IS NOT NULL
+             AND EXISTS (
+                   SELECT 1 FROM sync_jobs f
+                    WHERE f.status = 'failed'
+                      AND f.job_type = sync_jobs.job_type
+                      AND f.object_id = sync_jobs.object_id)",
+        [],
+    )?;
+    let n = tx.execute(
         "UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'",
         [],
-    )
+    )?;
+    tx.commit()?;
+    Ok(n)
 }
 
 /// Called once from `setup`, after the Vault opens (v0.20.5).
@@ -1513,6 +1547,133 @@ async fn caption_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::test_support::{embedding_vec, make_note, make_object, TestVault};
+
+    // ── v0.28.2: retry, against the partial dedup index ──────────────────────────
+    //
+    // `idx_sync_jobs_dedup` is `(object_id, job_type) WHERE status = 'pending'`, so a
+    // failed job and a pending job for one object coexist happily until something
+    // tries to make the failed one pending. That something is `retry_failed`, and
+    // when it collided the whole UPDATE rolled back and nothing was retried at all.
+    // Reproduced from a real Vault that had four such pairs.
+
+    /// A job row in an explicit state, bypassing `insert_job` so a test can build the
+    /// pair the dedup index permits but `retry_failed` could not survive.
+    fn put_job(conn: &Connection, object_id: &str, job_type: &str, status: &str, attempts: i64) {
+        conn.execute(
+            "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                uuid::Uuid::now_v7().to_string(),
+                object_id,
+                job_type,
+                status,
+                attempts,
+                now_ms(),
+                if status == "failed" { Some("the model fell over") } else { None },
+            ],
+        )
+        .unwrap();
+    }
+
+    /// `make_note` enqueues real jobs of its own; clear them so each test builds the
+    /// exact row pair it is about.
+    fn clear_jobs(conn: &Connection) {
+        conn.execute("DELETE FROM sync_jobs", []).unwrap();
+    }
+
+    fn count(conn: &Connection, status: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sync_jobs WHERE status = ?1",
+            params![status],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn v0_28_2_retry_survives_a_failed_job_that_has_a_pending_twin() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "a note the embedder choked on", "body");
+        clear_jobs(&v.conn);
+        put_job(&v.conn, &id, "embed_text", "failed", 3);
+        put_job(&v.conn, &id, "embed_text", "pending", 0);
+
+        let n = retry_failed(&v.conn).expect("retry must not fail on a duplicated job");
+
+        assert_eq!(n, 1, "the failed job should have been retried");
+        assert_eq!(count(&v.conn, "failed"), 0, "nothing may be left failed");
+        assert_eq!(
+            count(&v.conn, "pending"),
+            1,
+            "the twin is redundant work on the same object and must not survive as a second row",
+        );
+    }
+
+    /// ADR-0030: the reason survives the move back to `pending`. The twin carries no
+    /// history, so keeping *it* and dropping the failed row would silently discard the
+    /// only record of why the job died.
+    #[test]
+    fn v0_28_2_retry_keeps_the_row_that_carries_the_reason() {
+        let v = TestVault::new();
+        let id = make_note(&v.conn, "a note", "body");
+        clear_jobs(&v.conn);
+        put_job(&v.conn, &id, "embed_text", "failed", 3);
+        put_job(&v.conn, &id, "embed_text", "pending", 0);
+
+        retry_failed(&v.conn).unwrap();
+
+        let err: Option<String> = v
+            .conn
+            .query_row("SELECT last_error FROM sync_jobs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(err.as_deref(), Some("the model fell over"));
+    }
+
+    /// A vault-wide job has a NULL `object_id`, which SQLite treats as distinct in a
+    /// unique index — so two of them never collide and neither may be deleted as
+    /// though they had.
+    #[test]
+    fn v0_28_2_retry_leaves_vault_wide_jobs_alone() {
+        let v = TestVault::new();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at)
+                 VALUES (?1, NULL, 'purge_trash', 'pending', 0, ?2)",
+                params![uuid::Uuid::now_v7().to_string(), now_ms()],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at)
+                 VALUES (?1, NULL, 'purge_trash', 'failed', 3, ?2)",
+                params![uuid::Uuid::now_v7().to_string(), now_ms()],
+            )
+            .unwrap();
+
+        retry_failed(&v.conn).unwrap();
+
+        assert_eq!(count(&v.conn, "pending"), 2, "both vault-wide jobs survive");
+        assert_eq!(count(&v.conn, "failed"), 0);
+    }
+
+    /// The ordinary case still works, and the twin-delete must not eat a pending job
+    /// belonging to a *different* object or a different type.
+    #[test]
+    fn v0_28_2_retry_does_not_touch_unrelated_pending_work() {
+        let v = TestVault::new();
+        let a = make_note(&v.conn, "a", "body");
+        let b = make_note(&v.conn, "b", "body");
+        clear_jobs(&v.conn);
+        put_job(&v.conn, &a, "embed_text", "failed", 3);
+        put_job(&v.conn, &b, "embed_text", "pending", 0);
+        put_job(&v.conn, &a, "title_summary", "pending", 0);
+
+        let n = retry_failed(&v.conn).unwrap();
+
+        assert_eq!(n, 1);
+        assert_eq!(count(&v.conn, "pending"), 3, "both unrelated jobs plus the retried one");
+        assert_eq!(count(&v.conn, "failed"), 0);
+    }
 
     // ── v0.28: the transcription enqueue (ADR-0043) ────────────────────────────
     //

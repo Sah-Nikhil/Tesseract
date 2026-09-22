@@ -3,7 +3,7 @@
 // for the one-time secrets setup.
 
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +30,7 @@ export const BUMP_COMMIT_FILES = [
 ];
 
 export type ReleaseArgs =
-  | { mode: "local"; skipPreflight: boolean; allowDebugSigning: boolean; android: boolean }
+  | { mode: "local"; skipPreflight: boolean; allowDebugSigning: boolean; android: boolean; unsigned: boolean }
   | { mode: "git"; version: string }
   | { mode: "all"; version: string };
 
@@ -57,6 +57,7 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
 
   const skipPreflight = argv.includes("--skip-preflight");
   const allowDebugSigning = argv.includes("--allow-debug-signing");
+  const unsigned = argv.includes("--unsigned");
   const forceAndroid = argv.includes("--android");
   const refuseAndroid = argv.includes("--no-android");
   if (forceAndroid && refuseAndroid) throw new Error("Pass at most one of --android and --no-android.");
@@ -75,7 +76,7 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
       editing this file.
     */
     const android = forceAndroid || (!refuseAndroid && platform !== "win32");
-    return { mode: "local", skipPreflight, allowDebugSigning, android };
+    return { mode: "local", skipPreflight, allowDebugSigning, android, unsigned };
   }
 
   const flag = git ? "--git" : "--all";
@@ -89,15 +90,82 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
   // and CI builds the APK from the tag whatever this host can manage.
   if (skipPreflight) throw new Error(`${flag} never skips preflight: release.yml would refuse a red tree anyway.`);
   if (allowDebugSigning) throw new Error("--allow-debug-signing is a local-only escape hatch; a debug-signed APK cannot be published.");
+  if (unsigned) throw new Error("--unsigned is local-only: an unsigned build has no .sig, so latest.json cannot be assembled and no installed copy could ever update to it.");
   if (forceAndroid || refuseAndroid) throw new Error("--android/--no-android are local-only: release.yml always builds the APK from the tag.");
 
   return git ? { mode: "git", version } : { mode: "all", version };
 }
 
 /** Spawns `cmd` with stdio inherited (live build output), returns its exit code. */
-export function runInherit(cmd: string[], cwd: string): number {
-  const proc = Bun.spawnSync(cmd, { cwd, stdout: "inherit", stderr: "inherit", stdin: "inherit" });
+export function runInherit(cmd: string[], cwd: string, env?: Record<string, string>): number {
+  const proc = Bun.spawnSync(cmd, {
+    cwd,
+    stdout: "inherit",
+    stderr: "inherit",
+    stdin: "inherit",
+    ...(env ? { env: { ...process.env, ...env } } : {}),
+  });
   return proc.exitCode ?? 1;
+}
+
+/** The two variables `tauri build` needs to produce an updater `.sig`. */
+export type SigningEnv = {
+  TAURI_SIGNING_PRIVATE_KEY: string;
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: string;
+};
+
+/**
+ * The updater signing key, from the environment or from `scripts/release.secrets.ps1`.
+ *
+ * v0.28.3. `bun run release --local` could not produce a signed build: the secrets file
+ * is PowerShell, and only `local-release.ps1` ever read it (it sets these two variables
+ * at its line 48 and clears them afterwards). The TS path set no environment at all, so
+ * `tauri build` found the public key in `tauri.conf.json`, no private key, and failed —
+ * **sixty seconds after a successful compile**, which is the expensive place to learn it.
+ * `releases-master.md` mode A lists `bun run release --local` as the wrapper, so the one
+ * documented one-command path was the one that could not sign.
+ *
+ * Order matters. The environment wins, because that is how CI supplies it
+ * (`release.yml` puts the key in the job's env from a GitHub secret) and a file on a
+ * developer's disk must never silently override what CI was told to use.
+ *
+ * Returns null when neither source has it — the caller decides whether that is fatal,
+ * because an unsigned build is legitimate for a smoke test and fatal for a release.
+ */
+export function loadSigningEnv(): SigningEnv | null {
+  const fromEnv = process.env.TAURI_SIGNING_PRIVATE_KEY;
+  if (fromEnv) {
+    return {
+      TAURI_SIGNING_PRIVATE_KEY: fromEnv,
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "",
+    };
+  }
+
+  const secrets = join(ROOT, "scripts", "release.secrets.ps1");
+  if (!existsSync(secrets) || process.platform !== "win32") return null;
+
+  // Dot-source it rather than parsing it: the file is PowerShell and its values may use
+  // $PSScriptRoot, so a regex over the text would be a second, worse implementation of
+  // PowerShell. The delimiter keeps a password containing spaces intact.
+  const probe = Bun.spawnSync(
+    [
+      "pwsh",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `. '${secrets}'; Write-Output "$DesktopKeyPath"; Write-Output '---'; Write-Output "$DesktopKeyPassword"`,
+    ],
+    { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+  );
+  if (probe.exitCode !== 0) return null;
+
+  const [keyPath, password] = probe.stdout.toString().split(/\r?\n---\r?\n/);
+  if (!keyPath?.trim() || !existsSync(keyPath.trim())) return null;
+
+  return {
+    TAURI_SIGNING_PRIVATE_KEY: readFileSync(keyPath.trim(), "utf-8"),
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: (password ?? "").replace(/\r?\n$/, ""),
+  };
 }
 
 /**

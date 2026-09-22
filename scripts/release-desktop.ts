@@ -7,16 +7,43 @@
 
 import { readFileSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, runInherit, preflight, writeChecksum } from "./lib/release-utils";
+import { ROOT, runInherit, preflight, writeChecksum, loadSigningEnv } from "./lib/release-utils";
 
 const skipPreflight = process.argv.includes("--skip-preflight");
+
+// v0.28.3: resolved and checked BEFORE the build, not discovered after it. Tauri emits
+// "A public key has been found, but no private key" only once the bundle is already
+// written, so an unsigned run costs a full compile before it says anything — and the
+// secrets file is PowerShell, which only `local-release.ps1` ever read, so the one
+// documented one-command path (`bun run release --local`) was the one that could not sign.
+//
+// `--unsigned` exists because an unsigned installer is perfectly good for a smoke test
+// and useless as a release: with no `.sig` there is no `latest.json`, and so nothing an
+// installed copy can ever update to (ADR-0018).
+const unsigned = process.argv.includes("--unsigned");
+const signing = loadSigningEnv();
+if (!signing && !unsigned) {
+  console.error(
+    "\nNo updater signing key — this build could not be published.\n\n" +
+      "  TAURI_SIGNING_PRIVATE_KEY is unset and scripts/release.secrets.ps1 did not supply one.\n" +
+      "  Copy scripts/release.secrets.example.ps1, fill in $DesktopKeyPath and $DesktopKeyPassword,\n" +
+      "  or export the variable yourself.\n\n" +
+      "  Pass --unsigned to build anyway (installable, but no .sig and no latest.json).\n",
+  );
+  process.exit(1);
+}
 
 preflight(skipPreflight);
 
 console.log("\nBuilding desktop installer (bun --cwd apps/desktop run tauri build)...");
 console.log("Note: first build fetches onnxruntime binaries at build time (ort crate) — needs network.\n");
+if (!signing) console.log("Signing key: none (--unsigned) — no .sig will be produced.\n");
 
-const buildCode = runInherit(["bun", "--cwd=apps/desktop", "run", "tauri", "build"], ROOT);
+const buildCode = runInherit(
+  ["bun", "--cwd=apps/desktop", "run", "tauri", "build"],
+  ROOT,
+  signing ?? undefined,
+);
 if (buildCode !== 0) {
   console.error(`tauri build failed (exit ${buildCode})`);
   process.exit(buildCode);

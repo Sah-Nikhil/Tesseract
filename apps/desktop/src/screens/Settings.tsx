@@ -466,6 +466,22 @@ function ModelsSection() {
     ? "whisper-server.exe"
     : "whisper-server";
   const nothingToGet = missingDefaults.length === 0 && !serverMissing && !whisperMissing;
+  // v0.28.2: what this button will actually fetch, in words.
+  //
+  // It used to read `${missingDefaults.length}${serverMissing ? " + server" : ""} · ${fmtMb(missingSizeMb)}`,
+  // which on a Vault with every model already present and only the runtimes missing
+  // rendered as **"Download all defaults (0 + server · 0 MB)"** — zero things, zero
+  // megabytes, on the one control the error below tells you to press. Two separate
+  // misreports: `missingSizeMb` sums `missingDefaults` only, so neither runtime
+  // contributes a byte to it, and whisper-server was never named at all even though
+  // `downloadAllDefaults` fetches it — the comment above literally asks for the two to
+  // be reported separately. A size is printed only when one is known.
+  const runtimesMissing = (serverMissing ? 1 : 0) + (whisperMissing ? 1 : 0);
+  const fetchParts = [
+    missingDefaults.length ? `${missingDefaults.length} model${missingDefaults.length === 1 ? "" : "s"}` : null,
+    runtimesMissing ? `${runtimesMissing} runtime${runtimesMissing === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  const fetchLabel = `${fetchParts.join(" + ")}${missingSizeMb > 0 ? ` · ${fmtMb(missingSizeMb)}` : ""}`;
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
   const anyDownloading = bulkBusy || Object.values(progress).some((p) => !p.done);
@@ -534,11 +550,11 @@ function ModelsSection() {
             ? "Downloading defaults…"
             : nothingToGet
               ? "All defaults installed"
-              : `Download all defaults (${missingDefaults.length}${serverMissing ? " + server" : ""} · ${fmtMb(missingSizeMb)})`}
+              : `Download all defaults (${fetchLabel})`}
         </Button>
         {!nothingToGet && !bulkBusy && (
           <span className="text-xs text-muted-foreground">
-            One default model per slot{serverMissing ? " plus the llama-server runtime" : ""} — fallbacks excluded.
+            One default model per slot{runtimesMissing > 0 ? ` plus the ${[serverMissing ? "llama-server" : null, whisperMissing ? "whisper-server" : null].filter(Boolean).join(" and ")} runtime${runtimesMissing === 1 ? "" : "s"}` : ""} — fallbacks excluded.
           </span>
         )}
       </div>
@@ -1309,9 +1325,18 @@ function QueueInspectorSection() {
   const retry = async () => {
     setBusy(true);
     try {
-      await api.retryFailedJobs();
+      const n = await api.retryFailedJobs();
       await qc.invalidateQueries({ queryKey: ["queueSummary"] });
       await qc.invalidateQueries({ queryKey: ["failedJobs"] });
+      await qc.invalidateQueries({ queryKey: ["failedJobsCount"] });
+      // v0.28.2: say what happened. This had `try/finally` and no `catch`, so when
+      // `retry_failed`'s UPDATE hit the dedup index and rolled back, the rejection
+      // went nowhere: the button span, reset, and changed nothing, on every press.
+      // A command that reports a count must render the count, or "it did nothing"
+      // and "it did nothing visible" stay indistinguishable.
+      toast.success(n === 0 ? "No failed jobs to retry." : `Retrying ${n} job${n === 1 ? "" : "s"}.`);
+    } catch (e) {
+      toast.error(`Couldn't retry: ${String(e)}`);
     } finally {
       setBusy(false);
     }

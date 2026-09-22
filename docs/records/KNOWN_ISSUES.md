@@ -1725,3 +1725,149 @@ It reaps by exact executable path (`llama_server_path`), so a llama-server orpha
 flat `bin/` is no longer matched and survives until the machine restarts. Harmless by
 construction — the supervisor already falls back to an ephemeral port, so an orphan costs RAM
 and not a slot — and self-correcting, because nothing spawns from the flat directory any more.
+
+---
+
+## v0.28.2 — the retry that retried nothing (desktop, fixes bugs shipped in 0.12.0/0.12.1)
+
+Reported from a live Vault: *"the rerun the jobs we have in the setting is not really
+working for some reason."* It was not working at all, and had never worked on that Vault.
+
+🔴→✅ **Fixed here: `retry_failed`'s UPDATE rolled back against a partial unique index.**
+`idx_sync_jobs_dedup` is `(object_id, job_type) WHERE status = 'pending'` — **partial**, so
+it forbids two *pending* jobs for one object and says nothing about a `failed` row sitting
+beside them. `insert_job`'s `INSERT OR IGNORE` therefore enqueues a fresh pending job for an
+object whose previous attempt is still sitting failed, and the reporting Vault had four such
+pairs (failed rows last attempted 10:24–10:27, pending twins created at 12:44:50 and never
+attempted). The retry was one blanket statement:
+
+```sql
+UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'
+```
+
+Flipping a failed row into `pending` collides with its twin, so SQLite raised
+`UNIQUE constraint failed: sync_jobs.object_id, sync_jobs.job_type` and **rolled the entire
+statement back**. Zero jobs retried, on every press. Confirmed by running that exact UPDATE
+against a copy of the live database before changing anything. `retry_failed_on_launch` was
+broken identically, so v0.20.5's retry-once-per-launch had been dead there too — and it only
+`eprintln`s, so nothing recorded it.
+
+The fix runs both statements in one transaction: delete the redundant pending twin, then
+flip. **The failed row is the one kept**, because it carries `last_error` and ADR-0030
+requires the reason to survive the move back to `pending`; the twin has no history. The
+`object_id IS NOT NULL` guard matches the index exactly — vault-wide jobs (`purge_trash`,
+`name_cluster`) have a NULL `object_id`, which SQLite treats as distinct in a unique index,
+so they never collide and must not be deleted as though they had.
+
+**The rule worth keeping:** a partial index constrains only the rows inside its `WHERE`, and
+a statement that moves a row *into* that predicate must be written as though the index
+applies — because it does, at the destination.
+
+🔴→✅ **Fixed here: the failure was invisible.**
+`Settings.tsx`'s retry had `try/finally` and **no `catch`**, so the rejection went nowhere:
+the button spun, reset, and reported nothing. It now toasts the retried count on success and
+the error on failure. A command that returns a count must render the count, or "it did
+nothing" and "it did nothing visible" are indistinguishable from the outside.
+
+🔴→✅ **Fixed here: "Download all defaults (0 + server · 0 MB)".**
+On a Vault with every model already present and only the runtime binaries missing, the
+button offered zero things at zero megabytes — while the banner directly below it told the
+user to press that button. Two separate misreports in one label: `missingSizeMb` sums
+`missingDefaults` only, so neither runtime contributes a byte, and **whisper-server was never
+named at all** even though `downloadAllDefaults` fetches it and the comment above the flag
+asks for the two to be reported separately. The label now counts models and runtimes
+separately and prints a size only when one is known.
+
+🔍 **Not verified in the app.** The suite covers the retry transaction. Nothing has watched
+the button clear a real queue, because the reporting Vault also cannot resolve
+`llama-server.exe` at all (v0.28.1's directory split refuses its poisoned flat `bin/` until
+both runtimes are re-downloaded), so no job there can drain regardless of retry.
+
+---
+
+## v0.28.3 — the llama picker asked the wrong endpoint (desktop, fixes a long-standing bug)
+
+Found while testing v0.28.2 on a dev build: "Download all defaults" left `bin/whisper`
+holding 23 files and `bin/llama` **empty**, and the "llama-server.exe not found" banner
+never cleared.
+
+🔴→✅ **Fixed here: `/releases/latest` has not carried a Windows build for some time.**
+`download_llama_server` asked `https://api.github.com/repos/ggml-org/llama.cpp/releases/latest`
+and looked for an asset containing `bin-win-vulkan-x64`. GitHub's `latest` is the newest
+**non-prerelease**, and llama.cpp now publishes semver releases alongside its nightly build
+tags. Queried on 2026-09-22:
+
+```
+tag: v0.4.1
+asset count: 1
+matches bin-win-vulkan-x64: NONE
+```
+
+Every real Windows binary lives on the nightly `b#####` tags — `b11099` had 33 assets
+including `llama-b11099-bin-win-vulkan-x64.zip`. So the download failed on its **first
+lookup**, for every user, on every version that had this code. It had already created an
+empty `bin/llama` on the way, which is the state the dev build was found in.
+
+`pick_llama_asset` now walks `/releases?per_page=20` newest-first and takes the first
+release carrying a wanted asset, mirroring `pick_whisper_asset`. It matches **substrings**
+rather than exact names, because the build number is baked into the filename and no exact
+name survives a release.
+
+**This was predicted, in this repo, and not acted on.** `pick_whisper_asset`'s doc comment
+has said since v0.28: *"whisper.cpp's semver tags carry zero assets — the Windows builds
+live only on the nightly `b####` tags. Asking for `/releases/latest` the way
+`download_llama_server` does would therefore find nothing at all, forever, with a confusing
+error."* The author noticed the older caller had the same defect, wrote it down as an aside,
+and fixed only the one in front of them.
+
+🔴→✅ **Fixed here: `scripts/fetch-llama-server.ps1` had the identical line.**
+It is the fallback the error banner tells the user to run (*"or run
+`pwsh scripts/fetch-llama-server.ps1`"*), so both routes out of the failure were broken the
+same way. It walks `/releases` now. **The two are separate implementations of one rule and
+must change together** — there is no shared code to keep them honest, only this note and the
+comment in each file.
+
+**The generalisable rule:** a fix written against one vendor's release habits is not a fix
+until every caller with the same habit is changed. Three call sites shared one assumption
+here; v0.28 changed one of them.
+
+⚪ **Not a regression from v0.28.1.** The directory split did not cause this and would fail
+identically on 0.12.0 and 0.12.1. It only became *visible* now, because the poisoned flat
+`bin/` had been masking it: llama-server resolved from there (and crashed on a mismatched
+ggml) instead of being reported missing.
+
+🔍 **Not verified end to end.** The picker is pinned by four tests and was checked against
+the live API — it selects `b11099`'s Vulkan x64 zip and that URL returns `HTTP 200` — but
+**nothing has watched the download complete and the banner clear.** That needs a real fetch
+of a few hundred MB into `bin/llama`, and then the eight stranded jobs draining.
+
+🔴→✅ **Also fixed here: `bun run release --local` could not sign anything.**
+Hit while trying to cut 0.12.2. The updater key lives in `scripts/release.secrets.ps1`,
+which is PowerShell, and **only `local-release.ps1` ever read it** — it sets
+`TAURI_SIGNING_PRIVATE_KEY` and `..._PASSWORD` at its line 48 and clears them at 57. The TS
+path (`release.ts --local` → `release-desktop.ts` → `tauri build`) set no environment at
+all, so Tauri found the public key in `tauri.conf.json`, no private key, and stopped with
+*"A public key has been found, but no private key"* — **after** writing the NSIS bundle,
+i.e. a full compile later. Since `docs/ops/releases-master.md` mode A names
+`bun run release --local` as the wrapper, the one documented one-command path was the one
+that could not produce a publishable build.
+
+`loadSigningEnv()` resolves it from the environment first — that is how `release.yml`
+supplies it, and a file on a developer's disk must never silently override what CI was told
+to use — then falls back to dot-sourcing the secrets file through `pwsh`. It dot-sources
+rather than parsing, because the file is PowerShell and its values may use `$PSScriptRoot`,
+so a regex over the text would be a second, worse implementation of PowerShell. A probe that
+fails leaves a path that does not exist, which the `existsSync` guard rejects, so a broken
+secrets file degrades to "no key" rather than to garbage in the environment.
+
+Two properties worth keeping: the check runs **before** the build rather than being
+discovered by it, and `--unsigned` exists for a deliberate smoke-test build. `--unsigned` is
+refused by `--git` and `--all` for the same reason `--allow-debug-signing` is — with no
+`.sig` there is no `latest.json`, so a publishing mode that accepted it would produce a
+release nobody could receive (ADR-0018).
+
+**The two implementations remain separate.** `local-release.ps1` still sets the same two
+variables its own way; nothing keeps them in step but the comment in each file. That is the
+same two-copies-of-one-fact shape as `pick_llama_asset` and `fetch-llama-server.ps1` above,
+and it is accepted here for the same reason: one is PowerShell driving WSL, the other is TS,
+and there is no shared runtime to put the rule in.
