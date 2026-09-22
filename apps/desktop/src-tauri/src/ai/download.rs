@@ -249,25 +249,16 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
     }
     drop(file);
 
-    // Extract llama-server.exe + every DLL (flattened) into the runtime bin dir.
-    let reader = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
-    let mut extracted = 0;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        if !entry.is_file() { continue; }
-        let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
-        let keep = name.eq_ignore_ascii_case(crate::sync::config::LLAMA_SERVER_BIN)
-            || name.to_ascii_lowercase().ends_with(".dll");
-        if !keep { continue; }
-        let mut out = std::fs::File::create(dest.join(&name)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-        extracted += 1;
-    }
+    // Extract llama-server.exe + every DLL (flattened) into the slot's own bin dir.
+    let outcome = extract_server_zip(&zip_path, &dest, crate::sync::config::LLAMA_SERVER_BIN);
     std::fs::remove_file(&zip_path).ok();
+    if let Err(msg) = outcome {
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
 
     if crate::models_host::llama_server_path(&app).is_none() {
-        let msg = format!("extracted {extracted} file(s) but llama-server binary not among them");
+        let msg = "llama-server was extracted but cannot be resolved afterwards".to_string();
         emit_err(&app, &asset_name, msg.clone());
         return Err(msg);
     }
@@ -276,6 +267,83 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
         downloaded: total.max(1), total: total.max(1), done: true, error: None,
     });
     Ok(())
+}
+
+/// Extract `server_bin` and every `.dll` from `zip_path` into `dest`, flattened.
+///
+/// **v0.28.1: through a staging directory, never straight into `dest`.** Writing in
+/// place meant one locked or failed file left the slot permanently half-updated, with
+/// libraries from two different builds beside each other, and the only post-check was
+/// that the executable *existed* — which a stale one satisfies. Here nothing touches
+/// `dest` until the whole archive is out and the executable is confirmed present, so a
+/// failure anywhere leaves the previous working install exactly as it was.
+///
+/// Returns the number of files extracted.
+pub(crate) fn extract_server_zip(zip_path: &std::path::Path, dest: &std::path::Path, server_bin: &str) -> Result<usize, String> {
+    let parent = dest.parent().ok_or("slot directory has no parent")?;
+    let leaf = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("slot directory has no name")?;
+    let staging = parent.join(format!("{leaf}.incoming"));
+    let previous = parent.join(format!("{leaf}.previous"));
+
+    // A staging directory left by a crashed run is not evidence of anything; drop it.
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+
+    let extract = || -> Result<usize, String> {
+        let reader = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
+        let mut extracted = 0;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            if !entry.is_file() {
+                continue;
+            }
+            let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
+            let keep =
+                name.eq_ignore_ascii_case(server_bin) || name.to_ascii_lowercase().ends_with(".dll");
+            if !keep {
+                continue;
+            }
+            let mut out = std::fs::File::create(staging.join(&name)).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            extracted += 1;
+        }
+        if !staging.join(server_bin).exists() {
+            return Err(format!("extracted {extracted} file(s) but {server_bin} was not among them"));
+        }
+        Ok(extracted)
+    };
+
+    let extracted = match extract() {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+
+    // Swap. The old directory moves aside before the new one takes its name, so the
+    // window in which neither is in place is one rename wide. A running server holds
+    // its files open and makes the first rename fail, which is why the old directory
+    // is left untouched and the error says so rather than deleting anything.
+    let _ = std::fs::remove_dir_all(&previous);
+    if dest.exists() {
+        std::fs::rename(dest, &previous).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&staging);
+            format!("could not replace {}: {e} (is a server from this slot still running?)", dest.display())
+        })?;
+    }
+    if let Err(e) = std::fs::rename(&staging, dest) {
+        // Put the working install back rather than leaving the slot with nothing.
+        let _ = std::fs::rename(&previous, dest);
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("could not move the new files into {}: {e}", dest.display()));
+    }
+    let _ = std::fs::remove_dir_all(&previous);
+    Ok(extracted)
 }
 
 /// v0.28 (ADR-0044): the asset names whisper.cpp publishes for Windows, best first.
@@ -376,7 +444,11 @@ pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    let dest = crate::models_host::llama_server_runtime_dir(&app)
+    // v0.28.1: whisper's own directory, never llama's. Both archives carry ggml.dll,
+    // ggml-base.dll, llama.dll and nine ggml-cpu-*.dll built from different ggml
+    // commits, and the loop below keeps every .dll, so one flat directory meant the
+    // second download silently replaced the first server's core libraries.
+    let dest = crate::models_host::whisper_server_runtime_dir(&app)
         .ok_or("could not resolve app data dir")?;
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
 
@@ -439,25 +511,17 @@ pub async fn download_whisper_server(app: AppHandle) -> Result<(), String> {
     // Every DLL, not just the obvious ones: the build ships nine per-microarchitecture
     // `ggml-cpu-*.dll` variants and picks one at runtime (confirmed by running it —
     // it loaded `ggml-cpu-cascadelake.dll`). Keeping only `whisper.dll` and `ggml.dll`
-    // would produce a binary that starts and then cannot find a backend.
-    let reader = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
-    let mut extracted = 0;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        if !entry.is_file() { continue; }
-        let name = entry.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
-        let keep = name.eq_ignore_ascii_case(crate::sync::config::WHISPER_SERVER_BIN)
-            || name.to_ascii_lowercase().ends_with(".dll");
-        if !keep { continue; }
-        let mut out = std::fs::File::create(dest.join(&name)).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-        extracted += 1;
-    }
+    // would produce a binary that starts and then cannot find a backend. Taking all of
+    // them is also exactly why this must land in whisper's own directory (v0.28.1).
+    let outcome = extract_server_zip(&zip_path, &dest, crate::sync::config::WHISPER_SERVER_BIN);
     std::fs::remove_file(&zip_path).ok();
+    if let Err(msg) = outcome {
+        emit_err(&app, &asset_name, msg.clone());
+        return Err(msg);
+    }
 
     if crate::models_host::whisper_server_path(&app).is_none() {
-        let msg = format!("extracted {extracted} file(s) but whisper-server was not among them");
+        let msg = "whisper-server was extracted but cannot be resolved afterwards".to_string();
         emit_err(&app, &asset_name, msg.clone());
         return Err(msg);
     }
@@ -518,6 +582,84 @@ pub(crate) fn free_space_bytes(_dir: &std::path::Path) -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("tesseract_{tag}_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A zip holding exactly `names`, each file containing its own name as bytes, so a
+    /// test can tell a freshly extracted file from one that was already on disk.
+    fn zip_of(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
+        let path = dir.join("archive.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for n in names {
+            w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(n.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn v0_28_1_extraction_lands_in_the_slot_directory() {
+        let root = scratch_dir("extract_ok");
+        let bin = crate::sync::config::LLAMA_SERVER_BIN;
+        let zip = zip_of(&root, &[bin, "ggml.dll", "readme.txt"]);
+        let dest = root.join("llama");
+
+        let n = extract_server_zip(&zip, &dest, bin).unwrap();
+
+        // readme.txt is not kept: the filter is the server binary plus DLLs.
+        assert_eq!(n, 2);
+        assert!(dest.join(bin).exists());
+        assert!(dest.join("ggml.dll").exists());
+        assert!(!dest.join("readme.txt").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The staging guarantee, and the whole reason the helper exists. Extracting in
+    /// place wrote each file as it came, so an archive that turned out to be unusable
+    /// had already replaced part of a working install by the time anyone noticed.
+    #[test]
+    fn v0_28_1_a_failed_extraction_leaves_the_previous_install_untouched() {
+        let root = scratch_dir("extract_fail");
+        let bin = crate::sync::config::LLAMA_SERVER_BIN;
+        let dest = root.join("llama");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join(bin), b"the working server").unwrap();
+        std::fs::write(dest.join("ggml.dll"), b"the matching ggml").unwrap();
+
+        // An archive with DLLs but no server binary: exactly the shape that would have
+        // overwritten ggml.dll and left the old executable calling into it.
+        let zip = zip_of(&root, &["ggml.dll", "ggml-base.dll"]);
+        let err = extract_server_zip(&zip, &dest, bin).unwrap_err();
+
+        assert!(err.contains("was not among them"), "{err}");
+        assert_eq!(std::fs::read(dest.join(bin)).unwrap(), b"the working server");
+        assert_eq!(std::fs::read(dest.join("ggml.dll")).unwrap(), b"the matching ggml");
+        assert!(!dest.join("ggml-base.dll").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A successful extraction replaces the directory wholesale rather than merging
+    /// into it, so a DLL the new build dropped cannot linger beside the new ones.
+    #[test]
+    fn v0_28_1_a_successful_extraction_does_not_keep_the_old_files() {
+        let root = scratch_dir("extract_replace");
+        let bin = crate::sync::config::WHISPER_SERVER_BIN;
+        let dest = root.join("whisper");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("ggml-cpu-obsolete.dll"), b"from the old build").unwrap();
+
+        let zip = zip_of(&root, &[bin, "ggml.dll"]);
+        extract_server_zip(&zip, &dest, bin).unwrap();
+
+        assert!(dest.join(bin).exists());
+        assert!(!dest.join("ggml-cpu-obsolete.dll").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     /// The exact shape the API returned on 2026-09-17, trimmed to the fields the
     /// picker reads: two semver tags carrying **no assets at all**, with the real

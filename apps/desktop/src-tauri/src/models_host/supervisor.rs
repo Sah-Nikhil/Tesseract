@@ -37,6 +37,62 @@ use tokio::sync::Mutex;
 /// (ADR-0009: the desktop app is the backend, the models are its private detail).
 pub const HOST: &str = "127.0.0.1";
 
+/// How many trailing stderr lines a failed spawn reports (v0.28.1). llama.cpp prints
+/// the entire model card before it fails, so the useful part is always at the end.
+const STDERR_TAIL_LINES: usize = 8;
+
+/// Total characters of captured stderr allowed into an error string. Same reasoning
+/// as `ERROR_MAX_CHARS` on `jobs::mark` (v0.20.3): model output is unbounded and this
+/// string is stored in `sync_jobs.last_error` and rendered in the Job queue.
+const STDERR_TAIL_CHARS: usize = 600;
+
+/// The tail of a child's stderr, drained on a background task (v0.28.1).
+///
+/// Draining has to be concurrent with the readiness poll, not after it: a pipe whose
+/// reader never runs fills its buffer and blocks the *writer*, so a server that logs
+/// enough during startup would hang instead of starting. Keeping only the last
+/// `STDERR_TAIL_LINES` bounds the memory regardless of how long the child talks for.
+struct StderrTail {
+    lines: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+}
+
+impl StderrTail {
+    fn attach(child: &mut Child) -> Self {
+        let lines = std::sync::Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let sink = lines.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let mut reader = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    let mut buf = sink.lock().await;
+                    if buf.len() == STDERR_TAIL_LINES {
+                        buf.pop_front();
+                    }
+                    buf.push_back(line);
+                }
+            });
+        }
+        Self { lines }
+    }
+
+    /// `": <last lines>"`, or an empty string when the child said nothing — so the
+    /// caller can append it unconditionally without producing a dangling colon.
+    async fn suffix(&self) -> String {
+        let buf = self.lines.lock().await;
+        let joined = buf
+            .iter()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if joined.is_empty() {
+            return String::new();
+        }
+        format!(": {}", crate::models_host::truncate_chars(&joined, STDERR_TAIL_CHARS))
+    }
+}
+
 /// How long a `kill()` may take before we stop waiting for it. Exceeding this
 /// leaks a process, which is recoverable; blocking forever is not.
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -178,7 +234,13 @@ impl LlamaServer {
         cmd.args(["--host", HOST, "--port", &port.to_string()]);
         cmd.kill_on_drop(true);
         cmd.stdout(std::process::Stdio::null());
-        cmd.stderr(std::process::Stdio::null());
+        // v0.28.1: piped, not null. A server that dies during startup explains itself
+        // on stderr and nowhere else, and discarding it left the supervisor with only
+        // an exit status to report — which is how a ggml ABI mismatch
+        // (`failed to initialize the context: Unsupported ctx type`, then an access
+        // violation) reached a user as a guess about port ownership. Only the tail is
+        // kept, because llama.cpp prints its whole model card on the way up.
+        cmd.stderr(std::process::Stdio::piped());
         // Windows: llama-server.exe is a console-subsystem binary — without
         // CREATE_NO_WINDOW it pops a visible cmd window on every spawn.
         #[cfg(windows)]
@@ -186,6 +248,8 @@ impl LlamaServer {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn {} ({}): {e}", self.bin_name(), self.label))?;
+
+        let stderr_tail = StderrTail::attach(&mut child);
 
         let url = base_url(port);
         let health = format!("{url}{}", self.ready.path);
@@ -196,11 +260,18 @@ impl LlamaServer {
             // healthy it claims to be.
             match child.try_wait() {
                 Ok(Some(status)) => {
+                    // v0.28.1: no guess about the port. `pick_port` bound this port
+                    // moments ago and only falls back to an ephemeral one when it
+                    // could not, so "held by another process" was the one explanation
+                    // already ruled out by the code that chose it — and it was the
+                    // only explanation offered, for a crash whose real cause was a
+                    // mismatched ggml.dll. Say what happened and hand over the child's
+                    // own last words.
                     return Err(format!(
-                        "{} ({}) exited before becoming ready ({status}) — \
-                         port {port} may be held by another process",
+                        "{} ({}) exited before becoming ready ({status}) on port {port}{}",
                         self.bin_name(),
-                        self.label
+                        self.label,
+                        stderr_tail.suffix().await
                     ));
                 }
                 Err(e) => {
@@ -223,10 +294,11 @@ impl LlamaServer {
             if Instant::now() >= deadline {
                 let _ = kill_bounded(&mut child).await;
                 return Err(format!(
-                    "{} ({}) did not become ready within {}s",
+                    "{} ({}) did not become ready within {}s{}",
                     self.bin_name(),
                     self.label,
-                    self.ready_timeout.as_secs()
+                    self.ready_timeout.as_secs(),
+                    stderr_tail.suffix().await
                 ));
             }
             tokio::time::sleep(POLL_INTERVAL).await;

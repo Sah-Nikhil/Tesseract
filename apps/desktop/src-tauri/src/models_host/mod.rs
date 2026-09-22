@@ -11,11 +11,58 @@ use std::time::{Duration, Instant};
 use supervisor::LlamaServer;
 use tauri::{AppHandle, Manager};
 
-/// Runtime-downloaded llama-server location ({ai_root}/bin) — where the Settings
-/// "Download all" button places the binary it fetches (vs. the build-time bundle).
-/// v0.14.5: `ai_root` is the config override if set, else the original app_data_dir.
-pub fn llama_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
+/// The legacy flat download directory, `{ai_root}/bin`.
+///
+/// **v0.28.1: nothing downloads here any more, and it is only ever *read*.** Until
+/// v0.28 it held one server, so a flat directory was fine. v0.28 added a second and
+/// pointed it at the same place, and llama.cpp and whisper.cpp both ship `ggml.dll`,
+/// `ggml-base.dll`, `llama.dll` and nine `ggml-cpu-*.dll` built from different ggml
+/// commits. ggml has no stable ABI, so whichever downloaded last replaced the other's
+/// core libraries and left an executable calling into a stranger: on a real install
+/// that was `llama_init_from_model: failed to initialize the context: Unsupported ctx
+/// type`, then an access violation. See `docs/records/KNOWN_ISSUES.md` § v0.28.1.
+fn legacy_flat_bin_dir(app: &AppHandle) -> Option<PathBuf> {
     Some(crate::vault::ai_root(app).ok()?.join("bin"))
+}
+
+/// Whether the legacy flat directory can still be trusted to serve `bin_name`.
+///
+/// It can, but only while it holds exactly one server. A directory holding both
+/// executables has had two DLL sets flattened over each other and at most one of them
+/// still works — which one is not knowable from here, so neither is used and both
+/// slots re-download into their own directory.
+fn legacy_flat_is_intact_for(app: &AppHandle, bin_name: &str) -> Option<PathBuf> {
+    let dir = legacy_flat_bin_dir(app)?;
+    legacy_flat_usable(&dir, bin_name).then_some(dir)
+}
+
+/// The pure half of `legacy_flat_is_intact_for`, on a plain path so it can be tested.
+///
+/// `dir` is usable for `bin_name` only while the *other* server is absent from it.
+/// Both present means two DLL sets were flattened over each other and at most one
+/// executable there still works, which is not decidable from the file names.
+pub(crate) fn legacy_flat_usable(dir: &std::path::Path, bin_name: &str) -> bool {
+    let other = if bin_name == config::LLAMA_SERVER_BIN {
+        config::WHISPER_SERVER_BIN
+    } else {
+        config::LLAMA_SERVER_BIN
+    };
+    !dir.join(other).exists()
+}
+
+/// Runtime-downloaded llama-server location, `{ai_root}/bin/llama` (v0.28.1).
+///
+/// One directory per server, because each one's executable must find its *own*
+/// `ggml.dll`. Windows resolves a DLL from the loading executable's directory before
+/// anything else, so separate directories are the whole fix.
+pub fn llama_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
+    Some(legacy_flat_bin_dir(app)?.join("llama"))
+}
+
+/// Runtime-downloaded whisper-server location, `{ai_root}/bin/whisper` (v0.28.1).
+/// See `llama_server_runtime_dir` for why this is not the same directory.
+pub fn whisper_server_runtime_dir(app: &AppHandle) -> Option<PathBuf> {
+    Some(legacy_flat_bin_dir(app)?.join("whisper"))
 }
 
 /// Resolve the llama-server binary, preferring a runtime download in {app_data}/bin,
@@ -24,6 +71,12 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(rt) = llama_server_runtime_dir(app) {
         candidates.push(rt.join(config::LLAMA_SERVER_BIN));
+    }
+    // v0.28.1: an install that only ever downloaded llama is still intact where it
+    // is, so it keeps working without re-downloading ~300MB. One that also fetched
+    // whisper is not, and `legacy_flat_is_intact_for` drops it from the list.
+    if let Some(legacy) = legacy_flat_is_intact_for(app, config::LLAMA_SERVER_BIN) {
+        candidates.push(legacy.join(config::LLAMA_SERVER_BIN));
     }
     if let Ok(res) = app.path().resource_dir() {
         candidates.push(res.join("bin").join(config::LLAMA_SERVER_BIN));
@@ -39,12 +92,19 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
 
 /// v0.28 (ADR-0044): resolve `whisper-server`, same candidate order as
 /// `llama_server_path` — runtime download first, then a bundled copy, then the dev
-/// fallback. It shares `{ai_root}/bin` with llama-server because they are both
-/// "the binaries this app fetched", not because they are related.
+/// fallback.
+///
+/// **v0.28.1: it no longer shares a directory with llama-server.** It did, on the
+/// reasoning that both are "the binaries this app fetched". That is true and it is
+/// not a reason to co-locate them: what decides the layout is that each executable
+/// loads its own `ggml.dll` from its own directory.
 pub fn whisper_server_path(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(rt) = llama_server_runtime_dir(app) {
+    if let Some(rt) = whisper_server_runtime_dir(app) {
         candidates.push(rt.join(config::WHISPER_SERVER_BIN));
+    }
+    if let Some(legacy) = legacy_flat_is_intact_for(app, config::WHISPER_SERVER_BIN) {
+        candidates.push(legacy.join(config::WHISPER_SERVER_BIN));
     }
     if let Ok(res) = app.path().resource_dir() {
         candidates.push(res.join("bin").join(config::WHISPER_SERVER_BIN));
@@ -346,6 +406,41 @@ impl ImageEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tesseract_{tag}_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The v0.28 bug, as a predicate. Both servers in one directory means their DLL
+    /// sets were flattened over each other, so neither may be served from it.
+    #[test]
+    fn v0_28_1_a_flat_directory_holding_both_servers_serves_neither() {
+        let dir = scratch_dir("flat_both");
+        std::fs::write(dir.join(config::LLAMA_SERVER_BIN), b"").unwrap();
+        std::fs::write(dir.join(config::WHISPER_SERVER_BIN), b"").unwrap();
+
+        assert!(!legacy_flat_usable(&dir, config::LLAMA_SERVER_BIN));
+        assert!(!legacy_flat_usable(&dir, config::WHISPER_SERVER_BIN));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An install that only ever had llama is still coherent and keeps working from
+    /// where it is — the fix must not force a re-download on someone it never broke.
+    #[test]
+    fn v0_28_1_a_flat_directory_holding_one_server_still_serves_it() {
+        let dir = scratch_dir("flat_one");
+        std::fs::write(dir.join(config::LLAMA_SERVER_BIN), b"").unwrap();
+
+        assert!(legacy_flat_usable(&dir, config::LLAMA_SERVER_BIN));
+        // Refused for whisper, which costs nothing: whisper is not in this directory
+        // to be served. The predicate stays conservative rather than special-casing
+        // "the other one is missing anyway", because the only directory that could
+        // answer differently is the one this fix exists to stop trusting.
+        assert!(!legacy_flat_usable(&dir, config::WHISPER_SERVER_BIN));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn v0_20_3_truncate_chars_leaves_short_input_alone() {

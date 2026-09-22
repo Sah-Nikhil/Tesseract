@@ -1656,3 +1656,72 @@ table stayed empty.
 consulting the queue, so a memo restored by sync claimed to be queued while
 `/transcription-queue` correctly showed nothing. The branch's own comment already said the two
 cases were different. It reads "No transcript" now, and gains an action in v0.29.
+
+---
+
+## v0.28.1 — two servers, one directory (desktop, fixes a bug shipped in **0.12.0**)
+
+Reported from a live Vault on 2026-09-22: four `embed_text` jobs failed within five minutes
+of the audio slot being downloaded, all with the same line in the Job queue.
+
+🔴→✅ **Fixed here: whisper's download replaced llama.cpp's libraries.**
+`download_llama_server` and `download_whisper_server` both extracted into `{ai_root}/bin`,
+flattened, keeping **every** `.dll` in the archive. llama.cpp and whisper.cpp each ship
+`ggml.dll`, `ggml-base.dll`, `llama.dll` and nine `ggml-cpu-*.dll`, built from different ggml
+commits, and ggml has no stable ABI. Whichever slot downloaded second won, and the other was
+left with its own executable calling into a stranger's libraries. On the reporting machine the
+July llama-server met September's ggml and died with
+`llama_init_from_model: failed to initialize the context: Unsupported ctx type`, then exit code
+`0xC0000005` (access violation). Each server now downloads into its own directory
+(`bin/llama`, `bin/whisper`), which is sufficient because Windows resolves a DLL from the
+loading executable's directory first.
+
+Two things worth keeping:
+
+- **The shared directory was justified in a comment, and the justification was the bug.** It
+  read "It shares `{ai_root}/bin` with llama-server because they are both 'the binaries this
+  app fetched', not because they are related." Both halves are true. Neither is the question:
+  what decides the layout is which file each executable loads at startup.
+- **The flat directory is now read-only and distrusted when it holds both executables.** An
+  install that only ever fetched llama is still coherent and keeps working from where it is,
+  so the fix costs a re-download only to someone it actually broke. Which of two co-located
+  servers still works is not decidable from the file names, so neither is used.
+
+🔴→✅ **Fixed here: a failed extraction left the slot permanently half-updated.**
+Both loops wrote each file straight into the destination with `File::create`, and the only
+post-check was that the executable *existed* — which a stale one satisfies. One locked or
+failed file therefore left two builds' libraries side by side with no error and no way back.
+Extraction now runs into a staging directory and the destination is replaced only once the
+whole archive is out and the executable is confirmed present. A running server holds its files
+open and makes the swap fail, which is reported rather than worked around.
+
+🔴→✅ **Fixed here: the supervisor guessed at a cause it had already ruled out.**
+A child that exited before becoming ready produced
+`… exited before becoming ready (exit code: …) — port NNNNN may be held by another process`.
+That clause was appended unconditionally, and it is the one explanation `pick_port` has already
+eliminated: it binds the preferred port itself and falls back to an ephemeral one when it
+cannot, so a reported preferred port proves the port was free. Worse, `stderr` was
+`Stdio::null()`, so the child's actual explanation was discarded at the moment it was most
+needed — diagnosing this took running `llama-server.exe` by hand with the app's own arguments.
+The supervisor now drains stderr on a background task, keeps the last 8 lines (capped at 600
+characters, same reasoning as `ERROR_MAX_CHARS`), and reports them on both the crash and the
+timeout path. Draining is concurrent with the readiness poll on purpose: an unread pipe fills
+and blocks the writer, so a chatty server would hang instead of starting.
+
+🔍 **Not verified in the app.** The suite covers the directory split, the staging swap and the
+predicate; nothing here has been watched fixing a real Vault. The reporting machine still has
+the poisoned flat directory, and confirming the fix means re-downloading both slots and
+watching the four failed jobs succeed on retry.
+
+🔴 **Still shared, deliberately untouched here: the bundled `resources/bin`.**
+Both resolvers still fall back to one `resources/bin`, so the same collision would return if a
+build ever bundled both servers. It cannot today — `scripts/fetch-llama-server.ps1` puts
+llama.cpp there and nothing puts whisper.cpp there — so this is a latent shape, not a live bug,
+and splitting it means moving a Tauri `resources` path rather than changing a function. Fix it
+in whichever phase first bundles the audio slot.
+
+🧹 **Narrower consequence: `sweep_orphans` now looks in the new directory.**
+It reaps by exact executable path (`llama_server_path`), so a llama-server orphaned from the old
+flat `bin/` is no longer matched and survives until the machine restarts. Harmless by
+construction — the supervisor already falls back to an ephemeral port, so an orphan costs RAM
+and not a slot — and self-correcting, because nothing spawns from the flat directory any more.

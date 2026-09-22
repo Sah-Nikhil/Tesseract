@@ -3855,3 +3855,38 @@ job now runs `bunx playwright test --update-snapshots=all`, which writes and pas
 runs keep the default, where a second run still compares against the first. Nothing is
 suppressed by this — with no baseline on disk there was never a comparison to lose, and what
 CI checks is unchanged: that all 33 surfaces mount and photograph.
+
+## v0.28.1 — two servers, one directory (2026-09-22, desktop)
+
+**Fixes a bug released in 0.12.0.** Found from a live Vault, not from the suite: four
+`embed_text` jobs failed within five minutes of the audio slot downloading, and the Job queue
+blamed a port conflict that had not happened.
+
+- [x] **Each server downloads into its own directory.** `bin/llama` and `bin/whisper`, where
+  they were both `bin/`. llama.cpp and whisper.cpp each ship `ggml.dll`, `ggml-base.dll`,
+  `llama.dll` and nine `ggml-cpu-*.dll` from different ggml commits, and both extractors keep
+  every `.dll` in the archive, so the second slot to download replaced the first one's core
+  libraries. Windows resolves a DLL from the loading executable's directory first, which is
+  what makes separate directories the whole fix.
+- [x] **The old flat directory is read-only now, and distrusted when it holds both binaries.**
+  An install that only ever fetched llama still works from where it is; one that fetched both
+  is not decidably repairable from the file names, so neither server is served from it.
+- [x] **Extraction runs through a staging directory.** Writing each file straight into the
+  destination meant one locked or failed file left two builds side by side, and the only
+  post-check was that the executable existed, which a stale one satisfies.
+- [x] **The supervisor stopped guessing.** `… may be held by another process` was appended to
+  every early exit, and it is the one cause `pick_port` had already ruled out. `stderr` was
+  also `Stdio::null()`, so the child's real explanation was thrown away — diagnosing this meant
+  running `llama-server.exe` by hand with the app's own arguments to see
+  `failed to initialize the context: Unsupported ctx type`. The last 8 stderr lines now travel
+  with the error, drained concurrently so a chatty server cannot block on a full pipe.
+
+### Verification
+
+`typecheck`, `lint`, `tokens:check`, `brand:check` green; suite **453 cargo / 166 bun / 260
+jest**, the 5 new cargo tests proven non-vacuous and separably so. `cargo clippy --lib` clean.
+
+**Not verified in the app, and the gap is the point of the phase.** The tests settle the
+layout and the swap. Nothing has watched either server start from its new directory, and the
+machine that reported this still holds the poisoned flat `bin/`. The check is: re-download both
+slots, then retry the four failed embedding jobs and watch them succeed.
