@@ -1782,3 +1782,61 @@ separately and prints a size only when one is known.
 the button clear a real queue, because the reporting Vault also cannot resolve
 `llama-server.exe` at all (v0.28.1's directory split refuses its poisoned flat `bin/` until
 both runtimes are re-downloaded), so no job there can drain regardless of retry.
+
+---
+
+## v0.28.3 — the llama picker asked the wrong endpoint (desktop, fixes a long-standing bug)
+
+Found while testing v0.28.2 on a dev build: "Download all defaults" left `bin/whisper`
+holding 23 files and `bin/llama` **empty**, and the "llama-server.exe not found" banner
+never cleared.
+
+🔴→✅ **Fixed here: `/releases/latest` has not carried a Windows build for some time.**
+`download_llama_server` asked `https://api.github.com/repos/ggml-org/llama.cpp/releases/latest`
+and looked for an asset containing `bin-win-vulkan-x64`. GitHub's `latest` is the newest
+**non-prerelease**, and llama.cpp now publishes semver releases alongside its nightly build
+tags. Queried on 2026-09-22:
+
+```
+tag: v0.4.1
+asset count: 1
+matches bin-win-vulkan-x64: NONE
+```
+
+Every real Windows binary lives on the nightly `b#####` tags — `b11099` had 33 assets
+including `llama-b11099-bin-win-vulkan-x64.zip`. So the download failed on its **first
+lookup**, for every user, on every version that had this code. It had already created an
+empty `bin/llama` on the way, which is the state the dev build was found in.
+
+`pick_llama_asset` now walks `/releases?per_page=20` newest-first and takes the first
+release carrying a wanted asset, mirroring `pick_whisper_asset`. It matches **substrings**
+rather than exact names, because the build number is baked into the filename and no exact
+name survives a release.
+
+**This was predicted, in this repo, and not acted on.** `pick_whisper_asset`'s doc comment
+has said since v0.28: *"whisper.cpp's semver tags carry zero assets — the Windows builds
+live only on the nightly `b####` tags. Asking for `/releases/latest` the way
+`download_llama_server` does would therefore find nothing at all, forever, with a confusing
+error."* The author noticed the older caller had the same defect, wrote it down as an aside,
+and fixed only the one in front of them.
+
+🔴→✅ **Fixed here: `scripts/fetch-llama-server.ps1` had the identical line.**
+It is the fallback the error banner tells the user to run (*"or run
+`pwsh scripts/fetch-llama-server.ps1`"*), so both routes out of the failure were broken the
+same way. It walks `/releases` now. **The two are separate implementations of one rule and
+must change together** — there is no shared code to keep them honest, only this note and the
+comment in each file.
+
+**The generalisable rule:** a fix written against one vendor's release habits is not a fix
+until every caller with the same habit is changed. Three call sites shared one assumption
+here; v0.28 changed one of them.
+
+⚪ **Not a regression from v0.28.1.** The directory split did not cause this and would fail
+identically on 0.12.0 and 0.12.1. It only became *visible* now, because the poisoned flat
+`bin/` had been masking it: llama-server resolved from there (and crashed on a mismatched
+ggml) instead of being reported missing.
+
+🔍 **Not verified end to end.** The picker is pinned by four tests and was checked against
+the live API — it selects `b11099`'s Vulkan x64 zip and that URL returns `HTTP 200` — but
+**nothing has watched the download complete and the banner clear.** That needs a real fetch
+of a few hundred MB into `bin/llama`, and then the eight stranded jobs draining.

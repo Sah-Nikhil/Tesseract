@@ -196,23 +196,21 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
 
     let client = reqwest::Client::new();
 
-    // GitHub API requires a User-Agent; pick the Windows Vulkan build (works on the
-    // RTX 4060 without the CUDA toolkit — same default the fetch script uses).
-    let rel: serde_json::Value = client
-        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
+    // GitHub API requires a User-Agent. `/releases`, not `/releases/latest` — see
+    // `pick_llama_asset` (v0.28.3: latest is a semver tag carrying no Windows build).
+    let releases: serde_json::Value = client
+        .get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20")
         .header("User-Agent", "tesseract-fetch")
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
 
-    let asset = rel["assets"].as_array()
-        .and_then(|assets| assets.iter().find(|a| {
-            a["name"].as_str().is_some_and(|n| n.contains("bin-win-vulkan-x64"))
-        }))
-        .ok_or("no 'bin-win-vulkan-x64' asset in the latest llama.cpp release")?;
-    let asset_name = asset["name"].as_str().unwrap_or("llama.cpp.zip").to_string();
-    let url = asset["browser_download_url"].as_str()
-        .ok_or("release asset has no download URL")?.to_string();
+    let (_tag, asset_name, url) = pick_llama_asset(&releases, LLAMA_ASSETS).ok_or_else(|| {
+        format!(
+            "no Windows llama-server build in the 20 most recent llama.cpp releases              (looked for {})",
+            LLAMA_ASSETS.join(", ")
+        )
+    })?;
 
     // Stream the zip to a temp file (zip extraction needs Read+Seek).
     let zip_path = std::env::temp_dir().join(&asset_name);
@@ -267,6 +265,62 @@ pub async fn download_llama_server(app: AppHandle) -> Result<(), String> {
         downloaded: total.max(1), total: total.max(1), done: true, error: None,
     });
     Ok(())
+}
+
+/// llama.cpp's Windows asset names, best first — matched as **substrings**, because
+/// the build number is baked into the filename (`llama-b11099-bin-win-vulkan-x64.zip`)
+/// and so no exact name is stable across releases. That is the one way this differs
+/// from `pick_whisper_asset`, whose asset names are fixed.
+///
+/// Vulkan before CPU: it works on this project's reference GPU (an RTX 4060) without
+/// the CUDA toolkit installed, which is the same default `scripts/fetch-llama-server.ps1`
+/// uses. A machine that cannot run the Vulkan build falls through to the CPU one rather
+/// than failing outright.
+///
+/// **Every entry must end in `-x64`.** `arm64` variants of each backend exist on the
+/// same release (`llama-b11099-bin-win-cpu-arm64.zip`), and a substring that stopped at
+/// `bin-win-cpu` would match whichever came first in the listing. The `cudart-` archives
+/// are the CUDA *runtime*, not a server, and match none of these.
+const LLAMA_ASSETS: &[&str] = &["bin-win-vulkan-x64", "bin-win-cpu-x64"];
+
+/// Choose a release **and** an asset for llama-server from GitHub's `/releases` listing.
+///
+/// v0.28.3. This is the bug `pick_whisper_asset`'s own doc comment predicted in v0.28:
+/// *"Asking for `/releases/latest` the way `download_llama_server` does would therefore
+/// find nothing at all, forever, with a confusing error."* It was written down, applied
+/// to whisper.cpp, and not applied here — and then llama.cpp started publishing semver
+/// releases carrying no Windows builds. `/releases/latest` returns the newest
+/// **non-prerelease**, so on 2026-09-22 it returned `v0.4.1`: one asset, nothing for
+/// Windows. The download failed on its first lookup for every user, having already
+/// created an empty `bin/llama` on the way.
+///
+/// Walking the listing newest-first finds `b11099` immediately, with 33 assets.
+///
+/// Pure over the API's JSON for the same reason the whisper one is: the selection rule
+/// is the part most likely to be quietly wrong, and it cannot be tested through a
+/// network call.
+pub(crate) fn pick_llama_asset(
+    releases: &serde_json::Value,
+    wanted: &[&str],
+) -> Option<(String, String, String)> {
+    let list = releases.as_array()?;
+    for rel in list {
+        let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
+        let Some(assets) = rel["assets"].as_array() else {
+            continue; // a release with no assets is not an error, it is just not ours
+        };
+        for want in wanted {
+            if let Some(a) = assets
+                .iter()
+                .find(|a| a["name"].as_str().is_some_and(|n| n.contains(want)))
+            {
+                let name = a["name"].as_str()?.to_string();
+                let url = a["browser_download_url"].as_str()?.to_string();
+                return Some((tag, name, url));
+            }
+        }
+    }
+    None
 }
 
 /// Extract `server_bin` and every `.dll` from `zip_path` into `dest`, flattened.
@@ -659,6 +713,94 @@ mod tests {
         assert!(dest.join(bin).exists());
         assert!(!dest.join("ggml-cpu-obsolete.dll").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    // ── v0.28.3: the llama picker ──────────────────────────────────────────────
+    //
+    // Pinned to what api.github.com actually returned on 2026-09-22, because the
+    // failure was not a bug in the matching — it was asking the wrong endpoint, and
+    // only the real shape shows that.
+
+    /// `/repos/ggml-org/llama.cpp/releases`, newest first, as published on
+    /// 2026-09-22: a semver tag carrying **no Windows build at all** sitting above the
+    /// nightly `b#####` tags that carry every real binary. `/releases/latest` returns
+    /// the first of these and nothing else.
+    fn llama_releases_as_published() -> serde_json::Value {
+        let asset = |n: &str| json!({
+            "name": n,
+            "browser_download_url": format!("https://example.invalid/{n}")
+        });
+        json!([
+            // The one that broke it: latest by GitHub's reckoning, useless to us.
+            { "tag_name": "v0.4.1", "assets": [asset("llama-v0.4.1-source.tar.gz")] },
+            {
+                "tag_name": "b11099",
+                "assets": [
+                    asset("cudart-llama-bin-win-cuda-12.4-x64.zip"),
+                    asset("llama-b11099-bin-win-cpu-arm64.zip"),
+                    asset("llama-b11099-bin-win-cpu-x64.zip"),
+                    asset("llama-b11099-bin-win-cuda-13.4-arm64.zip"),
+                    asset("llama-b11099-bin-win-vulkan-x64.zip"),
+                ]
+            },
+        ])
+    }
+
+    #[test]
+    fn v0_28_3_the_picker_walks_past_a_release_with_no_windows_build() {
+        let (tag, name, url) =
+            pick_llama_asset(&llama_releases_as_published(), LLAMA_ASSETS).unwrap();
+        assert_eq!(tag, "b11099", "v0.4.1 is newest and has nothing we can use");
+        assert_eq!(name, "llama-b11099-bin-win-vulkan-x64.zip");
+        assert!(url.ends_with("llama-b11099-bin-win-vulkan-x64.zip"));
+    }
+
+    /// Vulkan outranks CPU inside one release, and neither may be an arm64 build —
+    /// `llama-b11099-bin-win-cpu-arm64.zip` sorts before the x64 one in the listing.
+    #[test]
+    fn v0_28_3_the_picker_prefers_vulkan_and_never_takes_arm64() {
+        let (_, name, _) =
+            pick_llama_asset(&llama_releases_as_published(), LLAMA_ASSETS).unwrap();
+        assert!(name.contains("vulkan"), "{name}");
+        assert!(!name.contains("arm64"), "{name}");
+
+        // With Vulkan absent, the CPU x64 build is the fallback — still not arm64.
+        let cpu_only = json!([{
+            "tag_name": "b11099",
+            "assets": [
+                { "name": "llama-b11099-bin-win-cpu-arm64.zip", "browser_download_url": "https://example.invalid/a" },
+                { "name": "llama-b11099-bin-win-cpu-x64.zip", "browser_download_url": "https://example.invalid/b" },
+            ]
+        }]);
+        let (_, name, _) = pick_llama_asset(&cpu_only, LLAMA_ASSETS).unwrap();
+        assert_eq!(name, "llama-b11099-bin-win-cpu-x64.zip");
+    }
+
+    /// The CUDA *runtime* archive is not a server and must never be chosen — it is the
+    /// one asset whose name could plausibly be caught by a looser substring.
+    #[test]
+    fn v0_28_3_the_picker_never_takes_the_cuda_runtime() {
+        let cudart_only = json!([{
+            "tag_name": "b11099",
+            "assets": [
+                { "name": "cudart-llama-bin-win-cuda-12.4-x64.zip", "browser_download_url": "https://example.invalid/c" },
+            ]
+        }]);
+        assert!(pick_llama_asset(&cudart_only, LLAMA_ASSETS).is_none());
+    }
+
+    /// A release with no `assets` key at all is skipped, not treated as the end of the
+    /// listing — the old code read one release and gave up.
+    #[test]
+    fn v0_28_3_a_release_without_assets_is_skipped_not_fatal() {
+        let ragged = json!([
+            { "tag_name": "v0.4.1" },
+            { "tag_name": "b11099", "assets": [
+                { "name": "llama-b11099-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.invalid/v" }
+            ]},
+        ]);
+        let (tag, _, _) = pick_llama_asset(&ragged, LLAMA_ASSETS).unwrap();
+        assert_eq!(tag, "b11099");
     }
 
     /// The exact shape the API returned on 2026-09-17, trimmed to the fields the

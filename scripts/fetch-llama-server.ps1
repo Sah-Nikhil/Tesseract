@@ -14,8 +14,18 @@ $dest = Join-Path $PSScriptRoot "..\apps\desktop\src-tauri\resources\bin"
 New-Item -ItemType Directory -Force $dest | Out-Null
 
 $headers = @{ "User-Agent" = "tesseract-fetch" }
-Write-Host "Querying latest llama.cpp release…"
-$rel = Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" -Headers $headers
+# v0.28.3: /releases, not /releases/latest. llama.cpp publishes semver releases that
+# carry no Windows build at all (on 2026-09-22 "latest" was v0.4.1, one asset, nothing
+# for Windows), while every real binary lives on the nightly b##### tags below it. The
+# old call therefore found nothing, forever. Same fix as ai::download::pick_llama_asset;
+# the two are separate implementations of one rule, so change both or neither.
+Write-Host "Querying llama.cpp releases…"
+$rels = Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20" -Headers $headers
+$rel = $rels | Where-Object { $_.assets | Where-Object { $_.name -match "bin-win-$variant-x64" } } | Select-Object -First 1
+if (-not $rel) {
+  throw "No 'bin-win-$variant-x64' asset in the 20 most recent llama.cpp releases."
+}
+Write-Host "Using release $($rel.tag_name)"
 
 $asset = $rel.assets | Where-Object { $_.name -match "bin-win-$variant-x64" } | Select-Object -First 1
 if (-not $asset) {

@@ -3944,3 +3944,33 @@ UPDATE fails exactly the two that encode the collision.
 split refuses that Vault's poisoned flat `bin/` until both runtimes are re-downloaded, so no
 job there can drain whether or not retry works. The check is to re-download, retry, and watch
 the eight stranded jobs move.
+
+## v0.28.3 — the llama picker asked the wrong endpoint (2026-09-22, desktop)
+
+**Found by testing v0.28.2 on a dev build**, not by the suite: "Download all defaults" left
+`bin/whisper` with 23 files and `bin/llama` empty, and the missing-runtime banner never
+cleared.
+
+- [x] **`download_llama_server` walks `/releases` instead of asking `/releases/latest`.**
+  GitHub's `latest` is the newest *non-prerelease*, and llama.cpp now ships semver releases
+  carrying no Windows build at all — on 2026-09-22 that was `v0.4.1`, one asset, nothing for
+  Windows, while `b11099` below it had 33. The download failed on its first lookup for every
+  user, on every version with this code, after creating an empty `bin/llama` on the way.
+- [x] **`scripts/fetch-llama-server.ps1` fixed identically.** It is the fallback the error
+  banner points at, so both routes out of the failure were broken the same way.
+- [x] **The rule written down.** `pick_whisper_asset`'s doc comment predicted this exact
+  failure in v0.28 and named `download_llama_server` as the caller that had it — the aside
+  was written and the older caller left alone. A fix against one vendor's release habits
+  is not a fix until every caller sharing the habit is changed.
+
+### Verification
+
+Suite **461 cargo / 166 bun / 260 jest**; clippy clean. The four new tests are pinned to the
+API's real shape that day and proven non-vacuous by three distinct mutations: considering
+only the first release fails the walking tests, dropping the `-x64` anchors fails the arm64
+guard, and adding a CUDA backend to the wanted list fails the one keeping the `cudart-`
+runtime archive out.
+
+Checked against the **live API**: it selects `b11099`'s `llama-b11099-bin-win-vulkan-x64.zip`
+and that URL returns `HTTP 200`. **Not verified end to end** — nothing has watched the
+download finish, the banner clear, and the eight stranded jobs drain.
