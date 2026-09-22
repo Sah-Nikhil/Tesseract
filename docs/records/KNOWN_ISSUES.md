@@ -1725,3 +1725,60 @@ It reaps by exact executable path (`llama_server_path`), so a llama-server orpha
 flat `bin/` is no longer matched and survives until the machine restarts. Harmless by
 construction — the supervisor already falls back to an ephemeral port, so an orphan costs RAM
 and not a slot — and self-correcting, because nothing spawns from the flat directory any more.
+
+---
+
+## v0.28.2 — the retry that retried nothing (desktop, fixes bugs shipped in 0.12.0/0.12.1)
+
+Reported from a live Vault: *"the rerun the jobs we have in the setting is not really
+working for some reason."* It was not working at all, and had never worked on that Vault.
+
+🔴→✅ **Fixed here: `retry_failed`'s UPDATE rolled back against a partial unique index.**
+`idx_sync_jobs_dedup` is `(object_id, job_type) WHERE status = 'pending'` — **partial**, so
+it forbids two *pending* jobs for one object and says nothing about a `failed` row sitting
+beside them. `insert_job`'s `INSERT OR IGNORE` therefore enqueues a fresh pending job for an
+object whose previous attempt is still sitting failed, and the reporting Vault had four such
+pairs (failed rows last attempted 10:24–10:27, pending twins created at 12:44:50 and never
+attempted). The retry was one blanket statement:
+
+```sql
+UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'
+```
+
+Flipping a failed row into `pending` collides with its twin, so SQLite raised
+`UNIQUE constraint failed: sync_jobs.object_id, sync_jobs.job_type` and **rolled the entire
+statement back**. Zero jobs retried, on every press. Confirmed by running that exact UPDATE
+against a copy of the live database before changing anything. `retry_failed_on_launch` was
+broken identically, so v0.20.5's retry-once-per-launch had been dead there too — and it only
+`eprintln`s, so nothing recorded it.
+
+The fix runs both statements in one transaction: delete the redundant pending twin, then
+flip. **The failed row is the one kept**, because it carries `last_error` and ADR-0030
+requires the reason to survive the move back to `pending`; the twin has no history. The
+`object_id IS NOT NULL` guard matches the index exactly — vault-wide jobs (`purge_trash`,
+`name_cluster`) have a NULL `object_id`, which SQLite treats as distinct in a unique index,
+so they never collide and must not be deleted as though they had.
+
+**The rule worth keeping:** a partial index constrains only the rows inside its `WHERE`, and
+a statement that moves a row *into* that predicate must be written as though the index
+applies — because it does, at the destination.
+
+🔴→✅ **Fixed here: the failure was invisible.**
+`Settings.tsx`'s retry had `try/finally` and **no `catch`**, so the rejection went nowhere:
+the button spun, reset, and reported nothing. It now toasts the retried count on success and
+the error on failure. A command that returns a count must render the count, or "it did
+nothing" and "it did nothing visible" are indistinguishable from the outside.
+
+🔴→✅ **Fixed here: "Download all defaults (0 + server · 0 MB)".**
+On a Vault with every model already present and only the runtime binaries missing, the
+button offered zero things at zero megabytes — while the banner directly below it told the
+user to press that button. Two separate misreports in one label: `missingSizeMb` sums
+`missingDefaults` only, so neither runtime contributes a byte, and **whisper-server was never
+named at all** even though `downloadAllDefaults` fetches it and the comment above the flag
+asks for the two to be reported separately. The label now counts models and runtimes
+separately and prints a size only when one is known.
+
+🔍 **Not verified in the app.** The suite covers the retry transaction. Nothing has watched
+the button clear a real queue, because the reporting Vault also cannot resolve
+`llama-server.exe` at all (v0.28.1's directory split refuses its poisoned flat `bin/` until
+both runtimes are re-downloaded), so no job there can drain regardless of retry.
