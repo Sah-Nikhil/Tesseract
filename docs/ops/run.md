@@ -155,7 +155,11 @@ parking, which turns the presence signal into a lie.
 ### Cutting a release
 
 ```powershell
-bun run release --local <version>   # build here, tag here, publish by hand
+# --local takes NO version: it builds whatever `bun run bump` last committed.
+# Passing one is refused (v0.28.3) — it used to be silently ignored, so
+# `--local 0.12.3` built 0.12.2.
+bun run release --local             # signed installer + latest.json, publish by hand
+bun run release --local --android   # ...and the APK, built in WSL2 (20-40 min)
 bun run release --git   <version>   # push the tag, let CI build and publish
 bun run release --all   <version>   # local rehearsal first, then the CI cut
 ```

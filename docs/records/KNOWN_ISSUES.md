@@ -1871,3 +1871,43 @@ variables its own way; nothing keeps them in step but the comment in each file. 
 same two-copies-of-one-fact shape as `pick_llama_asset` and `fetch-llama-server.ps1` above,
 and it is accepted here for the same reason: one is PowerShell driving WSL, the other is TS,
 and there is no shared runtime to put the rule in.
+
+🔴→✅ **Also fixed here (v0.28.3): `bun run release --local` could not build the APK, and
+silently ignored a version argument.**
+
+Two separate gaps, both reported the same way — *"my older local setup used to run the WSL2
+underlying too so that I could get my apk release as well locally."* It did: that was
+`local-release.ps1`. The TS path never had it.
+
+`release.ts --local` called `release-android.ts` **natively**, which on Windows cannot work
+at all (CMake object-path limit, lightningcss). So `parseReleaseArgs` defaulted Android off
+on `win32`, and `--android` there forced an attempt at the impossible path — the flag meant
+"try the thing that never works". The WSL orchestration is not just gradle: it syncs the WSL
+repo from `origin/main`, asserts the version matches, installs with `--frozen-lockfile`
+(the long-lived WSL `node_modules` drifts, and `expoAutolinking` enumerates native modules
+from it), copies the keystore in, and refuses a debug-signed APK.
+
+That half is now `scripts/local-android.ps1`, extracted from `local-release.ps1` rather than
+reimplemented in TypeScript. **Both entry points call the one script.** A TS reimplementation
+would have been a third spelling of one rule, in a repo that has already paid for two today
+(`pick_llama_asset` vs `fetch-llama-server.ps1`; `loadSigningEnv` vs `local-release.ps1`).
+It dot-sources `release.secrets.ps1` itself, so no secret passes through the bun process.
+
+**It stays opt-in on Windows, and the reason changed.** It used to be off because it was
+impossible; it is now off because it costs 20-40 minutes against the desktop installer's
+~80 seconds, and a bare `bun run release --local` must not quietly become a forty-minute
+command. `--no-android` still skips it elsewhere.
+
+🔴→✅ **And: `--local` accepted a version and built a different one.**
+`bun run release --local 0.12.3` built **0.12.2** — the committed version — because only
+`--git`/`--all` parse a version argument. Nothing said so; the only clue was a compile line.
+`docs/ops/run.md` documented the wrong form (`bun run release --local <version>`), which is
+where the habit came from. It is refused now, and the error names both commands that would
+have worked (`bun run bump 0.12.3`, or `release --git 0.12.3`). **A release command that
+accepts a version and quietly cuts a different one is the worst available shape** — worse
+than one that refuses, and worse than one that has no opinion.
+
+🔍 **The WSL path is unverified.** The extraction is byte-for-byte the previous script's
+body and both files parse, but **no APK has been built through either entry point since**.
+That needs a real 20-40 minute run, and the check is an `apksigner` output naming your
+certificate rather than `CN=Android Debug`.

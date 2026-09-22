@@ -30,6 +30,35 @@ describe("v0_27 parseReleaseArgs", () => {
    * update to — a publishing mode that accepted it would produce a release no one can
    * receive (ADR-0018).
    */
+  /**
+   * The bug that prompted this: `bun run release --local 0.12.3` built **0.12.2**, the
+   * committed version, and said so only in a compile line nobody reads. A release
+   * command that accepts a version and quietly cuts a different one is the worst
+   * available shape, so it is refused and the error names the command that would work.
+   */
+  test("v0_28_3 --local refuses a version instead of silently ignoring it", () => {
+    expect(() => parseReleaseArgs(["--local", "0.12.3"], "win32")).toThrow(/--local takes no version/);
+    expect(() => parseReleaseArgs(["--local", "v0.12.3"], "win32")).toThrow(/bump 0\.12\.3/);
+    // The suggestion must be actionable, not just a complaint.
+    expect(() => parseReleaseArgs(["--local", "0.12.3"], "win32")).toThrow(/release --git 0\.12\.3/);
+    // A bare --local is still fine, and so are its own flags.
+    expect(parseReleaseArgs(["--local", "--no-android"], "win32")).toMatchObject({ mode: "local" });
+  });
+
+  /**
+   * v0.28.3 changed what `--android` *means* on Windows rather than when it applies.
+   * It used to force a native assembleRelease that cannot work here; it now hands off
+   * to WSL2 (scripts/local-android.ps1). It stays opt-in on Windows purely on cost —
+   * 20-40 minutes against the installer's ~80 seconds — so a bare --local must not
+   * quietly become a forty-minute command.
+   */
+  test("v0_28_3 --android is opt-in on Windows and default elsewhere", () => {
+    expect(parseReleaseArgs(["--local"], "win32")).toMatchObject({ android: false });
+    expect(parseReleaseArgs(["--local", "--android"], "win32")).toMatchObject({ android: true });
+    expect(parseReleaseArgs(["--local"], "linux")).toMatchObject({ android: true });
+    expect(parseReleaseArgs(["--local", "--no-android"], "linux")).toMatchObject({ android: false });
+  });
+
   test("v0_28_3 --unsigned is local-only", () => {
     expect(parseReleaseArgs(["--local", "--unsigned"], "win32")).toMatchObject({
       mode: "local",

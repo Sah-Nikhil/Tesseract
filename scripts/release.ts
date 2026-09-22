@@ -2,7 +2,7 @@
 /**
  * Cut a release, one of two ways.
  *
- *   bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android]
+ *   bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android] [--unsigned]
  *   bun run release --git <major.minor.patch>
  *   bun run release --all <major.minor.patch>
  *
@@ -12,11 +12,16 @@
  * tag. Windows only, and it does NOT produce a macOS build — nothing local can.
  *
  * `--local` builds into `releases/v{version}/` with checksum files and publishes
- * nothing: no push, no tag, so release.yml (tag-triggered) never fires. The
- * desktop installer always; the Android APK only where `assembleRelease` can
- * actually run, which is not the Windows host (docs/ops/git-release.md). Use
- * `scripts/local-release.ps1` when the build has to be signed for the updater and
- * the APK has to come out of WSL2 — this path is the unsigned one.
+ * nothing: no push, no tag, so release.yml (tag-triggered) never fires. It takes no
+ * version — it builds whatever is committed, and a version argument is refused rather
+ * than ignored (v0.28.3; `--local 0.12.3` used to quietly build 0.12.2).
+ *
+ * v0.28.3 closed the two gaps that made `scripts/local-release.ps1` the only real local
+ * path: this one now **signs** (loadSigningEnv reads release.secrets.ps1, so it writes
+ * the .sig and latest.json), and `--android` on Windows hands off to WSL2 through
+ * `scripts/local-android.ps1` instead of attempting a native build that cannot work.
+ * `--unsigned` opts out of signing for a smoke-test build. local-release.ps1 remains
+ * the one-command full local release and drives the same Android script.
  *
  * `--git` builds nothing here: it bumps, runs preflight, commits, pushes, waits
  * for CI to exist on that commit and then pushes the tag, which is what starts
@@ -42,7 +47,8 @@ try {
   args = parseReleaseArgs(process.argv.slice(2));
 } catch (e) {
   console.error((e as Error).message);
-  console.error("\n  bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android]");
+  console.error("\n  bun run release --local [--skip-preflight] [--allow-debug-signing] [--android|--no-android] [--unsigned]");
+  console.error("      (--local takes no version: it builds what is committed. --android uses WSL2 on Windows.)");
   console.error("  bun run release --git <major.minor.patch>");
   console.error("  bun run release --all <major.minor.patch>   (--git plus a signed local build first)");
   process.exit(1);
@@ -59,6 +65,15 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
   // just proved green.
   preflight(args.skipPreflight);
 
+  // Read before anything builds: the Android hand-off below needs it too. It comes from
+  // the committed version files and never from an argument — `--local` takes no version
+  // (parseReleaseArgs refuses one), because the artifact must match what is committed.
+  const version = (
+    JSON.parse(readFileSync(join(ROOT, "apps/desktop/src-tauri/tauri.conf.json"), "utf-8")) as {
+      version: string;
+    }
+  ).version;
+
   console.log("\n=== Desktop ===\n");
   const desktopCode = runInherit(
     [
@@ -73,43 +88,72 @@ function local(args: Extract<ReleaseArgs, { mode: "local" }>) {
 
   if (args.android) {
     console.log("\n=== Android ===\n");
-    const androidCode = runInherit(
-      [
-        "bun",
-        "scripts/release-android.ts",
-        "--skip-preflight",
-        ...(args.allowDebugSigning ? ["--allow-debug-signing"] : []),
-      ],
-      ROOT,
-    );
+    // v0.28.3: on Windows this hands off to WSL2 rather than running assembleRelease
+    // here, because here it *cannot* run — the CMake object-path limit and lightningcss
+    // both wall it, with no local workaround. Until now `--android` on Windows forced an
+    // attempt at that impossible path, so the flag effectively meant "try the thing that
+    // never works". It now means "build the APK", and the host decides how.
+    //
+    // The orchestration is local-android.ps1, not a second copy in TS: it syncs the WSL
+    // repo from origin/main, installs with --frozen-lockfile, copies the keystore in and
+    // refuses a debug-signed result. local-release.ps1 calls the same script. A third
+    // spelling of one rule is exactly what this repo has twice paid for.
+    //
+    // It reads release.secrets.ps1 itself, so no secret passes through this process.
+    const viaWsl = process.platform === "win32";
+    const androidCode = viaWsl
+      ? runInherit(
+          [
+            "pwsh",
+            "-NoProfile",
+            "-File",
+            join(ROOT, "scripts", "local-android.ps1"),
+            "-Version",
+            version,
+            "-ReleaseDir",
+            join(ROOT, "releases", `v${version}`),
+          ],
+          ROOT,
+        )
+      : runInherit(
+          [
+            "bun",
+            "scripts/release-android.ts",
+            "--skip-preflight",
+            ...(args.allowDebugSigning ? ["--allow-debug-signing"] : []),
+          ],
+          ROOT,
+        );
     if (androidCode !== 0) process.exit(androidCode);
-  }
-
-  const version = (
-    JSON.parse(readFileSync(join(ROOT, "apps/desktop/src-tauri/tauri.conf.json"), "utf-8")) as {
-      version: string;
+    if (viaWsl && args.allowDebugSigning) {
+      // Said out loud rather than silently dropped: the WSL script verifies signing
+      // itself (exit 12), and that refusal is the only thing between a local build and
+      // an APK that cannot be installed over any copy already out there.
+      console.log("\nNote: --allow-debug-signing does not apply on the WSL2 path — it verifies signing itself.");
     }
-  ).version;
+  }
 
   const androidLines = args.android
     ? `  Tesseract_${version}_android.apk    +  SHA256SUMS-android.txt`
-    : `  (no APK — Android was skipped: a Windows host cannot run assembleRelease.
-   Build it in WSL2 with 'bun run release --local --android', or use
-   scripts/local-release.ps1, which drives WSL2 for you. See docs/ops/git-release.md.)`;
+    : `  (no APK — Android was skipped. On Windows 'bun run release --local --android'
+   builds it in WSL2 (scripts/local-android.ps1, 20-40 min); scripts/local-release.ps1
+   does the same as part of a full local release. See docs/ops/git-release.md.)`;
 
   console.log(`
 === Built into releases/v${version}/ ===
 
-  Tesseract_${version}_x64-setup.exe  +  SHA256SUMS.txt
+  Tesseract_${version}_x64-setup.exe  +  SHA256SUMS.txt${args.unsigned ? "" : "  +  .sig  +  latest.json"}
 ${androidLines}
 
 Nothing was pushed and no tag was written, so release.yml never runs. Publish by
 hand with 'gh release create' when you are ready, or cut a CI release instead with
 'bun run release --git ${version}'.
 
-No latest.json here: the updater manifest needs the installer's minisign .sig,
-which this unsigned build does not produce. scripts/local-release.ps1 is the
-signed local path (ADR-0018).
+${args.unsigned
+    ? `No latest.json: --unsigned writes no .sig, and the updater manifest is built from
+it — so this installer is a manual download only (ADR-0018).`
+    : `latest.json and the .sig are in releases/v${version}/, so this build can be
+published as an update (ADR-0018). Android is the one piece a Windows host cannot make.`}
 
 === Smoke-test checklist (docs/plans/v1.0-polish.md §5.5) ===
 

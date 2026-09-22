@@ -3974,3 +3974,31 @@ runtime archive out.
 Checked against the **live API**: it selects `b11099`'s `llama-b11099-bin-win-vulkan-x64.zip`
 and that URL returns `HTTP 200`. **Not verified end to end** — nothing has watched the
 download finish, the banner clear, and the eight stranded jobs drain.
+
+## v0.28.3 (cont.) — the local release grows the two halves it was missing (2026-09-22, repo)
+
+Prompted by cutting 0.12.2 by hand and finding `bun run release --local` could neither sign
+nor build an APK — the two things `local-release.ps1` existed to do.
+
+- [x] **It signs.** `loadSigningEnv` reads `TAURI_SIGNING_PRIVATE_KEY` from the environment
+  (CI's source) or dot-sources `release.secrets.ps1`, and the check runs *before* the build
+  rather than surfacing sixty seconds after a successful compile.
+- [x] **It writes the `.sig` and `latest.json`.** `release-desktop.ts` copied neither, which
+  was invisible while it could not sign — `local_release.md` §2 even says so in a heading.
+  Without `latest.json` nothing can update (ADR-0018).
+- [x] **`--android` on Windows builds in WSL2.** The orchestration moved to
+  `scripts/local-android.ps1`, called by both `local-release.ps1` and `release.ts`. One
+  implementation, two entry points. Still opt-in on Windows — now on cost (20-40 min vs
+  ~80s), not on impossibility.
+- [x] **`--local` refuses a version.** It used to ignore one: `--local 0.12.3` built 0.12.2.
+  `docs/ops/run.md` documented that wrong form, and is corrected.
+
+### Verification
+
+Suite **461 cargo / 167 bun / 260 jest**; typecheck, lint, tokens, brand green. Both
+PowerShell scripts parse. The new arg tests are non-vacuous: removing the stray-version
+guard fails the refusal test, and making Android default-on on Windows fails the opt-in test.
+`bun run release --local 0.12.3` was run and now errors with both working alternatives.
+
+**The WSL path itself is unverified** — no APK has been built through either entry point
+since the extraction. That is a 20-40 minute run ending in an `apksigner` check.

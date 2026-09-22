@@ -5,7 +5,7 @@
 //
 // Usage: bun run release:desktop [--skip-preflight]
 
-import { readFileSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, runInherit, preflight, writeChecksum, loadSigningEnv } from "./lib/release-utils";
 
@@ -79,3 +79,41 @@ const hash = writeChecksum(dest, join(releaseDir, "SHA256SUMS.txt"), destName);
 console.log(`\nDesktop installer ready: releases/v${version}/${destName}`);
 console.log(`SHA-256: ${hash}`);
 console.log(`  recorded in releases/v${version}/SHA256SUMS.txt`);
+
+// v0.28.3: the `.sig` and `latest.json`, which this script never produced for a reason
+// that has now gone away — it could not sign, so there was never a signature to copy,
+// and `docs/ops/local_release.md` §2 says exactly that in a heading ("Grab the signature
+// file — `release:desktop` does not copy it"). With signing wired in, the omission became
+// the visible gap instead: a signed build landing in `releases/` as a bare .exe, beside a
+// v0.11.0 folder holding the full set.
+//
+// **Without latest.json nothing can update.** The installer on its own is a manual
+// download; latest.json is the whole updater contract (ADR-0018). The shape mirrors
+// local-release.ps1's exactly — same fields, same URL pattern — because the two write
+// the same file for the same consumer, and a third spelling of it would be a third thing
+// to keep in step.
+const sigName = `${destName}.sig`;
+const sigSrc = join(nsisDir, sigName);
+if (signing && existsSync(sigSrc)) {
+  copyFileSync(sigSrc, join(releaseDir, sigName));
+  const manifest = {
+    version,
+    pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    platforms: {
+      "windows-x86_64": {
+        signature: readFileSync(sigSrc, "utf-8").trim(),
+        url: `https://github.com/Sah-Nikhil/tesseract/releases/download/v${version}/${destName}`,
+      },
+    },
+  };
+  writeFileSync(join(releaseDir, "latest.json"), `${JSON.stringify(manifest, null, 2)}
+`);
+  console.log(`  signature + latest.json written (updater manifest, ADR-0018)`);
+} else if (!signing) {
+  console.log(`  no .sig and no latest.json — this was an --unsigned build`);
+} else {
+  console.error(`
+Expected ${sigName} in ${nsisDir}, but it is not there.`);
+  console.error(`The build was signed, so this is a bug rather than a missing key.`);
+  process.exit(1);
+}

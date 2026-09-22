@@ -55,6 +55,21 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
   const modes = [local, git, all].filter(Boolean).length;
   if (modes !== 1) throw new Error("Pass exactly one of --local, --git <version> or --all <version>.");
 
+  // v0.28.3: refused, not ignored. `bun run release --local 0.12.3` silently built
+  // 0.12.2 — the committed version — because only --git/--all read a version argument.
+  // A release command that accepts a version and quietly cuts a different one is the
+  // worst shape available, so a bare version beside --local is now an error naming the
+  // command that would have worked.
+  if (local) {
+    const stray = argv.find((a) => /^v?\d+\.\d+\.\d+$/.test(a));
+    if (stray) {
+      throw new Error(
+        `--local takes no version (got "${stray}"): it builds whatever is committed. ` +
+          `Run 'bun run bump ${stray.replace(/^v/, "")}' first, or use 'bun run release --git ${stray.replace(/^v/, "")}'.`,
+      );
+    }
+  }
+
   const skipPreflight = argv.includes("--skip-preflight");
   const allowDebugSigning = argv.includes("--allow-debug-signing");
   const unsigned = argv.includes("--unsigned");
@@ -64,16 +79,20 @@ export function parseReleaseArgs(argv: string[], platform: string = process.plat
 
   if (local) {
     /*
-      Off by default on Windows, and this is not caution: a local Windows
-      `assembleRelease` is *known impossible* — the CMake object-path limit and
-      lightningcss both wall it, with no local workaround (docs/ops/git-release.md, "Why
-      Android builds on CI"). The old `release-all.ts` ran it unconditionally and
-      so could only ever fail on the machine it was written for. WSL2 and CI both
-      report a non-Windows platform, and inside WSL2 this is exactly the right
-      command — which is what `local-release.ps1` invokes.
+      Still off by default on Windows, but for a different reason than before, and the
+      difference matters. It used to be off because a native `assembleRelease` here is
+      *impossible* (CMake object-path limit, lightningcss — docs/ops/git-release.md, "Why
+      Android builds on CI"), so `--android` on Windows forced an attempt at something
+      that could only fail.
 
-      `--android` forces the attempt anyway, so the wall can be re-tested without
-      editing this file.
+      v0.28.3: `--android` on Windows now hands off to WSL2 via `scripts/local-android.ps1`,
+      the same script `local-release.ps1` drives, so the flag finally does what it says.
+      It stays opt-in only because of cost, not capability: the WSL build takes 20-40
+      minutes against the desktop installer's ~80 seconds, and a bare
+      `bun run release --local` should not silently become a forty-minute command.
+
+      Elsewhere (WSL2, CI, Linux) it stays on by default — there, this is simply the
+      right command to run.
     */
     const android = forceAndroid || (!refuseAndroid && platform !== "win32");
     return { mode: "local", skipPreflight, allowDebugSigning, android, unsigned };

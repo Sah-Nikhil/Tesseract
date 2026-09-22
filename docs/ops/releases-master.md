@@ -88,7 +88,13 @@ Two consequences worth holding onto:
 - `git push origin main` (needed even locally — WSL's Android build fetches this commit)
 - **Do not** create/push a `v<version>` tag — `release.yml` only triggers on `push: tags: ["v*"]`, so skipping the tag push is the entire "CI off" switch
 - Confirm `scripts/release.secrets.ps1` is filled in
-- `.\scripts\local-release.ps1 -Version <version>`
+- `.\scripts\local-release.ps1 -Version <version>` — **or**, since v0.28.3,
+  `bun run release --local --android`, which now does the same two things this script
+  was previously the only way to get: it signs the installer (so `.sig` + `latest.json`
+  land in `releases/`) and builds the APK in WSL2 via `scripts/local-android.ps1`, the
+  same script `local-release.ps1` drives. Drop `--android` for the installer alone
+  (~80s against 20-40 minutes). Note **`--local` takes no version** — it builds what the
+  bump above committed, and a version argument is an error rather than being ignored
 - Run the `docs/ops/local_release.md` §6 verification checklist
 - `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --generate-notes` (CI's auto-publish never ran, so this step is still manual)
 - Optional: `cd apps/mobile && bunx eas-cli update --branch production --platform android --message "v<version>"` (CI's `publish-ota` job also never ran)
