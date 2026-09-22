@@ -1840,3 +1840,34 @@ ggml) instead of being reported missing.
 the live API — it selects `b11099`'s Vulkan x64 zip and that URL returns `HTTP 200` — but
 **nothing has watched the download complete and the banner clear.** That needs a real fetch
 of a few hundred MB into `bin/llama`, and then the eight stranded jobs draining.
+
+🔴→✅ **Also fixed here: `bun run release --local` could not sign anything.**
+Hit while trying to cut 0.12.2. The updater key lives in `scripts/release.secrets.ps1`,
+which is PowerShell, and **only `local-release.ps1` ever read it** — it sets
+`TAURI_SIGNING_PRIVATE_KEY` and `..._PASSWORD` at its line 48 and clears them at 57. The TS
+path (`release.ts --local` → `release-desktop.ts` → `tauri build`) set no environment at
+all, so Tauri found the public key in `tauri.conf.json`, no private key, and stopped with
+*"A public key has been found, but no private key"* — **after** writing the NSIS bundle,
+i.e. a full compile later. Since `docs/ops/releases-master.md` mode A names
+`bun run release --local` as the wrapper, the one documented one-command path was the one
+that could not produce a publishable build.
+
+`loadSigningEnv()` resolves it from the environment first — that is how `release.yml`
+supplies it, and a file on a developer's disk must never silently override what CI was told
+to use — then falls back to dot-sourcing the secrets file through `pwsh`. It dot-sources
+rather than parsing, because the file is PowerShell and its values may use `$PSScriptRoot`,
+so a regex over the text would be a second, worse implementation of PowerShell. A probe that
+fails leaves a path that does not exist, which the `existsSync` guard rejects, so a broken
+secrets file degrades to "no key" rather than to garbage in the environment.
+
+Two properties worth keeping: the check runs **before** the build rather than being
+discovered by it, and `--unsigned` exists for a deliberate smoke-test build. `--unsigned` is
+refused by `--git` and `--all` for the same reason `--allow-debug-signing` is — with no
+`.sig` there is no `latest.json`, so a publishing mode that accepted it would produce a
+release nobody could receive (ADR-0018).
+
+**The two implementations remain separate.** `local-release.ps1` still sets the same two
+variables its own way; nothing keeps them in step but the comment in each file. That is the
+same two-copies-of-one-fact shape as `pick_llama_asset` and `fetch-llama-server.ps1` above,
+and it is accepted here for the same reason: one is PowerShell driving WSL, the other is TS,
+and there is no shared runtime to put the rule in.

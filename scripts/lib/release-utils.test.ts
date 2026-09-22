@@ -12,13 +12,31 @@ describe("v0_27 parseReleaseArgs", () => {
       skipPreflight: false,
       allowDebugSigning: false,
       android: true,
+      unsigned: false,
     });
     expect(parseReleaseArgs(["--local", "--skip-preflight", "--allow-debug-signing"], "linux")).toEqual({
       mode: "local",
       skipPreflight: true,
       allowDebugSigning: true,
       android: true,
+      unsigned: false,
     });
+  });
+
+  /**
+   * v0.28.3. `--unsigned` is the escape hatch for a smoke-test build on a machine with
+   * no updater key. It is local-only for the same reason `--allow-debug-signing` is:
+   * without a `.sig` there is no `latest.json`, so nothing an installed copy could ever
+   * update to — a publishing mode that accepted it would produce a release no one can
+   * receive (ADR-0018).
+   */
+  test("v0_28_3 --unsigned is local-only", () => {
+    expect(parseReleaseArgs(["--local", "--unsigned"], "win32")).toMatchObject({
+      mode: "local",
+      unsigned: true,
+    });
+    expect(() => parseReleaseArgs(["--git", "0.12.3", "--unsigned"], "win32")).toThrow(/local-only/);
+    expect(() => parseReleaseArgs(["--all", "0.12.3", "--unsigned"], "win32")).toThrow(/local-only/);
   });
 
   /**
