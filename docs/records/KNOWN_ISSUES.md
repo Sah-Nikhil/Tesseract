@@ -244,7 +244,7 @@ First time a full signed **release** build (`assembleRelease` / GitHub Actions `
 |---|---|---|
 | **`@10play/tentap-editor@0.7.4` Kotlin won't compile against RN 0.85.3** | ✅ Fixed — the real blocker | Expo 56 pins `react-native@0.85.3`; tentap 0.7.4 predates it. `TenTapViewManager.kt` calls `UIManagerModule.onBatchComplete()` (removed in RN 0.85) and its `newarch` spec imports codegen classes (`TenTapViewManagerDelegate`/`Interface`) that RN 0.85's codegen no longer emits from tentap's old spec — the four `set*` "overrides nothing" errors all cascade from that. **Not** patchable app-side (can't hand-write RN codegen output). Fixed by upgrading to **`@10play/tentap-editor@1.0.1`** (newest stable), which is new-arch-only and collapses the whole ViewManager to a single Fabric `TenTapPackage.kt` — no `onBatchComplete`, no stale delegate spec. Verified: module Kotlin compiles clean, mobile typecheck green, 39/39 jest pass, public API (`RichText`/`TenTapStartKit`/`useEditorBridge`) unchanged so no app-code edits. **Side benefit:** tentap 1.0.1 bundles tiptap **v3** (0.7.4 was v2), so mobile's editor now matches desktop's direct tiptap-v3 dep — the two apps are no longer split across tiptap majors for the shared Tiptap-JSON note format. **NOT verified:** tiptap-v3 editor runtime behavior on a real device (render/edit/wikilink read-only fallback) — needs a phone. |
 | **Windows local `assembleRelease`: `ninja: manifest 'build.ninja' still dirty` (CMAKE_OBJECT_PATH_MAX)** | ⚠️ Windows-only, **not actually worked around**; absent on Linux CI | Repo root (`C:\Programming\SELF\01MonoRepos\tesseract`) + bun's `.bun/<pkg>@<ver>+<hash>/node_modules/...` layout pushes native object-file paths past CMake's 250-char limit (react-native-worklets/op-sqlite/screens/siteed-audio-studio/llama.rn `.cxx`). The documented `subst T: C:\Programming\SELF\01MonoRepos` + `cd T:\tesseract` workaround was **re-tested in v0.15.3's Android-signing verification and does not actually fix it**: Gradle/the JVM appears to resolve the `subst`'d drive back to its real underlying path before generating CMake's object paths — `ninja: manifest 'build.ninja' still dirty` recurs identically, still showing `C:\Programming\...` paths in the ninja invocation, even when built from `T:\tesseract`. GitHub Actions' `build-mobile` runs on `ubuntu-latest`, where this cannot occur at all; treat the `subst` line above as disproven rather than a real local escape hatch. **CI is no longer the only path, though — WSL2 works: see § "Local Android builds via WSL2" below.** |
-| **Windows local Metro bundle: `global.css` lightningcss deserialize error** | ⚠️ Windows-only, unresolved locally; absent on Linux CI | `react-native-css@3.0.7`→`lightningcss@1.32.0` throws `failed to deserialize; expected an object-like struct named Specifier, found ()` on the (valid Tailwind-v4) `src/global.css` — a lightningcss native-binary/JS mismatch under bun's `.bun` store on Windows. Confirmed Windows-specific: the EAS/Linux build (§v0.12) got past JS bundling fine. Not fixed locally (no need — Android releases build on Linux CI). Revisit only if a local Windows APK build is ever required. |
+| **Windows local Metro bundle: `global.css` lightningcss deserialize error** | ✅ **Gone as of 2026-09-23 — re-test before believing this row.** `bunx expo export --platform android` ran clean on Windows from a worktree with junctioned `node_modules`, producing a 7.6 MB Hermes bundle. **`react-native-css` is still exactly 3.0.7**, the version named below, so the fix is not there: the installed `lightningcss` is **1.30.1**, not the 1.32.0 this row blames. That inverts the practical conclusion — **local Metro works on this host**, so `expo start` and a debug build's hot reload are available without WSL, and only the *native* compile below still needs it. Original diagnosis, kept because the failure will recur if lightningcss moves again: | `react-native-css@3.0.7`→`lightningcss@1.32.0` throws `failed to deserialize; expected an object-like struct named Specifier, found ()` on the (valid Tailwind-v4) `src/global.css` — a lightningcss native-binary/JS mismatch under bun's `.bun` store on Windows. Confirmed Windows-specific: the EAS/Linux build (§v0.12) got past JS bundling fine. Not fixed locally (no need — Android releases build on Linux CI). Revisit only if a local Windows APK build is ever required. |
 | **`release.yml` publish is gated on BOTH builds — a mobile failure blocks desktop too** | ⚪ By design, noted | `publish` is `needs: [build-desktop, build-mobile]`, so nothing publishes unless both succeed (self-protecting: a broken APK can't ship a half-release). Trade-off: a healthy desktop installer won't publish while mobile is red. Fall back to `gh release create v<x> releases/v<x>/*.exe --generate-notes` for a desktop-only cut if needed. |
 | **versionCode reset 13000 → 1000 on the 0.13.0 → 0.1.0 renumber** | ⚪ Safe — nothing had shipped | The `bump` script derives versionCode from the semver (0.13.0→13000, 0.1.0→1000), so the renumber is a *decrease*. Android requires monotonically-increasing versionCode across installs, but no 0.13.0 APK was ever published or sideloaded, so there's nothing to conflict with. First real install is 0.1.0 (1000); go up from here. |
 | **Full `assembleRelease` end-to-end (JS bundle → sign → package) unproven on CI** | 🔍 Open — verify on first tagged run | Every prior CI run died at the tentap Kotlin step (early). With that fixed, the later steps — Metro JS bundle on Linux, keystore signing from Actions secrets, APK packaging — should work but have never actually executed. The v0.1.0 tag push is the first run expected to reach `app-release.apk`. Watch `build-mobile` end-to-end. |
@@ -1911,3 +1911,120 @@ than one that refuses, and worse than one that has no opinion.
 body and both files parse, but **no APK has been built through either entry point since**.
 That needs a real 20-40 minute run, and the check is an `apksigner` output naming your
 certificate rather than `CN=Android Debug`.
+
+## v0.30 — An empty feed says why it is empty (2026-09-22)
+
+**Two fixture bugs, both found by photographing a surface rather than by any test.**
+`apps/desktop/src/mock/vault.ts`'s `QUEUE_ROWS` and `FAILED_JOBS` used `caption_image` and
+`summarize` as `jobType` values. **Neither is legal** — migration 0018's CHECK lists
+`caption` and `title_summary` — so the Background work panel rendered both through
+`jobLabel`'s unknown-type fallback and printed raw snake_case identifiers next to properly
+labelled neighbours. The fallback behaved exactly as its doc comment promises ("should look
+obviously unfinished, not plausible"); the fixture was describing a queue SQLite would
+reject. Separately, `surfaces.spec.ts`'s "an empty Vault" emptied `failed_jobs` but not
+`queue_summary`, so the empty-Vault screenshot showed a pill claiming three jobs in progress.
+Both fixed. **The rule: a fixture is only checked against the schema by something that looks
+at it.** Nothing in `bun run test` reads `mock/vault.ts`, and nothing will.
+
+**The light-theme visual test rendered dark from the day it was added until 2026-09-22, and
+is fixed.** `board.spec.ts`'s `test.use({ theme: "light" })` wrote the `tesseract-theme`
+localStorage key before load, as the fixture intended — but that key is only the **no-flash
+mirror**. `config.json` is the source of truth, and `App.tsx:124` re-applies it the moment
+`get_settings` resolves; its own comment says so ("once settings resolve, config wins over a
+stale mirror"). `mock/vault.ts` hardcoded `theme: "dark"`, so the mirror said light, the
+mocked config said dark, and dark won one frame after boot. `board-inbox-light.png` was a
+picture of the dark UI for its whole life. `mock/tauri.ts` now seeds `settings` from the same
+localStorage key, which is what a real Vault looks like: `applyThemePref` writes the mirror
+and `Settings.tsx` writes config in one action, so a spec setting one and not the other was
+describing a machine that cannot exist.
+
+**Why nothing caught it, which is the part worth keeping.** The baselines are gitignored, so
+`toHaveScreenshot` writes rather than compares — a wrong-theme screenshot is a **pass**, every
+run, forever. The fix is not more screenshots: the light test now **asserts** before it
+photographs (no `.dark` class on `<html>`, `--background` lightness above 0.5, and the rail's
+computed background equal to `body`'s). **In a suite whose baselines are gitignored, anything
+that must be true needs an `expect`, not a picture.** A picture is a thing to look at; only an
+assertion can fail. Two consequences: light mode had **zero** coverage until this phase, so a
+token reading badly on a light ground would have shipped unseen; and the same "pass forever"
+hole applies to every other shot in the suite that has no assertion beside it.
+
+*A note on the colour check.* The first version parsed `getComputedStyle(nav).backgroundColor`
+with an `rgb()` regex, matched nothing, and asserted on an empty array — Chromium does not
+serialise a computed colour from an `oklch()` token in that form. It compares the rail against
+`body` instead, which needs no parser and states the real invariant.
+
+**A defect the narrow panel exposed, fixed in this phase.** `JobQueueView`'s failed row put
+the job type, the Object title and the failure timestamp on one flex line. At the Settings
+page's width that was fine; at the panel's 280px the title collapsed to `W…` — the one field
+that identifies *which* Object failed was the one that gave way, because it was the only
+flexible item in the row. It has its own line now. **The general shape: a row whose flexible
+child is its most important one degrades worst exactly where space is tightest**, and moving
+a component to a narrower home is when that surfaces.
+
+🔍 **A sub-poll drain can still pass unseen, and that is accepted.** With `invalidateQueueViews`
+wired into both Sync paths the pill now reacts when a Sync *finishes*, but it is still a 5s
+poll in between. A drain that starts and completes entirely between two polls, on a vault small
+enough for that, renders nothing at all — the work happened and the pill never spoke. In
+practice Sync's step 10 enqueues an `insight_scan` that outlives the call, so there is almost
+always something pending immediately afterwards for the invalidated refetch to find. Closing
+the remaining hole properly needs a push from Rust — a `jobs-changed` event beside the existing
+`tesseract://jobs-failed` — which is new Rust and outside what v0.30 scoped. **The honest
+statement is that the pill reports the queue's state at up to 5s resolution, not every
+transition through it.**
+
+**The failed-jobs toast never deep-linked to the queue, even before it was deleted.** The
+v0.30 plan described repointing `reset({ kind: "settings", page: … })`; no such call existed.
+`App.tsx`'s toast action was `setStack([{ kind: "settings" }])` with no page, landing on
+Appearance and leaving the user to find the queue — the exact trip the action exists to save.
+Grep found **zero** `page: "queue"` construction sites repo-wide, so D3's "dangling deep link"
+risk was smaller than the plan feared and the real defect was a different one.
+
+## v0.30.1 (mobile) — `Surface` dropped every `className` it was given
+
+**Symptom.** `/transcription-queue` drew each waiting memo as an empty rounded card with a
+drag handle flush against its left edge and nothing else — no title, no status, no capture
+time, no actions button, and no gap between cards. The header above it correctly said
+"2 waiting", so the queue itself was working; the screen whose only job is to say *what* is
+waiting said nothing. Reported from a phone screenshot, 2026-09-23.
+
+**Cause, and it is two bugs stacked.**
+
+1. `components/ui/surface.tsx` passed its caller's `className` to a `LinearGradient`
+   imported straight from `expo-linear-gradient`. `metro.config.js` sets
+   `globalClassNamePolyfill: false` — react-native-css is opt-in per component — so the
+   class list was **dropped with no error, no warning and no style**. This is `Surface`'s
+   *default* branch; `sunken` and `edgeless` each render a `@/tw` View and were always
+   correct, which is why nothing built on top of it ever looked wrong enough to chase.
+2. Even delivered, those classes were on the wrong element. `Surface`'s `className` styles
+   its outer box, and the children render in the fill view two levels down — so
+   `flex-row items-center px-3` could never lay the row out. The children therefore fell
+   back to a column, and in a column `flex-1` is `flex-basis: 0` on the **height**: the
+   text block measured zero and was clipped by the fill view's `overflow: hidden`. Title,
+   status and reason were all present in the tree the whole time.
+
+**Blast radius was five callers, not one.** Browse, Notes and Search pass `mx-4 mb-3 mt-1`
+to the card wrapping their list and the memo screen passes `mb-6`; all four have been
+drawing flush to the screen edge since v0.24 and nobody noticed, because a card with no
+gutter still looks like a card. Only the queue row passed layout, and only the queue row
+looked broken.
+
+**Fix.** `LinearGradient` became the tenth `@/tw` wrapper, which is the right fix rather
+than moving the class to `style`: the registry is the documented seam and `Surface` needs
+the class to be a class. The queue row moved its layout to a `View` inside the surface —
+the pattern `group.tsx` and the Timeline card already use — and `SurfaceProps.className`
+now documents that it styles the outer box only.
+
+**Why nothing caught it.** Neither `tsc` nor eslint can see a dropped `className`: the prop
+is declared, accepted and ignored. The mobile suite has no renderer, by policy. So the
+enforcement added here is static — `scripts/lib/mobile-classname-registry.test.ts` walks
+every `.tsx` under `apps/mobile/src` and fails if a `className` reaches a component
+imported from a third-party module. It is proven non-vacuous against the shipped line.
+
+**The generalisable rule, and this repo has now paid for it twice** (v0.19.4's
+`KeyboardAvoidingView` losing `flex: 1` and pushing the composer off-screen for two
+releases, and this): **a convention that lives only in a CLAUDE.md is enforced by whoever
+last read it.** If a mistake is silent — no error, no warning, no visible failure at the
+call site — writing it down is not a control. The control is a test.
+
+🔍 **Unverified on hardware.** No APK has been built from this branch. See
+`docs/records/mobile_test.md` § v0.30.1.

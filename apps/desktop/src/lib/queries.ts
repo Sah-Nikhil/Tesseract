@@ -293,6 +293,47 @@ export const useFailedJobsCount = () =>
   });
 
 /**
+ * v0.30: the queue's two readouts, as hooks.
+ *
+ * Both were inline `useQuery` calls inside Settings' Job queue page. That page is gone
+ * (D3) and two surfaces now read them — the Background work panel on Insights and the
+ * Inbox pill — so the key, the fetcher and the cadence live in one place instead of
+ * being retyped at each call site.
+ *
+ * No new command (D8): `queue_summary` and `failed_jobs` are what the Settings page
+ * already called. The 5s cadence is the one it used, and it is the *drain* cadence,
+ * deliberately distinct from the 30s badge polls above — those need a number to be
+ * roughly right, a panel you are watching while jobs move has to keep up with them.
+ */
+export const useQueueSummary = () =>
+  useQuery({ queryKey: ["queueSummary"], queryFn: api.queueSummary, refetchInterval: 5000 });
+
+export const useFailedJobs = () =>
+  useQuery({ queryKey: ["failedJobs"], queryFn: api.failedJobs, refetchInterval: 5000 });
+
+/**
+ * v0.30: every queue readout, invalidated together — the pill, the panel and the rail
+ * badge, which are three views of two queries.
+ *
+ * **Call this wherever Sync finishes.** `run_sync` is the app's single biggest producer
+ * *and* consumer of `sync_jobs`: step 1 drains every pending job inside the call, and
+ * step 10 enqueues an `insight_scan` that outlives it. Neither `invalidateObjectViews`
+ * nor the `tray-sync-finished` handler touched the queue keys, so the surface reporting
+ * queue state was deaf to the one action that changes it most — the Sync toast could
+ * say "3 still waiting to be embedded" while the pill beside it showed nothing, for up
+ * to a full poll interval.
+ *
+ * Deliberately **not** folded into `invalidateObjectViews`: that runs on every pin
+ * toggle, rename and drag, none of which touch `sync_jobs`, and a queue readout is one
+ * of the few things in this app that is genuinely allowed to lag a local edit.
+ */
+export const invalidateQueueViews = (qc: QueryClient) => {
+  void qc.invalidateQueries({ queryKey: ["queueSummary"] });
+  void qc.invalidateQueries({ queryKey: ["failedJobs"] });
+  void qc.invalidateQueries({ queryKey: ["failedJobsCount"] });
+};
+
+/**
  * v0.20.5: the failed jobs belonging to one Object — the Inspector's warning row.
  *
  * Its own query rather than a filter over `useFailedJobsCount`, because the Inspector

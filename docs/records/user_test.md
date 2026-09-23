@@ -2464,3 +2464,61 @@ is that an unsupported codec fails *by name* rather than producing silence.
 
 Whether the **age window** is the right number. Six hours is a heuristic standing in for the
 ownership state v0.29 adds — see KNOWN_ISSUES § v0.28.
+
+## v0.30 — An empty feed says why it is empty (desktop)
+
+**The suite settles almost nothing here** (ADR-0045's D8: no new data path, no new test), and
+the browser mock cannot catch a bug where the UI is right and the Rust behind it is wrong.
+Everything in this section needs a real Vault. Item 1 is the phase's whole reason to exist and
+should be checked first.
+
+### What the visual pass already settled, so you do not have to re-look
+
+Against `screenshots/desktop/`, 2026-09-22: the empty feed names its cause; the panel sits
+beside the feed and not above it; the rail carries one amber badge and the gear none; the work
+pill sits left of the sync pill and disappears when the queue is idle; both moved controls
+render at the bottom of AI models. Those are **layout** claims. Everything below is behaviour.
+
+### The checks
+
+- [ ] **An empty feed with a non-empty queue says why, in a real Vault.** Open Insights while
+      embeddings are draining. The sentence must name the queue, not offer Refresh. Refresh is
+      offered only when the queue is genuinely idle — check that state too, because it is the
+      one the old sentence was written for and the only one where it was ever true.
+- [ ] **Retry actually retries, from the new panel.** With failed jobs present, press "Retry
+      failed jobs" in Background work and watch the count move. v0.28.2 fixed a retry that
+      retried nothing and **that fix has still never been watched working in the app** — this
+      is the same button in a new home, so a zero here is ambiguous between the two phases
+      until the count moves once.
+- [ ] **The badge goes amber and comes back.** Failures present → amber with the failure
+      count. Retry them → primary with the pending-suggestion count, or gone. The two numbers
+      must never add: with failures *and* waiting suggestions, the badge shows the failure
+      count alone.
+- [ ] **The failed-jobs toast lands on Insights.** Trigger a failure with the window visible,
+      click "Open". It must reach Insights, not a Settings page that no longer exists.
+- [ ] **The OS notification says the right place.** Hide the window, trigger a failure. The
+      body reads "Insights → Background work has the reason." This is the one Rust string the
+      phase changed.
+- [ ] **"Strip and rebuild AI tags" still runs from AI models**, and the notification switch
+      still persists. Both moved pages; neither should have lost its wiring.
+- [ ] **The Inbox pill opens Insights on click**, and never gains a spinner. If it ever reads
+      as the toolbar's Sync verb, that is the specific mistake `apps/desktop/CLAUDE.md` names.
+- [ ] **Press Sync and watch the pill.** It must react without waiting out a poll — Sync
+      drains the queue on the way in and enqueues an `insight_scan` on the way out, so the
+      pill should move as the toast lands, not up to five seconds after it. Check the tray's
+      Run Sync too: that path can finish with the window hidden, and the pill is then the
+      only thing that ever says so.
+- [ ] **The pill and the Sync toast agree.** If the toast ends "· N still waiting to be
+      embedded", the pill must not be showing nothing. Those two numbers disagreeing is the
+      exact failure this phase exists to remove, one surface over.
+
+### What this section cannot tell you
+
+Whether the three-column layout survives a **Vault whose Object titles are long**. The fixture
+titles truncate at ~432px and the cards stay usable; a real Vault with longer titles truncates
+more. The fallback if it stops being readable is hiding the panel while the Inspector is open —
+the panel has a floor at 280px, the feed does not.
+
+Whether the panel **keeps up with a fast drain**. The 5s poll was inherited from the Settings
+page, where nobody watched it for long. On a vault embedding hundreds of objects the counts may
+visibly lag the work.

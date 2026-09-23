@@ -4,6 +4,7 @@ import {
 } from "react-native-css";
 
 import { Link as RouterLink } from "expo-router";
+import { LinearGradient as ExpoLinearGradient } from "expo-linear-gradient";
 import Animated from "react-native-reanimated";
 import React from "react";
 import {
@@ -145,3 +146,20 @@ export const TouchableHighlight = (
   return useCssElementLoose(XXTouchableHighlight, props, { className: "style" });
 };
 TouchableHighlight.displayName = "CSS(TouchableHighlight)";
+
+// LinearGradient
+//
+// It is here because `components/ui/surface.tsx` put a caller's `className` on the
+// gradient imported straight from `expo-linear-gradient`, and metro.config.js sets
+// `globalClassNamePolyfill: false` — so that className was dropped with no error,
+// no warning and no style, exactly like the `KeyboardAvoidingView` case above.
+// `Surface`'s `sunken` and `edgeless` branches both render a `@/tw` View and were
+// always fine; its DEFAULT branch renders this gradient, and that is the branch
+// five of its callers use. Registering it here is what keeps "className only works
+// on the wrappers in src/tw/index.tsx" a true statement rather than a trap.
+export const LinearGradient = (
+  props: React.ComponentProps<typeof ExpoLinearGradient> & { className?: string }
+) => {
+  return useCssElementLoose(ExpoLinearGradient, props, { className: "style" });
+};
+LinearGradient.displayName = "CSS(LinearGradient)";

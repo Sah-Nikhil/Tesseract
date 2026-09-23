@@ -9,12 +9,14 @@ import type { CanvasObject, Collection } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
+  invalidateQueueViews,
   useCanvasObjects,
   useCanvasPreviews,
   useCollections,
   useInbox,
 } from "../lib/queries";
 import { EMPTY_DOC } from "../lib/tiptap";
+import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
 import { pasteToInbox } from "../lib/inbox-paste";
 import { CARD_H, CARD_W, useSpawnPoint } from "../lib/spawn";
@@ -518,6 +520,12 @@ export default function Board({
       }
     } finally {
       setSyncing(false);
+      // v0.30: in `finally`, not beside `refresh()`. Sync drains the queue in step 1
+      // and enqueues an Insights scan in step 10, so the queue has moved whether the
+      // pass succeeded, failed partway, or was refused by the import gate — a
+      // success-only invalidation would leave the pill stale in exactly the cases
+      // worth looking at it.
+      invalidateQueueViews(qc);
     }
   };
 
@@ -698,8 +706,16 @@ export default function Board({
             {/* v0.27 (ADR-0042): whether the phone is actually synced, without a trip
                 to Settings. In `chrome` rather than `overlay` so it stays put while
                 the canvas pans and zooms under it, and Inbox-only — a Custom Canvas
-                has no Sync button either (v0.17 D14). */}
-            <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
+                has no Sync button either (v0.17 D14).
+
+                v0.30 (ADR-0045, D6) puts the Background work pill in the same dock,
+                to its left. Two nouns, one corner: what the phone is doing, and what
+                this machine is doing. The work pill renders nothing while the queue
+                is idle (D7), so on a healthy Vault this is the v0.27 layout. */}
+            <div className="board-pill-dock">
+              <BackgroundWorkPill onOpenInsights={() => onNavigateToInsights?.()} />
+              <DeviceSyncPill onOpenPhoneSettings={() => onOpenPhoneSettings?.()} />
+            </div>
           </>
         }
       />

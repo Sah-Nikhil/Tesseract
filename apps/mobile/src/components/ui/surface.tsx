@@ -19,9 +19,11 @@
 
 import type { ReactNode } from 'react';
 import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 
-import { View } from '@/tw';
+// `LinearGradient` comes from `@/tw`, NOT from `expo-linear-gradient` — it is the
+// element this component hands `className` to, and a raw one drops it silently
+// (metro.config.js: `globalClassNamePolyfill: false`). See the wrapper's own note.
+import { View, LinearGradient } from '@/tw';
 import { useTokens } from '@/hooks/use-tokens';
 import { useIsDark } from '@/hooks/use-is-dark';
 import { withAlpha } from '@/lib/color';
@@ -47,6 +49,11 @@ export type SurfaceElevation = 'sunken' | 'raised' | 'floating';
 export interface SurfaceProps {
   elevation?: SurfaceElevation;
   radius?: number;
+  /** Styles the surface's OUTER box — margins, and the flex it claims from its own
+   *  parent. It does **not** lay the children out: they render inside the fill view
+   *  two levels down, so a `flex-row` here makes a row of one thing (that fill) and
+   *  a `px-3` pads the gradient rather than the content. Put layout on a `View`
+   *  inside the surface, the way `group.tsx` and the Timeline card both do. */
   className?: string;
   /** Turns off the gradient edge. For a surface that is butted against another
    *  one, where two adjacent lit edges read as a seam. */

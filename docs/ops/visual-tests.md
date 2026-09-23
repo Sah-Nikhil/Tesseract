@@ -27,7 +27,7 @@ The first run of any working copy writes the baselines and reports each one as a
 failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
 and it passes.
 
-Output lands in `screenshots/desktop/` at the repo root — 33 PNGs plus, after a
+Output lands in `screenshots/desktop/` at the repo root — 37 PNGs plus, after a
 `tour`, `desktop-tour.webm`.
 
 ### How it runs without Tauri
@@ -72,6 +72,23 @@ that. The fixture Vault is invented,
 so there is nothing personal in those files; the reason they are ignored is a blanket
 decision about screenshots, not about their content.
 
+**Until that happens, a wrong screenshot is a pass — every run, forever — and v0.30 found
+the first proven case.** `board-inbox-light.png` was a picture of the *dark* UI from the day
+it was added: the `theme` fixture writes the `tesseract-theme` localStorage key, which is only
+index.html's no-flash mirror, while `App.tsx:124` re-applies `config.json` as soon as
+`get_settings` resolves — and the mock's config was hardcoded dark. The shot was regenerated
+on every run and never once compared, so the suite reported green while covering none of the
+light palette. (Fixed: `mock/tauri.ts` seeds its settings from that same key, which is what a
+real Vault does.)
+
+**The rule that follows: anything in this suite that must be *true* needs an `expect`, not a
+picture.** `board.spec.ts`'s light test asserts there is no `.dark` class on `<html>`, that
+`--background`'s lightness is above 0.5, and that the rail's computed background equals
+`body`'s — and only then photographs. Add the same shape to any new spec whose value depends
+on state you cannot see in a thumbnail. (One trap if you write such a check: Chromium does
+not serialise a computed colour from an `oklch()` token as `rgb(...)`, so compare two
+computed values rather than parsing one.)
+
 Two things the suite asserts besides pixels:
 
 - `unhandledCommands(page)` is empty. An unrouted command resolves `null`, and a
@@ -109,9 +126,12 @@ tray Sync — use `emit(page, "pairing-request", …)` from `tests/visual/fixtur
   and the desktop `typecheck` script runs it. ESLint needs the same thing said again,
   because `projectService` resolves a file to its *nearest* tsconfig and would
   otherwise report a parse error for every file under `tests/`.
-- A rail button's accessible name includes its badge — "Insights 5", "Settings 1" —
-  and Settings' `title` becomes "Settings — 1 background job failed". `railButton()`
-  filters on text instead, which survives both.
+- A rail button's accessible name includes its badge — "Insights 5" — and since v0.30
+  that one badge also carries failures, so its `title` becomes "Insights — 1 background
+  job failed" whenever a job has. `railButton()` filters on text instead, which survives
+  both. (Before v0.30 the *gear* carried the second badge and this note named it; that
+  badge is gone, and so is the Job queue pane it compensated for — the Settings spec
+  photographs seven panes now, not eight.)
 - `test.use({ video })` is file-level and cannot sit in a `describe`; a config-level
   `grepInvert` and a CLI `--grep` are ANDed rather than overridden, which is why the
   tour is gated on a `TOUR` environment variable instead.
@@ -173,7 +193,7 @@ could sensibly live under:
 
 ```
 screenshots/
-  desktop/   33 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
+  desktop/   37 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
   mobile/    14 PNGs + tesseract-mobile-tour.mp4  (bun run screens:mobile [-- --video])
 ```
 

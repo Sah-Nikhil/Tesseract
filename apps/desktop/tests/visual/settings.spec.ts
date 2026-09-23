@@ -1,12 +1,18 @@
 import { expect, open, rail, test, unhandledCommands } from "./fixtures";
 
 /**
- * All eight Settings panes.
+ * All seven Settings panes.
  *
  * Settings is where most of this app's surface area actually is — a model manager, a
- * pairing flow, a backup picker, a job-queue inspector, an importer — and none of it
- * is reachable from a screenshot of the Inbox. One shot per pane, by the sidebar
- * label, so adding a pane and not adding a shot is visible in the diff.
+ * pairing flow, a backup picker, an importer — and none of it is reachable from a
+ * screenshot of the Inbox. One shot per pane, by the sidebar label, so adding a pane
+ * and not adding a shot is visible in the diff.
+ *
+ * v0.30 (D3): there were eight. **Job queue** is gone — a queue is state, not
+ * configuration, and it is now the Background work panel on Insights, shot by
+ * `screens.spec.ts`. The two controls that stayed behind ("Strip and rebuild AI
+ * tags", the failure-notification switch) are at the bottom of **AI models**, so
+ * that pane's shot is where they get looked at now.
  */
 
 const PANES = [
@@ -15,7 +21,6 @@ const PANES = [
   "AI models",
   "Phone sync",
   "Backup",
-  "Job queue",
   "Import",
   "About",
 ] as const;
@@ -31,6 +36,21 @@ for (const pane of PANES) {
     );
   });
 }
+
+/**
+ * v0.30 D4: the two controls the Job queue page left behind, which sit past the fold
+ * of a pane that is mostly model rows. A viewport screenshot of "AI models" does not
+ * contain them, so deleting the queue page without this shot would mean nothing had
+ * ever photographed where they landed.
+ */
+test("Settings — what the Job queue page left behind", async ({ page }) => {
+  await open(page);
+  await rail(page, "Settings");
+  await page.getByRole("button", { name: "AI models", exact: true }).click();
+  await page.getByText("Strip and rebuild AI tags", { exact: false }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await expect(page).toHaveScreenshot("settings-ai-models-bottom.png");
+});
 
 test("Settings — the pairing QR", async ({ page }) => {
   await open(page);

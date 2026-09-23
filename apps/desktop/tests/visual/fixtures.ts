@@ -39,11 +39,13 @@ export const test = base.extend<{ theme: "dark" | "light" }>({
 /**
  * A rail entry, by the caption under its icon.
  *
- * Not `getByRole("button", { name })`: the Insights and Settings buttons carry a
- * count badge *inside* the button, so their accessible names are "Insights 5" and
- * "Settings 1" and change with the fixture data. Not `getByTitle` either, for the
- * same reason — Settings' title is "Settings — 1 background job failed" whenever a
- * job has. `hasText` is the one that survives both.
+ * Not `getByRole("button", { name })`: the Insights button carries a count badge
+ * *inside* the button, so its accessible name is "Insights 5" and changes with the
+ * fixture data. Not `getByTitle` either, for the same reason — v0.30 D5 made that
+ * one badge carry failures as well, so the title reads "Insights — 1 background job
+ * failed" whenever one has. `hasText` is the one that survives both. (Before v0.30
+ * the gear carried the second badge and the same two caveats applied to it; it no
+ * longer does.)
  */
 export const railButton = (page: Page, caption: string) =>
   page.locator("nav").first().getByRole("button").filter({ hasText: caption }).first();

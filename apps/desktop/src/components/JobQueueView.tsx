@@ -16,9 +16,13 @@
  *    card fill, a dashed rule, muted text — so it reads as reference. It is not behind
  *    a disclosure: the counts are worth seeing, they are just never worth competing.
  *
- * Presentational on purpose. It takes rows and callbacks, so `Settings.tsx` feeds it
- * live queries while the design-preview page feeds it fixtures — which means what gets
- * screenshotted is this component, not a lookalike.
+ * Presentational on purpose. It takes rows and callbacks, so `BackgroundWorkPanel`
+ * feeds it live queries while the visual suite's mock Vault feeds it fixtures — which
+ * means what gets screenshotted is this component, not a lookalike.
+ *
+ * v0.30: it lives in a 280px aside on Insights now, not a full-width Settings page.
+ * Nothing in it may assume width: a row that fits type, title and time on one line at
+ * 700px leaves only the time at 280px.
  */
 import { AlertTriangle, Clock, Loader2, RefreshCw } from "lucide-react";
 
@@ -150,12 +154,9 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                   {failed.map((j) => (
                     <li key={j.id} className="text-[13px]">
                       <div className="flex items-baseline gap-2">
-                        <span className="font-medium">{jobLabel(j.jobType)}</span>
-                        {j.objectTitle && (
-                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                            {j.objectTitle}
-                          </span>
-                        )}
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          {jobLabel(j.jobType)}
+                        </span>
                         {/* Compact, but it keeps the time: the card this replaced
                             showed a full `toLocaleString`, and "which of today's
                             drains failed" is the question this answers. Date-only
@@ -171,6 +172,16 @@ export function JobQueueView({ rows, failed, onRetry, retrying }: JobQueueViewPr
                           </span>
                         )}
                       </div>
+                      {/* v0.30: its own line. This used to share the row above with
+                          the type and the time, which was fine on a full-width
+                          Settings page and left "W…" in the 280px Background work
+                          panel — the Object's name, the one thing that says *which*
+                          image failed, was the part that gave way. */}
+                      {j.objectTitle && (
+                        <div className="truncate text-[12px] text-muted-foreground">
+                          {j.objectTitle}
+                        </div>
+                      )}
                       {/* A pre-v0.20.5 failure genuinely has no recorded reason. Say
                           that rather than inventing one. */}
                       <p className="m-0 mt-0.5 text-[11.5px] leading-[1.45] break-words text-warn">

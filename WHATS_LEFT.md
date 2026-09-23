@@ -1,12 +1,20 @@
 # What is left to build
 
 > **Audited 2026-09-15, re-checked 2026-09-17** against the code at `fea3ae3` (Release
-> **0.11.0** plus two docs commits — no code has changed since the release).
+> **0.11.0** plus two docs commits).
 >
-> **Every "not built" line below was checked in the source**, not inferred from a checkbox.
-> Each names the file and symbol that would exist if it were built, so the next session can
-> re-confirm the whole table in about six greps. Where a checkbox and the code disagreed,
-> the code won and the checkbox was corrected.
+> **Partially refreshed 2026-09-22** at `96c7855` (Release **0.12.3**), plus v0.30 and
+> v0.30.1 on top (the latter added 2026-09-23 — the first **mobile** row this section has
+> ever carried, and the only one whose fix has not been looked at on a device).
+> Four releases of desktop work landed between those two points — v0.28 through v0.28.3 and
+> v0.30 — and **only the parts this refresh names were re-checked**. §1 through §4 still
+> carry the 2026-09-15 audit and **have not been re-greped**; a line there that names a file
+> and symbol is as old as its date. §5, §6 and the new §7 are current.
+>
+> **Every "not built" line in §1–§4 was checked in the source** when it was written, not
+> inferred from a checkbox. Each names the file and symbol that would exist if it were built,
+> so the next session can re-confirm the whole table in about six greps. Where a checkbox and
+> the code disagreed, the code won and the checkbox was corrected.
 >
 > Lived at `docs/plans/OPEN.md` until 2026-09-17. Moved here because it answers the question
 > you actually arrive with. It is a **standing index, not a plan** — it replaces no plan; it
@@ -23,10 +31,12 @@
 | **Parked by an explicit decision** | 2 | iOS via EAS, tags as a clustering signal — not gaps |
 | **Open pieces inside shipped phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
 | **Reserved ADR numbers, all unwritten** | 3 | 0021, 0033, 0034 — one per unbuilt phase |
+| **Built since this was audited, verified only in part** | 6 | v0.28, v0.28.1, v0.28.2, v0.28.3, v0.30, v0.30.1 — see §7 |
 
-**And the thing that is larger than all of it: nine releases sit above the verification
-waterline and not one has been checked.** See §6. Nothing in this file is worth doing before
-that.
+**And the thing that is larger than all of it: the verification waterline has moved once, by
+one phase, and everything else above it is still unchecked.** See §6 — v0.28's desktop
+transcription is the one thing in four releases that has been watched working end to end.
+Nothing in §1 is worth doing before the rest of §6.
 
 ---
 
@@ -164,16 +174,20 @@ its reasoning in `docs/records/KNOWN_ISSUES.md` § v0.24.11:
 
 ## 5. ADR state
 
-- **39 written**, 0001 through 0042 with three gaps.
+- **42 written**, 0001 through 0045 with three gaps. (Counted on disk 2026-09-22 —
+  `ls docs/adr/*.md | wc -l`. This line said 39 and the root `CLAUDE.md` said 39; both were
+  wrong, and had been since 0043 landed.)
 - **Three reserved and unwritten, all for unbuilt work:** **0021** (v0.17.1's ink overlay),
   **0033** (v0.22's transport), **0034** (v0.23's mobile draft). None may be reused or
   renumbered. Each has a plan — read it rather than re-deriving the decision.
-- **0035 was the fourth reserved number and is now written** (2026-09-15) — v0.21.4's
-  tag-ownership rule, a month after the code. It also records the amendment to ADR-0031 that
-  v0.21.4 made (un-filing drops that Collection's stamp), which until then lived only in
-  `ROADMAP.md`. An amendment to a settled decision recorded nowhere but a build log is
-  exactly the drift ADRs exist to stop.
-- **Next free number: 0043.**
+- **Two numbers have left that reserved list, both written after their plan.** **0035**
+  (2026-09-15) — v0.21.4's tag-ownership rule, a month after the code; it also records the
+  amendment to ADR-0031 that v0.21.4 made (un-filing drops that Collection's stamp), which
+  until then lived only in `ROADMAP.md`. An amendment to a settled decision recorded nowhere
+  but a build log is exactly the drift ADRs exist to stop. **0045** (2026-09-22) — v0.30's
+  rule that an empty surface says why it is empty, reserved and written the same day, which
+  is the shortest that gap has ever been.
+- **Next free number: 0046.**
 - **ADRs 0001–0017 had no `Status` line** and used a bare title; both were normalised on
   2026-09-15. Their bodies were not touched — they predate the
   Context/Decision/Consequences shape, and rewriting them would mean inventing rationale
@@ -209,3 +223,34 @@ two highest-value single checks:
 2. **Desktop** — install 0.11.0 and open a Vault that has boxes. v0.24.9's one-time layout
    pass is the only thing that ever delivers v0.24.7, and a green suite has now certified
    box layout four times.
+
+---
+
+## 7. Built since this file was audited (added 2026-09-22)
+
+Five phases of desktop work landed between `fea3ae3` (0.11.0) and `96c7855` + v0.30. None of
+them has a row in §1–§4, because none was ever "unbuilt" there — but **each one's claims need
+a different amount of checking, and lumping them together is how the state of this project
+gets misread.**
+
+| Phase | Plan | What is settled | What is not |
+|---|---|---|---|
+| **v0.28** — desktop transcription | `docs/plans/v0.28-the-desktop-transcribes-what-the-phone-cannot.md` | **Verified end to end**, and the only thing in this table that is. `user_test.md` § v0.28 records the 2026-09-21 run against a SQLite online-backup copy of the live Vault: migration 0018 carrying 519 real job rows, the predicate enqueuing exactly the right 4 of 13 memos, `done=4 failed=0`, the 28:30 memo producing the same 10,514 characters as the hand-run, and both half-installed failure messages naming the correct half. Confirmed again by the user 2026-09-22. | The **CPU path** (this machine has an NVIDIA GPU, so cuBLAS is what ran). A **non-AAC-LC** recording. And the `title_summary` jobs that fired afterwards, which all failed on the v0.12 generative slot crashing under VRAM pressure — **not a v0.28 fault, but still an open re-run** with the real app closed. |
+| **v0.28.1** — two servers, one directory | ROADMAP § v0.28.1 | 5 cargo tests, proven non-vacuous and separably so: the file layout and the swap. | **Whether either server starts** from its new directory. The reporting machine still holds the poisoned flat `bin/`. |
+| **v0.28.2** — the retry that retried nothing | ROADMAP § v0.28.2 | 4 cargo tests over a real partial-index collision, reproduced against a live Vault's database before it was fixed. | **Whether the button now retries in the app.** It cannot be checked on the reporting machine until v0.28.1's directory split is un-poisoned. Carried into v0.30's `user_test.md` section, because the same button now lives on Insights. |
+| **v0.28.3** — the llama picker / the local release | ROADMAP § v0.28.3 ×2 | 4 + 7 tests; the picker checked against the **live** GitHub API (`b11099`, HTTP 200). | The **download finishing and the banner clearing**. And the **WSL Android path**, which no APK has been built through since the extraction — a 20-40 minute run ending in an `apksigner` check. |
+| **v0.30** — an empty feed says why | `docs/plans/v0.30-an-empty-feed-says-why.md`, **ADR-0045 written** | **Layout, visually.** 35 desktop screenshots read by eye 2026-09-22: the empty feed names its cause, the panel sits beside the feed, one rail badge not two, the work pill quiet when idle, both moved Settings controls present. D2's three-column risk **did not bite** and its fallback was not needed. | **Everything behavioural.** The suite has nothing to say about this phase by design (D8: no new data path), and the browser mock cannot catch a bug where the UI is right and the Rust behind it is wrong. Seven checks in `user_test.md` § v0.30 — retry actually retrying, the badge going amber and back, both deep links landing, the moved controls still wired. |
+| **v0.30.1** — the queue row renders its row (mobile) | ROADMAP § v0.30.1, `KNOWN_ISSUES.md` § v0.30.1 | **The cause, and that it is now enforced.** `Surface` handed its caller's `className` to a raw `expo-linear-gradient`, which `metro.config.js` drops silently; five callers were losing classes and the transcription-queue row was losing its entire layout. 9 new bun tests statically forbid a `className` reaching a third-party component anywhere in `apps/mobile/src`, **proven non-vacuous** against the shipped line. | **That the row draws.** No APK has been built from this branch and the mobile suite has no renderer, so not one pixel of this has been seen. This is the *only* row in this table whose fix was never looked at. Ten checks in `mobile_test.md` § v0.30.1 — six on the queue row, four on the screens that silently gain the margins they always asked for. |
+
+### What this changes about how to read §6
+
+§6 says nine releases sit above the waterline unchecked. **That is still true of the mobile
+side and of everything the waterline covered, but it is no longer true as a blanket
+statement**: v0.28's transcription pipeline is checked, on a real database, by a human. It is
+the first phase since 0.9.0 to get that treatment, and it is worth noticing *how* — a dev
+build against an online-backup copy of the live Vault, with a separate bundle identifier and
+`serverEnabled` false. **That is a repeatable procedure and it is the one that should be used
+on the rest of the backlog**, rather than waiting for a release to daily-drive.
+
+The two highest-value single checks in §6 are unchanged, and both are mobile or
+installer-level. Nothing in this section displaces them.

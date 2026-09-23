@@ -52,7 +52,11 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className="device-pill"
+          // v0.30: the shape is `.board-pill`, shared with the Background work pill
+          // beside it, and the dock positions both. The glyph classes stay
+          // device-specific — the halo and the one-state pulse are this pill's, and
+          // the work pill deliberately has neither.
+          className="board-pill"
           title={state.label}
           aria-label={`Phone sync: ${state.label}`}
         >
@@ -62,7 +66,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
             className={cn("device-pill-glyph", state.pulse && "device-pill-glyph-pulse")}
             style={{ color: `var(--${state.tone})` }}
           />
-          <span className="device-pill-label">{state.label}</span>
+          <span className="board-pill-label">{state.label}</span>
         </button>
       </PopoverTrigger>
 

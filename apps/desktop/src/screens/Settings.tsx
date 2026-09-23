@@ -17,7 +17,6 @@ import {
   Boxes,
   Smartphone,
   Archive,
-  ListChecks,
   Download,
   ShieldCheck,
   ExternalLink,
@@ -55,7 +54,6 @@ import { deviceLink, fmtWhen, linkPhrase, toneFor } from "../lib/device-link";
 // v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
 // future section big enough to warrant its own file) can use them without a cycle.
 import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
-import { JobQueueView } from "@/components/JobQueueView";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -432,6 +430,29 @@ function ModelsSection() {
   const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
 
+  // v0.30 (D4): moved here with the Job queue page's deletion. See the two cards at
+  // the bottom of this section for why each one stayed in Settings.
+  const [retagBusy, setRetagBusy] = useState(false);
+  const doRetagVault = async () => {
+    setRetagBusy(true);
+    try {
+      const s = await api.retagVault();
+      toast.success(
+        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
+      );
+      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
+    } catch (e) {
+      toast.error(`Re-tag failed: ${String(e)}`);
+    } finally {
+      setRetagBusy(false);
+    }
+  };
+
+  const setNotify = async (on: boolean) => {
+    await api.updateSettings({ notifyJobFailures: on });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
       setProgress((prev) => ({
@@ -682,18 +703,51 @@ function ModelsSection() {
           </div>
         ))}
 
-        {/* Transcription runs on the phone (whisper.rn), not the desktop — the
-            desktop only receives finished transcripts, so there's nothing to
-            download here. Informational card, not a disabled/"coming soon" one. */}
+        {/* v0.30: the two controls that came with the Job queue page when it was
+            deleted (D3). Both belong here rather than there: one is a preference,
+            one is a destructive operation over the tag vocabulary. Neither is a
+            readout, which is the whole test for what moved to Insights. */}
+
+        {/* v0.30 (D4): explicitly NOT moved to the Background work panel. It is not a
+            queue readout — it deletes every AI-applied tag and re-suggests them, so
+            it sits beside the model configuration that produced those tags.
+            v0.19.6: recovery for the tag pass corrected in that release. */}
         <div className={settingsCard}>
-          <SectionHeading className="mb-1.5">
-            <Smartphone size={14} /> Transcription (Whisper) — runs on your phone
-          </SectionHeading>
-          <div className="text-[13px] leading-[1.55] text-muted-foreground">
-            Voice memos are transcribed on-device by the mobile app (Whisper large-v3-turbo) as part
-            of the voice-memo pipeline. The desktop receives finished transcripts over Phone sync, so
-            there is no transcription model to download here — manage it from the phone app instead.
-          </div>
+          <SectionHeading>Rebuild AI tags</SectionHeading>
+          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
+            Deletes every tag Tesseract applied itself and suggests them again with the current
+            model. Tags you typed by hand, and tags from an Obsidian import, are kept. Worth doing
+            once after upgrading to v0.19.6 — an Object left holding two bad suggestions is
+            otherwise never reconsidered.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={retagBusy}
+            onClick={() => void doRetagVault()}
+          >
+            <RefreshCw /> {retagBusy ? "Rebuilding…" : "Strip and rebuild AI tags"}
+          </Button>
+        </div>
+
+        {/* A preference about an interruption, so Settings is the right home for it
+            even though the thing it describes now lives on Insights. */}
+        <div className={settingsCard}>
+          <SectionHeading>Notify me when a job fails</SectionHeading>
+          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
+            A system notification when background work gives up for good. Only fires when the window
+            isn't showing — otherwise you get a toast instead, never both. Turning this off stops the
+            interruption; the Insights badge stays either way, and Insights → Background work always
+            has the reason.
+          </p>
+          <label className="flex items-center gap-2.5 text-[13px]">
+            <Switch
+              checked={settings.data?.notifyJobFailures ?? true}
+              disabled={!settings.data}
+              onCheckedChange={(checked) => void setNotify(checked)}
+            />
+            Notify on job failure
+          </label>
         </div>
       </div>
     </>
@@ -1317,115 +1371,6 @@ function BackupSection() {
   );
 }
 
-function QueueInspectorSection() {
-  const qc = useQueryClient();
-  const summary = useQuery({ queryKey: ["queueSummary"], queryFn: api.queueSummary, refetchInterval: 5000 });
-  const [busy, setBusy] = useState(false);
-
-  const retry = async () => {
-    setBusy(true);
-    try {
-      const n = await api.retryFailedJobs();
-      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
-      await qc.invalidateQueries({ queryKey: ["failedJobs"] });
-      await qc.invalidateQueries({ queryKey: ["failedJobsCount"] });
-      // v0.28.2: say what happened. This had `try/finally` and no `catch`, so when
-      // `retry_failed`'s UPDATE hit the dedup index and rolled back, the rejection
-      // went nowhere: the button span, reset, and changed nothing, on every press.
-      // A command that reports a count must render the count, or "it did nothing"
-      // and "it did nothing visible" stay indistinguishable.
-      toast.success(n === 0 ? "No failed jobs to retry." : `Retrying ${n} job${n === 1 ? "" : "s"}.`);
-    } catch (e) {
-      toast.error(`Couldn't retry: ${String(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const [retagBusy, setRetagBusy] = useState(false);
-  const doRetagVault = async () => {
-    setRetagBusy(true);
-    try {
-      const s = await api.retagVault();
-      toast.success(
-        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
-      );
-      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
-    } catch (e) {
-      toast.error(`Re-tag failed: ${String(e)}`);
-    } finally {
-      setRetagBusy(false);
-    }
-  };
-
-  // v0.20.5: the reasons. `queueSummary` is GROUP BY job_type/status and can only
-  // ever say `embed_text | failed | 1` — which is exactly what it said while one job
-  // failed on every drain for days (v0.20.3).
-  const failed = useQuery({ queryKey: ["failedJobs"], queryFn: api.failedJobs, refetchInterval: 5000 });
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-
-  const setNotify = async (on: boolean) => {
-    await api.updateSettings({ notifyJobFailures: on });
-    await qc.invalidateQueries({ queryKey: ["settings"] });
-  };
-
-  return (
-    <>
-      <PageHeader
-        title="Job queue"
-        description="Background enrichment work (embeddings, titles, captions) queued for this Vault."
-      />
-      {/* One component owns both panels, and it absorbed what used to be a separate
-          "Failed jobs" card below the table — the same failure was described twice on
-          this page, once as a bare count in the table and once with its reason here. */}
-      <JobQueueView
-        rows={summary.data ?? []}
-        failed={failed.data ?? []}
-        onRetry={() => void retry()}
-        retrying={busy}
-      />
-
-      <div className={cn(settingsCard, "mt-3")}>
-        <SectionHeading>Notify me when a job fails</SectionHeading>
-        <p className="m-0 mb-2.5 text-xs text-muted-foreground">
-          A system notification when background work gives up for good. Only fires when the window
-          isn't showing — otherwise you get a toast instead, never both. Turning this off stops the
-          interruption; the badge on Settings stays either way.
-        </p>
-        <label className="flex items-center gap-2.5 text-[13px]">
-          <Switch
-            checked={settings.data?.notifyJobFailures ?? true}
-            disabled={!settings.data}
-            onCheckedChange={(checked) => void setNotify(checked)}
-          />
-          Notify on job failure
-        </label>
-      </div>
-
-      {/* v0.19.6: recovery for the tag pass corrected in this release. Destructive to
-          AI-applied tags only, so it lives behind its own confirm rather than in the
-          normal Sync path. */}
-      <div className={cn(settingsCard, "mt-3")}>
-        <SectionHeading>Rebuild AI tags</SectionHeading>
-        <p className="m-0 mb-2.5 text-xs text-muted-foreground">
-          Deletes every tag Tesseract applied itself and suggests them again with the current
-          model. Tags you typed by hand, and tags from an Obsidian import, are kept. Worth doing
-          once after upgrading to v0.19.6 — an Object left holding two bad suggestions is
-          otherwise never reconsidered.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={retagBusy}
-          onClick={() => void doRetagVault()}
-        >
-          <RefreshCw /> {retagBusy ? "Rebuilding…" : "Strip and rebuild AI tags"}
-        </Button>
-      </div>
-    </>
-  );
-}
-
 // --- Obsidian import (v0.13 D7/D10) ------------------------------------------
 
 const IMPORT_PHASE_LABEL: Record<ImportProgress["phase"], string> = {
@@ -1618,7 +1563,6 @@ export type SettingsPage =
   | "models"
   | "sync"
   | "backup"
-  | "queue"
   | "import"
   | "about";
 
@@ -1639,7 +1583,6 @@ export default function Settings({
     { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
     { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },
     { id: "backup", label: "Backup", icon: Archive, render: () => <BackupSection /> },
-    { id: "queue", label: "Job queue", icon: ListChecks, render: () => <QueueInspectorSection /> },
     {
       id: "import",
       label: "Import",

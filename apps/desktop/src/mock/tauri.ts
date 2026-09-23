@@ -86,7 +86,33 @@ function convertFileSrc(filePath: string): string {
 // toggle in Settings or a rename in Folders behaves like the real thing within one
 // page. Reset on reload, which is exactly the isolation a Playwright test wants.
 
-let settings = { ...vault.SETTINGS };
+/**
+ * The theme a spec asked for, read from the same localStorage key the app's boot
+ * mirror uses.
+ *
+ * Without this the `theme` fixture did not work and **`board-inbox-light.png` was a
+ * picture of the dark UI** (found 2026-09-22). The fixture writes `tesseract-theme`,
+ * which is only the no-flash *mirror*; `config.json` is the source of truth, and
+ * `App.tsx` re-applies it the moment `get_settings` resolves — the comment there says
+ * so in as many words ("once settings resolve, config wins over a stale mirror"). So
+ * the mirror said light, the mocked config said dark, and dark won a frame later.
+ *
+ * Seeding config from the mirror is not a test-only cheat: it is what a real Vault
+ * looks like, because `applyThemePref` writes the mirror and `Settings.tsx` writes
+ * config in the same action. A spec that sets one and not the other is describing a
+ * machine that cannot exist.
+ */
+function bootTheme(): Partial<typeof vault.SETTINGS> {
+  try {
+    const v = localStorage.getItem("tesseract-theme");
+    if (v === "dark" || v === "light" || v === "system") return { theme: v };
+  } catch {
+    // Private mode, blocked site data. Fall through to the fixture's own value.
+  }
+  return {};
+}
+
+let settings = { ...vault.SETTINGS, ...bootTheme() };
 let autostartEnabled = false;
 let clipboardText = "https://example.com/pasted-link";
 

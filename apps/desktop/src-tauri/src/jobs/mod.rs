@@ -825,9 +825,9 @@ fn report_job_failures(app: &AppHandle, new_failures: i64) {
     let mut notified = false;
     if wants_notification && !visible {
         let body = if new_failures == 1 {
-            "1 background job failed. Settings → Job queue has the reason.".to_string()
+            "1 background job failed. Insights → Background work has the reason.".to_string()
         } else {
-            format!("{new_failures} background jobs failed. Settings → Job queue has the reasons.")
+            format!("{new_failures} background jobs failed. Insights → Background work has the reasons.")
         };
         notified = app
             .notification()
