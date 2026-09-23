@@ -3,7 +3,9 @@
 > **Audited 2026-09-15, re-checked 2026-09-17** against the code at `fea3ae3` (Release
 > **0.11.0** plus two docs commits).
 >
-> **Partially refreshed 2026-09-22** at `96c7855` (Release **0.12.3**), plus v0.30 on top.
+> **Partially refreshed 2026-09-22** at `96c7855` (Release **0.12.3**), plus v0.30 and
+> v0.30.1 on top (the latter added 2026-09-23 — the first **mobile** row this section has
+> ever carried, and the only one whose fix has not been looked at on a device).
 > Four releases of desktop work landed between those two points — v0.28 through v0.28.3 and
 > v0.30 — and **only the parts this refresh names were re-checked**. §1 through §4 still
 > carry the 2026-09-15 audit and **have not been re-greped**; a line there that names a file
@@ -29,7 +31,7 @@
 | **Parked by an explicit decision** | 2 | iOS via EAS, tags as a clustering signal — not gaps |
 | **Open pieces inside shipped phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
 | **Reserved ADR numbers, all unwritten** | 3 | 0021, 0033, 0034 — one per unbuilt phase |
-| **Built since this was audited, verified only in part** | 5 | v0.28, v0.28.1, v0.28.2, v0.28.3, v0.30 — see §7 |
+| **Built since this was audited, verified only in part** | 6 | v0.28, v0.28.1, v0.28.2, v0.28.3, v0.30, v0.30.1 — see §7 |
 
 **And the thing that is larger than all of it: the verification waterline has moved once, by
 one phase, and everything else above it is still unchecked.** See §6 — v0.28's desktop
@@ -238,6 +240,7 @@ gets misread.**
 | **v0.28.2** — the retry that retried nothing | ROADMAP § v0.28.2 | 4 cargo tests over a real partial-index collision, reproduced against a live Vault's database before it was fixed. | **Whether the button now retries in the app.** It cannot be checked on the reporting machine until v0.28.1's directory split is un-poisoned. Carried into v0.30's `user_test.md` section, because the same button now lives on Insights. |
 | **v0.28.3** — the llama picker / the local release | ROADMAP § v0.28.3 ×2 | 4 + 7 tests; the picker checked against the **live** GitHub API (`b11099`, HTTP 200). | The **download finishing and the banner clearing**. And the **WSL Android path**, which no APK has been built through since the extraction — a 20-40 minute run ending in an `apksigner` check. |
 | **v0.30** — an empty feed says why | `docs/plans/v0.30-an-empty-feed-says-why.md`, **ADR-0045 written** | **Layout, visually.** 35 desktop screenshots read by eye 2026-09-22: the empty feed names its cause, the panel sits beside the feed, one rail badge not two, the work pill quiet when idle, both moved Settings controls present. D2's three-column risk **did not bite** and its fallback was not needed. | **Everything behavioural.** The suite has nothing to say about this phase by design (D8: no new data path), and the browser mock cannot catch a bug where the UI is right and the Rust behind it is wrong. Seven checks in `user_test.md` § v0.30 — retry actually retrying, the badge going amber and back, both deep links landing, the moved controls still wired. |
+| **v0.30.1** — the queue row renders its row (mobile) | ROADMAP § v0.30.1, `KNOWN_ISSUES.md` § v0.30.1 | **The cause, and that it is now enforced.** `Surface` handed its caller's `className` to a raw `expo-linear-gradient`, which `metro.config.js` drops silently; five callers were losing classes and the transcription-queue row was losing its entire layout. 9 new bun tests statically forbid a `className` reaching a third-party component anywhere in `apps/mobile/src`, **proven non-vacuous** against the shipped line. | **That the row draws.** No APK has been built from this branch and the mobile suite has no renderer, so not one pixel of this has been seen. This is the *only* row in this table whose fix was never looked at. Ten checks in `mobile_test.md` § v0.30.1 — six on the queue row, four on the screens that silently gain the margins they always asked for. |
 
 ### What this changes about how to read §6
 

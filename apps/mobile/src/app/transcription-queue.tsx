@@ -351,51 +351,63 @@ function QueueRow({
     <Animated.View
       style={[{ position: 'absolute', left: 0, right: 0, top: index * ROW_H, height: ROW_H }, animatedStyle]}
     >
-      <Surface radius={RADIUS.lg} className="mb-2 flex-1 flex-row items-center px-3">
-        <GestureDetector gesture={pan}>
-          {/* The handle is its own target: a drag that could start anywhere on the
-              row would make the row un-tappable, and the menu lives on the far end
-              of the same row. */}
-          <View className="h-full justify-center pr-3" accessibilityLabel="Drag to reorder">
-            <Ionicons name="reorder-three" size={22} color={handleColor} />
-          </View>
-        </GestureDetector>
+      {/* `fill` and the inner layout View are both load-bearing, and the row shipped
+          without either. `Surface`'s className styles its OUTER box: the children
+          live inside the fill view two levels down, so `flex-row items-center px-3`
+          on the Surface laid out nothing, and the row's real children stacked in a
+          column. In that column `flex-1` on the text block is `flex-basis: 0` on the
+          HEIGHT — the same trap `tw/animated.tsx` records from the Timeline — so the
+          title, the status and the reason were all present, measured zero and
+          clipped by the fill view's `overflow: hidden`, leaving a card with a drag
+          handle and nothing else. `fill` is what gives this View a definite height
+          to grow into. */}
+      <Surface fill radius={RADIUS.lg} className="mb-2">
+        <View className="flex-1 flex-row items-center px-3">
+          <GestureDetector gesture={pan}>
+            {/* The handle is its own target: a drag that could start anywhere on the
+                row would make the row un-tappable, and the menu lives on the far end
+                of the same row. */}
+            <View className="h-full justify-center pr-3" accessibilityLabel="Drag to reorder">
+              <Ionicons name="reorder-three" size={22} color={handleColor} />
+            </View>
+          </GestureDetector>
 
-        <View className="flex-1 pr-2">
-          <View className="flex-row items-center gap-2">
-            <Text variant="bodyStrong" numberOfLines={1}>
-              {row.title ?? 'Voice memo'}
+          <View className="flex-1 pr-2">
+            <View className="flex-row items-center gap-2">
+              <Text variant="bodyStrong" numberOfLines={1} className="flex-shrink">
+                {row.title ?? 'Voice memo'}
+              </Text>
+              {row.durationMs ? (
+                <Text variant="caption">{formatDuration(row.durationMs)}</Text>
+              ) : null}
+            </View>
+            <Text
+              variant="caption"
+              className={state.failed ? 'text-destructive' : undefined}
+              numberOfLines={1}
+            >
+              {state.status}
             </Text>
-            {row.durationMs ? (
-              <Text variant="caption">{formatDuration(row.durationMs)}</Text>
-            ) : null}
+            {state.reason ? (
+              <Text variant="caption" numberOfLines={1} className="opacity-80">
+                {state.reason}
+              </Text>
+            ) : (
+              <Text variant="caption" numberOfLines={1} className="opacity-60">
+                {captureLabel(row.createdAt)}
+              </Text>
+            )}
           </View>
-          <Text
-            variant="caption"
-            className={state.failed ? 'text-destructive' : undefined}
-            numberOfLines={1}
+
+          <PressableSurface
+            onPress={() => onOpenMenu(row.id)}
+            accessibilityLabel="Queue item actions"
+            scaleTo={0.9}
+            className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
           >
-            {state.status}
-          </Text>
-          {state.reason ? (
-            <Text variant="caption" numberOfLines={1} className="opacity-80">
-              {state.reason}
-            </Text>
-          ) : (
-            <Text variant="caption" numberOfLines={1} className="opacity-60">
-              {captureLabel(row.createdAt)}
-            </Text>
-          )}
+            <Ionicons name="ellipsis-horizontal" size={18} color={handleColor} />
+          </PressableSurface>
         </View>
-
-        <PressableSurface
-          onPress={() => onOpenMenu(row.id)}
-          accessibilityLabel="Queue item actions"
-          scaleTo={0.9}
-          className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
-        >
-          <Ionicons name="ellipsis-horizontal" size={18} color={handleColor} />
-        </PressableSurface>
       </Surface>
     </Animated.View>
   );

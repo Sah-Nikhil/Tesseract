@@ -1629,3 +1629,48 @@ Anything about the desktop half — see `docs/records/user_test.md` § v0.28.
 Whether "No transcript" is the right *final* wording. It is honest today, when nothing on the
 phone can act on that row. v0.29 gives the row an action (hand it to the desktop, watch it
 transcribe there) and the string becomes "Transcribing on the desktop" when it is claimed.
+
+## v0.30.1 — the transcription queue row renders its row
+
+Needs an APK built from `worktree-mobile-transcription-queue-fixes` and at least two memos
+in the queue (record two, or let two fail). **Nothing in this section has been run.** The
+fix was read off `metro.config.js` and the repo's two earlier instances of the same trap;
+no renderer exists in the mobile suite, so no pixel has been drawn.
+
+### The screen that was broken
+
+- [ ] **`/transcription-queue` shows a real row per memo.** A title (or "Voice memo"), the
+      duration beside it when there is one, a status line ("Queued for transcription", or
+      "Transcribing…" for the one in flight), and the capture time below that. Before, the
+      card was empty except for the drag handle.
+- [ ] **The actions button is on the right of each row** and opens the "Queue item" sheet.
+      It was rendering off the row entirely.
+- [ ] **There is a visible gap between cards.** `mb-2` was one of the dropped classes, so
+      the rows butted against each other.
+- [ ] **The handle is inset from the card's left edge, not flush against it.** `px-3` was
+      dropped too — in the 2026-09-23 screenshot the handle sits on the card's border, and
+      that is the most legible single symptom of the whole bug.
+- [ ] **A failed row still reads as failed**: the status line in `--destructive` and the
+      stored reason under it, in place of the capture time.
+- [ ] **Drag-to-reorder still works** — long-press the handle, move a row, and the new
+      order survives leaving the screen and coming back. The row now sits one View deeper
+      than it did; the gesture is on the same handle.
+
+### The four screens that gained margins they always asked for
+
+These were passing `className` to `Surface` and having it silently dropped. None of them
+looked broken, so **check they look right rather than expecting a fix**: if any of them now
+has too much inset, the class was written wrong and it is this change that revealed it.
+
+- [ ] **Browse → a folder's member list** sits inside a card inset from both edges.
+- [ ] **Notes** — same card, same inset.
+- [ ] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
+- [ ] **A voice memo's screen**: a gap between the player card and the "Transcript"
+      heading, where the two were touching.
+
+### What this section cannot tell you
+
+Whether any *other* `Surface` renders differently now. Every surface in the app is drawn by
+the same gradient wrapper, and it takes a `className` for the first time here. The four
+screens above are the ones that pass one; the rest pass none and should be pixel-identical.
+If something unrelated shifts, that wrapper is the first place to look.

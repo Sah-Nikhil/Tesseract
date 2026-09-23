@@ -4090,3 +4090,58 @@ behind it is wrong. Six things need a human in a real Vault, and they are listed
 `docs/records/user_test.md` § v0.30 — the retry actually retrying from the new panel, the
 badge going amber and back, the toast landing on Insights, and "Strip and rebuild AI tags"
 still running from its new home.
+
+## v0.30.1 — the transcription queue row renders its row
+
+**Found by looking at the phone.** `/transcription-queue` drew each queued memo as an
+empty card with a drag handle and nothing else: no title, no "Queued for transcription",
+no capture time, no actions button, and no gap between one card and the next. The queue
+was working — two memos were waiting and the header said so — but the one screen whose
+job is to say *what* is waiting said nothing at all.
+
+- [x] **`className` on a raw component, for the second time.** `components/ui/surface.tsx`
+      handed the caller's `className` to a `LinearGradient` imported straight from
+      `expo-linear-gradient`. `metro.config.js` sets `globalClassNamePolyfill: false`
+      ("We add className support manually via src/tw wrappers"), so that class list was
+      dropped with no error, no warning and no style — the identical trap that cost the
+      Stream's composer two releases in v0.19.4. It is `Surface`'s **default** branch:
+      `sunken` and `edgeless` both render a `@/tw` View and were always fine, which is why
+      this survived every screen built on top of it. `LinearGradient` is now a `@/tw`
+      wrapper like the other nine.
+- [x] **Five callers were losing classes, not one.** Browse, Notes and Search each pass
+      `mx-4 mb-3 mt-1` to the card that wraps their list, and the memo screen passes
+      `mb-6`; all four have been drawing flush to the screen edge since v0.24. They gain
+      the gutters their authors wrote. The fifth was the queue row, where the dropped
+      classes were the entire layout.
+- [x] **The row's layout moved inside the surface.** `Surface`'s `className` styles its
+      OUTER box — the children render in the fill view two levels down — so
+      `flex-row items-center px-3` on the `Surface` laid out nothing even once it was
+      delivered. With the children back in a column, `flex-1` on the text block is
+      `flex-basis: 0` on the **height**, so the title, status and reason measured zero and
+      were clipped by the fill view's `overflow: hidden`. That is the same arithmetic
+      `tw/animated.tsx` already records from the Timeline's cards. The row is now
+      `<Surface fill><View className="flex-1 flex-row items-center px-3">`, which is what
+      `group.tsx` and the Timeline card have always done, and `SurfaceProps.className` now
+      says so in its doc comment.
+- [x] **The trap is enforced instead of documented** — `scripts/lib/mobile-classname-registry.test.ts`,
+      9 bun tests. It walks every `.tsx` under `apps/mobile/src`, resolves each tag that
+      carries a `className` of its own back to its import, and fails if that import is a
+      third-party module. **Proven non-vacuous**: restoring the one shipped import line
+      fails it, and the failure names `surface.tsx: <LinearGradient> from
+      'expo-linear-gradient'` and nothing else. Its scope is deliberately narrow — a local
+      component may take a `className` and forward it, so only raw modules are judged.
+      **A first draft flagged all five of the app's lists and the rename dialog**, because
+      a `renderItem={({ item }) => <View className="…" />}` puts a correct `className`
+      inside a `FlatList`'s attribute list, and because a `//` comment containing "the
+      Stream's composer" opened a string that never closed. Both false positives are now
+      pinned as tests of their own: a checker that cries wolf gets deleted.
+
+**Suite: 899** (461 cargo / **178 bun** / 260 jest), up 9, all of them the new file.
+
+**Not verified on the phone.** No APK has been built from this branch. Everything above is
+the root cause read off `metro.config.js`, the repo's own two recorded instances of the
+same trap, and a typecheck and lint that pass — which is exactly the kind of evidence
+`docs/ops/visual-tests.md` says cannot settle a layout. The mobile suite has no renderer
+(`jest-expo` with no `@testing-library/react-native`, and adding one is a `bun install` a
+worktree must not do), so nothing here has drawn a pixel. `docs/records/mobile_test.md`
+§ v0.30.1 holds the checks.
