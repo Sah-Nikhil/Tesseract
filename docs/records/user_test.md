@@ -2522,3 +2522,30 @@ the panel has a floor at 280px, the feed does not.
 Whether the panel **keeps up with a fast drain**. The 5s poll was inherited from the Settings
 page, where nobody watched it for long. On a vault embedding hundreds of objects the counts may
 visibly lag the work.
+
+## v0.30.2 — The Vault survives a reinstall (desktop)
+
+Needs an installed build. None of this can run under `bun run dev`: autostart is disabled
+there (D11) and there is no NSIS uninstaller.
+
+- [ ] **First launch on this build writes both breadcrumbs.** After it opens,
+      `{vault}\tesseract.config.json` exists and matches `config.json`, and
+      `%APPDATA%\com.v3sper.tesseract.vault\location.json` names the Vault.
+- [ ] **Uninstall with "Delete the application data" ticked, reinstall.** The app opens on
+      the Vault, not FirstRun. `config.json`'s `vaultId` is the one from before, and a
+      paired phone still syncs without re-pairing.
+- [ ] **Run the installer over the old version and keep "Uninstall before installing".**
+      Same result as above, with and without the delete box.
+- [ ] **In-app update keeps launch at login.** With Settings → Staying open → "Start
+      Tesseract when I log in" on, update through the updater. The switch is still on
+      afterwards, and `HKCU\...\CurrentVersion\Run` still has `Tesseract`.
+- [ ] **A real uninstall still removes launch at login.** Uninstall (no reinstall). The Run
+      value and its `StartupApproved` companion are both gone.
+- [ ] **FirstRun on the same folder keeps its identity.** Delete both `com.v3sper.tesseract`
+      and `com.v3sper.tesseract.vault` under `%APPDATA%`, launch, pick the same Vault folder,
+      choose "Default" for AI. `vaultId` is unchanged and `aiDataDir` still points at the
+      Vault's `ai\` folder.
+- [ ] **FirstRun's "Keep Tesseract always running" does all three.** On a clean profile,
+      turn it on and finish setup. Settings → Staying open shows all three switches on, and
+      the next login starts Tesseract hidden in the tray.
+- [ ] **Off means off.** Same, with the switch left off: all three off, nothing in the Run key.

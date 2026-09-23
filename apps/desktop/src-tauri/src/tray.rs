@@ -656,4 +656,18 @@ mod tests {
         let product = conf["productName"].as_str().unwrap();
         assert!(script.contains(product), "hook must delete the \"{product}\" value");
     }
+
+    /// v0.30.2: the hook runs on every uninstall, including the silent one the
+    /// updater performs with `/UPDATE`. Unguarded, each release switched launch-at-
+    /// login off. The guard must wrap the deletes, not sit after them.
+    #[test]
+    fn v0_30_2_an_update_does_not_remove_the_run_key() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = std::fs::read_to_string(root.join("installer-hooks.nsh")).unwrap();
+        let body = script.split("!macro NSIS_HOOK_POSTUNINSTALL").nth(1).expect("hook macro");
+        let guard = body.find("${If} $UpdateMode <> 1").expect("hook must skip updates");
+        let first_delete = body.find("DeleteRegValue").expect("hook deletes the entry");
+        let end = body.find("${EndIf}").expect("guard is closed");
+        assert!(guard < first_delete && body.rfind("DeleteRegValue").unwrap() < end);
+    }
 }

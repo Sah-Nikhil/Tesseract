@@ -4145,3 +4145,41 @@ same trap, and a typecheck and lint that pass — which is exactly the kind of e
 (`jest-expo` with no `@testing-library/react-native`, and adding one is a `bun install` a
 worktree must not do), so nothing here has drawn a pixel. `docs/records/mobile_test.md`
 § v0.30.1 holds the checks.
+
+## v0.30.2 — The Vault survives a reinstall, and "keep running" means running (2026-09-23, desktop)
+
+**Reported, not found:** reinstalling asked where the Vault was, and the first-run
+"keep in tray" switch did not make the app start at login.
+
+- [x] **The Vault's location outlives the app-data directory (ADR-0046).** `config.json`
+      was the only copy of the Vault's path *and* its `vaultId`, and it lives in the one
+      directory the NSIS uninstaller's "Delete the application data" box removes. The
+      installer pre-selects "Uninstall before installing" on an upgrade, so one tick sent
+      the user to FirstRun, and picking the same folder again minted a new `vaultId` that
+      orphaned every paired phone. Seen on the live machine: both app-data dirs recreated
+      at 18:54, the Vault on `D:` untouched. Now `write_config` also writes
+      `{vault}\tesseract.config.json` (a mirror) and
+      `%APPDATA%\com.v3sper.tesseract.vault\location.json` (a pointer, a sibling of the
+      deleted dir). `init_from_config` rebuilds a missing `config.json` from the two, and
+      refreshes both on every launch so an older config gains them without a settings
+      change.
+- [x] **FirstRun on an existing Vault adopts it.** `choose_vault` reads the mirror before
+      minting anything. An explicit AI folder overrides the mirror's. "Default" does not,
+      because that would cost a multi-GB re-download.
+- [x] **Updates no longer switch launch-at-login off.** `installer-hooks.nsh`'s
+      `NSIS_HOOK_POSTUNINSTALL` runs on the updater's silent `/UPDATE` uninstall too, and
+      deleted the Run key every time. It is now guarded by `$UpdateMode <> 1`, matching the
+      template's own Run-key delete.
+- [x] **FirstRun's switch is "Keep Tesseract always running".** On, it registers launch at
+      login (`plugin-autostart`'s `enable`, before `choose_vault`, so a failure is shown on
+      the switch rather than lost when FirstRun unmounts), and sets `closeToTray` and
+      `startMinimized`. Never registers in a dev build (v0.19.7 D11). Settings → Staying
+      open keeps the three as separate switches.
+
+**Suite: 905** (**467 cargo** / 178 bun / 260 jest), up 6: five in `vault::tests::v0_30_2_*`
+and one in `tray::tests`. **Non-vacuous:** making recovery ignore the mirror fails exactly
+`v0_30_2_a_deleted_config_is_rebuilt_from_the_pointer_and_the_mirror`.
+
+**Not verified in the app.** No installer has been built from this branch. The recovery
+path, the adopted identity, the hook guard and the FirstRun switch are
+`docs/records/user_test.md` § v0.30.2, and each one needs a real install.

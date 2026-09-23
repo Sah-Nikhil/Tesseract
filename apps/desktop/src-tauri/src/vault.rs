@@ -319,7 +319,104 @@ pub fn read_config(app: &AppHandle) -> Option<VaultConfig> {
 }
 
 pub fn write_config(app: &AppHandle, cfg: &VaultConfig) -> Result<(), String> {
-    write_config_to(&config_path(app)?, cfg)
+    write_config_to(&config_path(app)?, cfg)?;
+    // v0.30.2 (ADR-0046): best-effort, after the real write. A Vault on a drive
+    // that is unplugged right now must not make a Settings change fail.
+    remember_vault(app, cfg);
+    Ok(())
+}
+
+/// v0.30.2 (ADR-0046): the copy of `config.json` that lives inside the Vault. It
+/// is what makes the Vault self-describing — its `vaultId`, its phone-sync and
+/// tray settings travel with the folder instead of with the install.
+pub(crate) const VAULT_CONFIG_MIRROR: &str = "tesseract.config.json";
+
+/// v0.30.2 (ADR-0046): where the "which folder was my Vault" pointer lives —
+/// `%APPDATA%\com.v3sper.tesseract.vault\location.json` on Windows.
+///
+/// Deliberately **not** inside `app_config_dir()`. The NSIS uninstaller's "Delete
+/// the application data" box runs `RmDir /r "$APPDATA\${BUNDLEID}"` and the same for
+/// `$LOCALAPPDATA` — exactly those two paths and nothing else — and "Uninstall before
+/// installing" is the pre-selected answer when an older version is found. Until
+/// v0.30.2 the Vault's location existed only inside that directory, so one tick
+/// in that box sent the user back to FirstRun and minted a new `vaultId`, which
+/// orphaned every paired phone. A sibling directory is outside `RmDir`'s reach.
+fn pointer_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join(pointer_dir_name(&app.config().identifier)).join("location.json"))
+}
+
+/// A sibling of the bundle-id directory, never a child of it: `RmDir /r` on
+/// `$APPDATA\com.v3sper.tesseract` takes everything beneath that path and nothing
+/// beside it.
+fn pointer_dir_name(identifier: &str) -> String {
+    format!("{identifier}.vault")
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultPointer {
+    vault_path: String,
+}
+
+/// Refresh both breadcrumbs. Failures are logged, never returned: they are a
+/// safety net for a later reinstall, not part of the write the caller asked for.
+fn remember_vault(app: &AppHandle, cfg: &VaultConfig) {
+    let dir = PathBuf::from(&cfg.vault_path);
+    if !dir.is_dir() {
+        return;
+    }
+    if let Err(e) = write_config_to(&dir.join(VAULT_CONFIG_MIRROR), cfg) {
+        eprintln!("[tesseract] could not mirror config.json into the Vault: {e}");
+    }
+    let written = pointer_path(app).and_then(|p| write_pointer(&p, &dir));
+    if let Err(e) = written {
+        eprintln!("[tesseract] could not record the Vault's location: {e}");
+    }
+}
+
+fn write_pointer(pointer: &Path, vault: &Path) -> Result<(), String> {
+    if let Some(parent) = pointer.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(&VaultPointer {
+        vault_path: vault.to_string_lossy().to_string(),
+    })
+    .map_err(|e| e.to_string())?;
+    fs::write(pointer, json).map_err(|e| e.to_string())
+}
+
+/// The mirror inside `dir`, if `dir` is a real Vault (holds `tesseract.db`) and the
+/// mirror parses. `vault_path` is rewritten to `dir` — the folder may have been
+/// moved or copied since the mirror was written, and where it is now is the only
+/// answer that matters. An `ai_data_dir` that no longer exists falls back to the
+/// AppData default rather than pointing every model slot at a missing folder.
+fn read_vault_mirror(dir: &Path) -> Option<VaultConfig> {
+    if !dir.join("tesseract.db").is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(dir.join(VAULT_CONFIG_MIRROR)).ok()?;
+    let mut cfg: VaultConfig = serde_json::from_str(&text).ok()?;
+    cfg.vault_path = dir.to_string_lossy().to_string();
+    if cfg.ai_data_dir.as_deref().is_some_and(|ai| !Path::new(ai).is_dir()) {
+        cfg.ai_data_dir = None;
+    }
+    Some(cfg)
+}
+
+/// v0.30.2: `config.json` is missing (or unreadable) — rebuild it from the pointer.
+/// Pointer → a folder holding `tesseract.db` → that folder's mirror if it has one,
+/// otherwise a fresh config for it (a Vault last opened by a build older than
+/// v0.30.2 has a pointer only after its first launch on this one, so in practice
+/// the mirror is there whenever the pointer is). `None` means FirstRun, as before.
+fn recover_config_from(pointer: &Path) -> Option<VaultConfig> {
+    let text = fs::read_to_string(pointer).ok()?;
+    let p: VaultPointer = serde_json::from_str(&text).ok()?;
+    let dir = PathBuf::from(&p.vault_path);
+    if !dir.join("tesseract.db").is_file() {
+        return None;
+    }
+    Some(read_vault_mirror(&dir).unwrap_or_else(|| fresh_config(&dir, None)))
 }
 
 /// v0.10 D9: used by `backup::backup_now` to write a redacted `config.json` into a
@@ -528,8 +625,24 @@ fn open_vault(app: &AppHandle, state: &AppState, dir: &Path) -> Result<(), Strin
 
 /// Startup: if a saved config points at a valid Vault directory, open it.
 /// Otherwise leave state uninitialized — the frontend shows the first-run screen.
+///
+/// v0.30.2 (ADR-0046): a missing `config.json` is no longer the end of it. The
+/// pointer outside the app-data directory and the mirror inside the Vault rebuild
+/// it, so an uninstall that deleted app data reopens the same Vault with the same
+/// `vaultId` instead of asking where it is.
 pub fn init_from_config(app: &AppHandle, state: &AppState) {
-    let Some(cfg) = read_config(app) else { return };
+    let cfg = match read_config(app) {
+        Some(cfg) => cfg,
+        None => {
+            let Some(cfg) = pointer_path(app).ok().and_then(|p| recover_config_from(&p)) else {
+                return;
+            };
+            if write_config(app, &cfg).is_err() {
+                return;
+            }
+            cfg
+        }
+    };
     let dir = PathBuf::from(&cfg.vault_path);
     if !dir.is_dir() {
         return;
@@ -537,6 +650,9 @@ pub fn init_from_config(app: &AppHandle, state: &AppState) {
     if open_vault(app, state, &dir).is_err() {
         return;
     }
+    // v0.30.2: a config written by an older build has neither breadcrumb yet, and
+    // nothing else rewrites config.json on an ordinary launch.
+    remember_vault(app, &cfg);
     // D3 backfill for pre-v0.10 configs; D1: resume the server if it was left on.
     let _ = ensure_vault_id(app);
     if cfg.server_enabled {
@@ -584,7 +700,37 @@ pub fn choose_vault(
 
     open_vault(&app, &state, &dir)?;
 
-    let cfg = VaultConfig {
+    // v0.30.2 (ADR-0046): a folder that already is a Vault keeps its own identity.
+    // Minting a fresh config here is what orphaned every paired phone when an
+    // uninstall deleted app data and the user pointed FirstRun back at the same
+    // folder — the `vaultId` those phones check against is in the mirror.
+    let cfg = adopt_or_create(&dir, ai_dir);
+    write_config(&app, &cfg)?;
+
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// v0.30.2: FirstRun's config for `dir`. An existing Vault's mirror wins over the
+/// defaults; the AI-folder answer FirstRun just collected wins over the mirror's
+/// only when it names a folder. "Default (app data folder)" is the first button
+/// and the one a returning user clicks without reading, so letting it overwrite a
+/// mirror that points at a folder full of multi-GB models would cost a re-download
+/// to answer a question nobody meant to change.
+fn adopt_or_create(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
+    match read_vault_mirror(dir) {
+        Some(mut cfg) => {
+            if ai_dir.is_some() {
+                cfg.ai_data_dir = ai_dir;
+            }
+            cfg
+        }
+        None => fresh_config(dir, ai_dir),
+    }
+}
+
+/// A brand-new Vault's config: every field at its default and a new `vaultId`.
+fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
+    VaultConfig {
         vault_path: dir.to_string_lossy().to_string(),
         vault_id: Some(Uuid::now_v7().to_string()),
         server_enabled: false,
@@ -613,10 +759,7 @@ pub fn choose_vault(
         // (ADR-0026), so there is nothing to ask about until phase 3.
         close_to_tray_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
-    };
-    write_config(&app, &cfg)?;
-
-    Ok(dir.to_string_lossy().to_string())
+    }
 }
 
 /// v0.14.5 Settings control: move the AI tree (`models/`, `bin/`) to a new root
@@ -1061,5 +1204,111 @@ mod tests {
 
         assert!(result.is_ok());
         fs::remove_dir_all(&tmp).ok();
+    }
+
+    // --- v0.30.2 (ADR-0046): the Vault's location outlives the app-data directory ---
+
+    fn v0_30_2_tmp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tsr_{tag}_{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A folder `read_vault_mirror` accepts as a Vault: it only asks whether
+    /// `tesseract.db` is a file, so the bytes do not matter.
+    fn v0_30_2_vault_in(root: &Path) -> PathBuf {
+        let vault = root.join("My Vault");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("tesseract.db"), b"").unwrap();
+        vault
+    }
+
+    #[test]
+    fn v0_30_2_the_pointer_is_not_inside_the_directory_the_uninstaller_deletes() {
+        let appdata = Path::new(r"C:\Users\u\AppData\Roaming");
+        let wiped = appdata.join("com.v3sper.tesseract");
+        let pointer = appdata.join(pointer_dir_name("com.v3sper.tesseract")).join("location.json");
+        assert!(!pointer.starts_with(&wiped), "{pointer:?} would be deleted with {wiped:?}");
+    }
+
+    /// The whole fix: config.json gone, pointer + mirror left, and the rebuilt config
+    /// is the same Vault — same id, same settings — not a fresh one.
+    #[test]
+    fn v0_30_2_a_deleted_config_is_rebuilt_from_the_pointer_and_the_mirror() {
+        let root = v0_30_2_tmp("recover");
+        let vault = v0_30_2_vault_in(&root);
+        let ai = root.join("ai");
+        fs::create_dir_all(&ai).unwrap();
+
+        let mut before = fresh_config(&vault, Some(ai.to_string_lossy().to_string()));
+        before.server_enabled = true;
+        before.close_to_tray = true;
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &before).unwrap();
+        let pointer = root.join("pointer").join("location.json");
+        write_pointer(&pointer, &vault).unwrap();
+
+        let after = recover_config_from(&pointer).expect("recovered");
+        assert_eq!(after.vault_id, before.vault_id);
+        assert_eq!(after.vault_path, vault.to_string_lossy());
+        assert!(after.server_enabled && after.close_to_tray);
+        assert_eq!(after.ai_data_dir, before.ai_data_dir);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn v0_30_2_a_pointer_at_a_folder_with_no_database_is_first_run() {
+        let root = v0_30_2_tmp("nodb");
+        let empty = root.join("gone");
+        fs::create_dir_all(&empty).unwrap();
+        let pointer = root.join("location.json");
+        write_pointer(&pointer, &empty).unwrap();
+        assert!(recover_config_from(&pointer).is_none());
+        assert!(recover_config_from(&root.join("never-written.json")).is_none());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// The folder moved after the mirror was written, and the AI folder it named no
+    /// longer exists: where the Vault is now wins, and the models fall back to the
+    /// AppData default instead of pointing every slot at nothing.
+    #[test]
+    fn v0_30_2_the_mirror_is_corrected_to_where_the_vault_is_now() {
+        let root = v0_30_2_tmp("moved");
+        let vault = v0_30_2_vault_in(&root);
+        let mut stale = fresh_config(Path::new(r"E:\old place"), Some(r"E:\old place\ai".into()));
+        stale.theme = "dark".into();
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &stale).unwrap();
+
+        let cfg = read_vault_mirror(&vault).expect("mirror");
+        assert_eq!(cfg.vault_path, vault.to_string_lossy());
+        assert_eq!(cfg.ai_data_dir, None);
+        assert_eq!(cfg.theme, "dark");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// FirstRun pointed at an existing Vault adopts it; an explicit AI folder still
+    /// wins, "Default" does not erase the mirror's, and a new folder gets a new id.
+    #[test]
+    fn v0_30_2_first_run_on_an_existing_vault_keeps_its_identity() {
+        let root = v0_30_2_tmp("adopt");
+        let vault = v0_30_2_vault_in(&root);
+        let ai = root.join("ai");
+        fs::create_dir_all(&ai).unwrap();
+        let original = fresh_config(&vault, Some(ai.to_string_lossy().to_string()));
+        write_config_to(&vault.join(VAULT_CONFIG_MIRROR), &original).unwrap();
+
+        let kept = adopt_or_create(&vault, None);
+        assert_eq!(kept.vault_id, original.vault_id);
+        assert_eq!(kept.ai_data_dir, original.ai_data_dir);
+
+        let custom = adopt_or_create(&vault, Some(r"F:\models".into()));
+        assert_eq!(custom.vault_id, original.vault_id);
+        assert_eq!(custom.ai_data_dir.as_deref(), Some(r"F:\models"));
+
+        let other = root.join("brand new");
+        fs::create_dir_all(&other).unwrap();
+        let fresh = adopt_or_create(&other, None);
+        assert_ne!(fresh.vault_id, original.vault_id);
+        assert!(fresh.vault_id.is_some());
+        fs::remove_dir_all(&root).ok();
     }
 }
