@@ -3,8 +3,10 @@
  * value). This is the one place it becomes English.
  *
  * It lives in `lib/` rather than next to either screen because three surfaces render
- * a job type — the Job queue, the Inspector's "Background work failed" panel, and
- * Settings' failed-job list — and two copies of one fact is a mistake this repo has
+ * a job type — Insights' Background work panel, the Inbox's Background work pill, and
+ * the Inspector's "Background work failed" panel (v0.30; the list was the Job queue,
+ * that panel, and Settings' failed-job list, and the first and third were one page
+ * that no longer exists) — and two copies of one fact is a mistake this repo has
  * already paid for twice (`MARK_DP`/`0.4507`, and `tray::sync_summary_line` against
  * the Board's toast wording).
  *

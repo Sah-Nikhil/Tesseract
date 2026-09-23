@@ -19,6 +19,7 @@ import {
   useFailedJobsCount,
   useInbox,
   invalidateObjectViews,
+  invalidateQueueViews,
 } from "./lib/queries";
 import * as api from "./lib/api";
 import { getSettings } from "./lib/api";
@@ -142,6 +143,10 @@ export default function App() {
     const un = listen<{ message: string; notified: boolean }>("tray-sync-finished", (e) => {
       invalidateObjectViews(qc);
       void qc.invalidateQueries({ queryKey: ["insightsCount"] });
+      // v0.30: the same Sync, so the same queue movement — and this path matters more
+      // than the toolbar's, because a tray Sync can finish while the Inbox is mounted
+      // behind a hidden window and the pill is the only thing that would ever say so.
+      invalidateQueueViews(qc);
       if (!e.payload.notified) toast(e.payload.message);
     });
     return () => void un.then((f) => f());
@@ -179,11 +184,18 @@ export default function App() {
       // would be waiting for the user next time they open the window.
       if (e.payload.notified) return;
       const n = e.payload.count;
+      // v0.30 (D3): Insights → Background work, not Settings → Job queue. The page
+      // this pointed at is deleted. Note it never carried a `page` value even while
+      // that page existed — the "Open" action landed on Appearance and left the user
+      // to find the queue, which is the trip to the queue this action exists to save.
       toast.warning(
         n === 1 ? "A background job failed" : `${n} background jobs failed`,
         {
-          description: "Settings → Job queue has the reason.",
-          action: { label: "Open", onClick: () => setStack([{ kind: "settings" }]) },
+          description: "Insights → Background work has the reason.",
+          action: {
+            label: "Open",
+            onClick: () => setStack([{ kind: "insights", filterObjectId: null }]),
+          },
         },
       );
     });
@@ -469,19 +481,33 @@ export default function App() {
           className={cn(railButton, route.kind === "insights" ? railButtonActive : railButtonIdle)}
           // nav click ⇒ full feed, not a stale filter
           onClick={() => reset({ kind: "insights", filterObjectId: null })}
-          title="Insights"
+          title={
+            failedJobs.data
+              ? `Insights — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
+              : "Insights"
+          }
           style={{ position: "relative" }}
         >
           <Lightbulb size={20} strokeWidth={1.75} />
           <span className={railLabel}>Insights</span>
-          {/* D9: pending-count badge, no toasts/popups */}
-          {!!pendingInsights.data && (
+          {/* v0.7 D9: pending-count badge, no toasts/popups.
+
+              v0.30 (ADR-0045, D5): and now the *only* badge on the rail. The gear
+              carried a second one of the same shape, with the v0.20.5 comment above
+              it conceding in writing that it had "the Insights badge's shape but not
+              its meaning" — a compensation for the job queue living on a screen
+              nobody opens. The queue is on Insights now, so one badge can carry both
+              meanings by precedence: broken outranks waiting.
+
+              Deliberately NOT a sum. Four failed jobs plus three suggestions is a
+              seven that describes nothing, and the two counts must never add. */}
+          {!!(failedJobs.data || pendingInsights.data) && (
             <span
               style={{
                 position: "absolute",
                 top: 2,
                 right: 8,
-                background: "var(--primary)",
+                background: failedJobs.data ? "var(--warn)" : "var(--primary)",
                 color: "var(--primary-foreground)",
                 borderRadius: 999,
                 fontSize: 10,
@@ -492,47 +518,22 @@ export default function App() {
                 textAlign: "center",
               }}
             >
-              {pendingInsights.data}
+              {failedJobs.data || pendingInsights.data}
             </span>
           )}
         </button>
         <button
           className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
-          title={
-            failedJobs.data
-              ? `Settings — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
-              : "Settings"
-          }
-          style={{ position: "relative" }}
+          title="Settings"
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
           <span className={railLabel}>Settings</span>
-          {/* v0.20.5: a permanently-failed job used to be invisible unless you
-              happened to open Settings → Job queue and read it. `--warn`, not
-              `--primary`: this is the Insights badge's shape but not its meaning —
-              that one counts suggestions waiting for you, this one is something
-              broken. Not gated on the notification setting (see useFailedJobsCount). */}
-          {!!failedJobs.data && (
-            <span
-              style={{
-                position: "absolute",
-                top: 2,
-                right: 8,
-                background: "var(--warn)",
-                color: "var(--primary-foreground)",
-                borderRadius: 999,
-                fontSize: 10,
-                lineHeight: "14px",
-                minWidth: 14,
-                height: 14,
-                padding: "0 3px",
-                textAlign: "center",
-              }}
-            >
-              {failedJobs.data}
-            </span>
-          )}
+          {/* v0.30 (D5): the failed-job badge that sat here is gone, and so is the
+              `position: relative` that anchored it. v0.20.5 put it on the gear
+              because the queue lived behind Settings → Job queue and a permanent
+              failure was otherwise invisible; that page no longer exists, and the
+              Insights badge above carries the count. */}
         </button>
         {/* v0.8.5 §5.2: small, bottom of the rail. `marginTop: auto` stays inline —
             it is this button's own position in the flex column, not rail chrome. */}

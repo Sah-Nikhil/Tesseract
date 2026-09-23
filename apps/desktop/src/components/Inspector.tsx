@@ -630,7 +630,7 @@ export default function Inspector({
               ))}
             </ul>
             <p className="m-0 mt-1.5 text-[11px] text-muted-foreground/80">
-              Settings → Job queue can retry these.
+              Insights → Background work can retry these.
             </p>
           </div>
         )}

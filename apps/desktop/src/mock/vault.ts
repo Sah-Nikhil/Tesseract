@@ -687,20 +687,28 @@ export const SETTINGS: VaultConfig = {
 };
 
 // --- The job queue, and what has gone wrong in it --------------------------
+//
+// v0.30: every `jobType` here must be one of migration 0018's CHECK values. Two of
+// them were not — `caption_image` and `summarize` are not job types this database
+// would accept — so the Background work panel rendered them through `jobLabel`'s
+// unknown-type fallback and printed the raw identifiers beside properly-labelled
+// neighbours. The fallback was working exactly as designed; the fixture was
+// describing a queue that cannot exist. A fixture drifting from its CHECK constraint
+// is invisible until something photographs it.
 
 export const QUEUE_ROWS = [
   { jobType: "embed_text", status: "done", count: 148 },
   { jobType: "embed_text", status: "pending", count: 2 },
-  { jobType: "caption_image", status: "done", count: 11 },
-  { jobType: "caption_image", status: "failed", count: 1 },
+  { jobType: "caption", status: "done", count: 11 },
+  { jobType: "caption", status: "failed", count: 1 },
   { jobType: "fetch_link_preview", status: "done", count: 27 },
-  { jobType: "summarize", status: "pending", count: 1 },
+  { jobType: "title_summary", status: "pending", count: 1 },
 ];
 
 export const FAILED_JOBS: FailedJob[] = [
   {
     id: "job-caption-9",
-    jobType: "caption_image",
+    jobType: "caption",
     objectId: "obj-image-sketch",
     objectTitle: "Whiteboard: the two version counters",
     attempts: 5,

@@ -97,6 +97,8 @@ _Avoid_: Organize, categorize (as a name for the process — use Sync)
 **Insights** (aka Nudges):
 A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "this voice memo belongs to Startup X"). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
 _Avoid_: Suggestions (fine as a description, but "Insights" is the product name)
+<!-- (v0.30, ADR-0045) -->
+The **term** above is unchanged and is about suggestions only. The Insights **screen** additionally reports background work status, in a labelled **Background work** panel beside the feed — because an empty feed has two causes ("nothing to suggest" and "nothing processed yet") and the screen owed the reader which one applied. A job in that panel is not an Insight: it is never rendered as an approve/dismiss card and never counted in the pending-suggestion total.
 
 **Obsidian Import**:
 <!-- (v0.13) -->

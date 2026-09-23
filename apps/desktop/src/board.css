@@ -62,22 +62,33 @@
   max-height: 90vh;
 }
 
-/* v0.27 (ADR-0042): the phone-sync pill, bottom-right of the Inbox.
+/* v0.27 (ADR-0042), generalised in v0.30: the Inbox's bottom-right pills.
 
-   Inbox-only, like the boxes above — it renders through CanvasSurface's `chrome`
+   Inbox-only, like the boxes above — they render through CanvasSurface's `chrome`
    slot, which sits outside the pan/zoom transform but inside `.board` (the only
-   positioned ancestor here). `overlay` would have scaled and panned it with the
+   positioned ancestor here). `overlay` would have scaled and panned them with the
    world.
 
-   Everything about its look is chosen to be NOT the toolbar's Sync button: bottom
-   corner rather than top centre, `--card` rather than `--popover`, a phone glyph
-   rather than spinning arrows, and a state rather than an action. Same `z-index: 5`,
-   because they are the same layer of chrome. */
-.device-pill {
+   Everything about the look is chosen to be NOT the toolbar's Sync button: bottom
+   corner rather than top centre, `--card` rather than `--popover`, a phone or a
+   checklist glyph rather than spinning arrows, and a state rather than an action.
+   Same `z-index: 5`, because they are the same layer of chrome.
+
+   v0.30: the dock owns the position and `.board-pill` owns the shape, because a
+   second pill moved in beside the first. The work pill's width is variable and so is
+   the phone's, so "beside" has to be a flex row — a `right:` offset computed from
+   the other pill's width would be a guess that goes wrong the moment a device is
+   renamed. */
+.board-pill-dock {
   position: absolute;
   right: 14px;
   bottom: 14px;
   z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.board-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -91,10 +102,17 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.device-pill:hover {
+.board-pill:hover {
   background: var(--secondary);
 }
-.device-pill-label {
+/* v0.30: the failed state, and the only colour either pill takes on its frame. The
+   glyph carries `--warn` too; the border is what makes it legible at a glance from
+   across the canvas, where a 14px glyph is not. */
+.board-pill-warn {
+  border-color: var(--warn);
+  color: var(--foreground);
+}
+.board-pill-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

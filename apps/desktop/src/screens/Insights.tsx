@@ -15,10 +15,13 @@ import {
   useAllTags,
   useApproveInsight,
   useDismissInsight,
+  useFailedJobs,
   useInsights,
   useObject,
+  useQueueSummary,
   useRescanInsights,
 } from "../lib/queries";
+import { BackgroundWorkPanel } from "../components/BackgroundWorkPanel";
 import { RELATIONSHIP_TYPES, relationshipLabel } from "../lib/relationships";
 import { objectLabel } from "../lib/search";
 import { summarize } from "../lib/tiptap";
@@ -351,6 +354,60 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
   );
 }
 
+/**
+ * v0.30 (ADR-0045) — the empty feed, saying which kind of empty it is.
+ *
+ * The sentence this replaces was "No suggestions right now — Insights scans after
+ * each Sync, or hit Refresh to scan now", and it had two readings the screen could
+ * not distinguish: the scan ran and found nothing, or nothing has been scanned. It
+ * asserted the first while the second was often true, which is worse than saying
+ * nothing — Refresh is useless advice while the queue is the thing holding you up.
+ *
+ * The queue counts come from the same two queries the panel beside it uses, so the
+ * sentence and the panel cannot disagree. Three states, in D5's precedence order:
+ * broken, then waiting, then genuinely idle.
+ */
+function EmptyFeedReason() {
+  const summary = useQueueSummary();
+  const failed = useFailedJobs();
+
+  const rows = summary.data ?? [];
+  const active = rows
+    .filter((r) => r.status === "running" || r.status === "pending")
+    .reduce((n, r) => n + r.count, 0);
+  const failedCount = failed.data?.length ?? 0;
+
+  if (failedCount > 0) {
+    return (
+      <div className="text-[13px] leading-[1.6] text-muted-foreground">
+        No suggestions — and {failedCount} background job{failedCount === 1 ? "" : "s"}{" "}
+        {failedCount === 1 ? "has" : "have"} failed, so some of this Vault was never
+        processed. <span className="text-warn">Background work</span> has the reason and
+        the retry.
+      </div>
+    );
+  }
+
+  if (active > 0) {
+    return (
+      <div className="text-[13px] leading-[1.6] text-muted-foreground">
+        Nothing to suggest yet — {active} item{active === 1 ? "" : "s"} still being
+        processed. Insights can only suggest from work that has finished; Background work
+        tracks it.
+      </div>
+    );
+  }
+
+  // The one case where the original sentence was true. Refresh is real advice here and
+  // nowhere else, which is why it only appears here.
+  return (
+    <div className="text-[13px] leading-[1.6] text-muted-foreground">
+      No suggestions right now. Everything in this Vault has been processed — Insights
+      scans after each Sync, or hit Refresh to scan now.
+    </div>
+  );
+}
+
 // Top-level Insights feed (v0.7 §5.3). Suggest-only: nothing here mutates an Object
 // or tag except through an explicit approve action (ADR-0003, D2). Owns its own
 // Inspector instance (same self-contained pattern as Board.tsx) so a card's preview
@@ -410,9 +467,7 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
           </p>
 
           {insights.length === 0 ? (
-            <div className="text-[13px] text-muted-foreground">
-              No suggestions right now — Insights scans after each Sync, or hit Refresh to scan now.
-            </div>
+            <EmptyFeedReason />
           ) : (
             insights.map((insight) => {
               switch (insight.kind) {
@@ -433,6 +488,12 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
           )}
         </div>
       </div>
+      {/* v0.30 D1: beside the feed, not above it. The panel explains the feed's
+          state, so it belongs adjacent to it — stacking it on top would push an
+          already-empty feed further down, which is the bug this phase is fixing.
+          D2's measurement: 1100px window − 68px rail − 280px here − 320px Inspector
+          leaves the feed 432px, about 384px of content inside its `p-6`. */}
+      <BackgroundWorkPanel />
       <AnimatedInspector
         open={inspectorId !== null}
         objectId={inspectorId}

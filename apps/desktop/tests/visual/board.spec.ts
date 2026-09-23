@@ -29,6 +29,32 @@ test("the Inbox board", async ({ page }) => {
   expect(await unhandledCommands(page)).toEqual([]);
 });
 
+/**
+ * v0.30: the Background work pill with nothing broken — the state a healthy Vault is
+ * in most of the time, and the only one of the pill's four that no other shot covers.
+ * `board-inbox.png` has both counts (the fixture carries a failed caption), and
+ * `board-empty.png` has the idle case where it renders nothing at all (D7).
+ */
+test("the Inbox with work in flight and nothing failed", async ({ page }) => {
+  await page.addInitScript(() => {
+    const install = window.setInterval(() => {
+      const mock = (window as unknown as {
+        __tesseract_mock?: { setCommand: (c: string, h: () => unknown) => void };
+      }).__tesseract_mock;
+      if (!mock) return;
+      window.clearInterval(install);
+      mock.setCommand("failed_jobs", () => []);
+      mock.setCommand("queue_summary", () => [
+        { jobType: "embed_text", status: "running", count: 1 },
+        { jobType: "embed_text", status: "pending", count: 4 },
+      ]);
+    }, 0);
+  });
+  await open(page);
+  await settled(page);
+  await expect(page).toHaveScreenshot("board-work-in-flight.png");
+});
+
 test("a card's Inspector", async ({ page }) => {
   await open(page);
   await settled(page);
@@ -72,10 +98,76 @@ test("a phone asks to pair", async ({ page }) => {
 test.describe("light theme", () => {
   test.use({ theme: "light" });
 
+  /**
+   * v0.30: this asserts before it photographs, and that is the point.
+   *
+   * `board-inbox-light.png` was a picture of the **dark** UI from the day it was
+   * added until 2026-09-22, and nothing caught it: the baselines are gitignored, so
+   * `toHaveScreenshot` writes rather than compares and a wrong-theme shot is a pass
+   * forever. The cause was that the `theme` fixture writes `tesseract-theme`, which
+   * is only the no-flash *mirror*, while `App.tsx` re-applies `config.json` the
+   * moment `get_settings` resolves — so the mocked config's `theme: "dark"` won a
+   * frame after boot. `mock/tauri.ts` now seeds its settings from the same key.
+   *
+   * The lesson generalises past this file: **in a suite whose baselines are
+   * gitignored, anything that must be true needs an assertion, not a screenshot.**
+   * A screenshot here is a thing to look at; only an `expect` can fail.
+   */
   test("the Inbox in light", async ({ page }) => {
     await open(page);
     await settled(page);
+
+    // The class the whole palette hangs off (`lib/theme.ts` toggles it on <html>).
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+
+    // And the resolved token, because the class is necessary and not sufficient —
+    // a stylesheet that hardcoded a colour would still pass the check above.
+    // `--background` is oklch(0.9821 0 0) light / oklch(0.1776 0 0) dark, so
+    // lightness alone separates them with no parsing of the serialised form.
+    const bgLightness = await page.evaluate(() => {
+      const raw = getComputedStyle(document.documentElement)
+        .getPropertyValue("--background")
+        .trim();
+      const m = /oklch\(\s*([0-9.]+)/.exec(raw);
+      return m ? Number(m[1]) : NaN;
+    });
+    expect(bgLightness).toBeGreaterThan(0.5);
+
+    // And what the rail is actually painted, which is the one thing the two checks
+    // above still cannot see: they read a token, this reads the pixel value the
+    // browser resolved for the element. `bg-background` on a nav that ended up dark
+    // would mean a stylesheet was winning over the token, which is exactly the class
+    // of bug `docs/records/KNOWN_ISSUES.md` warns about for the hand-rolled CSS files.
+    // Deliberately a comparison and not a parse: Chromium serialises a computed
+    // colour from an oklch token in a form that is not `rgb(...)`, so the first
+    // version of this check matched nothing and asserted on an empty array. Equality
+    // against `body` needs no parser and states the real invariant — the rail is
+    // painted `--background`, the same as the page behind it.
+    const [railBg, bodyBg] = await page.evaluate(() => {
+      const nav = document.querySelector("nav");
+      return [
+        nav ? getComputedStyle(nav).backgroundColor : "NO NAV",
+        getComputedStyle(document.body).backgroundColor,
+      ];
+    });
+    expect(railBg).toBe(bodyBg);
+
     await expect(page).toHaveScreenshot("board-inbox-light.png");
+  });
+
+  /**
+   * v0.30's own surfaces in light, because they are where this phase put new colour:
+   * `--warn` on the failed zone and the pill's border, `--primary` on the badge, and
+   * `--card` on a panel that now sits against `--background` rather than inside a
+   * Settings page. A token that reads badly on a light ground would have shipped
+   * unseen — before today nothing in this suite rendered light at all.
+   */
+  test("Insights and its Background work panel in light", async ({ page }) => {
+    await open(page);
+    await rail(page, "Insights");
+    await page.getByText("Background work", { exact: true }).first().waitFor();
+    await page.waitForTimeout(400);
+    await expect(page).toHaveScreenshot("insights-light.png");
   });
 });
 

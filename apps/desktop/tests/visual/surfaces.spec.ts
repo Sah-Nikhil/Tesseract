@@ -79,6 +79,10 @@ test("an empty Vault", async ({ page }) => {
       mock.setCommand("pending_insights_count", () => 0);
       mock.setCommand("list_trash", () => []);
       mock.setCommand("failed_jobs", () => []);
+      // v0.30 D7: and the queue, or an "empty Vault" renders a pill saying three
+      // jobs are in progress. This shot is also the only one that photographs the
+      // idle state — the pill must render nothing at all here.
+      mock.setCommand("queue_summary", () => []);
       mock.setCommand("list_timeline", () => []);
       mock.setCommand("list_collections_with_counts", () => ({
         collections: [],

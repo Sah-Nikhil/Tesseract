@@ -95,6 +95,54 @@ test("Insights — one card of every kind", async ({ page }) => {
   await expect(page).toHaveScreenshot("insights.png");
 });
 
+/**
+ * v0.30 (ADR-0045): the state the whole phase exists for — nothing to show, and a
+ * reason. The fixture queue has two `embed_text` pending, one `summarize` pending and
+ * one failed caption, so the feed being empty is *not* the same as the Vault being
+ * idle, and the sentence has to say which.
+ */
+test("Insights — an empty feed, with work still queued", async ({ page }) => {
+  await page.addInitScript(() => {
+    const install = window.setInterval(() => {
+      const mock = (window as unknown as {
+        __tesseract_mock?: { setCommand: (c: string, h: () => unknown) => void };
+      }).__tesseract_mock;
+      if (!mock) return;
+      window.clearInterval(install);
+      mock.setCommand("list_insights", () => []);
+      mock.setCommand("pending_insights_count", () => 0);
+    }, 0);
+  });
+  await open(page);
+  await rail(page, "Insights");
+  await ready(page, "Background work");
+  await expect(page).toHaveScreenshot("insights-empty-with-queue.png");
+});
+
+/**
+ * v0.30 D2's risk, and the reason it is a screenshot rather than an assertion: three
+ * columns at the default 1100px window leave the feed about 432px, ~384px of content
+ * inside its `p-6`. A `RelationshipCard` is the widest thing that can land there
+ * (radio labels plus two Object previews), so this is the shot that says whether the
+ * measurement survives contact.
+ */
+test("Insights — the feed between the panel and an open Inspector", async ({ page }) => {
+  await open(page);
+  await rail(page, "Insights");
+  await ready(page, "Possible duplicate");
+  // Open the Inspector from a RelationshipCard's own preview — that card is the
+  // widest thing the feed can draw, and it has to stay usable in what is left.
+  // Deliberately a title from the *feed*: the first draft clicked the failed job's
+  // Object title, which now appears in the Background work panel too, so `.first()`
+  // matched the panel, nothing opened, and the shot showed two columns while
+  // claiming to show three.
+  // `getByText`, not `getByRole`: `ObjectPreview`'s title is an underlined div with
+  // an `onClick`, so it has no role at all.
+  await page.getByText("llama.cpp server flags", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await expect(page).toHaveScreenshot("insights-three-columns.png");
+});
+
 test("Trash", async ({ page }) => {
   await open(page);
   await rail(page, "Trash");

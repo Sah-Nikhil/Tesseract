@@ -3891,30 +3891,6 @@ layout and the swap. Nothing has watched either server start from its new direct
 machine that reported this still holds the poisoned flat `bin/`. The check is: re-download both
 slots, then retry the four failed embedding jobs and watch them succeed.
 
-## v0.30 — An empty feed says why it is empty (planned 2026-09-22, desktop)
-
-Planned in `docs/plans/v0.30-an-empty-feed-says-why.md`, reserves **ADR-0045**. Not a phase
-by v0.24.8's test: no migration, no schema change, no new route or command. It moves a
-readout and deletes one of its two homes.
-
-- [ ] **A Background work panel beside the Insights feed.** The empty-state sentence ("No
-  suggestions right now…") has two readings and the screen cannot tell you which applies:
-  nothing to suggest, or nothing processed yet. The Rust core already treats that exact
-  ambiguity as a defect (`SyncSummary.awaiting_embedding` exists only to separate a stalled
-  drain from an idle vault); this carries the distinction up to where a person meets it.
-- [ ] **The Job queue leaves Settings entirely.** A queue is state, not configuration.
-  "Strip and rebuild AI tags" stays behind under AI models, because it is a destructive
-  operation over the tag vocabulary rather than a readout.
-- [ ] **One rail badge, not two of the same shape.** Amber for failures, primary for waiting
-  suggestions, never a sum. The gear badge goes, and with it `App.tsx:511`'s comment
-  conceding that it borrowed "the Insights badge's shape but not its meaning".
-- [ ] **A work pill beside the sync pill**, Inbox-only through `CanvasSurface`'s `chrome`
-  slot (ADR-0042's precedent), rendering nothing while the queue is idle.
-
-**The risk worth naming up front** is layout, not logic: three columns at the default 1100px
-window leaves the feed near 428px with the Inspector open. A clean compile says nothing about
-it, and `docs/records/user_test.md` § v0.30 is where it gets settled.
-
 ## v0.28.2 — the retry that retried nothing (2026-09-22, desktop)
 
 **Fixes bugs released in 0.12.0/0.12.1.** Found from a live Vault, and the diagnosis came
@@ -4002,3 +3978,115 @@ guard fails the refusal test, and making Android default-on on Windows fails the
 
 **The WSL path itself is unverified** — no APK has been built through either entry point
 since the extraction. That is a 20-40 minute run ending in an `apksigner` check.
+
+## v0.30 — An empty feed says why it is empty (2026-09-22, desktop)
+
+Built from `docs/plans/v0.30-an-empty-feed-says-why.md`, and **ADR-0045 is written**. Not a
+phase by v0.24.8's test: no migration, no schema change, no new route, no new Tauri command.
+It moves a readout and deletes one of its two homes.
+
+- [x] **A Background work panel beside the Insights feed.** The empty-state sentence ("No
+  suggestions right now…") had two readings and the screen could not tell you which applied:
+  nothing to suggest, or nothing processed yet. It now names its own cause in D5's precedence
+  order — failures first, then work in flight, then genuinely idle, which is the only state
+  where "hit Refresh" was ever real advice and the only one that still offers it.
+- [x] **The Job queue left Settings entirely.** `QueueInspectorSection` is deleted, along with
+  the `"queue"` member of the `SettingsPage` union and its sidebar entry — seven panes now,
+  not eight. `JobQueueView` is unchanged and rendered by `BackgroundWorkPanel`.
+- [x] **"Strip and rebuild AI tags" stayed in Settings**, under AI models (D4), and **so did
+  the failure-notification switch**, which the plan did not mention: it is a preference about
+  an interruption, and a preference is exactly what Settings is for. Both are photographed by
+  a new `settings-ai-models-bottom.png`, because they sit past the fold of a pane that is
+  otherwise model rows and no viewport shot contained them.
+- [x] **One rail badge, not two of the same shape.** Amber with the failure count, primary
+  with the pending-suggestion count, never a sum. The gear badge is gone and `App.tsx`'s
+  comment conceding it borrowed "the Insights badge's shape but not its meaning" with it.
+- [x] **A work pill beside the sync pill**, Inbox-only through `CanvasSurface`'s `chrome`
+  slot. The two share a `.board-pill` shape and a new `.board-pill-dock` positions both —
+  a flex row rather than a computed `right:` offset, because both pills have variable width
+  and a renamed device would have slid one under the other. It shows **both** counts where
+  both exist ("3 in progress · 1 failed"), which is not a softening of D5 but its clearest
+  form: D5 forbids *adding* the two into one meaningless number, and a pill has room the
+  14px rail badge does not — so where the badge must pick one by precedence, this picks
+  neither. "In progress" covers `running` + `pending` deliberately; a queued job is
+  outstanding work, and the panel on Insights is the surface with room to separate them.
+- [x] **Sync now refreshes the queue readouts.** Found by asking whether the pill reacts to
+  pressing Sync: it did not. `run_sync` is the app's biggest producer *and* consumer of
+  `sync_jobs` — step 1 drains every pending job inside the call, step 10 enqueues an
+  `insight_scan` that outlives it — but neither `doSync` nor the `tray-sync-finished`
+  handler invalidated the queue keys, so the Sync toast could say "3 still waiting to be
+  embedded" while the pill beside it showed nothing for up to a full 5s poll. A new
+  `invalidateQueueViews` is called from both, and from `doSync`'s `finally` rather than its
+  success path, because the queue has moved whether the pass succeeded, failed partway or
+  was refused by the import gate. Deliberately **not** folded into `invalidateObjectViews`:
+  that fires on every pin toggle and rename, which never touch `sync_jobs`.
+- [x] **Every deep link that named the deleted page was repointed**, including one in Rust.
+  The failed-jobs toast (which never carried a `page` value at all — it landed on Appearance
+  and left you to find the queue), the Inspector's "Background work failed" footer, and
+  `jobs/mod.rs`'s OS notification body. The plan scoped this to `apps/desktop/src`; the
+  notification was changed anyway, because directing a user to a screen that does not exist
+  is the same defect the phase is about.
+
+### Verification
+
+`typecheck`, `lint` (0 errors), `tokens:check`, `brand:check` green; `cargo clippy --lib`
+clean. Suite **461 cargo / 169 bun / 260 jest**, all passing — **and it has almost nothing to
+say about this phase**, which is D8 working as intended: no new data path means no new unit
+test. Do not read that green as evidence for anything below.
+
+**What is actually settled is visual, and it was looked at.** `bun run test:visual` now
+photographs **37** surfaces (was 33): `settings-job-queue.png` is gone, and
+`insights-empty-with-queue.png`, `insights-three-columns.png` and
+`settings-ai-models-bottom.png` are new. Read against the shots:
+
+- The empty feed with a non-empty queue **says why**, and the panel beside it carries the
+  reason and the retry. This is the phase's entire reason to exist and it is the first thing
+  that was checked.
+- **D2's risk did not bite.** Three columns at 1100px with a `RelationshipCard` open leaves
+  the feed ~432px, and it stays usable — both Object previews, the tag chips, the type select
+  and the Link button all fit. The cost is truncated Object titles. The plan's fallback
+  (hide the aside while the Inspector is open) was **not** needed and was not applied.
+- **D7 holds**: with the queue idle the work pill renders nothing and the Inbox is exactly
+  v0.27's layout.
+- **All four pill states are photographed**, which is what closes the exit criterion:
+  both counts (`board-inbox.png`), in-flight with nothing broken (`board-work-in-flight.png`,
+  added for this — the state a healthy Vault is in most of the time and the only one no
+  other shot reached), idle (`board-empty.png`), and the panel's own failed zone. The
+  in-flight shot doubles as the evidence for **D5's primary branch**: no failures, so the
+  rail badge is primary carrying the suggestion count rather than amber.
+
+**Light mode was photographed for the first time, because it was broken.**
+`board-inbox-light.png` had been a picture of the **dark** UI since the day it was added:
+the `theme` fixture writes the `tesseract-theme` localStorage key, which is only the
+no-flash mirror, while `App.tsx:124` re-applies `config.json` the moment `get_settings`
+resolves — and `mock/vault.ts` hardcoded `theme: "dark"`. `mock/tauri.ts` now seeds its
+settings from that same key, which is what a real Vault looks like. **Nothing caught it
+because the baselines are gitignored, so a wrong-theme shot is a pass forever**; the light
+test therefore now *asserts* — no `.dark` on `<html>`, `--background` lightness above 0.5,
+and the rail's computed background equal to `body`'s — before it photographs. A second light
+shot covers Insights and the Background work panel, which is where this phase put new colour
+(`--warn` on the failed zone and the pill border, `--primary` on the badge, `--card` on a
+panel that now sits against `--background`). Both read correctly. **The general rule: in a
+suite whose baselines are gitignored, anything that must be true needs an `expect`, not a
+picture.**
+
+**Two fixture bugs were found by looking, and neither was a product bug.** `mock/vault.ts`
+used `caption_image` and `summarize` as job types — **neither is a legal value** in migration
+0018's CHECK — so the panel rendered them through `jobLabel`'s unknown-type fallback and
+printed raw identifiers beside properly-labelled neighbours. The fallback was doing its job;
+the fixture described a queue the database would reject. And `surfaces.spec.ts`'s "empty
+Vault" emptied `failed_jobs` but not `queue_summary`, so an empty Vault claimed three jobs in
+progress. **A fixture drifting from its own CHECK constraint is invisible until something
+photographs it.**
+
+**One real defect the panel exposed, fixed here:** `JobQueueView`'s failed row put the job
+type, the Object title and the timestamp on one flex line. That was fine on a full-width
+Settings page and left the title as `W…` in a 280px panel — the one thing that says *which*
+image failed was the part that gave way. The title now has its own line.
+
+**Not verified in the app.** Everything above is the browser mock against fixture data, which
+`docs/ops/visual-tests.md` is explicit cannot catch a bug where the UI is right and the Rust
+behind it is wrong. Six things need a human in a real Vault, and they are listed in
+`docs/records/user_test.md` § v0.30 — the retry actually retrying from the new panel, the
+badge going amber and back, the toast landing on Insights, and "Strip and rebuild AI tags"
+still running from its new home.

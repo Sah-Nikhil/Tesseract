@@ -1911,3 +1911,70 @@ than one that refuses, and worse than one that has no opinion.
 body and both files parse, but **no APK has been built through either entry point since**.
 That needs a real 20-40 minute run, and the check is an `apksigner` output naming your
 certificate rather than `CN=Android Debug`.
+
+## v0.30 — An empty feed says why it is empty (2026-09-22)
+
+**Two fixture bugs, both found by photographing a surface rather than by any test.**
+`apps/desktop/src/mock/vault.ts`'s `QUEUE_ROWS` and `FAILED_JOBS` used `caption_image` and
+`summarize` as `jobType` values. **Neither is legal** — migration 0018's CHECK lists
+`caption` and `title_summary` — so the Background work panel rendered both through
+`jobLabel`'s unknown-type fallback and printed raw snake_case identifiers next to properly
+labelled neighbours. The fallback behaved exactly as its doc comment promises ("should look
+obviously unfinished, not plausible"); the fixture was describing a queue SQLite would
+reject. Separately, `surfaces.spec.ts`'s "an empty Vault" emptied `failed_jobs` but not
+`queue_summary`, so the empty-Vault screenshot showed a pill claiming three jobs in progress.
+Both fixed. **The rule: a fixture is only checked against the schema by something that looks
+at it.** Nothing in `bun run test` reads `mock/vault.ts`, and nothing will.
+
+**The light-theme visual test rendered dark from the day it was added until 2026-09-22, and
+is fixed.** `board.spec.ts`'s `test.use({ theme: "light" })` wrote the `tesseract-theme`
+localStorage key before load, as the fixture intended — but that key is only the **no-flash
+mirror**. `config.json` is the source of truth, and `App.tsx:124` re-applies it the moment
+`get_settings` resolves; its own comment says so ("once settings resolve, config wins over a
+stale mirror"). `mock/vault.ts` hardcoded `theme: "dark"`, so the mirror said light, the
+mocked config said dark, and dark won one frame after boot. `board-inbox-light.png` was a
+picture of the dark UI for its whole life. `mock/tauri.ts` now seeds `settings` from the same
+localStorage key, which is what a real Vault looks like: `applyThemePref` writes the mirror
+and `Settings.tsx` writes config in one action, so a spec setting one and not the other was
+describing a machine that cannot exist.
+
+**Why nothing caught it, which is the part worth keeping.** The baselines are gitignored, so
+`toHaveScreenshot` writes rather than compares — a wrong-theme screenshot is a **pass**, every
+run, forever. The fix is not more screenshots: the light test now **asserts** before it
+photographs (no `.dark` class on `<html>`, `--background` lightness above 0.5, and the rail's
+computed background equal to `body`'s). **In a suite whose baselines are gitignored, anything
+that must be true needs an `expect`, not a picture.** A picture is a thing to look at; only an
+assertion can fail. Two consequences: light mode had **zero** coverage until this phase, so a
+token reading badly on a light ground would have shipped unseen; and the same "pass forever"
+hole applies to every other shot in the suite that has no assertion beside it.
+
+*A note on the colour check.* The first version parsed `getComputedStyle(nav).backgroundColor`
+with an `rgb()` regex, matched nothing, and asserted on an empty array — Chromium does not
+serialise a computed colour from an `oklch()` token in that form. It compares the rail against
+`body` instead, which needs no parser and states the real invariant.
+
+**A defect the narrow panel exposed, fixed in this phase.** `JobQueueView`'s failed row put
+the job type, the Object title and the failure timestamp on one flex line. At the Settings
+page's width that was fine; at the panel's 280px the title collapsed to `W…` — the one field
+that identifies *which* Object failed was the one that gave way, because it was the only
+flexible item in the row. It has its own line now. **The general shape: a row whose flexible
+child is its most important one degrades worst exactly where space is tightest**, and moving
+a component to a narrower home is when that surfaces.
+
+🔍 **A sub-poll drain can still pass unseen, and that is accepted.** With `invalidateQueueViews`
+wired into both Sync paths the pill now reacts when a Sync *finishes*, but it is still a 5s
+poll in between. A drain that starts and completes entirely between two polls, on a vault small
+enough for that, renders nothing at all — the work happened and the pill never spoke. In
+practice Sync's step 10 enqueues an `insight_scan` that outlives the call, so there is almost
+always something pending immediately afterwards for the invalidated refetch to find. Closing
+the remaining hole properly needs a push from Rust — a `jobs-changed` event beside the existing
+`tesseract://jobs-failed` — which is new Rust and outside what v0.30 scoped. **The honest
+statement is that the pill reports the queue's state at up to 5s resolution, not every
+transition through it.**
+
+**The failed-jobs toast never deep-linked to the queue, even before it was deleted.** The
+v0.30 plan described repointing `reset({ kind: "settings", page: … })`; no such call existed.
+`App.tsx`'s toast action was `setStack([{ kind: "settings" }])` with no page, landing on
+Appearance and leaving the user to find the queue — the exact trip the action exists to save.
+Grep found **zero** `page: "queue"` construction sites repo-wide, so D3's "dangling deep link"
+risk was smaller than the plan feared and the real defect was a different one.
