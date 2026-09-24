@@ -74,13 +74,13 @@ The app **does not and cannot install Tailscale for you** — that needs your ow
 Not needed just to open the app and use Notes/Inbox — only for Sync (v0.4+), AI titles/tags/captions (v0.5+), and image-space duplicate detection (v0.7.5). Mobile's models (Whisper, Qwen3-1.7B) download from **inside the app** (Settings screen, v0.12) — nothing to place by hand there.
 
 1. **`llama-server` binary** (desktop generative/embedding runtime) — two options:
-   - **In-app:** Settings (⚙️) → AI models → "Download all defaults" fetches it (latest llama.cpp Windows-Vulkan build) into `{app_data}/bin/` automatically, then continues on to the model files below. Easiest — no PowerShell, no restart needed.
+   - **In-app:** Settings (⚙️) → AI models → "Download recommended" fetches it (latest llama.cpp Windows-Vulkan build) into `{app_data}/bin/` automatically, then continues on to the model files below. Easiest — no PowerShell, no restart needed.
    - **Manual, build-time:**
      ```powershell
      pwsh scripts/fetch-llama-server.ps1        # vulkan build
      ```
      Drops `llama-server.exe` + DLLs into `apps/desktop/src-tauri/resources/bin/`. Restart `bun run dev` after fetching it.
-2. **Model files** — download from Settings (⚙️) inside the running app once `llama-server` is in place (the "Download all defaults" button above does both steps in one click): Text embedding (EmbeddingGemma-300m, ~330MB), Generative (Qwen3-8B Q4_K_M, ~5GB), Captioning (SmolVLM2-2.2B, ~2.2GB), Image embedding (SigLIP2 base/256 ONNX, ~186MB, optional). Downloads resume if interrupted.
+2. **Model files** — download from Settings (⚙️) inside the running app once `llama-server` is in place (the "Download recommended" button above does both steps in one click): Text embedding (EmbeddingGemma-300m, ~330MB), Generative (Qwen3-8B Q4_K_M, ~5GB), Captioning (SmolVLM2-2.2B, ~2.2GB), Image embedding (SigLIP2 base/256 ONNX, ~186MB, optional). Downloads resume if interrupted.
 3. **Image embedding** (SigLIP2) is the one slot that needs no `llama-server` — it runs in-process via ONNX Runtime (the `ort` crate fetches its own runtime binary on first `cargo build`, needs network access once).
 
 ---

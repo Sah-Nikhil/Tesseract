@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { EmptyState, useIconMuted } from '@/components/ui/primitives';
-import { PressableSurface } from '@/components/ui/pressable-surface';
+import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { getObject } from '@/db/queries';
@@ -164,7 +164,8 @@ export default function ImageViewerScreen() {
           onPress={() => router.back()}
           accessibilityLabel="Back"
           scaleTo={0.9}
-          className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+          hitSlop={hitSlopFor(36)}
+          className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
         >
           <Ionicons name="chevron-back" size={20} color={iconMuted} />
         </PressableSurface>

@@ -160,7 +160,7 @@ published as an update (ADR-0018). Android is the one piece a Windows host canno
 Desktop installer:
   [ ] Vault-picker first run
   [ ] Asset-protocol scope
-  [ ] llama-server download-to-app-data + spawn (Settings > Download all defaults)
+  [ ] llama-server download-to-app-data + spawn (Settings > AI models > Download recommended)
   [ ] Migrations run clean on a fresh app-data dir
   [ ] Firewall prompt appears (axum local API server)
 

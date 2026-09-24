@@ -378,6 +378,14 @@ const SHOTS: Shot[] = [
     },
   },
   {
+    // v0.30.4: the pipeline timings left Settings for their own screen.
+    name: "diagnostics",
+    settle: "Diagnostics",
+    go: async () => {
+      await deepLink("diagnostics");
+    },
+  },
+  {
     name: "pairing",
     settle: "",
     go: async () => {

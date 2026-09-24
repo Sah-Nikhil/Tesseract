@@ -436,6 +436,7 @@ const COMMANDS: Record<string, Handler> = {
   // --- Pairing + devices (v0.21 / v0.27) ---
   pairing_info: () => vault.PAIRING_INFO,
   server_status: () => ({ running: true, error: null }),
+  tailscale_addr: () => vault.PAIRING_INFO.tsAddr,
   list_devices: () => devices,
   revoke_device: (a) => {
     devices = devices.map((d) =>
@@ -511,6 +512,8 @@ const COMMANDS: Record<string, Handler> = {
   "plugin:dialog|confirm": () => true,
   "plugin:opener|open_url": () => null,
   "plugin:opener|open_path": () => null,
+  // Settings → About reads this; unrouted, the pane rendered "Tesseract" with no number.
+  "plugin:app|version": () => "0.12.4",
   "plugin:autostart|is_enabled": () => autostartEnabled,
   "plugin:autostart|enable": () => {
     autostartEnabled = true;

@@ -2414,6 +2414,7 @@ collision, so *no* failed job is retried at launch even though Settings promises
 - [ ] **A "Transcription runtime" card offers "Download runtime"** when `whisper-server` is
       absent. It is deliberately *not* styled as a red alert like the llama-server row — that
       binary missing kills every slot; this one missing disables one optional feature.
+      *(v0.30.4: now a "Transcription engine" row with **Download**, same styling rule.)*
 - [ ] **Download the runtime. It is not small on this machine — it is ~674 MB.** Corrected
       2026-09-21 by measuring the asset the picker actually resolves to. The ~8 MB figure
       this line used to give is `whisper-bin-x64.zip`, the **CPU** build; the cuBLAS build
@@ -2423,6 +2424,7 @@ collision, so *no* failed job is retried at launch even though Settings promises
 - [ ] **Download the model** (574 MB, `ggml-large-v3-turbo-q5_0.bin`) — the same file the phone
       already downloads, deliberately, so a memo reads the same whichever machine got to it.
 - [ ] **"Download all defaults" fetches both**, runtime first, then the model.
+      *(v0.30.4: the button is "Download recommended".)*
 - [ ] **Abort works on both**, and leaves no partial file that makes the slot look installed.
 
 ### The thing this phase exists for
@@ -2441,8 +2443,8 @@ collision, so *no* failed job is retried at launch even though Settings promises
 
 ### The failure paths, which are most of the value here
 
-- [ ] **Delete `whisper-server.exe` and drain.** The job fails with *"the transcription runtime
-      is not installed"* — naming the binary, not the model.
+- [ ] **Delete `whisper-server.exe` and drain.** The job fails with *"the transcription engine
+      is not installed"* (was "runtime" until v0.30.4) — naming the binary, not the model.
 - [ ] **Delete the model instead.** The job names *the model*. Two independent downloads mean
       two ways to be half-installed, and a generic "not set up" sends you to the wrong half.
 - [ ] **The reason shows on the rail badge and in the Job queue** like every other job
@@ -2653,3 +2655,55 @@ sentence.*
       Trash", move-to-Trash on the Board and in Notes, deleting a model, and moving or
       resetting AI storage. *Not run: same helper, and the static test bans the old
       pattern. Worth one click each, Trash first, because it is permanent.*
+
+## v0.30.4 — Settings says less, and the lists line up (desktop)
+
+> **Run 1, 2026-09-24 (by Claude), browser mock only:** every Settings pane in dark and light,
+> the pairing QR with Connection details open, and Notes / Timeline / Folders / Insights /
+> Trash, at the app's 1100px window. No console errors. The only unrouted mock command was
+> `plugin:app|version`, now added. **Nothing below the mock line has run in the real app.**
+
+- [x] **Settings has seven panes: General, Keyboard, AI models, Phone sync, Backup, Import,
+      About.** Every pane opens with the same title size; none has a paragraph under its title
+      except Keyboard's one line. *Run 1, mock.*
+- [x] **General holds Theme, Links, Tags and Startup & tray**, each control on the right of its
+      row. "Also preview links on your own network" is indented and greys out when "Fetch link
+      previews" is off. *Run 1, mock.*
+- [ ] **Clicking a row's label toggles its switch** (the labels are tied to the controls by id).
+- [ ] **Turning Phone sync on for the first time still asks "Keep Tesseract running when you
+      close it?"**, and its text now points at Settings → General.
+- [ ] **Startup & tray behaves exactly as Staying open did**: the tray switch, launch at login,
+      and "Start hidden in the tray" disabled until launch at login is on.
+- [x] **AI models:** plain group names, "Download recommended (464 MB)", no "jobs pending" line,
+      Rebuild AI tags and the failure-notification switch under Background work. *Run 1, mock.*
+- [ ] **With `llama-server` missing**, the red banner's **Download engine** fetches it, shows
+      progress, and Stop cancels it.
+- [x] **Phone sync, with Tailscale up: the Tailscale row says "Connected · 100.x…" before any
+      pairing code is shown.** *Run 1, mock (the mock answers `tailscale_addr`).*
+- [ ] **The same on the real machine**, and "Not detected" with a **Set up** button when
+      Tailscale is stopped (`tailscale down`), with its two links opening in the browser.
+- [x] **Device rows read "Android · synced 4m ago" and "Android · disconnected Jul 15".**
+      *Run 1, mock.*
+- [x] **Show pairing code:** QR, "Expires in 2:00" counting down, and the code and addresses
+      only under **Connection details**. The firewall line appears only while "Allow sync over
+      local Wi-Fi" is on. *Run 1, mock (Wi-Fi sync off).*
+- [ ] **A real phone can still pair from that QR**, and approving it works as before.
+- [x] **Backup: sizes are whole MB, snapshots are dates ("Sep 14, 2026, 10:05 PM"), and
+      "Snapshots to keep" is inside the card.** *Run 1, mock.*
+- [ ] **Back up now on a real drive** ends in a toast "Backed up to E:/." and the new snapshot
+      appears at the top of the list.
+- [x] **Keyboard: no reset icon on a default shortcut; no Reset all button until one is
+      changed.** *Run 1, mock.*
+- [ ] **Rebind a shortcut:** its reset icon appears, "Reset all to defaults · 1 changed" appears,
+      and resetting brings both away again.
+- [x] **Timeline and Folders: a long note title ends in "…" instead of stopping mid-word, and a
+      markdown note's title has no "## ".** *Run 1, mock.*
+- [x] **Notes list: pin and trash appear only on the hovered or selected row.** *Run 1, mock
+      (unhovered rows).*
+- [ ] **Tab into the Notes list with the keyboard**: the focused row's pin and trash are visible.
+- [ ] **Phone sync off: the switch's hint says what it is for**; on, the hint goes.
+- [ ] **Download engine / the transcription engine's Download read "Starting…" and disable on
+      the click**, before the first progress arrives, so a double click starts one download.
+- [ ] **A failed transcription job with `whisper-server.exe` removed says "the transcription
+      engine is not installed"**, matching the row it points at.
+- [ ] **`bun run tour`** gets through Settings: it clicked a "Job queue" pane that v0.30 deleted.

@@ -458,6 +458,23 @@ pub fn server_status(app: AppHandle) -> ServerStatus {
     }
 }
 
+/// Settings → Phone sync's Tailscale row: this machine's Tailscale address, or `None`
+/// when Tailscale isn't installed, signed in or running.
+///
+/// Its own command rather than a field on `server_status`, for two reasons. The Inbox
+/// pill polls `server_status` every 30s for as long as the app runs, and this spawns
+/// `tailscale ip -4` each time it is asked. And the row used to read the address off
+/// `pairing_info`, which only runs when you press "Show pairing code", so a connected
+/// machine said "Not detected" until you did. `spawn_blocking` because the child
+/// process is synchronous and a sync command runs on the main thread.
+#[tauri::command]
+pub async fn tailscale_addr() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(detect_tailscale_addr)
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.server_handle.lock().unwrap().is_some() {

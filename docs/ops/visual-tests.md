@@ -194,7 +194,7 @@ could sensibly live under:
 ```
 screenshots/
   desktop/   37 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
-  mobile/    14 PNGs + tesseract-mobile-tour.mp4  (bun run screens:mobile [-- --video])
+  mobile/    15 PNGs + tesseract-mobile-tour.mp4  (bun run screens:mobile [-- --video])
 ```
 
 The whole directory is gitignored (`.gitignore` § Screenshots). The specs, the fixture

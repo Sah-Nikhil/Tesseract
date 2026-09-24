@@ -203,7 +203,10 @@ export default function SearchScreen() {
         </View>
       </View>
 
-      <Surface fill className="mx-4 mb-3">
+      {/* v0.30.4: the card appears once there are rows to hold. With nothing in it,
+          a raised card the full height of the screen framed a small empty state in
+          a large empty box; `sunken` draws the same layout on the ground itself. */}
+      <Surface fill elevation={results.length === 0 ? 'sunken' : 'raised'} className="mx-4 mb-3">
         <FlatList
           data={results}
           keyExtractor={(o) => o.id}

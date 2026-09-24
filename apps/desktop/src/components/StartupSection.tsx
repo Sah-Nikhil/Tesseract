@@ -7,15 +7,14 @@ import {
 } from "@tauri-apps/plugin-autostart";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
-import { settingsCard } from "./settings-ui";
-import { cn } from "../lib/utils";
+import { SettingRow, SettingsGroup } from "./settings-ui";
 import * as api from "../lib/api";
 import { isDevBuild, supportsCloseToTray } from "../lib/platform";
 
-// v0.19.7 — "Staying open": the three controls that decide how long this process
-// lives. Rendered inside Settings → Phone sync, because that is the section whose
-// feature dies when the app isn't running (ADR-0009: the desktop app *is* the
-// backend, so every capture made while it's closed sits in the phone's queue).
+// v0.19.7: the three controls that decide how long this process lives. Rendered in
+// Settings → General. It sat under Phone sync until the settings declutter, because
+// Phone sync is the feature that dies when the app isn't running (ADR-0009); the
+// switches themselves are about the app, so they moved to the app's own pane.
 //
 // The two halves come from different places on purpose (ADR-0026):
 //
@@ -27,12 +26,6 @@ import { isDevBuild, supportsCloseToTray } from "../lib/platform";
 //     it behind the app's back with no event to observe, so a mirrored bool would
 //     confidently display the wrong thing. `isEnabled()` is re-read on every mount.
 const AUTOSTART_KEY = ["autostart"] as const;
-
-// A switch row and its explanation. The hint's 44px left margin is the switch's
-// width plus the row gap — it aligns the sentence with the label above it, so it
-// moves whenever a row is indented (the two `ml-` overrides below).
-const rowClass = "flex items-center gap-2.5 text-[13px]";
-const hintClass = "mt-1 mr-0 mb-0 ml-11 text-[12px] text-muted-foreground";
 
 export default function StartupSection() {
   const qc = useQueryClient();
@@ -79,68 +72,63 @@ export default function StartupSection() {
   };
 
   return (
-    <div className={cn(settingsCard, "mt-4")}>
-      <h3 className="m-0 mb-1 text-[14px] font-semibold">Staying open</h3>
-      <p className="m-0 mb-3.5 text-[12px] text-muted-foreground">
-        Your phone can only sync while Tesseract is running on this machine. Anything you
-        capture while it's closed waits in the phone's queue until you open it again.
-      </p>
-
+    <SettingsGroup title="Startup & tray">
       {supportsCloseToTray && (
-        <>
-          <label className={rowClass}>
+        <SettingRow
+          label="Keep running in the tray when I close the window"
+          hint="✕ hides to the tray instead of quitting."
+          htmlFor="settings-close-to-tray"
+          control={
             <Switch
+              id="settings-close-to-tray"
               checked={!!cfg?.closeToTray}
               disabled={busy || !cfg}
               onCheckedChange={(checked) => void patch({ closeToTray: checked })}
             />
-            Keep running in the tray when I close the window
-          </label>
-          <p className={hintClass}>
-            Off, ✕ quits Tesseract as usual. On, ✕ hides the window and leaves it in the
-            system tray — click the tray icon to bring it back, or right-click it to quit.
-          </p>
-        </>
+          }
+        />
       )}
 
-      <label className={cn(rowClass, "mt-3.5")}>
-        <Switch
-          checked={autostartOn}
-          disabled={busy || isDevBuild || autostart.isLoading}
-          onCheckedChange={(checked) => void setAutostart(checked)}
-        />
-        Start Tesseract when I log in
-      </label>
-      {isDevBuild ? (
-        // D11: a dev build must never register itself — the entry would point at
-        // `target\debug\desktop.exe` and outlive an uninstall of the real app.
-        <p className={hintClass}>Not available in a development build — install Tesseract to use this.</p>
-      ) : (
-        autostart.isError && (
-          <p className={cn(hintClass, "text-destructive")}>
-            Couldn't read the current setting: {String(autostart.error)}
-          </p>
-        )
-      )}
+      <SettingRow
+        label="Start Tesseract when I log in"
+        hint={
+          // D11: a dev build must never register itself — the entry would point at
+          // `target\debug\desktop.exe` and outlive an uninstall of the real app.
+          isDevBuild ? (
+            "Not available in a development build."
+          ) : autostart.isError ? (
+            <span className="text-destructive">Couldn't read this setting: {String(autostart.error)}</span>
+          ) : undefined
+        }
+        htmlFor="settings-autostart"
+        control={
+          <Switch
+            id="settings-autostart"
+            checked={autostartOn}
+            disabled={busy || isDevBuild || autostart.isLoading}
+            onCheckedChange={(checked) => void setAutostart(checked)}
+          />
+        }
+      />
 
-      {/* D9: visible but disabled when autostart is off, with the reason. A control
-          that vanishes reads as a feature the app lost, and it hides the relationship
-          between the two switches right when the user is deciding about both. */}
-      <label className={cn(rowClass, "mt-3 ml-6")}>
-        <Switch
-          checked={!!cfg?.startMinimized}
-          disabled={busy || !cfg || !autostartOn}
-          onCheckedChange={(checked) => void patch({ startMinimized: checked })}
-        />
-        {/* D10: named for where the window goes. Once a tray exists, "minimized" is
-            ambiguous — taskbar or tray? The mechanism still passes `--minimized`. */}
-        <span className={cn(!autostartOn && "opacity-60")}>Start hidden in the tray</span>
-      </label>
-      <p className={cn(hintClass, "ml-[68px]")}>
-        {autostartOn
-          ? "At login Tesseract goes straight to the tray — it syncs without a window appearing."
-          : "Available once “Start Tesseract when I log in” is on."}
-      </p>
-    </div>
+      {/* D9: visible but disabled while autostart is off. A control that vanishes
+          reads as a feature the app lost; the indent is what says it depends on the
+          row above. D10: named for where the window goes — once a tray exists,
+          "minimized" is ambiguous. The mechanism still passes `--minimized`. */}
+      <SettingRow
+        indent
+        label="Start hidden in the tray"
+        disabled={!autostartOn}
+        htmlFor="settings-start-minimized"
+        control={
+          <Switch
+            id="settings-start-minimized"
+            checked={!!cfg?.startMinimized}
+            disabled={busy || !cfg || !autostartOn}
+            onCheckedChange={(checked) => void patch({ startMinimized: checked })}
+          />
+        }
+      />
+    </SettingsGroup>
   );
 }

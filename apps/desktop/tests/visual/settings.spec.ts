@@ -10,13 +10,16 @@ import { expect, open, rail, test, unhandledCommands } from "./fixtures";
  *
  * v0.30 (D3): there were eight. **Job queue** is gone — a queue is state, not
  * configuration, and it is now the Background work panel on Insights, shot by
- * `screens.spec.ts`. The two controls that stayed behind ("Strip and rebuild AI
- * tags", the failure-notification switch) are at the bottom of **AI models**, so
- * that pane's shot is where they get looked at now.
+ * `screens.spec.ts`. The two controls that stayed behind ("Rebuild AI tags", the
+ * failure-notification switch) are at the bottom of **AI models**, so that pane's
+ * shot is where they get looked at now.
+ *
+ * v0.30.4: **Appearance** became **General** (theme, link previews, tag suggestions,
+ * and Startup & tray, which moved out of Phone sync).
  */
 
 const PANES = [
-  "Appearance",
+  "General",
   "Keyboard",
   "AI models",
   "Phone sync",
@@ -47,7 +50,7 @@ test("Settings — what the Job queue page left behind", async ({ page }) => {
   await open(page);
   await rail(page, "Settings");
   await page.getByRole("button", { name: "AI models", exact: true }).click();
-  await page.getByText("Strip and rebuild AI tags", { exact: false }).scrollIntoViewIfNeeded();
+  await page.getByText("Rebuild AI tags", { exact: false }).scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await expect(page).toHaveScreenshot("settings-ai-models-bottom.png");
 });

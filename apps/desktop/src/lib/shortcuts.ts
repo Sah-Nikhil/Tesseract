@@ -37,13 +37,15 @@ export interface ShortcutDef {
   /// editor. Nav + create are harmless there; paste/undo would fight tiptap.
   allowInEditable?: boolean;
   /// Only meaningful on the Board (needs world coordinates for the spawn point) —
-  /// the dispatcher no-ops elsewhere. Surfaced in the Settings row as a hint.
+  /// the dispatcher no-ops elsewhere. Surfaced in the Settings row as "Inbox only".
   boardOnly?: boolean;
-  hint?: string;
 }
 
+// Settings declutter: labels carry no parenthetical and rows no explanatory hint. The
+// two hints that existed ("Opens Notes and creates one", "Uses the system paste
+// gesture — not rebindable") restated the label and the lock icon respectively.
 export const SHORTCUTS: ShortcutDef[] = [
-  { id: "nav.board", label: "Go to Inbox (board)", group: "Navigation", defaultCombo: "Alt+1", allowInEditable: true },
+  { id: "nav.board", label: "Go to Inbox", group: "Navigation", defaultCombo: "Alt+1", allowInEditable: true },
   { id: "nav.notes", label: "Go to Notes", group: "Navigation", defaultCombo: "Alt+2", allowInEditable: true },
   { id: "nav.folders", label: "Go to Folders", group: "Navigation", defaultCombo: "Alt+3", allowInEditable: true },
   { id: "nav.timeline", label: "Go to Timeline", group: "Navigation", defaultCombo: "Alt+4", allowInEditable: true },
@@ -58,7 +60,6 @@ export const SHORTCUTS: ShortcutDef[] = [
     group: "Create",
     defaultCombo: "Ctrl+N",
     allowInEditable: true,
-    hint: "Opens Notes and creates one",
   },
   {
     id: "create.drawing",
@@ -67,7 +68,7 @@ export const SHORTCUTS: ShortcutDef[] = [
     defaultCombo: "Ctrl+Shift+N",
     allowInEditable: true,
   },
-  { id: "create.box", label: "New box (Collection)", group: "Create", defaultCombo: "Ctrl+Shift+B", boardOnly: true },
+  { id: "create.box", label: "New box", group: "Create", defaultCombo: "Ctrl+Shift+B", boardOnly: true },
   { id: "create.bookmark", label: "New bookmark", group: "Create", defaultCombo: "Ctrl+Shift+L", boardOnly: true },
 
   {
@@ -76,11 +77,10 @@ export const SHORTCUTS: ShortcutDef[] = [
     group: "Editing",
     defaultCombo: "Ctrl+V",
     fixed: true,
-    hint: "Uses the system paste gesture — not rebindable",
   },
   {
     id: "edit.undo",
-    label: "Undo last action (this view)",
+    label: "Undo",
     group: "Editing",
     defaultCombo: "Ctrl+Z",
   },

@@ -12,7 +12,7 @@
 // surface system built on light and edges.
 
 import type { ReactNode } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { Insets, StyleProp, ViewStyle } from 'react-native';
 import {
   useAnimatedStyle,
   useReducedMotion,
@@ -26,6 +26,21 @@ import { Animated } from '@/tw/animated';
  *  like a key, which means it must be visibly settled before the finger lifts. */
 const SPRING = { damping: 20, stiffness: 420, mass: 0.5 } as const;
 
+/** Android's minimum touch target, in dp (Material: 48dp). */
+export const MIN_TARGET_DP = 48;
+
+/** The `hitSlop` that pads a `size`dp control's hit area out to `MIN_TARGET_DP`
+ *  without changing what is drawn.
+ *
+ *  v0.30.4: every round icon button in the app was written `h-9 w-9` on the belief
+ *  that it is 36px. NativeWind resolves 1rem to **14px** here, so it was 31.5dp —
+ *  measured on the phone's UI tree, the Stream's Settings button is 74px at 2.34x —
+ *  and 16dp short of Material's minimum. Sizes are now written in px (`h-[36px]`)
+ *  so the number in the class is the number on screen, and this closes the gap. */
+export function hitSlopFor(size: number): number {
+  return Math.max(0, Math.ceil((MIN_TARGET_DP - size) / 2));
+}
+
 export interface PressableSurfaceProps {
   onPress?: () => void;
   onLongPress?: () => void;
@@ -38,6 +53,10 @@ export interface PressableSurfaceProps {
   /** How far in the press goes. Default suits a card or row; a small control
    *  wants less travel, because the same ratio on a 32px target is a jump. */
   scaleTo?: number;
+  /** Extra touch area around the drawn control, in dp. Use `hitSlopFor(size)` for a
+   *  square control; pass insets to pad one axis only (a row of pills must not
+   *  have their hit areas overlap sideways). */
+  hitSlop?: number | Insets;
   children?: ReactNode;
 }
 
@@ -51,6 +70,7 @@ export function PressableSurface({
   className,
   style,
   scaleTo = 0.97,
+  hitSlop,
   children,
 }: PressableSurfaceProps) {
   const pressed = useSharedValue(0);
@@ -103,6 +123,7 @@ export function PressableSurface({
       // a stock teal-grey circle that ignores the palette entirely, and it fights
       // the rounded corners of every surface here.
       android_ripple={null}
+      hitSlop={hitSlop}
       className={className}
       style={[style, animatedStyle]}
     >

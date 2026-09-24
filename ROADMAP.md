@@ -4312,3 +4312,100 @@ three jest (`lib/notifications.test.ts`), the bubble fixes' five (`missingModelL
 `digitRunMinWidth` ×3), plus three the 944 figure missed: it was one cargo and two jest short.
 
 **Verification** is in `docs/records/user_test.md` and `mobile_test.md` § v0.30.3.
+
+## v0.30.4 — Settings says less, and both apps line up (2026-09-24, desktop + mobile)
+
+Asked for as *"the settings pages on desktop and mobile are too cluttered, there's too much
+random text in there"*, plus a UI-consistency pass on both apps and one known bug: *"in the
+mobile stream section the camera and gallery buttons/icons are off center … (they are
+shifted down)"*. Audited first (desktop from the browser mock, mobile from the phone over
+ADB), then fixed against the user's four decisions: **cut copy aggressively**, **move the
+mobile pipeline timings to their own Diagnostics screen**, **replace Appearance with a
+General pane**, and **do all four UI fix groups**.
+
+- [x] **Desktop Settings is one row pattern.** `SettingsGroup` + `SettingRow`
+      (`components/settings-ui.tsx`): label and at most one line of hint left, control right.
+      It replaced four different switch layouts. No page carries a description except
+      Keyboard's "Click a shortcut to change it." About has a `PageHeader` like every other pane.
+- [x] **General replaces Appearance.** Theme, link previews (+ the private-network
+      qualifier), tag suggestions for hand-filed objects, and **Startup & tray**, moved out of
+      Phone sync. The close-to-tray prompt now points at Settings → General.
+- [x] **AI models:** plain slot names (Search & linking, Titles & tags, Image captions,
+      Similar images, Transcription); "Download recommended (464 MB)"; the "N enrichment jobs
+      pending" readout removed (the last queue readout left in Settings after v0.30); the
+      missing-llama-server banner gets its own **Download engine** button instead of naming
+      `scripts/fetch-llama-server.ps1`, which an installed user does not have; "Rebuild AI
+      tags" drops its "worth doing once after upgrading to v0.19.6" line, a working-tree
+      version no user ever saw.
+- [x] **Phone sync:** device rows read "Android · disconnected Jul 15" (was
+      "android · revoked 7/15/2026, 12:00:00 PM", with the UI verb already Disconnect); the
+      QR's addresses and code sit in a collapsed **Connection details**, and the firewall line
+      shows only while local-network sync is on; the Tailscale walkthrough is two one-line steps
+      and no longer nested inside the Port card.
+- [x] **Bug: the Tailscale row said "Not detected" on a connected machine** until "Show pairing
+      code" was pressed, because it read the address off the pairing response. New Rust command
+      `tailscale_addr` (`spawn_blocking`, its own command because the Inbox pill polls
+      `server_status` for the life of the app).
+- [x] **Backup:** sizes rounded ("398.640625 MB" was `fmtMb` printing a fractional MB);
+      snapshot names shown as local dates, not raw UTC stamps; "Snapshots to keep" inside the
+      card; the result is a toast.
+- [x] **Keyboard:** labels lose their brackets ("Go to Inbox", "New box", "Undo"); reset icons
+      appear only on a changed shortcut; Reset all only when something changed.
+- [x] **Desktop consistency:** Timeline and Insights titles match Settings' (20px semibold,
+      were 18px regular); Trash's title is semibold.
+- [x] **Bug: list titles cut mid-word with no ellipsis** ("…the foregroun") in Timeline,
+      Folders, Notes and Search. `summarize` sliced at 80 characters, so CSS's ellipsis never
+      applied. Now `capWithEllipsis` (2 bun tests).
+- [x] **Bug: a markdown note's title showed its raw `## `** in Timeline, Folders, Search, Trash
+      and the Ctrl+K popup. Five local `titleFor` copies called `summarize(o.content)` without
+      `contentFormat`, so markdown was parsed as Tiptap JSON.
+- [x] **Bug: the Notes list drew pin and trash on every row.** Its `row-actions` class had no
+      rule behind it anywhere; the buttons now reveal on hover, focus or selection.
+- [x] **Mobile: the camera and gallery buttons sat below the text field's centre.** Measured
+      on the phone: 14px (about 6dp) low, the mic 7px. The row is `items-end` (so controls
+      follow the field as it grows) and the boxes were different heights: `h-9` is **31.5dp**
+      here, because NativeWind resolves 1rem to 14px, against a 44dp field and a 38dp disc.
+      Every composer control now fills a 44dp slot (`COMPOSER_H`).
+- [x] **Mobile: every round icon button was 31.5dp**, 16dp under Android's 48dp minimum
+      (back, Settings gear, Timeline filter, image viewer, queue row menu, recording controls).
+      Sizes are written in px now and `hitSlopFor(size)` pads the hit area to 48dp;
+      `sm`/`md` `Button`s get vertical padding the same way.
+- [x] **Mobile: the Send button cast a square shadow.** `elevation` on a `rounded-full` view;
+      the glow now sits on the drawn disc with a numeric radius.
+- [x] **Mobile Settings:** no footnotes except the one reporting a problem (a build that
+      cannot transcribe in the background); models read "Transcription" / "Titles & summaries"
+      with "Installed · Whisper · 574 MB" (1834 MB is now 1.8 GB); Delete is a quiet ghost
+      button instead of two red pills; the queue is one tappable row; About has **Check for
+      updates** and a **Diagnostics** row.
+- [x] **Mobile: pipeline timings moved to `app/diagnostics.tsx`** (Settings → About →
+      Diagnostics), unchanged apart from the footnote.
+- [x] **Mobile queue screen:** no "On this phone" eyebrow (the phrase appeared three times);
+      Run now / Retry all failed appear only when there is something to run or retry; the
+      empty state said **"Hold the mic"**, but the mic starts on a tap.
+- [x] **Mobile consistency:** Search's empty state is no longer framed by a full-height empty
+      card; a memo's title wraps to three lines on its own screen instead of being cut to one;
+      the note screen's empty header row (a blank title line under "NOTE") is gone.
+- [x] **Recheck pass (same day), what the first pass missed:** mobile Settings → **Desktop**
+      was never touched: now one row with Disconnect on the right, and shorter sheet and
+      can't-reach copy (the pinned phrases kept, `pairing-route.test.ts` green); three more small
+      mobile targets (the Stream's queue dot, the Timeline filter chip, `Segmented`); desktop
+      Phone sync's switch had no explanation left while off; "Reset" on the model folder became
+      "Use default"; the engine Download buttons could be double-clicked before the first
+      progress event; the Rust error said "transcription runtime" for a row now called "engine";
+      "Download all defaults" survived in `run.md`, `models.md`, `resources/bin/README.md` and
+      the release checklist; **`tour.spec.ts` still clicked a "Job queue" pane deleted in
+      v0.30**; and `screens:mobile` gained a Diagnostics shot. The impeccable detector's one hit
+      (`Kbd`'s `border-b-2`) is the key's drawn bottom edge and stays.
+- [x] **Already fixed, not by this phase:** the Notes and Search cards running edge to edge,
+      and the memo player crowding "TRANSCRIPT", were both `Surface` dropping its `className`,
+      fixed in v0.30.1. The phone audited was on release 0.12.3, which predates it.
+
+**Suite: 957, measured** (**473 cargo** / **190 bun** / **294 jest**, `bun run test` green), up 2
+bun on v0.30.3 (`v0_30_4 summarize` ×2, the first proven failing against the bare slice before
+the fix). The mobile `className` registry test passed over the new files. None of it can see
+whether a control is centred, which is the phone's job.
+
+**Verification** is in `docs/records/user_test.md` and `mobile_test.md` § v0.30.4. Desktop was
+checked in the browser mock (every Settings pane in both themes, plus Notes, Timeline,
+Folders, Insights and Trash); **nothing on mobile has been seen running**, because the APK
+builds only in WSL.

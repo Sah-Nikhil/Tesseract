@@ -1,7 +1,8 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { Switch } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
+import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 
 import { View, ScrollView } from '@/tw';
@@ -9,14 +10,13 @@ import { Bloom } from '@/components/ui/bloom';
 import { DesktopSection } from '@/components/disconnect-desktop';
 import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
+import { PressableSurface } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
-import { formatMs, formatTimingLine, memoTotalMs } from '@/ai/pipelineTimings';
-import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
 import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
 import { checkForUpdatesManual } from '@/lib/updates';
 import { getDb } from '@/db';
@@ -31,18 +31,21 @@ import {
   requestNotificationAccess,
 } from '@/lib/notifications';
 
+// v0.30.4 (settings declutter): every footnote on this screen is gone except the one
+// that reports a problem (a build that cannot transcribe in the background), and the
+// developer telemetry that used to sit between the queue and About moved to its own
+// screen behind a Diagnostics row.
+
+/** "574 MB" / "1.8 GB". The Qwen row used to read "1834 MB". */
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
-  return `${(bytes / 1e6).toFixed(0)} MB`;
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
-// v0.15.1: desktop parity — Settings.tsx's AppearanceSection (light/dark/system
-// ToggleGroup). Wired straight to useThemePreference() — persistence,
-// Appearance.setColorScheme, and OS-follow are all handled inside that hook.
-//
-// v0.24: was three hand-rolled pills swapping bg-primary for bg-muted. It is the
-// shared `Segmented` now, which is the same control Browse uses — a hard fill swap
-// gave no sense that the three options were positions of one thing.
+// v0.15.1: desktop parity — Settings.tsx's theme toggle. Wired straight to
+// useThemePreference() — persistence, Appearance.setColorScheme, and OS-follow are
+// all handled inside that hook. v0.24: the shared `Segmented`, the same control
+// Browse uses.
 const APPEARANCE_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
@@ -53,11 +56,7 @@ function AppearanceSection() {
   const { preference, setPreference } = useThemePreference();
 
   return (
-    <Group
-      label="Appearance"
-      footnote="System follows the phone's light/dark setting."
-      className="mb-6"
-    >
+    <Group label="Appearance" className="mb-6">
       <GroupRow>
         <Segmented options={APPEARANCE_OPTIONS} value={preference} onChange={setPreference} />
       </GroupRow>
@@ -65,14 +64,20 @@ function AppearanceSection() {
   );
 }
 
-// v0.12 D1/D2/§5.1: mirrors desktop's v0.5 model-management Settings section (one
-// download button per slot) with the mobile-specific Wi-Fi-only-by-default toggle
-// (IMPLEMENTATION_PLAN §v0.5 note). Reached from the Capture Stream's voice-memo
-// bubble ("Tap to set up transcription", D8) or directly via /settings.
+/** What each on-device model is FOR, with the model's own name as the detail. The
+ *  rows used to lead with "Whisper (transcription)" and "Qwen3-1.7B (drafting)". */
+const MODEL_NAMES: Record<string, { label: string; model: string }> = {
+  whisperTurbo: { label: 'Transcription', model: 'Whisper' },
+  qwen3: { label: 'Titles & summaries', model: 'Qwen3 1.7B' },
+};
+
+// v0.12 D1/D2/§5.1: one download per on-device model, with the Wi-Fi-only-by-default
+// toggle below them. Reached from the Capture Stream's voice-memo bubble ("Tap to set
+// up transcription", D8) or directly.
 //
-// NOTE for v0.23: this row's Remove action is load-bearing beyond tidiness — the
+// NOTE for v0.23: this row's Delete action is load-bearing beyond tidiness — the
 // planned Qwen3-1.7B → Qwen3-0.6B swap keeps the old descriptor as a removable
-// legacy entry so the 1.8GB can actually be reclaimed. Do not simplify Remove away.
+// legacy entry so the 1.8GB can actually be reclaimed. Do not simplify Delete away.
 function ModelRow({
   status,
   onInstall,
@@ -84,34 +89,43 @@ function ModelRow({
   onAbort: () => void;
   onRemove: () => void;
 }) {
-  const label = status.descriptor.key === 'whisperTurbo' ? 'Whisper (transcription)' : 'Qwen3-1.7B (drafting)';
+  const names = MODEL_NAMES[status.descriptor.key] ?? { label: status.descriptor.key, model: '' };
   const tokens = useTokens();
+  const detail = [names.model, status.downloaded ? formatBytes(status.sizeBytes) : `~${formatBytes(status.descriptor.approxBytes)}`]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <GroupRow>
-      <View className="flex-row items-center justify-between">
-        <Text variant="bodyStrong" className="flex-1">
-          {label}
-        </Text>
+      <View className="flex-row items-center gap-3">
+        <View className="flex-1">
+          <Text variant="bodyStrong">{names.label}</Text>
+          <Text variant="caption" className="mt-0.5">
+            {status.downloaded ? (
+              <Text variant="caption" style={{ color: tokens.success }}>
+                Installed ·{' '}
+              </Text>
+            ) : null}
+            {status.downloading ? `Downloading ${Math.round(status.fraction * 100)}% · ${detail}` : detail}
+          </Text>
+        </View>
+        {/* One control, on the right, the same place every row on this screen puts
+            its action. Delete is ghost rather than a red pill: two filled red
+            buttons were the loudest thing in Settings, for the least-used action. */}
         {status.downloaded ? (
-          <View
-            className="rounded-full px-2 py-0.5"
-            style={{ backgroundColor: withAlpha(tokens.success, 0.16) }}
-          >
-            <Text variant="caption" className="font-semibold" style={{ color: tokens.success }}>
-              Installed
-            </Text>
-          </View>
-        ) : null}
+          <Button
+            label="Delete"
+            size="sm"
+            variant="ghost"
+            onPress={onRemove}
+            accessibilityLabel={`Delete the ${names.label.toLowerCase()} model`}
+          />
+        ) : status.downloading ? (
+          <Button label="Stop" size="sm" variant="ghost" onPress={onAbort} />
+        ) : (
+          <Button label="Download" icon="cloud-download-outline" size="sm" onPress={() => onInstall()} />
+        )}
       </View>
-
-      <Text variant="caption" className="mt-0.5">
-        {status.downloaded
-          ? formatBytes(status.sizeBytes)
-          : status.downloading
-            ? `Downloading… ${Math.round(status.fraction * 100)}%`
-            : `Not installed — ~${formatBytes(status.descriptor.approxBytes)}`}
-      </Text>
 
       {/* A real progress bar rather than a percentage buried in a sentence: this
           is a 500MB-2GB download over a phone connection, and the one question
@@ -133,22 +147,46 @@ function ModelRow({
           <Text variant="caption" style={{ color: tokens.destructive }}>
             {status.error}
           </Text>
+          {!status.downloaded && !status.downloading && status.error.includes('Wi-Fi') ? (
+            <Button
+              label="Download anyway"
+              size="sm"
+              variant="ghost"
+              className="mt-1.5"
+              onPress={() => onInstall(true)}
+            />
+          ) : null}
         </View>
       ) : null}
-
-      <View className="mt-2.5 flex-row gap-2">
-        {!status.downloaded && !status.downloading && (
-          <Button label="Download" icon="cloud-download-outline" size="sm" onPress={() => onInstall()} />
-        )}
-        {!status.downloaded && !status.downloading && status.error?.includes('Wi-Fi') && (
-          <Button label="Download anyway" size="sm" variant="ghost" onPress={() => onInstall(true)} />
-        )}
-        {status.downloading && <Button label="Abort" size="sm" variant="ghost" onPress={onAbort} />}
-        {status.downloaded && (
-          <Button label="Delete" icon="trash-outline" size="sm" variant="destructive" onPress={onRemove} />
-        )}
-      </View>
     </GroupRow>
+  );
+}
+
+/** A tappable row that opens another screen: label, current value, chevron. */
+function LinkRow({
+  label,
+  value,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string;
+  value?: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  const tokens = useTokens();
+  return (
+    <PressableSurface onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} scaleTo={0.98}>
+      <GroupRow>
+        <View className="flex-row items-center gap-3">
+          <Text variant="bodyStrong" className="flex-1">
+            {label}
+          </Text>
+          {value ? <Text variant="caption">{value}</Text> : null}
+          <Ionicons name="chevron-forward" size={16} color={tokens['muted-foreground']} />
+        </View>
+      </GroupRow>
+    </PressableSurface>
   );
 }
 
@@ -172,11 +210,7 @@ export default function SettingsScreen() {
         {/* v0.30.3: this phone's Disconnect. */}
         <DesktopSection />
 
-        <Group
-          label="Voice memo models"
-          footnote="Transcription and drafting both run on this phone — nothing leaves the device."
-          className="mb-6"
-        >
+        <Group label="Voice memo models" className="mb-6">
           {models.map((status) => (
             <ModelRow
               key={status.descriptor.key}
@@ -196,12 +230,9 @@ export default function SettingsScreen() {
 
           <GroupRow>
             <View className="flex-row items-center justify-between">
-              <View className="flex-1 pr-3">
-                <Text variant="bodyStrong">Wi-Fi-only downloads</Text>
-                <Text variant="caption" className="mt-0.5">
-                  These models are 500MB-2GB — off allows cellular.
-                </Text>
-              </View>
+              <Text variant="bodyStrong" className="flex-1 pr-3">
+                Download on Wi-Fi only
+              </Text>
               {/* Switch is imported raw from react-native, so it takes `style` and
                   explicit colour props — a className here would be silently
                   dropped, and its stock Android green is off-palette. */}
@@ -211,6 +242,7 @@ export default function SettingsScreen() {
                 trackColor={{ false: tokens.muted, true: withAlpha(tokens.primary, 0.45) }}
                 thumbColor={wifiOnly ? tokens.primary : tokens['muted-foreground']}
                 ios_backgroundColor={tokens.muted}
+                accessibilityLabel="Download on Wi-Fi only"
               />
             </View>
           </GroupRow>
@@ -218,9 +250,7 @@ export default function SettingsScreen() {
 
         <TranscriptionQueueSection />
 
-        <PipelineTimingsSection />
-
-        <UpdatesSection />
+        <AboutSection />
       </ScrollView>
     </View>
   );
@@ -231,7 +261,7 @@ export default function SettingsScreen() {
  *
  * Sits directly under the Voice memo models block because it is about the same
  * subject: those two downloads are what does the work, and this is the work waiting
- * for them. The counts are here rather than only on the Stream's dot so that a
+ * for them. The count is here rather than only on the Stream's dot so that a
  * person who came to Settings wondering why a memo never got a title finds the
  * answer on the way, without having to know the queue exists.
  */
@@ -251,8 +281,9 @@ function TranscriptionQueueSection() {
   // it. `modules/pipeline-service/` is the repo's first hand-written native module
   // and a linking mistake is invisible — `requireOptionalNativeModule` returns null
   // and every call no-ops — so the one visible symptom would otherwise be memos
-  // quietly not finishing, which is the exact bug this phase fixed. Saying so here
-  // turns a silent regression into a sentence.
+  // quietly not finishing, which is the exact bug this phase fixed. v0.30.4: it is
+  // now the ONLY footnote on the screen, because it is the only one reporting a
+  // problem rather than describing normal behaviour.
   const background = isPipelineServiceAvailable();
 
   // v0.30.3: polled like the counts, so coming back from Android's settings page
@@ -273,14 +304,8 @@ function TranscriptionQueueSection() {
 
   return (
     <Group
-      label="Transcription queue"
-      footnote={
-        background
-          ? access === 'granted'
-            ? 'Memos keep transcribing with the screen off — a notification shows while it runs.'
-            : 'Memos keep transcribing with the screen off, but with notifications off nothing shows that it is running.'
-          : 'Transcription only runs while this screen is open on this build — leaving the app pauses it.'
-      }
+      label="Transcription"
+      footnote={background ? undefined : "This build can't transcribe in the background. Keep the app open while memos transcribe."}
       className="mb-6"
     >
       {access === 'granted' ? null : (
@@ -301,92 +326,23 @@ function TranscriptionQueueSection() {
           </View>
         </GroupRow>
       )}
-      <GroupRow>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <Text variant="bodyStrong">
-              {counts.pending + counts.failed === 0
-                ? 'Nothing waiting'
-                : `${counts.pending} waiting${counts.failed > 0 ? `, ${counts.failed} failed` : ''}`}
-            </Text>
-            <Text variant="caption" className="mt-0.5">
-              Reorder what runs first, and see why anything failed.
-            </Text>
-          </View>
-          <Button
-            label="Open"
-            size="sm"
-            onPress={() => router.push('/transcription-queue')}
-            accessibilityLabel="Open the transcription queue"
-          />
-        </View>
-      </GroupRow>
-    </Group>
-  );
-}
-
-/**
- * v0.21.2 — what the last transcribe/mold runs actually cost, on this phone.
- *
- * Lives in Settings rather than logcat because the app is daily-driven as a release
- * APK on a device that is not tethered to anything; a `console.log` you can only read
- * over USB measures the debug build, which is not the build that feels slow.
- */
-function PipelineTimingsSection() {
-  const timings = useSyncExternalStore(subscribeTimings, getTimings);
-
-  useEffect(() => {
-    void hydrateTimings();
-  }, []);
-
-  // Newest first, so the first record's memo is the most recent run.
-  const latestMemoId = timings[0]?.memoId;
-  const latestTotal = latestMemoId ? memoTotalMs(timings, latestMemoId) : 0;
-
-  return (
-    <Group
-      label="Pipeline timings"
-      footnote="Load is the model file becoming a usable context; compute is the inference itself."
-      className="mb-6"
-    >
-      {timings.length === 0 ? (
-        <GroupRow>
-          <Text variant="caption">Nothing recorded yet — transcribe a voice memo.</Text>
-        </GroupRow>
-      ) : (
-        <GroupRow>
-          {/* The headline number, at display weight. This section exists to answer
-              one question — how long did the last memo take — and the previous
-              layout buried that answer in a sentence above forty log lines. */}
-          <Text variant="overline">Last memo, both steps</Text>
-          <Text variant="title" className="mb-3 mt-0.5">
-            {formatMs(latestTotal)}
-          </Text>
-
-          {timings.map((t) => (
-            <View
-              key={`${t.memoId}-${t.step}-${t.finishedAt}`}
-              className="border-t border-hairline-bottom py-1.5"
-            >
-              <Text variant="mono">{formatTimingLine(t)}</Text>
-            </View>
-          ))}
-
-          <Button
-            label="Clear timings"
-            size="sm"
-            variant="ghost"
-            onPress={clearTimings}
-            className="mt-3"
-          />
-        </GroupRow>
-      )}
+      <LinkRow
+        label="Queue"
+        value={
+          counts.pending + counts.failed === 0
+            ? 'Nothing waiting'
+            : `${counts.pending} waiting${counts.failed > 0 ? `, ${counts.failed} failed` : ''}`
+        }
+        onPress={() => router.push('/transcription-queue')}
+        accessibilityLabel="Open the transcription queue"
+      />
     </Group>
   );
 }
 
 // ADR-0018: manual update check — GitHub release (new APK) first, then OTA patch.
-function UpdatesSection() {
+function AboutSection() {
+  const router = useRouter();
   const [checking, setChecking] = useState(false);
   const version = Constants.expoConfig?.version ?? '0.0.0';
 
@@ -394,16 +350,12 @@ function UpdatesSection() {
     <Group label="About" className="mb-6">
       <GroupRow>
         <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <Text variant="bodyStrong">Tesseract v{version}</Text>
-            <Text variant="caption" className="mt-0.5">
-              Updates install over the current app — no need to reinstall for most releases.
-            </Text>
-          </View>
+          <Text variant="bodyStrong" className="flex-1 pr-3">
+            Tesseract {version}
+          </Text>
           <Button
-            label={checking ? 'Checking…' : 'Check'}
+            label={checking ? 'Checking…' : 'Check for updates'}
             size="sm"
-            variant="ghost"
             disabled={checking}
             onPress={async () => {
               setChecking(true);
@@ -416,6 +368,10 @@ function UpdatesSection() {
           />
         </View>
       </GroupRow>
+      {/* v0.21.2's pipeline timings, which used to be a whole section of this
+          screen: a developer readout (tokens per second, load vs compute) that
+          nobody configuring the app needs to scroll past. */}
+      <LinkRow label="Diagnostics" onPress={() => router.push('/diagnostics')} />
     </Group>
   );
 }

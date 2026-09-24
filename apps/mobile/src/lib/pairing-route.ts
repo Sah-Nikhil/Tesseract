@@ -98,11 +98,11 @@ export function disconnectOutcome(answer: { status: number } | null): Disconnect
  * toward the device limit, so pairing again may be refused until it is removed there.
  */
 export function disconnectFailureMessage(outcome: Exclude<DisconnectOutcome, 'done'>): string {
+  // v0.30.4: trimmed with the rest of Settings; the one consequence stays whole.
   const consequence =
-    'If you forget it here anyway, the desktop will still list this phone and count it ' +
-    'toward its device limit, so pairing again may be refused until you disconnect it ' +
-    'in the desktop’s Settings → Phone sync.';
+    'Forgotten here only, the desktop will still list this phone and count it toward its ' +
+    'device limit until you disconnect it in its Settings → Phone sync.';
   return outcome === 'outdated'
-    ? `Your desktop is on an older version of Tesseract that can’t be told from here. ${consequence}`
-    : `Couldn’t reach your desktop, so it doesn’t know yet. Open Tesseract on the desktop and try again. ${consequence}`;
+    ? `Your desktop’s Tesseract is too old to be told from here. ${consequence}`
+    : `Couldn’t reach your desktop. Open Tesseract there and try again. ${consequence}`;
 }

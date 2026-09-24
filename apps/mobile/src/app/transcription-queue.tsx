@@ -15,7 +15,7 @@ import { Sheet } from '@/components/ui/sheet';
 import { Surface, RADIUS } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { EmptyState } from '@/components/ui/primitives';
-import { PressableSurface } from '@/components/ui/pressable-surface';
+import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { useTokens } from '@/hooks/use-tokens';
 import { getDb } from '@/db';
 import {
@@ -208,36 +208,36 @@ export default function TranscriptionQueueScreen() {
   return (
     <View className="flex-1 bg-background">
       <Bloom />
-      <ScreenHeader
-        title="Transcription queue"
-        eyebrow="On this phone"
-        onBack={() => router.back()}
-      />
+      {/* v0.30.4: no eyebrow. "On this phone" was said three times on one screen —
+          eyebrow, summary line and empty-state hint. */}
+      <ScreenHeader title="Transcription queue" onBack={() => router.back()} />
 
       <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16 pt-1">
-        <Text variant="caption" className="mb-3">
-          {counts.pending === 0 && counts.failed === 0
-            ? 'Nothing waiting. Transcription runs on this phone, one memo at a time.'
-            : `${counts.pending} waiting${counts.failed > 0 ? `, ${counts.failed} failed` : ''}. ` +
-              'They keep running with the screen off.'}
-        </Text>
-
-        <View className="mb-5 flex-row gap-2">
-          <Button label="Run now" icon="play" onPress={onRunNow} size="sm" />
-          <Button
-            label="Retry all failed"
-            icon="refresh"
-            onPress={onRetryAll}
-            size="sm"
-            disabled={counts.failed === 0}
-          />
-        </View>
+        {/* The actions appear only when there is something for them to act on. Both
+            buttons used to show on an empty queue, "Retry all failed" disabled in a
+            way that read as enabled. */}
+        {counts.pending + counts.failed > 0 ? (
+          <>
+            <Text variant="caption" className="mb-3">
+              {`${counts.pending} waiting${counts.failed > 0 ? `, ${counts.failed} failed` : ''}`}
+            </Text>
+            <View className="mb-5 flex-row gap-2">
+              {counts.pending > 0 ? (
+                <Button label="Run now" icon="play" onPress={onRunNow} size="sm" />
+              ) : null}
+              {counts.failed > 0 ? (
+                <Button label="Retry all failed" icon="refresh" onPress={onRetryAll} size="sm" />
+              ) : null}
+            </View>
+          </>
+        ) : null}
 
         {rows.length === 0 ? (
           <EmptyState
             icon="mic-outline"
-            message="The queue is empty"
-            hint="Hold the mic on the Stream to record a voice memo. It is transcribed here, on this phone."
+            message="Nothing to transcribe"
+            // The mic starts on a tap (`InputBar`'s `onPress`); this said "Hold".
+            hint="Tap the mic on the Stream to record a voice memo."
             className="py-16"
           />
         ) : (
@@ -403,7 +403,8 @@ function QueueRow({
             onPress={() => onOpenMenu(row.id)}
             accessibilityLabel="Queue item actions"
             scaleTo={0.9}
-            className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+            hitSlop={hitSlopFor(36)}
+            className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
           >
             <Ionicons name="ellipsis-horizontal" size={18} color={handleColor} />
           </PressableSurface>

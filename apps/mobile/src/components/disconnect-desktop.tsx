@@ -86,19 +86,26 @@ export function DesktopSection() {
 
   return (
     <>
+    {/* v0.30.4: one row, action on the right, the layout every other Settings row
+        uses. It stays the red variant: it is the one action here with a consequence
+        you cannot undo from the phone. */}
     <Group label="Desktop" className="mb-6">
       <GroupRow>
-        <Text variant="caption">Paired with</Text>
-        <Text variant="bodyStrong" className="mt-0.5">
-          {pairing?.desktopName ?? 'your desktop'}
-        </Text>
-        <View className="mt-3 flex-row">
+        <View className="flex-row items-center gap-3">
+          <View className="flex-1">
+            <Text variant="bodyStrong" numberOfLines={1}>
+              {pairing?.desktopName ?? 'Your desktop'}
+            </Text>
+            <Text variant="caption" className="mt-0.5">
+              Paired
+            </Text>
+          </View>
           <Button
-            label="Disconnect from desktop"
-            icon="unlink-outline"
+            label="Disconnect"
             size="sm"
             variant="destructive"
             onPress={() => void open()}
+            accessibilityLabel="Disconnect from desktop"
           />
         </View>
       </GroupRow>
@@ -112,14 +119,14 @@ export function DesktopSection() {
         {step.kind === 'confirm' && (
           <>
             <Text variant="body">
-              This phone stops syncing and forgets its pairing. To reconnect, scan a new
-              pairing code from the desktop. Your notes stay on this phone.
+              This phone stops syncing. Reconnecting needs a new pairing code. Your notes stay
+              on this phone.
             </Text>
             {pending > 0 && (
               <Text variant="caption" className="mt-3">
-                {pending === 1 ? '1 change' : `${pending} changes`} on this phone
-                {pending === 1 ? " hasn't" : " haven't"} reached the desktop yet. They
-                stay here, but won’t sync until you pair again.
+                {pending === 1 ? '1 change' : `${pending} changes`}
+                {pending === 1 ? " hasn't" : " haven't"} reached the desktop yet and won’t
+                until you pair again.
               </Text>
             )}
             <View className="mt-5 flex-row flex-wrap justify-end gap-2">

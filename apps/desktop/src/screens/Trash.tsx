@@ -19,12 +19,12 @@ function fmtDate(ts: number): string {
 }
 
 function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
   return o.title || o.aiTitle || o.type.replace("_", " ");
 }
 function snippetFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).snippet;
+  if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";
 }
 
@@ -108,7 +108,7 @@ export default function Trash() {
       >
         <div style={{ padding: "14px 16px 10px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <h2 style={{ fontSize: 16, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
               <Trash2 size={16} strokeWidth={1.75} /> Trash
             </h2>
             {items.length > 0 && (

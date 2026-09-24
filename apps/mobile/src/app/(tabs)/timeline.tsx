@@ -11,7 +11,7 @@ import { View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { EmptyState, IconButton } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
-import { PressableSurface } from '@/components/ui/pressable-surface';
+import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
@@ -266,6 +266,8 @@ export default function TimelineScreen() {
             }}
             accessibilityLabel={`Date filter: ${filterLabel(filter, mountedAt)}. Change it.`}
             scaleTo={0.94}
+            // ~30dp tall; padded vertically only, so it can't swallow the ✕ beside it.
+            hitSlop={{ top: 9, bottom: 9 }}
             className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-secondary px-3 py-1.5"
           >
             <Ionicons name="calendar-outline" size={13} color={tokens['secondary-foreground']} />
@@ -279,7 +281,8 @@ export default function TimelineScreen() {
             }}
             accessibilityLabel="Clear date filter"
             scaleTo={0.9}
-            className="h-7 w-7 items-center justify-center rounded-full bg-surface-raised"
+            hitSlop={hitSlopFor(28)}
+            className="h-[28px] w-[28px] items-center justify-center rounded-full bg-surface-raised"
           >
             <Ionicons name="close" size={14} color={tokens['muted-foreground']} />
           </PressableSurface>

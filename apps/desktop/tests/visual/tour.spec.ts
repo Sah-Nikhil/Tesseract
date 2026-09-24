@@ -63,7 +63,7 @@ test("a walk through every surface", async ({ page }) => {
   await visit("Trash");
 
   await visit("Settings");
-  for (const pane of ["AI models", "Phone sync", "Backup", "Job queue", "About"]) {
+  for (const pane of ["General", "AI models", "Phone sync", "Backup", "About"]) {
     await page.getByRole("button", { name: pane, exact: true }).click();
     await beat(1300);
   }

@@ -58,6 +58,7 @@ function NoteRow({
       <ContextMenuTrigger asChild>
         <div
           onClick={onSelect}
+          className="group/row"
           style={{
             padding: "8px 10px",
             borderRadius: 8,
@@ -83,9 +84,12 @@ function NoteRow({
           {note.listPinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
         </strong>
+        {/* Hover-revealed, as the comment above always said: the `row-actions` class
+            this carried had no rule behind it anywhere, so every row drew both icons
+            permanently. Same pattern as the Inspector's `revealOnRowHover` — keyboard
+            focus still shows them, and so does the selected row. */}
         <span
-          className="row-actions"
-          style={{ display: "flex", gap: 2, flexShrink: 0 }}
+          className={`flex shrink-0 gap-0.5 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
         >
           <Button
             variant="ghost"

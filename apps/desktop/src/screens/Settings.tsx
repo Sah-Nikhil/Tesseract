@@ -9,18 +9,14 @@ import {
   Monitor,
   TriangleAlert,
   Check,
-  RefreshCw,
   Trash2,
-  HardDrive,
   QrCode,
-  Palette,
+  SlidersHorizontal,
   Boxes,
   Smartphone,
   Archive,
   Download,
-  ShieldCheck,
   ExternalLink,
-  ChevronDown,
   CircleStop,
   FolderInput,
   Info,
@@ -52,15 +48,15 @@ import { checkForUpdatesManual } from "../lib/updater";
 import { useDevices, useServerStatus, useSetAiDataDir, useSettings } from "../lib/queries";
 import {
   deviceLink,
-  fmtWhen,
+  fmtDay,
   linkPhrase,
   toneFor,
   visibleDeviceIds,
   withStop,
 } from "../lib/device-link";
-// v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
-// future section big enough to warrant its own file) can use them without a cycle.
-import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
+// v0.16: the settings chrome lives in its own module so KeyboardSection and
+// StartupSection can use it without a cycle back through this screen.
+import { PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -71,20 +67,27 @@ import { confirmAction } from "../lib/confirm";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
 
+// Settings declutter: a slot is named for what it does for the user, never for the
+// technique ("Text embedding", "SigLIP2 — image↔image similarity"). The model names
+// in each row still say exactly which weights are installed.
 const SLOT_LABEL: Record<string, string> = {
-  text: "Text embedding",
-  generative: "Generative (naming · titles · tags)",
-  captioning: "Image captioning",
-  image: "Image embedding (SigLIP2 — image↔image similarity)",
-  // v0.28 (ADR-0043): says what it is *for*, because this slot is the one whose
-  // purpose is not guessable from its name — the phone transcribes what it records,
-  // and this is what picks up the memos the phone can no longer reach.
-  audio: "Transcription (voice memos the phone can't transcribe)",
+  text: "Search & linking",
+  generative: "Titles & tags",
+  captioning: "Image captions",
+  image: "Similar images",
+  // v0.28 (ADR-0043): this slot only ever picks up the memos the phone can no longer
+  // transcribe itself; the Transcription engine row says so where it is downloaded.
+  audio: "Transcription",
 };
 
+// `mb` arrives fractional from the backup list (bytes / 1 MiB), so it is rounded here;
+// printing it raw rendered "398.640625 MB".
 function fmtMb(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
+
+const pctOf = (p: DownloadProgress | null) =>
+  p && p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : null;
 
 // Thin determinate progress bar on tokens (no shadcn primitive for this yet).
 function ProgressBar({ pct }: { pct: number | null }) {
@@ -121,10 +124,7 @@ function ModelRow({
   const abortedRef = useRef(false);
 
   const downloading = busy && progress && !progress.done;
-  const pct =
-    progress && progress.total > 0
-      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
-      : null;
+  const pct = pctOf(progress);
 
   const download = async () => {
     setBusy(true);
@@ -154,7 +154,7 @@ function ModelRow({
   };
 
   return (
-    <div className="border-t border-border py-2 text-[13px]">
+    <div className="px-4 py-2.5 text-[13px]">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1">
           {model.label}
@@ -171,6 +171,7 @@ function ModelRow({
               size="icon-xs"
               className="text-muted-foreground hover:text-destructive"
               title={`Delete ${model.label}`}
+              aria-label={`Delete ${model.label}`}
               onClick={() => void remove()}
             >
               <Trash2 />
@@ -185,7 +186,8 @@ function ModelRow({
               variant="ghost"
               size="icon-xs"
               className="text-muted-foreground hover:text-destructive"
-              title={`Abort download of ${model.label}`}
+              title={`Stop downloading ${model.label}`}
+              aria-label={`Stop downloading ${model.label}`}
               onClick={() => void abort()}
             >
               <CircleStop />
@@ -203,7 +205,7 @@ function ModelRow({
           <div className="mt-1 truncate text-[11px] text-muted-foreground">
             {progress?.file}
             {progress && progress.total > 0
-              ? ` — ${fmtMb(Math.round(progress.downloaded / (1024 * 1024)))} / ${fmtMb(Math.round(progress.total / (1024 * 1024)))}`
+              ? ` — ${fmtMb(progress.downloaded / (1024 * 1024))} / ${fmtMb(progress.total / (1024 * 1024))}`
               : ""}
           </div>
         </div>
@@ -212,12 +214,19 @@ function ModelRow({
   );
 }
 
-function AppearanceSection() {
+// --- General (settings declutter) -------------------------------------------
+//
+// Replaced "Appearance", which had grown to hold two switches that were not about
+// appearance at all, and took "Startup & tray" from under Phone sync. The rule the
+// pane follows is that everything here is about the app itself, not about a feature.
+
+function GeneralSection() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  const cfg = settings.data;
   const pref = useThemePrefValue();
 
-  const set = async (v: string) => {
+  const setTheme = async (v: string) => {
     if (!v) return; // ToggleGroup emits "" when re-clicking the active item
     const p = v as ThemePref;
     applyThemePref(p); // instant, no wait on the config write
@@ -225,247 +234,120 @@ function AppearanceSection() {
     await qc.invalidateQueries({ queryKey: ["settings"] });
   };
 
+  const patch = async (p: api.SettingsPatch) => {
+    await api.updateSettings(p);
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+  };
+
   return (
     <>
-      <PageHeader
-        title="Appearance"
-        description="Theme for the whole app. System follows the Windows light/dark setting."
-      />
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        size="sm"
-        value={pref}
-        onValueChange={(v) => void set(v)}
-        disabled={!settings.data}
-      >
-        <ToggleGroupItem value="light" aria-label="Light theme">
-          <Sun size={14} /> Light
-        </ToggleGroupItem>
-        <ToggleGroupItem value="dark" aria-label="Dark theme">
-          <Moon size={14} /> Dark
-        </ToggleGroupItem>
-        <ToggleGroupItem value="system" aria-label="Follow system theme">
-          <Monitor size={14} /> System
-        </ToggleGroupItem>
-      </ToggleGroup>
+      <PageHeader title="General" />
 
-      <LinkPreviewRow />
-      <FiledTagSuggestionsRow />
+      <SettingsGroup title="Appearance">
+        <SettingRow
+          label="Theme"
+          control={
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={pref}
+              onValueChange={(v) => void setTheme(v)}
+              disabled={!cfg}
+            >
+              <ToggleGroupItem value="light" aria-label="Light theme">
+                <Sun size={14} /> Light
+              </ToggleGroupItem>
+              <ToggleGroupItem value="dark" aria-label="Dark theme">
+                <Moon size={14} /> Dark
+              </ToggleGroupItem>
+              <ToggleGroupItem value="system" aria-label="Follow system theme">
+                <Monitor size={14} /> System
+              </ToggleGroupItem>
+            </ToggleGroup>
+          }
+        />
+      </SettingsGroup>
+
+      {/* v0.17.2 (ADR-0022): a paste fetches the page once and caches its title and
+          thumbnail, so the card renders offline. This is the app's only outbound
+          request that isn't a download you asked for, which is why it is a switch.
+          v0.24.11 (ADR-0039): the second row is a qualifier on the first and means
+          nothing on its own, so it is indented and disabled with it. Its hint says
+          "your own network" rather than naming address ranges: the ranges are what
+          the code checks, not what the user is deciding. */}
+      <SettingsGroup title="Links">
+        <SettingRow
+          label="Fetch link previews"
+          hint="Pasted links show the page's title and thumbnail."
+          htmlFor="settings-link-previews"
+          control={
+            <Switch
+              id="settings-link-previews"
+              checked={cfg?.fetchLinkPreviews ?? true}
+              disabled={!cfg}
+              onCheckedChange={(c) => void patch({ fetchLinkPreviews: c })}
+            />
+          }
+        />
+        <SettingRow
+          indent
+          label="Also preview links on your own network"
+          hint="Off by default. A link sent from your phone would make this computer open it."
+          disabled={!cfg?.fetchLinkPreviews}
+          htmlFor="settings-private-previews"
+          control={
+            <Switch
+              id="settings-private-previews"
+              checked={cfg?.allowPrivateLinkPreviews ?? false}
+              disabled={!cfg || !cfg.fetchLinkPreviews}
+              onCheckedChange={(c) => void patch({ allowPrivateLinkPreviews: c })}
+            />
+          }
+        />
+      </SettingsGroup>
+
+      {/* v0.19.4 (ADR-0024): the global half of the tag-suggestion switch for
+          hand-filed Objects. The per-Collection override lives on the Folder. */}
+      <SettingsGroup title="Tags">
+        <SettingRow
+          label="Suggest tags for objects you filed yourself"
+          htmlFor="settings-filed-tags"
+          control={
+            <Switch
+              id="settings-filed-tags"
+              checked={cfg?.suggestTagsForFiled ?? true}
+              disabled={!cfg}
+              onCheckedChange={(c) => void patch({ suggestTagsForFiled: c })}
+            />
+          }
+        />
+      </SettingsGroup>
+
+      <StartupSection />
     </>
   );
 }
 
-/**
- * v0.17.2 (ADR-0022). Lives under Appearance because that is what it changes — a
- * bookmark card with a thumbnail instead of a bare URL. The description is explicit
- * about the network because this is the app's only outbound request that isn't a
- * download you asked for, and a local-first tool should say so rather than bury it.
- */
-function LinkPreviewRow() {
-  const qc = useQueryClient();
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const cfg = settings.data;
-
-  const set = async (checked: boolean) => {
-    await api.updateSettings({ fetchLinkPreviews: checked });
-    await qc.invalidateQueries({ queryKey: ["settings"] });
-  };
-
-  const setPrivate = async (checked: boolean) => {
-    await api.updateSettings({ allowPrivateLinkPreviews: checked });
-    await qc.invalidateQueries({ queryKey: ["settings"] });
-  };
-
-  return (
-    <div className={cn(settingsCard, "mt-4")}>
-      <label className="flex items-center gap-2.5 text-[13px]">
-        <Switch
-          checked={cfg?.fetchLinkPreviews ?? true}
-          disabled={!cfg}
-          onCheckedChange={(c) => void set(c)}
-        />
-        Fetch link previews automatically
-      </label>
-      <p className="mt-2 mb-0 text-xs text-muted-foreground">
-        When you paste a link, fetch that page once to store its title and thumbnail
-        locally — the card then renders offline. This is a request to the site you
-        pasted. Turn it off and bookmarks stay plain URLs until you right-click one
-        and choose <strong>Fetch preview</strong>; turning it back on picks up
-        everything pasted in the meantime.
-      </p>
-      {/* v0.24.11 (ADR-0039). Nested rather than a sibling card, because it is a
-          qualifier on the switch above and means nothing on its own — and disabled
-          with it, so it can't read as active while nothing is fetching at all. The
-          copy says "your own machine or network" rather than naming address ranges:
-          the ranges are what the code checks, not what the user is deciding. */}
-      <label className="mt-3 flex items-start gap-2.5 border-t border-border pt-3 text-[13px]">
-        <Switch
-          checked={cfg?.allowPrivateLinkPreviews ?? false}
-          disabled={!cfg || !cfg.fetchLinkPreviews}
-          onCheckedChange={(c) => void setPrivate(c)}
-          className="mt-0.5"
-        />
-        <span className="text-[12.5px] leading-[1.55] text-muted-foreground">
-          Also preview pages on your own machine or network — a NAS, a router page, a
-          local dev server, anything on your tailnet. Off by default because a bookmark
-          can arrive from your phone, and{" "}
-          <strong className="text-warn">
-            fetching one is this computer reaching somewhere your phone can&apos;t
-          </strong>
-          , with the page&apos;s title stored on the card afterwards. Links to the public
-          web are unaffected either way.
-        </span>
-      </label>
-    </div>
-  );
-}
-
-// v0.19.4 (ADR-0024): the global half of the tag-suggestion switch for hand-filed
-// Objects. The per-Collection override lives on the Folder, not here — one noisy box
-// shouldn't need a Vault-wide setting to silence.
-function FiledTagSuggestionsRow() {
-  const qc = useQueryClient();
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const cfg = settings.data;
-
-  const set = async (checked: boolean) => {
-    await api.updateSettings({ suggestTagsForFiled: checked });
-    await qc.invalidateQueries({ queryKey: ["settings"] });
-  };
-
-  return (
-    <div className={cn(settingsCard, "mt-4")}>
-      <label className="flex items-center gap-2.5 text-[13px]">
-        <Switch
-          checked={cfg?.suggestTagsForFiled ?? true}
-          disabled={!cfg}
-          onCheckedChange={(c) => void set(c)}
-        />
-        Suggest tags for objects you filed yourself
-      </label>
-      <p className="mt-2 mb-0 text-xs text-muted-foreground">
-        Filing something into a Collection by hand stops Sync moving it, but by default
-        Sync still proposes tags for it. Turn this off to leave hand-filed objects
-        entirely alone. Narrower than it sounds: only objects with fewer than two tags
-        are ever considered, a tag you delete is never suggested again, and pinning an
-        object silences suggestions on its own. Individual Collections can opt out
-        without changing this.
-      </p>
-    </div>
-  );
-}
-
-// v0.14.5: current AI storage folder (models/ + bin/) + a control to move it.
-// Dedicated command (`set_ai_data_dir`) because it shuts down every running AI
-// host and moves multi-GB files — not a plain SettingsPatch field.
-function AiStorageRow({
-  aiRootDir,
-  hasOverride,
-  disabled,
-}: {
-  aiRootDir: string | undefined;
-  hasOverride: boolean;
-  disabled: boolean;
-}) {
-  const setAiDataDir = useSetAiDataDir();
-
-  const moveFailedMsg = (e: unknown) =>
-    `Move failed: ${String(e)} — you can also delete the models and re-download them into the new folder.`;
-
-  const change = async () => {
-    const dir = await openDialog({ directory: true, multiple: false });
-    if (!dir || typeof dir !== "string") return;
-    if (
-      !(await confirmAction(
-        `Move AI models to ${dir}? Any already-downloaded models are moved there — nothing needs re-downloading.`,
-        { okLabel: "Move" },
-      ))
-    )
-      return;
-    try {
-      await setAiDataDir.mutateAsync(dir);
-      toast.success("AI models moved.");
-    } catch (e) {
-      toast.error(moveFailedMsg(e));
-    }
-  };
-
-  const resetDefault = async () => {
-    if (
-      !(await confirmAction(
-        "Reset AI storage to the default app data folder? Existing models will be moved there.",
-        { okLabel: "Reset" },
-      ))
-    )
-      return;
-    try {
-      await setAiDataDir.mutateAsync(null);
-      toast.success("AI storage reset to default.");
-    } catch (e) {
-      toast.error(moveFailedMsg(e));
-    }
-  };
-
-  const busy = disabled || setAiDataDir.isPending;
-
-  return (
-    <div className={cn(settingsCard, "mb-4")}>
-      <SectionHeading className="mb-1.5">
-        <HardDrive size={14} /> AI storage location
-      </SectionHeading>
-      <div className="font-mono text-[12.5px] break-all text-muted-foreground">
-        {aiRootDir ?? "…"}
-      </div>
-      <div className="mt-2.5 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => void change()} disabled={busy}>
-          {setAiDataDir.isPending ? "Moving…" : "Change…"}
-        </Button>
-        {hasOverride && (
-          <Button variant="ghost" size="sm" onClick={() => void resetDefault()} disabled={busy}>
-            Reset to default
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
+// --- AI models ----------------------------------------------------------------
 
 function ModelsSection() {
   const qc = useQueryClient();
   const slots = useQuery({ queryKey: ["slots"], queryFn: api.listSlots });
   const status = useQuery({ queryKey: ["modelStatus"], queryFn: api.modelStatus });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
-  const jobs = useQuery({
-    queryKey: ["pendingJobs"],
-    queryFn: api.pendingJobsCount,
-    refetchInterval: 3000,
-  });
+  const setAiDataDir = useSetAiDataDir();
   const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
-
-  // v0.30 (D4): moved here with the Job queue page's deletion. See the two cards at
-  // the bottom of this section for why each one stayed in Settings.
+  // Set on the click, not on the first progress event: between the two, a second
+  // click would start a second download of the same file.
+  const [engineBusy, setEngineBusy] = useState<"llama" | "whisper" | null>(null);
+  // v0.30 (D4): these two controls stayed in Settings when the Job queue page moved
+  // to Insights. One is a destructive operation over the tag vocabulary, one is a
+  // preference about an interruption; neither is a readout. The "N jobs pending"
+  // line that used to sit here was a readout, and is gone: the Inbox pill and the
+  // Background work panel already say it.
   const [retagBusy, setRetagBusy] = useState(false);
-  const doRetagVault = async () => {
-    setRetagBusy(true);
-    try {
-      const s = await api.retagVault();
-      toast.success(
-        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
-      );
-      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
-    } catch (e) {
-      toast.error(`Re-tag failed: ${String(e)}`);
-    } finally {
-      setRetagBusy(false);
-    }
-  };
-
-  const setNotify = async (on: boolean) => {
-    await api.updateSettings({ notifyJobFailures: on });
-    await qc.invalidateQueries({ queryKey: ["settings"] });
-  };
 
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
@@ -481,70 +363,72 @@ function ModelsSection() {
   }, [qc]);
 
   const refetchSlots = () => qc.invalidateQueries({ queryKey: ["slots"] });
+  const refetchStatus = () => qc.invalidateQueries({ queryKey: ["modelStatus"] });
 
-  // "Default" = the first model listed per slot (registry lists defaults first,
+  // "Recommended" = the first model listed per slot (registry lists defaults first,
   // and installed_model() resolves in that order). Excludes fallbacks like
-  // Moondream2. Bulk button scopes to the ones not already installed.
+  // Moondream2. The bulk button scopes to the ones not already installed.
   const missingDefaults =
     slots.data?.flatMap((s) => (s.models[0] && !s.models[0].installed ? [{ slot: s.slot, model: s.models[0] }] : [])) ?? [];
   const missingSizeMb = missingDefaults.reduce((n, d) => n + d.model.sizeMb, 0);
   const serverMissing = !!status.data && !status.data.llamaServerInstalled;
   const serverProgress = progress["server:llama-server"] ?? null;
+  const serverDownloading = !!serverProgress && !serverProgress.done;
   // v0.28: a second runtime binary, independent of the first. Both are "server"
   // slot keys so they share the progress channel, but a Vault can have either one
   // without the other and the two must be reported separately.
   const whisperMissing = !!status.data && !status.data.whisperServerInstalled;
   const whisperProgress = progress["server:whisper-server"] ?? null;
-  // Derived from the llama binary's name rather than hardcoded, so the .exe suffix
-  // follows the platform the same way `config::WHISPER_SERVER_BIN` does in Rust.
-  const whisperServerFilename = status.data?.serverFilename?.endsWith(".exe")
-    ? "whisper-server.exe"
-    : "whisper-server";
+  const whisperDownloading = !!whisperProgress && !whisperProgress.done;
   const nothingToGet = missingDefaults.length === 0 && !serverMissing && !whisperMissing;
-  // v0.28.2: what this button will actually fetch, in words.
-  //
-  // It used to read `${missingDefaults.length}${serverMissing ? " + server" : ""} · ${fmtMb(missingSizeMb)}`,
-  // which on a Vault with every model already present and only the runtimes missing
-  // rendered as **"Download all defaults (0 + server · 0 MB)"** — zero things, zero
-  // megabytes, on the one control the error below tells you to press. Two separate
-  // misreports: `missingSizeMb` sums `missingDefaults` only, so neither runtime
-  // contributes a byte to it, and whisper-server was never named at all even though
-  // `downloadAllDefaults` fetches it — the comment above literally asks for the two to
-  // be reported separately. A size is printed only when one is known.
-  const runtimesMissing = (serverMissing ? 1 : 0) + (whisperMissing ? 1 : 0);
-  const fetchParts = [
-    missingDefaults.length ? `${missingDefaults.length} model${missingDefaults.length === 1 ? "" : "s"}` : null,
-    runtimesMissing ? `${runtimesMissing} runtime${runtimesMissing === 1 ? "" : "s"}` : null,
-  ].filter(Boolean);
-  const fetchLabel = `${fetchParts.join(" + ")}${missingSizeMb > 0 ? ` · ${fmtMb(missingSizeMb)}` : ""}`;
+  // v0.28.2: the size is printed only when one is known. `missingSizeMb` sums the
+  // models alone — neither runtime contributes a byte to it — so a Vault missing
+  // only the runtimes gets no number rather than "0 MB".
+  const bulkLabel = `Download recommended${missingSizeMb > 0 ? ` (${fmtMb(missingSizeMb)})` : ""}`;
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
-  const anyDownloading = bulkBusy || Object.values(progress).some((p) => !p.done);
+  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some((p) => !p.done);
+
+  const downloadEngine = async () => {
+    setEngineBusy("llama");
+    try {
+      await api.downloadLlamaServer();
+      await refetchStatus();
+    } catch (e) {
+      toast.error(`AI engine download failed: ${String(e)}`);
+    } finally {
+      setEngineBusy(null);
+    }
+  };
+
+  const downloadTranscriptionEngine = async () => {
+    setEngineBusy("whisper");
+    try {
+      await api.downloadWhisperServer();
+      await refetchStatus();
+      toast.success("Transcription engine installed.");
+    } catch (e) {
+      toast.error(`Transcription engine download failed: ${String(e)}`);
+    } finally {
+      setEngineBusy(null);
+    }
+  };
 
   const downloadAllDefaults = async () => {
     setBulkBusy(true);
     // The llama-server binary underpins every slot — fetch it first so the models
     // have something to run on.
-    if (serverMissing) {
-      try {
-        await api.downloadLlamaServer();
-        await qc.invalidateQueries({ queryKey: ["modelStatus"] });
-      } catch (e) {
-        toast.error(`llama-server failed: ${String(e)}`);
-      }
-    }
+    if (serverMissing) await downloadEngine();
     // v0.28: the transcription runtime, after llama-server and before the models.
     // Its size depends on the GPU and the spread is large: the CPU build is ~8 MB,
     // but the cuBLAS one bundles the CUDA runtime DLLs and is ~674 MB (measured
-    // 2026-09-21 against b5130). On an NVIDIA machine this step plus the audio
-    // slot's 574 MB model is a ~1.25 GB download, so it must not be described to
-    // the user as small — see the card's own copy below.
+    // 2026-09-21 against b5130), which is why its own row states the range.
     if (whisperMissing) {
       try {
         await api.downloadWhisperServer();
-        await qc.invalidateQueries({ queryKey: ["modelStatus"] });
+        await refetchStatus();
       } catch (e) {
-        toast.error(`whisper-server failed: ${String(e)}`);
+        toast.error(`Transcription engine download failed: ${String(e)}`);
       }
     }
     // Sequential, not parallel — multi-GB files back-to-back saturate bandwidth
@@ -558,311 +442,275 @@ function ModelsSection() {
     }
     setBulkBusy(false);
     void refetchSlots();
-    toast.success("Default models downloaded.");
+    toast.success("Recommended models downloaded.");
+  };
+
+  // v0.14.5: the AI storage folder (models/ + bin/). A dedicated command
+  // (`set_ai_data_dir`) because it shuts down every running AI host and moves
+  // multi-GB files — not a plain SettingsPatch field.
+  const moveFailed = (e: unknown) =>
+    toast.error(`Couldn't move the models: ${withStop(String(e))} You can delete them and download again into the new folder.`);
+
+  const changeFolder = async () => {
+    const dir = await openDialog({ directory: true, multiple: false });
+    if (!dir || typeof dir !== "string") return;
+    if (!(await confirmAction(`Move AI models to ${dir}? Downloaded models move with them.`, { okLabel: "Move" })))
+      return;
+    try {
+      await setAiDataDir.mutateAsync(dir);
+      toast.success("AI models moved.");
+    } catch (e) {
+      moveFailed(e);
+    }
+  };
+
+  const resetFolder = async () => {
+    if (!(await confirmAction("Move AI models back to the default folder?", { okLabel: "Move" }))) return;
+    try {
+      await setAiDataDir.mutateAsync(null);
+      toast.success("AI models moved back to the default folder.");
+    } catch (e) {
+      moveFailed(e);
+    }
+  };
+
+  const folderBusy = anyDownloading || setAiDataDir.isPending;
+
+  // v0.19.6: recovery for the tag pass corrected in that release — an Object left
+  // holding two bad suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD).
+  const doRetagVault = async () => {
+    setRetagBusy(true);
+    try {
+      const s = await api.retagVault();
+      toast.success(
+        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
+      );
+      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
+    } catch (e) {
+      toast.error(`Re-tag failed: ${String(e)}`);
+    } finally {
+      setRetagBusy(false);
+    }
   };
 
   return (
     <>
-      <PageHeader
-        title="AI models"
-        description="All AI runs locally. Models are multi-GB files — downloads are manual, per-slot."
-      />
+      <PageHeader title="AI models" />
 
-      <AiStorageRow
-        aiRootDir={status.data?.aiRootDir}
-        hasOverride={!!settings.data?.aiDataDir}
-        disabled={anyDownloading}
-      />
-
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Button
-          size="sm"
-          onClick={() => void downloadAllDefaults()}
-          disabled={bulkBusy || nothingToGet}
-        >
-          <Download />
-          {bulkBusy
-            ? "Downloading defaults…"
-            : nothingToGet
-              ? "All defaults installed"
-              : `Download all defaults (${fetchLabel})`}
-        </Button>
-        {!nothingToGet && !bulkBusy && (
-          <span className="text-xs text-muted-foreground">
-            One default model per slot{runtimesMissing > 0 ? ` plus the ${[serverMissing ? "llama-server" : null, whisperMissing ? "whisper-server" : null].filter(Boolean).join(" and ")} runtime${runtimesMissing === 1 ? "" : "s"}` : ""} — fallbacks excluded.
-          </span>
-        )}
-      </div>
-
-      {typeof jobs.data === "number" && jobs.data > 0 && (
-        <p className="m-0 mb-3 text-[12.5px] text-muted-foreground">
-          <strong className="text-foreground">
-            {jobs.data} enrichment job{jobs.data === 1 ? "" : "s"} pending
-          </strong>{" "}
-          — processed in the background while the app runs.
-        </p>
-      )}
-
+      {/* llama-server missing means every slot below is dead, so this one is a
+          destructive alert. The transcription engine below is deliberately not:
+          it missing means one optional feature is unavailable. */}
       {serverMissing && (
-        <div className={cn(settingsCard, "mb-3 border-destructive bg-danger-subtle text-[13px]")}>
-          <div className="flex items-start gap-2">
-            <TriangleAlert size={15} className="mt-px shrink-0 text-destructive" />
-            <span>
-              <code>{status.data?.serverFilename}</code> not found — all slots need it.{" "}
-              {serverProgress && !serverProgress.done
-                ? "Fetching it now…"
-                : "Use “Download all defaults” above to fetch it automatically (or run "}
-              {!(serverProgress && !serverProgress.done) && (
-                <>
-                  <code>pwsh scripts/fetch-llama-server.ps1</code>).
-                </>
-              )}
-            </span>
-          </div>
-          {serverProgress && !serverProgress.done && (
-            <div className="mt-2.5">
-              <ProgressBar
-                pct={serverProgress.total > 0 ? Math.min(100, Math.round((serverProgress.downloaded / serverProgress.total) * 100)) : null}
-              />
+        <div className={cn(settingsCard, "mb-6 border-destructive bg-danger-subtle text-[13px]")}>
+          <div className="flex items-center gap-2.5">
+            <TriangleAlert size={15} className="shrink-0 text-destructive" />
+            <span className="flex-1">The AI engine isn't installed. Nothing below runs without it.</span>
+            {serverDownloading ? (
               <Button
                 variant="ghost"
                 size="xs"
-                className="mt-2 text-muted-foreground hover:text-destructive"
+                className="text-muted-foreground hover:text-destructive"
                 onClick={() => void api.cancelDownload("server", "llama-server")}
               >
-                <CircleStop /> Abort
+                <CircleStop /> Stop
               </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* v0.28 (ADR-0044): the audio slot's runtime. Deliberately NOT styled as a
-          destructive alert the way the llama-server row above is — that binary is
-          missing means every slot is dead, whereas this one missing means one
-          optional feature is unavailable. Overstating it would put a red panel in
-          front of every user who never records a voice memo. */}
-      {whisperMissing && (
-        <div className={cn(settingsCard, "mb-3 text-[13px]")}>
-          <SectionHeading>Transcription runtime</SectionHeading>
-          <p className="text-muted-foreground">
-            <code>{whisperServerFilename}</code> is not installed. It is only needed to
-            transcribe voice memos this desktop picked up from the phone — the phone
-            transcribes what it records itself.
-          </p>
-          {/* The size range is stated because it is enormous and GPU-dependent: the
-              CPU zip is ~8 MB, the cuBLAS one ~670 MB because it carries the CUDA
-              runtime DLLs (measured against b5130, 2026-09-21). A user on an NVIDIA
-              machine clicking this unprompted was starting a ~670 MB download with
-              nothing on screen saying so, and then a 574 MB model after it. */}
-          <p className="mt-1.5 text-muted-foreground">
-            Roughly 670&nbsp;MB with an NVIDIA GPU, since that build includes the CUDA
-            runtime; about 8&nbsp;MB without one. The transcription model is a further
-            574&nbsp;MB.
-          </p>
-          {whisperProgress && !whisperProgress.done ? (
-            <div className="mt-2.5">
-              <ProgressBar
-                pct={
-                  whisperProgress.total > 0
-                    ? Math.min(100, Math.round((whisperProgress.downloaded / whisperProgress.total) * 100))
-                    : null
-                }
-              />
-              <Button
-                variant="ghost"
-                size="xs"
-                className="mt-2 text-muted-foreground hover:text-destructive"
-                onClick={() => void api.cancelDownload("server", "whisper-server")}
-              >
-                <CircleStop /> Abort
+            ) : (
+              <Button variant="outline" size="sm" disabled={anyDownloading} onClick={() => void downloadEngine()}>
+                {engineBusy === "llama" ? "Starting…" : "Download engine"}
               </Button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              className="mt-2.5"
-              disabled={anyDownloading}
-              onClick={() => {
-                void (async () => {
-                  try {
-                    await api.downloadWhisperServer();
-                    await qc.invalidateQueries({ queryKey: ["modelStatus"] });
-                    toast.success("Transcription runtime installed.");
-                  } catch (e) {
-                    toast.error(`whisper-server failed: ${String(e)}`);
-                  }
-                })();
-              }}
-            >
-              Download runtime
-            </Button>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-3">
-        {slots.data?.map((s) => (
-          <div key={s.slot} className={settingsCard}>
-            <SectionHeading>{SLOT_LABEL[s.slot] ?? s.slot}</SectionHeading>
-            {s.models.map((m) => (
-              <ModelRow
-                key={m.id}
-                slot={s.slot}
-                model={m}
-                progress={progress[`${s.slot}:${m.id}`] ?? null}
-                onChanged={refetchSlots}
-              />
-            ))}
+            )}
           </div>
-        ))}
-
-        {/* v0.30: the two controls that came with the Job queue page when it was
-            deleted (D3). Both belong here rather than there: one is a preference,
-            one is a destructive operation over the tag vocabulary. Neither is a
-            readout, which is the whole test for what moved to Insights. */}
-
-        {/* v0.30 (D4): explicitly NOT moved to the Background work panel. It is not a
-            queue readout — it deletes every AI-applied tag and re-suggests them, so
-            it sits beside the model configuration that produced those tags.
-            v0.19.6: recovery for the tag pass corrected in that release. */}
-        <div className={settingsCard}>
-          <SectionHeading>Rebuild AI tags</SectionHeading>
-          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
-            Deletes every tag Tesseract applied itself and suggests them again with the current
-            model. Tags you typed by hand, and tags from an Obsidian import, are kept. Worth doing
-            once after upgrading to v0.19.6 — an Object left holding two bad suggestions is
-            otherwise never reconsidered.
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={retagBusy}
-            onClick={() => void doRetagVault()}
-          >
-            <RefreshCw /> {retagBusy ? "Rebuilding…" : "Strip and rebuild AI tags"}
-          </Button>
+          {serverDownloading && (
+            <div className="mt-2.5">
+              <ProgressBar pct={pctOf(serverProgress)} />
+            </div>
+          )}
         </div>
+      )}
 
-        {/* A preference about an interruption, so Settings is the right home for it
-            even though the thing it describes now lives on Insights. */}
-        <div className={settingsCard}>
-          <SectionHeading>Notify me when a job fails</SectionHeading>
-          <p className="m-0 mb-2.5 text-xs text-muted-foreground">
-            A system notification when background work gives up for good. Only fires when the window
-            isn't showing — otherwise you get a toast instead, never both. Turning this off stops the
-            interruption; the Insights badge stays either way, and Insights → Background work always
-            has the reason.
-          </p>
-          <label className="flex items-center gap-2.5 text-[13px]">
+      <SettingsGroup>
+        <SettingRow
+          label="Model folder"
+          hint={<span className="font-mono break-all">{status.data?.aiRootDir ?? "…"}</span>}
+          control={
+            <>
+              {!!settings.data?.aiDataDir && (
+                <Button variant="ghost" size="sm" onClick={() => void resetFolder()} disabled={folderBusy}>
+                  Use default
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => void changeFolder()} disabled={folderBusy}>
+                {setAiDataDir.isPending ? "Moving…" : "Change…"}
+              </Button>
+            </>
+          }
+        />
+        <SettingRow
+          label="Recommended models"
+          control={
+            nothingToGet ? (
+              <span className="inline-flex items-center gap-1 text-xs text-success">
+                <Check size={13} /> Installed
+              </span>
+            ) : (
+              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={bulkBusy}>
+                <Download />
+                {bulkBusy ? "Downloading…" : bulkLabel}
+              </Button>
+            )
+          }
+        />
+        {whisperMissing && (
+          <SettingRow
+            label="Transcription engine"
+            hint="Only for memos your phone couldn't transcribe. 8–670 MB depending on GPU, plus a 574 MB model."
+            control={
+              whisperDownloading ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={() => void api.cancelDownload("server", "whisper-server")}
+                >
+                  <CircleStop /> Stop
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={anyDownloading}
+                  onClick={() => void downloadTranscriptionEngine()}
+                >
+                  {engineBusy === "whisper" ? "Starting…" : "Download"}
+                </Button>
+              )
+            }
+          >
+            {whisperDownloading && (
+              <div className="mt-2.5">
+                <ProgressBar pct={pctOf(whisperProgress)} />
+              </div>
+            )}
+          </SettingRow>
+        )}
+      </SettingsGroup>
+
+      {slots.data?.map((s) => (
+        <SettingsGroup key={s.slot} title={SLOT_LABEL[s.slot] ?? s.slot}>
+          {s.models.map((m) => (
+            <ModelRow
+              key={m.id}
+              slot={s.slot}
+              model={m}
+              progress={progress[`${s.slot}:${m.id}`] ?? null}
+              onChanged={refetchSlots}
+            />
+          ))}
+        </SettingsGroup>
+      ))}
+
+      <SettingsGroup title="Background work">
+        <SettingRow
+          label="Rebuild AI tags"
+          hint="Removes tags Tesseract added and suggests new ones. Your own and imported tags stay."
+          control={
+            <Button variant="outline" size="sm" disabled={retagBusy} onClick={() => void doRetagVault()}>
+              {retagBusy ? "Rebuilding…" : "Rebuild"}
+            </Button>
+          }
+        />
+        {/* A system notification when a job gives up for good — only while the
+            window is hidden; a visible window gets a toast instead, never both
+            (ADR-0030). The Insights badge shows either way. */}
+        <SettingRow
+          label="Notify when background work fails"
+          hint="Only while the window is hidden."
+          htmlFor="settings-notify-failures"
+          control={
             <Switch
+              id="settings-notify-failures"
               checked={settings.data?.notifyJobFailures ?? true}
               disabled={!settings.data}
-              onCheckedChange={(checked) => void setNotify(checked)}
+              onCheckedChange={(on) =>
+                void api
+                  .updateSettings({ notifyJobFailures: on })
+                  .then(() => qc.invalidateQueries({ queryKey: ["settings"] }))
+              }
             />
-            Notify on job failure
-          </label>
-        </div>
-      </div>
+          }
+        />
+      </SettingsGroup>
     </>
   );
 }
 
-// Tailscale is the primary sync transport (ADR-0009), but the app only *detects* it —
-// it can't install or sign you in (that needs your Tailscale account + an admin install).
-// This walkthrough spells out that manual, one-time prerequisite and reflects the live
-// detection state (tsAddr) so a connected user sees "done" instead of a to-do list.
-function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
-  const connected = !!tsAddr;
-  const [open, setOpen] = useState(!connected); // collapsed once it's working
+// --- Phone sync ------------------------------------------------------------------
 
-  const steps: { title: string; body: string; action?: { label: string; url: string } }[] = [
-    {
-      title: "Install Tailscale on this laptop",
-      body: "It's a free personal VPN. Installing and signing in gives this laptop a stable 100.x address your phone can reach from any network.",
-      action: { label: "Download for Windows", url: "https://tailscale.com/download/windows" },
-    },
-    {
-      title: "Install it on your phone — same account",
-      body: "Sign in with the SAME Tailscale account you used on the laptop. Both devices must be on one tailnet, or they can't see each other.",
-      action: { label: "Get the mobile app", url: "https://tailscale.com/download" },
-    },
-    {
-      title: "That's it",
-      body: "Once both are signed in, this pane shows the laptop's Tailscale address and your phone can sync from anywhere — no firewall changes needed.",
-    },
-  ];
+// A phone reports its OS as a lowercase platform string; the row shows it as a name.
+const PLATFORM_LABEL: Record<string, string> = { android: "Android", ios: "iOS" };
+const platformLabel = (p: string) => PLATFORM_LABEL[p] ?? p;
+
+// Tailscale is the primary sync transport (ADR-0009), but the app only *detects* it —
+// it can't install or sign you in. The row states the live detection result and
+// offers the two install links only while it is missing.
+function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: boolean }) {
+  const connected = !!tsAddr;
+  const [open, setOpen] = useState(false);
 
   return (
-    <div className={cn(settingsCard, "mb-3.5 overflow-hidden p-0")}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full cursor-pointer items-center gap-2.5 border-none bg-transparent px-3.5 py-3 text-left"
-      >
-        <ShieldCheck size={16} className={cn("shrink-0", connected ? "text-success" : "text-muted-foreground")} />
-        <span className="flex-1 text-[13px] font-semibold">
-          Tailscale <span className="font-normal text-muted-foreground">— sync away from home</span>
-        </span>
-        <span
-          className={cn(
-            "rounded-full bg-secondary px-2 py-0.5 font-mono text-[11.5px] whitespace-nowrap",
-            connected ? "text-success" : "text-warn",
-          )}
-        >
-          {connected ? `Connected · ${tsAddr}` : "Not detected"}
-        </span>
-        <ChevronDown
-          size={16}
-          // Arbitrary `transition` rather than `transition-transform duration-150`:
-          // Tailwind's default timing function is cubic-bezier(.4,0,.2,1), CSS's bare
-          // `transition: transform 150ms` is `ease`. Same duration, different curve.
-          className={cn("text-muted-foreground [transition:transform_150ms]", open && "rotate-180")}
-        />
-      </button>
-
-      {open && (
-        <div className="border-t border-border px-3.5 pt-0 pb-3.5">
-          <p className="mt-3 mb-3.5 text-[12.5px] leading-[1.55] text-muted-foreground">
-            The app can't set Tailscale up for you — it needs your Tailscale login. It's a one-time,
-            two-device setup. On the same WiFi as the laptop, sync also works without it (local-network fallback).
-          </p>
-          <ol className="m-0 flex list-none flex-col gap-3 p-0">
-            {steps.map((s, i) => {
-              // First two steps are the install/sign-in actions; a detected address proves
-              // both were done, so tick them once connected.
-              const doneStep = connected && i < 2;
-              return (
-                <li key={i} className="flex gap-2.5">
-                  <span
-                    className={cn(
-                      "grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-[11.5px] font-semibold",
-                      doneStep ? "text-success" : "text-foreground",
-                    )}
-                  >
-                    {doneStep ? <Check size={13} /> : i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium">{s.title}</div>
-                    <div className="mt-0.5 text-[12.5px] leading-[1.5] text-muted-foreground">{s.body}</div>
-                    {s.action && (
-                      <Button variant="outline" size="xs" className="mt-2" onClick={() => void openUrl(s.action!.url)}>
-                        {s.action.label} <ExternalLink />
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+    <SettingRow
+      label="Tailscale"
+      hint={
+        connected ? (
+          <span className="text-success">
+            Connected · <span className="font-mono">{tsAddr}</span>
+          </span>
+        ) : checking ? (
+          "Checking…"
+        ) : (
+          "Not detected. Needed to sync away from home."
+        )
+      }
+      control={
+        !connected &&
+        !checking && (
+          <Button variant="outline" size="sm" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+            {open ? "Hide steps" : "Set up"}
+          </Button>
+        )
+      }
+    >
+      {!connected && open && (
+        <ol className="m-0 mt-3 flex list-none flex-col gap-2.5 p-0 text-[13px]">
+          {[
+            {
+              text: "Install Tailscale on this computer and sign in.",
+              action: { label: "Download for Windows", url: "https://tailscale.com/download/windows" },
+            },
+            {
+              text: "Install it on your phone with the same account.",
+              action: { label: "Get the mobile app", url: "https://tailscale.com/download" },
+            },
+          ].map((s, i) => (
+            <li key={s.text} className="flex items-center gap-2.5">
+              <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-secondary text-[11.5px] font-semibold">
+                {i + 1}
+              </span>
+              <span className="flex-1">{s.text}</span>
+              <Button variant="outline" size="xs" onClick={() => void openUrl(s.action.url)}>
+                {s.action.label} <ExternalLink />
+              </Button>
+            </li>
+          ))}
+        </ol>
       )}
-    </div>
+    </SettingRow>
   );
 }
 
-// v0.21 (ADR-0032): one paired phone. Revoked rows stay listed on purpose — the
-// list's job is to explain what happened to a device that stopped syncing, and a row
-// that vanishes on revoke explains nothing.
+// v0.21 (ADR-0032): one paired phone. Disconnected rows stay listed while there is
+// room — the list's job is to explain what happened to a device that stopped
+// syncing, and a row that vanishes on disconnect explains nothing.
 function DeviceRow({
   device,
   onChanged,
@@ -914,7 +762,7 @@ function DeviceRow({
   const disconnect = async () => {
     if (
       !(await confirmAction(
-        `Disconnect “${device.name}”? It stops syncing immediately and has to scan a new pairing code to come back. Its notes stay on the phone.`,
+        `Disconnect “${device.name}”? It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.`,
         { okLabel: "Disconnect" },
       ))
     )
@@ -930,10 +778,10 @@ function DeviceRow({
   };
 
   return (
-    <div className={cn("group/row flex items-center gap-3 py-2", divider && "border-b border-border")}>
+    <div className={cn("group/row flex items-center gap-3 py-2.5", divider && "border-b border-border")}>
       {/* v0.27: the same glyph, in the same colour, as the Inbox pill's — the two
-          surfaces answer one question and must not answer it differently. Revoked
-          rows stay grey: the state below is history, not a link. */}
+          surfaces answer one question and must not answer it differently.
+          Disconnected rows stay grey: the state below is history, not a link. */}
       <Smartphone
         className="size-4 shrink-0"
         style={{ color: revoked ? "var(--muted-foreground)" : `var(--${tone})` }}
@@ -959,7 +807,7 @@ function DeviceRow({
           />
         ) : (
           <div
-            className={cn("truncate text-[13px]", revoked && "text-muted-foreground line-through")}
+            className={cn("truncate text-[13px] font-medium", revoked && "font-normal text-muted-foreground line-through")}
             onDoubleClick={() => !revoked && setEditing(true)}
             title={revoked ? undefined : "Double-click to rename"}
           >
@@ -967,8 +815,8 @@ function DeviceRow({
           </div>
         )}
         <div className="text-[12px] text-muted-foreground">
-          {device.platform} ·{" "}
-          {revoked ? `revoked ${fmtWhen(device.revokedAt)}` : linkPhrase(link, device, now)}
+          {platformLabel(device.platform)} ·{" "}
+          {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : linkPhrase(link, device, now)}
           {!revoked && device.connected ? " · connected" : ""}
         </div>
       </div>
@@ -992,13 +840,24 @@ function DeviceRow({
   );
 }
 
+const fmtCountdown = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
 function PhoneSyncSection() {
   const qc = useQueryClient();
   const settings = useSettings();
+  const serverEnabled = !!settings.data?.serverEnabled;
   // v0.27: the same hook the Inbox pill uses, so this pane inherits its 30s poll and
   // the two cannot sit on different snapshots of who is paired and connected.
-  const devices = useDevices(!!settings.data?.serverEnabled);
-  const serverStatus = useServerStatus(!!settings.data?.serverEnabled);
+  const devices = useDevices(serverEnabled);
+  const serverStatus = useServerStatus(serverEnabled);
+  // Settings declutter: the Tailscale row used to read its address off the pairing
+  // response, so it said "Not detected" on a connected machine until a code was shown.
+  const tailscale = useQuery({
+    queryKey: ["tailscale-addr"],
+    queryFn: api.getTailscaleAddr,
+    enabled: serverEnabled,
+    refetchInterval: 30_000,
+  });
   // v0.21 D1: NOT a query. Every call mints a fresh Pairing Code and discards the
   // last, so a `useQuery` here would silently reissue on every refocus and remount —
   // and a QR permanently on screen is exactly what this release removes. It is
@@ -1072,7 +931,7 @@ function PhoneSyncSection() {
   const disconnectAll = async (count: number) => {
     if (
       !(await confirmAction(
-        `Disconnect all ${count} phones? They stop syncing immediately, and each has to scan a new pairing code to come back. Their notes stay on the phones.`,
+        `Disconnect all ${count} phones? Each needs a new pairing code to sync again. Their notes stay on the phones.`,
         { okLabel: "Disconnect all" },
       ))
     )
@@ -1098,6 +957,7 @@ function PhoneSyncSection() {
       await qc.invalidateQueries({ queryKey: ["settings"] });
       // The code embeds the port, so a port change invalidates the QR on screen.
       setPairing(null);
+      setPortDraft("");
     } finally {
       setBusy(false);
     }
@@ -1138,40 +998,50 @@ function PhoneSyncSection() {
   const atCap = !!cfg && liveDevices.length >= cfg.maxDevices;
   const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
   const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
+  const listenError =
+    cfg?.serverEnabled && serverStatus.data && !serverStatus.data.running ? serverStatus.data.error : null;
+  const tsAddr = tailscale.data ?? pairing?.tsAddr ?? null;
 
   return (
     <>
-      <PageHeader
-        title="Phone sync"
-        description="Lets a phone (v0.11+) pull changes from this Vault over Tailscale, or the local network as a fallback. Off by default — no exposure until you turn it on."
-      />
-      <label className="flex items-center gap-2.5 text-[13px]">
-        <Switch
-          checked={!!cfg?.serverEnabled}
-          disabled={busy || !cfg}
-          onCheckedChange={(checked) => void enable(checked)}
+      <PageHeader title="Phone sync" />
+
+      <SettingsGroup>
+        <SettingRow
+          label="Phone sync"
+          hint={
+            listenError ? (
+              <span className="text-destructive">Couldn't start: {withStop(listenError)} Retrying.</span>
+            ) : !serverEnabled ? (
+              // The only line on the pane while it is off, so the switch says what it
+              // is for. Once on, the device list says it instead.
+              "Lets the Tesseract phone app sync with this computer."
+            ) : undefined
+          }
+          htmlFor="settings-phone-sync"
+          control={
+            <Switch
+              id="settings-phone-sync"
+              checked={serverEnabled}
+              disabled={busy || !cfg}
+              onCheckedChange={(checked) => void enable(checked)}
+            />
+          }
         />
-        Enable Phone sync
-      </label>
-      {cfg?.serverEnabled && serverStatus.data && !serverStatus.data.running && serverStatus.data.error && (
-        <p className="mt-1.5 mb-0 ml-11 text-[12px] text-destructive">
-          Not listening yet: {withStop(serverStatus.data.error)} Retrying automatically; paired phones
-          reconnect once it starts.
-        </p>
-      )}
+      </SettingsGroup>
 
       {cfg?.serverEnabled && (
         <>
-          <div className={cn(settingsCard, "mt-3")}>
-            <SectionHeading>
-              Paired devices
-              <span className="ml-2 rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+          <SettingsGroup
+            title="Devices"
+            aside={
+              <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
                 {liveDevices.length} / {cfg.maxDevices}
               </span>
-            </SectionHeading>
-
+            }
+          >
             {devices.data && devices.data.length > 0 ? (
-              <div className="mt-1">
+              <div className="px-4 py-1">
                 {/* v0.30.3: at most `maxDevices` rows. Live phones always show;
                     disconnected ones fill what room is left, newest first, and the rest
                     fade out (`visibleDeviceIds`). A row that loses its slot collapses
@@ -1203,7 +1073,7 @@ function PhoneSyncSection() {
                 {/* v0.30.3 D5: only with 2+ live phones. With one, it would be a second
                     copy of that row's own Disconnect. */}
                 {liveDevices.length >= 2 && (
-                  <div className="mt-2.5 flex justify-end">
+                  <div className="flex justify-end pt-1 pb-2.5">
                     <Button
                       variant="outline"
                       size="sm"
@@ -1216,147 +1086,167 @@ function PhoneSyncSection() {
                 )}
               </div>
             ) : (
-              <p className="mb-0 mt-1 text-[13px] text-muted-foreground">
-                No devices yet. Show a pairing code below and scan it from the phone app.
-              </p>
+              <p className="m-0 px-4 py-3 text-[13px] text-muted-foreground">No phones paired yet.</p>
             )}
 
-            <div className="mt-3.5 flex items-center gap-2 text-[13px]">
-              <span className="text-muted-foreground">Maximum devices</span>
-              <Input
-                type="number"
-                min={1}
-                placeholder={String(cfg.maxDevices)}
-                value={devicesDraft}
-                onChange={(e) => setDevicesDraft(e.target.value)}
-                className="h-8 w-20"
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void applyMaxDevices()}
-                disabled={busy || !devicesDraft}
-              >
-                Apply
-              </Button>
-              <span className="text-[12px] text-muted-foreground">
-                Lowering this revokes nothing — it only refuses the next device.
-              </span>
-            </div>
-          </div>
+            <SettingRow
+              label="Maximum devices"
+              htmlFor="settings-max-devices"
+              control={
+                <>
+                  <Input
+                    id="settings-max-devices"
+                    type="number"
+                    min={1}
+                    placeholder={String(cfg.maxDevices)}
+                    value={devicesDraft}
+                    onChange={(e) => setDevicesDraft(e.target.value)}
+                    className="h-8 w-20"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void applyMaxDevices()}
+                    disabled={busy || !devicesDraft}
+                  >
+                    Apply
+                  </Button>
+                </>
+              }
+            />
+          </SettingsGroup>
 
-          <div className={cn(settingsCard, "mt-3")}>
-            <SectionHeading>Pairing code</SectionHeading>
-            <p className="mb-3 mt-1 text-[12.5px] leading-[1.55] text-muted-foreground">
-              A code lasts two minutes and works once. Scanning it doesn&apos;t pair anything on
-              its own — you&apos;ll be asked to approve the device here first.
-            </p>
-
-            {!pairing ? (
-              <Button variant="outline" size="sm" onClick={() => void showCode()} disabled={busy || atCap}>
-                <QrCode /> Show pairing code
-              </Button>
-            ) : (
-              <div className="flex flex-wrap items-start gap-5">
-                <div
-                  className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
-                  // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
-                  // to fill this 180px box — CSS width beats the width="240" attribute,
-                  // and the SVG's viewBox keeps it square + crisp instead of clipping.
-                  dangerouslySetInnerHTML={{
-                    __html: pairing.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
-                  }}
-                />
-                <div className="min-w-[220px] flex-1 text-xs leading-[1.7]">
-                  <div className="text-[13px] font-medium">Expires in {secondsLeft}s</div>
-                  {/* The code in plain text costs nothing: it is the same value, on the
-                      same screen, for the same two minutes, and single-use either way —
-                      anyone who can read this can already photograph the QR beside it.
-                      It exists so `scripts/api-smoke.ps1` can pair without a phone. */}
-                  <div className="mt-1 font-mono text-[11px] break-all select-all text-muted-foreground">
-                    {pairing.code}
-                  </div>
-                  <div className="mt-1.5 font-mono">
-                    <div>
-                      <span className="text-muted-foreground">Tailscale </span>
-                      {pairing.tsAddr ?? "(not detected — is Tailscale running?)"}
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Local network </span>
-                      {pairing.lanAddr ?? (cfg.allowLanFallback ? "(not detected)" : "(turned off)")}
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Port </span>
-                      {pairing.port}
-                    </div>
-                  </div>
-                  <p className="mb-0 mt-2.5 text-muted-foreground">
-                    Scan from the phone app&apos;s pairing screen. If Windows prompts for Firewall
-                    access, allow it — otherwise the local-network fallback won&apos;t reach the app.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => setPairing(null)} className="mt-3">
+          <SettingsGroup title="Pair a phone">
+            <SettingRow
+              label="Pairing code"
+              hint={
+                atCap && !pairing ? (
+                  <span className="text-warn">Device limit reached. Disconnect a phone or raise the maximum.</span>
+                ) : (
+                  "You'll approve the phone here after it scans."
+                )
+              }
+              control={
+                pairing ? (
+                  <Button variant="outline" size="sm" onClick={() => setPairing(null)}>
                     Hide
                   </Button>
+                ) : (
+                  <Button variant="outline" size="sm" onClick={() => void showCode()} disabled={busy || atCap}>
+                    <QrCode /> Show pairing code
+                  </Button>
+                )
+              }
+            >
+              {pairing && (
+                <div className="mt-3 flex flex-wrap items-start gap-5">
+                  <div
+                    className="size-[180px] shrink-0 overflow-hidden rounded-lg border border-border"
+                    // qrcode renders the SVG at a fixed 240px (min_dimensions); force it
+                    // to fill this 180px box — CSS width beats the width="240" attribute,
+                    // and the SVG's viewBox keeps it square + crisp instead of clipping.
+                    dangerouslySetInnerHTML={{
+                      __html: pairing.qrSvg.replace("<svg", '<svg style="display:block;width:100%;height:100%"'),
+                    }}
+                  />
+                  <div className="min-w-[220px] flex-1 text-xs">
+                    <div className="text-[13px] font-medium">Expires in {fmtCountdown(secondsLeft)}</div>
+                    <div className="mt-0.5 text-muted-foreground">Scan it with the Tesseract phone app.</div>
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-muted-foreground select-none">
+                        Connection details
+                      </summary>
+                      <div className="mt-1.5 font-mono leading-[1.7]">
+                        {/* The code in plain text costs nothing: it is the same value, on
+                            the same screen, for the same two minutes, and single-use
+                            either way. It exists so `scripts/api-smoke.ps1` can pair
+                            without a phone. */}
+                        <div className="break-all select-all text-muted-foreground">{pairing.code}</div>
+                        <div>
+                          <span className="text-muted-foreground">Tailscale </span>
+                          {pairing.tsAddr ?? "not detected"}
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground">Local network </span>
+                          {pairing.lanAddr ?? (cfg.allowLanFallback ? "not detected" : "off")}
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground">Port </span>
+                          {pairing.port}
+                        </div>
+                      </div>
+                      {cfg.allowLanFallback && (
+                        <p className="mt-1.5 mb-0 text-muted-foreground">
+                          If Windows asks about firewall access, allow it.
+                        </p>
+                      )}
+                    </details>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </SettingRow>
+          </SettingsGroup>
 
-            {atCap && !pairing && (
-              <p className="mb-0 mt-2 text-[12.5px] text-warn">
-                You&apos;re at the device limit. Disconnect a device above, or raise the maximum, before
-                pairing another.
-              </p>
-            )}
-          </div>
-
-          <div className={cn(settingsCard, "mt-3")}>
-            <SectionHeading>Local network fallback</SectionHeading>
-            <label className="mt-1 flex items-start gap-2.5 text-[13px]">
-              <Switch
-                checked={cfg.allowLanFallback}
-                disabled={busy}
-                onCheckedChange={(checked) => void setLanFallback(checked)}
-                className="mt-0.5"
-              />
-              <span className="text-[12.5px] leading-[1.55] text-muted-foreground">
-                Lets your phone reach this Vault over your local Wi-Fi when Tailscale isn&apos;t
-                running. <strong className="text-warn">That path is not encrypted</strong> — anyone
-                who can intercept traffic on the same network can read what syncs and take a copy of
-                the device&apos;s access token. Turning it off makes Tesseract listen on Tailscale
-                only, so the port isn&apos;t present on your Wi-Fi at all.
-              </span>
-            </label>
-            {!cfg.allowLanFallback && (
-              <p className="mb-0 mt-2.5 text-[12.5px] text-muted-foreground">
-                Tailscale must be running for phone sync to work at all while this is off.
-              </p>
-            )}
-          </div>
-
-          <div className={cn(settingsCard, "mt-3")}>
-            <div className="mb-1 flex items-center gap-2 text-[13px]">
-              <span className="text-muted-foreground">Port</span>
-              <Input
-                type="number"
-                placeholder={String(cfg.serverPort)}
-                value={portDraft}
-                onChange={(e) => setPortDraft(e.target.value)}
-                className="h-8 w-24"
-              />
-              <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
-                Apply
-              </Button>
-            </div>
-            <TailscaleWalkthrough tsAddr={pairing?.tsAddr ?? null} />
-          </div>
+          <SettingsGroup title="Network">
+            <TailscaleRow tsAddr={tsAddr} checking={tailscale.isLoading} />
+            <SettingRow
+              label="Allow sync over local Wi-Fi"
+              hint={
+                <>
+                  <span className="text-warn">Not encrypted.</span> Off means Tailscale only.
+                </>
+              }
+              htmlFor="settings-lan-fallback"
+              control={
+                <Switch
+                  id="settings-lan-fallback"
+                  checked={cfg.allowLanFallback}
+                  disabled={busy}
+                  onCheckedChange={(checked) => void setLanFallback(checked)}
+                />
+              }
+            />
+            <SettingRow
+              label="Port"
+              htmlFor="settings-port"
+              control={
+                <>
+                  <Input
+                    id="settings-port"
+                    type="number"
+                    placeholder={String(cfg.serverPort)}
+                    value={portDraft}
+                    onChange={(e) => setPortDraft(e.target.value)}
+                    className="h-8 w-24"
+                  />
+                  <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
+                    Apply
+                  </Button>
+                </>
+              }
+            />
+          </SettingsGroup>
         </>
       )}
 
-      {/* v0.19.7: the app has to be running for anything above to work at all. */}
-      <StartupSection />
       <CloseToTrayPrompt open={trayPromptOpen} onOpenChange={setTrayPromptOpen} />
     </>
   );
+}
+
+// --- Backup ---------------------------------------------------------------------
+
+// `backup.rs`'s `chrono_stamp` names a snapshot `YYYY-MM-DDTHH-MM-SS` in UTC. Shown
+// as a local date and time; anything that doesn't match (a folder copied in by hand)
+// is shown as it is.
+function fmtSnapshot(name: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})$/.exec(name);
+  if (!m) return name;
+  const [, y, mo, d, h, mi, s] = m.map(Number);
+  return new Date(Date.UTC(y, mo - 1, d, h, mi, s)).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 function BackupSection() {
@@ -1365,7 +1255,6 @@ function BackupSection() {
   const qc = useQueryClient();
   const [selectedDrive, setSelectedDrive] = useState<string>("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
   const [retentionDraft, setRetentionDraft] = useState<string>("");
 
   const drive = selectedDrive || drives.data?.[0]?.mountPoint || "";
@@ -1387,13 +1276,12 @@ function BackupSection() {
   const runBackup = async () => {
     if (!drive) return;
     setBusy(true);
-    setResult(null);
     try {
-      const summary = await api.backupNow(drive);
-      setResult(`Backed up to ${summary.path} (${summary.attachmentsCopied} attachment file(s), ${summary.pruned} old snapshot(s) pruned).`);
+      await api.backupNow(drive);
+      toast.success(`Backed up to ${drive}.`);
       await qc.invalidateQueries({ queryKey: ["snapshots", drive] });
     } catch (e) {
-      setResult(`Backup failed: ${String(e)}`);
+      toast.error(`Backup failed: ${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -1404,75 +1292,78 @@ function BackupSection() {
     if (!Number.isInteger(n) || n < 1) return;
     await api.updateSettings({ backupRetention: n });
     await qc.invalidateQueries({ queryKey: ["settings"] });
+    setRetentionDraft("");
   };
 
   return (
     <>
-      <PageHeader
-        title="Backup"
-        description="Manual, one-click, offered whenever an external drive is plugged in — never automatic. Snapshots are timestamped folders you can copy anywhere."
-      />
-      {!drives.data?.length ? (
-        <p className="m-0 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <HardDrive size={14} /> No removable drive detected.
-        </p>
-      ) : (
-        <div className={settingsCard}>
-          <div className="flex items-center gap-2 text-[13px]">
-            <span className="text-muted-foreground">Drive</span>
-            <Select value={drive} onValueChange={setSelectedDrive}>
-              <SelectTrigger size="sm" aria-label="Backup drive">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {drives.data.map((d) => (
-                  <SelectItem key={d.mountPoint} value={d.mountPoint}>
-                    {d.name || d.mountPoint} ({d.mountPoint})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button variant="outline" size="sm" onClick={() => void runBackup()} disabled={busy}>
-              {busy ? "Backing up…" : "Back up now"}
-            </Button>
-          </div>
-          {result && <div className="mt-2.5 text-xs text-muted-foreground">{result}</div>}
-
-          {!!snapshots.data?.length && (
-            <table className="mt-3 w-full border-collapse text-xs">
-              <thead>
-                <tr className="text-left text-muted-foreground">
-                  <th className="pb-1 font-medium">Snapshot</th>
-                  <th className="pb-1 font-medium">Size</th>
-                </tr>
-              </thead>
-              <tbody>
-                {snapshots.data.map((s) => (
-                  <tr key={s.path} className="border-t">
-                    <td className="py-1.5">{s.name}</td>
-                    <td className="py-1.5">{fmtMb(s.sizeBytes / (1024 * 1024))}</td>
+      <PageHeader title="Backup" />
+      <SettingsGroup>
+        {!drives.data?.length ? (
+          <SettingRow label="Drive" hint="No external drive connected." />
+        ) : (
+          <SettingRow
+            label="Drive"
+            control={
+              <>
+                <Select value={drive} onValueChange={setSelectedDrive}>
+                  <SelectTrigger size="sm" aria-label="Backup drive">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {drives.data.map((d) => (
+                      <SelectItem key={d.mountPoint} value={d.mountPoint}>
+                        {d.name || d.mountPoint} ({d.mountPoint})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button variant="outline" size="sm" onClick={() => void runBackup()} disabled={busy}>
+                  {busy ? "Backing up…" : "Back up now"}
+                </Button>
+              </>
+            }
+          >
+            {!!snapshots.data?.length && (
+              <table className="mt-3 w-full border-collapse text-xs">
+                <thead>
+                  <tr className="text-left text-muted-foreground">
+                    <th className="pb-1 font-medium">Snapshot</th>
+                    <th className="pb-1 text-right font-medium">Size</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-
-      <div className="mt-3 flex items-center gap-2 text-[13px]">
-        <span className="text-muted-foreground">Keep last</span>
-        <Input
-          type="number"
-          placeholder={String(settings.data?.backupRetention ?? 3)}
-          value={retentionDraft}
-          onChange={(e) => setRetentionDraft(e.target.value)}
-          className="h-8 w-16"
+                </thead>
+                <tbody>
+                  {snapshots.data.map((s) => (
+                    <tr key={s.path} className="border-t" title={s.name}>
+                      <td className="py-1.5">{fmtSnapshot(s.name)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmtMb(s.sizeBytes / (1024 * 1024))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </SettingRow>
+        )}
+        <SettingRow
+          label="Snapshots to keep"
+          htmlFor="settings-retention"
+          control={
+            <>
+              <Input
+                id="settings-retention"
+                type="number"
+                placeholder={String(settings.data?.backupRetention ?? 3)}
+                value={retentionDraft}
+                onChange={(e) => setRetentionDraft(e.target.value)}
+                className="h-8 w-16"
+              />
+              <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
+                Apply
+              </Button>
+            </>
+          }
         />
-        <span className="text-muted-foreground">snapshots</span>
-        <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
-          Apply
-        </Button>
-      </div>
+      </SettingsGroup>
     </>
   );
 }
@@ -1543,50 +1434,55 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
 
   return (
     <>
-      <PageHeader
-        title="Import"
-        description="Bring an existing Obsidian vault in — notes, folders (as Collections), tags, wikilinks, and image embeds. Your original vault is never modified; imported notes land unpinned for review in Insights."
-      />
-      <div className={settingsCard}>
-        <Button size="sm" onClick={() => void pickAndImport()} disabled={busy}>
-          <FolderInput /> {busy ? "Importing…" : "Import Obsidian Vault…"}
-        </Button>
-
-        {busy && (
-          <div className="mt-3">
-            <ProgressBar pct={pct} />
-            <div className="mt-1.5 text-xs text-muted-foreground">
-              {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
-              {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
-              {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
+      <PageHeader title="Import" />
+      <SettingsGroup>
+        {/* Imported notes land unpinned for review in Insights; the summary dialog
+            links there, so this row doesn't have to say it. */}
+        <SettingRow
+          label="Obsidian vault"
+          hint="Your original files aren't changed."
+          control={
+            <Button size="sm" onClick={() => void pickAndImport()} disabled={busy}>
+              <FolderInput /> {busy ? "Importing…" : "Choose Obsidian vault…"}
+            </Button>
+          }
+        >
+          {busy && (
+            <div className="mt-3">
+              <ProgressBar pct={pct} />
+              <div className="mt-1.5 text-xs text-muted-foreground">
+                {progress ? IMPORT_PHASE_LABEL[progress.phase] : "Starting…"}
+                {progress && progress.total > 0 ? ` — ${progress.done} / ${progress.total}` : ""}
+                {progress?.currentFile ? ` · ${progress.currentFile}` : ""}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-
-      <div className={cn(settingsCard, "mt-3")}>
-        <SectionHeading className="mb-2">Frontmatter keys mapped to tags</SectionHeading>
-        <div className="flex items-center gap-2">
-          <Input
-            type="text"
-            placeholder={(settings.data?.importTagKeys ?? []).join(", ")}
-            value={tagKeysDraft ?? (settings.data?.importTagKeys ?? []).join(", ")}
-            onChange={(e) => setTagKeysDraft(e.target.value)}
-            className="h-8 flex-1"
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void applyTagKeys()}
-            disabled={tagKeysBusy || tagKeysDraft === null}
-          >
-            Apply
-          </Button>
-        </div>
-        <p className="mt-2 mb-0 text-xs text-muted-foreground">
-          Frontmatter values under these keys become tags at import (e.g. group: [[hackerhut]]).
-        </p>
-      </div>
+          )}
+        </SettingRow>
+        <SettingRow
+          label="Turn these frontmatter fields into tags"
+          htmlFor="settings-import-tag-keys"
+          control={
+            <>
+              <Input
+                id="settings-import-tag-keys"
+                type="text"
+                placeholder={(settings.data?.importTagKeys ?? []).join(", ")}
+                value={tagKeysDraft ?? (settings.data?.importTagKeys ?? []).join(", ")}
+                onChange={(e) => setTagKeysDraft(e.target.value)}
+                className="h-8 w-64"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void applyTagKeys()}
+                disabled={tagKeysBusy || tagKeysDraft === null}
+              >
+                Apply
+              </Button>
+            </>
+          }
+        />
+      </SettingsGroup>
 
       <Dialog open={summary !== null} onOpenChange={(o) => !o && setSummary(null)}>
         <DialogContent>
@@ -1602,7 +1498,10 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
                   {summary.imagesImported} image{summary.imagesImported === 1 ? "" : "s"} imported,{" "}
                   {summary.linksResolved} link{summary.linksResolved === 1 ? "" : "s"} resolved
                   {summary.linksUnresolved > 0 ? ` (${summary.linksUnresolved} unresolved)` : ""}
-                  {summary.filesSkipped > 0 ? `, ${summary.filesSkipped} file(s) skipped` : ""}.
+                  {summary.filesSkipped > 0
+                    ? `, ${summary.filesSkipped} file${summary.filesSkipped === 1 ? "" : "s"} skipped`
+                    : ""}
+                  .
                 </>
               )}
             </DialogDescription>
@@ -1636,35 +1535,39 @@ function AboutSection() {
   }, []);
 
   return (
-    <div>
-      <SectionHeading>About</SectionHeading>
-      <p className="m-0 mb-4 text-[12.5px] text-muted-foreground">
-        Tesseract{version ? ` v${version}` : ""} · desktop. Updates install in place — no
-        need to uninstall the old version.
-      </p>
-      <Button
-        variant="outline"
-        disabled={checking}
-        onClick={async () => {
-          setChecking(true);
-          try {
-            await checkForUpdatesManual();
-          } finally {
-            setChecking(false);
+    <>
+      <PageHeader title="About" />
+      <SettingsGroup>
+        <SettingRow
+          label={`Tesseract${version ? ` ${version}` : ""}`}
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={checking}
+              onClick={async () => {
+                setChecking(true);
+                try {
+                  await checkForUpdatesManual();
+                } finally {
+                  setChecking(false);
+                }
+              }}
+            >
+              <Download />
+              {checking ? "Checking…" : "Check for updates"}
+            </Button>
           }
-        }}
-      >
-        <Download size={15} />
-        {checking ? "Checking…" : "Check for updates"}
-      </Button>
-    </div>
+        />
+      </SettingsGroup>
+    </>
   );
 }
 
 // --- Settings shell: left nav rail + a routed content pane ------------------
 
 export type SettingsPage =
-  | "appearance"
+  | "general"
   | "keyboard"
   | "models"
   | "sync"
@@ -1674,17 +1577,17 @@ export type SettingsPage =
 
 export default function Settings({
   onNavigateToInsights,
-  // v0.27: the Inbox pill links straight to Phone sync. Landing on Appearance and
+  // v0.27: the Inbox pill links straight to Phone sync. Landing on General and
   // asking the user to find the right pane is the trip to Settings the pill exists
   // to remove, not a shorter version of it.
-  initialPage = "appearance",
+  initialPage = "general",
 }: {
   onNavigateToInsights?: () => void;
   initialPage?: SettingsPage;
 }) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
-  const NAV: { id: SettingsPage; label: string; icon: typeof Palette; render: () => ReactNode }[] = [
-    { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSection /> },
+  const NAV: { id: SettingsPage; label: string; icon: typeof SlidersHorizontal; render: () => ReactNode }[] = [
+    { id: "general", label: "General", icon: SlidersHorizontal, render: () => <GeneralSection /> },
     { id: "keyboard", label: "Keyboard", icon: Keyboard, render: () => <KeyboardSection /> },
     { id: "models", label: "AI models", icon: Boxes, render: () => <ModelsSection /> },
     { id: "sync", label: "Phone sync", icon: Smartphone, render: () => <PhoneSyncSection /> },

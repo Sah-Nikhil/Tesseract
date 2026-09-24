@@ -443,7 +443,7 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
       <div className="min-w-0 flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-[640px]">
           <div className="mb-1 flex items-center justify-between">
-            <h2 className="text-[18px]">Insights</h2>
+            <h1 className="m-0 text-xl font-semibold">Insights</h1>
             <Button
               variant="outline"
               size="sm"

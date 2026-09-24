@@ -19,8 +19,10 @@ import { cn } from "../lib/utils";
 export const settingsCard = "rounded-xl border border-border bg-card px-4 py-3.5";
 
 /**
- * Each settings area is its own page. This is the page heading — title +
- * one-line explanation — sitting above that page's controls.
+ * Each settings area is its own page. This is the page heading, sitting above that
+ * page's controls. Every pane renders one (About used to use a card heading instead,
+ * so its title sat 7px higher and 7px smaller than every other pane's). The
+ * description is optional and most panes now go without one.
  */
 export function PageHeader({ title, description }: { title: string; description?: ReactNode }) {
   return (
@@ -49,6 +51,84 @@ export function SectionHeading({ className, children }: { className?: string; ch
     <h3 className={cn("m-0 mb-1 flex items-center gap-1.5 text-[13px] font-semibold", className)}>
       {children}
     </h3>
+  );
+}
+
+/**
+ * A titled card of `SettingRow`s, divided by hairlines. Every control on a Settings
+ * page lives in one of these, so nothing floats loose between cards.
+ *
+ * The title is foreground-weight text, not an uppercase micro-label — the rule the
+ * Inspector's `Section` settled (apps/desktop/CLAUDE.md). `aside` is the slot beside
+ * it for a count pill.
+ */
+export function SettingsGroup({
+  title,
+  aside,
+  className,
+  children,
+}: {
+  title?: ReactNode;
+  aside?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={cn("mb-6", className)}>
+      {title && (
+        <h2 className="m-0 mb-2 ml-1 flex items-center gap-2 text-[13px] font-semibold">
+          {title}
+          {aside}
+        </h2>
+      )}
+      <div className="divide-y divide-border rounded-xl border border-border bg-card">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * One setting: label and at most one line of hint on the left, the control on the
+ * right. Settings had four different switch layouts before this (label beside the
+ * switch, paragraph-as-label, heading + paragraph + a second label, indented hint);
+ * this is the one that replaced all of them.
+ *
+ * `htmlFor` ties the label to a Switch/Input by id, so a click on the text toggles the
+ * control the way the old wrapping `<label>`s did. `indent` marks a row that only
+ * means something while the row above it is on.
+ */
+export function SettingRow({
+  label,
+  hint,
+  htmlFor,
+  control,
+  indent,
+  disabled,
+  className,
+  children,
+}: {
+  label: ReactNode;
+  hint?: ReactNode;
+  htmlFor?: string;
+  control?: ReactNode;
+  indent?: boolean;
+  disabled?: boolean;
+  className?: string;
+  /** Anything that belongs to this row but sits under it (a progress bar, a QR). */
+  children?: ReactNode;
+}) {
+  return (
+    <div className={cn("px-4 py-3", indent && "pl-10", className)}>
+      <div className="flex items-center gap-4">
+        <div className={cn("min-w-0 flex-1", disabled && "opacity-60")}>
+          <label htmlFor={htmlFor} className="block text-[13px] font-medium">
+            {label}
+          </label>
+          {hint && <div className="mt-0.5 text-[12px] leading-[1.5] text-muted-foreground">{hint}</div>}
+        </div>
+        {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
+      </div>
+      {children}
+    </div>
   );
 }
 

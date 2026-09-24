@@ -4,7 +4,7 @@ import type { StyleProp, ViewStyle } from 'react-native'
 import { useTokens } from '@/hooks/use-tokens'
 import { View } from '@/tw'
 import { cn } from '@/lib/cn'
-import { PressableSurface } from './pressable-surface'
+import { PressableSurface, hitSlopFor } from './pressable-surface'
 import { Text } from './text'
 
 // What's left of the primitives the Diktafone fork arrived with.
@@ -58,8 +58,9 @@ export function IconButton({
       scaleTo={0.9}
       // A backed circle rather than a bare glyph, matching the back affordance in
       // `ScreenHeader`: on a dark ground an unbacked icon in a corner reads as
-      // decoration and gives no clue where its hit area is.
-      className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+      // decoration and gives no clue where its hit area is. 36dp drawn, 48dp hit.
+      hitSlop={hitSlopFor(36)}
+      className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
     >
       <Ionicons name={icon} size={size} color={iconColor} />
       {children}

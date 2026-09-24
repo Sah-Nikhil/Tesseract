@@ -14,7 +14,7 @@ import {
 import TypeIcon from "./TypeIcon";
 
 function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
   return o.title || o.aiTitle || o.type.replace("_", " ");
 }

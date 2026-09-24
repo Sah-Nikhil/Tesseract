@@ -31,7 +31,7 @@ export default function FirstRun() {
   const [aiBusy, setAiBusy] = useState(false);
   // v0.19.7 D2b: close-to-tray still *defaults* off — this only changes where the
   // question is asked. Default-off's real cost is discoverability: the switch lives
-  // in Settings → Phone sync, and nobody visits Settings to solve a problem they
+  // in Settings → General, and nobody visits Settings to solve a problem they
   // don't know they have. First run is the one moment the user is already making
   // setup decisions. Windows-only, like the Settings row (D17).
   //
@@ -39,7 +39,7 @@ export default function FirstRun() {
   // own justification — your phone can only sync while it's running — was always
   // arguing for. Closing to the tray alone keeps it alive only until the next
   // reboot. On, it registers launch at login, starts hidden in the tray, and closes
-  // to the tray. The three stay separate switches in Settings → Staying open.
+  // to the tray. The three stay separate switches in Settings → General → Startup & tray.
   const [keepRunning, setKeepRunning] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
 
