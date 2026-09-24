@@ -49,8 +49,15 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { applyThemePref, useThemePrefValue, type ThemePref } from "../lib/theme";
 import { checkForUpdatesManual } from "../lib/updater";
-import { useDevices, useSetAiDataDir, useSettings } from "../lib/queries";
-import { deviceLink, fmtWhen, linkPhrase, toneFor } from "../lib/device-link";
+import { useDevices, useServerStatus, useSetAiDataDir, useSettings } from "../lib/queries";
+import {
+  deviceLink,
+  fmtWhen,
+  linkPhrase,
+  toneFor,
+  visibleDeviceIds,
+  withStop,
+} from "../lib/device-link";
 // v0.16: PageHeader/settingsCard live in their own module so KeyboardSection (and any
 // future section big enough to warrant its own file) can use them without a cycle.
 import { PageHeader, SectionHeading, settingsCard } from "../components/settings-ui";
@@ -60,6 +67,7 @@ import StartupSection from "../components/StartupSection";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
+import { confirmAction } from "../lib/confirm";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
 
@@ -140,7 +148,7 @@ function ModelRow({
   };
 
   const remove = async () => {
-    if (!window.confirm(`Delete ${model.label}?`)) return;
+    if (!(await confirmAction(`Delete ${model.label}?`, { okLabel: "Delete" }))) return;
     await api.deleteModel(slot, model.id);
     onChanged();
   };
@@ -369,9 +377,10 @@ function AiStorageRow({
     const dir = await openDialog({ directory: true, multiple: false });
     if (!dir || typeof dir !== "string") return;
     if (
-      !window.confirm(
+      !(await confirmAction(
         `Move AI models to ${dir}? Any already-downloaded models are moved there — nothing needs re-downloading.`,
-      )
+        { okLabel: "Move" },
+      ))
     )
       return;
     try {
@@ -383,7 +392,12 @@ function AiStorageRow({
   };
 
   const resetDefault = async () => {
-    if (!window.confirm("Reset AI storage to the default app data folder? Existing models will be moved there."))
+    if (
+      !(await confirmAction(
+        "Reset AI storage to the default app data folder? Existing models will be moved there.",
+        { okLabel: "Reset" },
+      ))
+    )
       return;
     try {
       await setAiDataDir.mutateAsync(null);
@@ -849,7 +863,17 @@ function TailscaleWalkthrough({ tsAddr }: { tsAddr: string | null }) {
 // v0.21 (ADR-0032): one paired phone. Revoked rows stay listed on purpose — the
 // list's job is to explain what happened to a device that stopped syncing, and a row
 // that vanishes on revoke explains nothing.
-function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () => void }) {
+function DeviceRow({
+  device,
+  onChanged,
+  divider,
+}: {
+  device: api.Device;
+  onChanged: () => void;
+  /** v0.30.3: the list owns dividers now — rows that have faded out still sit in the
+   *  DOM, so `last:` can no longer find the last *visible* one. */
+  divider: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   // A phone reports whatever name its OS gives it, which is often a model code —
   // "Pixel 8" tells you nothing when there are two. Renaming is the only way the list
@@ -885,17 +909,20 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
     }
   };
 
-  const revoke = async () => {
+  // v0.30.3: the UI verb is Disconnect; underneath it is still a revoke (CONTEXT.md
+  // **Device**). It unpairs; it is not the opposite of the "· connected" beside it.
+  const disconnect = async () => {
     if (
-      !window.confirm(
-        `Revoke “${device.name}”? It stops syncing immediately and has to scan a new pairing code to come back.`,
-      )
+      !(await confirmAction(
+        `Disconnect “${device.name}”? It stops syncing immediately and has to scan a new pairing code to come back. Its notes stay on the phone.`,
+        { okLabel: "Disconnect" },
+      ))
     )
       return;
     setBusy(true);
     try {
       await api.revokeDevice(device.id);
-      toast.success(`${device.name} was revoked.`);
+      toast.success(`${device.name} was disconnected.`);
       onChanged();
     } finally {
       setBusy(false);
@@ -903,7 +930,7 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
   };
 
   return (
-    <div className="group/row flex items-center gap-3 border-b border-border py-2 last:border-b-0">
+    <div className={cn("group/row flex items-center gap-3 py-2", divider && "border-b border-border")}>
       {/* v0.27: the same glyph, in the same colour, as the Inbox pill's — the two
           surfaces answer one question and must not answer it differently. Revoked
           rows stay grey: the state below is history, not a link. */}
@@ -946,12 +973,18 @@ function DeviceRow({ device, onChanged }: { device: api.Device; onChanged: () =>
         </div>
       </div>
       {!revoked && !editing && (
-        <div className="flex shrink-0 items-center gap-1.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => setEditing(true)}>
-            Rename
-          </Button>
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => void revoke()}>
-            Revoke
+        <div className="flex shrink-0 items-center gap-1.5">
+          {/* Rename stays hover-only, exactly as before (the user asked to keep it).
+              Disconnect is always visible (v0.30.3 D5): a control that appears only
+              on hover is one most people never find, and this is the one they come
+              to Settings looking for. */}
+          <div className="opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
+            <Button variant="outline" size="xs" disabled={busy} onClick={() => setEditing(true)}>
+              Rename
+            </Button>
+          </div>
+          <Button variant="outline" size="xs" disabled={busy} onClick={() => void disconnect()}>
+            Disconnect
           </Button>
         </div>
       )}
@@ -965,6 +998,7 @@ function PhoneSyncSection() {
   // v0.27: the same hook the Inbox pill uses, so this pane inherits its 30s poll and
   // the two cannot sit on different snapshots of who is paired and connected.
   const devices = useDevices(!!settings.data?.serverEnabled);
+  const serverStatus = useServerStatus(!!settings.data?.serverEnabled);
   // v0.21 D1: NOT a query. Every call mints a fresh Pairing Code and discards the
   // last, so a `useQuery` here would silently reissue on every refocus and remount —
   // and a QR permanently on screen is exactly what this release removes. It is
@@ -1021,7 +1055,36 @@ function PhoneSyncSection() {
       ) {
         setTrayPromptOpen(true);
       }
+    } catch (e) {
+      // v0.30.2: `update_settings` writes `serverEnabled` *before* it starts the
+      // listener, so a failed start still leaves Phone sync on — and Rust keeps
+      // retrying. With no catch here the rejection went nowhere and the settings
+      // query was never refetched, so the switch snapped back to off while
+      // config.json said on: the next launch "turned it back on" by itself.
+      toast.error(`Phone sync is on but couldn't start yet: ${withStop(String(e))}`);
+      await qc.invalidateQueries({ queryKey: ["settings"] });
     } finally {
+      setBusy(false);
+    }
+  };
+
+  // v0.30.3 D5/D6: every live phone at once, in one Rust statement.
+  const disconnectAll = async (count: number) => {
+    if (
+      !(await confirmAction(
+        `Disconnect all ${count} phones? They stop syncing immediately, and each has to scan a new pairing code to come back. Their notes stay on the phones.`,
+        { okLabel: "Disconnect all" },
+      ))
+    )
+      return;
+    setBusy(true);
+    try {
+      const n = await api.revokeAllDevices();
+      toast.success(`Disconnected ${n} ${n === 1 ? "phone" : "phones"}.`);
+    } catch (e) {
+      toast.error(`Couldn't disconnect the phones: ${String(e)}`);
+    } finally {
+      await qc.invalidateQueries({ queryKey: ["devices"] });
       setBusy(false);
     }
   };
@@ -1073,6 +1136,8 @@ function PhoneSyncSection() {
   const cfg = settings.data;
   const liveDevices = (devices.data ?? []).filter((d) => d.revokedAt === null);
   const atCap = !!cfg && liveDevices.length >= cfg.maxDevices;
+  const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
+  const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
 
   return (
     <>
@@ -1088,6 +1153,12 @@ function PhoneSyncSection() {
         />
         Enable Phone sync
       </label>
+      {cfg?.serverEnabled && serverStatus.data && !serverStatus.data.running && serverStatus.data.error && (
+        <p className="mt-1.5 mb-0 ml-11 text-[12px] text-destructive">
+          Not listening yet: {withStop(serverStatus.data.error)} Retrying automatically; paired phones
+          reconnect once it starts.
+        </p>
+      )}
 
       {cfg?.serverEnabled && (
         <>
@@ -1101,13 +1172,48 @@ function PhoneSyncSection() {
 
             {devices.data && devices.data.length > 0 ? (
               <div className="mt-1">
-                {devices.data.map((d) => (
-                  <DeviceRow
-                    key={d.id}
-                    device={d}
-                    onChanged={() => void qc.invalidateQueries({ queryKey: ["devices"] })}
-                  />
-                ))}
+                {/* v0.30.3: at most `maxDevices` rows. Live phones always show;
+                    disconnected ones fill what room is left, newest first, and the rest
+                    fade out (`visibleDeviceIds`). A row that loses its slot collapses
+                    in place (height and opacity, 300ms) rather than vanishing, so the
+                    list visibly makes room instead of jumping. Faded rows stay mounted,
+                    `inert`, which is what lets CSS animate the change with no timers. */}
+                {devices.data.map((d) => {
+                  const shown = visibleIds.has(d.id);
+                  return (
+                    <div
+                      key={d.id}
+                      aria-hidden={!shown}
+                      inert={!shown}
+                      className={cn(
+                        "grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none",
+                        shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                      )}
+                    >
+                      <div className="min-h-0 overflow-hidden">
+                        <DeviceRow
+                          device={d}
+                          divider={shown && d.id !== lastShownId}
+                          onChanged={() => void qc.invalidateQueries({ queryKey: ["devices"] })}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                {/* v0.30.3 D5: only with 2+ live phones. With one, it would be a second
+                    copy of that row's own Disconnect. */}
+                {liveDevices.length >= 2 && (
+                  <div className="mt-2.5 flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void disconnectAll(liveDevices.length)}
+                    >
+                      Disconnect all phones
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="mb-0 mt-1 text-[13px] text-muted-foreground">
@@ -1197,7 +1303,7 @@ function PhoneSyncSection() {
 
             {atCap && !pairing && (
               <p className="mb-0 mt-2 text-[12.5px] text-warn">
-                You&apos;re at the device limit. Revoke a device above, or raise the maximum, before
+                You&apos;re at the device limit. Disconnect a device above, or raise the maximum, before
                 pairing another.
               </p>
             )}

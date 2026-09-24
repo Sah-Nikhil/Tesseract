@@ -32,6 +32,12 @@ pub struct AppState {
     /// v0.10 D1: the running axum server task, if "Phone sync" is enabled — aborted
     /// by the Settings toggle / app shutdown.
     pub server_handle: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// v0.30.2: why the last `server::start` failed, while Phone sync is on and not
+    /// listening. `None` once it binds or is switched off. The pill reads it, so
+    /// "on in Settings, unreachable from the phone" is never a silent state.
+    pub server_error: Mutex<Option<String>>,
+    /// v0.30.2: a `server::keep_trying` loop is running. At most one at a time.
+    pub server_retrying: std::sync::atomic::AtomicBool,
     /// v0.10 D5: the mDNS advertisement handle, torn down alongside the server.
     pub mdns_daemon: Mutex<Option<mdns_sd::ServiceDaemon>>,
     /// v0.10 D10: removable-drive mount points seen on the last poll — diffed each
@@ -69,6 +75,8 @@ impl AppState {
             draining: std::sync::atomic::AtomicBool::new(false),
             import_running: std::sync::atomic::AtomicBool::new(false),
             server_handle: Mutex::new(None),
+            server_error: Mutex::new(None),
+            server_retrying: std::sync::atomic::AtomicBool::new(false),
             mdns_daemon: Mutex::new(None),
             known_removable: Mutex::new(std::collections::HashSet::new()),
             cancel_downloads: Mutex::new(std::collections::HashSet::new()),
@@ -342,14 +350,22 @@ pub(crate) const VAULT_CONFIG_MIRROR: &str = "tesseract.config.json";
 /// in that box sent the user back to FirstRun and minted a new `vaultId`, which
 /// orphaned every paired phone. A sibling directory is outside `RmDir`'s reach.
 fn pointer_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(breadcrumb_dir(app)?.join("location.json"))
+}
+
+/// v0.30.2: the machine-local directory that outlives "Delete the application data"
+/// — `%APPDATA%\com.v3sper.tesseract.vault`. Holds the Vault pointer, and the
+/// uninstaller's one-shot autostart hand-off (`installer-hooks.nsh` writes it as
+/// `%APPDATA%\${BUNDLEID}.vault`, so the two spellings must stay equal).
+pub(crate) fn breadcrumb_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().data_dir().map_err(|e| e.to_string())?;
-    Ok(dir.join(pointer_dir_name(&app.config().identifier)).join("location.json"))
+    Ok(dir.join(pointer_dir_name(&app.config().identifier)))
 }
 
 /// A sibling of the bundle-id directory, never a child of it: `RmDir /r` on
 /// `$APPDATA\com.v3sper.tesseract` takes everything beneath that path and nothing
 /// beside it.
-fn pointer_dir_name(identifier: &str) -> String {
+pub(crate) fn pointer_dir_name(identifier: &str) -> String {
     format!("{identifier}.vault")
 }
 
@@ -583,7 +599,13 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
         && (!was_enabled || patch.server_port.is_some() || patch.allow_lan_fallback.is_some())
     {
         crate::server::stop(&app).await;
-        crate::server::start(&app).await?;
+        // v0.30.2: the error still reaches the switch that caused it, and the retry
+        // loop takes over so a Tailscale that comes up a minute later is enough —
+        // the user does not have to toggle the switch again to find out.
+        if let Err(e) = crate::server::start(&app).await {
+            crate::server::keep_trying(&app);
+            return Err(e);
+        }
     } else if !cfg.server_enabled && was_enabled {
         crate::server::stop(&app).await;
     }
@@ -655,11 +677,12 @@ pub fn init_from_config(app: &AppHandle, state: &AppState) {
     remember_vault(app, &cfg);
     // D3 backfill for pre-v0.10 configs; D1: resume the server if it was left on.
     let _ = ensure_vault_id(app);
+    // v0.30.2: was a single `let _ = start()`. At login — the launch autostart makes
+    // — Tailscale often has no address yet, so that one attempt failed, the error was
+    // dropped, and Phone sync sat "on" with nothing listening until the next manual
+    // toggle. The phone saw a desktop that had stopped answering.
     if cfg.server_enabled {
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = crate::server::start(&handle).await;
-        });
+        crate::server::keep_trying(app);
     }
 }
 
@@ -706,6 +729,14 @@ pub fn choose_vault(
     // folder — the `vaultId` those phones check against is in the mirror.
     let cfg = adopt_or_create(&dir, ai_dir);
     write_config(&app, &cfg)?;
+    // v0.30.2: an adopted Vault can arrive with Phone sync already on, and nothing
+    // else starts the server until the next launch — `init_from_config` found no config
+    // and returned before reaching its own start. Found by running the installed
+    // build: the switch read "on", nothing listened, and the paired phone's token
+    // could not reach a Vault that still honoured it.
+    if cfg.server_enabled {
+        crate::server::keep_trying(&app);
+    }
 
     Ok(dir.to_string_lossy().to_string())
 }

@@ -140,6 +140,7 @@ For image-size (no upstream fix): track releases and bump metro/react-native whe
 - Attachment responses reflect stored Content-Type without `X-Content-Type-Options: nosniff`.
 - Windows filename edges: reserved stems (`CON`, `NUL`) and trailing dots survive the attachment filename allowlist; preserved extensions can produce NTFS alternate-data-stream names.
 - `resolve_attachment` trusts stored paths without canonicalize-and-contain — safe today because writers mint UUID names, but worth a containment check before reads/deletes.
+- **Added 2026-09-23 (v0.30.2), opened by us, not by the report:** every 401 now carries `x-tesseract-vault-id`, so any unauthenticated request to the sync port learns the Vault's id — a fingerprint, not a credential. Accepted as interim because the port is tailnet-only with the LAN fallback off, and the same id is already in the mDNS TXT record with it on (which is the same problem, also unrecorded until now). Fix directions and the invariant to preserve are in `docs/records/KNOWN_ISSUES.md` § v0.30.2.
 
 ## 5. Prioritized fix order
 

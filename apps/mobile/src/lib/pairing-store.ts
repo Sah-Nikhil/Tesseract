@@ -1,6 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
 
-import { parseStoredPairing, type StoredPairing } from '@/lib/pairing-payload';
+// Relative, not `@/lib/...`: jest resolves no path aliases, and `pairing-store.test.ts`
+// reaches this file.
+import { parseStoredPairing, type StoredPairing } from './pairing-payload';
+import {
+  INITIAL_PAIRING_SNAPSHOT,
+  nextPairingSnapshot,
+  type PairingSnapshot,
+  type UnpairReason,
+} from './pairing-route';
 
 // v0.21 (ADR-0032) — what the phone keeps after a successful pair.
 //
@@ -13,6 +21,7 @@ import { parseStoredPairing, type StoredPairing } from '@/lib/pairing-payload';
 // this file is the SecureStore half and the change notification.
 export type PairingInfo = StoredPairing;
 export type { PairingPayload } from '@/lib/pairing-payload';
+export type { PairingSnapshot } from './pairing-route';
 
 const KEY = 'tesseract.pairing';
 
@@ -26,6 +35,9 @@ const KEY = 'tesseract.pairing';
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let revision = 0;
+// v0.30.2: the synchronous half. See `pairing-route.ts` for why the gate must never
+// have to re-read SecureStore to learn about a write this module just made.
+let snapshot: PairingSnapshot = INITIAL_PAIRING_SNAPSHOT;
 
 export function subscribePairing(listener: Listener): () => void {
   listeners.add(listener);
@@ -39,7 +51,16 @@ export function getPairingRevision(): number {
   return revision;
 }
 
-function notifyPairingChanged(): void {
+/** v0.30.2: what is known right now, with no await. Stable identity between changes. */
+export function getPairingSnapshot(): PairingSnapshot {
+  return snapshot;
+}
+
+// The snapshot is updated BEFORE listeners run, so anything a listener or the awaiting
+// caller does next already sees the new state. That ordering is the fix, and
+// `pairing-store.test.ts` pins it.
+function publish(paired: boolean, reason?: UnpairReason): void {
+  snapshot = nextPairingSnapshot(snapshot, paired, reason);
   revision += 1;
   for (const l of listeners) l();
 }
@@ -48,17 +69,35 @@ export async function loadPairing(): Promise<PairingInfo | null> {
   // The `deviceId` guard inside `parseStoredPairing` is the v0.21 upgrade path: a
   // blob written before this release holds a token the desktop deleted, so it is
   // treated as absent rather than as a pairing that 401s on contact.
-  return parseStoredPairing(await SecureStore.getItemAsync(KEY));
+  const info = parseStoredPairing(await SecureStore.getItemAsync(KEY));
+  // Only the first read of the session is news; after that every change arrives
+  // through `savePairing`/`clearPairing`, which publish themselves.
+  if (snapshot.paired === null) publish(info !== null);
+  return info;
+}
+
+/**
+ * v0.30.2: SecureStore could not be read at all (Android throws when the keystore is
+ * unreadable — a restored backup, a re-encrypted device). "Couldn't tell" resolves as
+ * NOT paired, so the app lands on a screen that can fix it; see `PairingGate`.
+ */
+export function markPairingUnreadable(): void {
+  if (snapshot.paired === null) publish(false);
 }
 
 export async function savePairing(info: PairingInfo): Promise<void> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(info));
-  notifyPairingChanged();
+  publish(true);
 }
 
-export async function clearPairing(): Promise<void> {
+/**
+ * Forget this phone's credential. `reason` is what the pairing screen tells the user:
+ * `revoked` (the default) for everything the phone did not choose, `disconnected` for
+ * its own Disconnect (v0.30.3).
+ */
+export async function clearPairing(reason: UnpairReason = 'revoked'): Promise<void> {
   await SecureStore.deleteItemAsync(KEY);
-  notifyPairingChanged();
+  publish(false, reason);
 }
 
 /** D5: update just the LAN address after a successful mDNS rediscovery. */
@@ -66,4 +105,27 @@ export async function updateLanAddr(lanAddr: string): Promise<void> {
   const current = await loadPairing();
   if (!current) return;
   await savePairing({ ...current, lanAddr });
+}
+
+/**
+ * v0.30.2: the desktop authenticated our token and reports a different `vaultId`
+ * than the one stored. Same token accepted means same `devices` table, i.e. the same
+ * Vault — its id was re-minted (a config wiped by an uninstall, before ADR-0046).
+ * Adopting the new id keeps `refusedByAnotherVault` meaningful: a later genuine
+ * revocation must not be mistaken for "another Vault answered".
+ */
+export async function updateVaultId(vaultId: string): Promise<void> {
+  const current = await loadPairing();
+  if (!current || current.vaultId === vaultId) return;
+  await savePairing({ ...current, vaultId });
+}
+
+/**
+ * v0.30.3: remember what the desktop calls itself, from an authenticated `/health`.
+ * Only a real change is written, so a probe per resolve costs no SecureStore write.
+ */
+export async function updateDesktopName(desktopName: string): Promise<void> {
+  const current = await loadPairing();
+  if (!current || current.desktopName === desktopName) return;
+  await savePairing({ ...current, desktopName });
 }

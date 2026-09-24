@@ -19,6 +19,9 @@ import type { Device } from "./api";
 export type DeviceLink =
   /** Phone sync is switched off, so nothing can reach this machine at all. */
   | "off"
+  /** v0.30.2: Phone sync is on, but nothing is listening — the start failed and Rust
+   *  is retrying. Every phone is unreachable, so no per-device state is true. */
+  | "down"
   /** Phone sync is on, but no live device is paired. */
   | "unpaired"
   /** Paired and has never reported — including every phone paired before v0.27. */
@@ -58,6 +61,7 @@ export const STALE_AFTER_MS = 3_600_000;
 
 const TONES: Record<DeviceLink, DeviceTone> = {
   off: "muted-foreground",
+  down: "destructive",
   unpaired: "muted-foreground",
   never: "muted-foreground",
   syncing: "info",
@@ -84,6 +88,7 @@ const SEVERITY: Record<DeviceLink, number> = {
   failed: 4,
   unpaired: 5,
   off: 6,
+  down: 7,
 };
 
 /** The token a state paints with. The only way to ask — a second copy of this map is
@@ -95,6 +100,29 @@ export function toneFor(link: DeviceLink): DeviceTone {
 /** Live devices only — a revoked row explains history, it does not describe a link. */
 export function liveDevices(devices: Device[]): Device[] {
   return devices.filter((d) => d.revokedAt === null);
+}
+
+/**
+ * v0.30.3 — which rows Settings → Phone sync shows, as a set of ids.
+ *
+ * The list holds at most `maxDevices` rows (the user's rule, 2026-09-24). Every live
+ * device is always shown. Disconnected (revoked) devices fill whatever room is left,
+ * most recently disconnected first, and the rest fade out. So with a limit of 2, one
+ * live phone and one disconnected one both show; pair a second phone and the
+ * disconnected row goes. If the limit was lowered below the live count ("lowering this
+ * revokes nothing"), every live row still shows and no revoked one does.
+ *
+ * This narrows CONTEXT.md's **Device** rule ("revoking leaves the Device listed"): a
+ * revoked row still explains what happened, but only while there is room for it.
+ */
+export function visibleDeviceIds(devices: Device[], maxDevices: number): Set<string> {
+  const live = liveDevices(devices);
+  const room = Math.max(0, maxDevices - live.length);
+  const revoked = devices
+    .filter((d) => d.revokedAt !== null)
+    .sort((a, b) => (b.revokedAt ?? 0) - (a.revokedAt ?? 0))
+    .slice(0, room);
+  return new Set([...live, ...revoked].map((d) => d.id));
 }
 
 function pendingCount(d: Device): number {
@@ -135,6 +163,10 @@ export function deviceLink(d: Device, now: number): DeviceLink {
 export interface DeviceLinkInput {
   /** `VaultConfig.serverEnabled` — with Phone sync off, nothing else is a question. */
   serverEnabled: boolean;
+  /** v0.30.2: `false` when Phone sync is on and the listener failed to bind.
+   *  Optional so an unknown status reads as listening — an unanswered query must not
+   *  paint the pill red. */
+  listening?: boolean;
   devices: Device[];
   now: number;
 }
@@ -154,10 +186,12 @@ export interface DeviceLinkState {
 /** The whole pill, in one value. */
 export function deriveDeviceLink({
   serverEnabled,
+  listening = true,
   devices,
   now,
 }: DeviceLinkInput): DeviceLinkState {
   if (!serverEnabled) return shell("off", null, 0, now);
+  if (!listening) return shell("down", null, 0, now);
 
   const live = liveDevices(devices);
   if (live.length === 0) return shell("unpaired", null, 0, now);
@@ -206,6 +240,7 @@ function deviceLinkLabel(
   now: number,
 ): string {
   if (link === "off") return "Phone sync off";
+  if (link === "down") return "Phone sync can't start";
   if (link === "unpaired") return "No phone paired";
   const subject = liveCount > 1 ? `${liveCount} phones` : (device?.name ?? "Phone");
   return `${subject} · ${linkPhrase(link, device, now)}`;
@@ -223,6 +258,8 @@ export function linkPhrase(link: DeviceLink, device: Device | null, now: number)
   switch (link) {
     case "off":
       return "sync off";
+    case "down":
+      return "can't start";
     case "unpaired":
       return "not paired";
     case "never":
@@ -269,6 +306,16 @@ export function formatAgo(then: number, now: number): string {
  * write a minute (`LAST_SEEN_THROTTLE_MS`), so the schema's own header forbids showing
  * a recent value as a precise time.
  */
+/**
+ * v0.30.2: end an OS error message with a full stop before a sentence follows it.
+ * `failed to bind …: … (os error 10048)` arrives unpunctuated from Rust, and without
+ * this it ran straight into "Tesseract keeps retrying…" in the pill and in Settings.
+ */
+export function withStop(message: string): string {
+  const trimmed = message.trimEnd();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export function fmtWhen(ms: number | null): string {
   if (ms == null) return "never";
   return new Date(ms).toLocaleString();

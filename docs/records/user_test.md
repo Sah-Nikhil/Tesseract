@@ -2528,24 +2528,128 @@ visibly lag the work.
 Needs an installed build. None of this can run under `bun run dev`: autostart is disabled
 there (D11) and there is no NSIS uninstaller.
 
-- [ ] **First launch on this build writes both breadcrumbs.** After it opens,
+> **Run 1, 2026-09-23 (by Claude, at the user's request): 83 checks, 0 failures on the final
+> build.** Method, so a reader can weigh it:
+>
+> - A **release build of this branch** with a test identity: `productName` `TesseractTest`,
+>   identifier `com.v3sper.tesseract.v0302test`, and the shipped `installer-hooks.nsh`
+>   retargeted at a `TesseractTest` Run value. It had its own install folder, app data,
+>   uninstall entry, start-at-login entry and throwaway Vaults, so the real install and
+>   `D:\Tesseract Vault` were never opened. The updater endpoint pointed at nothing.
+> - The UI was driven over **WebView2's debug port with Playwright**. Clicks, switches and
+>   dialogs went through the real screens against the real Rust. Only the native folder
+>   picker was stubbed, by answering its one IPC request.
+> - Installs and uninstalls were **silent** (`/S`, and `uninstall.exe /S _?=<dir>`, which is
+>   how "Uninstall before installing" invokes it). "Delete the application data" was
+>   reproduced by removing exactly the two folders its `RmDir /r` removes. The installer's
+>   own pages were never clicked.
+> - The run **found one bug**: `choose_vault` adopting a Vault whose mirror had Phone sync
+>   on never started the server, so the switch read on while nothing listened until the
+>   next launch. Fixed, rebuilt, and every phase re-run from a clean slate.
+> - **Collateral, stated plainly:** Tauri's installer kills any running `desktop.exe` for the
+>   current user by *name*, silently in `/S` mode. The first test install therefore closed
+>   the user's real Tesseract, which was restarted to the tray afterwards. See
+>   `KNOWN_ISSUES.md` § v0.30.2. **Never run a test installer beside a running Tesseract.**
+>
+> Ticked below means passed in that run. Anything that needed a human, a logout, a real
+> phone or the real Task Manager UI says what stood in for it, or stays unticked.
+
+- [x] **First launch on this build writes both breadcrumbs.** After it opens,
       `{vault}\tesseract.config.json` exists and matches `config.json`, and
       `%APPDATA%\com.v3sper.tesseract.vault\location.json` names the Vault.
-- [ ] **Uninstall with "Delete the application data" ticked, reinstall.** The app opens on
+      *Run 1:* also with the mirror and pointer deleted and only `config.json` left, which
+      is how a config from an older build looks; one launch re-created both.
+- [x] **Uninstall with "Delete the application data" ticked, reinstall.** The app opens on
       the Vault, not FirstRun. `config.json`'s `vaultId` is the one from before, and a
-      paired phone still syncs without re-pairing.
+      paired phone still syncs without re-pairing. *Run 1:* the "phone" was a device
+      paired through the real approval dialog, and its token got `200` from `/health`
+      after the reinstall. A real phone is still `mobile_test.md`'s job.
 - [ ] **Run the installer over the old version and keep "Uninstall before installing".**
-      Same result as above, with and without the delete box.
-- [ ] **In-app update keeps launch at login.** With Settings → Staying open → "Start
+      Same result as above, with and without the delete box. *Run 1 covered the mechanics*
+      (the same in-place silent uninstall, then install) but not the installer's own pages,
+      and not an upgrade from 0.12.4, which runs the old uninstaller with no hook.
+- [x] **In-app update keeps launch at login.** *Run 1:* the installer run with the updater's
+      own arguments (`/P /UPDATE`), not a download through the updater. With Settings → Staying open → "Start
       Tesseract when I log in" on, update through the updater. The switch is still on
-      afterwards, and `HKCU\...\CurrentVersion\Run` still has `Tesseract`.
-- [ ] **A real uninstall still removes launch at login.** Uninstall (no reinstall). The Run
+      afterwards, and `HKCU\...\CurrentVersion\Run` still has `Tesseract`. (This always
+      worked, since the updater never runs the uninstaller. Check it anyway.)
+- [x] **A manual reinstall keeps launch at login (ADR-0026 amendment).** This needs a v0.30.2
+      build already installed, because the old uninstaller has no hook. With autostart on,
+      run a newer installer and keep "Uninstall before installing". Straight after the
+      uninstall and before the app launches, `%APPDATA%\com.v3sper.tesseract.vault\autostart-on-reinstall`
+      exists. After the first launch it is gone, and Settings → Staying open shows the
+      switch on. Repeat with the box "Delete the application data" ticked: same result.
+- [x] **Task Manager's "Disable" survives a reinstall.** Disable Tesseract in Task Manager
+      → Startup apps, then reinstall as above. No marker is written, and the switch stays
+      off. *Run 1:* the exact `StartupApproved` bytes Task Manager writes, set directly
+      rather than through Task Manager's UI.
+- [x] **A stale marker is ignored.** Set the marker's modified date back 8 days
+      (`(Get-Item …).LastWriteTime = (Get-Date).AddDays(-8)`) with autostart off, and
+      launch. The marker is deleted and autostart stays off.
+- [x] **A real uninstall still removes launch at login.** Uninstall (no reinstall). The Run
       value and its `StartupApproved` companion are both gone.
-- [ ] **FirstRun on the same folder keeps its identity.** Delete both `com.v3sper.tesseract`
+- [x] **FirstRun on the same folder keeps its identity.** *Run 1:* also that Phone sync is
+      listening straight after first-run setup, with no restart. That is the check that
+      found the `choose_vault` bug. Delete both `com.v3sper.tesseract`
       and `com.v3sper.tesseract.vault` under `%APPDATA%`, launch, pick the same Vault folder,
       choose "Default" for AI. `vaultId` is unchanged and `aiDataDir` still points at the
       Vault's `ai\` folder.
-- [ ] **FirstRun's "Keep Tesseract always running" does all three.** On a clean profile,
+- [x] **FirstRun's "Keep Tesseract always running" does all three.** On a clean profile,
       turn it on and finish setup. Settings → Staying open shows all three switches on, and
-      the next login starts Tesseract hidden in the tray.
-- [ ] **Off means off.** Same, with the switch left off: all three off, nothing in the Run key.
+      the next login starts Tesseract hidden in the tray. *Run 1:* everything but the next
+      login, which needs a logout. The Run value was registered with `--minimized`.
+- [x] **Off means off.** Same, with the switch left off: all three off, nothing in the Run key.
+      *Run 1:* on that fresh Vault, the first Vault's token was refused, and the 401 named the
+      new Vault. That header is what lets a phone paired with the old Vault keep its pairing.
+
+### v0.30.2, second half: Phone sync comes back on its own
+
+*Run 1 made Phone sync fail by holding its exact address and port with another listener,
+instead of stopping Tailscale. That produces a real bind failure on the real start path and
+disturbs nothing else. The error text is therefore "failed to bind …", not the Tailscale
+sentence.*
+
+- [ ] **Login with Tailscale late.** *Not run: it needs a logout. The retry it depends on is
+      the one verified below.* Autostart on, Phone sync on. Log in, and within a
+      minute the pill goes from "Phone sync can't start" (if Tailscale was slow) to the
+      phone's normal state, with no toggle touched. The phone syncs without re-pairing.
+- [x] **The reason is on screen.** With Tailscale stopped and the LAN fallback off, the pill
+      reads "Phone sync can't start" in red, its popover names Tailscale, and Settings →
+      Phone sync shows the same sentence under the switch. Start Tailscale: both clear
+      within a minute. *Run 1:* screenshots of both states read by eye. They caught an
+      unpunctuated OS error running into the next sentence, which is now fixed.
+- [x] **A failed toggle does not snap back.** Same setup, turn Phone sync on in Settings. A
+      toast gives the reason, the switch stays on, and it starts once Tailscale is up.
+- [x] **Off stops the retrying.** While it is failing, switch Phone sync off. Nothing binds
+      later (the console stops printing `phone sync could not start`). *Run 1:* the port was
+      freed and 75 s passed, longer than the loop's 60 s ceiling, with nothing bound.
+- [x] **`scripts/api-smoke.ps1` passes**, including the new header check on the wrong-token
+      401. *Run 1:* all 28 steps, against the Tailscale address via the new `-HostName`.
+
+## v0.30.3 — Disconnect from either side (desktop)
+
+> **Run 1, 2026-09-24 (by Claude):** the `TesseractTest` release exe on port 7415, with the UI
+> driven over WebView2's debug port and the **native confirmation dialogs answered through
+> Windows UI Automation**, as a person would, since CDP cannot see OS dialogs. The phones
+> were scripted stand-ins paired through the real approval dialog. 17 + 23 checks, all
+> passing on the final build.
+
+- [x] **Every paired phone has a Disconnect button you don't have to hover for.** Rename still
+      appears only on hover. *Run 1: opacity 1 vs 0, and Rename at 1 on hover.*
+- [x] **Disconnect asks first, and Cancel means cancel.** The dialog names the phone and says
+      it needs a new pairing code to come back. Press Cancel: it stays paired and syncing.
+      Press Disconnect: it's cut off. *Run 1: token still `200` after Cancel, `401` after
+      Disconnect.*
+- [x] **Disconnect all phones** appears only with 2+ phones paired, names the count, respects
+      Cancel, and cuts every one off when confirmed.
+- [x] **The list holds at most the device limit.** Limit 2, nothing live: the 2 most recently
+      disconnected rows show and the rest are gone. One live and one disconnected: both
+      show. Pair a second: the disconnected row fades out. *Run 1: 9 revoked rows on file,
+      hidden rows measured at 0 px.*
+- [x] **A phone that disconnects itself shows as revoked here without a reload.**
+      *Run 1: `DELETE /devices/me` → 204, the row turned "revoked" live, and a second call
+      with the dead token → 401.*
+- [ ] **Every other confirmation now stops on Cancel too**: Trash's "Delete now" and "Empty
+      Trash", move-to-Trash on the Board and in Notes, deleting a model, and moving or
+      resetting AI storage. *Not run: same helper, and the static test bans the old
+      pattern. Worth one click each, Trash first, because it is permanent.*

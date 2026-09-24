@@ -6,6 +6,7 @@ import Constants from 'expo-constants';
 
 import { View, ScrollView } from '@/tw';
 import { Bloom } from '@/components/ui/bloom';
+import { DesktopSection } from '@/components/disconnect-desktop';
 import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
 import { ScreenHeader } from '@/components/ui/screen-header';
@@ -22,6 +23,13 @@ import { getDb } from '@/db';
 import { countPipelineQueue } from '@/db/queries';
 import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
 import { isPipelineServiceAvailable } from '@modules/pipeline-service';
+import {
+  NOTIFICATION_ACCESS_KEY,
+  askForNotificationsIfNeeded,
+  notificationAccess,
+  openAppNotificationSettings,
+  requestNotificationAccess,
+} from '@/lib/notifications';
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
@@ -161,6 +169,9 @@ export default function SettingsScreen() {
       >
         <AppearanceSection />
 
+        {/* v0.30.3: this phone's Disconnect. */}
+        <DesktopSection />
+
         <Group
           label="Voice memo models"
           footnote="Transcription and drafting both run on this phone — nothing leaves the device."
@@ -170,7 +181,14 @@ export default function SettingsScreen() {
             <ModelRow
               key={status.descriptor.key}
               status={status}
-              onInstall={(allowCellular) => install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular)}
+              onInstall={(allowCellular) => {
+                // v0.30.3: downloading Whisper is setting up the one thing that posts
+                // the queue's notification, so it is one of the two moments to ask.
+                if (status.descriptor.key === 'whisperTurbo') {
+                  void askForNotificationsIfNeeded().catch(() => undefined);
+                }
+                void install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular);
+              }}
               onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
               onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
             />
@@ -237,16 +255,52 @@ function TranscriptionQueueSection() {
   // turns a silent regression into a sentence.
   const background = isPipelineServiceAvailable();
 
+  // v0.30.3: polled like the counts, so coming back from Android's settings page
+  // updates the row without a remount.
+  const { data: access = 'granted', refetch: recheckAccess } = useQuery({
+    queryKey: NOTIFICATION_ACCESS_KEY,
+    queryFn: notificationAccess,
+    refetchInterval: 4000,
+  });
+
+  const allowNotifications = async () => {
+    // Once Android has stopped showing the popup, `request` answers at once with
+    // `never_ask_again`, so the same tap goes straight to the settings page.
+    const result = await requestNotificationAccess().catch(() => 'ask' as const);
+    if (result === 'blocked') openAppNotificationSettings();
+    void recheckAccess();
+  };
+
   return (
     <Group
       label="Transcription queue"
       footnote={
         background
-          ? 'Memos keep transcribing with the screen off — a notification shows while it runs.'
+          ? access === 'granted'
+            ? 'Memos keep transcribing with the screen off — a notification shows while it runs.'
+            : 'Memos keep transcribing with the screen off, but with notifications off nothing shows that it is running.'
           : 'Transcription only runs while this screen is open on this build — leaving the app pauses it.'
       }
       className="mb-6"
     >
+      {access === 'granted' ? null : (
+        <GroupRow>
+          <View className="flex-row items-center justify-between">
+            <View className="flex-1 pr-3">
+              <Text variant="bodyStrong">Notifications are off</Text>
+              <Text variant="caption" className="mt-0.5">
+                They show while a memo records or transcribes.
+              </Text>
+            </View>
+            <Button
+              label="Allow"
+              size="sm"
+              onPress={() => void allowNotifications()}
+              accessibilityLabel="Allow notifications"
+            />
+          </View>
+        </GroupRow>
+      )}
       <GroupRow>
         <View className="flex-row items-center justify-between">
           <View className="flex-1 pr-3">

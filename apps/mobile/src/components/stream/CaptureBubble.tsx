@@ -1,13 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useWindowDimensions } from 'react-native';
 import { formatDuration, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
-import { parseStage, stageLabel } from '@/ai/pipelineStage';
+import { missingModelLabel, parseStage, stageLabel } from '@/ai/pipelineStage';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
+import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
@@ -37,12 +39,24 @@ function bubbleText(object: TesseractObject): string {
  *  string baked into the Object's title. */
 function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
   const color = useCSSVariable('--foreground');
+  const { fontScale } = useWindowDimensions();
   const duration = formatDuration(durationMs);
   return (
     <View className="flex-row items-center gap-1.5">
       <Ionicons name="mic" size={16} color={color} />
       <Text className="text-foreground">Voice memo</Text>
-      {duration && <Text className="text-muted-foreground text-xs">{duration}</Text>}
+      {/* v0.30.3: 3-second memos drew "0:0" here. The box came back 54 px where the
+          text needs 55.01, and Android wrapped the last digit out of sight. A floor on
+          the width, from the font's own metrics, is what stops it (lib/digit-width.ts).
+          12 is `text-xs`. */}
+      {duration && (
+        <Text
+          className="text-muted-foreground text-xs shrink-0"
+          style={{ minWidth: digitRunMinWidth(duration, 12, fontScale) }}
+        >
+          {duration}
+        </Text>
+      )}
     </View>
   );
 }
@@ -105,9 +119,12 @@ function VoiceMemoBubble({
     // D8: models not downloaded yet — offer setup rather than a perpetual spinner.
     if (!modelReady) {
       return (
-        <BubbleContent onPress={() => router.push('/settings')} accessibilityLabel="Set up transcription">
+        <BubbleContent
+          onPress={() => router.push('/settings')}
+          accessibilityLabel={step === 'transcribe' ? 'Set up transcription' : 'Download the drafting model'}
+        >
           <VoiceMemoLabel durationMs={object.durationMs} />
-          <Text className="text-muted-foreground text-xs mt-1">Tap to set up transcription</Text>
+          <Text className="text-muted-foreground text-xs mt-1">{missingModelLabel(step)}</Text>
         </BubbleContent>
       );
     }

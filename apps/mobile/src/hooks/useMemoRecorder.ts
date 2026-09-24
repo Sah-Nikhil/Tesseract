@@ -3,6 +3,8 @@ import { useAudioRecorder as useStudioRecorder } from '@siteed/audio-studio'
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio'
 import { Directory, File, Paths } from 'expo-file-system'
 
+import { notificationAccess } from '@/lib/notifications'
+
 /**
  * Dual-output voice capture via @siteed/audio-studio:
  *  - raw 16 kHz mono WAV  → Whisper's native input (transcription, transient)
@@ -72,6 +74,10 @@ export function useMemoRecorder() {
       MEMOS_DIR.create({ idempotent: true, intermediates: true })
       clientIdRef.current = makeClientId()
 
+      // Only when it can be posted: audio-studio rejects the whole recording with
+      // NOTIFICATION_PERMISSION_DENIED if `showNotification` is on without it.
+      const notify = (await notificationAccess()) === 'granted'
+
       await studio.startRecording({
         sampleRate: 16000,
         channels: 1,
@@ -83,6 +89,25 @@ export function useMemoRecorder() {
         output: {
           primary: { enabled: true, format: 'wav' },
           compressed: { enabled: true, format: 'aac', bitrate: 64000 },
+        },
+        // v0.30.3: without this the card was blank and outlived the recording.
+        // `keepAwake` (on by default) starts audio-studio's foreground service, whose
+        // own notification has a single space for its title and text; the stop path
+        // only stops that service when `showNotification` is set, so after every
+        // recording the blank card stayed until the app was killed. Setting it gives
+        // the card a title and makes stop take it down. Same id as the service's (1),
+        // so it replaces the blank one instead of sitting beside it. No Pause button:
+        // the Stream's strip is the one place a recording is paused.
+        showNotification: notify,
+        notification: {
+          title: 'Recording a voice memo',
+          text: 'Tap to return to Tesseract',
+          android: {
+            channelId: 'voice_memo_recording',
+            channelName: 'Recording',
+            channelDescription: 'Shown while a voice memo is being recorded',
+            showPauseResumeActions: false,
+          },
         },
       })
       return true

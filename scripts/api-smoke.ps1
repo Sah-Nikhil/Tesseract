@@ -19,11 +19,16 @@
 
 param(
   [int]$Port = 7414,
-  [string]$Code
+  [string]$Code,
+  # v0.30.2: with the local-network fallback off (the default since v0.24.11) the server
+  # binds the Tailscale address only, so `localhost` finds nothing. Pass that address.
+  [string]$HostName = "localhost",
+  # v0.30.3: skip the final self-revoke, so $env:TESSERACT_TOKEN stays reusable.
+  [switch]$KeepDevice
 )
 
 $ErrorActionPreference = "Stop"
-$base = "http://localhost:$Port"
+$base = "http://${HostName}:$Port"
 
 function Step($name, [scriptblock]$body) {
   Write-Host "== $name ==" -ForegroundColor Cyan
@@ -101,6 +106,11 @@ Step "GET /health (wrong token) -> 401" {
     throw "expected 401, request succeeded"
   } catch {
     if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+    # v0.30.2: the 401 names the refusing Vault, so a phone can tell "revoked" from
+    # "a different Vault is on this address" and keep its credential in the second case.
+    if (-not $_.Exception.Response.Headers.Contains("x-tesseract-vault-id")) {
+      throw "401 is missing the x-tesseract-vault-id header"
+    }
   }
 }
 
@@ -351,9 +361,38 @@ Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll
   Write-Host "  parked for $([math]::Round($sw.Elapsed.TotalSeconds,1))s, then returned empty"
 }
 
+Step "DELETE /devices/me (no token) -> 401 (v0.30.3)" {
+  try {
+    Invoke-RestMethod "$base/devices/me" -Method Delete -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+# v0.30.3: the phone's Disconnect, and deliberately the LAST step: it revokes the token
+# every step above used. It also means a run no longer leaves a live "api-smoke" device
+# counting toward the limit. Pass -KeepDevice to skip it and reuse $env:TESSERACT_TOKEN.
+if (-not $KeepDevice) {
+  Step "DELETE /devices/me -> 204, and the same token is refused afterwards" {
+    $r = Invoke-WebRequest "$base/devices/me" -Method Delete -Headers $authHeaders -TimeoutSec 10
+    if ($r.StatusCode -ne 204) { throw "expected 204, got $($r.StatusCode)" }
+    try {
+      Invoke-RestMethod "$base/health" -Headers $authHeaders -ErrorAction Stop | Out-Null
+      throw "the token still works after the device revoked itself"
+    } catch {
+      if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+    }
+  }
+}
+
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
 Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, mDNS discovery, and attachment PUT/GET (needs a real file — see docs/plans/v0.10-desktop-backend.md §8 items 6/8)."
-Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you revoke it. That is the check: read the pill, then revoke." -ForegroundColor Yellow
+if ($KeepDevice) {
+  Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you disconnect it. That is the check: read the pill, then disconnect." -ForegroundColor Yellow
+} else {
+  Write-Host "The 'api-smoke' device disconnected itself at the end, so Settings > Phone sync lists it as revoked. That row is the check that the phone-side Disconnect reaches the desktop." -ForegroundColor Yellow
+}
 Write-Host "Also not covered here: whether a desktop 'Sync now' reaches a real phone (v0.27 D6) — that needs the phone, see docs/records/user_test.md section v0.27."
 if ($script:lanFallback) {
   Write-Host "Also not covered this run: GET /search's 200 path — the LAN fallback is on, so it correctly refused. Turn it off in Settings > Phone sync (needs Tailscale) and re-run." -ForegroundColor Yellow

@@ -1,0 +1,173 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+
+import { View } from '@/tw';
+import { Button } from '@/components/ui/button';
+import { Group, GroupRow } from '@/components/ui/group';
+import { Sheet } from '@/components/ui/sheet';
+import { Text } from '@/components/ui/text';
+import { disconnectSelf } from '@/api/client';
+import { runSync } from '@/api/sync';
+import { getDb } from '@/db';
+import { countPendingPush } from '@/db/queries';
+import { clearPairing, loadPairing } from '@/lib/pairing-store';
+import {
+  disconnectFailureMessage,
+  disconnectOutcome,
+  type DisconnectOutcome,
+} from '@/lib/pairing-route';
+
+type Step =
+  | { kind: 'closed' }
+  // `pending` is null until the count arrives: the sheet opens on the tap, not after
+  // an await, so a slow database read can never make the button look dead.
+  | { kind: 'confirm'; pending: number | null }
+  | { kind: 'syncing' }
+  | { kind: 'working' }
+  | { kind: 'failed'; outcome: Exclude<DisconnectOutcome, 'done'> };
+
+/**
+ * v0.30.3 — Settings → **Desktop**: this phone's Disconnect.
+ *
+ * Disconnect is a revoke (plan D1): the desktop is asked to cut this device off
+ * (`DELETE /devices/me`), then the phone forgets its token and the pairing gate takes it
+ * to the pairing screen with a "Disconnected" banner. Local Objects stay on the phone.
+ *
+ * Two steps exist because the user chose them (plan D3/D4):
+ *   - **Unsynced changes are named first**, with Sync first, because after a disconnect
+ *     nothing leaves this phone until it is paired again.
+ *   - **If the desktop can't be told**, the phone says so and offers "Forget on this
+ *     phone only" as a second, deliberate choice. It is never done silently: the desktop
+ *     would still list this phone and count it toward its device limit, and with a limit
+ *     of 1 that refuses the next pairing until the old row is disconnected there.
+ */
+export function DesktopSection() {
+  const { data: pairing } = useQuery({ queryKey: ['pairing-info'], queryFn: loadPairing });
+  const [step, setStep] = useState<Step>({ kind: 'closed' });
+
+  const pendingNow = async () => countPendingPush(await getDb()).catch(() => null);
+
+  const open = async () => {
+    setStep({ kind: 'confirm', pending: null });
+    const pending = await pendingNow();
+    setStep((s) => (s.kind === 'confirm' ? { kind: 'confirm', pending } : s));
+  };
+
+  const syncFirst = async () => {
+    setStep({ kind: 'syncing' });
+    // A failed sync is reported by the header dot as always; here only the count
+    // that follows it matters.
+    await runSync().catch(() => undefined);
+    setStep({ kind: 'confirm', pending: await pendingNow() });
+  };
+
+  const disconnect = async () => {
+    setStep({ kind: 'working' });
+    const outcome = disconnectOutcome(await disconnectSelf());
+    if (outcome !== 'done') {
+      setStep({ kind: 'failed', outcome });
+      return;
+    }
+    // Close before clearing: the clear sends the gate to /pairing, which unmounts this.
+    setStep({ kind: 'closed' });
+    await clearPairing('disconnected');
+  };
+
+  const forgetHere = async () => {
+    setStep({ kind: 'closed' });
+    await clearPairing('disconnected');
+  };
+
+  const close = () => setStep({ kind: 'closed' });
+  // v0.30.3: the desktop's own name (its Windows device name, sent on `/pair` and
+  // `/health`), never its address — an IP says nothing to a person, and it changes.
+  // A desktop older than v0.30.3 sends no name, so this falls back to the generic noun.
+  const pending = step.kind === 'confirm' ? (step.pending ?? 0) : 0;
+
+  return (
+    <>
+    <Group label="Desktop" className="mb-6">
+      <GroupRow>
+        <Text variant="caption">Paired with</Text>
+        <Text variant="bodyStrong" className="mt-0.5">
+          {pairing?.desktopName ?? 'your desktop'}
+        </Text>
+        <View className="mt-3 flex-row">
+          <Button
+            label="Disconnect from desktop"
+            icon="unlink-outline"
+            size="sm"
+            variant="destructive"
+            onPress={() => void open()}
+          />
+        </View>
+      </GroupRow>
+    </Group>
+
+      {/* Outside the Group: `Group` turns every child element into a divided row.
+          Mounted only while open, like every other Sheet here (`sheet.tsx`'s header):
+          a Sheet kept mounted and flipped to `open` never presented on the phone. */}
+      {step.kind !== 'closed' && (
+      <Sheet open onClose={close} title={sheetTitle(step)}>
+        {step.kind === 'confirm' && (
+          <>
+            <Text variant="body">
+              This phone stops syncing and forgets its pairing. To reconnect, scan a new
+              pairing code from the desktop. Your notes stay on this phone.
+            </Text>
+            {pending > 0 && (
+              <Text variant="caption" className="mt-3">
+                {pending === 1 ? '1 change' : `${pending} changes`} on this phone
+                {pending === 1 ? " hasn't" : " haven't"} reached the desktop yet. They
+                stay here, but won’t sync until you pair again.
+              </Text>
+            )}
+            <View className="mt-5 flex-row flex-wrap justify-end gap-2">
+              <Button label="Cancel" variant="ghost" onPress={close} />
+              {pending > 0 && (
+                <Button label="Sync first" icon="sync-outline" variant="ghost" onPress={() => void syncFirst()} />
+              )}
+              <Button label="Disconnect" variant="destructive" onPress={() => void disconnect()} />
+            </View>
+          </>
+        )}
+
+        {(step.kind === 'syncing' || step.kind === 'working') && (
+          <Text variant="body">
+            {step.kind === 'syncing' ? 'Syncing with your desktop…' : 'Telling your desktop…'}
+          </Text>
+        )}
+
+        {step.kind === 'failed' && (
+          <>
+            <Text variant="body">{disconnectFailureMessage(step.outcome)}</Text>
+            <View className="mt-5 flex-row flex-wrap justify-end gap-2">
+              <Button label="Cancel" variant="ghost" onPress={close} />
+              {step.outcome === 'unreachable' && (
+                <Button label="Try again" variant="ghost" onPress={() => void disconnect()} />
+              )}
+              <Button
+                label="Forget on this phone only"
+                variant="destructive"
+                onPress={() => void forgetHere()}
+              />
+            </View>
+          </>
+        )}
+      </Sheet>
+      )}
+    </>
+  );
+}
+
+function sheetTitle(step: Step): string {
+  switch (step.kind) {
+    case 'failed':
+      return step.outcome === 'outdated' ? 'Your desktop can’t be told' : 'Couldn’t reach your desktop';
+    case 'syncing':
+    case 'working':
+      return 'Disconnecting';
+    default:
+      return 'Disconnect from desktop?';
+  }
+}

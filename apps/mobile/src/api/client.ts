@@ -19,10 +19,21 @@ import type {
   TesseractObject,
   Tombstone,
 } from '@tesseract/shared';
-import { SEARCH_PATH } from '@tesseract/shared';
+import { SEARCH_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
 
-import { clearPairing, loadPairing, updateLanAddr } from '@/lib/pairing-store';
-import { classifyProbe, isTerminalAuthFailure, type ProbeResult } from '@/lib/pairing-payload';
+import {
+  clearPairing,
+  loadPairing,
+  updateDesktopName,
+  updateLanAddr,
+  updateVaultId,
+} from '@/lib/pairing-store';
+import {
+  classifyProbe,
+  isTerminalAuthFailure,
+  refusedByAnotherVault,
+  type ProbeResult,
+} from '@/lib/pairing-payload';
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
@@ -64,8 +75,9 @@ async function probeHealth(
   addr: string,
   port: number,
   token: string,
+  pairedVaultId: string,
   timeoutMs = 3000,
-): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean }> {
+): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean; vaultId: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -75,23 +87,43 @@ async function probeHealth(
     });
     // The classification is in `lib/pairing-payload` so it can be unit-tested — this
     // file imports react-native-zeroconf and can't be reached from jest.
-    const result = classifyProbe(res.status);
+    let result = classifyProbe(res.status);
+    // v0.30.2: a 401 from some *other* Vault is not our revocation. Treat that
+    // address as not-ours-right-now and keep the credential; the Vault that issued
+    // it may be back on the next attempt.
+    if (
+      result === 'unauthorized' &&
+      refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), pairedVaultId)
+    ) {
+      result = 'unreachable';
+    }
+    if (result !== 'ok') return { result, lanFallbackEnabled: true, vaultId: pairedVaultId };
     // v0.25 D6: read the transport's privacy state on the probe we are already making,
     // so a later remote search can be refused **before** the query is composed. A
     // separate round trip at search time would be the same answer, later, on the slow
     // path the user is waiting on.
-    return { result, lanFallbackEnabled: await readLanFallback(res, result) };
+    const body = await readHealthBody(res);
+    // v0.30.2: our token was accepted, so this is the Vault we paired with even if
+    // its id was re-minted since. Adopt the new id, so a later genuine revocation is
+    // not mistaken for "another Vault answered".
+    const vaultId = body?.vaultId || pairedVaultId;
+    if (vaultId !== pairedVaultId) await updateVaultId(vaultId);
+    // v0.30.3: a phone paired before the desktop sent its name learns it here.
+    if (body?.desktopName) await updateDesktopName(body.desktopName);
+    return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId };
   } catch {
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
-    // Fail closed on the privacy flag — see `readLanFallback`.
-    return { result: 'unreachable', lanFallbackEnabled: true };
+    // Fail closed on the privacy flag — see `readHealthBody`.
+    return { result: 'unreachable', lanFallbackEnabled: true, vaultId: pairedVaultId };
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * v0.25 D6: is the desktop still reachable over the cleartext local-network fallback?
+ * The `/health` body, or `null` if it does not parse. v0.25 D6 reads
+ * `lanFallbackEnabled` from it: is the desktop still reachable over the cleartext
+ * local-network fallback?
  *
  * **Every unknown answers `true`**, which means "refuse remote search": a desktop older
  * than v0.25 doesn't send the field, a body that fails to parse tells us nothing, and a
@@ -99,13 +131,12 @@ async function probeHealth(
  * reading "I don't know" as "encrypted" would open the gate silently on exactly the
  * builds and conditions that cannot answer the question.
  */
-async function readLanFallback(res: Response, result: ProbeResult): Promise<boolean> {
-  if (result !== 'ok') return true;
+async function readHealthBody(res: Response): Promise<HealthResponse | null> {
+  // `null` makes `lanFallbackEnabled !== false` true above — the fail-closed reading.
   try {
-    const body = (await res.json()) as HealthResponse;
-    return body.lanFallbackEnabled !== false;
+    return (await res.json()) as HealthResponse;
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -141,11 +172,13 @@ function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
  * connection, so D6's refusal costs no extra round trip. It is re-read whenever the
  * cache is dropped, which is every transport change — so flipping the switch on the
  * desktop takes effect on the phone's next resolution rather than on a restart. */
-let cached: { base: string; token: string; lanFallbackEnabled: boolean } | null = null;
+let cached: { base: string; token: string; vaultId: string; lanFallbackEnabled: boolean } | null =
+  null;
 
 async function resolveBaseUrl(): Promise<{
   base: string;
   token: string;
+  vaultId: string;
   lanFallbackEnabled: boolean;
 }> {
   if (cached) return cached;
@@ -158,12 +191,13 @@ async function resolveBaseUrl(): Promise<{
   const attempts: (string | null)[] = [pairing.tsAddr, pairing.lanAddr];
   for (const addr of attempts) {
     if (!addr) continue;
-    const probe = await probeHealth(addr, pairing.port, pairing.token);
+    const probe = await probeHealth(addr, pairing.port, pairing.token, pairing.vaultId);
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
       cached = {
         base: `http://${addr}:${pairing.port}`,
         token: pairing.token,
+        vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
       };
       return cached;
@@ -172,13 +206,14 @@ async function resolveBaseUrl(): Promise<{
 
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
   if (rediscovered) {
-    const probe = await probeHealth(rediscovered, pairing.port, pairing.token);
+    const probe = await probeHealth(rediscovered, pairing.port, pairing.token, pairing.vaultId);
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
       await updateLanAddr(rediscovered);
       cached = {
         base: `http://${rediscovered}:${pairing.port}`,
         token: pairing.token,
+        vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
       };
       return cached;
@@ -219,7 +254,7 @@ async function request<T>(
     signal?: AbortSignal;
   },
 ): Promise<T> {
-  const { base, token } = await resolveBaseUrl();
+  const { base, token, vaultId } = await resolveBaseUrl();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   let body: BodyInit | undefined;
   if (init?.rawBody !== undefined) {
@@ -259,6 +294,12 @@ async function request<T>(
   // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
   // to a caller's error branch — clear the pairing and let `PairingGate` take over.
   if (isTerminalAuthFailure(res.status)) {
+    // v0.30.2: unless a different Vault is the one refusing — then the address has
+    // changed hands, not our credential. Drop the route and try again later.
+    if (refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), vaultId)) {
+      cached = null;
+      throw new ApiError(res.status, 'a different Vault answered at this address');
+    }
     unpaired();
   }
   if (res.status === 409) {
@@ -291,6 +332,44 @@ async function request<T>(
  * here would leave the user watching a phone that gave up while their laptop still
  * had the dialog open.
  */
+/**
+ * v0.30.3 (D2): the phone's **Disconnect** — ask the desktop to revoke this device.
+ *
+ * Returns the raw status, or `null` when nothing answered; `disconnectOutcome` in
+ * `lib/pairing-route` decides what that means. Deliberately NOT `request()`: that path
+ * turns a 401 into `unpaired()`, which clears the pairing with reason `revoked` — the
+ * wrong banner for a phone whose own user just pressed Disconnect. The caller clears
+ * the pairing itself, with reason `disconnected`, once the desktop has been told (or
+ * the user chose to forget it here anyway).
+ *
+ * `resolveBaseUrl` can still unpair on a 401 from its `/health` probe; that is a
+ * desktop that already revoked this phone, so it is reported as a 401 here too.
+ */
+export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number } | null> {
+  let base: string;
+  let token: string;
+  try {
+    ({ base, token } = await resolveBaseUrl());
+  } catch (e) {
+    return e instanceof UnauthorizedError ? { status: 401 } : null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/devices/me`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    return { status: res.status };
+  } catch {
+    cached = null;
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function pairWithDesktop(
   addr: string,
   port: number,

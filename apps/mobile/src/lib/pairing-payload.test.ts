@@ -4,7 +4,23 @@ import {
   pairFailureMessage,
   parsePairingPayload,
   parseStoredPairing,
+  refusedByAnotherVault,
 } from './pairing-payload';
+
+describe('v0_30_2 refusedByAnotherVault', () => {
+  it('keeps the credential when a different Vault refuses it', () => {
+    expect(refusedByAnotherVault('vault-new', 'vault-paired')).toBe(true);
+  });
+
+  it('is a real revocation when our own Vault refuses', () => {
+    expect(refusedByAnotherVault('vault-paired', 'vault-paired')).toBe(false);
+  });
+
+  it('keeps the old reading for a desktop too old to name itself', () => {
+    expect(refusedByAnotherVault(null, 'vault-paired')).toBe(false);
+    expect(refusedByAnotherVault('', 'vault-paired')).toBe(false);
+  });
+});
 
 // v0.21 (ADR-0032). These three functions are the parts of pairing that fail
 // *quietly* — a QR accepted that shouldn't be, a dead credential treated as live, or
@@ -95,6 +111,21 @@ describe('v0_21 parseStoredPairing', () => {
     expect(parseStoredPairing(null)).toBeNull();
     expect(parseStoredPairing('')).toBeNull();
     expect(parseStoredPairing('{oh no')).toBeNull();
+  });
+});
+
+describe('v0_30_3 the stored desktop name', () => {
+  const base = { tsAddr: null, lanAddr: null, port: 7414, vaultId: 'v', token: 't', deviceId: 'd' };
+
+  it('a pairing stored before v0.30.3 has no name and is still a pairing', () => {
+    const p = parseStoredPairing(JSON.stringify(base));
+    expect(p).not.toBeNull();
+    expect(p?.desktopName).toBeNull();
+  });
+
+  it('keeps a stored name, and treats a blank one as none', () => {
+    expect(parseStoredPairing(JSON.stringify({ ...base, desktopName: 'NIKHIL-PC' }))?.desktopName).toBe('NIKHIL-PC');
+    expect(parseStoredPairing(JSON.stringify({ ...base, desktopName: '  ' }))?.desktopName).toBeNull();
   });
 });
 

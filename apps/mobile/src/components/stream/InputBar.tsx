@@ -11,6 +11,7 @@ import { RADIUS } from '@/components/ui/surface';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
+import { askForNotificationsIfNeeded } from '@/lib/notifications';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
@@ -310,7 +311,15 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
         </PressableSurface>
       ) : (
         <PressableSurface
-          onPress={() => void recorder.start()}
+          // v0.30.3: ask for notifications first while they're off (the user's rule:
+          // first press and every press after while denied), so the "Transcribing"
+          // notification this memo will trigger can actually show. Recording starts
+          // whatever the answer — a refusal must never cost the capture.
+          onPress={() =>
+            void askForNotificationsIfNeeded()
+              .catch(() => undefined)
+              .then(() => recorder.start())
+          }
           scaleTo={0.88}
           className="h-[38px] w-[38px] items-center justify-center rounded-full bg-surface-raised"
           style={{ borderWidth: 1, borderColor: tokens['hairline-top'] }}

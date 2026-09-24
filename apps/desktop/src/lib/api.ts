@@ -530,6 +530,16 @@ export interface SettingsPatch {
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
 
+/** v0.30.2: whether the phone-sync listener is actually bound — `serverEnabled` is
+ *  what was asked for, this is what happened. `error` is set while it keeps failing
+ *  (Rust retries on its own; nothing here needs to). */
+export interface ServerStatus {
+  running: boolean;
+  error: string | null;
+}
+export const getServerStatus = () => invoke<ServerStatus>("server_status");
+export const SERVER_STATUS_EVENT = "server-status";
+
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<VaultConfig>("update_settings", { patch });
 
@@ -608,6 +618,8 @@ export interface Device {
 
 export const listDevices = () => invoke<Device[]>("list_devices");
 export const revokeDevice = (id: string) => invoke<void>("revoke_device", { id });
+/** v0.30.3: Settings' "Disconnect all phones". Returns how many live devices it cut. */
+export const revokeAllDevices = () => invoke<number>("revoke_all_devices");
 export const renameDevice = (id: string, name: string) =>
   invoke<void>("rename_device", { id, name });
 

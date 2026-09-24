@@ -54,6 +54,10 @@ pub(crate) struct HealthResponse {
     /// be a refusal issued after the query had already crossed the wire — which is the
     /// only thing the gate is trying to stop. See `search::remote_search_allowed`.
     lan_fallback_enabled: bool,
+    /// v0.30.3: this machine's name, so a phone paired before v0.30.3 learns it on its
+    /// next probe instead of only at pairing time. Authenticated like the rest of
+    /// `/health`, so only a paired phone ever sees it.
+    desktop_name: Option<String>,
 }
 
 pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthResponse>, ApiError> {
@@ -70,6 +74,7 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         server_time: crate::commands::objects::now_ms(),
         pending_jobs,
         lan_fallback_enabled: cfg.allow_lan_fallback,
+        desktop_name: super::desktop_name(),
     }))
 }
 
@@ -94,6 +99,8 @@ pub(crate) struct PairResponse {
     device_id: String,
     /// So the phone can store the same identity check the QR used to carry.
     vault_id: String,
+    /// v0.30.3: what the phone's Settings calls this desktop, instead of an IP.
+    desktop_name: Option<String>,
 }
 
 /// Claim a Pairing Code, then **block until a human approves it on the desktop**.
@@ -241,7 +248,7 @@ pub(crate) async fn pair(
     };
     let _ = app.emit("devices-changed", ());
 
-    Ok(Json(PairResponse { token, device_id: device.id, vault_id }))
+    Ok(Json(PairResponse { token, device_id: device.id, vault_id, desktop_name: super::desktop_name() }))
 }
 
 /// Each refusal gets its own status and its own sentence. "That code was already
@@ -671,6 +678,29 @@ pub(crate) async fn sync_report(
     // So the Inbox pill repaints on the report rather than on its 30s fallback poll.
     let _ = app.emit("device-report", &caller.0);
     Ok(StatusCode::OK)
+}
+
+/// v0.30.3 (D2): `DELETE /devices/me` — the phone's **Disconnect**, revoking itself.
+///
+/// Keyed by `CallerDevice`, so it can only ever revoke the device whose token made the
+/// request; there is no id in the path to get wrong or to aim at another phone. Without
+/// it a phone could only forget its own token, leaving a live row on the desktop that
+/// still counts toward `max_devices` — at a limit of 1, a phone that disconnected itself
+/// could not pair again until someone found the leftover row.
+pub(crate) async fn revoke_self(
+    State(app): State<AppHandle>,
+    axum::Extension(caller): axum::Extension<super::CallerDevice>,
+) -> Result<StatusCode, ApiError> {
+    let now = crate::commands::objects::now_ms();
+    {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::pairing::revoke_device_core(conn, &caller.0, now).map_err(|e| e.to_string())?;
+    }
+    // After the lock is released, same rule as every handler here.
+    crate::pairing::cut_channel(&app, &caller.0);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// How long a parked long-poll waits before answering "nothing".

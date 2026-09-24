@@ -11,8 +11,9 @@ import {
   formatAgo,
   linkPhrase,
   liveDevices,
+  withStop,
 } from "@/lib/device-link";
-import { useDevices, useSettings } from "@/lib/queries";
+import { useDevices, useServerStatus, useSettings } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
   const settings = useSettings();
   const serverEnabled = settings.data?.serverEnabled ?? false;
   const devices = useDevices(serverEnabled);
+  const status = useServerStatus(serverEnabled);
   const now = useNow();
 
   // Render nothing until both answers are in. Either one missing derives a state that
@@ -45,7 +47,15 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
   if (settings.isPending || (serverEnabled && devices.isPending)) return null;
 
   const all = devices.data ?? [];
-  const state = deriveDeviceLink({ serverEnabled, devices: all, now });
+  const listenError = status.data && !status.data.running ? status.data.error : null;
+  const state = deriveDeviceLink({
+    serverEnabled,
+    // Only a reported failure counts; "not running yet, no error" is the first
+    // attempt still in flight at launch and must not flash red.
+    listening: listenError === null,
+    devices: all,
+    now,
+  });
   const live = liveDevices(all);
 
   return (
@@ -78,7 +88,13 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
               Nothing can reach this machine while Phone sync is off.
             </p>
           )}
-          {serverEnabled && live.length === 0 && (
+          {listenError !== null && (
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              {withStop(listenError)} Tesseract keeps retrying on its own, and paired phones
+              reconnect once it starts. Nothing needs re-pairing.
+            </p>
+          )}
+          {serverEnabled && listenError === null && live.length === 0 && (
             <p className="mt-1 text-[12px] text-muted-foreground">
               Show a pairing code in Settings and scan it from the phone app.
             </p>

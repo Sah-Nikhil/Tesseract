@@ -164,6 +164,14 @@ export default function App() {
     };
   }, [qc]);
 
+  // v0.30.2: the phone-sync listener started, failed, or stopped.
+  useEffect(() => {
+    const un = listen(api.SERVER_STATUS_EVENT, () => {
+      void qc.invalidateQueries({ queryKey: ["server-status"] });
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
   // v0.20.5: a drain left new permanently-failed jobs behind. Same contract as the
   // tray listener above and for the same reason — Rust notifies only when the window
   // is hidden and reports that in `notified`, so the outcome is delivered exactly

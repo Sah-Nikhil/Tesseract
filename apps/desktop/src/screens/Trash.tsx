@@ -9,6 +9,7 @@ import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
 import TypeIcon from "../components/TypeIcon";
 import TrashCanvasChildren from "../components/TrashCanvasChildren";
+import { confirmAction } from "../lib/confirm";
 
 const TRASH_RETENTION_DAYS = 15; // D1 — mirrors trash::TRASH_RETENTION_DAYS
 const DAY_MS = 86_400_000;
@@ -57,8 +58,13 @@ export default function Trash() {
       },
     });
 
-  const doPurge = (o: TesseractObject) => {
-    if (!window.confirm(`Permanently delete "${titleFor(o)}"? This cannot be undone.`)) return;
+  const doPurge = async (o: TesseractObject) => {
+    // v0.30.3: this guard used to be `window.confirm`, which never stopped anything in
+    // the app (see lib/confirm.ts). It is the one confirm here that guards data loss.
+    const ok = await confirmAction(`Permanently delete "${titleFor(o)}"? This cannot be undone.`, {
+      okLabel: "Delete forever",
+    });
+    if (!ok) return;
     purgeNow.mutate(o.id, {
       onSuccess: () => {
         toast("Permanently deleted");
@@ -69,9 +75,10 @@ export default function Trash() {
 
   const emptyTrash = async () => {
     if (
-      !window.confirm(
+      !(await confirmAction(
         `Permanently delete all ${items.length} item${items.length === 1 ? "" : "s"} in Trash? This cannot be undone.`,
-      )
+        { okLabel: "Empty Trash" },
+      ))
     )
       return;
     setEmptying(true);
@@ -178,7 +185,7 @@ export default function Trash() {
                   title="Delete permanently now"
                   onClick={(e) => {
                     e.stopPropagation();
-                    doPurge(o);
+                    void doPurge(o);
                   }}
                 >
                   <Trash2 />
@@ -212,7 +219,7 @@ export default function Trash() {
                 variant="outline"
                 size="sm"
                 className="text-destructive hover:text-destructive"
-                onClick={() => doPurge(selected)}
+                onClick={() => void doPurge(selected)}
               >
                 <Trash2 /> Delete now
               </Button>

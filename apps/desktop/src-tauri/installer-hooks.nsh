@@ -1,30 +1,113 @@
-; v0.19.7 D14 — remove the launch-at-startup registration on uninstall.
+; Launch-at-login across an uninstall: removed on the way out (v0.19.7 D14), handed
+; across a reinstall (v0.30.2, ADR-0026 amendment).
 ;
-; `tauri-plugin-autostart` (via `auto-launch`) writes two HKCU values, both keyed by
+; `tauri-plugin-autostart` (via `auto-launch` 0.5) writes two HKCU values, both keyed by
 ; the product name:
 ;
-;   SOFTWARE\Microsoft\Windows\CurrentVersion\Run                       -> "Tesseract"
+;   SOFTWARE\Microsoft\Windows\CurrentVersion\Run                          -> "Tesseract"
 ;   SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run -> "Tesseract"
 ;
-; The uninstaller does not know about either. Without this hook, uninstalling with
-; autostart on leaves an entry pointing at a deleted binary — an error dialog at
-; every login on a machine that no longer has the app.
+; The second is Task Manager's: "disabled" there is a value whose last eight bytes are
+; not all zero, and `auto-launch`'s `is_enabled()` ANDs it against the first.
 ;
-; Both values are deleted; `DeleteRegValue` on a value that was never written is a
-; no-op, so this is safe for the (normal) case where autostart was never enabled.
-;
-; v0.30.2: **not when updating.** Tauri's template runs NSIS_HOOK_POSTUNINSTALL
-; unconditionally, and the in-app updater installs with `/UPDATE`, so until now every
-; update deleted the user's launch-at-login entry and nothing put it back — the
-; switch in Settings read "off" after each release. The template's own Run-key delete
-; is guarded by exactly this condition; this hook now matches it.
-;
-; The name below must stay in step with `tauri.conf.json`'s `productName`, which is
-; what the plugin falls back to for the entry name.
+; The keys and the name are defines so `scripts/nsis-hook-harness/` can compile these
+; exact macros against a scratch key. Nothing else overrides them. The name must stay
+; in step with `tauri.conf.json`'s `productName`, which is what the plugin falls back to.
 
+!ifndef TESSERACT_RUN_KEY
+  !define TESSERACT_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!endif
+!ifndef TESSERACT_APPROVED_KEY
+  !define TESSERACT_APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+!endif
+!ifndef TESSERACT_AUTOSTART_NAME
+  !define TESSERACT_AUTOSTART_NAME "Tesseract"
+!endif
+
+; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.
+;
+; Tauri's template deletes the Run value on every uninstall that is not an update
+; (`${If} $UpdateMode <> 1`), ticked box or not. The installer's pre-selected
+; "Uninstall before installing" runs exactly that uninstall, so every manual upgrade
+; left "Start Tesseract when I log in" off, and nothing could put it back: the app
+; refuses to remember OS state (ADR-0026), and `self_heal_autostart` only refreshes
+; an entry that still exists.
+;
+; This is the one moment Tesseract's own code destroys that OS state, so it is the
+; one moment it records it: if the entry was effectively on — Run value present and
+; not disabled in Task Manager — write a one-shot marker beside the Vault pointer, in
+; `%APPDATA%\${BUNDLEID}.vault\`, which "Delete the application data" does not reach.
+; The next launch re-registers if the marker is fresh and the OS now says off, and
+; deletes it either way (`tray::restore_autostart_after_reinstall`).
+;
+; A real uninstall leaves the marker behind with the pointer; it expires after 7 days.
+; An update never runs the uninstaller (the template skips it under `/UPDATE`), so the
+; guard below is the template's own condition, kept for the WiX-migration path that
+; does run it.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    Push $5
+    Push $6
+    ReadRegStr $0 HKCU "${TESSERACT_RUN_KEY}" "${TESSERACT_AUTOSTART_NAME}"
+    ${If} $0 != ""
+      ; Approved unless Task Manager says otherwise — `auto-launch`'s rule exactly:
+      ; an absent or short StartupApproved value counts as enabled.
+      StrCpy $1 1
+      System::Alloc 64
+      Pop $2
+      StrCpy $3 64
+      ; RegGetValueW(HKCU, subkey, value, RRF_RT_REG_BINARY, NULL, buf, &len)
+      System::Call 'advapi32::RegGetValueW(p 0x80000001, w "${TESSERACT_APPROVED_KEY}", w "${TESSERACT_AUTOSTART_NAME}", i 0x8, p 0, p r2, *i r3 r3) i .r4'
+      ${If} $4 = 0
+      ${AndIf} $3 >= 8
+        IntOp $5 $3 - 8
+        IntOp $5 $2 + $5
+        System::Call '*$5(i .r6, i .r4)'
+        ${If} $6 <> 0
+        ${OrIf} $4 <> 0
+          StrCpy $1 0
+        ${EndIf}
+      ${EndIf}
+      System::Free $2
+      ${If} $1 = 1
+        ; %APPDATA% read from the environment, not `$APPDATA`, so the shell-var
+        ; context the template is in (per-user or per-machine) cannot move it.
+        ReadEnvStr $5 APPDATA
+        CreateDirectory "$5\${BUNDLEID}.vault"
+        FileOpen $6 "$5\${BUNDLEID}.vault\autostart-on-reinstall" w
+        FileWrite $6 "$0"
+        FileClose $6
+      ${EndIf}
+    ${EndIf}
+    Pop $6
+    Pop $5
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  ${EndIf}
+!macroend
+
+; v0.19.7 D14: remove the registration. Without this, uninstalling with autostart on
+; leaves an entry pointing at a deleted binary — an error dialog at every login on a
+; machine that no longer has the app. `DeleteRegValue` on a value that was never
+; written is a no-op. Tauri's template deletes the Run value too; the StartupApproved
+; companion is ours alone.
+;
+; Guarded by the template's own condition. **Correction, 2026-09-23:** 8228c57 said
+; this guard stopped every in-app update from switching autostart off. It did not —
+; the template skips the uninstaller entirely under `/UPDATE`, so this hook never ran
+; on an update. The guard is kept for consistency with the template; the real loss
+; was the manual "Uninstall before installing" path, handled above.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Tesseract"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Tesseract"
+    DeleteRegValue HKCU "${TESSERACT_RUN_KEY}" "${TESSERACT_AUTOSTART_NAME}"
+    DeleteRegValue HKCU "${TESSERACT_APPROVED_KEY}" "${TESSERACT_AUTOSTART_NAME}"
   ${EndIf}
 !macroend
