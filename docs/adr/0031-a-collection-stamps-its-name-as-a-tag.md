@@ -1,6 +1,6 @@
 # 0031 — A Collection stamps its name as a Tag when it takes an Object
 
-**Status:** accepted (2026-08-01). Extends [ADR-0024](0024-filing-is-not-pinning.md), whose `filed_by_user` / `object_tag_optouts` split this ADR builds on directly. Constrained by [ADR-0003](0003-sync-vs-insights-boundary.md) (Sync mutates, Insights only suggest) and [ADR-0028](0028-the-pull-cursor-is-not-the-edit-clock.md) (a non-content write moves `synced_at`, never `modified_at`).
+**Status:** accepted (2026-08-01). **Amended by [ADR-0035](0035-a-tag-you-wrote-outranks-similarity.md)** (built v0.21.4): un-filing an Object now removes that Collection's stamp, so § "Leaving a Collection keeps the Tag" and the last Consequences bullet no longer hold. A move from one Collection to another still keeps both stamps. *(Pointer added 2026-09-24; the body below is unchanged.)* Extends [ADR-0024](0024-filing-is-not-pinning.md), whose `filed_by_user` / `object_tag_optouts` split this ADR builds on directly. Constrained by [ADR-0003](0003-sync-vs-insights-boundary.md) (Sync mutates, Insights only suggest) and [ADR-0028](0028-the-pull-cursor-is-not-the-edit-clock.md) (a non-content write moves `synced_at`, never `modified_at`).
 
 ## Context
 

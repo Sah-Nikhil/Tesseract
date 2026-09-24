@@ -17,8 +17,8 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.11.0** (2026-09-15) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.26** (0.11.0 carries every phase through it; v0.17.1, v0.21.5, v0.22 and v0.23 are planned but unbuilt — see `WHATS_LEFT.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.12.4** (2026-09-23, local only; the newest *published* is **0.12.1**) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.30.4** (0.12.4 carries every phase through v0.30.1; v0.30.2–v0.30.4 are in no release yet; v0.17.1, v0.21.5, v0.22, v0.23 and v0.29 are planned but unbuilt — see `WHATS_LEFT.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -40,14 +40,23 @@ Which working-tree work is inside which build:
 | 0.8.2 | 2026-08-14 | v0.24.2 |
 | 0.8.3 | 2026-08-15 | v0.24.3, the Alt+1..6 rebind, the Search restyle, the OTA runtime-version fix |
 | 0.9.0 | 2026-08-15 | v0.25, v0.24.4 |
-| 0.9.1 | 2026-08-15 | v0.24.5 — artifacts archived in `releases/v0.8.2-v0.9.1.7z`, contents unchecked |
+| 0.9.1 | 2026-08-15 | v0.24.5 — artifacts archived in `releases/v0.8.2-v0.9.1.7z`, contents unchecked (that archive is gone from disk too; see the note under this table) |
 | 0.9.2 | 2026-08-15 | v0.24.6 (the v0.24.5 splash revert) + the doc-accuracy pass — installer **and APK** |
 | 0.9.3 | 2026-08-16 | v0.24.7 (desktop card heights from the CSS) — installer **and APK**. Cut from `ab0a299`, so **nothing mobile is new in it**: its APK carries the same v0.24.6 as 0.9.2's. v0.24.8 merged afterwards and is in no build. |
 | 0.9.4 | 2026-08-19 | v0.24.8 (the phone's Browse grid), v0.24.9 (the desktop's box menu, locking and the one-time layout pass) and v0.24.10 (the phone's Timeline date filter) — installer **and APK**. Cut from `aa7b119`, i.e. *before* v0.24.11. |
 | 0.9.5 | 2026-08-25 | v0.24.11 (the security pass — LAN fallback off by default, the link-preview address guard, `POST /pair` throttling) and v0.24.12 (one mark, one generator — every icon regenerated, the green gone, a two-polarity tray glyph), plus **v0.24.13 on the desktop only** (the plateless window icon). Installer **and APK**, both built locally. **Mobile content is v0.24.12**: the APK was cut from `dc1ef79` and v0.24.13 is desktop-only, so it was deliberately not rebuilt — the only change reaching mobile is one unreferenced exported const in `tokens.ts`. Unpublished: no `v0.9.5` tag, no GitHub Release. |
 | 0.10.0 | 2026-09-14 | v0.27 (the desktop stops guessing whether the phone is synced — ADR-0042, migration 0017) and the first half of v0.27.1. **Bumped and pushed to `main` but never tagged**: `--all`'s first run died in the local build, because `release.ts` spawned `powershell` 5.1 rather than `pwsh` 7 and 5.1 read a BOM-less `.ps1` as ANSI. There is no `v0.10.0` tag and no `releases/v0.10.0/` — the artifacts were superseded by 0.10.1. |
 | 0.10.1 | 2026-09-14 | the rest of v0.27.1 (`release --all`, the `pwsh` pin, BOMs on all four `.ps1`, `scripts/` joining the typecheck). **Published** — CI built it, and it is the first GitHub Release since `v0.9.0`. |
-| **0.11.0** | **2026-09-15** | **v0.26** (the transcription queue outlives the screen — ADR-0041, mobile migration 10, the repo's first hand-written native module). **Published**, installer and APK. Its APK is the first to contain v0.24.8, v0.24.10, v0.24.12 and v0.26, so it carries six unrun mobile phases at once. |
+| 0.11.0 | 2026-09-15 | **v0.26** (the transcription queue outlives the screen — ADR-0041, mobile migration 10, the repo's first hand-written native module). **Published**, installer and APK. Its APK is the first to contain v0.24.8, v0.24.10, v0.24.12 and v0.26, so it carries six unrun mobile phases at once. |
+| 0.12.0 | 2026-09-22 | v0.28 (the desktop transcribes what the phone cannot — ADR-0043/0044, migration 0018) and the visual-test layer. **Published** (`1af1324`), installer and APK. |
+| 0.12.1 | 2026-09-22 | v0.28.1 (one directory per model server). **Published** (`1c01c7b`), installer and APK; GitHub's "Latest". |
+| 0.12.2 | 2026-09-22 | v0.28.2 (the retry that retried nothing). Cut by hand; the version bump rode in `11f1f32` (the v0.30 plan commit), so there is no release commit and no tag. Cutting it is what exposed v0.28.3's local-release gaps. |
+| 0.12.3 | 2026-09-22 | v0.28.3 (the llama picker; the local release that signs and builds the APK). Local (`96c7855`), installer and APK, the APK built in WSL. **No tag, not published. This is the build on the real phone** (v0.30.4's audit, 2026-09-24). |
+| **0.12.4** | **2026-09-23** | **v0.30** (an empty feed says why) **and v0.30.1** (the queue row renders). Local (`7df80bd`), installer and APK. No tag, not published, not recorded as installed anywhere. |
+
+*Checked 2026-09-24:* `releases/` on this machine now holds only `v0.11.0/`, `v0.12.3/` and
+`v0.12.4/`. Everything older, including the `.7z` above and the 0.9.x run, is gone from disk.
+0.12.0 and 0.12.1 survive as GitHub Releases.
 
 Two consequences worth holding onto:
 
@@ -57,15 +66,17 @@ Two consequences worth holding onto:
   (`scripts/bump-version.ts`) is strictly increasing, so it cannot be walked back.
 - **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
   each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
-  `v0.8.2`, `v0.9.0`, **`v0.10.1`, `v0.11.0`** — plus the old `v0.1.x`–`v0.3.1` set.
+  `v0.8.2`, `v0.9.0`, **`v0.10.1`, `v0.11.0`, `v0.12.0`, `v0.12.1`** — plus the old
+  `v0.1.x`–`v0.3.1` set.
   Local-only (mode **A**, never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
-  `v0.9.4`. **0.9.5 is not even that** — artifacts on disk with no tag at all, and 0.10.0 is
-  a fourth case: bumped and pushed, no tag, no `releases/` directory.
-- **Publishing resumed at 0.10.1 (re-checked 2026-09-15 against `git ls-remote --tags origin`
+  `v0.9.4`. **0.9.5, 0.12.2, 0.12.3 and 0.12.4 are not even that** — cut with no tag at all,
+  and 0.10.0 is a fourth case: bumped and pushed, no tag, no `releases/` directory.
+- **Publishing resumed at 0.10.1 (re-checked 2026-09-24 against `git ls-remote --tags origin`
   and `gh release list`).** This bullet said "the newest published GitHub Release is `v0.9.0`
-  — three releases behind" for a month; **0.11.0 is now the newest published Release**, so
-  the auto-updater (ADR-0018) is live again. The 0.9.1–0.9.5 run exists in `releases/` on
-  disk and nowhere else and never will — it is skipped, not pending. If a mode-A build is
+  — three releases behind" for a month. **0.12.1 is now the newest published Release**, so
+  the auto-updater (ADR-0018) stops there: 0.12.2–0.12.4 were cut locally and reach nobody
+  through it. The 0.9.1–0.9.5 run was never published and is now gone from disk as well — it
+  is skipped, not pending. If a mode-A build is
   meant to reach an installed copy, the `gh release create` step in **A** is not optional;
   it is the whole distribution.
 - **The APK situation, re-corrected 2026-09-15.** This bullet has been wrong twice in
@@ -74,8 +85,10 @@ Two consequences worth holding onto:
   true when 0.11.0 was cut. `releases/v0.11.0/Tesseract_0.11.0_android.apk` is published and
   carries v0.24.8, v0.24.10, v0.24.12 and v0.26 as well. Nothing mobile is waiting on a
   build any more. What stays true is the part that matters: **an APK in a folder is not a
-  verification.** Nothing records any build after 0.9.0 being installed, so six mobile
-  phases sit unseen in one artifact, and a dead launch would have six candidate causes.
+  verification.** *Updated 2026-09-24:* release 0.12.3's APK is now installed on the real
+  phone and launches, so the six stacked phases are at least running; their
+  `mobile_test.md` sections are still unworked. 0.12.0 and 0.12.1 published APKs too, and
+  0.12.4's exists only in `releases/`.
   Note that `latest.json` lists `windows-x86_64` only; the updater never carried Android, so
   a phone is always a manual install.
 
@@ -139,7 +152,7 @@ Two consequences worth holding onto:
 
 | Mode | Pros | Cons |
 |---|---|---|
-| **A — Local only** | Works with zero Actions minutes; full control/visibility over each step; fastest to iterate on a signing or packaging bug (no push-and-wait) | Every step manual, including publish + OTA; ties up your machine for the ~20-40 min Android build; WSL setup is a prerequisite; easy to forget a step (`.sig` copy, `latest.json`) that CI does for free |
+| **A — Local only** | Works with zero Actions minutes; full control/visibility over each step; fastest to iterate on a signing or packaging bug (no push-and-wait) | Every step manual, including publish + OTA; ties up your machine for the ~20-40 min Android build; WSL setup is a prerequisite; easy to forget a step that CI does for free (the `gh release create`, the OTA; the `.sig` copy and `latest.json` stopped being on that list when `release:desktop` learned them in v0.28.3) |
 | **B — Git only** | Fully automated (build, publish, OTA); matches what a future collaborator or CI-only setup expects; runner disk/RAM is GitHub's problem, not yours; `preflight` re-verifies tag == committed version before anything builds | Costs Actions minutes; a red run means waiting on GitHub before you learn about it; can't watch/interrupt a build as it happens; still requires manual sideload for phone verification |
 | **C — Back to local** | Same as A — no extra cost to switching | Only real risk is muscle memory: pushing a stale local tag out of habit and triggering an unintended CI run |
 | **D — Both, local as rehearsal** | Catches signing/packaging problems before they're public; CI still ends up the canonical published artifact | Doing the build twice costs the most total time; must remember to skip `gh release create` locally or risk a confusing double-publish to the same tag |

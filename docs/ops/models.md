@@ -4,7 +4,9 @@ Every AI model Tesseract uses or plans to use: what task it does, where it's def
 
 **Runtime split:** desktop models run via `llama-server` subprocess (GGUF, HTTP) except image embedding, which runs in-process via ONNX Runtime (`ort` crate). Mobile models (v0.12) run in-process via `llama.rn`/`whisper.rn` (React Native bindings), forked from the Diktafone project.
 
-**The `llama-server` binary itself** can arrive two ways: bundled at build time via `scripts/fetch-llama-server.ps1` (into `resources/bin/`), or fetched at runtime by Settings → AI models → "Download recommended" (or the missing-engine banner's "Download engine"), which downloads the latest llama.cpp Windows-Vulkan release and extracts `llama-server.exe` + DLLs into `{app_data}/bin/` (command `download_llama_server` in `ai/download.rs`). `models_host::llama_server_path` prefers the runtime copy, then the bundle. This means a fresh install needs no PowerShell — the one button gets the runtime + every default model.
+**The `llama-server` binary itself** can arrive two ways: bundled at build time via `scripts/fetch-llama-server.ps1` (into `resources/bin/`), or fetched at runtime by Settings → AI models → "Download recommended" (or the missing-engine banner's "Download engine"), which downloads the newest llama.cpp Windows build and extracts `llama-server.exe` + DLLs into **`{ai_root}/bin/llama/`** (command `download_llama_server` in `ai/download.rs`). It takes the **Vulkan x64** asset, falling back to CPU x64, and since v0.28.3 it walks the nightly `b#####` releases, because llama.cpp's semver releases carry no Windows build. `models_host::llama_server_path` prefers the runtime copy, then the bundle. This means a fresh install needs no PowerShell — the one button gets the runtimes + every default model.
+
+**`whisper-server` (v0.28, the audio slot)** arrives the same way, into **`{ai_root}/bin/whisper/`**: the cuBLAS x64 build on an NVIDIA machine, the CPU build otherwise (`download_whisper_server`). **The two servers must never share a directory** (v0.28.1): both ship `ggml.dll` and friends built from different commits, and whichever downloaded last broke the other. The old flat `{ai_root}/bin/` is read only as a legacy fallback, and refused when it holds both executables.
 
 **Registered vs. documented fallback:** ADR-0008 requires every slot to have "one or more documented fallback models kept plug-and-play-ready." In practice two things can be true of a fallback: it's **registered** (present in `ai/slots.rs`'s `ModelSpec` list, downloadable from Settings, zero code change to switch to) or it's only **documented** (named in an ADR/plan as the intended fallback, not yet added to the registry table). The table below marks each explicitly — don't assume "documented" means "one click away" yet.
 
@@ -14,18 +16,19 @@ Every AI model Tesseract uses or plans to use: what task it does, where it's def
 
 | Slot | Task | Default model | Size | Status | Registered fallback(s) | Documented-only alternative(s) |
 |---|---|---|---|---|---|---|
-| Text embedding | Semantic similarity for Sync clustering, Insights duplicate/relationship detection, tag grounding | EmbeddingGemma-300m (Q8_0 GGUF) | ~330MB | ✅ Built, GPU-unverified | *(none yet)* | — |
-| Image embedding | Visual similarity for Insights image↔image duplicate detection | SigLIP2 base/256, vision-only (fp16 ONNX) | ~186MB | ✅ Built (v0.7.5), GPU-unverified | *(none yet)* | — |
-| Generative (text) | Cluster naming, AI titles/summaries, tag suggestion | Qwen3-8B (Q4_K_M GGUF) | ~5GB | ✅ Built, GPU-unverified | *(none yet)* | Qwen3-4B-Instruct-2507, LFM2 |
-| Captioning (vision-language) | Image captioning/description, OCR-fallback text extraction | SmolVLM2-2.2B-Instruct (Q4_K_M GGUF + mmproj) | ~2.2GB | ✅ Built, GPU-unverified | Moondream2 (~3.7GB) | LFM2-VL |
+| Text embedding | Semantic similarity for Sync clustering, Insights duplicate/relationship detection, tag grounding | EmbeddingGemma-300m (Q8_0 GGUF) | ~330MB | ✅ Built, runs on the desktop | *(none yet)* | — |
+| Image embedding | Visual similarity for Insights image↔image duplicate detection | SigLIP2 base/256, vision-only (fp16 ONNX) | ~186MB | ✅ Built (v0.7.5), runs on the desktop | *(none yet)* | — |
+| Generative (text) | Cluster naming, AI titles/summaries, tag suggestion | Qwen3-8B (Q4_K_M GGUF) | ~5GB | ✅ Built, runs on the desktop | *(none yet)* | Qwen3-4B-Instruct-2507, LFM2 |
+| Captioning (vision-language) | Image captioning/description, OCR-fallback text extraction | SmolVLM2-2.2B-Instruct (Q4_K_M GGUF + mmproj) | ~2.2GB | ✅ Built, runs on the desktop | Moondream2 (~3.7GB) | LFM2-VL |
+| Audio (desktop transcription) | Transcribing a voice memo the phone cannot (ADR-0043) | Whisper large-v3-turbo (q5_0), **the same weights as the phone's**, served by `whisper-server` | ~574MB (+ the runtime: 674MB for the cuBLAS build) | ✅ Built (v0.28), **run end to end on real memos** (2026-09-21) | — | — |
 | OCR (tier 1, desktop) | Fast printed-text extraction before the VLM fallback | `Windows.Media.Ocr` | *(OS-provided, no download)* | ⚪ Deferred, conditionally revisited in v1.0 | — | — |
 | Mobile transcription | Voice memo → text | Whisper large-v3-turbo (q5_0) | ~574MB | ✅ Built (v0.12), **run on real hardware** | — | Whisper medium-class |
 | Mobile molding | Transcript → structured Object (title/summary/tags), on-device draft | Qwen3-1.7B (**Q8_0**, not the plan's original Q4_K_M — see below) | ~1.83GB | ✅ Built (v0.12), **run on real hardware**; **v0.23 plans to replace it** | — | Qwen3-0.6B |
 | Mobile molding (refinement) | Re-runs the desktop 8B model over mobile drafts on next Sync | Qwen3-8B (same as desktop Generative) | ~5GB *(shared, no extra download)* | ✅ Built (v0.12), **run on real hardware** | *(shares the Generative slot)* | — |
 | Mobile OCR | Text extraction from photos captured on-device | ML Kit (on-device, OS-provided) | *(OS-provided, no download)* | 📋 Planned (v0.11+) | — | — |
-| **Total (all defaults, both devices)** | — | — | **~10.1GB** *(desktop ~7.7GB + mobile ~2.4GB — refinement row shares the desktop Qwen3-8B, not double-counted; excludes OS-provided OCR and non-default fallbacks)* | — | — | — |
+| **Total (all defaults, both devices)** | — | — | **~10.7GB** *(desktop ~8.3GB + mobile ~2.4GB — refinement row shares the desktop Qwen3-8B, not double-counted; excludes the two server runtimes, OS-provided OCR and non-default fallbacks. Was ~10.1GB before v0.28's audio slot)* | — | — | — |
 
-Status legend: ✅ code exists, compiles clean, unverified on real hardware (no GPU in the build sandbox) · 📋 named in a plan, no code yet · ⚪ deferred, not scheduled.
+Status legend: ✅ built and running on real hardware · 📋 named in a plan, no code yet · ⚪ deferred, not scheduled. *Corrected 2026-09-24: ✅ used to mean "compiles clean, unverified on real hardware (no GPU in the build sandbox)". Every desktop slot now runs on the development machine (an NVIDIA GPU); v0.28's run used the cuBLAS whisper build, and the generative slot's `0xc0000005` crashes under VRAM pressure are themselves evidence of it running. What no row claims is a swap test against its fallback, which is v1.0's job.*
 
 ---
 
@@ -49,7 +52,7 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 - **Deviation from the original plan:** v0.4 D2's work-breakdown named a local one-time Python export script (`scripts/export_siglip2_onnx.py`, needing transformers+optimum) as the ONNX source. Built instead against `onnx-community/siglip2-base-patch16-256-ONNX`'s pre-exported file — same Settings-screen download-button UX as every other slot, no Python needed. User-confirmed deviation (see `docs/records/KNOWN_ISSUES.md` §v0.7.5).
 - **Fallback:** none registered. `ai/slots.rs::IMAGE_MODELS` has exactly one entry (v1.0-polish's plan explicitly anticipates this: "if a fallback was registered; else record 'no fallback registered'").
 - **Config knobs:** `models_host::SIGLIP2_IMAGE_SIZE/MEAN/STD` (preprocessing constants, verified against the model's `preprocessor_config.json`), `insights/config.rs::DUPLICATE_THRESHOLD_IMAGE=0.96`.
-- **Genuinely unverified:** which of DirectML or CPU actually runs (no GPU in the build sandbox), and whether the ONNX export's pooled-output tensor is really named `pooler_output` (best-guess fallback logic in `ImageEmbedder::pooled_output_index`).
+- **Genuinely unverified:** which of DirectML or CPU actually runs (nobody has checked, even now the slot runs on a machine with a GPU), and whether the ONNX export's pooled-output tensor is really named `pooler_output` (best-guess fallback logic in `ImageEmbedder::pooled_output_index`).
 - **Code:** `models_host::ImageEmbedder`, `jobs::drain_embed_image`.
 
 ### Generative (text)
@@ -69,6 +72,14 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 - **Fallback:** **Moondream2** — ✅ registered (`ai/slots.rs::CAPTIONING_MODELS`, ~3.7GB), a Settings-screen download away, zero code change. Also documented-only: **LFM2-VL** (named in ADR-0008, never registered).
 - **Code:** `ai::chat::LlamaChat`, `jobs::caption_one`, `jobs::drain_captions`.
 
+### Audio (desktop transcription, v0.28)
+
+- **Task:** transcribe a voice memo whose recording is in the Vault but which the phone can no longer transcribe, most often a memo restored by sync after a reinstall (ADR-0043: the desktop owns only what the phone provably cannot do). Queued as a `transcribe` job in `sync_jobs` (migration 0018). v0.28 decides eligibility with an age rule, `TRANSCRIBE_ABANDONED_AFTER_MS` = six hours, because the desktop cannot see the phone's queue; v0.29's explicit hand-off is unbuilt.
+- **Default:** **Whisper large-v3-turbo, q5_0**, ~574MB — deliberately the phone's exact weights, pinned equal by `scripts/lib/whisper-model-parity.test.ts`, so a memo reads the same whichever machine reaches it. Served by `whisper-server` (ADR-0044), a fifth slot under the same supervisor, fed 16 kHz mono PCM by the `symphonia` decoder in `ai::audio`.
+- **Flags:** `whisper_args` is pinned by a test, including **`-mc 0`**, which stops the default unlimited decoder context looping on a long memo (measured on a 28:30 memo). **The phone does not pass it**, so the two devices currently decode long audio differently, which the parity test cannot see because it pins weights, not decode parameters.
+- **Verified:** end to end on 2026-09-21, on a dev build against a copy of the live Vault: four real memos, `done=4 failed=0` (`user_test.md` § v0.28). Not yet: the CPU build, and a non-AAC-LC recording.
+- **Code:** `ai::transcribe::Transcriber`, `ai::audio`, `jobs` (the `transcribe` drain), `models_host::whisper_server_runtime_dir`.
+
 ### OCR (tier 1, desktop)
 
 - **Task:** fast, free, accurate printed-text extraction, meant to run *before* the captioning VLM (which is slower/GPU-bound) and only fall through to it for handwriting or complex layouts.
@@ -77,11 +88,11 @@ Status legend: ✅ code exists, compiles clean, unverified on real hardware (no 
 
 ---
 
-## Mobile slots (v0.12 — built, hardware-unverified)
+## Mobile slots (v0.12 — built, run on real hardware)
 
 Mobile reuses the exact model choices already validated in the Diktafone project (ADR-0011: "reuse Diktafone's proven on-device model integration"), via `llama.rn`/`whisper.rn` React Native bindings forked into this repo's `apps/mobile`. The registry (`apps/mobile/src/ai/modelManager.ts::MODELS`) was built dormant during v0.11's scaffold and activated by v0.12's pipeline (`src/ai/transcription.ts`, `src/ai/molding.ts`).
 
-**Corrected 2026-09-15: "no Android device has run any of it" is no longer true, and had not been for a year of releases.** Both mobile models have run on real hardware since release 0.7.0, and v0.21.2 exists *because* a 90-second memo took 5-10 minutes on a real phone — that number is a measurement, not an estimate. What stays unverified is everything the phone does with its screen off (v0.26, ADR-0041), which release 0.11.0's APK carries and nobody has installed. The per-model caveat in `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12 predates the hardware runs.
+**Corrected 2026-09-15: "no Android device has run any of it" is no longer true, and had not been for a year of releases.** Both mobile models have run on real hardware since release 0.7.0, and v0.21.2 exists *because* a 90-second memo took 5-10 minutes on a real phone — that number is a measurement, not an estimate. What stays unverified is everything the phone does with its screen off (v0.26, ADR-0041). *Updated 2026-09-24:* release 0.12.3, which carries it, is now installed on the phone, and a test build showed the queue's "Transcribing" notification for the first time; a memo transcribing with the screen locked has still not been watched. The per-model caveat in `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12 predates the hardware runs.
 
 **Two planned changes touch this section and neither is built:**
 
@@ -136,10 +147,10 @@ These aren't models but are the "classical ML" half of ADR-0008's split — wort
 | `sqlite-vec` | Vector storage (both embedding spaces), brute-force cosine similarity queries | ADR-0008/0012, `db/migrations/0001_init.sql` |
 | Hand-rolled DBSCAN | Density-based cluster discovery over unassigned text/image vectors (Sync) | `sync/mod.rs::dbscan` — v0.4 D6 named the `hdbscan` crate; deviated to a hand-rolled ~80-line DBSCAN, documented fallback taken |
 | Normalized Levenshtein (`strsim` crate) | Tag-duplicate name matching (`f1`/`formula-one`, `recipes`/`recipies`) alongside embedding cosine | `insights/scan.rs` — v0.7 D6 |
-| FTS5 | Keyword search, merged with vector similarity (BM25 + cosine, no generative synthesis) | v0.9, not yet built |
+| FTS5 | Keyword search, merged with vector similarity and a tag-name list by RRF (no generative synthesis) | Built in v0.9 (`db/migrations/0002_search.sql`, `search::keyword_search`); the tag list joined the fuse in 2026-08 |
 
 ---
 
 ## Where fallback status actually lives
 
-The registry itself — `apps/desktop/src-tauri/src/ai/slots.rs` (`TEXT_MODELS`, `IMAGE_MODELS`, `GENERATIVE_MODELS`, `CAPTIONING_MODELS`) — is the source of truth for what's *actually* swappable today. This doc explains the *why* behind each choice and tracks what ADRs/plans have promised but the registry doesn't have yet; if the two ever disagree, trust the registry and flag this doc as stale.
+The registry itself — `apps/desktop/src-tauri/src/ai/slots.rs` (`TEXT_MODELS`, `IMAGE_MODELS`, `GENERATIVE_MODELS`, `CAPTIONING_MODELS`, `AUDIO_MODELS`) — is the source of truth for what's *actually* swappable today. This doc explains the *why* behind each choice and tracks what ADRs/plans have promised but the registry doesn't have yet; if the two ever disagree, trust the registry and flag this doc as stale.

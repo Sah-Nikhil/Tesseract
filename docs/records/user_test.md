@@ -2274,6 +2274,10 @@ looking like corrupt data while it waits.
 Built, gates green. **The decoder has now been run against real Vault audio** (below);
 everything downstream of it is still unrun — the slot has never been downloaded and
 `whisper-server` has never been spawned by the app. The checklists below stand.
+*2026-09-24: this paragraph predates the run it describes as missing. § "Settled 2026-09-21:
+the app did it, end to end" below records the app spawning `whisper-server` itself and
+transcribing the real four memos. The slot was copied in with the Vault's `ai/` folder, so the
+in-app download is still unwatched.*
 
 ### Settled 2026-09-21: the decoder, against the actual memos
 
@@ -2529,6 +2533,8 @@ visibly lag the work.
 
 Needs an installed build. None of this can run under `bun run dev`: autostart is disabled
 there (D11) and there is no NSIS uninstaller.
+*Since v0.30.4, "Settings → Staying open" below is **Settings → General → Startup & tray**; the
+three switches are unchanged. (Noted 2026-09-24.)*
 
 > **Run 1, 2026-09-23 (by Claude, at the user's request): 83 checks, 0 failures on the final
 > build.** Method, so a reader can weigh it:

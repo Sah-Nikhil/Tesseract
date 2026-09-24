@@ -1,4 +1,6 @@
-# Decisions — all 39 ADRs, one line each
+# Decisions — all 43 ADRs, one line each
+
+*Refreshed 2026-09-24: this page stopped at 0042 and said 39; 0043–0046 are added below.*
 
 Full text in `docs/adr/`. An ADR is settled: don't re-derive it. If you hit a gap the ADRs
 don't cover, flag it rather than improvising — several of these exist because the naive
@@ -12,7 +14,7 @@ default was wrong.
 | 0002 | **Primary Collection and Pinning.** One Collection for placement; a hand-placed card is Pinned and Sync leaves it alone. (Amended by 0023/0024.) |
 | 0003 | **Sync mutates, Insights only suggests.** A hard split, not a setting. |
 | 0004 | **Object Type is a fixed code-defined enum.** Not user-extensible; a new type is a code change and a `CHECK`. |
-| 0005 | **The relationship model** — five typed edges, three creation mechanisms, one edge shape. AI-inferred edges arrive as Insights. |
+| 0005 | **The relationship model** — five typed edges, three creation mechanisms, one edge shape. AI-inferred edges arrive as Insights. (Connector arrows, the third mechanism, are unbuilt — v0.17.1.) |
 | 0006 | **The Search Results Canvas is ephemeral.** No saved-search mechanism; File as Collection is how a search persists. |
 | 0007 | **The Capture Stream is a view, not a model.** Bubbles are Objects rendered chat-shaped, never stored messages. |
 | 0008 | **AI layer architecture** — embeddings plus classical ML do retrieval, clustering and similarity; a small local generative model is used only where generation is unavoidable. All inference on-device, every slot swappable with a documented fallback. |
@@ -32,12 +34,12 @@ default was wrong.
 | 0023 | **A box owns its layout, and placement is separate from pinning.** The box grids and resizes itself. |
 | 0024 | **Filing is not Pinning.** Filing protects only the Primary Collection; leaving a Collection releases the Object back to Sync. |
 | 0025 | **A model slot owns its process, not a port.** One supervisor spawns every `llama-server`; a configured port is a preference. |
-| 0026 | **OS state lives in the OS; app behaviour lives in config.** Launch-at-startup has no config field, deliberately. |
+| 0026 | **OS state lives in the OS; app behaviour lives in config.** Launch-at-startup has no config field, deliberately. (Amended v0.30.2: an uninstall may hand launch-at-login across a reinstall as a one-shot marker, never a field.) |
 | 0027 | **A deleted capture leaves a Deletion Marker** in the Capture Stream, and nowhere else. |
 | 0028 | **The mobile pull cursor is not the edit clock.** `MAX(modified_at, synced_at)`, never either alone. |
 | 0029 | **An unaimed card lands under the content**, not at the canvas origin. |
 | 0030 | **A failed background job must say why, and say it unprompted.** `mark` takes a `Result`, not a `bool`. |
-| 0031 | **A Collection stamps its name as a Tag** when it takes an Object. User filing writes it; Sync must ask first. |
+| 0031 | **A Collection stamps its name as a Tag** when it takes an Object. User filing writes it; Sync must ask first. (Amended by 0035: un-filing now removes that stamp.) |
 | 0032 | **The pairing code is not the token.** A paired phone is a revocable Device, not a shared secret. |
 | 0036 | **One warm light** — the mobile surface system. Cream light on near-black; one bloom per screen; `--primary` is a light, not a fill. |
 | 0037 | **The phone sends a query, not a corpus.** Semantic search runs on the desktop and returns ranked ids. |
@@ -47,6 +49,10 @@ default was wrong.
 | 0040 | **One mark, one generator.** `brand/geometry.ts` is the only place the mark's path data exists; `bun run brand` writes all 48 icon files. Extends 0017 from colour to shape. |
 | 0041 | **The phone keeps working with the screen off.** An Android foreground service with deliberately no headless JS, so the existing queue keeps draining. Applies 0030 to the phone's own pipeline. |
 | 0042 | **The phone reports itself, and holds the channel.** `last_seen_at` witnesses that a phone spoke, never what it said — so the phone volunteers its sync state and parks a long-poll that is both the presence signal and the desktop's only way to ask. Extends 0032, sequenced under 0033. |
+| 0043 | **The phone transcribes what it hears; the desktop transcribes what it cannot.** The phone keeps every memo it records, because capture must survive the laptop being off; the desktop takes only what the phone provably cannot do. One owner per memo, stored as state. An automatic length threshold was proposed and rejected. Settles 0041's open question. (Desktop half built v0.28; the explicit hand-off is v0.29, unbuilt.) |
+| 0044 | **The desktop gets an audio slot.** A fifth slot running `whisper-server` under the existing supervisor, fed by a `symphonia` decoder, as a `transcribe` job in `sync_jobs` (migration 0018). Extends 0008, follows 0025. (Built v0.28.) |
+| 0045 | **An empty surface says why it is empty.** The Insights feed names which kind of empty it is, the job queue moves from Settings to a Background work panel beside it, and the rail's two badges become one that ranks broken over waiting and never sums. Does not amend 0003. (Built v0.30.) |
+| 0046 | **The Vault remembers itself.** `config.json` is no longer the only copy of where the Vault is: every write also leaves a mirror in the Vault folder and a pointer beside it that the uninstaller cannot reach, so a reinstall that deletes app data reopens the same Vault with the same `vaultId` and every phone stays paired. (Built v0.30.2.) |
 
 ## Reserved — do not reuse or renumber
 
@@ -61,4 +67,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0043.**
+**Next free number: 0047.**

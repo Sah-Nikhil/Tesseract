@@ -9,7 +9,7 @@ A first-class item in the Vault's knowledge graph — has tags, backlinks, relat
 _Avoid_: Note, item, entity (when a more specific type applies)
 
 **Relationship**:
-A typed edge between two Objects in the knowledge graph. Types: `relatedTo` (default), `partOf`, `blocks`, `duplicateOf`, `mentions`. Created via three mechanisms — a wikilink typed in a Note, a connector arrow drawn on a Canvas, or an explicit "link to..." picker — all producing the same edge type. AI-inferred Relationships always land as an **Insight** requiring approval before becoming real; manually created Relationships are confirmed immediately.
+A typed edge between two Objects in the knowledge graph. Types: `relatedTo` (default), `partOf`, `blocks`, `duplicateOf`, `mentions`. Created by a wikilink typed in a Note or an explicit "link to..." picker, both producing the same edge type. A connector arrow drawn on a Canvas is the planned third mechanism and will produce that same edge; it does not exist yet, because the overlay that would draw it is unbuilt (v0.17.1, ADR-0005's v0.6 revision). AI-inferred Relationships always land as an **Insight** requiring approval before becoming real; manually created Relationships are confirmed immediately.
 _Avoid_: Link, connection, backlink (backlink is the reverse-direction view of a Relationship, not a distinct concept)
 
 **Object Type**:
@@ -47,7 +47,7 @@ _Avoid_: Category, folder (these are views of a Collection, not separate concept
 <!-- (v0.20.6, ADR-0031) -->
 The Tag an Object receives, named after its **Collection**, when it is **Filed** there. It exists because a Collection is *defined by* shared Tags but was recorded only as a foreign key, so a filing decision was invisible to every Tag-shaped surface (FilterBar's Tag chip, the Tags tab, mobile) — the user had already said what the thing was and could not filter for it.
 It is a **plain Tag with nothing marking it as special**, and that is the whole design: the instant it exists it is indistinguishable from one typed by hand, so rename, merge, delete, opt-out and the mobile pull all keep working without knowing about it. Consequently it is **not** a fourth claim beside **Pinning**, **Filing** and **Tag opt-out** — those are things **Sync** must respect; this is data the user may delete like any other Tag.
-User Filing stamps it outright; **Sync**'s own filing must ask first, via a `collection_tag` **Insight**. A **Tag opt-out** outranks it, and — unlike typing the Tag by hand — a filing does not lift that opt-out. Leaving the Collection does not remove it.
+User Filing stamps it outright; **Sync**'s own filing must ask first, via a `collection_tag` **Insight**. A **Tag opt-out** outranks it, and — unlike typing the Tag by hand — a filing does not lift that opt-out. **Leaving the Collection removes it** (v0.21.4, ADR-0035, amending ADR-0031, which said the opposite): once a Tag the user wrote could file an Object, a stamp left behind would re-file the Object the user had just taken out. Moving from one Collection to another keeps both stamps.
 _Avoid_: Folder tag, auto-tag, implicit tag (all imply a second class of Tag; there is only one kind)
 
 **Quick Open**:
@@ -64,7 +64,7 @@ The line it draws is *who asked*, not *what changes*. Locked stops nothing the u
 _Avoid_: pinned box, frozen, locked Collection (a Collection is not a box — a box is one **rendering** of one; and see **Pinning**, which applies to Objects and answers to Sync)
 
 **Primary Collection**:
-The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement, chosen by Sync as the strongest match.
+The one Collection an Object is spatially placed under when Sync renders the Canvas. An Object can belong to unlimited Collections (visible via Tags, Folders, search) but has exactly one Primary Collection for canvas placement. The user chooses it by **Filing**; otherwise Sync does, from a Tag the user wrote that names a Collection, and failing that as the strongest match (ADR-0035).
 
 **Pinning**:
 <!-- (rewritten v0.19.4, ADR-0024) -->
@@ -75,7 +75,7 @@ _Avoid_: filed, held (see **Filing** and **Placement** — those are the weaker,
 **Filing**:
 <!-- (v0.19.4, ADR-0024; extended v0.20.6, ADR-0031) -->
 The user choosing an Object's **Primary Collection** by hand — dragging a card into a Canvas box, moving it in the Folder view, **File as Collection**, or approving an **Import Review**. Sync will not re-file a filed Object, and that is *all* Filing stops: the Object still contributes to Collection centroids, still receives Tag suggestions, and is still arranged by its box.
-_v0.20.6:_ Filing also stamps the Collection's name onto the Object as a **Collection Tag**. That is a write to the Tag vocabulary, not a fifth claim on the Object — and it is the one thing Filing does that leaving the Collection does not undo.
+_v0.20.6:_ Filing also stamps the Collection's name onto the Object as a **Collection Tag**. That is a write to the Tag vocabulary, not a fifth claim on the Object. _v0.21.4 (ADR-0035):_ taking the Object out of the Collection removes that stamp again. This line used to say leaving did not undo it.
 Filing is **not Pinning**. Until v0.19.4 it set the same flag, which meant dragging a card *out* of a box left it in no Collection and permanently invisible to Sync — the bug ADR-0024 exists to fix. Filing now follows the membership exactly: putting an Object in a Collection claims it, taking it out **releases it back to Sync**.
 _Avoid_: pinning, placing (Pinning is the stronger separate claim; Placement is about position inside a box)
 
@@ -95,7 +95,7 @@ _Note (v0.19.4, ADR-0024):_ Sync skips an Object's Primary Collection if it is *
 _Avoid_: Organize, categorize (as a name for the process — use Sync)
 
 **Insights** (aka Nudges):
-A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "this voice memo belongs to Startup X"). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
+A continuous/background process that watches the Vault for duplicates, near-duplicates, and cross-Object relationships, and surfaces suggestions in a feed ("these three ideas are duplicates," "these two Tags are the same Tag"). A Collection suggestion ("this voice memo belongs to Startup X") is a defined kind with no detector yet (v0.7 deferred it). Never mutates an Object itself — only Sync (or the user) does that. The user approves or dismisses each Insight.
 _Avoid_: Suggestions (fine as a description, but "Insights" is the product name)
 <!-- (v0.30, ADR-0045) -->
 The **term** above is unchanged and is about suggestions only. The Insights **screen** additionally reports background work status, in a labelled **Background work** panel beside the feed — because an empty feed has two causes ("nothing to suggest" and "nothing processed yet") and the screen owed the reader which one applied. A job in that panel is not an Insight: it is never rendered as an approve/dismiss card and never counted in the pending-suggestion total.
@@ -116,7 +116,8 @@ _Avoid_: Chat, Inbox chat, messages (the bubbles are Objects, not messages)
 **Transcription Queue**:
 <!-- (v0.26, ADR-0041) -->
 The phone's own backlog of voice memos waiting to be transcribed and drafted — on the phone, by the phone. Each entry is a real Object carrying a stage (transcribe or mold), an attempt count, and, when something went wrong, the reason it did. It is worked strictly one memo at a time, because the two models involved are 574 MB and 1.83 GB and only one of them may be resident; it keeps running with the screen off and the app backgrounded; and its order is the capture order until a person drags something, which pins that row's position permanently. A failed entry leaves the automatic queue and waits for an explicit retry.
-_Avoid_: Job queue (that is the desktop's `sync_jobs`, a different thing on a different machine — the phone never sees it and the two never exchange work), pipeline (fine in code for the transcribe→mold sequence itself; the Queue is the list of memos waiting to go through it), background task (Android's WorkManager idea, which this deliberately is not)
+_Note (v0.28, ADR-0043):_ the desktop may transcribe a memo itself, in its own job queue. ADR-0043's rule is that the desktop owns only what the phone provably cannot do; v0.28 approximates "provably" with an age rule, because the desktop cannot see the phone's queue. That is not an exchange between the two queues: nothing moves from one to the other. An explicit hand-off is v0.29, which is unbuilt.
+_Avoid_: Job queue (that is the desktop's `sync_jobs`, a different thing on a different machine — the phone never sees it and the two never exchange entries), pipeline (fine in code for the transcribe→mold sequence itself; the Queue is the list of memos waiting to go through it), background task (Android's WorkManager idea, which this deliberately is not)
 
 **Trash**:
 <!-- (v0.8.5, ADR-0014) -->
@@ -146,7 +147,7 @@ An ephemeral Canvas populated by a Search query — the real Objects matching th
 _Avoid_: Saved Search (there is no persisted form of the results canvas itself — see File as Collection and Search History for what "saving" actually means here)
 
 **File as Collection** (search action):
-The save action on a Search Results Canvas: creates a real, `user`-created **Collection** (with a Canvas box) and places every currently-included result into it via the same manual-placement mechanism a Canvas-box drag already uses (**Pinned**, ADR-0002) — not a new mechanism, not a special Collection variant. Once filed, it behaves exactly like any other Collection: visible on the Inbox board immediately, and open to gaining *new* members through later **Sync** passes (an unrelated future Object can still match its centroid), even though the originally-filed members are individually pinned in place.
+The save action on a Search Results Canvas: creates a real, `user`-created **Collection** (with a Canvas box) and **Files** every currently-included result into it — the same claim a Canvas-box drag makes (ADR-0024; until v0.19.4 both were Pinning) — not a new mechanism, not a special Collection variant. Once filed, it behaves exactly like any other Collection: visible on the Inbox board immediately, and open to gaining *new* members through later **Sync** passes (an unrelated future Object can still match its centroid), while Sync never re-files the members the user put there.
 
 **Search History**:
 A lightweight, timestamped log of past Search query strings (not results, not layout) — lets the user revisit or re-run a query, the way a browser's search history works. Independent of whether any given search was ever filed as a Collection.
@@ -180,7 +181,8 @@ _Avoid_: **token** (the token is the long-lived credential a Device holds — th
 - **Locking** a box is the second Collection-scoped claim that **Sync** neither reads nor respects (ADR-0038). It answers to the layout engine: a locked box is never arranged unprompted, and everything the user does by hand — adding, dragging, moving, tidying on request — still works
 - A **Pinned** **Object** is excluded from **Sync** entirely; a **Filed** Object only has its **Primary Collection** protected, and a **Tag opt-out** protects one Tag on one Object (ADR-0024)
 - **Filing** an Object gives it a **Collection Tag** named after the Collection. A user's Filing writes it immediately; **Sync**'s own filing may only propose it as an **Insight**, because a Collection is defined by its shared Tags and Sync writing that Tag back would let its next pass read its own guess as evidence (ADR-0031)
-- A **Collection Tag** is a **Tag** and nothing more — deleting it does not unfile the Object, and unfiling does not delete it. A **Tag opt-out** outranks it permanently
+- A **Collection Tag** is a **Tag** and nothing more — deleting it does not unfile the Object. Unfiling removes that one Collection's stamp and no other (ADR-0035). A **Tag opt-out** outranks it permanently
+- When a **Primary Collection** is decided, **Filing** outranks a **Tag** the user wrote that names a Collection, and that Tag outranks similarity. A Tag that **Sync** itself suggested decides nothing (ADR-0035)
 - **Sync** mutates Objects (Primary Collection, Tags, new Collections); **Insights** only ever suggests — the user decides whether a suggestion becomes real
 - A **Search** query renders a **Search Results Canvas**; **File as Collection** turns its current contents into a real **Collection** (Filed members, open to future Sync-driven growth) — the Canvas itself is never persisted, only the query (**Search History**) or the filed Collection outlive it
 - The **Capture Stream** (mobile) is a bubble-rendered, origin-filtered view of the same **Objects** shown elsewhere — Search and **Timeline** remain separate, non-chat surfaces on mobile

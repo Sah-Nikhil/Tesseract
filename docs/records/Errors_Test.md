@@ -7,7 +7,6 @@ add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
 **Last run:** 2026-09-24T13:50:43.944Z — 957/957 passed, 0 failed
-**Last run:** 2026-08-05T14:31:37.212Z — 589/589 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -41,18 +40,21 @@ script overwrites — it always reflects the most recent run, pass or fail.
 
 ## Run 2026-07-26T15:14:31.631Z — 1 failed / 357 passed (cargo 1/201, bun 0/85, jest 0/72)
 
-- [ ] **[v0.1]** `commands::objects::tests::v0_1_unknown_object_type_rejected` (cargo)
+- [x] **[v0.1]** `commands::objects::tests::v0_1_unknown_object_type_rejected` (cargo)
   - Error:
     ```text
     thread 'commands::objects::tests::v0_1_unknown_object_type_rejected' (14820) panicked at src\commands\objects.rs:536:9:
     ADR-0004's fixed type CHECK should reject unknown types
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
     ```
-  - Triage:
+  - Triage: **Resolved by v0.17, triaged 2026-09-24 by the docs sync.** Migration 0007 removed
+    `objects.type`'s CHECK (ADR-0004's v0.17 Revision) and moved enforcement into
+    `validate_object_type`, called by both write funnels. The test still exists
+    (`commands/objects.rs`) and passed in the 957/957 run of 2026-09-24.
 
 ## Run 2026-07-27T12:42:38.111Z — 1 failed / 407 passed (cargo 0/231, bun 0/98, jest 1/79)
 
-- [ ] **[v0.17]** `v0_17 MIGRATION_7 (objects rebuild without the type CHECK) v0_17 is registered at key 7 and is the highest migration` (jest)
+- [x] **[v0.17]** `v0_17 MIGRATION_7 (objects rebuild without the type CHECK) v0_17 is registered at key 7 and is the highest migration` (jest)
   - Error:
     ```text
     Error: expect(received).toBe(expected) // Object.is equality
@@ -70,7 +72,10 @@ script overwrites — it always reflects the most recent run, pass or fail.
         at run (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\run.js:71:3)
         at runAndTransformResultsToJestFormat (C:\Programming\SELF\01MonoRepos\tesseract\node_modules\.bun\jest-circus@29.7.0\node_modules\jest-circus\build\legacy-code-todo-rewrite\jestAdapterInit.js:122:21)
     ```
-  - Triage:
+  - Triage: **Resolved, triaged 2026-09-24 by the docs sync.** A later migration (8) made the
+    "is the highest" half false, as it should. The test was renamed to
+    `v0_17 is registered at key 7, exactly once, in ascending order`, and the "is now the
+    highest" claim moved to one describe at a time; it is v0_26's (key 10) today.
 
 ## Run 2026-07-28T22:28:16.375Z — 1 failed / 462 passed (cargo 1/258, bun 0/114, jest 0/91)
 

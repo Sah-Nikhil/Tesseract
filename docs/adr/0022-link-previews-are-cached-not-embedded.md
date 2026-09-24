@@ -1,6 +1,6 @@
 # 0022 — A link preview is locally cached content, not an embed
 
-**Status:** accepted (2026-07-27). Reserved by [ADR-0020](0020-custom-canvas-is-an-object.md)'s phase (v0.17 sub-phase (c)) and written when that sub-phase was built. Extends [ADR-0001](0001-canvas-is-the-atomicity-boundary.md) (a preview is not a new Object) and is constrained by [ADR-0009](0009-laptop-only-backend-for-v1.md)'s local-first posture.
+**Status:** accepted (2026-07-27). **Amended by [ADR-0039](0039-a-preview-is-fetched-from-the-desktops-position.md)** (v0.24.11): a preview is fetched only from an address the requester could itself have reached, on every redirect hop. This ADR settled how a preview is rendered, not who supplies the URL. *(Pointer added 2026-09-24.)* Reserved by [ADR-0020](0020-custom-canvas-is-an-object.md)'s phase (v0.17 sub-phase (c)) and written when that sub-phase was built. Extends [ADR-0001](0001-canvas-is-the-atomicity-boundary.md) (a preview is not a new Object) and is constrained by [ADR-0009](0009-laptop-only-backend-for-v1.md)'s local-first posture.
 
 ## Context
 

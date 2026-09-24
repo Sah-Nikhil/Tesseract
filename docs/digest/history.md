@@ -1,6 +1,6 @@
 # History — every version in a line or two
 
-Condensed from `ROADMAP.md` (3,400+ lines). Extended through v0.26 on 2026-09-15. Sections there are ordered by when they were
+Condensed from `ROADMAP.md` (4,400+ lines). Extended through v0.30.4 on 2026-09-24. Sections there are ordered by when they were
 *written*, which is why v0.24.4 and v0.24.5 sit after v0.25. Everything below is built
 unless marked otherwise.
 
@@ -65,9 +65,7 @@ a mistake in the code.
 | **2026-08-14** | OTA had been inert since it was "set up" — one missing manifest key, eight releases. |
 | **2026-08-15** | The local release path never ran `bun install`, so the APK was built against whatever `node_modules` happened to be there. |
 | **v0.24.4** | The launch screen was Expo's scaffold default — a white flash carrying somebody else's logo, and an Android-11-era theme chain a modern phone ignored entirely. Now it is the Tesseract mark, in both themes, from two vector drawables that are 168KB smaller than the five PNGs they replaced. |
-| **v0.24.7** | *"Why are cards still flowing out of their container boxes?"* — with a screenshot. Fourth pass over box layout, and the first that is arithmetic rather than judgement. `nominal_card_h` was one hand-guessed number per Object Type, rounded *toward* the cards; the same figure sizes the row cursor **and** the box, so under-estimating made the box itself too short and the last row hung out with nothing to catch it. Every nominal is now an upper bound derived from the stylesheet that draws it. Uncommitted. |
-| **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Neither has been on a device. |
-
+| **v0.24.5 → v0.24.6** | v0.24.5 split the mark across the two splashes so the hand-off *started* an assembly; v0.24.6 reverted that visual half on sight of a real launch — the native frame is up long enough to read as *the logo*, so a logo that then sprouts parts looks unfinished rather than intentional. **The cost half was kept**: three background jobs stay off the launch path. Both are in the phone's 0.12.3 and launch; nobody has recorded watching the hand-off. |
 | **v0.24.7** | Card heights stop being a guess. `nominal_card_h` was a per-type estimate rounded *toward* the cards, and `layout_box` spends it twice — on the row cursor and on the box's own height — so an under-estimate made the box too short and the last row hung out. Now upper bounds derived from the stylesheet. Shipped in 0.9.3 and visibly changed nothing, because no stored box re-lays out on launch. |
 | **v0.24.8** | The phone's Browse folders become a grid of tiles with per-collection counts. First shipped in an APK by release 0.11.0. |
 | **v0.24.9** | A box you arrange yourself. A right-click menu on a box at last (it used to open the Rename dialog outright), `layout_locked` (ADR-0038, migration 0016), a box that carries its members when dragged — which it never did, so dragging a box used to slide the frame off its own cards — and a one-time launch pass that lays every existing box out once, which is what finally delivers v0.24.7. |
@@ -78,6 +76,15 @@ a mistake in the code.
 | **v0.27** | The desktop stops guessing whether the phone is synced (**ADR-0042**, migration 0017). `last_seen_at` witnesses that a phone spoke, never what it said, so the phone now reports itself at the start and end of every run and parks a ~25s long-poll that is both the presence signal and the wire a desktop "Sync now" rides. A blocking GET on purpose, not SSE or a WebSocket. The Inbox gains a `DeviceSyncPill`. |
 | **v0.27.1** | The release has one door. `bun run release --local \| --git \| --all` becomes the single entry point, and release.yml refuses a tag whose commit never ran CI. Three fixes in the gate itself, a pinned Rust toolchain, and `scripts/` joins the bun test scope — which it had never been in, and whose absence had already cost a full `--all` run. |
 | **v0.26** | The transcription queue outlives the screen (**ADR-0041**, migration 10). Three faults stacked since v0.12: the drain was foreground-only JS so every screen-lock restarted the current memo from zero, failures were silent and burnt three retries in about a second, and a memo with no transcript could never be named. Adds the repo's first hand-written native module — an Android foreground service deliberately carrying no headless JS — and a draggable `/transcription-queue`. |
+| **v0.28** | The desktop transcribes what the phone cannot (**ADR-0043**, **ADR-0044**, migration 0018). A fifth model slot runs `whisper-server` with the phone's exact weights, as a `transcribe` job, for memos restored by sync with no working copy on the phone. The first phase since 0.9.0 watched end to end: four real memos, `done=4`. A missing migration here would have failed silently — `INSERT OR IGNORE` swallows a CHECK violation. |
+| **v0.28.1** | Two servers, one directory. llama.cpp and whisper.cpp both ship `ggml.dll` from different commits, and whichever downloaded last broke the other: four failed embed jobs and an access violation on a real install. One directory per server now, with staged extraction. |
+| **v0.28.2** | The retry that retried nothing. A *partial* unique index let a failed and a pending job coexist, so "Retry failed" collided with the twin and rolled the whole UPDATE back. |
+| **v0.28.3** | The llama picker asked `/releases/latest`, where llama.cpp publishes no Windows build — the download failed for every user. And `bun run release --local` learned to sign, write `.sig` + `latest.json`, and build the APK in WSL. |
+| **v0.30** | An empty feed says why it is empty (**ADR-0045**). The job queue leaves Settings for a Background work panel on Insights, a work pill joins the sync pill, and the rail's two badges become one. |
+| **v0.30.1** | The transcription-queue row drew as a bare drag handle: `Surface` handed its `className` to a raw `expo-linear-gradient`, which drops it silently. A static test now forbids a `className` reaching any third-party component. |
+| **v0.30.2** | The Vault survives a reinstall (**ADR-0046**, ADR-0026 amended). An uninstall that deletes app data no longer orphans the Vault or every paired phone; FirstRun's one switch keeps Tesseract always running. Worked on an installed test build (83 checks) and a test phone, which found a grey screen after every QR scan. |
+| **v0.30.3** | Disconnect from either side. And, found while verifying: no confirm dialog in the app had ever stopped anything (`window.confirm` is async under the dialog plugin), and the app had never asked for notification permission, so v0.26's notification never appeared on Android 13+. |
+| **v0.30.4** | Settings says less, and both apps line up. One `SettingRow` pattern, General replaces Appearance, list titles get an ellipsis, and on the phone every control fills a 44dp slot with a 48dp hit area — `h-9` had been 31.5dp all along, because NativeWind resolves 1rem to 14px. Not yet on a phone. |
 
 ## Not built
 
@@ -88,4 +95,5 @@ that would exist if each were built.
 - **v0.21.5** — generative concurrency. `llama-server` still starts without `-np` and all three callers still hold the mutex across the request.
 - **v0.22** — encrypted transport (ADR-0033 reserved), planned in full.
 - **v0.23** — a mobile draft is a title, not an enrichment (ADR-0034 reserved), planned in full.
+- **v0.29** — the hand-off, planned in full. Replaces v0.28's six-hour age rule with an explicit owner per memo, and gives the queue a "Now transcribing" section and a pause.
 - **v1.0** — polish. Has no tests because it does not exist.

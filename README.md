@@ -26,7 +26,7 @@ flowchart LR
     A["Capture<br/>note · photo · voice · link"] --> B["Inbox<br/>one place, no decisions"]
     B --> C{"Sync<br/>when you ask"}
     C --> D["Collections<br/>grouped, named, laid out"]
-    C -.->|"you moved it"| E["Pinned<br/>never re-filed"]
+    C -.->|"you moved it"| E["Filed by you<br/>never re-filed"]
 ```
 
 ---
@@ -40,12 +40,12 @@ interrupts the thought.
 **The AI suggests; it doesn't act.** This is a hard line in the design, not a setting.
 Two separate systems: **Sync** is the only thing that can ever change how something is
 filed, and it only runs when you press the button. **Insights** watches in the
-background and can *only* make suggestions — "these three notes are duplicates", "this
-voice memo belongs to that project" — which sit in a feed until you approve or dismiss
-them. Nothing is ever silently reorganised behind you.
+background and can *only* make suggestions — "these three notes are duplicates", "these
+two tags are the same tag" — which sit in a feed until you approve or dismiss them. Nothing is ever silently reorganised behind you.
 
-**Correcting it is permanent.** Move something into a group by hand, or edit its tags,
-and it becomes **pinned** — Sync will never re-categorise it again. You don't have to
+**Correcting it is permanent.** Move something into a group by hand and Sync will never
+re-file it. Tag something with a group's name and Sync files it there. Take it back out
+and it goes back to Sync. **Pin** it and Sync leaves it alone entirely. You don't have to
 fight the same wrong guess twice.
 
 **The canvas holds real things, not pictures of things.** It looks like an infinite
@@ -57,9 +57,10 @@ pinning a card is how you claim its spot.
 **The AI runs entirely on your own hardware.** Titles, summaries, tags, image
 descriptions, duplicate detection, voice transcription — all of it happens on your
 machine. There is no API key to add, no account to create, and nothing about your notes
-is sent anywhere. Capture works with the Wi-Fi off. (The one thing that does reach the
-internet is fetching a link's title and thumbnail when you save a bookmark — it visits
-the page you saved, and nothing else.)
+is sent anywhere. Capture works with the Wi-Fi off. (Besides downloading the models
+you choose and checking for app updates, the one thing that reaches the internet is
+fetching a link's title and thumbnail when you save a bookmark. It visits the page you
+saved, and nothing else.)
 
 ---
 
@@ -68,13 +69,15 @@ the page you saved, and nothing else.)
 ### Capture from wherever you are
 
 Your phone is a capture device with a chat-shaped surface — the **Capture Stream**.
-Type a thought, snap a photo, paste a link, or hold the mic. It all lands in the same
+Type a thought, snap a photo, paste a link, or tap the mic. It all lands in the same
 Inbox as everything on the desktop.
 
 Voice memos are the sharpest version of this: **record, and the phone transcribes it
 on-device**, drafts a title and tags, and pushes the finished thing across. No upload,
-no waiting on a service. Recording pauses and resumes, so an interruption doesn't cost
-you the memo.
+no waiting on a service. It keeps working with the screen off, one memo at a time, in a
+queue you can open and reorder. Recording pauses and resumes, so an interruption doesn't
+cost you the memo. A memo the phone can no longer transcribe (after a reinstall, say) gets
+transcribed on the laptop instead.
 
 Links get treated as links, not as notes that happen to contain a URL — send one and it
 arrives as a bookmark, fetches its own title and thumbnail, and keeps whatever you typed
@@ -159,8 +162,9 @@ note content crosses the link, and no model runs on the phone. With the laptop a
 falls back to its own keyword search and says so on screen.
 
 Pairing a phone is a QR code and an approval prompt: the code is single-use and lives for
-two minutes, the token it mints is stored only as a hash, and any phone can be revoked
-from the laptop afterwards.
+two minutes, the token it mints is stored only as a hash, and either side can disconnect
+the phone afterwards. The laptop shows whether the phone is synced, and can ask an open
+phone to sync now.
 
 ---
 
