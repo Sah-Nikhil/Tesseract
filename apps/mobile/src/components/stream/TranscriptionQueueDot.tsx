@@ -54,6 +54,9 @@ export function TranscriptionQueueDot() {
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={`Transcription queue: ${counts.pending} waiting, ${counts.failed} failed`}
+        // v0.30.4: a dot and a digit are ~20dp tall; the same padding
+        // `SyncStatusDot` beside it already carries.
+        hitSlop={12}
         className="flex-row items-center gap-1.5 px-1 py-1"
       >
         <View className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />

@@ -20,7 +20,7 @@ import {
   type Keymap,
   type ShortcutAction,
 } from "../lib/shortcuts";
-import { PageHeader, Kbd, settingsCard } from "./settings-ui";
+import { PageHeader, Kbd, SettingsGroup } from "./settings-ui";
 import { cn } from "../lib/utils";
 
 function ComboDisplay({ combo, dim }: { combo: string; dim?: boolean }) {
@@ -52,17 +52,17 @@ function ShortcutRow({
   const isDefault = combo === def.defaultCombo;
 
   return (
-    <div className="flex items-center gap-3 border-b border-border px-1 py-2.5">
+    <div className="flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] font-medium">{def.label}</div>
-        {(def.hint || def.boardOnly || error) && (
+        <div className="text-[13px] font-medium">{def.label}</div>
+        {(def.boardOnly || error) && (
           <div
             className={cn(
-              "mt-0.5 text-[11.5px]",
+              "mt-0.5 text-[12px]",
               error ? "text-warn" : "text-muted-foreground",
             )}
           >
-            {error ?? def.hint ?? "Only on the Inbox board"}
+            {error ?? "Inbox only"}
           </div>
         )}
       </div>
@@ -94,16 +94,17 @@ function ShortcutRow({
         </button>
       )}
 
+      {/* Only a changed shortcut has anything to reset. Fifteen greyed-out reset
+          icons down the right edge were the pane's loudest element; `invisible`
+          rather than unmounted, so the combos stay aligned in one column. */}
       <Button
         variant="ghost"
         size="icon"
         onClick={onReset}
         disabled={def.fixed || isDefault}
-        title={isDefault ? "Already the default" : `Reset to ${def.defaultCombo}`}
-        // Was `opacity: fixed || isDefault ? 0.3 : 1` inline, which is exactly the
-        // disabled condition — as a class it has to be `disabled:` or shadcn's own
-        // `disabled:opacity-50` would win the cascade and dim it to the wrong value.
-        className="disabled:opacity-30"
+        title={`Reset to ${def.defaultCombo}`}
+        aria-label={`Reset ${def.label} to ${def.defaultCombo}`}
+        className={cn((def.fixed || isDefault) && "invisible")}
       >
         <RotateCcw size={14} />
       </Button>
@@ -185,54 +186,42 @@ export default function KeyboardSection() {
 
   return (
     <div>
-      <PageHeader
-        title="Keyboard"
-        description="Shortcuts work anywhere in the app. Inside a note, the editor keeps its own Ctrl+Z and Ctrl+V — undo and paste only reach the Inbox when you're not typing."
-      />
+      {/* The editor keeps its own Ctrl+Z and Ctrl+V inside a note (D6), which the
+          old description spelled out; that is behaviour to discover, not setup. */}
+      <PageHeader title="Keyboard" description="Click a shortcut to change it." />
 
       {SHORTCUT_GROUPS.map((group) => {
         const rows = SHORTCUTS.filter((s) => s.group === group);
         if (!rows.length) return null;
         return (
-          <section key={group} className="mb-6">
-            <h2 className="m-0 mb-2 ml-1 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-              {group}
-            </h2>
-            <div className={cn(settingsCard, "px-4 py-1")}>
-              {rows.map((s) => (
-                <ShortcutRow
-                  key={s.id}
-                  id={s.id}
-                  combo={keymap[s.id]}
-                  capturing={capturing === s.id}
-                  error={error?.id === s.id ? error.message : null}
-                  onStartCapture={() => {
-                    setError(null);
-                    setCapturing(s.id);
-                  }}
-                  onReset={() => void persist({ ...keymap, [s.id]: s.defaultCombo })}
-                />
-              ))}
-            </div>
-          </section>
+          <SettingsGroup key={group} title={group}>
+            {rows.map((s) => (
+              <ShortcutRow
+                key={s.id}
+                id={s.id}
+                combo={keymap[s.id]}
+                capturing={capturing === s.id}
+                error={error?.id === s.id ? error.message : null}
+                onStartCapture={() => {
+                  setError(null);
+                  setCapturing(s.id);
+                }}
+                onReset={() => void persist({ ...keymap, [s.id]: s.defaultCombo })}
+              />
+            ))}
+          </SettingsGroup>
         );
       })}
 
-      <div className="flex items-center gap-3">
-        <Button
-          variant="outline"
-          disabled={customCount === 0}
-          onClick={() => void persist(resolveKeymap({}))}
-        >
-          <RotateCcw size={14} />
-          Reset all to defaults
-        </Button>
-        <span className="text-[12px] text-muted-foreground">
-          {customCount === 0
-            ? "All shortcuts are at their defaults."
-            : `${customCount} customised.`}
-        </span>
-      </div>
+      {customCount > 0 && (
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={() => void persist(resolveKeymap({}))}>
+            <RotateCcw size={14} />
+            Reset all to defaults
+          </Button>
+          <span className="text-[12px] text-muted-foreground">{customCount} changed</span>
+        </div>
+      )}
     </div>
   );
 }

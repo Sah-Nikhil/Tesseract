@@ -105,6 +105,10 @@ export function Button({
       // Small targets need less travel: 0.97 on a 32px control is a jitter, not
       // a press.
       scaleTo={size === 'sm' ? 0.94 : 0.97}
+      // v0.30.4: a `sm` pill draws ~28dp tall, well under Android's 48dp target.
+      // Padded vertically only — buttons sit side by side `gap-2` apart, and hit
+      // areas that overlap sideways would send a tap near the edge to the neighbour.
+      hitSlop={size === 'sm' ? { top: 8, bottom: 8 } : size === 'md' ? { top: 4, bottom: 4 } : undefined}
       className={cn('flex-row items-center justify-center', s.frame, v.frame, block ? 'w-full' : 'self-start', className)}
       style={{ borderRadius: RADIUS.pill, opacity: disabled ? 0.45 : 1 }}
     >

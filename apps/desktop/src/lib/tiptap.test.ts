@@ -85,6 +85,23 @@ describe("tiptap", () => {
     expect(snippet).toBe("Early pit stop notes");
   });
 
+  // v0.30.4: the cap used to be a bare `.slice(0, 80)`, so Timeline and Folders showed
+  // "…the Timeline filter, the foregroun" — the string ended before CSS's ellipsis
+  // could ever apply, and the cut read as a rendering bug.
+  test("v0_30_4 summarize: a title cut at the cap ends in an ellipsis, not mid-word", () => {
+    const long = "Three things that moved: the pairing rewrite, the Timeline filter, the foreground service";
+    const raw = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: long }] }] });
+    const { title } = summarize(raw);
+    expect(title.length).toBeLessThanOrEqual(80);
+    expect(title.endsWith("…")).toBe(true);
+    expect(long.startsWith(title.slice(0, -1))).toBe(true);
+  });
+
+  test("v0_30_4 summarize: a title under the cap is returned untouched", () => {
+    const raw = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Short" }] }] });
+    expect(summarize(raw).title).toBe("Short");
+  });
+
   test("v0_13 summarize: default contentFormat stays 'tiptap' (existing callers unaffected)", () => {
     const raw = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] });
     expect(summarize(raw)).toEqual({ title: "hi", snippet: "" });

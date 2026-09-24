@@ -92,6 +92,13 @@ export function contentBlocks(
   return contentFormat === "markdown" ? markdownBlocks(raw ?? "") : blocks(parseContent(raw));
 }
 
+/** Cut `s` to at most `max` characters, ending in "…" when anything was dropped. A
+ *  bare slice left "the foregroun" in every list row, because CSS's ellipsis only
+ *  appears when the *box* overflows and a pre-cut string never does. */
+function capWithEllipsis(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+}
+
 /** Sidebar row text: title + one-line snippet of the body after it. */
 export function summarize(
   raw: string | null,
@@ -99,8 +106,8 @@ export function summarize(
 ): { title: string; snippet: string } {
   const b = contentBlocks(raw, contentFormat);
   return {
-    title: (b[0] ?? "").slice(0, 80),
-    snippet: b.slice(1).join("  ").slice(0, 120),
+    title: capWithEllipsis(b[0] ?? "", 80),
+    snippet: capWithEllipsis(b.slice(1).join("  "), 120),
   };
 }
 

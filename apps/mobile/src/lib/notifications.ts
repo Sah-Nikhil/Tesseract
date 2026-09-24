@@ -15,7 +15,7 @@ import { Linking, PermissionsAndroid, Platform } from 'react-native';
  * When it is asked is the user's call: on the first mic press (and every press after
  * while it is denied), and when the Whisper model is downloaded — the two moments someone
  * is setting up or starting on-device transcription, which is the only thing that posts
- * this notification. Settings → Transcription queue offers it again while it is off.
+ * this notification. Settings → Transcription offers it again while it is off.
  */
 
 /** `granted`; `ask` (a request can still show the popup); `blocked` (Android will not
@@ -61,7 +61,7 @@ export async function requestNotificationAccess(): Promise<NotificationAccess> {
  * mic press while it is denied, and when Whisper is downloaded. Android caps this by
  * itself: after two "Don't allow"s it stops showing the popup and `request` returns
  * `never_ask_again` at once, so a denied user is not nagged forever. From then on only
- * the system settings page can change it, which Settings → Transcription queue links to.
+ * the system settings page can change it, which Settings → Transcription links to.
  */
 export async function askForNotificationsIfNeeded(): Promise<NotificationAccess> {
   if ((await notificationAccess()) === 'granted') return 'granted';

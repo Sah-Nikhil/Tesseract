@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { View } from '@/tw';
 import { cn } from '@/lib/cn';
 import { useTokens } from '@/hooks/use-tokens';
-import { PressableSurface } from './pressable-surface';
+import { PressableSurface, hitSlopFor } from './pressable-surface';
 import { Text } from './text';
 
 export interface ScreenHeaderProps {
@@ -43,6 +43,11 @@ export interface ScreenHeaderProps {
   /** `hero` is display-scale, for the screen a tab is *about*. At most one
    *  screen in a stack should use it; if two do, neither reads as the subject. */
   variant?: 'default' | 'hero';
+  /** Lines the title may wrap to. A tab's name is one word and stays on one line;
+   *  a detail screen's title is the Object's own, often a sentence, and cutting it
+   *  to one line put "…re-transcriptio…" on the one screen meant to show all of
+   *  it while the Timeline row above it wrapped to two. */
+  titleLines?: number;
   className?: string;
 }
 
@@ -53,6 +58,7 @@ export function ScreenHeader({
   right,
   onBack,
   variant = 'default',
+  titleLines = 1,
   className,
 }: ScreenHeaderProps) {
   const insets = useSafeAreaInsets();
@@ -70,8 +76,10 @@ export function ScreenHeader({
           scaleTo={0.9}
           // A round target rather than a bare glyph: on a dark ground an
           // unbacked 22px arrow in the top corner has no apparent hit area, and
-          // this is the most-tapped control in the app.
-          className="mb-3 h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+          // this is the most-tapped control in the app. Px, not `h-9`: see
+          // `hitSlopFor` for why `h-9` was 31.5dp here.
+          hitSlop={hitSlopFor(36)}
+          className="mb-3 h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
         >
           <Ionicons name="chevron-back" size={20} color={tokens.foreground} />
         </PressableSurface>
@@ -96,22 +104,28 @@ export function ScreenHeader({
         </Text>
       ) : null}
 
-      <View className="flex-row items-center justify-between">
-        <View className="flex-1 flex-row items-center gap-2">
-          <Text
-            variant={variant === 'hero' ? 'display' : 'title'}
-            numberOfLines={1}
-            className="flex-shrink"
-          >
-            {title}
-          </Text>
-          {accessory}
-        </View>
+      {/* v0.30.4: skipped when there is nothing to put in it. The note screen passes
+          `title=""` (its title is an editable field below), and an empty `title`
+          Text still takes a full title line box — the gap between "NOTE" and the
+          note's name that the memo screen, with a real title, didn't have. */}
+      {title || accessory || right ? (
+        <View className="flex-row items-center justify-between">
+          <View className="flex-1 flex-row items-center gap-2">
+            <Text
+              variant={variant === 'hero' ? 'display' : 'title'}
+              numberOfLines={titleLines}
+              className="flex-shrink"
+            >
+              {title}
+            </Text>
+            {accessory}
+          </View>
 
-        {right ? (
-          <View className="ml-2 flex-row items-center gap-1">{right}</View>
-        ) : null}
-      </View>
+          {right ? (
+            <View className="ml-2 flex-row items-center gap-1">{right}</View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }

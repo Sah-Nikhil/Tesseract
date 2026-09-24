@@ -16,7 +16,7 @@ import * as api from "../lib/api";
 //
 // D2 keeps close-to-tray default-off on purpose: an app that doesn't quit when told
 // to quit is user-hostile as a silent default. The cost is discoverability — the
-// switch lives in Settings → Phone sync, and nobody visits Settings to solve a
+// switch lives in Settings → General, and nobody visits Settings to solve a
 // problem they don't know they have. D2b's answer is to *ask* at a moment the user
 // is already making a related decision.
 //
@@ -73,15 +73,13 @@ export default function CloseToTrayPrompt({
         <DialogHeader>
           <DialogTitle>Keep Tesseract running when you close it?</DialogTitle>
           <DialogDescription>
-            Your phone syncs with this app, not with a server — so it can only sync while
-            Tesseract is running on this machine. Right now, closing the window quits it, and
-            anything you capture on your phone waits in a queue until you open it again.
+            Your phone can only sync while Tesseract is running. Right now, closing the window
+            quits it.
           </DialogDescription>
         </DialogHeader>
-        <p style={{ margin: 0, fontSize: 13, color: "var(--muted-foreground)" }}>
-          If you turn this on, ✕ hides the window instead and leaves Tesseract in the system
-          tray. Click the tray icon to bring it back, or right-click it to quit properly. You
-          can change this any time under “Staying open”.
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Turn this on and ✕ hides Tesseract to the tray instead. You can change it any time in
+          Settings → General.
         </p>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => void answer(false)}>

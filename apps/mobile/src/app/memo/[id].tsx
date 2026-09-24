@@ -64,6 +64,7 @@ export default function MemoViewScreen() {
       <ScreenHeader
         eyebrow={TYPE_META.voice_memo.label}
         title={title}
+        titleLines={3}
         onBack={() => router.back()}
       />
 

@@ -1782,3 +1782,58 @@ phone where the app's notification permission is **not** granted. On a test inst
       recording service outliving the recording in that case is a known open item. *Not run:
       the leak itself was seen (`AudioRecordingService` still listed after stop, nothing in
       the shade), the screen-off recording was not.*
+
+## v0.30.4 — Settings says less, and the composer lines up (mobile)
+
+**Nothing here has run.** The audit that produced this phase was done on the phone (release
+0.12.3) over ADB; the fixes need an APK built from this branch. A quick way to check the
+centring without eyeballing it: `adb shell uiautomator dump`, then compare the vertical
+centres of "Take photo", "Choose photo", the text field and "Record voice memo" in the dump.
+Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
+
+### The composer
+
+- [ ] **Camera, gallery, the text field and the mic share one centre line** on an empty
+      composer (the four centres in the dump within 1 px of each other).
+- [ ] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
+- [ ] **Send has no pale square behind it**, in light mode especially (it was clearest there).
+- [ ] **Recording strip:** discard, pause and stop still line up with the timer pill.
+
+### Touch targets
+
+- [ ] **The back button, the Stream's Settings gear and the Timeline filter are 36dp circles**
+      (84 px at 2.34×; they were 74 px), and a tap just outside the circle still hits.
+- [ ] **The Timeline's date-filter ✕ and the queue row's ⋯** take a tap just outside their
+      circles.
+- [ ] **The Stream's queue dot, the Timeline's filter chip and each Segmented option** (Browse,
+      Search, Settings → Appearance) take a tap a few dp above or below them, and a tap on the
+      boundary between two segments still picks the one it is on.
+
+### Settings
+
+- [ ] **No footnotes under Appearance, Voice memo models or Transcription** on a build with
+      background transcription; the only footnote shows on a build without it.
+- [ ] **Model rows read "Transcription" and "Titles & summaries"**, captioned "Installed ·
+      Whisper · 574 MB" and "Installed · Qwen3 1.7B · 1.8 GB"; **Delete** is a quiet text
+      button on the right and still asks nothing before deleting (unchanged behaviour).
+- [ ] **Download a model:** progress bar and "Downloading N%" in the caption; **Stop** cancels.
+      On cellular with Wi-Fi only on, the error box offers **Download anyway**.
+- [ ] **Transcription → Queue** shows "Nothing waiting" (or the counts) and opens the queue.
+- [ ] **About:** "Tesseract 0.x.y" with **Check for updates**, and **Diagnostics** opens the
+      pipeline timings, which read exactly as they did in Settings.
+- [ ] **Desktop is one row: the desktop's name, "Paired" under it, and a red Disconnect on the
+      right** (was "Paired with" / name / a full "Disconnect from desktop" button below).
+      The sheet it opens behaves exactly as v0.30.3 § above; only its sentences are shorter,
+      and the can't-reach message still names the device limit and Settings → Phone sync.
+
+### Other screens
+
+- [ ] **Transcription queue, empty:** no eyebrow, no Run now / Retry buttons, "Nothing to
+      transcribe · Tap the mic on the Stream to record a voice memo."
+- [ ] **With a memo waiting, Run now appears; with one failed, Retry all failed appears.**
+- [ ] **Search with nothing typed: the empty state sits on the background, not in a
+      full-height card.** Type something that matches: the results are in the card.
+- [ ] **Open a memo with a long title: it wraps (up to three lines)**, and the player has room
+      above "TRANSCRIPT".
+- [ ] **Open a note: "NOTE" sits right above the note's title**, with no blank line between.
+- [ ] **Notes and Search cards have 16dp margins** (v0.30.1's fix, first seen on this build).

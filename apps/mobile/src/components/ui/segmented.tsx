@@ -120,6 +120,10 @@ export function Segmented<T extends string>({
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
             android_ripple={null}
+            // v0.30.4: each segment is ~32dp tall; padded vertically to 48dp. Not
+            // sideways — the segments touch, so horizontal slop would steal taps
+            // from the neighbour.
+            hitSlop={{ top: 8, bottom: 8 }}
             className="flex-1 items-center justify-center py-2"
           >
             <Text

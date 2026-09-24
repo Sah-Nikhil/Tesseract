@@ -6,7 +6,7 @@ import { formatDuration } from '@tesseract/shared';
 
 import { View, Text, TextInput, useCSSVariable } from '@/tw';
 import { Animated } from '@/tw/animated';
-import { PressableSurface } from '@/components/ui/pressable-surface';
+import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { RADIUS } from '@/components/ui/surface';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
@@ -25,6 +25,19 @@ export interface InputBarHandlers {
  *  100ms/bucket); this many fits the strip without each bar going sub-pixel. */
 const METER_BARS = 26;
 const METER_HEIGHT = 22;
+
+/** The composer's one height, in dp: the text pill's `minHeight`, and the size of
+ *  every control slot beside it.
+ *
+ *  v0.30.4: the row is `items-end` so the controls stay on the pill's last line as
+ *  it grows to four. Bottom alignment only equals centring when every box is the
+ *  same height — and they were not: camera and gallery were `h-9` (31.5dp, because
+ *  NativeWind's rem is 14px here), the mic disc 38dp, the pill 44dp. Measured on the
+ *  phone, the camera sat 14px below the pill's centre and the mic 7px. Each control
+ *  now fills a `COMPOSER_H` slot and draws whatever it draws centred inside it. */
+const COMPOSER_H = 44;
+/** The round Send / Record disc drawn inside its slot. */
+const DISC = 38;
 
 /** One bar. Its own component so each can hold a shared value without calling
  *  hooks in a loop.
@@ -157,7 +170,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           onPress={() => void discard()}
           disabled={finalizing}
           scaleTo={0.88}
-          className="h-9 w-9 items-center justify-center rounded-full bg-surface-raised"
+          hitSlop={hitSlopFor(36)}
+          className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
           accessibilityLabel="Discard recording"
         >
           <Ionicons name="close" size={19} color={iconColor} />
@@ -197,7 +211,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           onPress={() => void togglePause()}
           disabled={finalizing}
           scaleTo={0.88}
-          className="h-9 w-9 items-center justify-center"
+          hitSlop={hitSlopFor(COMPOSER_H)}
+          className="h-[44px] w-[44px] items-center justify-center"
           accessibilityLabel={recorder.isPaused ? 'Resume recording' : 'Pause recording'}
         >
           <Ionicons
@@ -210,7 +225,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           onPress={() => void finish()}
           disabled={finalizing}
           scaleTo={0.88}
-          className="h-9 w-9 items-center justify-center"
+          hitSlop={hitSlopFor(COMPOSER_H)}
+          className="h-[44px] w-[44px] items-center justify-center"
           accessibilityLabel="Finish recording"
         >
           <Ionicons name="stop-circle" size={30} color={dangerColor} />
@@ -234,7 +250,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
       <PressableSurface
         onPress={() => void pickFromCamera()}
         scaleTo={0.88}
-        className="h-9 w-9 items-center justify-center"
+        hitSlop={hitSlopFor(COMPOSER_H)}
+        className="h-[44px] w-[44px] items-center justify-center"
         accessibilityLabel="Take photo"
       >
         <Ionicons name="camera-outline" size={22} color={iconColor} />
@@ -242,7 +259,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
       <PressableSurface
         onPress={() => void pickFromLibrary()}
         scaleTo={0.88}
-        className="h-9 w-9 items-center justify-center"
+        hitSlop={hitSlopFor(COMPOSER_H)}
+        className="h-[44px] w-[44px] items-center justify-center"
         accessibilityLabel="Choose photo"
       >
         <Ionicons name="image-outline" size={22} color={iconColor} />
@@ -258,7 +276,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
       <View
         className="flex-1 justify-center bg-surface-raised px-4"
         style={{
-          minHeight: 44,
+          minHeight: COMPOSER_H,
           maxHeight: 120,
           borderRadius: RADIUS.xl,
           borderWidth: 1,
@@ -293,21 +311,32 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           cream reads as a lit button, where the same fill across a full-width bar
           would dominate the screen. It also glows, because it is the action the
           whole screen exists for. */}
+      {/* The pressable is the 44dp slot; the disc is drawn inside it. The glow sits
+          on the disc with a NUMERIC radius: `elevation` on a `rounded-full` view cast
+          a square shadow on Android, visible as a pale box behind the Send button. */}
       {text.trim() ? (
         <PressableSurface
           onPress={send}
           scaleTo={0.88}
-          className="h-[38px] w-[38px] items-center justify-center rounded-full bg-primary"
-          style={{
-            shadowColor: tokens['glow-primary'],
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 0.4,
-            shadowRadius: 10,
-            elevation: 6,
-          }}
+          hitSlop={hitSlopFor(COMPOSER_H)}
+          className="h-[44px] w-[44px] items-center justify-center"
           accessibilityLabel="Send"
         >
-          <Ionicons name="arrow-up" size={20} color={tokens['primary-foreground']} />
+          <View
+            className="items-center justify-center bg-primary"
+            style={{
+              width: DISC,
+              height: DISC,
+              borderRadius: DISC / 2,
+              shadowColor: tokens['glow-primary'],
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: 0.4,
+              shadowRadius: 10,
+              elevation: 6,
+            }}
+          >
+            <Ionicons name="arrow-up" size={20} color={tokens['primary-foreground']} />
+          </View>
         </PressableSurface>
       ) : (
         <PressableSurface
@@ -321,11 +350,22 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
               .then(() => recorder.start())
           }
           scaleTo={0.88}
-          className="h-[38px] w-[38px] items-center justify-center rounded-full bg-surface-raised"
-          style={{ borderWidth: 1, borderColor: tokens['hairline-top'] }}
+          hitSlop={hitSlopFor(COMPOSER_H)}
+          className="h-[44px] w-[44px] items-center justify-center"
           accessibilityLabel="Record voice memo"
         >
-          <Ionicons name="mic" size={20} color={primaryColor} />
+          <View
+            className="items-center justify-center bg-surface-raised"
+            style={{
+              width: DISC,
+              height: DISC,
+              borderRadius: DISC / 2,
+              borderWidth: 1,
+              borderColor: tokens['hairline-top'],
+            }}
+          >
+            <Ionicons name="mic" size={20} color={primaryColor} />
+          </View>
         </PressableSurface>
       )}
       {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}

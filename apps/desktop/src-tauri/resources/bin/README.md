@@ -4,7 +4,7 @@ The app spawns a **`llama-server`** (llama.cpp) for text embeddings, generation,
 captioning (v0.4/v0.5, ADR-0008/0010). This binary is **not committed** — it's large
 and GPU/platform-specific. Two ways to get it in place:
 
-- **In-app (recommended):** Settings → AI models → "Download all defaults" fetches
+- **In-app (recommended):** Settings → AI models → "Download recommended" (or the "Download engine" banner) fetches
   the latest llama.cpp Windows-Vulkan release at runtime and places it in
   `{app_data}/bin/` — no PowerShell needed.
 - **Build-time, this folder:**

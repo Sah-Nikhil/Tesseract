@@ -299,14 +299,6 @@ export function formatAgo(then: number, now: number): string {
 }
 
 /**
- * An absolute timestamp, for the one place a precise one is right: when a device was
- * revoked. Moved here from `Settings.tsx` so every device-time string has one home.
- *
- * Note what is deliberately *not* rendered this way. `lastSeenAt` is throttled to one
- * write a minute (`LAST_SEEN_THROTTLE_MS`), so the schema's own header forbids showing
- * a recent value as a precise time.
- */
-/**
  * v0.30.2: end an OS error message with a full stop before a sentence follows it.
  * `failed to bind …: … (os error 10048)` arrives unpunctuated from Rust, and without
  * this it ran straight into "Tesseract keeps retrying…" in the pill and in Settings.
@@ -316,7 +308,31 @@ export function withStop(message: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/**
+ * An absolute timestamp, for the pill's tooltip: when a device was paired. Moved here
+ * from `Settings.tsx` so every device-time string has one home.
+ *
+ * Note what is deliberately *not* rendered this way. `lastSeenAt` is throttled to one
+ * write a minute (`LAST_SEEN_THROTTLE_MS`), so the schema's own header forbids showing
+ * a recent value as a precise time.
+ */
 export function fmtWhen(ms: number | null): string {
   if (ms == null) return "never";
   return new Date(ms).toLocaleString();
+}
+
+/**
+ * The day a device was disconnected, for the Settings row ("disconnected Jul 15").
+ * The row used to print `fmtWhen`'s full timestamp down to the second, which is
+ * precision nobody reads in a list; the year appears only when it isn't this one.
+ */
+export function fmtDay(ms: number | null, now: number = Date.now()): string {
+  if (ms == null) return "never";
+  const d = new Date(ms);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }

@@ -540,6 +540,10 @@ export interface ServerStatus {
 export const getServerStatus = () => invoke<ServerStatus>("server_status");
 export const SERVER_STATUS_EVENT = "server-status";
 
+/** This machine's Tailscale address, or null when Tailscale isn't up. Its own command
+ *  so Settings can show it without minting a pairing code. */
+export const getTailscaleAddr = () => invoke<string | null>("tailscale_addr");
+
 export const updateSettings = (patch: SettingsPatch) =>
   invoke<VaultConfig>("update_settings", { patch });
 

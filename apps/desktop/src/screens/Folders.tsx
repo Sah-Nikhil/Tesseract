@@ -103,12 +103,12 @@ function fmtDate(ts: number): string {
 }
 
 function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
   return o.title || o.aiTitle || o.type.replace("_", " ");
 }
 function snippetFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).snippet;
+  if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";
 }
 

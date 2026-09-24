@@ -137,7 +137,8 @@ pub fn audio_model_path(app: &AppHandle) -> Option<PathBuf> {
 /// wrong half of Settings.
 pub fn audio_slot_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let bin = whisper_server_path(app).ok_or(
-        "the transcription runtime is not installed — download it in Settings → AI models",
+        // v0.30.4: "engine", matching the row it sends the user to.
+        "the transcription engine is not installed — download it in Settings → AI models",
     )?;
     let model = audio_model_path(app).ok_or(
         "the transcription model is not downloaded — get it in Settings → AI models",

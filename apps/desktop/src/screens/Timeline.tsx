@@ -8,7 +8,7 @@ import TypeIcon from "../components/TypeIcon";
 const PAGE_SIZE = 60;
 
 function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content).title || "New note";
+  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
   if (o.type === "bookmark") return o.title || o.content || "Bookmark";
   return o.title || o.aiTitle || o.type.replace("_", " ");
 }
@@ -110,7 +110,9 @@ export default function Timeline({
   return (
     <div style={{ height: "100vh", overflowY: "auto", padding: 24 }}>
       <div style={{ maxWidth: 720, margin: "0 auto" }}>
-        <h2 style={{ fontSize: 18, marginBottom: 12 }}>Timeline</h2>
+        {/* Same size and weight as Settings' PageHeader and Insights' title — the
+            three were 20px semibold, 18px regular and 18px regular. */}
+        <h1 className="m-0 mb-3 text-xl font-semibold">Timeline</h1>
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
         <div style={{ marginTop: 16 }}>
