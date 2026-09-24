@@ -163,6 +163,11 @@ pub fn run() {
                 // v0.19.7 D12: same "off the startup path" reasoning as the sweep —
                 // a stale Run key fails silently at boot, where nobody is watching,
                 // so it is repaired on every launch. No-op in a dev build (D11).
+                //
+                // v0.30.2 (ADR-0026 amendment): first, put back an entry the
+                // uninstaller removed during "Uninstall before installing". Before
+                // the self-heal, so a restored entry is also a current one.
+                tray::restore_autostart_after_reinstall(&bg);
                 tray::self_heal_autostart(&bg);
                 loop {
                     tokio::time::sleep(Duration::from_secs(20)).await;
@@ -313,11 +318,13 @@ pub fn run() {
             vault::update_settings,
             vault::set_ai_data_dir,
             pairing::pairing_info,
+            server::server_status,
             // v0.21 (ADR-0032): `rotate_token` is gone. Its two jobs split — "invite a
             // phone" is `pairing_info` minting a fresh code, "cut a phone off" is
             // `revoke_device`, and the two are no longer the same button.
             pairing::list_devices,
             pairing::revoke_device,
+            pairing::revoke_all_devices,
             // v0.27 (ADR-0042): the desktop end of the phone's parked long-poll.
             pairing::request_device_sync,
             pairing::rename_device,

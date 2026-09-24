@@ -2028,3 +2028,319 @@ call site — writing it down is not a control. The control is a test.
 
 🔍 **Unverified on hardware.** No APK has been built from this branch. See
 `docs/records/mobile_test.md` § v0.30.1.
+
+## v0.30.2 — the Vault survives a reinstall (desktop + mobile)
+
+### 🔴 Open, by decision: a 401 discloses the `vaultId` to anyone who can reach the port
+
+**What.** Every 401 from the sync server now carries `x-tesseract-vault-id`
+(`server::unauthorized`, `server/mod.rs`). It exists so a phone can tell "my Vault revoked
+me" from "a different Vault is answering on this address" and keep its credential in the
+second case (ADR-0046 § Consequences). The cost is that **any unauthenticated request** to
+port 7414 learns the Vault's id, and with it that a Tesseract instance is listening. Before
+v0.30.2 a request with no token got a bare `unauthorized`. The `auth_middleware` doc comment
+says why that mattered: an unauthenticated probe "would leak Vault existence".
+
+**Why it was accepted for now.** With the LAN fallback **off** (the default since v0.24.11)
+the server binds the Tailscale address only, so the only callers are devices on the user's
+own tailnet. With it **on**, `pairing::start_mdns` already broadcasts `{vaultId, port}` in
+the mDNS TXT record to the whole segment, so the header discloses nothing new there. The id
+is an identifier, not a credential: it authenticates nothing, and the device token remains
+the only thing that opens the Vault.
+
+**Why it is still worth fixing.** It is a fingerprint. It confirms to a scanner which port
+is Tesseract and which Vault is behind it, and a stable id lets the same Vault be
+recognised across networks. The mDNS broadcast has the same shape of problem and was never
+recorded as one.
+
+**Fix directions, cheapest first:**
+
+1. **Send a keyed digest, not the id.** The phone knows its Vault's id; the desktop could
+   send `HMAC(vaultId, token-supplied-by-caller)` or `sha256(vaultId ‖ per-request nonce)`
+   and let the phone compare. A caller without the id learns nothing reusable. Needs a
+   matching change in `apps/mobile/src/api/client.ts`'s two 401 checks and the
+   `refusedByAnotherVault` seam.
+2. **Only answer with it when the caller presented a well-formed token.** A bare probe with
+   no `Authorization` header gets the old bare 401. This narrows disclosure to callers that
+   already hold *some* token, which for Tesseract means a device that was once paired.
+3. **Fold it into v0.22 / ADR-0033's pinned transport.** Once the channel is encrypted and
+   the desktop's certificate is pinned, the phone can identify the Vault from the pin
+   itself and the header can be removed entirely. This is the complete fix; 1 or 2 are
+   interim.
+
+Whichever lands, keep the invariant it protects: **only the Vault a phone paired with may
+revoke it.** The regression to avoid is going back to "any 401 unpairs the phone".
+
+**Tracked also in:** `docs/ops/security_findings.md` § 4 and `WHATS_LEFT.md` § 4.
+
+### ✅ Fixed (ADR-0026 amended, same day): a manual reinstall switches launch-at-login off
+
+**Resolution.** Option (a), refined. ADR-0026 was amended rather than worked around.
+`NSIS_HOOK_PREUNINSTALL` checks, on a non-update uninstall, whether the entry was
+*effectively* on (`Run` present and Task Manager has not disabled it, `auto-launch`'s rule).
+If so, it writes a one-shot `autostart-on-reinstall` marker beside the Vault pointer.
+`tray::restore_autostart_after_reinstall` consumes it on the next release launch: it
+re-registers only if the marker is under 7 days old and the OS says off, and deletes it
+either way. The note is written by the uninstaller, not by a runtime snapshot, so it cannot
+drift from a Task Manager change made while the app ran. Verified by
+`scripts/test-installer-hooks.ps1` (the shipped macros compiled with Tauri's `makensis`
+against a scratch `HKCU` key, 5 cases, proven non-vacuous) and two cargo tests. **Not covered:**
+the first upgrade *onto* v0.30.2, because it runs the older uninstaller, which has no
+pre-uninstall hook. 🔍 Not run through a real install.
+
+**Correction found while fixing it.** v0.30.2's first half said `installer-hooks.nsh`
+removed the Run key on every in-app update. It never ran on one: Tauri's installer skips
+the uninstaller entirely under `/UPDATE` (`PageLeaveReinstall`). The guard is harmless and
+stays, but the bug it was said to fix did not exist. Corrected in the hook, ADR-0046,
+`ROADMAP.md` and `apps/desktop/CLAUDE.md`.
+
+The original entry follows.
+
+**What.** Tauri's own uninstaller template deletes the `HKCU\...\CurrentVersion\Run`
+value on **every** uninstall that is not an update (`${If} $UpdateMode <> 1`), whether or
+not "Delete the application data" is ticked. The installer's "Uninstall before installing"
+(pre-selected when upgrading) runs that uninstaller without `/UPDATE`, so every manual
+upgrade that keeps the default leaves "Start Tesseract when I log in" off. v0.30.2's guard
+on `installer-hooks.nsh` only covers our hook and the in-app updater, which never
+uninstalls. `tray::self_heal_autostart` cannot help: it refreshes an entry that exists and
+never creates one.
+
+**Why not fixed.** Re-registering needs Tesseract to remember that the user wanted it on.
+ADR-0026 settles that launch-at-login has **no** config field, and a `vault.rs` test pins
+the field's absence, because the OS is the only honest source of that state. Doing this
+means amending ADR-0026, not working around it.
+
+**Options.** (a) Amend ADR-0026 so the v0.30.2 mirror carries a one-shot "was registered
+at uninstall" note, written by `NSIS_HOOK_PREUNINSTALL`'s view of the Run key and consumed
+on the next launch. That records a past OS fact, not a preference. (b) Leave it, and
+document that "Do not uninstall" and the in-app updater both keep the registration.
+
+### ✅ Fixed, found by running the installed build: FirstRun adopted Phone sync without starting it
+
+`choose_vault` adopts an existing Vault's mirror (ADR-0046), including `serverEnabled`,
+but only wrote the config. `init_from_config`, the one startup path that starts the
+server, had already returned for want of a config. So the switch read **on**, nothing
+listened, and a paired phone's still-valid token could not reach the Vault until the next
+launch. The unit tests could not see it: they check `adopt_or_create`'s returned config,
+and the missing call was in the command around it. Found by `user_test.md` § v0.30.2 run 1
+(stand-in phone token timed out after 90 s). Fixed: `choose_vault` calls
+`server::keep_trying` when the adopted config has Phone sync on. The phase was re-run on a
+rebuilt installer and passed.
+
+### 🔴 Open, needs a decision: the installer kills any `desktop.exe`, by name
+
+The main binary is `desktop.exe`, from the Cargo package name. Tauri's NSIS template runs
+`CheckIfAppIsRunning "${MAINBINARYNAME}.exe"` in both the installer and the uninstaller,
+through `nsis_tauri_utils::FindProcessCurrentUser` / `KillProcessCurrentUser`, which match
+the **executable name, not the path**. Interactively it asks "Tesseract is running, OK to
+close?". In silent and passive mode, **including the in-app updater's `/P`**, it kills without
+asking. Any other program named `desktop.exe` for the same user is closed as if it were
+Tesseract: another Tauri app left on the default name, a scaffold, or a second Tesseract
+build. Observed 2026-09-23: a silent install of a differently-named test build
+(`TesseractTest`) closed the real, running Tesseract. It is the same trap in reverse for
+every future verification run.
+
+**Fix direction:** set `mainBinaryName` in `tauri.conf.json` to something unique
+(`Tesseract` or `tesseract-desktop`). That is a user decision, not a rename to slip into a
+patch, because four things follow. The Run value points at the old exe path until
+`self_heal_autostart` re-registers it (it does on the next launch, since it writes
+`current_exe()`). The first update installs the new exe beside the old `desktop.exe`, which
+only an uninstall removes. `models_host::sweep_orphans` and anything else keyed on the
+binary name must be checked. And `docs/ops/*` and `scripts/` references to `desktop.exe`
+change. **Until then: never run any Tesseract installer, test or real, while another
+`desktop.exe` you care about is running.**
+
+### ✅ Fixed (mobile): a blank gray screen after every QR scan, and a revoked phone's missing explanation
+
+**Symptom, reported by the user as long-standing:** after scanning a pairing QR the phone
+showed a flat gray screen and stayed there until the app was restarted. Reproduced
+2026-09-24 on a Nothing Phone (3a) Pro (Android 16). The gray is `#303030`, Android's stock
+dark window, not the app's `#111111` ground, so React was drawing **nothing at all**. A
+second symptom has the same cause: a phone revoked mid-session landed on the pairing
+screen without its "This device is no longer paired…" banner (this run's M5).
+
+**Cause.** `PairingGate` returned a `<Redirect>` *in place of* its children (the root
+`<Stack>`) whenever it believed the device was unpaired, and it learned about a
+`savePairing` by re-reading SecureStore **asynchronously**. After a scan, `pairing.tsx`
+awaited `savePairing` and called `router.replace('/(tabs)')` while the gate still held
+`paired = false`. The gate swapped the navigator out, the read landed, the navigator
+remounted and drew nothing. On a revoke the same swap delivered `/pairing?reason=revoked`
+to a freshly remounted navigator, which lost the `reason`.
+
+**Fix.** Two parts, either of which alone would leave a gap:
+
+- `pairing-store.ts` keeps a synchronous `PairingSnapshot` (`paired`, `wasPaired`),
+  updated **before** listeners run and before `savePairing`/`clearPairing` resolve.
+- `PairingGate` never unmounts the navigator after the first read. It redirects with
+  `router.replace` once `useRootNavigationState().key` says the root navigator is ready,
+  which is expo-router's documented pattern. The decision is the pure `pairingRedirect`
+  in `lib/pairing-route.ts`.
+
+**Tests:** 12 jest tests (`pairing-route.test.ts` 8, `pairing-store.test.ts` 4, with
+SecureStore mocked as the system boundary). **Non-vacuous:** restoring the old
+notify-without-state `savePairing` fails 3 of the 4 store tests.
+
+**Verified on the phone** with a "Tesseract Test" build of this branch: straight after a
+scan the app showed Stream, not gray, with nothing touched (V1). A mid-session revoke
+landed on pairing *with* its banner (V2). Screenshots were read by eye. Re-scanning from the
+revoked screen (V3) is not yet confirmed: no scan reached the desktop in that window.
+**Why every earlier check missed it:** the mobile suite has no renderer, and this run's
+own first pairing check (M1) only asserted that the pairing screen had gone, which a blank
+screen also satisfies. The re-run checks the tabs' text and the absence of `#303030`.
+
+## v0.30.3 — Disconnect from either side (desktop + mobile)
+
+### ✅ Fixed (desktop): no "are you sure?" in the app ever stopped anything
+
+**Found while verifying v0.30.3's Disconnect on an installed build.** `tauri-plugin-dialog`
+replaces `window.confirm` in the WebView with an **async** function
+(`async function(i){return await n("plugin:dialog|confirm",…)}`), so it returns a Promise.
+Every guard was written `if (!window.confirm(msg)) return;`, which tests a Promise, and a
+Promise is always truthy, so **no guard ever returned**. The action ran at once and the OS
+dialog appeared afterwards, where Cancel did nothing. There were **nine** such sites, all in
+shipped releases:
+
+- **Trash: "Permanently delete…? This cannot be undone." and "Empty Trash"** (data loss)
+- Board and Notes: move to Trash (recoverable for 15 days)
+- Settings: delete a model, move AI storage, reset AI storage, revoke a device
+
+**Why nothing caught it:** in the browser mock `window.confirm` is the real synchronous one,
+so every visual test saw a working guard. The installed build is the only place the plugin's
+override exists.
+
+**Fix.** `lib/confirm.ts`'s `confirmAction()` awaits the plugin's `confirm` and returns its
+boolean, with a named OK button ("Delete forever", "Disconnect", …). All nine sites use it.
+**`scripts/lib/no-window-dialogs.test.ts`** fails the suite if `window.confirm`, `window.alert`
+or `window.prompt` appears anywhere under `apps/desktop/src`, and pins the shipped shape as
+a positive case. **Verified on the installed test build** through Windows UI Automation:
+Cancel in the native dialog now leaves the phone paired, and confirming disconnects it.
+Before the fix, the action ran before any button was pressed.
+
+### ✅ Fixed during the run (mobile): the Disconnect sheet never opened
+
+`DesktopSection` kept its `Sheet` mounted and flipped `open` from false to true. On the
+phone that never presented: the tap landed on the button (bounds from UI Automator) and
+nothing appeared, even after 5 s. Every other Sheet in the app is mounted **only while
+open** (`{open && <Sheet open …/>}`), which `sheet.tsx`'s header describes. It now follows
+that, and opens on the tap before the pending-changes count is read, so a slow read can't
+make the button look dead. **Rule, now in the component:** mount a Sheet to open it; never
+toggle a mounted one.
+
+### 🔴 Open, minor: a stale "Sync failed" survives a re-pair
+
+After "Forget on this phone only" with the desktop off, then a re-pair, the Stream header
+kept the previous session's **Sync failed** until the next sync ran (≤ 60 s, or at once on
+a relaunch). The pairing itself was healthy: the desktop showed the phone connected, and
+the next sync reported `ok`. The likely fix is to kick one sync when `savePairing` publishes
+`paired: true`, rather than waiting for the interval. Not done; recorded so it isn't mistaken
+for a pairing failure.
+
+### ⚪ Design change (user's rule): the device list is capped at the device limit
+
+Revoked rows used to stay listed forever, so a Vault that had paired and dropped a few
+phones grew a long struck-through list. Now live devices always show, revoked ones fill the
+remaining room newest first, and the rest fade out (height and opacity, 300 ms, CSS only;
+the faded rows stay mounted and `inert`). This narrows CONTEXT.md's **Device** rule;
+recorded there.
+
+### ✅ Fixed, verified on the test phone: the app never asked for notification permission
+
+**Found while testing the transcription queue's notification, 2026-09-24.** Since Android
+13, `POST_NOTIFICATIONS` is a runtime permission: the manifest line is not enough, the app
+has to ask, the way the recorder asks for the mic. Nothing in the app ever asked. On the
+Android 16 test phone both the real app and the test app showed
+`POST_NOTIFICATIONS: granted=false`, the app's notification importance `NONE`, and
+`numEnqueuedByApp=2, numPostedByApp=0`. **So v0.26's foreground-service notification (ADR-0041)
+has never appeared on any Android 13+ phone in any shipped release.** The service still ran
+and memos still transcribed, but the one sign that it was running was dropped by the OS.
+After granting the permission by hand (test app only), "Transcribing · Transcribing a voice
+memo" appeared at once on the `transcription` channel with the service in the foreground.
+
+**Fix (user's rule for when to ask):** on the first mic press, and on every mic press after
+that while it is still denied, and when the Whisper model is downloaded. Android caps the
+nagging itself: after two "Don't allow"s it stops showing the popup and the request returns
+`never_ask_again` at once. From then on, Settings → Transcription queue shows
+**Notifications are off · Allow**, and the same button opens Android's settings page. The
+recording starts whatever the answer is. `lib/notifications.ts`; the pure half is
+jest-tested.
+
+### ✅ Fixed, verified on the test phone: a blank notification that outlived every recording
+
+After the permission was granted, recording a memo put up a card with **no title and no
+text** that stayed after the recording stopped, until the app was killed. The mic was not
+recording (`RECORD_AUDIO` last used minutes earlier; the stop was logged). The card is
+`@siteed/audio-studio`'s `AudioRecordingService`, channel `recording_service`, which
+always starts foreground with `" "` as its title and text. Two library behaviours combine:
+
+- `keepAwake` (default **true** on Android) starts that service, which is right: it keeps the
+  mic alive with the screen off.
+- The stop path (`AudioRecorderManager.kt`, `stopRecording` and `cleanup`) stops the service
+  **only when `showNotification` is true**, and the app never set it.
+
+**Fix:** `useMemoRecorder` sets `showNotification` with a real title ("Recording a voice
+memo") on its own channel ("Recording"), and no Pause button, since the Stream's strip is
+the one place a recording is paused. It uses the service's notification id, so it replaces
+the blank card instead of sitting beside it. **It is set only when the permission is
+granted**, because audio-studio rejects the whole recording with
+`NOTIFICATION_PERMISSION_DENIED` otherwise. That would turn "no notification" into "no
+memo".
+
+**Verified 2026-09-24** on the Android 16 test phone (`mobile_test.md` § v0.30.3,
+Notifications): the popup on the first and second mic press, none on the third, the
+recording starting whatever the answer, the Settings row and its Allow going to Android's
+page, the ask on the Whisper download, the titled recording card that is gone after
+Finish with the service stopped, and the queue's "Transcribing" notification appearing and
+going away.
+
+### 🔴 Open, minor: with notifications denied, the recording service still outlives the recording
+
+The case the fix above cannot reach. With the permission denied, `showNotification` must stay
+off, so the library still leaves its service running after stop. Android hides the card, so
+nothing shows in the shade, but the app stays in Android's "active apps" list until it is
+killed. The routes are a patch to audio-studio's stop path, or calling its native
+`checkRecordingStatus` after stop, which stops an orphaned service. That second route also
+runs the library's `cleanup()`, which rewrites the WAV header of a file the app has already
+moved and fires a `recordingStopped` interruption event, so it was not taken unexamined.
+**Related, removed 2026-09-24 (user's call):** `apps/mobile/package.json` carried a
+`patchedDependencies` entry for `@siteed/audio-studio@3.2.0`, but the lockfile resolves
+**3.2.1**, and bun reads `patchedDependencies` from the root `package.json` only, so it
+applied to nothing. It was a Kotlin compile fix (18 `reject(code: String` overrides made
+`String?`), and **3.2.1 ships that change itself**: all 19 overrides there read
+`code: String?`. The entry and `apps/mobile/patches/` were deleted. `bun.lock` never
+referenced them, so nothing needed reinstalling. A future audio-studio patch (for the
+service leak above) must go in the **root** `package.json`.
+
+### ✅ Fixed, verified on the test phone: "Tap to set up transcription" on a memo that is already transcribed
+
+With Whisper installed and Qwen3 not, a memo that has been transcribed and waits on the
+drafting step shows **Tap to set up transcription** (`CaptureBubble.tsx`, the `!modelReady`
+branch, whatever the step is). The transcript is there. What is missing is the drafting
+model. The label should name the step. Seen on both test memos.
+
+**Fix:** `ai/pipelineStage.ts`'s `missingModelLabel(step)`, jest-tested beside `stageLabel`.
+A memo waiting on Qwen3 now reads **Transcribed · Drafting model missing, tap to
+download**, and one waiting on Whisper still reads "Tap to set up transcription". Both
+open Settings. Seen on the phone 2026-09-24 on three fresh memos with Whisper installed and
+Qwen3 not.
+
+### ✅ Fixed, verified on the test phone: a short memo's duration is clipped to "0:0"
+
+Seen during the same run. Two 3-second memos showed **Voice memo 0:0** in their Stream
+bubbles, while UI Automator read the full text as `0:03`. A 2-second one rendered `0:02`
+in full. **It is not the string's width:** every Switzer digit advances 576 units, so
+`0:03` and `0:08` are exactly 23.472 dp at 12 px. **It is a one-pixel box.** UI Automator
+on the phone (density 375, 2.34 px/dp) put the `0:03` text in a **54 px** box and `0:06` in
+**55 px**, and the text needs 55.01 px. One pixel short, Android wraps the last glyph onto
+a second line the box has no height for. Which strings lose depends on sub-pixel
+rounding, not on the digits.
+
+**First fix, disproved on the phone:** `textBreakStrategy="simple"`. The rebuilt APK still
+drew `0:0`, because the box was still 54 px. **Fix:** a width floor from the font's own
+metrics, `lib/digit-width.ts`'s `digitRunMinWidth` (advances ÷ 1000 × font size × system
+font scale + 1.5 dp, rounded up), so `0:03` gets 25 dp ≈ 58.6 px. Jest-tested, and **seen
+on the phone** 2026-09-24: both `0:03` memos draw in full, and every duration box measures
+60 px (was 54).
+
+**Side finding:** Switzer has **no `tnum` feature**, so `fontVariant: ['tabular-nums']`
+(the recording timer in `InputBar.tsx`, a caption in `notes.tsx`) does nothing. It doesn't
+need to, because the digits are equal width already.

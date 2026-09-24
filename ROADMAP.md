@@ -4145,3 +4145,170 @@ same trap, and a typecheck and lint that pass — which is exactly the kind of e
 (`jest-expo` with no `@testing-library/react-native`, and adding one is a `bun install` a
 worktree must not do), so nothing here has drawn a pixel. `docs/records/mobile_test.md`
 § v0.30.1 holds the checks.
+
+## v0.30.2 — The Vault survives a reinstall, and "keep running" means running (2026-09-23, desktop)
+
+**Reported, not found:** reinstalling asked where the Vault was, and the first-run
+"keep in tray" switch did not make the app start at login.
+
+- [x] **The Vault's location outlives the app-data directory (ADR-0046).** `config.json`
+      was the only copy of the Vault's path *and* its `vaultId`, and it lives in the one
+      directory the NSIS uninstaller's "Delete the application data" box removes. The
+      installer pre-selects "Uninstall before installing" on an upgrade, so one tick sent
+      the user to FirstRun, and picking the same folder again minted a new `vaultId` that
+      orphaned every paired phone. Seen on the live machine: both app-data dirs recreated
+      at 18:54, the Vault on `D:` untouched. Now `write_config` also writes
+      `{vault}\tesseract.config.json` (a mirror) and
+      `%APPDATA%\com.v3sper.tesseract.vault\location.json` (a pointer, a sibling of the
+      deleted dir). `init_from_config` rebuilds a missing `config.json` from the two, and
+      refreshes both on every launch so an older config gains them without a settings
+      change.
+- [x] **FirstRun on an existing Vault adopts it.** `choose_vault` reads the mirror before
+      minting anything. An explicit AI folder overrides the mirror's. "Default" does not,
+      because that would cost a multi-GB re-download.
+- [x] **A manual reinstall keeps launch-at-login (ADR-0026 amended).** Tauri's uninstaller
+      deletes the Run value on every non-update uninstall, and the installer pre-selects
+      "Uninstall before installing" on an upgrade, so every manual upgrade switched
+      autostart off. Now `NSIS_HOOK_PREUNINSTALL` records, just before that delete, whether
+      the entry was *effectively* on (`Run` present and not disabled in Task Manager,
+      `auto-launch`'s rule). The record is a one-shot `autostart-on-reinstall` marker beside
+      the Vault pointer. `tray::restore_autostart_after_reinstall` consumes it on the next
+      release launch, re-registering only if it is under 7 days old and the OS says off.
+      **`scripts/test-installer-hooks.ps1`** compiles the shipped macros with Tauri's
+      `makensis` and runs five cases against a scratch `HKCU` key. It is the first time
+      NSIS code in this repo has been executed by anything but a real install, and it is
+      proven non-vacuous: breaking the Task Manager check fails exactly that case. **Not
+      covered:** the first upgrade onto v0.30.2, which runs the old uninstaller.
+      **Correction:** this bullet first read "Updates no longer switch launch-at-login off",
+      claiming the POSTUNINSTALL hook ran on the updater's `/UPDATE` path. It never did.
+      Tauri's installer skips the uninstaller under `/UPDATE`. The `$UpdateMode <> 1` guard
+      stays, matching the template, but fixed nothing observable.
+- [x] **FirstRun's switch is "Keep Tesseract always running".** On, it registers launch at
+      login (`plugin-autostart`'s `enable`, before `choose_vault`, so a failure is shown on
+      the switch rather than lost when FirstRun unmounts), and sets `closeToTray` and
+      `startMinimized`. Never registers in a dev build (v0.19.7 D11). Settings → Staying
+      open keeps the three as separate switches.
+
+**Second report, same release: "phone sync gets disabled on every update."** Nothing in
+the code writes `serverEnabled = false`; the switch only ever read "off" because the
+config holding it had been deleted (above). Tracing why the phone then stayed
+disconnected found three more faults, all fixed here:
+
+- [x] **Phone sync that fails to start now retries, and says so.** `init_from_config` ran
+      `let _ = server::start()` once. At login (the launch autostart makes) Tailscale often
+      has no address yet, `choose_bind` refuses, the error was dropped, and Phone sync sat
+      "on" with nothing listening until the user toggled it. `server::keep_trying` retries
+      on 2 / 5 / 10 / 30 s then every minute, re-reads `serverEnabled` each pass, and is
+      single-flight through an RAII-released `server_retrying` flag. The last error is kept
+      in `AppState.server_error` and exposed by the new `server_status` command plus a
+      `server-status` event. The Inbox pill gains a `down` state ("Phone sync can't
+      start", destructive tone, the reason in its popover) and Settings shows the reason
+      under the switch.
+- [x] **Settings' Phone sync switch no longer lies when the start fails.** `update_settings`
+      writes `serverEnabled: true` before it binds, so a failed start left the config on.
+      `enable()` had no `catch`, so the settings query was never refetched and the switch
+      snapped back to off, then "turned itself on" at the next launch. It now toasts the
+      reason and refetches, and the retry loop takes over.
+- [x] **A phone no longer deletes its credential because a different Vault refused it.**
+      Any 401 made the phone call `clearPairing()`, with no recovery short of re-pairing.
+      After a config wipe, FirstRun's "Use default" opens a new, empty Vault whose
+      `devices` table knows nobody, so every paired phone threw away a token the real
+      Vault still honoured. Every 401 now carries `x-tesseract-vault-id`
+      (`VAULT_ID_HEADER`, shared contract + Rust, pinned equal by a test). The phone keeps
+      its pairing when the refusing Vault is not the one it paired with, and adopts a
+      re-minted `vaultId` whenever its token is accepted, so a later real revocation is
+      still recognised. A desktop too old to send the header keeps the old behaviour.
+
+- [x] **The gray screen after every QR scan (mobile), found by running on a real phone.**
+      `PairingGate` swapped the root navigator for a `<Redirect>` while it still believed
+      "unpaired". It learned about `savePairing` by an asynchronous re-read, and
+      `pairing.tsx` had already navigated to the tabs, so the navigator remounted with
+      nothing to draw (Android's `#303030` window) until a restart. The same swap dropped a
+      revoked phone's "no longer paired" banner. The store now publishes a synchronous
+      snapshot, and the gate never unmounts the navigator: it redirects through
+      `router.replace` once the root navigator is ready. 12 jest tests, proven non-vacuous.
+      On the phone: Stream right after a scan, and the banner after a revoke with the app
+      open (`KNOWN_ISSUES.md` and `mobile_test.md` § v0.30.2).
+
+**Suite: 928** (**471 cargo** / **182 bun** / **275 jest**), up 29. Before the gray-screen fix it was up 17: five in
+`vault::tests::v0_30_2_*`, three in `tray` (the hook guard, the hand-off folder parity, the
+7-day window), `server`'s backoff table and header parity, four in `device-link.test.ts` and
+three in `pairing-payload.test.ts`, plus the 11 checks of `scripts/test-installer-hooks.ps1`,
+which sits outside `bun run test` (it needs Tauri's NSIS and writes to `HKCU`).
+**Non-vacuous:** making recovery ignore the mirror fails exactly
+`v0_30_2_a_deleted_config_is_rebuilt_from_the_pointer_and_the_mirror`, and breaking the hook's
+Task Manager check fails exactly the harness's disabled case. The others were not
+mutation-checked.
+
+**Desktop: run on an installed build, 2026-09-23. Phone: not run.** A release installer of
+this branch, under a test identity (`TesseractTest`) so the real install and Vault were never
+touched, was installed, uninstalled, wiped and reinstalled, with its real UI driven over
+WebView2's debug port. **83 checks passed on the final build**; the method and every caveat
+are in `docs/records/user_test.md` § v0.30.2 run 1. The run found and fixed two things the
+suite could not see:
+
+- [x] **`choose_vault` adopted Phone sync without starting it.** The switch read on and
+      nothing listened until the next launch. It now calls `server::keep_trying`
+      (`KNOWN_ISSUES.md` § v0.30.2).
+- [x] **The pill and Settings ran an unpunctuated OS error into the next sentence.**
+      `device-link.ts`'s `withStop`, with a test.
+
+It also surfaced one open item that needs a decision: **Tauri's installer kills any
+`desktop.exe` by name**, which closed the real Tesseract during the run (`KNOWN_ISSUES.md`
+§ v0.30.2). Still unrun: the installer's own pages, an upgrade *from* 0.12.4, a real logout,
+Task Manager's UI, and everything in `mobile_test.md` § v0.30.2, since no phone was
+connected. `scripts/api-smoke.ps1` gained `-HostName`, because with the LAN fallback off
+(the default) the server is not on `localhost`.
+
+## v0.30.3 — Disconnect from either side (2026-09-24, desktop + mobile)
+
+Plan: `docs/plans/v0.30.3-disconnect-from-either-side.md`. Asked for as *"a disconnect
+pc/phone button on both the Desktop app settings section and the mobile settings
+section"*. Every decision in the plan's table is the user's.
+
+- [x] **Desktop: Disconnect on every phone, always visible; Rename stays hover-only.**
+      "Revoke" is renamed **Disconnect** and no longer hides until hover. **Disconnect all
+      phones** appears under the list only with 2+ live phones, backed by one Rust statement
+      (`revoke_all_devices`, cargo-tested) rather than a frontend loop.
+- [x] **Phone: Settings → Desktop → Disconnect from desktop.** Asks the desktop to revoke it
+      (`DELETE /devices/me`, the caller only), then forgets its token. The pairing screen
+      says "Disconnected from your desktop", not the revoked sentence. Unsynced changes are
+      named first, with **Sync first**. If the desktop can't be told, the phone explains and
+      offers **Forget on this phone only**, warning that the desktop keeps listing it and
+      counting it toward the limit. `disconnectOutcome` treats a 401 as done, since the
+      desktop had already revoked it.
+- [x] **The device list is capped at the device limit (user's rule).** Live phones always
+      show; disconnected ones fill the leftover room newest first; the rest fade out.
+      CONTEXT.md's **Device** entry records the change.
+- [x] **Found while verifying: no confirmation in the desktop app ever stopped anything.**
+      `tauri-plugin-dialog` makes `window.confirm` async, so all nine
+      `if (!window.confirm(…)) return` guards were no-ops in the real app, including Trash's
+      permanent delete. Replaced by `lib/confirm.ts`, with a static test that bans the
+      pattern (`KNOWN_ISSUES.md` § v0.30.3).
+- [x] **Found while testing the queue's notification: the app never asked for notification
+      permission.** On Android 13+ that is a runtime permission, so v0.26's "Transcribing"
+      notification never appeared on any shipped build. It is now asked on the first mic
+      press (and every press while denied) and on the Whisper download (the user's rule),
+      and Settings → Transcription queue offers **Allow** while it is off. `lib/notifications.ts`.
+- [x] **The recording notification was blank and outlived the recording.** It was
+      audio-studio's own service card, which the library only takes down when
+      `showNotification` is set. `useMemoRecorder` now sets it, with a title, whenever the
+      permission is granted. The denied case still leaks the service invisibly (open,
+      `KNOWN_ISSUES.md` § v0.30.3). Both notification items were **verified on the test
+      phone** the same day (`mobile_test.md` § v0.30.3, Notifications).
+- [x] **Two Stream-bubble fixes found in the same run, both seen on the phone.** A memo
+      waiting only on Qwen3 said "Tap to set up transcription"; it now says **Transcribed ·
+      Drafting model missing, tap to download** (`missingModelLabel`). And a 3-second
+      memo's duration drew as "0:0": Android gave the text a box one pixel narrower than it
+      needs, so the last digit wrapped out of sight. The duration now has a width floor
+      from Switzer's own metrics (`lib/digit-width.ts`). The dead audio-studio 3.2.0 patch
+      was deleted at the user's request (`KNOWN_ISSUES.md` § v0.30.3).
+
+**Suite: 944** (**472 cargo** / **188 bun** / **284 jest**), up 16 on v0.30.2: one cargo
+(`revoke_all`), six bun (the dialog ban ×2, the list cap ×4), nine jest (the unpair reason,
+`disconnectOutcome`, the failure wording). **Measured at the end: 955**
+(**473 cargo** / **188 bun** / **294 jest**, `bun run test` green). That is the notification work's
+three jest (`lib/notifications.test.ts`), the bubble fixes' five (`missingModelLabel` ×2,
+`digitRunMinWidth` ×3), plus three the 944 figure missed: it was one cargo and two jest short.
+
+**Verification** is in `docs/records/user_test.md` and `mobile_test.md` § v0.30.3.

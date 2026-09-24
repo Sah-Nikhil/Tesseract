@@ -62,6 +62,16 @@ export function stageLabel(step: PipelineStep): string {
   return step === 'transcribe' ? 'Transcription' : 'Drafting';
 }
 
+/** v0.30.3: what the Stream bubble says when the model this step needs is not
+ * downloaded. It said "Tap to set up transcription" for both steps, so a memo that was
+ * already transcribed and waiting only on the drafting model (Qwen3) claimed its
+ * transcription was missing. */
+export function missingModelLabel(step: PipelineStep): string {
+  return step === 'transcribe'
+    ? 'Tap to set up transcription'
+    : 'Transcribed · Drafting model missing, tap to download';
+}
+
 /** The reason a `transcribe` row whose WAV is gone fails **terminally**, first
  * attempt, with no backoff.
  *

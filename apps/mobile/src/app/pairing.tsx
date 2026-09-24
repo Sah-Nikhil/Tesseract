@@ -62,6 +62,10 @@ const REASON_BANNERS: Record<string, string> = {
   // pre-v0.21 phone lands here with no explanation at all.
   revoked:
     'This device is no longer paired with your desktop. It may have been revoked, or the desktop updated its pairing system. Scan a new code to reconnect.',
+  // v0.30.3: this phone's own Disconnect. The revoked sentence ("It may have been
+  // revoked…") would be wrong for a user who just pressed the button.
+  disconnected:
+    'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.',
 };
 
 /** Scan reticle side. 68% of the narrow edge is the size at which a QR fills the
@@ -117,6 +121,7 @@ export default function PairingScreen() {
           vaultId: res.vaultId,
           token: res.token,
           deviceId: res.deviceId,
+          desktopName: res.desktopName ?? null,
         });
         router.replace('/(tabs)');
       } catch (e) {

@@ -32,7 +32,7 @@ use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 const SERVICE_TYPE: &str = "_tesseract._tcp.local.";
@@ -438,11 +438,40 @@ pub fn list_devices(app: AppHandle) -> Result<Vec<Device>, String> {
 pub fn revoke_device(app: AppHandle, id: String) -> Result<(), String> {
     let now = crate::commands::objects::now_ms();
     with_db(&app, |c| revoke_device_core(c, &id, now))?;
-    // v0.27: cut the live channel too. Leaving it parked would let a revoked phone
-    // keep receiving commands until its current long-poll happened to time out —
-    // the same class of mistake as an auth lookup forgetting `revoked_at IS NULL`.
-    app.state::<crate::server::presence::Presence>().disconnect(&id);
+    cut_channel(&app, &id);
     Ok(())
+}
+
+/// v0.27: cut the live channel too. Leaving it parked would let a revoked phone keep
+/// receiving commands until its current long-poll happened to time out — the same
+/// class of mistake as an auth lookup forgetting `revoked_at IS NULL`. v0.30.3: shared
+/// by every revoke path (this command, "Disconnect all", and the phone's own
+/// `DELETE /devices/me`), and it tells the UI, which none of them did before.
+pub(crate) fn cut_channel(app: &AppHandle, id: &str) {
+    app.state::<crate::server::presence::Presence>().disconnect(id);
+    let _ = app.emit("device-presence", id);
+}
+
+/// v0.30.3 D6: revoke every live device in one statement, returning the ids it cut.
+/// Already-revoked rows are untouched, so their date still says when they were cut off.
+pub fn revoke_all_devices_core(conn: &Connection, now: i64) -> rusqlite::Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare("UPDATE devices SET revoked_at = ?1 WHERE revoked_at IS NULL RETURNING id")?;
+    let ids = stmt.query_map(params![now], |r| r.get::<_, String>(0))?;
+    ids.collect()
+}
+
+/// v0.30.3: Settings' **Disconnect all phones**. One statement rather than a frontend
+/// loop over `revoke_device`: a loop that fails halfway leaves some phones cut off and
+/// some not, and nothing on screen could say which.
+#[tauri::command]
+pub fn revoke_all_devices(app: AppHandle) -> Result<usize, String> {
+    let now = crate::commands::objects::now_ms();
+    let ids = with_db(&app, |c| revoke_all_devices_core(c, now))?;
+    for id in &ids {
+        cut_channel(&app, id);
+    }
+    Ok(ids.len())
 }
 
 /// v0.27 (ADR-0042) D6: tell a phone to sync now.
@@ -779,6 +808,35 @@ mod tests {
             .query_row("SELECT revoked_at FROM devices WHERE id = ?1", params![d.id], |r| r.get(0))
             .unwrap();
         assert_eq!(at, Some(100));
+    }
+
+    /// v0.30.3 D6: "Disconnect all" cuts every live phone and nothing else. An already
+    /// revoked row keeps the date it was cut off (the list's job is to explain it), and
+    /// the ids returned are exactly the ones whose channels must be dropped.
+    #[test]
+    fn v0_30_3_revoke_all_cuts_every_live_device_and_keeps_old_dates() {
+        let v = TestVault::new();
+        let (old, _t0) = register_device_core(&v.conn, "Old phone", "android", 0).unwrap();
+        revoke_device_core(&v.conn, &old.id, 50).unwrap();
+        let (a, ta) = register_device_core(&v.conn, "Phone A", "android", 100).unwrap();
+        let (b, tb) = register_device_core(&v.conn, "Phone B", "ios", 200).unwrap();
+
+        let mut cut = revoke_all_devices_core(&v.conn, 900).unwrap();
+        cut.sort();
+        let mut want = vec![a.id.clone(), b.id.clone()];
+        want.sort();
+        assert_eq!(cut, want, "only the live devices, both of them");
+
+        assert!(device_for_token(&v.conn, &ta).unwrap().is_none());
+        assert!(device_for_token(&v.conn, &tb).unwrap().is_none());
+        assert_eq!(active_device_count(&v.conn).unwrap(), 0);
+        let old_at: Option<i64> = v
+            .conn
+            .query_row("SELECT revoked_at FROM devices WHERE id = ?1", params![old.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old_at, Some(50), "an earlier revoke keeps its own date");
+        assert_eq!(list_devices_core(&v.conn).unwrap().len(), 3, "every row stays listed");
+        assert!(revoke_all_devices_core(&v.conn, 999).unwrap().is_empty(), "second press is a no-op");
     }
 
     #[test]

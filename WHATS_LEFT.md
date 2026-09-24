@@ -169,6 +169,11 @@ its reasoning in `docs/records/KNOWN_ISSUES.md` § v0.24.11:
 - **§4's hardening watchlist is untouched** and is the named next phase: `tauri.conf.json`
   still ships `"csp": null` while exposing ~100 IPC commands, `opener` permissions are
   unscoped, and path-taking commands have no vault-root containment.
+- **v0.30.2 added one of its own (2026-09-23): a 401 names the Vault.** The
+  `x-tesseract-vault-id` header lets a phone refuse to unpair when a *different* Vault
+  rejects it, and it discloses the `vaultId` to any caller that can reach the port.
+  Accepted as interim. Three fix directions, and the invariant any fix must keep, are in
+  `docs/records/KNOWN_ISSUES.md` § v0.30.2.
 
 ---
 

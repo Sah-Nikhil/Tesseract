@@ -77,9 +77,6 @@
     "typecheck": "tsc --noEmit",
     "test": "jest"
   },
-  "patchedDependencies": {
-    "@siteed/audio-studio@3.2.0": "patches/@siteed%2Faudio-studio@3.2.0.patch"
-  },
   "op-sqlite": {
     "fts5": true
   }

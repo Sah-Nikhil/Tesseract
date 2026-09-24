@@ -1,5 +1,6 @@
 import {
   MAX_AUTO_RETRIES,
+  missingModelLabel,
   nextRetryDelayMs,
   nextStageOnFailure,
   parseStage,
@@ -80,5 +81,18 @@ describe('v0_26 stageLabel', () => {
   it('v0_26 names both steps the way the queue screen and the bubble both say them', () => {
     expect(stageLabel('transcribe')).toBe('Transcription');
     expect(stageLabel('mold')).toBe('Drafting');
+  });
+});
+
+describe('v0_30_3 missingModelLabel', () => {
+  test('v0_30_3 a memo waiting on the drafting model says it is already transcribed', () => {
+    const label = missingModelLabel('mold');
+    expect(label).toMatch(/^Transcribed/);
+    expect(label).toMatch(/Drafting model missing/);
+    expect(label).not.toMatch(/set up transcription/);
+  });
+
+  test('v0_30_3 a memo waiting on Whisper still asks to set up transcription', () => {
+    expect(missingModelLabel('transcribe')).toBe('Tap to set up transcription');
   });
 });

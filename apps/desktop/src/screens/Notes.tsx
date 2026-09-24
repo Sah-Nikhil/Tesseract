@@ -24,6 +24,7 @@ import {
 } from "../lib/queries";
 import { EMPTY_DOC, summarize } from "../lib/tiptap";
 import { defaultSpot } from "../lib/inbox-paste";
+import { confirmAction } from "../lib/confirm";
 import NoteEditor from "../components/NoteEditor";
 import { AnimatedInspector } from "../components/Inspector";
 
@@ -233,10 +234,10 @@ export default function Notes({
 
   const selected = all.find((n) => n.id === selectedId) ?? null;
 
-  const remove = (n: TesseractObject) => {
+  const remove = async (n: TesseractObject) => {
     // v0.8.5: recoverable for 15 days (ADR-0014) — no more "can't be undone" tone.
-    if (!window.confirm(`Move "${summarize(n.content, n.contentFormat).title || "New note"}" to Trash?`))
-      return;
+    const title = summarize(n.content, n.contentFormat).title || "New note";
+    if (!(await confirmAction(`Move "${title}" to Trash?`, { okLabel: "Move to Trash" }))) return;
     deleteObject.mutate(n.id);
     if (selectedId === n.id) setSelectedId(null);
   };
@@ -260,7 +261,7 @@ export default function Notes({
               setInspectorId(n.id);
             }}
             onPin={() => togglePin(n)}
-            onDelete={() => remove(n)}
+            onDelete={() => void remove(n)}
           />
         ))}
       </div>
@@ -363,7 +364,7 @@ export default function Notes({
                   size="icon-sm"
                   className="text-muted-foreground hover:text-destructive"
                   title="Move to Trash"
-                  onClick={() => remove(selected)}
+                  onClick={() => void remove(selected)}
                 >
                   <Trash2 />
                 </Button>

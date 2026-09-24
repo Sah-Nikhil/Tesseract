@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
 use std::net::SocketAddr;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// D1: fixed default, Settings-editable.
 pub const DEFAULT_PORT: u16 = 7414;
@@ -46,6 +46,18 @@ pub fn detect_tailscale_addr() -> Option<String> {
         // 100.64.0.0/10: first octet 100, second octet 64-127.
         (octets[0] == 100 && (64..=127).contains(&octets[1])).then(|| v4.to_string())
     })
+}
+
+/// v0.30.3: what the phone calls this desktop — the OS's own machine name (on Windows,
+/// Settings → System → About → "Device name"), never an address. `None` when the OS
+/// won't say, and the phone then falls back to "your desktop".
+pub(crate) fn desktop_name() -> Option<String> {
+    clean_desktop_name(sysinfo::System::host_name())
+}
+
+/// Trims, and treats an empty name as no name, so the phone never shows a blank line.
+pub(crate) fn clean_desktop_name(raw: Option<String>) -> Option<String> {
+    raw.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
 /// D4: first non-loopback, non-CGNAT private IPv4 — the LAN fallback address.
@@ -88,14 +100,14 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_string);
     let Some(token) = provided else {
-        return unauthorized();
+        return unauthorized(&app);
     };
 
     let device_id = {
         let state = app.state::<AppState>();
         let guard = state.db.lock().unwrap();
         let Some(conn) = guard.as_ref() else {
-            return unauthorized();
+            return unauthorized(&app);
         };
         match crate::pairing::device_for_token(conn, &token) {
             Ok(Some((id, last_seen))) => {
@@ -118,7 +130,7 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
             req.extensions_mut().insert(CallerDevice(id));
             next.run(req).await
         }
-        None => unauthorized(),
+        None => unauthorized(&app),
     }
 }
 
@@ -128,8 +140,25 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
 #[derive(Debug, Clone)]
 pub(crate) struct CallerDevice(pub String);
 
-fn unauthorized() -> Response {
-    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+/// v0.30.2: sent on every 401, naming the Vault that refused. Mirrored as
+/// `VAULT_ID_HEADER` in `packages/shared/src/api.ts`.
+pub(crate) const VAULT_ID_HEADER: &str = "x-tesseract-vault-id";
+
+/// v0.30.2: a 401 says *which* Vault refused, because the phone treats a 401 as
+/// "this device was revoked" and deletes its only credential — there is no recovery
+/// short of re-pairing. That is right when the Vault it paired with said no, and
+/// wrong when a *different* Vault is answering on the same address: after an
+/// uninstall wiped the config, FirstRun's "Use default" opens a new, empty Vault
+/// whose `devices` table knows nobody, and every paired phone threw away a token
+/// the real Vault still honoured. The id is not a secret — it is in the pairing QR
+/// and, with the LAN fallback on, in the mDNS TXT record.
+fn unauthorized(app: &AppHandle) -> Response {
+    let mut res = (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    let vault_id = crate::vault::read_config(app).and_then(|c| c.vault_id);
+    if let Some(value) = vault_id.and_then(|id| header::HeaderValue::from_str(&id).ok()) {
+        res.headers_mut().insert(VAULT_ID_HEADER, value);
+    }
+    res
 }
 
 fn router(app: AppHandle) -> Router {
@@ -302,6 +331,8 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
                 .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
         )
         .route("/devices/me/commands", get(handlers::device_commands))
+        // v0.30.3: the phone's Disconnect. Acts on the caller only, like the two above.
+        .route("/devices/me", axum::routing::delete(handlers::revoke_self))
         .layer(axum::extract::DefaultBodyLimit::max(210 * 1024 * 1024)) // ~200MB cap + headroom
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
@@ -344,6 +375,90 @@ pub fn choose_bind(allow_lan_fallback: bool, ts_addr: Option<&str>) -> Result<Bi
 /// advertisement follows it — announcing `_tesseract._tcp.local` to a network the
 /// server is not listening on would be disclosure with no upside.
 pub async fn start(app: &AppHandle) -> Result<(), String> {
+    let result = bind_and_serve(app).await;
+    // v0.30.2: every start records its outcome, so the pill can say "on, but not
+    // listening, and here is why" instead of rendering a switch that is lying.
+    let state = app.state::<AppState>();
+    *state.server_error.lock().unwrap() = result.as_ref().err().cloned();
+    let _ = app.emit(SERVER_STATUS_EVENT, ());
+    result
+}
+
+/// v0.30.2: fired whenever the listener's state may have changed. The frontend
+/// re-reads `server_status` on it.
+pub const SERVER_STATUS_EVENT: &str = "server-status";
+
+/// v0.30.2: the wait before retry `attempt` (0-based). Quick at first, because the
+/// common failure is Tailscale finishing its login a few seconds after ours, then
+/// settling at once a minute so a machine that is genuinely offline is not woken
+/// every few seconds for the rest of the day.
+pub(crate) fn retry_delay(attempt: u32) -> std::time::Duration {
+    const STEPS: [u64; 5] = [2, 5, 10, 30, 60];
+    std::time::Duration::from_secs(STEPS[(attempt as usize).min(STEPS.len() - 1)])
+}
+
+/// v0.30.2: start the server, and keep trying until it binds or Phone sync is
+/// switched off. Returns at once; the loop runs on the async runtime. A second call
+/// while one loop is alive is a no-op (`server_retrying`), so a toggle during a
+/// retry cannot stack loops.
+///
+/// Checks `server_enabled` from `config.json` on every pass rather than capturing
+/// it, because the user switching Phone sync off mid-retry is exactly the case
+/// where a captured `true` would bind a port they just closed.
+pub fn keep_trying(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    if app.state::<AppState>().server_retrying.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // RAII, per src-tauri/CLAUDE.md: a panic or early return must not leave the
+        // flag set, or no later loop would ever start.
+        struct Release(AppHandle);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.0.state::<AppState>().server_retrying.store(false, Ordering::SeqCst);
+            }
+        }
+        let _release = Release(app.clone());
+        let mut attempt = 0u32;
+        loop {
+            let enabled = crate::vault::read_config(&app).is_some_and(|c| c.server_enabled);
+            if !enabled || app.state::<AppState>().server_handle.lock().unwrap().is_some() {
+                return;
+            }
+            match start(&app).await {
+                Ok(()) => return,
+                Err(e) => eprintln!("[tesseract] phone sync could not start (attempt {}): {e}", attempt + 1),
+            }
+            tokio::time::sleep(retry_delay(attempt)).await;
+            attempt = attempt.saturating_add(1);
+        }
+    });
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerStatus {
+    /// The listener is bound and serving.
+    pub running: bool,
+    /// Why the last attempt failed, while it is still failing.
+    pub error: Option<String>,
+}
+
+/// v0.30.2: is anything actually listening? `serverEnabled` is what the user asked
+/// for; this is what happened.
+#[tauri::command]
+pub fn server_status(app: AppHandle) -> ServerStatus {
+    let state = app.state::<AppState>();
+    let running = state.server_handle.lock().unwrap().is_some();
+    ServerStatus {
+        running,
+        error: if running { None } else { state.server_error.lock().unwrap().clone() },
+    }
+}
+
+async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.server_handle.lock().unwrap().is_some() {
         return Ok(()); // already running
@@ -383,6 +498,8 @@ pub async fn stop(app: &AppHandle) {
     if let Some(handle) = state.server_handle.lock().unwrap().take() {
         handle.abort();
     }
+    *state.server_error.lock().unwrap() = None;
+    let _ = app.emit(SERVER_STATUS_EVENT, ());
     crate::pairing::stop_mdns(app);
     // v0.27: aborting the accept loop does not cancel the per-connection tasks hyper
     // already spawned, so a parked long-poll can outlive the listener by up to its
@@ -396,6 +513,36 @@ pub async fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.30.2: the header name is written twice — here and in the shared API
+    /// contract the phone reads. Drift is silent: the phone sees no header, falls back
+    /// to "every 401 is a revocation", and the bug this header exists for is back.
+    #[test]
+    fn v0_30_2_the_vault_id_header_matches_the_shared_contract() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let shared = std::fs::read_to_string(root.join("../../../packages/shared/src/api.ts")).unwrap();
+        let expected = format!("export const VAULT_ID_HEADER = '{VAULT_ID_HEADER}';");
+        assert!(shared.contains(&expected), "packages/shared/src/api.ts must declare {expected}");
+    }
+
+    /// v0.30.3: the phone shows this name in place of the desktop's IP, so it must never
+    /// be blank — an empty or whitespace name is no name, and the phone says "your desktop".
+    #[test]
+    fn v0_30_3_the_desktop_name_is_trimmed_and_never_blank() {
+        assert_eq!(clean_desktop_name(Some("  NIKHIL-PC \n".into())), Some("NIKHIL-PC".into()));
+        assert_eq!(clean_desktop_name(Some("   ".into())), None);
+        assert_eq!(clean_desktop_name(None), None);
+        assert!(desktop_name().is_some(), "this machine has a name, and sysinfo can read it");
+    }
+
+    /// v0.30.2: quick at first, then once a minute, and never a zero wait — a zero
+    /// would turn a machine with no Tailscale into a busy loop.
+    #[test]
+    fn v0_30_2_retry_backs_off_to_a_minute_and_stays_there() {
+        let secs: Vec<u64> = (0..7).map(|a| retry_delay(a).as_secs()).collect();
+        assert_eq!(secs, vec![2, 5, 10, 30, 60, 60, 60]);
+        assert_eq!(retry_delay(u32::MAX).as_secs(), 60);
+    }
 
     /// D14: the fallback on is v0.10's behaviour, unchanged — an upgrade must not
     /// quietly narrow what a working setup can reach.

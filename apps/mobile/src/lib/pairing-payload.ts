@@ -25,6 +25,8 @@ export interface StoredPairing {
   vaultId: string;
   token: string;
   deviceId: string;
+  /** v0.30.3: what Settings calls the desktop. `null` until a v0.30.3 desktop says. */
+  desktopName: string | null;
 }
 
 export function parsePairingPayload(raw: string): PairingPayload | null {
@@ -67,6 +69,9 @@ export function parseStoredPairing(raw: string | null): StoredPairing | null {
       vaultId: v.vaultId,
       token: v.token,
       deviceId: v.deviceId,
+      // Optional on purpose: every pairing stored before v0.30.3 lacks it, and a
+      // missing name must not un-pair a phone.
+      desktopName: typeof v.desktopName === 'string' && v.desktopName.trim() !== '' ? v.desktopName : null,
     };
   } catch {
     return null;
@@ -105,6 +110,25 @@ export function classifyProbe(status: number): ProbeResult {
  */
 export function isTerminalAuthFailure(status: number): boolean {
   return status === 401;
+}
+
+/**
+ * v0.30.2: did a *different* Vault refuse us?
+ *
+ * The desktop names itself on every 401 (`VAULT_ID_HEADER`). When that name is not
+ * the Vault this phone paired with, the 401 is not a revocation: the laptop is
+ * running some other Vault — typically a fresh one FirstRun made after an uninstall
+ * wiped its config — and the Vault that issued our token may come back. Deleting
+ * the credential then would force a re-pair against a Vault that never revoked us.
+ *
+ * A missing header (a desktop older than v0.30.2) keeps the old reading, so a real
+ * revocation on an old desktop still sends the user to re-pair.
+ */
+export function refusedByAnotherVault(
+  refusingVaultId: string | null,
+  pairedVaultId: string,
+): boolean {
+  return !!refusingVaultId && refusingVaultId !== pairedVaultId;
 }
 
 /** A failed `POST /pair`, flattened so this file needs nothing from `api/client`. */

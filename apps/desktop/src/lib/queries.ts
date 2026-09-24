@@ -660,3 +660,13 @@ export const useDevices = (enabled = true) =>
 /** The `serverEnabled` / `maxDevices` half of the pill's question. */
 export const useSettings = () =>
   useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+
+/** v0.30.2: is the listener actually up? Kept fresh by `SERVER_STATUS_EVENT` (App.tsx);
+ *  the slow poll is only a backstop for an event missed while the webview loaded. */
+export const useServerStatus = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["server-status"],
+    queryFn: api.getServerStatus,
+    enabled,
+    refetchInterval: 30_000,
+  });

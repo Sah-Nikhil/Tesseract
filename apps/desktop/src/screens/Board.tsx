@@ -37,6 +37,7 @@ import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import BookmarkCard from "../components/BookmarkCard";
 import TextPromptDialog from "../components/TextPromptDialog";
 import TrashCanvasDialog from "../components/TrashCanvasDialog";
+import { confirmAction } from "../lib/confirm";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -234,7 +235,7 @@ export default function Board({
   const deleteObject = useCallback(
     async (o: CanvasObject) => {
       // v0.8.5: recoverable for 15 days (ADR-0014) — Trash, not gone.
-      if (!window.confirm(`Move "${titleFor(o)}" to Trash?`)) return;
+      if (!(await confirmAction(`Move "${titleFor(o)}" to Trash?`, { okLabel: "Move to Trash" }))) return;
       await api.deleteObject(o.id);
       refresh();
       // v0.16 D5: `restore_object` is already the exact inverse (ADR-0014) — no

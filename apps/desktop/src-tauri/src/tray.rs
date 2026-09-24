@@ -470,6 +470,81 @@ pub fn self_heal_autostart(app: &AppHandle) {
 #[cfg(debug_assertions)]
 pub fn self_heal_autostart(_app: &AppHandle) {}
 
+/// v0.30.2 (ADR-0026 amendment): the file `installer-hooks.nsh` writes, beside the
+/// Vault pointer, when an uninstall deletes a login entry that was effectively on.
+///
+/// This constant, the one below and `handoff_is_fresh` are read only by the release
+/// build's `restore_autostart_after_reinstall` (D11 compiles it out of debug) and by
+/// the tests, hence the debug-only `dead_code` allowance on all three.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) const AUTOSTART_HANDOFF_FILE: &str = "autostart-on-reinstall";
+
+/// How long a hand-off stays good. A reinstall happens within minutes of its
+/// uninstall; a real uninstall leaves the marker behind with the pointer, and a
+/// reinstall weeks later should not quietly register itself at login on the strength
+/// of a claim that old.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) const AUTOSTART_HANDOFF_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Is a hand-off written at `written` still good at `now`? A timestamp in the future
+/// (the clock moved back since) counts as just written — the marker exists because an
+/// uninstall ran, and a clock change is not a reason to discard that.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) fn handoff_is_fresh(written: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(written).map_or(true, |age| age <= AUTOSTART_HANDOFF_MAX_AGE)
+}
+
+/// v0.30.2 (ADR-0026 amendment): put back the login entry an uninstall removed.
+///
+/// Tauri's uninstaller deletes the Run value on every non-update uninstall, including
+/// the "Uninstall before installing" the installer pre-selects on an upgrade. The
+/// uninstall hook records whether the entry was effectively on (Run value present and
+/// not disabled in Task Manager, `auto-launch`'s rule) in a one-shot marker; this reads
+/// it once.
+///
+/// Three guards keep it inside ADR-0026. It is **consumed on sight**, acted on or not,
+/// so it can fire at most once. It only **enables when the OS says off**, so it never
+/// overrides a registration that already exists. And it is **not a preference**: it
+/// records what the OS said at the one moment Tesseract's own code destroyed that
+/// state, never what the user last clicked.
+///
+/// D11: never in a dev build, which must not register itself — and must not eat the
+/// installed app's marker either, which is why the whole function is compiled out.
+#[cfg(not(debug_assertions))]
+pub fn restore_autostart_after_reinstall(app: &AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+
+    let Ok(dir) = crate::vault::breadcrumb_dir(app) else { return };
+    let marker = dir.join(AUTOSTART_HANDOFF_FILE);
+    let Ok(meta) = std::fs::metadata(&marker) else { return };
+    let fresh = meta
+        .modified()
+        .map(|written| handoff_is_fresh(written, std::time::SystemTime::now()))
+        .unwrap_or(false);
+    if let Err(e) = std::fs::remove_file(&marker) {
+        // Not removable means it would fire again next launch; refuse rather than
+        // risk re-registering against a later "off".
+        eprintln!("[tesseract] could not consume the autostart hand-off: {e}");
+        return;
+    }
+    if !fresh {
+        return;
+    }
+    let manager = app.autolaunch();
+    match manager.is_enabled() {
+        Ok(false) => match manager.enable() {
+            Ok(()) => eprintln!("[tesseract] launch at login restored after a reinstall"),
+            Err(e) => eprintln!("[tesseract] could not restore launch at login: {e}"),
+        },
+        Ok(true) => {}
+        Err(e) => eprintln!("[tesseract] could not read the autostart entry: {e}"),
+    }
+}
+
+#[cfg(debug_assertions)]
+pub fn restore_autostart_after_reinstall(_app: &AppHandle) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,7 +728,64 @@ mod tests {
         assert!(script.contains(r"CurrentVersion\Run"));
         assert!(script.contains("StartupApproved"));
         // The entry is keyed by productName; a rename there silently orphans the key.
+        // v0.30.2: the name is a define now (so the harness can retarget it), so pin
+        // the define itself, not merely that the word appears somewhere in the file.
         let product = conf["productName"].as_str().unwrap();
-        assert!(script.contains(product), "hook must delete the \"{product}\" value");
+        let define = format!("!define TESSERACT_AUTOSTART_NAME \"{product}\"");
+        assert!(script.contains(&define), "hook must declare {define}");
+    }
+
+    /// v0.30.2: guarded by the template's own condition. **Correction:** this test's
+    /// first doc comment said every in-app update ran this hook and switched launch-
+    /// at-login off. It never did — Tauri's installer skips the uninstaller entirely
+    /// under `/UPDATE`. The guard stays because the WiX-migration path does run the
+    /// uninstaller with `/UPDATE`, and the deletes must sit inside it, not after it.
+    #[test]
+    fn v0_30_2_an_update_does_not_remove_the_run_key() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = std::fs::read_to_string(root.join("installer-hooks.nsh")).unwrap();
+        let body = script.split("!macro NSIS_HOOK_POSTUNINSTALL").nth(1).expect("hook macro");
+        let guard = body.find("${If} $UpdateMode <> 1").expect("hook must skip updates");
+        let first_delete = body.find("DeleteRegValue").expect("hook deletes the entry");
+        let end = body.find("${EndIf}").expect("guard is closed");
+        assert!(guard < first_delete && body.rfind("DeleteRegValue").unwrap() < end);
+    }
+
+    /// v0.30.2 (ADR-0026 amendment): the uninstaller writes the hand-off and the app
+    /// reads it, in two languages. Drift is silent — the marker lands in one folder,
+    /// the app looks in another, and every reinstall loses launch-at-login again.
+    #[test]
+    fn v0_30_2_the_uninstaller_writes_the_handoff_where_the_app_reads_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = std::fs::read_to_string(root.join("installer-hooks.nsh")).unwrap();
+        let pre = script
+            .split("!macro NSIS_HOOK_PREUNINSTALL")
+            .nth(1)
+            .and_then(|s| s.split("!macroend").next())
+            .expect("the PREUNINSTALL hook exists");
+
+        // `crate::vault::breadcrumb_dir` is `data_dir()/{identifier}.vault`, and the
+        // hook spells the same folder as `%APPDATA%\${BUNDLEID}.vault`.
+        assert_eq!(crate::vault::pointer_dir_name("ID"), "ID.vault");
+        let written = format!(r"$5\${{BUNDLEID}}.vault\{AUTOSTART_HANDOFF_FILE}");
+        assert!(pre.contains(&written), "hook must write {written}");
+        assert!(pre.contains("ReadEnvStr $5 APPDATA"), "the folder must come from %APPDATA%");
+
+        // Only on a real uninstall: an update keeps the entry, so there is nothing to hand over.
+        let guard = pre.find("${If} $UpdateMode <> 1").expect("hook must skip updates");
+        assert!(guard < pre.find("FileOpen").expect("hook writes the marker"));
+    }
+
+    /// v0.30.2: a reinstall is minutes after its uninstall; a real uninstall's leftover
+    /// marker must not re-register the app at login when it comes back weeks later.
+    #[test]
+    fn v0_30_2_a_handoff_is_good_for_seven_days() {
+        use std::time::{Duration, SystemTime};
+        let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        assert!(handoff_is_fresh(written, written));
+        assert!(handoff_is_fresh(written, written + AUTOSTART_HANDOFF_MAX_AGE));
+        assert!(!handoff_is_fresh(written, written + AUTOSTART_HANDOFF_MAX_AGE + Duration::from_secs(1)));
+        // Clock moved back since the uninstall: still the marker of a real uninstall.
+        assert!(handoff_is_fresh(written, written - Duration::from_secs(60)));
     }
 }

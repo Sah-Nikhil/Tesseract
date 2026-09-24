@@ -435,12 +435,20 @@ const COMMANDS: Record<string, Handler> = {
 
   // --- Pairing + devices (v0.21 / v0.27) ---
   pairing_info: () => vault.PAIRING_INFO,
+  server_status: () => ({ running: true, error: null }),
   list_devices: () => devices,
   revoke_device: (a) => {
     devices = devices.map((d) =>
       d.id === a.id ? { ...d, revokedAt: vault.FIXED_NOW, connected: false } : d,
     );
     return null;
+  },
+  revoke_all_devices: () => {
+    const live = devices.filter((d) => d.revokedAt === null).length;
+    devices = devices.map((d) =>
+      d.revokedAt === null ? { ...d, revokedAt: vault.FIXED_NOW, connected: false } : d,
+    );
+    return live;
   },
   rename_device: (a) => {
     devices = devices.map((d) => (d.id === a.id ? { ...d, name: a.name as string } : d));

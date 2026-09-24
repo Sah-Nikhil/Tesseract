@@ -1530,6 +1530,10 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
       phone straight away and put it down.
 - [ ] **A notification appears and stays**, on a silent channel, naming what is being
       worked on and how many are behind it. Tapping its body opens the app.
+      *2026-09-24: this could not pass on any Android 13+ phone before v0.30.3, because
+      the app never asked for the notification permission (§ v0.30.3, Notifications).
+      With the permission granted by hand it did appear: "Transcribing · Transcribing a
+      voice memo".*
 - [ ] **Come back after a while: the transcripts have landed.** This is the whole
       phase. Before it, locking the screen restarted the current memo from zero every
       time and four memos never finished.
@@ -1674,3 +1678,107 @@ Whether any *other* `Surface` renders differently now. Every surface in the app 
 the same gradient wrapper, and it takes a `className` for the first time here. The four
 screens above are the ones that pass one; the rest pass none and should be pixel-identical.
 If something unrelated shifts, that wrapper is the first place to look.
+
+## v0.30.2 — The phone keeps its pairing through a desktop reinstall
+
+Needs this APK and a v0.30.2 desktop. The rule: only the Vault the phone paired with can
+revoke it.
+
+> **Run 1, 2026-09-24 (by Claude, at the user's request), Nothing Phone (3a) Pro, Android 16.**
+> The phone app was a debug-signed **"Tesseract Test"** build of this branch
+> (`com.v3sper.tesseract.test`, OTA updates off), built in a scratch WSL clone and installed
+> *alongside* the real app, which was never touched. The desktop was the `TesseractTest`
+> release exe run straight from `target\release` (never installed) on **port 7415**, so the
+> real Tesseract kept 7414 and stayed running. The user scanned each QR; everything else was
+> ADB (`uiautomator dump`, `screencap`, `am force-stop` + launch) and the desktop's debug
+> port. The run **found the gray-screen bug** (`KNOWN_ISSUES.md` § v0.30.2), which was then
+> fixed, rebuilt and re-verified on the same phone.
+
+- [x] **Another Vault on the same address does not unpair the phone.** Pair with Vault A.
+      On the desktop, open a new, empty Vault B (move A's config aside), turn Phone sync on.
+      The phone reports the desktop as unreachable and stays paired, with no redirect to the
+      pairing screen. Reopen A: the phone syncs again with no re-pair. *Run 1: cold-started
+      against B, stayed paired after 60 s; back on A, its old token reached A.*
+- [x] **A real revocation still unpairs.** From Vault A's Settings, revoke the phone. The
+      phone goes to the pairing screen with the "revoked" reason. *Run 1: unpaired on the
+      first build but **without** the banner. That was the gray-screen bug's second symptom.
+      On the fix build, a revoke while the app was open landed on pairing with the banner.*
+- [x] **A re-minted id is adopted.** Pair, then on the desktop delete both `%APPDATA%` config
+      folders and pick the same Vault folder in first-run setup without a mirror present
+      (a Vault last opened by a build before v0.30.2). The phone keeps syncing. Then revoke
+      it: it still goes to the pairing screen, which shows it adopted the new id.
+- [x] **Updating the APK keeps the pairing.** Install this APK over the previous one (same
+      signing key). The phone opens paired and syncs. *Run 1: `adb install -r` of the same
+      build, and later the fix build over it.*
+- [x] **After scanning, the app shows Stream, not a gray screen, with nothing touched.**
+      *Added in run 1.* It was gray (`#303030`) until restart on the first build, and shows
+      Stream on the fix build.
+- [x] **Re-scanning from the revoked screen also lands on Stream.** *Run 1: not confirmed at
+      first (no scan reached the desktop in the window); confirmed in v0.30.3's run, three
+      times, from both the revoked and the "Disconnected" screens.*
+
+## v0.30.3 — Disconnect from either side (mobile)
+
+> **Run 1, 2026-09-24 (by Claude, with the user scanning):** the same setup as v0.30.2 run 1:
+> "Tesseract Test" (a debug-signed build of this branch, OTA off) beside the real app, the
+> TesseractTest desktop exe on port 7415, and taps driven over ADB from UI Automator bounds.
+> Two bugs were found and fixed during the run, each confirmed on a rebuilt APK:
+> **the confirmation Sheet never opened** (it was kept mounted and toggled, where every other
+> Sheet in the app mounts only while open), and **the section showed the desktop's IP**,
+> replaced at the user's request by the desktop's machine name.
+
+- [x] **Settings → Desktop names the desktop, not its address.** "Paired with
+      KA3R0X-LEGION". A phone paired *before* the name existed learned it on its next
+      `/health` probe after the APK was installed over it, with no re-pair.
+- [x] **Disconnect with the desktop up.** The sheet says it unpairs and notes stay. After
+      Disconnect, the phone lands on pairing with "Disconnected from your desktop. Your notes
+      are still on this phone.", not the revoked sentence, and the desktop lists it revoked.
+- [x] **Disconnect with the desktop down.** The phone says it couldn't reach the desktop and
+      names the consequence (still listed, still counts toward the limit). It offers
+      Cancel / Try again / Forget on this phone only. After Forget, the banner shows, the
+      desktop still lists the phone live, and the desktop's Disconnect clears it.
+- [x] **Every re-pair from a disconnected or revoked screen lands on Stream** (v0.30.2's
+      gray-screen fix, three more times).
+- [ ] **Unsynced changes are named before disconnecting, with Sync first.** *Not run: the test
+      Vault had nothing waiting to push, so the count never appeared.*
+- [ ] **Minor, not fixed:** straight after a re-pair, the Stream header kept the previous
+      session's "Sync failed" until the next sync (≤ 60 s, or a relaunch). The pairing itself
+      was healthy.
+
+### Notifications (asking for the permission, and the recording card)
+
+Found while testing the queue's notification (`KNOWN_ISSUES.md` § v0.30.3). Start from a
+phone where the app's notification permission is **not** granted. On a test install:
+`adb shell pm revoke <pkg> android.permission.POST_NOTIFICATIONS` then
+`adb shell pm clear-permission-flags <pkg> android.permission.POST_NOTIFICATIONS user-set user-fixed`.
+
+> **Run 1, 2026-09-24 (by Claude, on the Android 16 test phone, test app `com.v3sper.tesseract.test`):**
+> everything below passed except the two lines still open. Two failures during the run were
+> the harness, not the app: a notification filter that matched another app's record, and a
+> stray tap on Settings by the user mid-script (replayed twice, clean both times). A check
+> that saw "2 recording records" after stop was Android's own auto-group summary
+> (`AUTOGROUP_SUMMARY`, made while recording and transcribing were both up); the shade
+> showed nothing and it went on its own.
+
+- [x] **The first mic press shows Android's Allow / Don't allow popup**, and recording starts
+      after it is answered, **whichever answer**.
+- [x] **Don't allow, then press the mic again: the popup comes back.** After a second refusal
+      Android stops showing it, and recording still starts at once.
+- [x] **Settings → Transcription queue says "Notifications are off" with Allow.** Once Android
+      has stopped showing the popup, Allow opens the app's system settings page. Turning
+      notifications on there and coming back clears the row within about 4 s.
+- [x] **Downloading Whisper asks too** (with the model removed first, and the permission not
+      granted).
+- [x] **With the permission granted, recording shows "Recording a voice memo"**, not a blank
+      card, and **the card is gone once the recording stops** (keep and discard both).
+      *Seen: "Recording a voice memo · Tap to return to Tesseract · 00:04", on the
+      Recording channel; gone after Finish. Discard was not run separately. The card's text
+      is grey on grey, which is audio-studio's own layout, not ours.*
+      `adb shell dumpsys activity services <pkg>` no longer lists `AudioRecordingService`.
+- [x] **The queue's "Transcribing" notification shows while a memo transcribes** and goes
+      when the queue drains. This is v0.26 § 1's second line, which could not pass on any
+      Android 13+ phone before this fix.
+- [ ] **With the permission denied, recording still works with the screen off.** The
+      recording service outliving the recording in that case is a known open item. *Not run:
+      the leak itself was seen (`AudioRecordingService` still listed after stop, nothing in
+      the shade), the screen-off recording was not.*

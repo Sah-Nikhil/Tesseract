@@ -88,6 +88,14 @@ export interface ConflictResponse {
 
 // --- GET /health (D6a) ---
 
+/**
+ * v0.30.2: every 401 from the desktop carries the refusing Vault's id in this
+ * header. A 401 from a *different* Vault than the one this phone paired with is not
+ * a revocation — it is another Vault on the same address — and must not delete the
+ * stored credential. Mirrors `server::VAULT_ID_HEADER` in the Rust core.
+ */
+export const VAULT_ID_HEADER = 'x-tesseract-vault-id';
+
 export interface HealthResponse {
   ok: boolean;
   vaultId: string;
@@ -104,6 +112,9 @@ export interface HealthResponse {
   // closed; treating "I don't know" as "encrypted" would open it silently on exactly
   // the builds that can't answer.
   lanFallbackEnabled?: boolean;
+  /** v0.30.3: the desktop's machine name. A phone paired before v0.30.3 learns it
+   *  here on its next probe. Absent from older desktops. */
+  desktopName?: string | null;
 }
 
 // --- GET /search?q=&limit= (v0.25, ADR-0037) ---
@@ -155,6 +166,9 @@ export interface PairResponse {
   token: string;
   deviceId: string;
   vaultId: string;
+  /** v0.30.3: the desktop's machine name, shown on the phone instead of its IP.
+   *  Absent from desktops older than v0.30.3, or when the OS won't say. */
+  desktopName?: string | null;
 }
 
 // What each failure means, because the pairing screen must say which happened:

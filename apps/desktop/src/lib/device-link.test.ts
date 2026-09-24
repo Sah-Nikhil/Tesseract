@@ -7,6 +7,8 @@ import {
   deriveDeviceLink,
   deviceLink,
   formatAgo,
+  visibleDeviceIds,
+  withStop,
 } from "./device-link";
 
 const NOW = 1_000_000_000;
@@ -89,6 +91,61 @@ describe("v0_27 deviceLink", () => {
     // hour of nothing happening, which is not a thing to warn about.
     const idle = phone({ connected: true, lastSyncAt: NOW - STALE_AFTER_MS * 5 });
     expect(deviceLink(idle, NOW)).toBe("ok");
+  });
+});
+
+describe("v0_30_3 the list holds at most maxDevices rows", () => {
+  const live = (id: string) => phone({ id, revokedAt: null });
+  const gone = (id: string, at: number) => phone({ id, revokedAt: at });
+
+  it("the user's example: limit 2, one live and one disconnected both show", () => {
+    expect([...visibleDeviceIds([live("a"), gone("x", 5)], 2)].sort()).toEqual(["a", "x"]);
+  });
+
+  it("pairing a second phone makes the disconnected row fade", () => {
+    expect([...visibleDeviceIds([live("a"), live("b"), gone("x", 5)], 2)].sort()).toEqual(["a", "b"]);
+  });
+
+  it("disconnected rows fill the room newest first", () => {
+    const ids = visibleDeviceIds([gone("old", 1), gone("new", 9), gone("mid", 5)], 2);
+    expect([...ids].sort()).toEqual(["mid", "new"]);
+  });
+
+  it("live rows always show, even past a limit that was lowered under them", () => {
+    const ids = visibleDeviceIds([live("a"), live("b"), live("c"), gone("x", 5)], 1);
+    expect([...ids].sort()).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("v0_30_2 a listener that failed to start", () => {
+  it("outranks every device state, because no phone can reach it", () => {
+    const s = deriveDeviceLink({
+      serverEnabled: true,
+      listening: false,
+      devices: [phone({ connected: true })],
+      now: NOW,
+    });
+    expect(s.link).toBe("down");
+    expect(s.label).toBe("Phone sync can't start");
+    expect(s.tone).toBe("destructive");
+  });
+
+  it("still says off when the user switched it off", () => {
+    const s = deriveDeviceLink({ serverEnabled: false, listening: false, devices: [], now: NOW });
+    expect(s.link).toBe("off");
+  });
+
+  it("punctuates an OS error before a sentence follows it, and never twice", () => {
+    expect(withStop("failed to bind 1.2.3.4:7414: in use (os error 10048)")).toBe(
+      "failed to bind 1.2.3.4:7414: in use (os error 10048).",
+    );
+    expect(withStop("No Tailscale address was detected.")).toBe("No Tailscale address was detected.");
+    expect(withStop("trailing space  ")).toBe("trailing space.");
+  });
+
+  it("treats an unknown status as listening, so a slow query never paints red", () => {
+    const s = deriveDeviceLink({ serverEnabled: true, devices: [phone()], now: NOW });
+    expect(s.link).toBe("ok");
   });
 });
 

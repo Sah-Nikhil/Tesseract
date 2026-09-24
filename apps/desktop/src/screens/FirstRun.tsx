@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { ArrowLeft, FolderOpen, HardDrive, Sparkles } from "lucide-react";
 import { useChooseVault } from "../lib/queries";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import * as api from "../lib/api";
-import { supportsCloseToTray } from "../lib/platform";
+import { isDevBuild, supportsCloseToTray } from "../lib/platform";
 import {
   Empty,
   EmptyContent,
@@ -33,7 +34,14 @@ export default function FirstRun() {
   // in Settings → Phone sync, and nobody visits Settings to solve a problem they
   // don't know they have. First run is the one moment the user is already making
   // setup decisions. Windows-only, like the Settings row (D17).
+  //
+  // v0.30.2: the switch now means "Tesseract is always running", which is what its
+  // own justification — your phone can only sync while it's running — was always
+  // arguing for. Closing to the tray alone keeps it alive only until the next
+  // reboot. On, it registers launch at login, starts hidden in the tray, and closes
+  // to the tray. The three stay separate switches in Settings → Staying open.
   const [keepRunning, setKeepRunning] = useState(false);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
 
   const pickVaultFolder = async () => {
     const dir = await open({ directory: true, multiple: false });
@@ -54,7 +62,22 @@ export default function FirstRun() {
     setStep("ai");
   };
 
-  const finish = (aiDir: string | null) => {
+  const finish = async (aiDir: string | null) => {
+    // Registered before the Vault is created, not in `onSuccess`: FirstRun unmounts
+    // the moment `choose_vault` succeeds and App's <Toaster> is not mounted yet, so a
+    // failure reported afterwards would reach nobody. Failing here sends the user
+    // back to the switch with the reason. Never in a dev build (D11) — the entry
+    // would point at `target\debug\desktop.exe`.
+    if (supportsCloseToTray && keepRunning && !isDevBuild) {
+      try {
+        await enableAutostart();
+        setAutostartError(null);
+      } catch (e) {
+        setAutostartError(String(e));
+        setStep("vault");
+        return;
+      }
+    }
     chooseVault.mutate(
       { path: vaultPath, aiDir },
       {
@@ -74,6 +97,9 @@ export default function FirstRun() {
           if (supportsCloseToTray) {
             void api.updateSettings({
               closeToTray: keepRunning,
+              // Consulted only on a `--minimized` launch, i.e. the login entry
+              // registered above — inert wherever autostart is off.
+              startMinimized: keepRunning,
               closeToTrayPromptShown: true,
             });
           }
@@ -86,7 +112,7 @@ export default function FirstRun() {
     setAiBusy(true);
     try {
       const dir = await open({ directory: true, multiple: false });
-      if (typeof dir === "string") finish(dir);
+      if (typeof dir === "string") await finish(dir);
     } finally {
       setAiBusy(false);
     }
@@ -95,7 +121,7 @@ export default function FirstRun() {
   const pickVaultAiFolder = async () => {
     if (!vaultPath) return;
     const dir = await join(vaultPath, "ai");
-    finish(dir);
+    await finish(dir);
   };
 
   if (step === "vault") {
@@ -137,13 +163,20 @@ export default function FirstRun() {
                   className="mt-0.5 shrink-0"
                 />
                 <span>
-                  Keep Tesseract running in the tray when I close the window
+                  Keep Tesseract always running
                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Closing the window would otherwise quit the app, and your phone can only
-                    sync while it's running. You can change this later in Settings.
+                    Starts when you log in and stays in the system tray when you close the
+                    window, so your phone can sync any time. You can change each part later
+                    in Settings.
                   </span>
                 </span>
               </label>
+            )}
+            {autostartError && (
+              <p className="mt-2 mb-0 text-left text-sm text-destructive">
+                Couldn&apos;t set Tesseract to start when you log in: {autostartError}. Turn
+                the switch off to continue without it.
+              </p>
             )}
             {/* v0.24.11: said here because this is the last moment before the app has
                 a Vault worth reading, and the alternative is saying nothing at all —
@@ -189,7 +222,7 @@ export default function FirstRun() {
         <EmptyContent>
           <div className="flex w-full flex-col gap-2">
             <Button
-              onClick={() => finish(null)}
+              onClick={() => void finish(null)}
               disabled={chooseVault.isPending}
               className="justify-start"
             >
