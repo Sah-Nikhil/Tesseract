@@ -1,112 +1,160 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code in this repository.
 
 Always use the /homonid skill in every chat of this repository (for all responses).
 
-## What this repository is
+## What this is
 
-Tesseract: a personal knowledge system (note-taking + infinite canvas + filing system + knowledge graph, "digital brain"). Single-user Vaults, no collaboration. `CONTEXT.md`, `docs/adr/` and `IMPLEMENTATION_PLAN.md` were written first and remain canonical; the repo is no longer documentation-only.
+Tesseract is a personal knowledge system: notes, an infinite canvas, a filing system and a
+knowledge graph in one app. One user per Vault, no collaboration. The desktop app (Tauri +
+React + Rust) is also the server; the Android app (Expo) pairs with it and is mainly for
+capture.
 
-**Where the build is up to lives in `ROADMAP.md`** — one checkbox section per version, newest last. Read its last two or three sections at the start of a session. Do not restate that history in this file: it grows every release, and this file is loaded into every conversation in the repo.
+`CONTEXT.md`, `docs/adr/` and `IMPLEMENTATION_PLAN.md` were written first and are the source
+of truth.
 
-**There are two version counters and they are deliberately different.** A **working-tree version** (v0.24.9, v0.24.10, v0.25, …) is what `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md` and `docs/records/mobile_test.md` mean — the build-plan phase. A **release version** (**0.12.4** today; 0.12.1 is the newest published) is what ships: `apps/desktop/package.json`, `tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `releases/`, all synced by `bun run bump`. They advance independently, so `v0.6` means "Relationships & Knowledge Graph" in `ROADMAP.md` and "the build a user installed" in `releases/`. Never infer one from the other, and never `bun run bump` to a working-tree number — see `docs/ops/releases-master.md` § The two counters.
+## Where things stand
 
-## In flight right now
+- Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
+  two or three sections at the start of a session. Don't copy that history into this file.
+- What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
+- As of 2026-09-24: newest phase **v0.30.4**; newest release **0.12.4** (built locally, not
+  published); newest published release **0.12.1**. Planned but unbuilt: v0.17.1, v0.21.5,
+  v0.22, v0.23, v0.29.
 
-**Rewritten 2026-09-24** by the docs sync, against the code at `740675f`. This section had
-described release 0.11.0 for five releases after it stopped being the newest.
+**Two version numbers — don't mix them up.**
 
-- **Newest working-tree phase: v0.30.4** (Settings says less, both apps line up).
-- **Newest release: 0.12.4** (`7df80bd`, 2026-09-23), cut locally and **neither tagged nor
-  published**. So is 0.12.3 (`96c7855`). **The newest published release is 0.12.1**
-  (`v0.12.1`, GitHub "Latest", 2026-09-22), which means an installed copy that updates
-  itself stops there.
-- **Committed and in no release at all:** v0.30.2 (the Vault survives a reinstall), v0.30.3
-  (disconnect from either side) and v0.30.4.
-- **Planned in full and unbuilt:** v0.17.1, v0.21.5, v0.22, v0.23 and **v0.29** (the
-  hand-off). `WHATS_LEFT.md` has the audit.
+- **Phase number** (v0.30.4, also called the *working-tree version*): a step in the build
+  plan. Used by `ROADMAP.md`, `docs/plans/` and `docs/records/`.
+- **Release number** (0.12.4): what ships. Lives in `apps/desktop/package.json`,
+  `tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json` and `releases/`, and
+  changes only through `bun run bump`.
+- They are unrelated: release 0.9.0 contains phase v0.25. **Never `bun run bump` to a phase
+  number.** Which release contains which phases: `docs/ops/releases-master.md`.
 
-What is outstanding beyond those five plans is **verification**, in the next section. Delete a
-line there only when its section in `docs/records/user_test.md` or
-`docs/records/mobile_test.md` is worked through.
+## Checking that things work is the main risk
 
-## Verification is the standing risk here
+- **Tests prove arithmetic, not that a feature works.** Box layout passed a green suite four
+  times while still wrong on screen. Always say what you checked and what you didn't.
+- A feature counts as checked only when its section in `docs/records/user_test.md` (desktop)
+  or `docs/records/mobile_test.md` (phone) has been worked through. Add a section there for
+  each version. Daily use doesn't count: it only exercises what you happen to use.
+- Current state (details in `WHATS_LEFT.md`, "First: check what's already built"):
+  - The real phone runs release 0.12.3, so the mobile phases up to v0.28 launch and draw.
+    Their checklists (v0.24.5–v0.26, v0.28) are not worked through, and nobody has watched a
+    memo transcribe with the screen off.
+  - v0.30.2 and v0.30.3 were checked on test builds of both apps. v0.30.1 and v0.30.4 have
+    never been on a phone.
+  - Desktop: v0.28 ran end to end on a copy of the real Vault. v0.30 and v0.30.4 were checked
+    only in the browser mock (layout, not behaviour). v0.24.7, v0.24.9, v0.24.11, v0.24.12,
+    v0.24.13 and v0.27 have no check recorded.
+  - There is no Android emulator in CI, and the phone's database, network and sync code has
+    no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
+- **Before touching phone pairing (ADR-0032):** tokens are stored hashed, which protects the
+  database file, not the network. The local-Wi-Fi fallback is unencrypted while
+  `allowLanFallback` is on (off by default since v0.24.11, `vault.rs:281`); v0.22 fixes that.
+  **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
 
-- **The verification waterline has split by device, and neither half is "checked".** Rewritten 2026-09-24; until then this line said nine releases sat above release 0.9.0 with not one of them seen.
-  - **Phone: release 0.12.3 runs on the real phone.** It was walked screen by screen over ADB on 2026-09-24 as the audit behind v0.30.4 (ROADMAP § v0.30.4). So the six mobile phases that used to be stacked unseen in one APK (v0.24.5, v0.24.6, v0.24.8, v0.24.10, v0.24.12, v0.26) launch and draw on hardware, and a dead launch is no longer the open risk. **That audit looked at clutter and alignment, not at those phases' claims**: `mobile_test.md` §§ v0.24.5 through v0.26 and § v0.28 are still unticked, and v0.26's one load-bearing claim, that a memo transcribes with the screen off, has not been watched.
-  - **Phone test builds:** `mobile_test.md` §§ v0.30.2 and v0.30.3 were worked on 2026-09-24 on a debug-signed "Tesseract Test" build (`com.v3sper.tesseract.test`) installed beside the real app. That run also saw v0.26's "Transcribing" notification, which no Android 13+ phone could show before v0.30.3 asked for the permission. **Never on a phone:** v0.30.1 (its fix is in 0.12.4's APK, which nothing records being installed) and v0.30.4.
-  - **Desktop:** v0.28 ran end to end on a dev build against an online-backup copy of the live Vault (2026-09-21). v0.30.2 and v0.30.3 ran on a release exe under a `TesseractTest` identity, driven over WebView2's debug port (83 checks on 2026-09-23, then 17 + 23 on 2026-09-24). v0.30 and v0.30.4 were checked in the browser mock only, which settles layout and nothing behind it. `user_test.md` §§ v0.24.7, v0.24.9, v0.24.11, v0.24.12, v0.24.13 and v0.27 carry no run record at all.
-  - (Two counters. Release 0.9.0 contains working-tree v0.25; release 0.12.3 contains up to v0.28.3.)
-- **Release → working-tree map, for reading `docs/records/KNOWN_ISSUES.md` against `releases/`:** 0.6.0 = ≤v0.20.6 · 0.7.0 = +v0.20.7/v0.20.8/v0.21/v0.21.1 · 0.8.0 = +v0.21.2–v0.21.4, the tag-search fix, v0.24 · 0.8.1 = +v0.24.1 · 0.8.2 = +v0.24.2 · 0.8.3 = +v0.24.3, the Alt+1..6 rebind, the Search restyle, the OTA fix · 0.9.0 = +v0.25, v0.24.4 · 0.9.1 = +v0.24.5 · 0.9.2 = +v0.24.6 and the doc-accuracy pass · 0.9.3 = +v0.24.7 (desktop box layout; **mobile content identical to 0.9.2**) · 0.9.4 = +v0.24.8, v0.24.9, v0.24.10 (`aa7b119`) · 0.9.5 = +v0.24.11, v0.24.12, v0.24.13 **on the desktop only** (2026-08-25; its APK is `dc1ef79`, not rebuilt for v0.24.13, so its mobile content is v0.24.12) · 0.10.0 = +v0.27 and the first half of v0.27.1 — **bumped and pushed but never tagged**, because `--all`'s first run died in the local build (`powershell` 5.1 vs `pwsh`); there is no `releases/v0.10.0/` · 0.10.1 = + the rest of v0.27.1 · 0.11.0 = +v0.26 (`7e8a9b8`, 2026-09-15) · 0.12.0 = +v0.28 and the visual tests (`1af1324`) · 0.12.1 = +v0.28.1 (`1c01c7b`) · 0.12.2 = +v0.28.2, cut by hand with its version bump folded into `11f1f32` (no release commit, no tag) · 0.12.3 = +v0.28.3 (`96c7855`) · **0.12.4 = +v0.30, v0.30.1** (`7df80bd`, 2026-09-23) · v0.30.2, v0.30.3 and v0.30.4 are in no release yet. **Published (tag on `origin` and a GitHub Release): 0.10.1, 0.11.0, 0.12.0, 0.12.1.** 0.12.2, 0.12.3 and 0.12.4 are local cuts, like the 0.9.1–0.9.5 gap, which was never published and never will be. **Most local artifacts are gone too**: on 2026-09-24 `releases/` held only `v0.11.0/`, `v0.12.3/` and `v0.12.4/`.
-- **Below the waterline means "used", not "checked".** No phase was ever worked through against `docs/records/user_test.md` / `docs/records/mobile_test.md` section by section — the builds were daily-driven, which exercises what a person happens to use and nothing else. So `docs/records/KNOWN_ISSUES.md`'s per-feature 🔍 rows still stand even for shipped phases: a backfill, a failure path or a screen that never came up in normal use is exactly as unverified as it was. What daily driving does settle is that the app launches, syncs and holds together. Don't upgrade a 🔍 row to verified on release history alone.
-- **v0.21 rewrote how a phone authenticates (ADR-0032).** It has since paired on real hardware (release 0.7.0 onward), so the happy path is settled. **Revocation from both sides was exercised on a test phone on 2026-09-24** (`mobile_test.md` §§ v0.30.2, v0.30.3: a revoke lands the phone on the pairing screen with its reason, and the phone's own Disconnect revokes it on the desktop). The refusal paths, such as the device limit turning a new phone away, have not been run on a phone. The QR carries a short-lived single-use Pairing Code instead of a token; a phone is a revocable `devices` row; `POST /pair` is the app's only unauthenticated route and blocks on a desktop approval dialog. Two things to hold onto before touching it: **hashing the tokens protects the database, not the wire** — the local-network fallback is still cleartext while `allowLanFallback` is on, which is v0.22's job, and v0.25 already refuses to send a search query over it. **It is no longer the default** — v0.24.11 flipped `default_allow_lan_fallback()` to `false` (`vault.rs:281`), and an existing `config.json` is unaffected because `write_config` spells every field out, so `#[serde(default)]` fires only for a missing one. Corrected 2026-09-15; this line still said "(default)" — and **every auth lookup must filter `revoked_at IS NULL`**, because a query that forgets silently re-authenticates every device ever revoked.
-- **A green suite has certified a wrong feature four times** — box layout took v0.18.4, v0.19, v0.19.1 and then v0.24.7 (ADR-0023's Revisions), and v0.24.7's arithmetic was right and still reached nobody, because nothing re-lays out a stored box until v0.24.9's one-time pass. Tests here settle arithmetic, not judgement. v0.24.7 is the first of the four that *is* arithmetic, and it only counts because its test was **proven non-vacuous**: every existing box test was written in terms of `nominal_card_h` and therefore agreed with it by construction, so the new one spells the real card heights out from the CSS and was checked to fail against the old budget. State plainly what you verified and what you did not.
-- `docs/records/user_test.md` is the desktop manual checklist, `docs/records/mobile_test.md` the mobile one — add a section per version; that is where a claim actually gets settled.
-- **Android runs on real hardware through release 0.12.3** (see the waterline above). **The newest APK is 0.12.4's** (`releases/v0.12.4/Tesseract_0.12.4_android.apk`, 2026-09-23, built through the WSL path that v0.28.3 extracted; that path has now produced two APKs). APKs are published only with a GitHub Release, so the newest one a phone can download is 0.12.1's. There is still no emulator in CI, and `apps/mobile`'s DB/API/sync layers remain outside the jest suite by policy, so "it ran" is always a human or an ADB run saying so, never a green check.
+## Documents
 
-## Document architecture
+The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`,
+`IMPLEMENTATION_PLAN.md`, `WHATS_LEFT.md` — plus four dated research notes (`JEV_*.md`,
+`LAYA_RESEARCH.md`) that decide nothing. Everything else is under `docs/`:
 
-**The repo root holds six project markdown files** (2026-09-15 reorganization,
-2026-09-17 addition): `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`,
-`IMPLEMENTATION_PLAN.md` and **`WHATS_LEFT.md`** — the audited list of what is unbuilt,
-half-built and unverified, which lived at `docs/plans/OPEN.md` for two days and is at the
-root because it answers the question people arrive with. **Four research notes sit beside
-them** (added 2026-09-22 in `4cbff20`, so this line's old "and nothing else" is no longer
-true): `JEV_RESEARCH.md`, `LAYA_RESEARCH.md`, `JEV_VS_LAYA.md` and `JEV_VS_LAYA_TESSERACT.md`,
-on whether either of two classifier models (Jev, hosted; Laya, open weights) could take over
-tagging, transcription or box creation. They are dated snapshots, not canonical, and settle nothing an ADR has not.
-Everything else lives under `docs/`, in five directories:
-
-| Directory | Holds | Nature |
+| Folder | Holds | Treat as |
 |---|---|---|
-| `docs/adr/` | numbered ADRs | canonical — a settled decision |
-| `docs/plans/` | one plan per version, plus the version-agnostic standalone plans | canonical — the "how" for a phase. **`WHATS_LEFT.md` at the root says which of them have code behind them** |
-| `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | append-only working records; a claim gets settled here |
-| `docs/ops/` | `releases-master.md`, `release-flow.md`, `git-release.md`, `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md`, `visual-tests.md` | operational — how to build, run, release, and what the suite covers |
-| `docs/digest/` | nine short reading copies of the above | **not canonical**; when a digest and its source disagree, the source wins |
+| `docs/adr/` | numbered decisions | settled — read, don't re-decide |
+| `docs/plans/` | one build plan per version, plus six standalone plans | the "how" for a phase |
+| `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
+| `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
+| `docs/digest/` | short summaries of everything above | not the source; the source wins |
 
-The four document layers, and how they relate:
-
-- **`CONTEXT.md`** — the domain language. Defines every term (Object, Canvas, Inbox, Collection, Primary Collection, Pinning, Placement, Sync, Insights, Capture Stream, Vault, ...) with explicit "avoid" synonyms. Use these terms exactly; they resolve real ambiguities (e.g. Sync mutates, Insights only suggests; a Folder and a Canvas box are both renderings of a Collection).
-- **`docs/adr/`** — **43 written ADRs** (numbered 0001–0046; 0021, 0033 and 0034 are reserved and unwritten — count corrected 2026-09-22, it had said 39) settling architectural tradeoffs (atomicity boundary, pinning, sync/insights split, fixed Object Type enum, Tauri + thin Rust core, Expo mobile, SQLite everywhere, no Docker, laptop-only backend for v1, trash with tombstones, one generated palette, auto-update, macOS CI build, Custom Canvas, cached link previews, ...). Recent ones, one line each: **0022** link previews are cached, not embedded · **0023** a box owns its layout, placement ≠ pinning · **0024** filing is not pinning · **0025** a model slot owns its process, not a port · **0026** OS state lives in the OS, app behaviour in config (amended v0.30.2: an uninstall may hand launch-at-login across a reinstall, as a one-shot marker, never a field) · **0027** a deleted capture leaves a Deletion Marker · **0028** the mobile pull cursor is not the edit clock · **0029** an unaimed card lands under the content · **0030** a failed job says why, unprompted · **0031** a Collection stamps its name as a Tag · **0032** the pairing code is not the token · **0036** one warm light (the mobile surface system) · **0037** the phone sends a query, not a corpus (built in v0.25) · **0039** a preview is fetched from the desktop's position (v0.24.11 — the link-preview fetcher refuses any address the requester could not have reached itself, on every redirect hop; amends 0022, which only ever asked about *rendering* a preview and never about who supplies the URL) · **0040** one mark, one generator (v0.24.12 — `brand/geometry.ts` becomes the only place the mark's path data exists and `bun run brand` writes every icon in the repo; extends 0017 from colour to shape, and sits under 0036, which is why the icon's gradient is warm rather than the silver it replaced) · **0041** the phone keeps working with the screen off (v0.26 — an Android foreground service, deliberately with no headless JS, so the existing JS queue keeps draining with the screen off; applies 0030's "a failed job says why, unprompted" to the phone's own pipeline by citation rather than re-derivation, and makes the queue's order visible and draggable without changing what that order is) · **0035** a tag you wrote outranks similarity; a drag outranks a tag (built v0.21.4, **written 2026-09-15** by the plan/ADR audit — the three-way precedence order that ADR-0024 and ADR-0031 each describe one edge of; amends 0031, because un-filing now drops that Collection's stamp) · **0042** the phone reports itself, and holds the channel (v0.27 — `devices.last_seen_at` witnesses that a phone *spoke*, never what it said, so the phone volunteers its own sync state and parks a long-poll that is both the presence signal and the desktop's only way to ask for anything; extends 0032, and is sequenced *under* 0033, which is why the channel is a blocking GET and not a WebSocket) · **0043** the phone transcribes what it hears; the desktop transcribes what it cannot (v0.28/v0.29 — settles the two-queues question 0041 left open in its own Consequences: the phone keeps every memo it records, because capture must survive the laptop being off, and the desktop takes only what the phone *provably cannot* do — a memo whose WAV is gone, which is every memo restored by sync after a reinstall. One owner per memo, stored as state. **An automatic length threshold was proposed and rejected**: auto-routing a long memo to a sleeping laptop turns "slow" into "never" with nothing reported) · **0044** the desktop gets an audio slot (v0.28 — a fifth `Slot::Audio` running `whisper-server` under the existing `LlamaServer` supervisor, fed by a `symphonia` m4a→16 kHz mono decoder, as a `transcribe` `job_type` in `sync_jobs`; extends 0008, which already named whisper.cpp and already tiered inference by hardware, and follows 0025 rather than restating it).
-  - **Three numbers are reserved and none may be reused or renumbered:** **0021** v0.17's unbuilt ink overlay · **0033** v0.22's transport decision, planned in full in `docs/plans/v0.22-encrypted-transport.md` and summarised in 0032's Consequences · **0034** v0.23's rule that a mobile draft is a *title*, not an enrichment (the desktop owns summary and tags because it owns the tag vocabulary, not because of parameter count — it amends v0.12 D5's stated rationale; planned in `docs/plans/v0.23-mobile-draft-is-a-title.md`). Two numbers have left that list. **0035** — v0.21.4's tag-ownership rule, written up on 2026-09-15, a month after the code. **0045** — v0.30's empty-surface rule, reserved on 2026-09-22 and written and built the same day (see below), so **0046 is the highest written (v0.30.2, the Vault remembers itself) and the next free number is 0047**. The three still reserved belong to work that is planned and unbuilt; don't re-derive one — read its plan.
-  - **0045** an empty surface says why it is empty (v0.30 — the Insights feed's empty state names which kind of empty it is, the job queue leaves Settings for a Background work panel beside that feed, and the rail's two same-shaped badges become one that ranks broken over waiting and never sums them. Applies 0030's "a failed job says why, unprompted" to a surface that is empty rather than failed; does **not** amend 0003, because the Insights *term* still means suggestions only and a job is never rendered as one. The generalisation is the point: any surface that can be empty for more than one reason owes the reader the reason).
-- **`ROADMAP.md`** — the phased build tracker, v0.1 → v1.0, dependency-ordered with checkboxes and exit criteria per phase. This file is the progress tracker; check items off as they're completed.
-- **`IMPLEMENTATION_PLAN.md`** — the "how": monorepo layout (Bun workspaces, `apps/desktop` Tauri + React/TS with Rust core, `apps/mobile` Expo forked from Diktafone, `packages/shared` for types/API contract) and the **canonical SQLite schema**. Every phase builds on this schema; it must never be contradicted, only amended.
-- **`docs/plans/`** — one detailed plan per version (`v0.1-foundations.md` ... `v1.0-polish.md`), written to be handed to a coding agent and executed standalone. Template: goal/exit criteria, prereqs, scope in/out with ADR citations, decision tables, work breakdown, migrations, risks, verification script.
+- `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
+  Sync, Insights, …) and the words to avoid. Use them exactly.
+- `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
+  never contradict it.
+- ADRs: 43 written, numbered 0001–0046. **0021, 0033 and 0034 are reserved** for unbuilt work
+  (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
+  reuse or renumber them. **Next free number: 0047.** One-line summaries of every ADR:
+  `docs/digest/decisions.md`.
 
 ## Rules for working here
 
-- **Don't re-derive settled decisions.** If CONTEXT.md defines a term or an ADR settles a tradeoff, treat it as fixed. If you hit a genuine gap the docs don't cover, flag it to the user rather than silently improvising — several ADRs exist because the naive default was wrong.
-- **Keep IMPLEMENTATION_PLAN.md in sync.** Its schema and API surface are canonical. Any schema/API change discovered while planning or implementing must be amended there in the same session, or the docs drift.
-- **New version plans follow the existing template** in `docs/plans/`. Batch genuinely user-level decisions into a single AskUserQuestion with a "(Recommended)" first option.
-- **Update ROADMAP.md checkboxes** when phase items are completed.
+- Don't re-decide what `CONTEXT.md` or an ADR already settles. If the docs have a real gap,
+  ask instead of guessing.
+- Any schema or API change goes into `IMPLEMENTATION_PLAN.md` in the same session.
+- New version plans follow the template in `docs/plans/`. Put the user's decisions into one
+  AskUserQuestion, recommended option first.
+- Tick `ROADMAP.md` checkboxes when items are done.
 - **Never** create worktrees without explicit instructions or permissions.
 
-## Theming — one palette, both apps (ADR-0017)
+## Colours, fonts and icons (ADR-0017, ADR-0040)
 
-- **Colors live in `packages/shared/src/tokens.ts` and nowhere else.** After editing it run **`bun run tokens`**, which regenerates `apps/desktop/src/styles/tokens.css` (oklch, `:root` + `.dark`), `apps/mobile/src/styles/tokens.css` (hex, `:root` + a `prefers-color-scheme` media query), and the marked boot-style block in `apps/desktop/index.html`. Those three are **generated — never edit them by hand**; `bun run tokens:check` fails if they're stale and is worth running before a release.
-- **Never hardcode a hex color in a component.** Desktop: `var(--token)` or a Tailwind utility. Mobile: a Tailwind utility, or `useTokens()` (`src/hooks/use-tokens.ts`) where a raw string is unavoidable — Ionicons `color`, `shadowColor`, tentap's editor theme. React Native can't read a CSS var from JS, which is exactly why the palette is TS and not CSS.
-- The two apps need different generated output because they flip to dark differently: desktop toggles a `.dark` class on `<html>` (`src/lib/theme.ts`; config.json `theme` is source of truth, localStorage `tesseract-theme` is the boot mirror read by index.html's no-flash script), mobile matches `prefers-color-scheme`, forced via `Appearance.setColorScheme` (`src/lib/theme-preference.tsx`).
-- **Fonts are deliberately NOT shared** — desktop bundles Geist, mobile bundles **Switzer** (v0.24, ADR-0036: four static weights in `apps/mobile/assets/fonts/`, loaded via `expo-font` in `app/_layout.tsx`); each app's `global.css` owns its font tokens, and `tokens.ts` still refuses to carry a font stack. Mobile used platform system fonts until v0.24 — that line is now false wherever it survives. **Mobile's `global.css` overrides `.font-medium`/`.font-semibold`/`.font-bold` to switch the font FAMILY**, because React Native resolves a weight by family name and never synthesises one: without those rules every heading renders at 400, silently.
-- **The mark is generated too, and from the same palette (v0.24.12, ADR-0040).** `brand/geometry.ts` holds the path data and `bun run brand` writes all **48** icon files (47 at v0.24.12; v0.24.13's plateless `icons/window-icon.png` is the 48th — count corrected 2026-09-15, and `bun run brand:check` prints the live number) — the Tauri icon set, both tray polarities, `apps/desktop/public/`, the mobile launcher layers, both Android splash drawables *and their `res/` copies*, `packages/shared/assets/*.svg`, and `packages/shared/src/mark.ts`, which is what `tesseract-mark.tsx` imports. `bun run brand:check` fails on stale output; run it with `tokens:check` before a release. **Colour is still `tokens.ts` and only `tokens.ts`** — the icon reads `DARK.background`, `DARK.primary`, `LIGHT.primary` and `MARK_GRADIENT` from it, which is why the generator runs under bun rather than node. `MARK_GRADIENT` is the one gradient in the system and it is **icon-only**: the tray must be one flat colour, Android's monochrome layer is a stencil where only alpha survives, and the splash drawables must equal `tokens.primary` exactly or the native-to-JS hand-off flashes. Nothing it writes may be hand-edited, and **never run `tauri icon`** — it overwrites the whole `icons/` directory with Tauri's default artwork and drops the tray pair.
-- The palette is shadcn's names + Tesseract extras (`--warn`, `--success`, `--accent-subtle`, `--accent-text`, `--board-dot`, `--code-bg`, `--box-fill`, `--overlay`, ...) that `board.css`/`editor.css`/`folders.css`/`rail.css` depend on — don't drop one when restyling.
-## Per-directory guidance (loads on demand)
+- **Colours live only in `packages/shared/src/tokens.ts`.** After editing it, run
+  `bun run tokens`. That regenerates `apps/desktop/src/styles/tokens.css`,
+  `apps/mobile/src/styles/tokens.css` and a marked block in `apps/desktop/index.html`. Never
+  edit those by hand; `bun run tokens:check` fails if they are stale.
+- **Never hardcode a hex colour.** Desktop: `var(--token)` or a Tailwind class. Mobile: a
+  Tailwind class, or `useTokens()` where a raw string is required (Ionicons `color`,
+  `shadowColor`, the editor theme), because React Native can't read CSS variables from JS.
+- Dark mode: desktop toggles a `.dark` class on `<html>` (`src/lib/theme.ts`; `config.json`'s
+  `theme` is the source, and localStorage `tesseract-theme` keeps a copy so the first frame
+  doesn't flash). Mobile follows `prefers-color-scheme`, forced with
+  `Appearance.setColorScheme` (`src/lib/theme-preference.tsx`).
+- Fonts are per app: desktop bundles Geist, mobile bundles Switzer
+  (`apps/mobile/assets/fonts/`). Mobile's `global.css` maps `.font-medium`, `.font-semibold`
+  and `.font-bold` to different font *files*, because React Native never fakes a weight —
+  without that, every heading renders at normal weight.
+- **The logo and every icon are generated.** `brand/geometry.ts` holds the shape;
+  `bun run brand` writes all 48 icon files (desktop icons, both tray icons,
+  `apps/desktop/public/`, the mobile launcher and splash images and their `res/` copies, and
+  `packages/shared/src/mark.ts`). Never edit them by hand; `bun run brand:check` fails if they
+  are stale. **Never run `tauri icon`** — it replaces the whole `icons/` folder and deletes
+  the tray icons.
+- The logo gradient (`MARK_GRADIENT`) is for the app icon only. The tray icon is one flat
+  colour, Android's monochrome icon keeps only transparency, and the splash images must match
+  `tokens.primary` exactly or the screen flashes at startup.
+- `board.css`, `editor.css`, `folders.css` and `rail.css` use extra colour names (`--warn`,
+  `--success`, `--accent-subtle`, `--box-fill`, …). Don't drop one when restyling.
 
-App-specific conventions live next to the code they govern and load only when you
-work under that directory. If you are planning across both apps without opening a
-file, read the relevant one first:
+## Per-app notes (loaded when you work in that folder)
 
-- **`apps/desktop/CLAUDE.md`** — desktop UI conventions (shadcn primitives, no native `<select>`, the Inspector layout kit, CanvasSurface, the route stack, the six `openObject` branches, spawn placement, link capture, partial Tailwind scope) and v0.19.7's tray / autostart rules.
-- **`apps/desktop/src-tauri/CLAUDE.md`** — the AI job pipeline's four guards (vec0 conflict clauses, per-job failure handling, the model supervisor, RAII flags), Sync's mean-centred vector space, and the migration FK trap.
-- **`apps/mobile/CLAUDE.md`** — react-native-css's opt-in `className`, the React Compiler's error-level lint rules, the recorder pause/finalise traps, keyboard handling, and mobile's jest setup.
+- `apps/desktop/CLAUDE.md` — desktop UI rules, tray and startup.
+- `apps/desktop/src-tauri/CLAUDE.md` — the Rust core: AI jobs, model servers, search, sync,
+  migrations.
+- `apps/mobile/CLAUDE.md` — mobile styling traps, the recorder, pairing, background
+  transcription, tests.
 
 ## Testing
 
-- **`bun run test`** runs everything (`cargo test --lib` in `apps/desktop/src-tauri` + `bun test` over **`apps/desktop/src`, `packages/shared` and `scripts`** + `jest` in `apps/mobile`) and appends any failures to `docs/records/Errors_Test.md` for later triage. The bun half runs from the repo root over all three dirs, not `--cwd apps/desktop` — `packages/shared` has its own tests (`oklch.test.ts`) and `scripts` has the release-argument parser's (v0.27.1), and each was silently outside the suite until it was named. **It is `apps/desktop/src`, not `apps/desktop`**: `apps/desktop/tests/` holds Playwright specs, and bare `bun test apps/desktop` tries to import `@playwright/test` and fails in a way that reads as the whole desktop suite being broken. The list is written down in three places (`test:ts`, `run-tests.ts`, ci.yml's `bun test` step) and they must stay equal. Bare `bun test`/`cargo test`/`jest` bypass the error log — use `bun run test` as the entry point. `bun run test:rust` / `bun run test:ts` / `bun run test:mobile` run one suite alone.
-- Every test name/title is prefixed with the version phase it verifies: Rust fns `v0_1_...` through `v0_30_3_...`; TS test titles (both `apps/desktop`'s `bun test` and `apps/mobile`'s `jest`) start `v0_2 ...` (space, not underscore). This gives free per-phase filtering: `cargo test --lib v0_4_` or `cargo test --lib v0_24_3_`.
-- **Suite size as of 2026-09-24: 957 tests, measured** (**473 cargo** / **190 bun** / **294 jest**; v0.30.4 added 2 bun, the ellipsis cap on list titles; v0.30.2 added 29, 12 of them the mobile pairing-gate fix, and v0.30.3 added 16 plus 3 for the notification permission and 5 for two Stream-bubble fixes, and the earlier written figure of 944 was 3 short, plus `scripts/test-installer-hooks.ps1`'s 11 NSIS checks outside the suite — ROADMAP § v0.30.2). **v0.30.1 added 9 bun**, all in `scripts/lib/mobile-classname-registry.test.ts`, and they are a new *kind* of test here: a static check over `apps/mobile/src` rather than an assertion about a function. react-native-css is opt-in per component, so a `className` on a raw third-party component is dropped with no error, no warning and no style — the trap `apps/mobile/CLAUDE.md` has documented since v0.19.4 and which has now bitten twice anyway, the second time taking out the whole transcription-queue row. The test resolves every tag carrying a `className` back to its import and fails on a third-party one. **Proven non-vacuous**: restoring `surface.tsx`'s one shipped import line fails it, naming that line and nothing else. **Its first draft flagged six correct call sites** — a `renderItem={({ item }) => <View className="…" />}` puts a valid `className` inside a `FlatList`'s attribute list, and a `//` comment containing "the Stream's composer" opened a string that never closed — so both false positives are pinned as tests in their own right. **The generalisable rule: a convention that only a CLAUDE.md enforces is enforced by whoever last read it, and a static check over a whole directory is worth more than the assertion it looks like.** What it settles nothing about is whether the queue row now *draws* — the mobile suite has no renderer, so that is `docs/records/mobile_test.md` § v0.30.1 and a human. **v0.30 added none** — it is a readout move with no new data path, and the bun figure was 169 rather than the 167 this line and v0.28.3's ROADMAP entry both claimed. No test file was changed in v0.30's diff, so 167 was a miscount. v0.28.3's second half fixed the signing path: **`bun run release --local` could not produce a signed build at all**, because `scripts/release.secrets.ps1` is PowerShell and only `local-release.ps1` ever read it — the TS path set no environment, so `tauri build` found the public key in `tauri.conf.json`, no private key, and failed **sixty seconds after a successful compile**. `releases-master.md` mode A names `bun run release --local` as the wrapper, so the one documented one-command path was the one that could not sign. `loadSigningEnv` reads the environment first (CI's source, which a developer's file must never override) and falls back to dot-sourcing the secrets through `pwsh`, and the check now runs **before** the build. The 1 bun test pins `--unsigned` as local-only. v0.28.3's first half added **4 cargo** in `ai::download`, pinning `pick_llama_asset` against the shape api.github.com actually returned that day. The bug was not in the matching, it was the endpoint: `download_llama_server` asked `/releases/latest`, and llama.cpp now publishes semver releases carrying **no Windows build at all** (that day, `v0.4.1`, one asset), so the real binaries on the nightly `b#####` tags were never seen and the download failed on its first lookup for every user. **`pick_whisper_asset`'s own doc comment predicted this in v0.28** — *"Asking for `/releases/latest` the way `download_llama_server` does would therefore find nothing at all, forever"* — and the fix was applied only to whisper. **Non-vacuous, three separate mutations**: considering only the first release fails the three walking tests, dropping the `-x64` anchors fails the arm64 guard, and adding a CUDA backend to the wanted list fails the one asserting the `cudart-` *runtime* archive is never chosen. **The rule: a fix written against one vendor's release habits is not a fix until every caller with the same habit is changed** — `scripts/fetch-llama-server.ps1` carried the identical line and was the fallback the error banner told the user to run (until v0.30.4, when the banner got its own Download engine button and stopped naming a repo script an installed user does not have). Before that, v0.28.2 added **4 cargo** in `jobs`, over a retry that retried nothing: `idx_sync_jobs_dedup` is a *partial* unique index (`(object_id, job_type) WHERE status = 'pending'`), so a failed job and a pending job for one object coexist legally, and `retry_failed`'s blanket UPDATE then collided with the twin and **rolled the whole statement back**. Reproduced against a real Vault's database before it was fixed. **Non-vacuous**: restoring the shipped one-line UPDATE fails exactly the two tests that encode the collision; the other two are guards proving the new twin-delete does not eat vault-wide jobs (NULL `object_id`, which SQLite treats as distinct) or unrelated pending work, and pass either way by design. **The generalisable rule: a partial index constrains only the rows in its WHERE clause, and a statement that moves a row *into* that predicate has to be written as though the index exists — because it does, for the destination.** Before that, v0.28.1 added **5 cargo** over the two-servers-one-directory bug that shipped in 0.12.0: three in `ai::download` (a staging extraction lands the right files, a failed extraction leaves the previous install byte-for-byte intact, a successful one does not keep the old build's DLLs beside the new ones) and two in `models_host` (a flat `bin/` holding both executables is refused for both). **Proven non-vacuous, and separably**: extracting in place again fails exactly the three `ai::download` tests and passes the two `models_host` ones, and making the flat-directory predicate return `true` fails exactly the two and passes the three. What they settle is the file layout and the swap; **they settle nothing about whether either server starts**, which is a human watching four failed embed jobs succeed on retry. Before that, v0.28 added **31 cargo and 3 bun**: `ai::audio` (resample, downmix, WAV header, clamping, **and three tests that decode a committed AAC-LC m4a**), `ai::transcribe` (the three reply shapes whisper-server has used, and the rule that a JSON reply with no transcript is an error rather than an empty string), `ai::download` (the release picker) and `jobs` (the eligibility predicate against a real DB, plus the CHECK-constraint row). The 3 bun are `scripts/lib/whisper-model-parity.test.ts`, pinning `slots.rs`'s model URL against `modelManager.ts`'s — the same two-copies-of-one-fact treatment v0.26's manifest test got, and for a sharper reason: the two devices split one job by capability (ADR-0043), so divergent weights would make a memo read differently depending on which machine reached it first, with no surface anywhere that could show why. **All four groups proven non-vacuous**: an identity resample fails three tests, a zero `TRANSCRIBE_ABANDONED_AFTER_MS` fails the guard that keeps the desktop off a memo the phone is mid-transcribe, removing `transcribe` from migration 0018's CHECK fails the row-presence assert, and **dropping `"aac"` from symphonia's cargo features fails exactly the three container tests and passes the other 27** — which is the whole reason the fixtures exist, because until 2026-09-21 every `ai::audio` test ran on a `Vec<f32>` the test itself built and that deletion was invisible to all of them. **The generalisable rule: a test that constructs its own input cannot witness a missing dependency.** The fixtures are generated tones, not speech, because a fixture is committed forever; that they match Android's real output was settled separately, by decoding six live-Vault memos and comparing one against ffmpeg sample-for-sample (±1 LSB across 409,600 samples) — recorded in `user_test.md` § v0.28, and a measurement rather than a test. A 31st test, `v0_28_the_spawn_flags_are_the_ones_that_were_measured`, pins `whisper_args` — including **`-mc 0`**, which exists because running the real 28:30 memo on 2026-09-21 showed the default unlimited decoder context degenerating into a repetition loop that ate ~40 s of speech; the flag recovers a third more text at a tenth the repetition and 2.5× the speed, and dropping it fails nothing else. **What the suite settles nothing about is whether the app spawns the slot and turns a memo into stored `content` — and that has since been watched, so the suite is no longer the limit here.** `user_test.md` § v0.28 records the end-to-end run of 2026-09-21: a dev build against a SQLite online-backup copy of the live Vault, migration 0018 carrying 519 real `sync_jobs` rows, the predicate enqueuing exactly the right 4 of 13 memos, `done=4 failed=0`, the 28:30 memo producing the same 10,514 characters as the hand-run (which is what proves `-mc 0` is live on the app's path), and both half-installed failure messages naming the correct half. Confirmed again by the user on 2026-09-22. **One half is still open and it is not v0.28's**: the four `title_summary` jobs that fired afterwards all failed with the v0.12 generative slot crashing (`0xc0000005`) under VRAM pressure from the real app running alongside. Re-run with the real app closed. Before that, v0.26 added **25 jest and 7 bun** — `lib/queue-reorder.test.ts` (the queue's ordering and the drag arithmetic), `ai/pipelineStage.test.ts`'s `v0_26` block (the backoff schedule, the stage label, the notification text) and `db/migrations.test.ts`'s MIGRATION_10 block, which also **takes the "is now the highest" assertion over from the v0_20_1 block** so that exactly one describe makes that claim. All three groups were **proven non-vacuous**: relaxing `moveToIndex`'s midpoint guard from `hi - lo > 1` to `> 0` fails the two respace tests, flattening `nextRetryDelayMs` to 1 ms / 2 ms fails the schedule and the "more than a second" test, and merging two of migration 10's `ADD COLUMN`s into one array entry fails the one-statement-per-entry test. The 7 bun tests are `scripts/lib/pipeline-service-manifest.test.ts`, which pins the committed `AndroidManifest.xml` against `plugins/withPipelineService.ts` and both against the Kotlin — the two-copies-of-one-fact problem `MARK_DP`/`0.4507` already cost this repo once. **It lives in `scripts/` and not `apps/mobile/src/` for a real reason**: it reads files off disk, and `apps/mobile`'s tsconfig is `"types": ["jest"]` with no node types resolvable in that workspace, so `node:fs` there is a typecheck error whose only fix is a `bun install` a worktree must not do. Together they settle reorder arithmetic, a delay table, a column list and the native declarations — **nothing about whether a phone transcribes anything with its screen off**, which is every other claim the phase makes. Before that, v0.27.1 added 7 bun (`scripts/lib/release-utils.test.ts`) and, more to the point, put **`scripts` inside the bun test scope for the first time** — `test:ts`, `run-tests.ts` and ci.yml each name the three directories now, and any one of them left behind puts a file back outside the suite silently. Before that, v0.27 added 35 — 13 cargo (`server::presence::tests::v0_27_*`, `pairing::tests::v0_27_*`, `db::tests::v0_27_migration_0017_*`), 15 bun (`lib/device-link.test.ts`) and 7 jest (`lib/command-loop.test.ts`, the first async test the mobile suite has ever been able to run). They settle the presence guard's release semantics, the status clamp, the migration's non-destructiveness and the state precedence, and **nothing about whether a phone and a laptop can actually talk**. `docs/records/Errors_Test.md`'s top line always holds the most recent run; one entry there is still open (`v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`, flaky on centroid ties — the two earlier instances of the same shape were bad fixtures, not product bugs).
-- **There is a visual layer now, and it is two different kinds of evidence — `docs/ops/visual-tests.md`.** `bun run test:visual` renders the desktop UI in a browser against a fixture Vault (`apps/desktop/src/mock/`) and photographs 37 surfaces; `bun run screens:mobile` drives the installed APK on a real phone over ADB and photographs 15 (14 until v0.30.4 added Diagnostics). Both write to **`screenshots/`** at the repo root — `desktop/` and `mobile/` — which is gitignored whole. Four things to hold onto. **The desktop mock shims `window.__TAURI_INTERNALS__`, not `lib/api.ts`** — thirteen files here import `@tauri-apps/api` directly and five plugins sit on top of it, so the seam takyon mocks does not exist in this repo; the install is a *runtime* check in `main.tsx`, deliberately not a build flag, so the browser build and the Tauri build stay one bundle. **It cannot catch a bug where the UI is right and the Rust behind it is wrong** — fixture data always renders beautifully, which is the same exposure `cargo test --lib` and `docs/records/user_test.md` exist to cover. **The baselines are gitignored**, so `toHaveScreenshot` writes rather than compares and the desktop job is a generator plus a smoke test (every surface mounts, every command has a handler), not a cross-machine regression gate; committing `screenshots/` is the single change that would make it one. And **the mobile half settles nothing on its own** — it is a photograph of the real Vault on real hardware, with no emulator in CI and nothing to diff against, so it is evidence a human reads, at the same standing as a line in `docs/records/mobile_test.md`.
-- Per-app testing specifics (the migration FK trap, `TestVault`, the untested axum surface, mobile's jest/`@babel/runtime` layout trap and its pure-seam-only policy) live in the two per-directory files above.
-- `v1.0` (polish) still has no unit tests — that phase does not exist yet.
+- **Run `bun run test`**, not bare `bun test`, `cargo test` or `jest` — only the full command
+  logs failures to `docs/records/Errors_Test.md`. It runs `cargo test --lib` (Rust),
+  `bun test` over `apps/desktop/src`, `packages/shared` and `scripts`, and `jest` in
+  `apps/mobile`. One suite alone: `bun run test:rust`, `test:ts` or `test:mobile`.
+- Point `bun test` at `apps/desktop/src`, not `apps/desktop`: `apps/desktop/tests/` holds
+  Playwright tests that fail under `bun test`.
+- The list of test folders appears in three places — `test:ts` in `package.json`,
+  `scripts/run-tests.ts`, and the `bun test` step in `ci.yml`. Keep them identical, or a
+  folder silently drops out of the suite.
+- Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
+  (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
+- Size on 2026-09-24: **957 tests** (473 Rust, 190 bun, 294 jest), all passing. One known
+  flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
+  records what its phase added.
+- **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
+  here passed no matter what the code did, until someone tried.
+- **A test that builds its own input can't catch a missing dependency.** Use a real file, like
+  the committed `.m4a` fixtures in `ai::audio`.
+- **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no
+  `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` in the
+  desktop app, the Android service manifest matching its plugin, and the same Whisper model on
+  both apps. A rule written only in a CLAUDE.md gets broken; prefer a test like these.
+- **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 37 desktop
+  screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes
+  `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures 15 screens from the phone
+  over ADB. Both write to the gitignored `screenshots/`. The desktop mock can't see a bug
+  where the screen is right and the Rust behind it is wrong, and because the reference images
+  aren't committed it compares nothing — it only proves each screen renders.
+- Per-app test details (migrations, `TestVault`, the untested HTTP handlers, mobile's jest
+  setup) are in the per-app files.

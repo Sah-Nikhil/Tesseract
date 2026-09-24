@@ -2077,7 +2077,7 @@ recorded as one.
 Whichever lands, keep the invariant it protects: **only the Vault a phone paired with may
 revoke it.** The regression to avoid is going back to "any 401 unpairs the phone".
 
-**Tracked also in:** `docs/ops/security_findings.md` § 4 and `WHATS_LEFT.md` § 4.
+**Tracked also in:** `docs/ops/security_findings.md` § 4 and `WHATS_LEFT.md` ("Security, still open").
 
 ### ✅ Fixed (ADR-0026 amended, same day): a manual reinstall switches launch-at-login off
 
