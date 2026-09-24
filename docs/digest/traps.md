@@ -1,7 +1,8 @@
 # Traps — the things that compile clean and are wrong
 
 Condensed from the four `CLAUDE.md` files. Every entry here has already cost this project
-time. The common shape: **no error, no warning, correct-looking code.**
+time. The common shape: **no error, no warning, correct-looking code.** Extended 2026-09-24
+with the traps v0.28–v0.30.4 found.
 
 ## Data and SQL
 
@@ -23,6 +24,15 @@ time. The common shape: **no error, no warning, correct-looking code.**
   get an `InvalidColumnIndex` at runtime rather than a compile error.
 - **`collections.quick_open_rank` must stay dense.** A gap still *sorts*, so it is invisible
   until something reads a rank as a position. Everything funnels through `densify_quick_open`.
+- **A new `job_type` needs a migration, and forgetting it fails silently (v0.28).**
+  `sync_jobs.job_type` has a CHECK, and `insert_job` is `INSERT OR IGNORE`, which swallows a
+  CHECK violation exactly as quietly as the duplicate it was written for. The enqueue reports
+  success and writes nothing. A test for a new job type must assert on the **row**.
+- **A partial unique index constrains only the rows in its WHERE clause (v0.28.2).** A failed
+  and a pending job for one Object coexist legally, so "Retry failed" moving the failed one
+  back to `pending` collided with its twin and rolled the whole UPDATE back. Write a statement
+  that moves a row *into* the predicate as though the index exists — for the destination, it
+  does.
 
 ## The AI pipeline
 
@@ -40,6 +50,18 @@ time. The common shape: **no error, no warning, correct-looking code.**
   or it reports success over an invisible vault.
 - **Sync compares mean-centred vectors; search compares raw ones; document↔tag-name stays
   raw.** Mixing spaces silently scores high. "Unifying the metric" would be a bug.
+- **One model server, one directory (v0.28.1).** llama.cpp and whisper.cpp both ship
+  `ggml.dll` from different commits with no stable ABI; sharing `bin/` let whichever
+  downloaded last break the other. A sixth slot gets its own directory too, and an extraction
+  that can fail must stage and swap — "the binary exists" is satisfied by a stale one.
+- **Never discard a model subprocess's stderr, and never guess why it died.** The supervisor
+  used to blame "port may be held" on every early exit, which the port-picking code had
+  already ruled out. `StderrTail` keeps the last lines for the error.
+- **A fix written against one vendor's release habits is not a fix until every caller with
+  that habit is changed (v0.28.3).** llama.cpp's `/releases/latest` carries no Windows build;
+  whisper's picker was fixed for it in v0.28 and llama's was not, for every user.
+- **A test that constructs its own input cannot witness a missing dependency.** Dropping
+  symphonia's `aac` feature passed every audio test until committed `.m4a` fixtures existed.
 
 ## Desktop UI
 
@@ -68,12 +90,32 @@ time. The common shape: **no error, no warning, correct-looking code.**
   sorts `hover:` last and silently inverts what CSS source order used to decide.
 - **An inline `fontSize` converts to `text-[Npx]`, never `text-xs`** — the theme scales ship
   a `line-height` and `global.css` sets none.
+- **Never `window.confirm` — use `confirmAction()` (v0.30.3).** `tauri-plugin-dialog` makes it
+  async, so `if (!window.confirm(msg)) return;` tests a Promise and never returns: nine guards,
+  including Trash's permanent delete, ran the action first. The browser mock hides it,
+  because its `window.confirm` is the real one. A static test now bans the pattern.
+- **A queue is not a preference: the job queue lives on Insights, never Settings (v0.30).**
+  Every string that names where it is must be a deep link, and they moved together once.
 
 ## Mobile
 
 - **`className` only works on the wrappers in `src/tw/index.tsx`.** On anything imported
-  straight from `react-native` it is silently dropped — no error, no style. That cost the
-  Stream its `flex: 1` for two releases.
+  straight from `react-native` or a third-party package it is silently dropped — no error, no
+  style. That cost the Stream its `flex: 1` for two releases and, in v0.30.1, the whole
+  transcription-queue row. **Now enforced** by `scripts/lib/mobile-classname-registry.test.ts`.
+  The fix is a new wrapper in `src/tw/`, not moving the class to `style`.
+- **`Surface`'s `className` styles its outer box, never its children** — layout goes on a
+  `View` inside it.
+- **A spacing class is 0.875× what Tailwind's docs say (v0.30.4).** NativeWind resolves 1rem
+  to 14px, so `h-9` is 31.5dp, not 36. Write exact sizes in px and give anything under 48dp a
+  `hitSlop`.
+- **Declaring a permission is not asking for it (v0.30.3).** `POST_NOTIFICATIONS` is runtime
+  on Android 13+, and nothing asked, so v0.26's notification never appeared anywhere. And
+  audio-studio's `showNotification` must follow that permission, never lead it.
+- **`PairingGate` must never unmount the navigator (v0.30.2).** Swapping it for a
+  `<Redirect>` mid-session drew a flat grey screen after every QR scan. A check that a screen
+  has *gone* passes a blank screen — assert what should be there.
+- **Mount a Sheet to open it; never toggle a mounted one (v0.30.3).**
 - **RN resolves a font weight by family name and never synthesises one.** Without
   `global.css`'s three family overrides, every heading renders at 400.
 - **Never assign a reanimated shared value inside a hook that lists it as a dependency** —
@@ -137,3 +179,8 @@ time. The common shape: **no error, no warning, correct-looking code.**
   has no node types resolvable.
 - **Never `bun run bump` to a working-tree version number.** `versionCode` is strictly
   increasing and cannot be walked back.
+- **Tauri's installer kills any running `desktop.exe`, by name (v0.30.2).** A silent test
+  install closed the real Tesseract. Never run an installer beside a `desktop.exe` you care
+  about.
+- **Any change to `installer-hooks.nsh` gets a run of `scripts/test-installer-hooks.ps1`** —
+  the only thing that executes NSIS code short of a real install.

@@ -1,6 +1,6 @@
 # 0023 — A box owns its layout; pinning is what holds a card
 
-**Status:** accepted (2026-07-28), superseding two earlier cuts made the same day (see Revisions). Refines [ADR-0002](0002-primary-collection-and-pinning.md) by splitting one flag into two concerns. Constrained by [ADR-0001](0001-canvas-is-the-atomicity-boundary.md) (a box renders a Collection; it is not a container of its own) and by v0.17 §7.2 / D14 (a box is an Inbox rendering).
+**Status:** accepted (2026-07-28), superseding two earlier cuts made the same day (see Revisions). **Extended by [ADR-0029](0029-an-unaimed-card-lands-under-the-content.md)** (an unaimed card lands under the content) **and [ADR-0038](0038-a-locked-box-is-not-a-pinned-object.md)** (a locked box, v0.24.9). *(Pointer added 2026-09-24.)* Refines [ADR-0002](0002-primary-collection-and-pinning.md) by splitting one flag into two concerns. Constrained by [ADR-0001](0001-canvas-is-the-atomicity-boundary.md) (a box renders a Collection; it is not a container of its own) and by v0.17 §7.2 / D14 (a box is an Inbox rendering).
 
 ## Context
 

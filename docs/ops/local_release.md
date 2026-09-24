@@ -8,7 +8,7 @@ manual equivalent, and it produces the same three assets:
 | Asset | Built where | Purpose |
 |---|---|---|
 | `Tesseract_<ver>_x64-setup.exe` | Windows | Desktop installer |
-| `latest.json` | Windows (assembled by hand) | Desktop auto-update manifest (ADR-0018) — **without it, installed apps never see the update** |
+| `latest.json` | Windows (written by `release:desktop` since v0.28.3; by hand before that) | Desktop auto-update manifest (ADR-0018) — **without it, installed apps never see the update** |
 | `Tesseract_<ver>_android.apk` | WSL2 Ubuntu | Android app |
 
 Android **cannot** be built on the Windows host — two Windows-only walls (CMake object-path
@@ -120,11 +120,17 @@ the Tauri NSIS build, then copies the installer to
 first build ever also downloads onnxruntime binaries (needs network).
 
 The env vars only exist in that shell — close it and they're gone, which is the point.
+*Since v0.28.3 they are optional:* `loadSigningEnv` reads them first (CI's source, which a
+local file never overrides) and otherwise dot-sources `scripts/release.secrets.ps1` through
+`pwsh`, and it refuses **before** the build rather than failing sixty seconds after it. Pass
+`--unsigned` to build an installer with no `.sig` and no `latest.json` on purpose.
 
-### Grab the signature file — `release:desktop` does not copy it
+### The signature file — copied automatically since v0.28.3
 
-`tauri build` emits a detached `.sig` next to the installer, but the release script only
-copies the `.exe`. The updater manifest needs that signature:
+*Corrected 2026-09-24; this heading said "`release:desktop` does not copy it".* Since v0.28.3
+`scripts/release-desktop.ts` copies the detached `.sig` beside the installer and writes
+`latest.json` (§4) itself. The manual copy below is only for a build made before that, or with
+`tauri build` run by hand:
 
 ```powershell
 copy apps\desktop\src-tauri\target\release\bundle\nsis\*-setup.exe.sig releases\v0.4.0\
@@ -210,8 +216,10 @@ cp releases/v0.4.0/Tesseract_0.4.0_android.apk /mnt/c/Users/<you>/Downloads/
 
 ## 4. Assemble the updater manifest (`latest.json`)
 
-CI generates this; locally you write it. **Skip this and desktop auto-update silently does
-nothing** — the app polls `releases/latest/download/latest.json` and finds a 404.
+CI generates this, and **since v0.28.3 so does `release:desktop`** (signed builds only). The
+by-hand version below stays for a build that predates that or skipped the script. **Without
+this file desktop auto-update silently does nothing** — the app polls
+`releases/latest/download/latest.json` and finds a 404.
 
 The `url` must be the final GitHub asset URL, so it embeds the tag and the renamed `.exe`.
 From the repo root in PowerShell:

@@ -17,10 +17,12 @@ increasing, so a bump cannot be walked back.
 ## Two modes
 
 **A — local.** Bump, commit, push `main` (WSL's Android build fetches that commit), do
-**not** push a tag, run `.\scripts\local-release.ps1 -Version <v>`, work the
-`docs/ops/local_release.md` §6 checklist, then `gh release create` by hand. The OTA push is manual
-too. Costs no Actions minutes; ties up the machine for the 20–40 minute Android build; easy
-to forget the publish step.
+**not** push a tag, run `bun run release --local --android` (or `.\scripts\local-release.ps1
+-Version <v>`), work the `docs/ops/local_release.md` §6 checklist, then `gh release create` by
+hand. Since v0.28.3 the local path signs the installer, writes the `.sig` and `latest.json`,
+and builds the APK in WSL itself. The OTA push is manual too. Costs no Actions minutes; ties
+up the machine for the 20–40 minute Android build; easy to forget the publish step — and a
+build that skips it reaches nobody through the updater.
 
 **B — CI.** Bump, commit, push `main`, then `git tag -a v<version>` and push the tag —
 that push is the entire trigger. CI runs preflight → desktop + mobile + mac in parallel →
@@ -34,21 +36,19 @@ while CI's publish silently overwrites. Bump a patch instead.
 ## What actually happened here
 
 Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`,
-**`v0.10.1`, `v0.11.0`**.
+`v0.10.1`, `v0.11.0`, **`v0.12.0`, `v0.12.1`**.
 Local-only, tagged here and never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
-`v0.9.4`. **Two builds have no tag at all** — `0.9.5`, whose artifacts sit in `releases/`
-with nothing naming them, and `0.10.0`, which was bumped and pushed to `main` but died in
-the local build before the tag step (`powershell` 5.1 vs `pwsh`), leaving no
-`releases/v0.10.0/` either. Checked against `git tag -l` on 2026-09-15.
+`v0.9.4`. **Five builds have no tag at all** — `0.9.5`, `0.12.2`, `0.12.3` and `0.12.4`, cut
+locally with nothing naming them, and `0.10.0`, which was bumped and pushed to `main` but died
+in the local build before the tag step (`powershell` 5.1 vs `pwsh`). Checked against
+`git tag -l`, `git ls-remote --tags origin` and `gh release list` on 2026-09-24.
 
-**Corrected 2026-09-15: publishing resumed.** This page said "the newest published Release
-is 0.9.0" for a month, and that stopped being true on 2026-09-14. **0.11.0 is the newest
-published Release**, so the desktop auto-updater is live again after the 0.9.1–0.9.5 gap,
-which was never published and never will be. Anything built in mode A that is meant to reach
-an installed copy still needs the manual `gh release create`. And the phone side of a release
-still does not travel by updater at all: `latest.json` carries `windows-x86_64` only, so an
-APK reaches a phone by hand or not at all — including 0.11.0's, which is the first one to
-contain v0.24.8, v0.24.10 and v0.26.
+**0.12.1 is the newest published Release** (2026-09-22), so the desktop auto-updater stops
+there: 0.12.2–0.12.4 were cut locally and reach an installed copy only by hand. The phone's
+0.12.3 was installed that way. The 0.9.1–0.9.5 gap was never published and its artifacts are
+now gone from `releases/` too. And the phone side of a release still does not travel by
+updater at all: `latest.json` carries `windows-x86_64` only, so an APK reaches a phone by hand
+or not at all.
 
 ## Traps that have each cost a release
 
@@ -64,6 +64,11 @@ contain v0.24.8, v0.24.10 and v0.26.
 - **The Mac `.dmg` is ad-hoc-signed, not notarized.** Right-click → Open, once per install.
 - **Android release signing regressed once** and shipped debug-signed builds. Verify the
   signature as part of the checklist, not by assumption.
+- **`bun run release --local` could not sign at all until v0.28.3** — it failed sixty seconds
+  after a successful compile. It now checks for the key before building.
+- **Tauri's installer kills any running `desktop.exe`, by name** (v0.30.2). Never run a
+  Tesseract installer, test or real, beside another `desktop.exe` you care about. Renaming
+  the binary is an open decision (`KNOWN_ISSUES.md` § v0.30.2).
 
 ## Before calling a release done
 

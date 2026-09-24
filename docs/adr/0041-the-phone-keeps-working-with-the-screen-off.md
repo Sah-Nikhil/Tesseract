@@ -1,6 +1,6 @@
 # 0041 — The phone keeps working with the screen off
 
-**Status:** accepted (2026-09-15). Applies [ADR-0030](0030-a-failed-job-must-say-why-and-say-it-unprompted.md) — written for the desktop's `sync_jobs` — to the phone's on-device pipeline, deliberately and by citation rather than re-derivation. Sits beside [ADR-0009](0009-laptop-only-backend-for-v1.md) D5's one-heavy-model-at-a-time rule, which it does not change.
+**Status:** accepted (2026-09-15). **The two-queues question this ADR leaves open in its Consequences is settled by [ADR-0043](0043-the-phone-transcribes-what-it-hears.md)** (v0.28). *(Pointer added 2026-09-24.)* Applies [ADR-0030](0030-a-failed-job-must-say-why-and-say-it-unprompted.md) — written for the desktop's `sync_jobs` — to the phone's on-device pipeline, deliberately and by citation rather than re-derivation. Sits beside [ADR-0009](0009-laptop-only-backend-for-v1.md) D5's one-heavy-model-at-a-time rule, which it does not change.
 
 ## Context
 

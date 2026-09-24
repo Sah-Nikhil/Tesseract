@@ -4,7 +4,7 @@ A phased, dependency-ordered roadmap. Each phase ends with something you can act
 
 Reference: domain terms are defined in [`CONTEXT.md`](./CONTEXT.md); architectural decisions are in [`docs/adr/`](./docs/adr/); detailed per-version build plans live in [`docs/plans/`](./docs/plans/), one per version, v0.1 through v1.0.
 
-v0.1–v0.12 now each have phase-prefixed automated unit tests (`bun run test`; see CLAUDE.md § Testing) covering their non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `docs/records/mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
+Every built phase from v0.1 on has phase-prefixed automated unit tests (`bun run test`, 957 as of v0.30.4; see CLAUDE.md § Testing) covering its non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `docs/records/mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
 
 ---
 
@@ -345,7 +345,7 @@ Mobile's Capture Stream had no URL detection at all — `onSendText` created `ty
 - [ ] Performance pass given the 16GB RAM constraint — confirm batch jobs load/unload models rather than staying resident
 - [ ] Backup/restore drill: actually restore from the external SSD once, end to end
 - [ ] Revisit anything marked "flag" above (e.g. desktop OCR story)
-- [ ] iOS feasibility re-check (still far-future, per ADR-0011 — not scoped for v1.0) — feasibility re-checked 2026-07-20, plan parked at `docs/plans/ios-eas-lane.md` (deferred: Android not soak-tested, no Mac for on-device debugging, single friend-tester utility vs. $99 + attention cost)
+- [x] iOS feasibility re-check (still far-future, per ADR-0011 — not scoped for v1.0) — feasibility re-checked 2026-07-20, plan parked at `docs/plans/ios-eas-lane.md` (deferred: Android not soak-tested, no Mac for on-device debugging, single friend-tester utility vs. $99 + attention cost)
 
 **Exit criteria:** this is your actual daily note-taking, canvas, and voice-memo tool — no more parallel use of Apple Notes/Obsidian/Excalidraw needed.
 
@@ -1912,9 +1912,11 @@ same behaviour. This is a new visual world over the existing app, not a redesign
 - [x] `bunx expo export --platform android` bundles without error — every import
   resolves and the react-native-css pipeline runs over the new CSS
 - [ ] **Install the APK on real hardware and work `docs/records/mobile_test.md` § v0.24 section by
-  section.** Nothing here has rendered on a device
-- [ ] **Confirm the four new native deps survive a prebuild** — this is the first build
-  containing any of them
+  section.** Nothing here has rendered on a device. *2026-09-24: no longer true of rendering —
+  v0.24 has run on the phone since release 0.8.0/0.9.0 and runs there today in 0.12.3. The
+  section-by-section pass is still undone, which is why this stays open.*
+- [x] **Confirm the four new native deps survive a prebuild** — this is the first build
+  containing any of them. *Settled by every APK since release 0.8.0; ticked 2026-09-24.*
 - [x] **Decide the tab bar.** Seen on hardware, pill-on-plate read as a floating slab
   of near-black on near-black, so v0.24.1 took the recorded "docked, rebuilt"
   fallback — contained entirely within `tab-plate.tsx`, exactly as designed
@@ -2158,10 +2160,12 @@ app, reproduces that frame exactly, and adds what the system splash cannot.
   resolves the plugin, typecheck and lint clean, 179 mobile tests pass
 - [x] Both themes rendered offline from the same geometry the app uses, to check
   composition — **a picture of the intent, not of the app**
-- [ ] **Nothing here has been on a device**, and it is below none of the waterline: it
+- [x] **Nothing here has been on a device**, and it is below none of the waterline: it
   touches the Android manifest theme chain and `MainActivity.onCreate`, so the first
   build is the test. A wrong `Theme.App.SplashScreen` parent or a missing
-  `registerOnActivity` fails at *launch*, not at compile. See `docs/records/mobile_test.md` § v0.24.4
+  `registerOnActivity` fails at *launch*, not at compile. See `docs/records/mobile_test.md` § v0.24.4.
+  *Ticked 2026-09-24: the launch risk is settled. Release 0.9.0 carried this and launched on
+  the phone, and every release since has too. The checklist's by-eye items are still unworked.*
 
 ## v0.24.5 — The splash assembles (2026-08-15, mobile)
 
@@ -2328,7 +2332,9 @@ frame it replaced, and the still frame is free.
 - [ ] **Nothing on a device.** An APK carrying this now exists — releases 0.9.2 and 0.9.3
   each built one — so the blocker is no longer the build, it is that nobody has installed
   it. The check is by eye and it is one question: does the mark hold perfectly still
-  across the hand-off from the system splash to the JS one? See `docs/records/mobile_test.md` § v0.24.6
+  across the hand-off from the system splash to the JS one? See `docs/records/mobile_test.md` § v0.24.6.
+  *2026-09-24: it is installed now (release 0.12.3 is on the phone and launches), but nothing
+  records anyone watching the hand-off, so the one question is still open.*
 
 ---
 
@@ -2479,7 +2485,8 @@ prints "5 files". This brings that card to the phone as a two-column grid. Plann
   fixture is ordered so a stable sort alone cannot pass it. That was run, not assumed
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the drawn folder,
   the odd-tile case and both themes are eye checks, and none of them can happen until an
-  APK is built. See `docs/records/mobile_test.md` § v0.24.8
+  APK is built. See `docs/records/mobile_test.md` § v0.24.8. *2026-09-24: an APK carrying this
+  is installed (release 0.12.3); the eye checks are still unworked.*
 
 ---
 
@@ -2658,7 +2665,8 @@ when you leave the tab**.
   agreement tests. Run, not assumed
 - [ ] **Nothing on a device.** Every test here is arithmetic; the grid, the band across a
   week, the chip, the sheet's height while paging and both themes are eye checks, and none
-  can happen until an APK is built. See `docs/records/mobile_test.md` § v0.24.10
+  can happen until an APK is built. See `docs/records/mobile_test.md` § v0.24.10. *2026-09-24:
+  an APK carrying this is installed (release 0.12.3); the eye checks are still unworked.*
 
 ## v0.24.11 — The security pass (2026-08-22, desktop)
 
@@ -3978,6 +3986,9 @@ guard fails the refusal test, and making Android default-on on Windows fails the
 
 **The WSL path itself is unverified** — no APK has been built through either entry point
 since the extraction. That is a 20-40 minute run ending in an `apksigner` check.
+*2026-09-24: it has run twice since. Releases 0.12.3 (2026-09-22) and 0.12.4 (2026-09-23) are
+local cuts with an APK each in `releases/`, and 0.12.3's is the build on the real phone. What
+is still not recorded is the `apksigner` output.*
 
 ## v0.30 — An empty feed says why it is empty (2026-09-22, desktop)
 
@@ -4145,6 +4156,10 @@ same trap, and a typecheck and lint that pass — which is exactly the kind of e
 (`jest-expo` with no `@testing-library/react-native`, and adding one is a `bun install` a
 worktree must not do), so nothing here has drawn a pixel. `docs/records/mobile_test.md`
 § v0.30.1 holds the checks.
+
+*2026-09-24: an APK carrying this now exists (release 0.12.4, `releases/v0.12.4/`), but the
+phone runs 0.12.3 and nothing records 0.12.4 being installed, so the paragraph above still
+holds.*
 
 ## v0.30.2 — The Vault survives a reinstall, and "keep running" means running (2026-09-23, desktop)
 

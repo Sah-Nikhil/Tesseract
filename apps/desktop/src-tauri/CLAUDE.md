@@ -1,94 +1,184 @@
 # apps/desktop/src-tauri — Rust core conventions
 
-Loaded when working under `apps/desktop/src-tauri/`. Desktop UI rules are in `apps/desktop/CLAUDE.md`; repo-wide rules are in the root `CLAUDE.md`.
+Loaded when working under `apps/desktop/src-tauri/`. Desktop UI rules are in
+`apps/desktop/CLAUDE.md`; repo-wide rules are in the root `CLAUDE.md`. The story behind each
+rule is in `docs/records/KNOWN_ISSUES.md` under the version named.
 
-## The AI job pipeline fails silently by construction — these guards keep it honest (v0.19.5, ADR-0025; v0.20.3)
+Most bugs here fail **silently**: the code compiles, the tests pass, and the job reports
+success while doing nothing. The rules below are the ones that have already caused that.
 
-- **Never write `INSERT OR REPLACE` (or `INSERT ... ON CONFLICT`) against a `vec0` table.** sqlite-vec does not honour SQLite's conflict-resolution clause: the statement parses, type-checks, passes review, and then behaves as a plain `INSERT`, failing with `UNIQUE constraint failed on <table> primary key` the moment the row already exists. It shipped in v0.4 and meant **re-embedding an already-embedded Object never once succeeded** — until v0.19.5 nobody noticed, because the first-ever embedding of anything works perfectly. `jobs::write_vec_row` (delete-then-insert) is the single writer for `object_embeddings_text`, `object_embeddings_image` and `tag_embeddings`; a fourth vec0 table goes through it too.
-- **A per-job failure inside a drain phase must `mark(conn, job, false)` and continue, never `?`.** The embed phase used `?` on its row writes, so one un-writable embedding aborted the entire drain: the other 14 jobs in the batch went unmarked, and phases 1b–5 (image embeddings, title/summary, captions, insight scan, trash purge) never ran at all. One edited note stalled a real vault's whole AI pipeline for ten days. If you add a phase, note the `seen` set in phase 1 — a failed job stays `pending`, so re-claiming inside the same pass would spin forever; the old code only avoided that by aborting.
-- **Never spawn a model subprocess outside `models_host::supervisor::LlamaServer`.** All three slots (embedding/generative/captioning) go through it; `TextEmbedder` and `LlamaChat` own only their request shapes. It enforces the three rules that a hand-rolled `ensure_started` got wrong in triplicate: `pick_port` never hands back a port it couldn't just bind (the configured `LLAMA_PORT`/`GENERATIVE_PORT`/`CAPTIONING_PORT` are **preferences**, ephemeral is the fallback); the readiness loop calls `try_wait()` **before** each `/health` probe, so a `200` from someone else's process is a spawn error and not a silent misroute; and every `kill` is bounded, with `kill_if_idle` taking the child lock via `try_lock`. A fourth slot inherits all of it — adding one by copying the old pattern re-creates the bug. `sweep_orphans` reaps leftovers by exact exe path at startup, because `kill_on_drop` misses a crash and the leak compounds one process per launch.
-- **Any flag guarding a background pass must be RAII.** `jobs::FlagGuard` claims `draining` and releases it in `Drop` — panic, cancellation, early return, all of it. The predecessor cleared the flag on the line *after* the work, so one wedged drain disabled every later drain (including the Sync button's) for the life of the process. Same shape applies to `sync_running` if it ever grows a second exit path.
-- **Sync is structurally blind to un-embedded Objects, and must say so.** `algorithmic_pass` and `suggest_tags_pass_scoped` both INNER JOIN `object_embeddings_text`: an Object without an embedding is absent from the query, so it lands in neither `filed` nor `loose` and gets no tags. `SyncSummary.awaiting_embedding` (counted from `sync_jobs`, not from missing embedding rows — several Object Types never embed) is the only thing distinguishing a stalled drain from an idle vault. **Any new counter over that join needs the same treatment**; `embedded: 0 · 0 filed · 0 loose · 0 new` was returned as success for ten days while 14 of 21 Objects were invisible.
-- **Both ends of the text handed to a model must be bounded, and `-c` is not the bound (v0.20.3).** The embedding slot's real ceiling is the **physical batch** (`-b`/`-ub`), not the context: pooled embedding is non-causal, so llama.cpp needs the whole sequence in one ubatch and returns `500 input (N tokens) is too large to process. increase the physical batch size`. We passed `-c 2048` and left `-ub` at its default 512, so **every Object over ~2000 characters was un-embeddable from v0.4 onward** — unreached only because nothing in the Vault was that long until a captioning model looped and produced a **21,493-character** caption (one sentence, 168 times: `n_predict` is unbounded by default and `CAPTION_PROMPT`'s "1-2 sentences" enforces nothing). `-c`/`-b`/`-ub` now come from one `EMBED_UBATCH`; `EMBED_MAX_CHARS` caps input in `TextEmbedder::embed_with_prefix` — **not** in `jobs::embed_input_for`, whose string is also `objects.content_text` for FTS5, where truncating would shorten the search index too. A new generative call gets a `max_tokens` unless it is grammar-constrained, where a mid-object cut turns a bounded overrun into a parse error. And **put the response body in the error**: formatting only the status code is why this took a database dig rather than a log line.
-- **`jobs::mark` takes a `Result`, not a `bool`, and it is the only thing that finishes a job (v0.20.5, ADR-0030).** A failure cannot be recorded without its reason, because there is nowhere to put one that doesn't carry text — the predecessor took `ok: bool` and eight sites read `Err(_) => mark(conn, &job_id, false)`, discarding an error they were holding. `insights` and `trash` each had their **own copy** of the attempts/`failed` SQL, so a naive "add the reason" would have covered one writer of three; both route through `mark` now, and a fourth phase does too. `last_error` is capped at `ERROR_MAX_CHARS` (v0.20.3's lesson: unbounded model text reaching somewhere that assumed it was short) and is **cleared by success only** — it deliberately survives the move back to `pending` that "Retry failed" and `retry_failed_on_launch` perform, because wiping it there blanks the rail badge and leaves the Job queue describing a job it can no longer explain. There is a test; it is the invariant the phase rests on. Reporting follows `tray::report_sync` exactly (**OS notification when hidden, toast when visible, never both**, via the `notified` flag — a hidden window still runs its webview and would otherwise bank a stale toast), and the count emitted is **new failures from that pass**, never a running total.
-- **A new `job_type` needs a migration, and forgetting one fails completely silently (v0.28).** `sync_jobs.job_type` carries a CHECK constraint listing every legal value — it is not a free string — and `insert_job` is an **`INSERT OR IGNORE`**, written to dedupe enqueue storms. `OR IGNORE` swallows a CHECK violation exactly as quietly as it swallows the duplicate it was meant for, so adding `transcribe` without migration 0018 produced an enqueue that selected the right rows, returned the right count, reported success, and **wrote nothing at all** — no error at any layer, every clause of the eligibility query verifiable in isolation. SQLite cannot alter a CHECK in place, so the migration is a table rebuild (0007's shape plus 0013's `last_error`/`last_failed_at` — dropping those blanks the reason for every already-failed job, which is ADR-0030's whole point). **A test for a new job type must assert on the row**, not on the call's return value: the return value was already correct while the table stayed empty.
-- **A fifth slot exists now, and it is not a `LlamaChat` (v0.28, ADR-0044).** `ai::transcribe::Transcriber` runs `whisper-server` — a different upstream project with a different request shape (a multipart **file upload** to `--inference-path`, not a JSON body) and a different readiness contract. It still goes through `models_host::supervisor`, which is the rule that has not changed; what changed is that the supervisor's readiness probe is now a parameter (`ReadyProbe`) rather than a hardcoded `/health`, because **whisper-server has no health route at all** and the old poll would have timed out against a server that was already listening and correct. Rule 2 is untouched and is what makes the loosened probe safe: liveness is checked *before* the probe on every tick, so "something answered" still cannot mean "an orphan answered". The slot joins `make_room_for`'s rotation — 574 MB resident alongside a generative model is exactly the budget ADR-0009 D5 protects. **Its spawn flags are a pure `whisper_args` with a test, because a wrong one degrades the transcript and fails nothing.** `-mc 0` is there for a measured reason: whisper's default unlimited decoder context turns a long memo into a repetition loop — on the Vault's 28:30 memo it lost ~40 s of speech to *"I am telling you. I am telling you. … Thank you."* and ran 2.5× slower, and `-mc 0` recovered a third more text at a tenth the repetition (numbers in `user_test.md` § v0.28). Same failure family as v0.20.3's captioning model emitting one sentence 168 times, and the same lesson: **an unbounded generative loop needs an explicit bound, and its absence shows up as plausible text rather than an error.** Note the phone has *not* had this applied — `whisper.rn` is still on the default — so the two devices currently decode long audio differently, which the model-parity test cannot see because it pins weights, not decode params.
-- **One slot, one directory — a downloaded server must never share a folder with another (v0.28.1).** `download_llama_server` and `download_whisper_server` both extracted into `{ai_root}/bin`, flattened, keeping **every** `.dll`. llama.cpp and whisper.cpp each ship `ggml.dll`, `ggml-base.dll`, `llama.dll` and nine `ggml-cpu-*.dll` built from different ggml commits, and ggml has no stable ABI, so the second download silently replaced the first server's core libraries. It shipped in **0.12.0** and reached a user as four failed `embed_text` jobs five minutes after the audio slot downloaded: July's llama-server met September's ggml, `llama_init_from_model` returned `Unsupported ctx type`, and the process died with `0xC0000005`. They are `bin/llama` and `bin/whisper` now; Windows resolves a DLL from the loading executable's directory first, so that is the entire fix, and a **sixth slot gets its own directory too**. The justification for sharing was written in the code and was itself the bug — "both are the binaries this app fetched, not because they are related" is true and is not the question, because what decides the layout is which file each executable loads at startup. The legacy flat directory is read-only now and refused outright when it holds both executables: which of the two still works is not decidable from the file names.
-- **An extraction that can fail must stage, and "the binary exists" is not a post-check (v0.28.1).** Both loops wrote each file into the destination with `File::create` and then asserted only that the executable was present — which a **stale** one satisfies, so a wholly failed update reported success. One locked file (a running server, on Windows) was enough to leave two builds' libraries interleaved with no error anywhere. `extract_server_zip` unpacks into a staging directory, confirms the executable, then swaps; a failure leaves the previous install byte-for-byte intact, and a swap blocked by a running server is reported rather than forced.
-- **Never discard a model subprocess's stderr, and never guess at why it died (v0.28.1).** The supervisor ran with `stderr(Stdio::null())` and appended `— port NNNNN may be held by another process` to **every** early exit. That clause is the one explanation already excluded by the code that chose the port: `pick_port` binds the preferred port itself and falls back to an ephemeral one when it cannot, so a reported *preferred* port proves the port was free. The two together turned a library mismatch into a confident wrong answer, and diagnosing it needed `llama-server.exe` run by hand with the app's own arguments. `StderrTail` keeps the last 8 lines (capped at 600 chars, `ERROR_MAX_CHARS`'s reasoning — this string lands in `sync_jobs.last_error` and on screen) and both the crash and timeout paths carry it. It drains on a **background task**, concurrently with the readiness poll, because an unread pipe fills and blocks the writer: reading after the wait would hang the chatty servers first.
-- **Decoding audio is a pure function over bytes, on purpose (`ai::audio`).** No filesystem, no network, no `AppHandle` — which is what makes it the one part of the audio path with real tests. The failure it exists to catch is not a crash: a decoder that returns plausible samples at the **wrong rate** yields a transcript that is confidently garbage, and nothing downstream can tell. `whisper-server --convert` would decode for us but *"requires ffmpeg on the server"*, which is a second large runtime binary to fetch and keep; `symphonia` is a crate instead, with `isomp4` and `aac` as **opt-in features** — omit either from `Cargo.toml` and the decoder silently supports neither. **That deletion was invisible to the whole suite until 2026-09-21**, because every test in the module built its own `Vec<f32>` and so never touched a container; `fixtures/audio/*.m4a` exist for exactly that, and dropping `"aac"` now fails three tests by name. The rule generalises past audio: **a test that constructs its own input cannot witness a missing dependency.** Two things the fixtures also settled — every m4a the phone produces is *already* 16 kHz mono, so `resample_linear` and `downmix_to_mono` never run in production (the 44.1 kHz fixture covers an imported recording, not a phone one), and a lossy AAC decode **overshoots ±1.0** (~1.027 on both fixtures), which is why `to_wav_16bit_mono` must clamp and why nothing may treat this output as normalised.
-- **A Voice Memo's `content` is Tiptap JSON, not text.** `embed_input_for` flattens it (v0.19.5) like a Note's body. Any new consumer of `objects.content` must branch on `content_format`/type rather than assume plain text — the raw-JSON version fed the embedder `{"type":"doc",...}` for a full release.
+## The AI job queue (`jobs/`, ADR-0025, ADR-0030)
 
-## Search ranks three systems, and tags are the one with no index (2026-08-10)
+- **Never write `INSERT OR REPLACE` or `ON CONFLICT` against a `vec0` (vector) table.**
+  sqlite-vec ignores the clause and fails once the row exists. Use `jobs::write_vec_row`
+  (delete, then insert) for every vector table.
+- **Inside a drain, a failed job is marked and skipped — never `?`.** One `?` once stopped the
+  whole drain, and with it every later phase, for ten days.
+- **`jobs::mark` is the only thing that finishes a job, and it takes a `Result`**, so a failure
+  can't be recorded without its reason. `last_error` is capped at `ERROR_MAX_CHARS` and
+  cleared **only by success** — not by "Retry failed" or the retry at launch
+  (`retry_failed_on_launch`), or the reason vanishes while the user is reading it. Failures are reported as a notification when the window is hidden, a toast
+  when it isn't, never both.
+- **A new `job_type` needs a migration.** `sync_jobs.job_type` has a CHECK constraint, and
+  `insert_job` uses `INSERT OR IGNORE`, which swallows a CHECK failure silently. The rebuild
+  must keep `last_error` and `last_failed_at`. A test for a new job type must check that the
+  **row exists**, not what the call returned.
+- **A partial unique index only covers the rows in its `WHERE`.** `idx_sync_jobs_dedup` allows
+  a failed and a pending job for the same Object, so moving a job back to `pending` can collide
+  with its twin (v0.28.2). Write such statements as if the index applies to the destination.
+- **Any flag guarding a background pass must clear itself on drop** (`jobs::FlagGuard`).
+  Clearing it on the next line means one stuck drain blocks every later one.
+- **Sync can't see Objects that have no embedding yet** — both passes join
+  `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
+  stalled queue from an empty Vault. Any new count over that join needs the same.
 
-- **`fts_objects` has no tags column and cannot be given one cheaply.** It is external-content over `objects` (migration 0002), so its columns must exist on `objects` — title, ai_title, ai_summary, content_text. A tag name was therefore invisible to keyword search for the whole life of the feature: searching a tag you applied yourself found only the Objects that happened to *spell* it in their text. Fixed as a third candidate list (`search::tag_search`) feeding the existing RRF fuse, **not** by widening the FTS table — that needs a denormalized `objects.tags_text` plus triggers on `object_tags` *and* `tags`, and a denormalized column that drifts is invisible until someone searches. If you ever do denormalize it, both triggers are mandatory: renaming a tag changes no `object_tags` row.
-- **`rrf_fuse` takes a slice of lists, and ties break on id.** A fourth system costs one more element, not another parameter. The tie-break is load-bearing now: `HashMap` iteration is unordered, and with three systems ties are common enough that identical searches would visibly shuffle their results without it.
-- **The tag half prefix-matches; the FTS half deliberately does not.** `hacker` finds `hackerhut`, because a tag vocabulary is small, hand-made and hyphenated — a prefix there is a hit. Body text gets no `*` (see `sanitize_fts_query`, which quotes every token precisely to neutralise FTS operators). Query tokens reaching `LIKE` go through `escape_like` first, or a search for `100%` matches every tag in the Vault.
-- **`quick_search` fuses the tag list too.** It is still keyword-only in the sense that matters (no embedder call, so a cold subprocess can never slow the popup, D10), but the popup is where a tag name gets typed first — leaving it out would make the dropdown and the Search screen disagree about the same query.
-- **A kNN query with no distance ceiling is a sort, not a search (v0.24.3).** The vector half was `ORDER BY vec_distance_cosine(...) LIMIT POOL_SIZE` with **no predicate**, so on any vault smaller than `POOL_SIZE` (100) it returned *every embedded Object for every query ever typed* — the keyword hits floated up through the RRF fuse and the rest of the vault trailed behind them in cosine order. Reported as "search returns all 34 objects whatever I type", and it had been that way since v0.9. Two things to hold onto. **`POOL_SIZE` is not a relevance mechanism**: growing the vault past 100 would have hidden the symptom while changing nothing, because the 100 nearest are still 100 unfiltered rows — exclusion has to be a predicate, and that is `VECTOR_MAX_DISTANCE`. - **`VECTOR_MAX_DISTANCE = 0.55`, and the way it was got wrong the first time is the lesson (2026-08-14).** The first sweep read **distances with no titles attached** and set it to 0.47, on the reasoning that a query whose nearest neighbour was 0.488 (`app`) must be a query nothing matched. Labelling the rows disproved that instantly: 0.488 was *Cluly for mobile.* and 0.490 was *an image in stream on mobile…* — the genuinely relevant band, discarded as noise. **A distance without a title is unfalsifiable**, which is why `debug_label_distances` exists and why a re-sweep must read names. There are three bands on this Vault, not two: ~0.29 exact, ~0.49–0.53 related, ~0.57+ tangential. Two queries with *differently placed* gaps (0.532→0.572 and 0.460→0.563) both bracket 0.55, which is what makes it a threshold rather than a fit. Past ~0.56 the list interleaves relevant and irrelevant Objects — that interleaving, not an absence of true positives, is what "past the useful cut" means. None of `ASSIGN_THRESHOLD`/`DBSCAN_EPS`/`TAG_MIN_SIM` could be borrowed: they compare *mean-centred document↔document* pairs, this is *raw query↔document*. Re-sweep with `TESSERACT_SEARCH_MAX_DISTANCE` (dev-only by `#[cfg(debug_assertions)]`, so it can never become shadow config in a release — ADR-0026).
-- **A bare category word is a bad semantic query, and the flat distribution is the tell.** `application` returns 0.535→0.570 across its top 8 — a 0.035 spread, i.e. every document equidistant, because a one-word query lands near the corpus centroid. `mobile app tags and folders` returns 0.288→0.532 over the same Vault. The Objects exist either way; the query is what changed. Consequence for any UI built on this: **semantic search rewards a description, and the keyword half is the right tool for a word the notes literally contain** — which is also why the fuse keeps all three systems rather than picking one.
-- **Search retrieval and search relevance are two functions on purpose.** `vector_search` ranks and returns `(id, distance)` **unfiltered**; `apply_distance_ceiling` drops what's too far. Splitting them is what lets the dev-build log print the distances a too-tight threshold just rejected — a sweep that can only see its own survivors is unsweepable. It also gave the vector half unit tests for the first time: it had lived inline in an `async` command needing an `AppHandle`, which is the mechanical reason it shipped floorless while `keyword_search` and `tag_search` were both tested from day one. Anything new in `run_search` that needs a DB and a query vector goes next to them, not inside the command.
-- **A mis-tuned ceiling is a recall problem, never an outage.** The keyword and tag halves are not gated by it, so an exact title/body/tag match is returned even when the vector half contributes nothing — there's a test pinning exactly that. Keep it true: a future "unify the candidate systems" refactor that puts all three behind one threshold turns a tuning mistake into a search box that returns nothing.
+## Model servers (`models_host/`, `ai/`)
 
-## Sync compares vectors in mean-centred space (v0.19.6)
+- **Every model process is started by `models_host::supervisor::LlamaServer`**, never by hand.
+  A configured port is a preference (`pick_port` falls back to a free one); the supervisor
+  calls `try_wait()` before every readiness probe, so an answer from some other process can't
+  count as ready. Kills are time-limited. `sweep_orphans` kills leftovers from earlier runs at
+  startup.
+- **Only one large model is loaded at a time** — `make_room_for` unloads the others first. The
+  audio slot takes part too.
+- **Five slots:** text embedding, generative, captioning (all `llama-server`), image embedding
+  (in-process ONNX), and audio (`whisper-server`, v0.28, ADR-0044). Whisper has no health
+  route, so the readiness probe is a parameter (`ReadyProbe`).
+- **One server, one folder:** `bin/llama` and `bin/whisper`. Both ship `ggml.dll` from
+  different, incompatible builds, and sharing a folder broke the other one (v0.28.1). A new
+  server gets its own folder. The old shared `bin/` is read only as a fallback, and ignored if
+  it holds both servers.
+- **Unzipping a server must stage and then swap** (`extract_server_zip`). Checking only that
+  the exe exists passes for a stale copy.
+- **Keep the server's error output.** `StderrTail` keeps the last 8 lines (600 characters)
+  for the job's error. Never guess the cause of a crash in the message.
+- **When a download depends on how a vendor publishes releases, fix every caller.**
+  llama.cpp's `/releases/latest` has no Windows build, so both pickers and
+  `scripts/fetch-llama-server.ps1` walk the release list instead (v0.28.3).
+- **Bound every model input and output.** The embedding limit is the batch size (`-b`/`-ub`,
+  from `EMBED_UBATCH`), not `-c`. `EMBED_MAX_CHARS` is applied in
+  `TextEmbedder::embed_with_prefix`, not in `jobs::embed_input_for` (that string also feeds
+  the search index). New generative calls get a `max_tokens` unless their output is
+  grammar-constrained. Put the server's response body in the error.
+- **`whisper_args` is a pure function with a test.** It includes `-mc 0`, which stops long
+  memos degrading into repeated lines. The phone doesn't pass it yet, so the two devices
+  transcribe long audio differently.
+- **Audio decoding (`ai::audio`) is a pure function over bytes.** It uses `symphonia` with the
+  `isomp4` and `aac` features — drop either and decoding silently stops working, which only
+  the committed `.m4a` fixtures catch. Phone recordings are already 16 kHz mono. AAC decoding
+  can exceed ±1.0, so `to_wav_16bit_mono` must clamp.
+- **A voice memo's `content` is Tiptap JSON, not text.** Anything reading `objects.content`
+  must check `content_format` and type first.
 
-- **`sync::mean_center` runs once per pass, and `ASSIGN_THRESHOLD`/`DBSCAN_EPS` are only meaningful against it.** EmbeddingGemma puts a large common-mode component in every vector: raw, two unrelated documents in a real 21-Object vault scored a median 0.467, and the four Objects that should have formed a Collection scored 0.525–0.714 — the real signal sat *inside* the noise band, so no threshold could separate them. Centring (subtract the corpus mean, renormalise) drops unrelated pairs to median −0.106 while the group holds 0.250–0.508. **Both constants were re-measured in the new space, not converted**, and both are swept optima on one real vault; changing `mean_center` invalidates both. Centring happens at read time — the stored embeddings are untouched, so there is no migration and no re-embed.
-- **Any new comparison inside `algorithmic_pass` must read the centred vectors**, which is why the centring is done to `objs` in place, immediately after the load and before centroids/assignment/DBSCAN. A pass that pulls a fresh vector out of the DB later and compares it against a centred one is comparing two different spaces and will silently score high.
-- **A document↔tag-name comparison is the exception and stays raw** (`TAG_MIN_SIM`). Those are two different populations; a mean computed over documents does not describe tag names, so centring that comparison subtracts the wrong vector. "Unifying the metric" here would be introducing a bug, not removing one.
-- **A shortlist of `TAG_TOP_K` is a shortlist only against a big vocabulary.** A flat 15 against 20 tags handed the generative model 75% of everything in the vault labelled "existing tags nearest to this note", which is how a bookmark called *Creative Problem-Solving Demo* came back tagged `hackerhut`. `tag_shortlist_len` caps it at a third of the vocabulary too, and `TAG_MIN_SIM` can legitimately produce an **empty** shortlist. Any future "nearest N of X" prompt input needs the same fraction-of-total check.
-- **Fixing a tag pass forward does not repair what it already wrote.** `TAG_SPARSE_THRESHOLD = 2` excludes any Object with 2+ tags from the candidate query, so an Object left carrying two bad tags is never reconsidered. That's why `strip_ai_tags_core(conn, scope)` + `retag_vault` (Settings → AI models → "Rebuild AI tags"; it was under Job queue until v0.30) exist. It only ever deletes `source='ai'` rows — `'user'` and `'import'` are untouchable at both scopes.
+## Search (`search/`)
 
-## The mobile pull cursor is not `modified_at` (v0.20.2, ADR-0028)
+- **The search index (`fts_objects`) has no tags column.** Tags are a third result list
+  (`search::tag_search`) merged by `rrf_fuse`. If you ever add a tags column instead, it needs
+  triggers on both `object_tags` and `tags`.
+- `rrf_fuse` takes a list of result lists; ties break on id so results don't shuffle.
+- Tag search matches prefixes (`hacker` finds `hackerhut`); text search doesn't. Escape user
+  text with `escape_like` before a `LIKE`.
+- `quick_search` (Ctrl+K) also merges tags, but never calls the embedding model, so it stays
+  fast.
+- **Vector search needs a distance cut-off** (`VECTOR_MAX_DISTANCE = 0.55`), or it returns the
+  whole Vault ranked. `POOL_SIZE` is not a relevance filter. When re-tuning, read the Object
+  *titles* beside the distances (`debug_label_distances`); the first tuning read bare numbers
+  and cut off the good matches. Dev builds can override it with `TESSERACT_SEARCH_MAX_DISTANCE`.
+- Keep `vector_search` (ranking) and `apply_distance_ceiling` (filtering) separate, so a
+  debug build can print what the cut-off rejected.
+- The cut-off applies only to the vector list; exact keyword and tag matches always come
+  back. Keep it that way.
 
-- **`modified_at` is the content clock; `synced_at` is the sync watermark; the pull reads `MAX(modified_at, synced_at)` and never either alone.** `commands::objects::SYNC_WATERMARK` holds that string and migration 0012's expression index is built on it — spell it differently in a new query and the pull silently becomes a full table scan. This exists because `GET /objects?since=` filtered `modified_at`, filing changes no content, and so **no writer of `primary_collection_id` ever bumped it** — for twelve versions a filed Object simply never re-entered the phone's pull window, and the two Folder views drifted apart permanently with no state the user could reach to fix it.
-- **A new write must decide which clock it moves.** Content edit → `modified_at`, as today. Anything else the phone renders → `synced_at` (via `next_watermark`), because bumping `modified_at` for a non-edit re-dates the row in the Timeline, Notes, Recent and Search, all of which sort `modified_at DESC` — a Sync pass files dozens of Objects, so that would reshuffle four surfaces per run. Anything the phone does **not** render → neither, which is why the position-only fast path still bumps nothing. Four writers set `synced_at` today: `assign_to_collection_core`, `sync/mod.rs`'s apply loop, `merge_collections_core`, `delete_collection_core`.
-- **`next_watermark` is `max(now_ms(), current_max + 1)`, not `now_ms()`** — a Sync pass files dozens of rows inside one millisecond and the pull pages with an exclusive `>`, so a tied group split across a page boundary would lose its remainder. It can therefore lead wall clock: that is the safe direction (a re-pulled row is free, a skipped one is the bug) and it means **`synced_at` must never be rendered as a date**.
-- **The pull cursor is a composite `(watermark, id)` pair.** `sinceId`/`nextCursorId` on `GET /objects`; an **absent `sinceId` keeps `since` strictly exclusive**, which is what every durably stored cursor means and what keeps an older phone build behaving identically. Don't "simplify" it back to a bare timestamp — a bulk Obsidian import stamps hundreds of rows with one `modified_at`, and that tie silently dropped rows from v0.10 until here.
-- **Migration 0012 backfills nothing and must stay that way.** `MAX(modified_at, 0)` is exactly `modified_at`, so no row's watermark moves on upgrade and no phone re-downloads the Vault. Seeding `synced_at = modified_at` looks tidy, is a no-op today, and destroys that equivalence. There is a test asserting the absence.
-- **`attach_thumbnails` is opt-in per read path.** `TesseractObject.thumbnail_path` is `None` from `row_to_object` (the `tags`/`ext_task` precedent); the three paths feeding the desktop Folder view — `list_collection_members`, `list_tag_members`, `list_timeline` — each call it, and each takes the **vault lock before the db lock**, matching `list_canvas_objects`. A fourth screen rendering `ContentRow` that forgets gets glyphs and no error.
+## Sync's vector space (v0.19.6)
 
-## An unaimed placement is anchored to content, not to the origin (v0.20.4, ADR-0029)
+- **Sync subtracts the average vector before comparing** (`sync::mean_center`, once per pass).
+  `ASSIGN_THRESHOLD` and `DBSCAN_EPS` were tuned in that space; changing `mean_center` means
+  re-tuning both. New comparisons in `algorithmic_pass` must use the centred vectors.
+- **Comparing a document with a tag name stays uncentred** (`TAG_MIN_SIM`), on purpose.
+- The tag shortlist is capped at a third of the tag list (`tag_shortlist_len`) and may be
+  empty.
+- Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags"
+  (`strip_ai_tags_core` + `retag_vault`) does, and only ever deletes `source='ai'` rows.
 
-- **`spawn_anchor_of` is the answer to "where does a card go when no viewport chose"**, and its two callers are `ensure_inbox` (every Capture Stream arrival — the phone doesn't know Canvas geometry, v0.11 D8) and the `next_spawn_spot` command (the UI's off-canvas creates). Both used a hardcoded `GRID_X0/GRID_Y0 = (100, 100)`; a Canvas is unbounded, so its content drifts away from that corner within days and every arrival was landing off-screen. The anchor is a fresh row under the live content, measured over **cards and box rects together**. A third caller inherits both properties for free — don't reintroduce a literal corner.
-- **`free_spot_avoiding`'s `blocked` list is Collection box rects, and the TS mirror deliberately has none.** `lib/spawn.ts` spawns where the user aimed and `fileIfInsideBox` makes an in-box landing true; here nobody aimed, so a card inside a box frame with a NULL `primary_collection_id` is a placement pretending to be a filing (ADR-0024). Keep the asymmetry.
-- **Read the anchor once, before a batch loop.** `ensure_inbox` backfills N rows; the anchor is defined as "under the content", so re-reading it per row walks it downward as the batch fills that row in. The per-row spiral is what keeps them apart, not the anchor.
-- **`canvas_occupancy` returns an empty box list for a Custom Canvas** because boxes are Inbox-only (D14). That `inbox_id(conn)? == canvas_id` check is the line to change if that ever stops being true.
+## The phone's pull (v0.20.2, ADR-0028)
 
-## Two index-shaped traps in `commands/canvas.rs` (v0.20)
+- **`modified_at` means the content changed; `synced_at` means something the phone shows
+  changed.** The phone pulls on `MAX(modified_at, synced_at)`, spelled exactly as
+  `commands::objects::SYNC_WATERMARK`, or the index isn't used.
+- **A new write picks its clock:** content edits bump `modified_at`; other phone-visible
+  changes bump `synced_at` (via `next_watermark`); anything else, neither. Bumping
+  `modified_at` for a filing would re-date the Object on four screens. Today four functions
+  set `synced_at`: `assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
+  `delete_collection_core`.
+- `synced_at` can run ahead of the clock; never show it as a date.
+- The pull cursor is a `(watermark, id)` pair; a missing `sinceId` keeps the old behaviour.
+- Migration 0012 backfills nothing, on purpose — so no phone re-downloads the Vault.
+- `attach_thumbnails` must be called by each read path that shows image rows (currently
+  `list_collection_members`, `list_tag_members`, `list_timeline`), taking the vault lock
+  before the database lock.
 
-- **`row_to_collection` reads by column index — always select `COLLECTION_COLS`.** Its three callers used to spell their own lists, so adding a column meant remembering all three, and a miss is an `InvalidColumnIndex` at **runtime**, not a compile error. The constant is the one place to add the next one.
-- **`collections.quick_open_rank` is dense, and `densify_quick_open` is its only enforcer.** `set_collection_quick_open_core`, `reorder_quick_open_core`, **`delete_collection_core` and `merge_collections_core`** all funnel through it — the last two because both `DELETE FROM collections`, which takes the rank with the row and leaves the survivors sparse. Nothing *looks* broken when that happens: the `ORDER BY quick_open_rank` still sorts, so a gap is invisible until something reads a rank as a position. That is why the `v0_20_` tests assert rank **values** read straight off the column rather than asserting on order, and why delete and merge each have their own test. Any future path that removes a Collection row inherits this obligation.
+## Placing cards and laying out boxes (`commands/canvas.rs`)
 
-## A layout fix does not reach a box until something lays that box out (v0.24.9)
+- **Where an unaimed card lands:** `spawn_anchor_of` puts it under the existing content, not at
+  the top-left corner. Its callers are `ensure_inbox` (phone captures) and `next_spawn_spot`
+  (the desktop's off-canvas creates). Read the anchor once before placing a batch. Unlike the TypeScript
+  copy, the Rust spiral avoids Collection boxes — a card inside a box frame must really be
+  filed there.
+- `row_to_collection` reads columns by position — always select `COLLECTION_COLS`.
+- `collections.quick_open_rank` must stay 0, 1, 2… with no gaps. Every path that removes a
+  Collection goes through `densify_quick_open`.
+- **Changing box-layout maths does nothing to boxes already saved** — `layout_box` only runs
+  when a box changes. `db::open` re-lays out every box once when the database is older than
+  `BOX_RELAYOUT_VERSION`; bump that constant with any layout change. It must never make
+  opening the Vault fail.
+- `layout_box` respects a locked box; `layout_box_core` doesn't and is only for the "Tidy up
+  now" menu item. Automatic code must never call `_core`.
 
-- **`layout_box` runs on membership changes and never on read or launch — so a change to the *arithmetic* reaches nothing already stored.** v0.24.7 corrected every card-height constant, shipped in release 0.9.3, and changed not one pixel: every box in the Vault kept the old engine's `canvas_box_w/h` and its members' old grid slots, which is indistinguishable from the fix not having shipped. `db::open` now calls `commands::canvas::relayout_all_boxes` once, gated on the `user_version` the file arrived with (`< BOX_RELAYOUT_VERSION`). **Any future change to `nominal_card_h`, the row cursor or the box-sizing arithmetic needs the same treatment** — bump that constant and let the pass re-run, or the change is invisible to every Vault that already exists.
-- **It is deliberately not a migration**, and that is the same rule as ADR-0023's "one layout engine": `layout_box` is Rust, and re-deriving its arithmetic in SQL is exactly how two engines start disagreeing about the same box. The cost is that the upgrade step is invisible to someone auditing `migrations/`; `0016`'s header and `db::open`'s comment both point at it.
-- **It must never fail the open.** A box that will not lay out is cosmetic; propagating that error would turn it into a Vault the user cannot start. `relayout_every_box` logs and continues.
-- **`layout_box` checks the lock; `layout_box_core` does not.** Everything automatic goes through the former. The only caller of the latter is `relayout_collection`, the menu item — a click the user just made outranks a preference the user set earlier, and a "Tidy up" that silently did nothing on the boxes most likely to need it would be worse than not offering it. A new automatic caller that reaches for `_core` to "make sure it definitely runs" is re-introducing the bug the lock exists to prevent.
+## Network safety (v0.24.11, ADR-0039)
 
-## The two outbound edges are guarded, and both guards are easy to un-guard by accident (v0.24.11, ADR-0039)
+- **Link previews don't follow redirects automatically** (`Policy::none()`).
+  `fetch_and_follow` runs `ensure_previewable` on every hop itself, five at most. Don't switch back to reqwest's
+  redirect policies — they can't check hostnames.
+- **Both fetches are checked**, the page and its `og:image`.
+- `preview_host_of` parses the address properly (decimal, hex and IPv6 forms of 127.0.0.1 all
+  count as local) and checks every address a hostname resolves to, using async
+  `tokio::net::lookup_host`.
+- `allow_private_link_previews` only relaxes the address check, never the http/https rule. It
+  is read once per drain, not per job.
+- The `/pair` rate limit (`server::pair_rate_limit`) is on the public router only — on the
+  authenticated one it would throttle normal sync. Its arithmetic is in the pure
+  `spend_pair_budget` / `prune_pair_budgets`.
+- Never hold a lock across `next.run(...)`.
 
-- **`link_preview::client()` does not follow redirects, and that is load-bearing.** `Policy::none()` is set on purpose: reqwest follows up to ten hops *inside* `send()`, so every hop after the first would be a request `ensure_previewable` never saw, and a public URL answering `302 Location: http://127.0.0.1:8080/` would walk straight around the guard. `fetch_and_follow` does the following instead — validate, GET, join the `Location`, validate again, five hops max. **Do not "simplify" this back to `Policy::limited`**, and do not reach for `Policy::custom`: reqwest's policy closure is *synchronous*, so it can reject a literal IP and cannot resolve a hostname, which is coverage of exactly the half an attacker doesn't have to use.
-- **Both fetch sites go through the guard, including the `og:image` one.** That target comes out of the fetched page's own `<meta>` tags, i.e. from whoever controls that page, so it is exactly as untrusted as the URL we were handed. A third fetch added here inherits the obligation.
-- **`preview_host_of` parses; it does not prefix-match.** `http://2130706433/`, `http://0x7f000001/`, `http://0177.0.0.1/` and `http://[::ffff:127.0.0.1]/` are all loopback and all four passed the old `starts_with("http://")` check. Hostnames are resolved with **`tokio::net::lookup_host`** — `std::net::ToSocketAddrs` is blocking DNS and would stall a tokio worker — and **every** returned address is checked, which is what closes `127.0.0.1.nip.io` and its relatives.
-- **`allow_private_link_previews` relaxes the address check only.** The http(s) scheme allowlist is not a setting. It is passed *in* to `fetch_preview` rather than read inside it, so the function stays callable without an `AppHandle`; the drain reads it once per phase, not per job, because a mid-drain flip applying to half a batch is a state nothing on screen could explain.
-- **`server::pair_rate_limit` is on the public router and must stay off the authenticated one.** A sync run is many requests per second by design; a limiter there is a self-inflicted outage. Its arithmetic lives in the pure `spend_pair_budget`/`prune_pair_budgets` precisely because the axum surface here is untested — and pruning deliberately **keeps** any address still inside its window, since evicting a spent budget would hand it a fresh one and turn the cleanup into the bypass.
-- **The lock is dropped before `next.run`**, same rule `auth_middleware` states for the db lock: holding a `std::sync::Mutex` across the await makes the future non-`Send` and serialises every request behind the slowest one.
+## The phone's status and connection (v0.27, ADR-0042)
 
-## The phone's own account of itself is the only sync state the desktop has (v0.27, ADR-0042)
+- **`devices.last_seen_at` only says the phone spoke**, not what it did. Sync state comes only
+  from `POST /devices/me/sync-report`. Empty report columns mean **unknown**, never failure,
+  and there is no backfill.
+- **A parked request marks the phone as connected** (`server::presence`). The registration
+  frees itself on drop, and carries a sequence number so a late drop can't disconnect a newer
+  connection. One parked request per phone; revoking a phone drops it.
+- The parked handler holds no database lock.
+- `GET /devices/me/commands` stays a plain blocking GET (~25 s): React Native has no
+  `EventSource`, and v0.22's pinned HTTPS client will carry a GET unchanged.
+- `record_sync_report` clamps the status to 500 **characters** (not bytes) and floors counts at
+  zero. The sync-report route has its own 4 KB body limit.
+- **Every 401 goes through `unauthorized(app)`**, which adds `x-tesseract-vault-id` so the phone
+  can tell "revoked" from "a different Vault".
+- **Start the server only through `server::keep_trying`** or with the error reported. A
+  `let _ = start()` left Phone sync "on" with nothing listening.
+- Handlers get the caller from `CallerDevice` (set by `auth_middleware`); never look a device
+  up from the token again.
 
-- **`devices.last_seen_at` witnesses that a phone *spoke*, never what it said, and nothing may infer a sync state from it.** It is written from `auth_middleware`, throttled to once a minute (`LAST_SEEN_THROTTLE_MS`), and a pull, a push, an attachment upload and a bare `/health` probe are indistinguishable in it — and none of them can see `objects.needs_push`, which lives on the phone. The four columns migration 0017 added are written **only** by `POST /devices/me/sync-report`, i.e. by the phone describing itself. All four are nullable with no backfill: **NULL is a third state, "has told us nothing", and must never be rendered as a failure.** A backfill of `0 pending, 'ok'` would tell the user every phone ever paired is synced.
-- **`server::presence` is RAII, and a leak there is the bug that makes the UI lie.** `Registration`'s `Drop` frees the slot, so a handler that returns early, errors, or is cancelled when the phone leaves Wi-Fi cannot leave a ghost marked connected — and a ghost is what keeps the desktop's "Sync now" enabled against a phone that is gone. The slot carries a **sequence number** so a late `Drop` cannot evict the *replacement* registration of a phone that already reconnected; that is what `v0_27_a_late_release_does_not_disconnect_the_replacement` pins. Same family as `jobs::FlagGuard`.
-- **One parked request per device, and revoking drops it.** A second `park` displaces the first, whose receiver resolves with an error and sends that handler home with an empty list — which bounds the resource with no rate limiter, mirroring `pending_pair`'s refuse-rather-than-queue. `revoke_device` calls `Presence::disconnect` for the same reason every auth lookup filters `revoked_at IS NULL`: a cut-off credential must stop being reachable everywhere, not just at the door.
-- **The parked handler holds no database lock.** `auth_middleware` takes and releases it before `next.run`, and holding one across a 25-second await would serialise every request in the app behind this one — the same rule `pair_rate_limit` states.
-- **`GET /devices/me/commands` is a blocking GET on purpose, and must stay one.** It rides whatever HTTP client exists, so **v0.22/ADR-0033 D8's native pinned-HTTPS module carries it unchanged**; SSE has no `EventSource` in React Native, and a WebSocket would need a second pinning path built and tested on its own. The ~25s cap is under a minute because many mobile networks drop an idle connection at 60s, and a server-controlled timeout returns a clean empty list where a dropped socket returns an error the phone has to classify.
-- **`record_sync_report` is where a report is made safe, not the handler.** Every argument it takes arrives from the network, so it owns both guards: the status is clamped to 500 chars (**by character, not byte** — an error message is exactly where a multi-byte codepoint turns up, and `String::truncate` panics on one) and the two counts are floored at zero, because `pending > 0` is what the desktop paints amber and a negative count would therefore read as an all-clear. Putting either in the axum handler would be putting a rule where nothing can test it, which is the same reason `cap_reached` lives in `pairing.rs`.
-- **`/devices/me/sync-report` carries its own 4KB body limit**, same reasoning as `/pair`'s: a route inheriting the 210MB attachment cap for a few hundred bytes of JSON is a memory-exhaustion vector. A route-level layer runs inside the router-level one, so the small limit is what the handler sees.
-- **A 401 must name its Vault, and a server start must never be fire-and-forget (v0.30.2).** `unauthorized(app)` adds `x-tesseract-vault-id`, because the phone deletes its only credential on a 401 and must be able to tell "revoked" from "a different Vault is on this address". A new 401 path goes through that function. And `server::start` is only ever reached through `keep_trying` or a caller that reports its `Err` — a `let _ = start()` is how Phone sync sat "on" over nothing after every login that beat Tailscale to an address.
-- **`CallerDevice` is the caller's identity, put in the request by `auth_middleware`.** It exists on every route inside `authenticated()` and nowhere else, so a handler that asks for it cannot be mounted without auth — and so no `/devices/me/...` handler re-derives a device from a token, which would be a second lookup that could forget `revoked_at IS NULL`.
+## Testing (Rust)
 
-## Testing (Rust core)
-
-- **Migrations that rebuild a table:** `db/mod.rs::run_migrations_to` disables `PRAGMA foreign_keys` **around** each migration's transaction and runs `pragma_foreign_key_check` before commit (mirrored in `apps/mobile/src/db/index.ts`). This is not optional hygiene — with FK enforcement ON, `DROP TABLE objects` performs an implicit `DELETE FROM` that **fires every `ON DELETE CASCADE`**, silently emptying `object_tags`/`attachments`/`relationships`/`object_ext_task`/`sync_jobs`. `PRAGMA defer_foreign_keys` does NOT prevent it (it defers *checking*, not referential *actions*), and a plain `PRAGMA foreign_keys` is a no-op inside a transaction. Measured in v0.17, not assumed — see `0007_custom_canvas.sql`'s header.
-- Tests are inline `#[cfg(test)] mod tests` next to the code they cover (matches the existing house style), using `test_support::TestVault` for a real migrated temp SQLite DB — no Tauri runtime, no AI models. Embeddings are seeded directly via `test_support::seed_embedding`/`embedding_vec`, never through the embedder subprocess.
-- The v0.10 HTTP surface (axum handlers/auth middleware) is deliberately untested here — those need a live `AppHandle`; use `scripts/api-smoke.ps1` instead. **A new route means a new step in that script**, or it ships with no automated exercise at all: v0.25's `/search` and v0.27's two `/devices/me/...` routes each added one. v0.27's long-poll step asserts the request **blocks for 20s or more** before returning empty — a fast empty answer means it is not parking, which would make the desktop's presence signal a lie and its "Sync now" a button that does nothing, and no unit test can see that.
+- **Migrations that rebuild a table** run with `PRAGMA foreign_keys` off and a
+  `foreign_key_check` before commit (`db/mod.rs::run_migrations_to`, mirrored in
+  `apps/mobile/src/db/index.ts`). With it on, `DROP TABLE objects` silently empties every
+  table that cascades from it. `PRAGMA defer_foreign_keys` does not prevent that.
+- Tests sit inline in `#[cfg(test)] mod tests`, using `test_support::TestVault` (a real
+  migrated temp database). Seed embeddings with `test_support::seed_embedding`; never run the
+  real model.
+- The HTTP handlers have no unit tests (they need a running app). Use
+  `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
+  checks the request blocks for at least 20 s.
