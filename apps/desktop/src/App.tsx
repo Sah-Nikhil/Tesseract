@@ -438,7 +438,12 @@ export default function App() {
     // horizontal scrollbar, whose appear/disappear shifted the whole layout (the
     // "bounce"). Clipped here, the panel just emerges cleanly from the edge.
     <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
-      <nav className="flex w-[68px] shrink-0 flex-col gap-1 border-r border-border bg-background px-0 py-2">
+      {/* data-tip-side: TooltipLayer opens the rail's tooltips to the right, where they
+          cover the canvas instead of the next rail entry. */}
+      <nav
+        className="flex w-[68px] shrink-0 flex-col gap-1 border-r border-border bg-background px-0 py-2"
+        data-tip-side="right"
+      >
         {/* v0.17: a Custom Canvas is reached from the Inbox and lives "inside" it,
             so the Inbox stays highlighted while you're on one. */}
         <button

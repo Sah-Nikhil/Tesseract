@@ -61,8 +61,11 @@ export default function Trash() {
   const doPurge = async (o: TesseractObject) => {
     // v0.30.3: this guard used to be `window.confirm`, which never stopped anything in
     // the app (see lib/confirm.ts). It is the one confirm here that guards data loss.
-    const ok = await confirmAction(`Permanently delete "${titleFor(o)}"? This cannot be undone.`, {
+    const ok = await confirmAction({
+      title: `Permanently delete “${titleFor(o)}”?`,
+      description: "This cannot be undone.",
       okLabel: "Delete forever",
+      danger: true,
     });
     if (!ok) return;
     purgeNow.mutate(o.id, {
@@ -75,10 +78,12 @@ export default function Trash() {
 
   const emptyTrash = async () => {
     if (
-      !(await confirmAction(
-        `Permanently delete all ${items.length} item${items.length === 1 ? "" : "s"} in Trash? This cannot be undone.`,
-        { okLabel: "Empty Trash" },
-      ))
+      !(await confirmAction({
+        title: `Permanently delete all ${items.length} item${items.length === 1 ? "" : "s"} in Trash?`,
+        description: "This cannot be undone.",
+        okLabel: "Empty Trash",
+        danger: true,
+      }))
     )
       return;
     setEmptying(true);

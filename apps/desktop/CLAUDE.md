@@ -22,6 +22,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **"Are you sure?" is `confirmAction()` from `lib/confirm.ts`, never `window.confirm`.** The
   dialog plugin makes `window.confirm` async, so `if (!window.confirm(msg)) return` never
   returns and the action runs anyway. The browser mock hides this. A test bans the pattern.
+- **It is drawn in the app** by `components/ConfirmDialog.tsx` (mounted once in `main.tsx`),
+  never by the dialog plugin's `confirm`/`ask`/`message`: those are Windows' grey message box
+  (v0.30.8; the same test bans them). Pass `{ title, description?, okLabel, danger? }`, the
+  question as the title, `danger` only when it can't be undone. The plugin's `open` folder
+  picker stays native.
 - **A mutation fired from a mount effect must use `mutateAsync`** in a try/catch/finally.
   `mutate(vars, { onSuccess })` can lose its callbacks in React StrictMode, which left Search
   stuck on "Searching…" forever.
@@ -47,6 +52,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   Tailwind sorts `hover:` last and silently flips which one wins.
 - **An inline `fontSize` becomes `text-[Npx]`, never `text-xs`/`text-sm`** — those carry a
   line-height the app doesn't otherwise set.
+- **Tooltips: write `title=`.** `components/TooltipLayer.tsx` (mounted once in `main.tsx`)
+  draws every one in the app's style (v0.30.9, ADR-0047); nothing needs wrapping. It lifts the
+  title only while the mouse rests on the element, so `getByTitle` fails on that one element
+  during a hover. `data-tip-side="right"` (or `top`/`left`) on an element or an ancestor picks
+  the side. `title=""` opts out. `components/ui/tooltip.tsx` is only for rich content.
 - Fonts: Geist, bundled in `src/assets/fonts/`. No fonts from a CDN.
 - `src/components/ui/sonner.tsx` uses `useResolvedTheme()` instead of `next-themes`. Re-apply
   that if `shadcn add sonner` ever overwrites it.

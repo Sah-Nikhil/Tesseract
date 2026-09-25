@@ -241,7 +241,7 @@ export default function Notes({
   const remove = async (n: TesseractObject) => {
     // v0.8.5: recoverable for 15 days (ADR-0014) — no more "can't be undone" tone.
     const title = summarize(n.content, n.contentFormat).title || "New note";
-    if (!(await confirmAction(`Move "${title}" to Trash?`, { okLabel: "Move to Trash" }))) return;
+    if (!(await confirmAction({ title: `Move “${title}” to Trash?`, okLabel: "Move to Trash" }))) return;
     deleteObject.mutate(n.id);
     if (selectedId === n.id) setSelectedId(null);
   };

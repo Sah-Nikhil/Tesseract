@@ -1,4 +1,4 @@
-# Decisions — all 43 ADRs, one line each
+# Decisions — all 44 ADRs, one line each
 
 *Refreshed 2026-09-24: this page stopped at 0042 and said 39; 0043–0046 are added below.*
 
@@ -53,6 +53,7 @@ default was wrong.
 | 0044 | **The desktop gets an audio slot.** A fifth slot running `whisper-server` under the existing supervisor, fed by a `symphonia` decoder, as a `transcribe` job in `sync_jobs` (migration 0018). Extends 0008, follows 0025. (Built v0.28.) |
 | 0045 | **An empty surface says why it is empty.** The Insights feed names which kind of empty it is, the job queue moves from Settings to a Background work panel beside it, and the rail's two badges become one that ranks broken over waiting and never sums. Does not amend 0003. (Built v0.30.) |
 | 0046 | **The Vault remembers itself.** `config.json` is no longer the only copy of where the Vault is: every write also leaves a mirror in the Vault folder and a pointer beside it that the uninstaller cannot reach, so a reinstall that deletes app data reopens the same Vault with the same `vaultId` and every phone stays paired. (Built v0.30.2.) |
+| 0047 | **Tooltips are drawn by one layer, from `title`.** `TooltipLayer`, mounted in `main.tsx`, lifts an element's `title` while the mouse rests on it and draws the app's own bubble, so Windows' tooltip never appears and no call site changes. A Radix `<Tooltip>` at every site was rejected, and is written out in the ADR as the way back. (Built v0.30.9.) |
 
 ## Reserved — do not reuse or renumber
 
@@ -67,4 +68,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0047.**
+**Next free number: 0048.**

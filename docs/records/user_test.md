@@ -2734,3 +2734,54 @@ sentence.*
 - [ ] **Resize the window without touching the canvas**: it re-frames with the same rule. After
       a pan, zoom or Fit all, a resize leaves the view alone.
 - [ ] **The pill never animates**, and a click on it doesn't start a pan of the canvas.
+
+## v0.30.8 — "Are you sure?" looks like the app (desktop)
+
+> **Run 1, 2026-09-25 (by Claude), browser mock only:** `tests/visual/confirm.spec.ts`, dark
+> and light. The old native confirm drew nothing at all in the mock, so this is the first
+> check that has seen a confirm. **Nothing below the mock line has run in the real app.**
+
+- [x] **Trash → a row's bin icon: an in-app dialog, "Permanently delete “…”?", "This cannot
+      be undone.", a red Delete forever, and the focus on Cancel.** *Run 1, mock, dark.*
+- [x] **Escape and Cancel delete nothing; Delete forever deletes one.** *Run 1, mock.*
+- [x] **Inbox → right-click a card → Move to Trash: the dialog in the light theme with Move to
+      Trash focused; Enter moves the card.** *Run 1, mock.*
+- [x] **Notes → right-click a note → Move to Trash → Cancel: nothing moves, and the app still
+      takes clicks.** *Run 1, mock.*
+- [x] **A Custom Canvas → right-click a card → Move to Trash: the same question as the Inbox
+      (it used to trash at once); Cancel keeps the card.** *Run 1, mock.*
+- [ ] **In the installed app, no grey Windows box appears** for any of: Move to Trash (Inbox,
+      a Custom Canvas, Notes), Delete forever, Empty Trash, deleting a model (Settings → AI models), moving
+      the AI models folder and moving it back, Disconnect and Disconnect all (Settings →
+      Phone sync).
+- [ ] **The dialog follows the theme** after switching light/dark in Settings → General.
+- [ ] **Select a card, press Delete, then press Delete again with the dialog open:** still one
+      question, and Enter moves one card.
+- [ ] **Move a card to Trash, then Ctrl+Z:** it comes back.
+- [ ] **With the Empty Trash dialog open, click outside it:** nothing happens. Only Cancel,
+      Escape or the red button close it.
+
+## v0.30.9 — Tooltips look like the app (desktop)
+
+> **Run 1, 2026-09-25 (by Claude), browser mock only:** `tests/visual/tooltip.spec.ts`, dark
+> and light. Headless Chromium never draws the system tooltip, so the mock can only show that
+> the `title` is off the element under the mouse. **Nothing below the mock line has run in
+> the real app**, where the system tooltip is the thing to watch for.
+
+- [x] **Trash → rest the mouse on a row's Restore icon: after about half a second a small
+      bubble in the app's colours says "Restore", under the icon, with an arrow.** *Run 1,
+      mock, dark.*
+- [x] **Move straight to the bin icon beside it: its tooltip appears at once.** *Run 1, mock.*
+- [x] **The rail: tooltips open to the right of the icon.** *Run 1, mock, light.*
+- [x] **The sync pill, bottom right: the tooltip opens above it. A click hides it.** *Run 1,
+      mock.*
+- [x] **The drawing editor's toolbar shows the same bubble.** *Run 1, mock.*
+- [ ] **In the installed app, no grey Windows tooltip appears anywhere** you rest the mouse:
+      the rail, the Inbox toolbar, a card, the pills, Folders, Notes, Settings, Trash, the
+      Inspector, the drawing editor.
+- [ ] **Never two at once:** no Windows tooltip appearing late beside the app's, including
+      on a disabled button (the zoom pill's 100% when already at 100%).
+- [ ] **Switch light/dark** in Settings → General: the bubble switches with the app.
+- [ ] **Pan the Inbox with the wheel while a tooltip is up:** it disappears and doesn't come
+      back until the mouse moves to something else.
+- [ ] **Alt+Tab away with a tooltip up and come back:** no tooltip left floating.

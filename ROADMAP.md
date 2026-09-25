@@ -4580,3 +4580,123 @@ when everything fits, never past 1:1, `contentInView`, `zoomTo`; switching the f
 965 on the branch alone.
 
 **Verification** is `user_test.md` § v0.30.7. Checked in the browser mock only.
+
+## v0.30.8 — "Are you sure?" looks like the app (2026-09-25, desktop)
+
+Asked for with a screenshot: moving a card to Trash showed Windows' own grey message box
+("Tesseract", a yellow triangle, *Move to Trash* / *Cancel*) over the dark Inbox, and the
+user wanted it *"stylized as per my application"*. Since v0.30.3, `lib/confirm.ts` has
+called `tauri-plugin-dialog`'s `confirm()`, and that is a native Win32 box: system font,
+light theme, none of the app's colours.
+
+- [x] **`confirmAction()` draws in the app.** `lib/confirm.ts` now only queues the question;
+      `components/ConfirmDialog.tsx`, mounted once (in `main.tsx` since v0.30.9), draws it with the shadcn
+      `AlertDialog` that `TrashCanvasDialog` and Folders' delete already use. The call became
+      `{ title, description?, okLabel, danger? }`: the native box put question and
+      consequence on one line, so now the question is the heading and the consequence the
+      line under it. The nine call sites keep their words; only that split and curly quotes
+      around names changed.
+- [x] **Red only where it can't be undone** (`danger`): Delete forever, Empty Trash, deleting
+      a model, Disconnect and Disconnect all. Move to Trash and moving the AI models folder
+      keep the primary button.
+- [x] **Keyboard:** Escape and Cancel answer no. A recoverable action holds the focus, so
+      Enter confirms, as the native box's default button did; a `danger` one leaves the focus
+      on Cancel. Global shortcuts were already off under any open Radix modal
+      (`use-shortcuts.ts`'s `modalOpen`). The native box got that for free by being
+      OS-modal; a spec now checks that a second Delete under the dialog doesn't queue a
+      second question.
+- [x] **Fails safe:** a question asked while one is open waits its turn; one asked with no
+      `ConfirmDialog` mounted answers no and logs an error, rather than hanging or running
+      the action. Radix fires its close after the action's click, so an answer is keyed to
+      its own question, or that close would answer the next queued one with "no".
+- [x] **Found while checking it:** with no description, Radix's default `aria-describedby`
+      names an element that doesn't exist. It is dropped in that case; the light-theme spec
+      checks it and fails without the fix.
+- [x] **The folder pickers stay native** (`open`, from the same plugin). An OS file picker is
+      the right thing there.
+
+- [x] **Found in the review: a Custom Canvas trashed a card without asking.** v0.3 D8 says a
+      card leaves a canvas only after a question, and the Inbox asks; `CustomCanvas.tsx`'s card
+      menu called `doTrash` directly. It now asks the same question. Not inside `doTrash`,
+      which also runs after `TrashCanvasDialog` has already asked about a canvas.
+- [x] **The mock no longer answers `plugin:dialog|message`, `ask` or `confirm`**, so a call
+      that comes back lands in `unhandledCommands` and fails the specs that check it.
+
+**Tests: 6 new bun.** `lib/confirm.test.ts` (4): no dialog mounted answers no; questions are
+answered in order; the close Radix fires after the action's click doesn't answer the next
+question; the dialog hears every change. Breaking the no-dialog guard or the identity check
+turns its test red. The first races a 500 ms timer, because a promise that never settles hangs
+`bun test` instead of failing it. `no-window-dialogs.test.ts` (2): `apps/desktop/src` never
+imports the plugin's `confirm`/`ask`/`message`, named, renamed or as a namespace, and the
+checker's own cases, with `open`/`save` allowed. With the old `confirm.ts` dropped back into
+`src/`, the scan reports `lib\zz-old-confirm.ts:1: confirm`. **4 new visual specs**
+(`tests/visual/confirm.spec.ts`, 2 new screenshots) that also assert behaviour through the
+mock: Escape and Cancel run no `purge_object_now` and Delete forever runs one; Enter moves one
+card to Trash; a Custom Canvas card asks first (red on the old code); Cancel from the Notes
+list's Radix menu deletes nothing and leaves the page clickable. **Suite: 991** (475 cargo /
+**212 bun** / 304 jest); only the bun suite ran on this branch, since nothing Rust or mobile
+changed. `test:visual`: 41 passed, 1 skipped (the tour).
+
+**Not done, found in the same review** (each is its own piece of work):
+
+- The Windows **title bar** follows the Windows theme, not the app's: nothing calls
+  `getCurrentWindow().setTheme()`. It would also need `core:window:allow-set-theme` in
+  `capabilities/default.json`.
+- **109 `title=` tooltips** across `apps/desktop/src` are drawn by the WebView in the system
+  style; `components/ui/tooltip.tsx` exists and is used nowhere. *Built in v0.30.9.*
+- **Excalidraw** calls `window.confirm` (adding shapes from a library link) and `window.alert`
+  (a failed library publish). Both are the dialog plugin's native box, and the confirm
+  is the always-true async kind v0.30.3 found. The scan in `no-window-dialogs.test.ts` covers
+  only our own source.
+- `capabilities/default.json` still grants `dialog:default` (message, ask, confirm, open,
+  save); the app now needs only `dialog:allow-open`.
+- **Mobile:** the update check (`apps/mobile/src/lib/updates.ts`) uses `Alert.alert`, Android's
+  native dialog. Every delete on the phone is already in-app.
+
+**Verification** is `user_test.md` § v0.30.8. Checked in the browser mock only; WebView2 has
+never drawn it.
+
+## v0.30.9 — Tooltips look like the app (2026-09-25, desktop)
+
+Picked from v0.30.8's "Not done" list. About 80 elements say what they do through `title=`,
+and the WebView drew every one as Windows' system tooltip. The user's choices: **one global
+layer** rather than a Radix `<Tooltip>` at every site (with the per-site option written into
+the ADR as the way back), **mouse only**, and **below the element after 500 ms, the rail to
+the right**. [ADR-0047](docs/adr/0047-tooltips-are-drawn-by-one-layer.md).
+
+- [x] **`components/TooltipLayer.tsx` draws every `title`.** While the mouse rests on a titled
+      element it lifts the title off, so the system tooltip never gets its turn, and shows
+      the app's bubble; the title goes back when the mouse leaves. No call site changed. An
+      icon button gets the title as `aria-label` while it is lifted, so it keeps its name.
+- [x] **Placement** is `lib/tooltipPosition.ts` (`placeTip`): below and centred, flips above
+      near the bottom edge, slides back inside the window at the sides, and the arrow stays
+      over the element. `data-tip-side` on an element or any ancestor picks another side;
+      the rail's `<nav>` says `right`. It re-places every frame while shown, so it follows a
+      canvas that moves under a still mouse.
+- [x] **Timing:** 500 ms before the first, none when moving straight to a neighbour (within
+      300 ms). A click, a key, a scroll or the window losing focus hides it until the mouse
+      moves to something else, as the system tooltip does.
+- [x] **Found while checking it: the drawing editor had no tooltips.** `App.tsx` returns early
+      for Loading, First run and the drawing editor, so anything mounted inside App doesn't
+      exist there. `TooltipLayer` and v0.30.8's `ConfirmDialog` both moved to `main.tsx`,
+      beside `<App />`. Excalidraw's toolbar uses `title`, so it now gets the app's tooltip
+      too.
+- [x] **Checked on purpose:** disabled buttons (the zoom pill's "Zoom to 100%" at 100%) still
+      fire pointer events in Chromium, so they get the app's tooltip, not the system one.
+      `title=""` still opts an element out of its parent's tooltip.
+
+**Tests: 7 new bun** (`lib/tooltipPosition.test.ts`: below and centred, the flip above, no
+room either side, sliding in at the right edge, the rail to the right, flipping left, a bubble
+wider than the window). Forcing the preferred side turns both flip tests red. **5 new visual
+specs** (`tests/visual/tooltip.spec.ts`, 2 new screenshots): the title is off the element
+while the mouse rests on it, with `aria-label` for an icon button and none for a button with
+text; nothing before 500 ms; a neighbour opens at once; leaving restores everything; above the
+sync pill; a click hides it; the rail opens right and centred; and the drawing editor's
+Excalidraw toolbar. Removing the `aria-label` step or the skip delay turns the first spec red;
+the drawing-editor spec failed while the layer was mounted inside App. **Suite: 998** (475
+cargo / **219 bun** / 304 jest); only the bun suite ran on this branch. `test:visual`: 46
+passed, 1 skipped (the tour).
+
+**Verification** is `user_test.md` § v0.30.9. Checked in the browser mock only. Headless
+Chromium never draws a system tooltip, so "Windows' box doesn't appear" is checked by its
+precondition (no `title` under the mouse), not by looking. That needs the real app.

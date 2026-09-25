@@ -19,11 +19,12 @@ import { pasteToInbox } from "../lib/inbox-paste";
 import { useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
+import { confirmAction } from "../lib/confirm";
 import { useFileDrop } from "../lib/use-file-drop";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, { type CanvasSurfaceHandle } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
-import ObjectCard from "../components/ObjectCard";
+import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import BookmarkCard from "../components/BookmarkCard";
@@ -372,6 +373,14 @@ export default function CustomCanvas({
     });
   };
 
+  // v0.30.8: v0.3 D8 says a card leaves a canvas only after a question. The Inbox
+  // asks (`Board.tsx`'s deleteObject); this screen trashed at once until now. Not
+  // inside `doTrash`, because TrashCanvasDialog has already asked for a canvas.
+  const askThenTrash = async (o: CanvasObject) => {
+    if (!(await confirmAction({ title: `Move “${titleFor(o)}” to Trash?`, okLabel: "Move to Trash" }))) return;
+    await doTrash(o);
+  };
+
   const crumbs = viewQ.data?.breadcrumb ?? [];
   const canvasName = viewQ.data?.hostObject.title ?? viewQ.data?.canvas.name ?? "Canvas";
 
@@ -504,7 +513,7 @@ export default function CustomCanvas({
                 onRefreshPreview={(o) => void refreshPreview(o)}
                 onInspect={(o) => setInspectorId(o.id)}
                 onTrash={(o) =>
-                  o.type === "custom_canvas" ? setTrashTarget(o) : void doTrash(o)
+                  o.type === "custom_canvas" ? setTrashTarget(o) : void askThenTrash(o)
                 }
               />
             )}
