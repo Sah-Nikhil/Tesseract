@@ -148,7 +148,7 @@ function ModelRow({
   };
 
   const remove = async () => {
-    if (!(await confirmAction(`Delete ${model.label}?`, { okLabel: "Delete" }))) return;
+    if (!(await confirmAction({ title: `Delete ${model.label}?`, okLabel: "Delete", danger: true }))) return;
     await api.deleteModel(slot, model.id);
     onChanged();
   };
@@ -515,7 +515,13 @@ function ModelsSection() {
   const changeFolder = async () => {
     const dir = await openDialog({ directory: true, multiple: false });
     if (!dir || typeof dir !== "string") return;
-    if (!(await confirmAction(`Move AI models to ${dir}? Downloaded models move with them.`, { okLabel: "Move" })))
+    if (
+      !(await confirmAction({
+        title: `Move AI models to ${dir}?`,
+        description: "Downloaded models move with them.",
+        okLabel: "Move",
+      }))
+    )
       return;
     try {
       await setAiDataDir.mutateAsync(dir);
@@ -526,7 +532,7 @@ function ModelsSection() {
   };
 
   const resetFolder = async () => {
-    if (!(await confirmAction("Move AI models back to the default folder?", { okLabel: "Move" }))) return;
+    if (!(await confirmAction({ title: "Move AI models back to the default folder?", okLabel: "Move" }))) return;
     try {
       await setAiDataDir.mutateAsync(null);
       toast.success("AI models moved back to the default folder.");
@@ -822,10 +828,12 @@ function DeviceRow({
   // **Device**). It unpairs; it is not the opposite of the "· connected" beside it.
   const disconnect = async () => {
     if (
-      !(await confirmAction(
-        `Disconnect “${device.name}”? It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.`,
-        { okLabel: "Disconnect" },
-      ))
+      !(await confirmAction({
+        title: `Disconnect “${device.name}”?`,
+        description: "It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.",
+        okLabel: "Disconnect",
+        danger: true,
+      }))
     )
       return;
     setBusy(true);
@@ -991,10 +999,12 @@ function PhoneSyncSection() {
   // v0.30.3 D5/D6: every live phone at once, in one Rust statement.
   const disconnectAll = async (count: number) => {
     if (
-      !(await confirmAction(
-        `Disconnect all ${count} phones? Each needs a new pairing code to sync again. Their notes stay on the phones.`,
-        { okLabel: "Disconnect all" },
-      ))
+      !(await confirmAction({
+        title: `Disconnect all ${count} phones?`,
+        description: "Each needs a new pairing code to sync again. Their notes stay on the phones.",
+        okLabel: "Disconnect all",
+        danger: true,
+      }))
     )
       return;
     setBusy(true);

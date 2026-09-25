@@ -2390,3 +2390,13 @@ v0.15.2 row above that called the `.cxx` cache fix "speculative": it never resto
 | **A late phone draft replaced the desktop's title on the phone** | ✅ Fixed, 🔍 on a phone | Found in the code, not observed in this report: `applyMoldResult` wrote unconditionally, the desktop refused the draft, and the desktop's row did not change, so the phone never re-pulled the real title. `APPLY_MOLD_SQL` keeps a desktop title. |
 | **The bubble showed the phone's draft tags after the desktop had replaced them** | ✅ Fixed, 🔍 on a phone | `draft_tags` is phone-only and no pull updates it. A desktop-enriched memo now shows the Vault's tags. |
 | **Open, not this phase: a desktop refinement of a memo the phone drafted first may never reach the phone** | 🔍 Unverified | If the phone's draft wins the race, the desktop's later `title_summary` writes `ai_title` and `ai_enriched_by = 'desktop'`. Whether that bumps the row's pull watermark (`modified_at` or `synced_at`) was not checked; if it doesn't, the phone keeps its draft until something else touches the memo. |
+
+## v0.30.8 — every "Are you sure?" was Windows' own message box (desktop)
+
+| Bug | Status | Notes |
+|---|---|---|
+| **Every confirm was a grey Windows message box** (system font, yellow triangle, light in dark mode) | ✅ Fixed, 🔍 in the installed app | v0.30.3's `lib/confirm.ts` called `tauri-plugin-dialog`'s `confirm()`, which is native. It now queues the question for `components/ConfirmDialog.tsx`. `no-window-dialogs.test.ts` bans the plugin's `confirm`/`ask`/`message` under `apps/desktop/src`. |
+| **The browser mock never drew a confirm** | ✅ Fixed | `plugin:dialog\|confirm` resolved `true` in the mock without drawing anything, so no visual spec had seen one. The dialog is React now, so the mock draws the real thing. |
+| **With no description, the dialog's `aria-describedby` named a missing element** | ✅ Fixed | Radix sets it by default. Dropped when there is no description; `confirm.spec.ts` checks it. |
+| **A card on a Custom Canvas went to Trash without a question** | ✅ Fixed, 🔍 in the installed app | Against v0.3 D8, and unlike the Inbox. The card menu called `doTrash` directly since v0.17. `confirm.spec.ts` fails on the old code. |
+| **Excalidraw's own `window.confirm` / `window.alert`** (library link, library publish) | 🔍 Open | They reach the dialog plugin's native box; the confirm is always-true async. Our scan doesn't cover `node_modules`. See ROADMAP § v0.30.8, "Not done". |

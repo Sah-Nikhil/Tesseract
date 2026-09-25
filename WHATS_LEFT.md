@@ -156,6 +156,8 @@ v0.30.5 is CI-only and ships in no app build.
 | **v0.30.3** disconnect from either side | 40 desktop and 10 phone checks on test builds. | Unsynced changes warning, other confirm dialogs, recording with notifications denied. |
 | **v0.30.4** tidier Settings, aligned buttons | Desktop layout in the browser mock; 2 tests. | Everything on the phone; the desktop's real Tailscale row, engine download, pairing, backup, rebind. |
 | **v0.30.5** release builds start warm (CI only) | `actionlint` clean; 5 static tests, each proven failing. | Never run on GitHub. The first release after it merges still builds cold; check its `android-cache` run's "ccache statistics" (zero calls = the launcher never reached CMake). The second release should restore the Gradle home and show the Android step well under 38 minutes. |
+| **v0.30.8** in-app "Are you sure?" | 4 visual specs in the browser mock (dark, light, Custom Canvas, from a Radix menu); 6 tests, proven failing. | Everything in the installed app: no Windows box on any of the nine confirms, the theme switch, the keyboard in WebView2. |
+| **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 
 ## ADR numbers
 

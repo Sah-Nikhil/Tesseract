@@ -16,7 +16,7 @@ were rewritten, and the other seven were extended through v0.30.4.
 | [state.md](state.md) | Where the build actually is: both version counters, what has run on hardware, what is next |
 | [history.md](history.md) | Every version, one or two lines each, v0.1 → v0.30.4 |
 | [glossary.md](glossary.md) | The domain words, one line each |
-| [decisions.md](decisions.md) | All 43 ADRs in a table, plus the three reserved numbers |
+| [decisions.md](decisions.md) | All 44 ADRs in a table, plus the three reserved numbers |
 | [architecture.md](architecture.md) | Monorepo layout, the 22 tables, the HTTP contract, the five AI slots |
 | [open-issues.md](open-issues.md) | Only what is still open. The ~2,370-line log minus everything already fixed |
 | [traps.md](traps.md) | The rules that bite — the things that compile clean and are wrong |

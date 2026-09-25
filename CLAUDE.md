@@ -74,9 +74,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 43 written, numbered 0001–0046. **0021, 0033 and 0034 are reserved** for unbuilt work
+- ADRs: 44 written, numbered 0001–0047. **0021, 0033 and 0034 are reserved** for unbuilt work
   (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0047.** One-line summaries of every ADR:
+  reuse or renumber them. **Next free number: 0048.** One-line summaries of every ADR:
   `docs/digest/decisions.md`.
 
 ## Rules for working here
@@ -139,7 +139,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-25: **985 tests** (475 Rust, 206 bun, 304 jest), all passing. One known
+- Size on 2026-09-25: **998 tests** (475 Rust, 219 bun, 304 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
@@ -147,11 +147,11 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - **A test that builds its own input can't catch a missing dependency.** Use a real file, like
   the committed `.m4a` fixtures in `ai::audio`.
 - **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no
-  `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` in the
-  desktop app, the Android service manifest matching its plugin, the same Whisper model on
+  `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` or dialog-plugin
+  message box in the desktop app, the Android service manifest matching its plugin, the same Whisper model on
   both apps, and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
   v0.30.5). A rule written only in a CLAUDE.md gets broken; prefer a test like these.
-- **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 37 desktop
+- **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 41 desktop
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes
   `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures 15 screens from the phone
   over ADB. Both write to the gitignored `screenshots/`. The desktop mock can't see a bug

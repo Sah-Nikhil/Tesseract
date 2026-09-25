@@ -507,9 +507,8 @@ const COMMANDS: Record<string, Handler> = {
   // and the Import pane can be driven to their next state without a native dialog.
   "plugin:dialog|open": () => "C:/Vault",
   "plugin:dialog|save": () => "C:/Vault/export.md",
-  "plugin:dialog|message": () => null,
-  "plugin:dialog|ask": () => true,
-  "plugin:dialog|confirm": () => true,
+  // No `message` / `ask` / `confirm` (v0.30.8): the app never asks through the plugin any
+  // more, so a call that comes back lands in `unhandled` and fails the specs that check it.
   "plugin:opener|open_url": () => null,
   "plugin:opener|open_path": () => null,
   // Settings → About reads this; unrouted, the pane rendered "Tesseract" with no number.

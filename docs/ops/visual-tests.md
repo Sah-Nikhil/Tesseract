@@ -27,7 +27,7 @@ The first run of any working copy writes the baselines and reports each one as a
 failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
 and it passes.
 
-Output lands in `screenshots/desktop/` at the repo root — 37 PNGs plus, after a
+Output lands in `screenshots/desktop/` at the repo root — 41 PNGs plus, after a
 `tour`, `desktop-tour.webm`.
 
 ### How it runs without Tauri
@@ -193,7 +193,7 @@ could sensibly live under:
 
 ```
 screenshots/
-  desktop/   37 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
+  desktop/   41 PNGs + desktop-tour.webm      (bun run test:visual, cd apps/desktop && bun run tour)
   mobile/    15 PNGs + tesseract-mobile-tour.mp4  (bun run screens:mobile [-- --video])
 ```
 
