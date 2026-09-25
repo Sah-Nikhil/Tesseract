@@ -2380,3 +2380,13 @@ v0.15.2 row above that called the `.cxx` cache fix "speculative": it never resto
 | **"ccache has no env-only hook"** (v0.15.2's reason for skipping it) | ✅ Wrong, 🔍 on a run | CMake 3.17+ reads `CMAKE_<LANG>_COMPILER_LAUNCHER` from the environment on a first configure, and AGP runs CMake with the Gradle daemon's environment. Unproven until a run's `ccache --show-stats` shows calls: zero calls means the variables never reached CMake. |
 | **Tag runs saved caches nothing could read** | ✅ Fixed | v0.13.1 saved 576 MB of macOS Rust cache and 395 MB of bun cache under its own tag, against the repo's 10 GB budget. Every cache in `release.yml` is now restore-only; a static test keeps it so. |
 | **An NDK cache would have saved nothing** | Not needed | The log's "Install NDK" lines finish in milliseconds: the runner image already carries 27.1 and 27.0. |
+
+## v0.30.6 — the phone drafted a title the desktop had already written (mobile)
+
+| Bug | Status | Notes |
+|---|---|---|
+| **A memo's transcript stayed hidden until the phone had drafted its title** (30–60 s) | ✅ Fixed, 🔍 on a phone | `CaptureBubble` rendered only the stage line while any stage was set, although `applyTranscript` had already written the text. The stage is now a line under the memo. |
+| **A memo said "Drafting title & tags…" after the desktop's title had arrived** | ✅ Fixed, 🔍 on a phone | The transcript is pushed as soon as Whisper finishes, so the desktop usually titles the memo before the phone's Qwen3 does. Drafting steps with a desktop title are now skipped and cleared (`DRAFT_SUPERSEDED`, `supersedeDesktopTitledDrafts`). Confirmed as the cause on the live Vault for the reported memo. |
+| **A late phone draft replaced the desktop's title on the phone** | ✅ Fixed, 🔍 on a phone | Found in the code, not observed in this report: `applyMoldResult` wrote unconditionally, the desktop refused the draft, and the desktop's row did not change, so the phone never re-pulled the real title. `APPLY_MOLD_SQL` keeps a desktop title. |
+| **The bubble showed the phone's draft tags after the desktop had replaced them** | ✅ Fixed, 🔍 on a phone | `draft_tags` is phone-only and no pull updates it. A desktop-enriched memo now shows the Vault's tags. |
+| **Open, not this phase: a desktop refinement of a memo the phone drafted first may never reach the phone** | 🔍 Unverified | If the phone's draft wins the race, the desktop's later `title_summary` writes `ai_title` and `ai_enriched_by = 'desktop'`. Whether that bumps the row's pull watermark (`modified_at` or `synced_at`) was not checked; if it doesn't, the phone keeps its draft until something else touches the memo. |

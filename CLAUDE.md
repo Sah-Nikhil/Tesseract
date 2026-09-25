@@ -139,9 +139,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-25: **962 tests** (473 Rust, 195 bun, 294 jest), all passing. The bun
-  figure was measured after v0.30.5; Rust and jest are carried from 2026-09-24, and v0.30.5
-  touched neither. One known
+- Size on 2026-09-25: **977 tests** (473 Rust, 200 bun, 304 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

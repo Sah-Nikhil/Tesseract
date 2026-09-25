@@ -4484,3 +4484,52 @@ it, in order:
 2. The second release's `build-mobile` log should show the Gradle home **restored**, a ccache
    **hit rate near 100%**, and most tasks `FROM-CACHE`.
 3. Its Gradle step time against 38m50s. The estimate was 12–15 minutes. It is an estimate.
+
+## v0.30.6 — A memo shows its transcript at once, and stops drafting what the desktop titled (2026-09-25, mobile)
+
+Asked for after a memo sat on "Drafting title & tags…" beside a "Tesseract AI" reply that
+already carried its title: *"why does the memo show drafting still? the title has come in the
+reply and the desktop also has the transcription and title?"*, and then *"shouldn't the body of
+the transcription be visible right away?"*
+
+**The cause is a race, and it is by design half of the time.** `applyTranscript` marks the
+memo for push the moment Whisper finishes, so the desktop has the transcript within a sync and
+titles it in seconds on the GPU; the title comes back on the next pull and the reply bubble
+draws it. Meanwhile the phone's own draft of the same title (Qwen3 1.7B, CPU-only, 30–60 s by
+this phone's Diagnostics) is still queued or running. The desktop's title wins either way
+(v0.12 D5, and `commands/objects.rs`'s push guard refuses a draft over it), so from that moment
+the phone's drafting step is wasted work. The live Vault confirmed it for the memo in the
+report: desktop title, `ai_enriched_by = 'desktop'`, desktop tags.
+
+- [x] **The transcript shows as soon as Whisper finishes.** The bubble swapped the player and
+      the transcript out for a status line for the whole drafting step. The status is now one
+      line *under* the memo (`Transcribing…`, `Drafting title & tags…`, a tappable failure or
+      missing-model line), and the Stream's 4 s refetch picks the text up.
+- [x] **A drafting step the desktop has already titled ends.** `DRAFT_SUPERSEDED`
+      (`apps/mobile/src/db/pipelineSql.ts`) keeps such rows out of every queue read, the runner
+      clears them (`supersedeDesktopTitledDrafts`) on every pass, and the bubble and the queue
+      screen treat them as done. A transcription step is never ended this way: a desktop title
+      does not give the phone a transcript.
+- [x] **A draft that finishes late no longer replaces the desktop's title on the phone.**
+      `applyMoldResult` wrote its draft unconditionally; the desktop refused it, and since
+      nothing changed on the desktop the phone never pulled the real title back. It now keeps a
+      desktop title and only clears the stage (`APPLY_MOLD_SQL`).
+- [x] **The bubble's tags follow whoever titled the memo.** The phone's draft tags live in a
+      phone-only column a pull never touches, so a desktop-enriched memo kept showing "test,
+      memo" while the Vault said "custom-canvas-notes, voice-memo". A desktop-enriched memo now
+      shows the Vault's tags (`SYNCED_TAG_NAMES_COL`); a phone draft keeps its own, with the
+      draft dot; a memo nothing has enriched shows none, as before.
+
+**The NULL trap, pinned.** `ai_enriched_by` is NULL on every fresh memo, and
+`NOT (… AND ai_enriched_by = 'desktop')` is NULL for those rows, which would have dropped every
+new memo from the queue silently. The predicate uses `IS 'desktop'`, and
+`scripts/lib/draft-superseded.test.ts` runs all three statements against bun's SQLite: swapping
+`IS` back to `=` fails it, and so does removing the title guard from `APPLY_MOLD_SQL`.
+
+**Tests: 15 new** — 10 jest (`lib/memo-bubble.test.ts`, the bubble's decisions, proven failing
+against both the old hide-the-transcript rule and a disabled supersede check) and 5 bun
+(`draft-superseded.test.ts`). **Suite: 977** (**473 cargo** / **200 bun** / **304 jest**) after merging v0.30.5: bun and
+jest measured green on the merged tree, cargo carried because neither phase touches Rust.
+
+**Not checked on a phone.** The reproduction is: record a short memo with the desktop awake and
+watch the bubble. `mobile_test.md` § v0.30.6.

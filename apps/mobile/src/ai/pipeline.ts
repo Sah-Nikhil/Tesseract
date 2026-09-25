@@ -10,6 +10,7 @@ import {
   markPipelineStarted,
   nextPipelineWakeAt,
   recordPipelineFailure,
+  supersedeDesktopTitledDrafts,
 } from '@/db/queries'
 import { wrapPlainText } from '@/lib/tiptap'
 import {
@@ -157,6 +158,13 @@ export async function runPipelineQueue(): Promise<void> {
     const modelMissingFor = new Set<string>()
     for (;;) {
       if (cancelled) break
+
+      // v0.30.6: the transcript is pushed as soon as Whisper finishes, so the desktop
+      // often writes the title while this phone's draft of it is still queued. Once
+      // it has, the drafting step is finished work — end it rather than spend 30–60 s
+      // of CPU on a title the desktop will refuse (`db/pipelineSql.ts`). Every pass,
+      // because a pull can land that title at any moment, including mid-queue.
+      await supersedeDesktopTitledDrafts(db)
 
       const pending = (await listPendingPipeline(db)).filter((r) => !modelMissingFor.has(r.id))
       const row = pending[0]

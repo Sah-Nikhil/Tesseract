@@ -3,11 +3,12 @@ import { useRouter } from 'expo-router';
 import { useWindowDimensions } from 'react-native';
 import { formatDuration, type TesseractObject } from '@tesseract/shared';
 
-import { View, Text, useCSSVariable } from '@/tw';
+import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
 import { missingModelLabel, parseStage, stageLabel } from '@/ai/pipelineStage';
+import { draftSupersededByDesktop, memoBubbleView, type MemoStatus } from '@/lib/memo-bubble';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
@@ -25,6 +26,8 @@ export type StreamObject = TesseractObject & {
   pipelineError: string | null;
   draftTags: string[] | null;
   attachmentPending: boolean;
+  /** v0.30.6: the Vault's tag names, as last pulled (`SYNCED_TAG_NAMES_COL`). */
+  syncedTags: string[];
 };
 
 function bubbleText(object: TesseractObject): string {
@@ -74,10 +77,63 @@ function NoteLabel() {
   );
 }
 
+/** The one line under a memo saying what this phone still owes it. A failure and a
+ *  missing model are tappable — the line, not the whole bubble, so a tap on the player
+ *  or the transcript never retries anything by accident. */
+function MemoStatusLine({
+  status,
+  error,
+  onRetry,
+  onSetup,
+}: {
+  status: MemoStatus;
+  error: string | null;
+  onRetry: () => void;
+  onSetup: () => void;
+}) {
+  if (status.kind === 'failed') {
+    return (
+      <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry" className="mt-1">
+        <Text className="text-destructive text-xs">{stageLabel(status.step)} failed — Tap to retry</Text>
+        {/* v0.26 (ADR-0030 applied to mobile): the reason is the whole difference
+            between a message a person can act on and one they can only be annoyed
+            by — and the fallback says "not recorded", never "no reason", because a
+            row that failed before migration 10 genuinely has none stored. */}
+        <Text className="text-muted-foreground text-xs mt-0.5">{error ?? 'Reason not recorded.'}</Text>
+      </Pressable>
+    );
+  }
+  // D8: models not downloaded yet — offer setup rather than a perpetual spinner.
+  if (status.kind === 'needsModel') {
+    return (
+      <Pressable
+        onPress={onSetup}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={status.step === 'transcribe' ? 'Set up transcription' : 'Download the drafting model'}
+        className="mt-1"
+      >
+        <Text className="text-muted-foreground text-xs">{missingModelLabel(status.step)}</Text>
+      </Pressable>
+    );
+  }
+  return (
+    <Text className="text-muted-foreground text-xs mt-1">
+      {status.step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
+    </Text>
+  );
+}
+
 // v0.12 D7: every state here is derived straight from the Object row — recording
 // (local UI, before the row even exists) → transcribing (stage='transcribe') →
 // drafted (stage='mold', then cleared + mobile_draft) → filed (post-sync,
 // primaryCollectionId set — ReplyBubble below, unchanged since v0.11).
+//
+// v0.30.6: the stage is a line UNDER the memo, not a replacement for it. The bubble
+// used to swap the player and the transcript out for "Drafting title & tags…" for the
+// whole 30–60 s Qwen3 takes, although the transcript was already written; and it kept
+// saying "Drafting" after the desktop's title had arrived. `lib/memo-bubble.ts` decides
+// both, and is tested.
 function VoiceMemoBubble({
   object,
   audioUri,
@@ -92,83 +148,52 @@ function VoiceMemoBubble({
   const whisperReady = models.find((m) => m.descriptor.key === 'whisperTurbo')?.downloaded ?? false;
   const qwenReady = models.find((m) => m.descriptor.key === 'qwen3')?.downloaded ?? false;
 
-  const stage = object.pendingPipeline;
-  if (stage) {
-    const { step, failed } = parseStage(stage);
-    const modelReady = step === 'transcribe' ? whisperReady : qwenReady;
+  const transcript = object.content ? flattenTiptap(object.content) : '';
+  const view = memoBubbleView({
+    stage: object.pendingPipeline,
+    aiEnrichedBy: object.aiEnrichedBy,
+    whisperReady,
+    qwenReady,
+    hasTranscript: transcript.length > 0,
+    draftTags: object.draftTags,
+    syncedTags: object.syncedTags,
+  });
 
-    if (failed) {
-      return (
-        <BubbleContent onPress={() => onRetryPipeline?.(object.id)} accessibilityLabel="Retry">
-          <VoiceMemoLabel durationMs={object.durationMs} />
-          <Text className="text-destructive text-xs mt-1">
-            {stageLabel(step)} failed — Tap to retry
-          </Text>
-          {/* v0.26 (ADR-0030 applied to mobile): the bubble used to say only that
-              something failed. The reason is the whole difference between a message
-              a person can act on and one they can only be annoyed by — and the
-              fallback says "not recorded", never "no reason", because a row that
-              failed before migration 10 genuinely has none stored. */}
-          <Text className="text-muted-foreground text-xs mt-0.5">
-            {object.pipelineError ?? 'Reason not recorded.'}
-          </Text>
-        </BubbleContent>
-      );
-    }
-
-    // D8: models not downloaded yet — offer setup rather than a perpetual spinner.
-    if (!modelReady) {
-      return (
-        <BubbleContent
-          onPress={() => router.push('/settings')}
-          accessibilityLabel={step === 'transcribe' ? 'Set up transcription' : 'Download the drafting model'}
-        >
-          <VoiceMemoLabel durationMs={object.durationMs} />
-          <Text className="text-muted-foreground text-xs mt-1">{missingModelLabel(step)}</Text>
-        </BubbleContent>
-      );
-    }
-
-    return (
-      <BubbleContent>
-        <VoiceMemoLabel durationMs={object.durationMs} />
-        <Text className="text-muted-foreground text-xs mt-1">
-          {step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
-        </Text>
-      </BubbleContent>
-    );
-  }
-
-  // No pipeline in flight: either done (mobile_draft/desktop) or never started.
   return (
     <BubbleContent>
       <VoiceMemoLabel durationMs={object.durationMs} />
       <AudioPlayer uri={audioUri} durationMs={object.durationMs} />
-      {/* v0.28 (ADR-0043): this used to read 'Transcription pending…' for every
-          memo with no content, which is a promise nothing had been asked to keep.
-          Reaching here means `pending_pipeline` is NULL — no stage, so no queue
-          entry, so nothing on this phone is going to transcribe it. That is the
-          normal state of a memo restored by sync: `upsertFromServerInTx` excludes
-          the mobile-local pipeline columns on purpose, so a pulled row arrives
-          with neither a stage nor a `wav_path` and the queue screen correctly
-          shows nothing. The old string is what made that look like a lost job.
-          Says "No transcript" until v0.29 gives this row an action worth
-          offering; the desktop is what actually transcribes it (v0.28). */}
-      <Text className="text-muted-foreground text-xs mt-1">
-        {object.content ? flattenTiptap(object.content) : 'No transcript'}
-      </Text>
-      {object.draftTags && object.draftTags.length > 0 && (
+      {/* v0.28 (ADR-0043): "No transcript", not 'Transcription pending…', when no
+          stage is queued — nothing on this phone is going to transcribe it. That is
+          the normal state of a memo restored by sync: `upsertFromServerInTx` excludes
+          the mobile-local pipeline columns on purpose, so a pulled row arrives with
+          neither a stage nor a `wav_path`. The desktop is what transcribes it (v0.28).
+          While the phone IS transcribing, the status line says so and this is empty. */}
+      {view.body !== 'hidden' && (
+        <Text className="text-muted-foreground text-xs mt-1">
+          {view.body === 'transcript' ? transcript : 'No transcript'}
+        </Text>
+      )}
+      {view.tags.length > 0 && (
         <View className="flex-row flex-wrap gap-1 mt-1">
-          {object.draftTags.map((tag) => (
+          {view.tags.map((tag) => (
             <View key={tag} className="flex-row items-center gap-1 bg-muted rounded-full px-2 py-0.5">
               {/* D7/§5.4: a subtle "draft" dot while ai_enriched_by is still mobile_draft
                   — legibility of the two-pass design, gone once desktop refines it.
                   bg-primary (not bg-accent — accent ≈ muted, invisible on this chip). */}
-              {object.aiEnrichedBy === 'mobile_draft' && <View className="w-1.5 h-1.5 rounded-full bg-primary" />}
+              {view.draftTags && <View className="w-1.5 h-1.5 rounded-full bg-primary" />}
               <Text className="text-[11px] text-muted-foreground">{tag}</Text>
             </View>
           ))}
         </View>
+      )}
+      {view.status && (
+        <MemoStatusLine
+          status={view.status}
+          error={object.pipelineError}
+          onRetry={() => onRetryPipeline?.(object.id)}
+          onSetup={() => router.push('/settings')}
+        />
       )}
     </BubbleContent>
   );
@@ -293,7 +318,12 @@ export function CaptureBubble({
   onRetryPipeline?: (id: string) => void;
 }) {
   const syncState = deriveSyncState(object.needsPush, object.attachmentPending);
-  const failed = object.pendingPipeline ? parseStage(object.pendingPipeline).failed : false;
+  // v0.30.6: a failed drafting step the desktop has since titled is not a failure any
+  // more, so it must not paint the bubble red (`lib/memo-bubble.ts`).
+  const failed =
+    object.pendingPipeline !== null &&
+    parseStage(object.pendingPipeline).failed &&
+    !draftSupersededByDesktop(object.pendingPipeline, object.aiEnrichedBy);
   // The capture and its AI reply are consecutive turns about one Object — the
   // natural BubbleGroup in this domain (the group owns the inter-item margin).
   return (
