@@ -4424,3 +4424,44 @@ whether a control is centred, which is the phone's job.
 checked in the browser mock (every Settings pane in both themes, plus Notes, Timeline,
 Folders, Insights and Trash); **nothing on mobile has been seen running**, because the APK
 builds only in WSL.
+
+## v0.30.7 — A canvas opens readable (2026-09-25, desktop)
+
+*Numbered after v0.30.5 and v0.30.6, which were on other branches when this was built.*
+
+Asked for with two screenshots of the Inbox: in a normal window *"the card titles, container
+names etc are not readable"*, and in fullscreen they are. v0.19.8 fits every card and box on
+screen when a canvas opens, however small that makes them; a spread-out Vault in a laptop
+window came out near half size, with 13 px titles drawn at about 6 px. The user's choices:
+
+- [x] **Settings → General → Canvas: "When a canvas opens" — Readable / Fit all**, with a
+      **Readable zoom** list (50–100%). **Readable is the default, at 75%.** Readable still
+      fits everything when it can; when that would go below the chosen zoom it stops there,
+      **centred on the content** (the user's change: the recommendation was the top-left), and
+      the edges run off screen. Fit all is v0.19.8 unchanged. Config: `canvasOpenMode`,
+      `canvasReadableZoom` (`vault.rs`, `IMPLEMENTATION_PLAN.md`); an unknown mode is refused,
+      the zoom is clamped to 0.2–1.
+- [x] **Both the Inbox and every Custom Canvas follow it**, since they share `CanvasSurface`.
+      Changing the setting re-frames an open canvas only while its view is still the automatic
+      one.
+- [x] **A zoom pill, bottom-left, shown only while part of the canvas is off screen** (asked
+      for as "only visible in certain cases"; this is the reading of that). It shows the zoom
+      and offers **Fit all** (everything on screen, ignoring the floor, and kept through a
+      resize) and **100%**. It never animates, like the two status pills bottom-right, and it
+      updates through a small store rather than React state, so panning doesn't re-render the
+      cards.
+- [x] **Found while checking it in the mock:** the pill never appeared. StrictMode runs an
+      effect's cleanup on a live mount, and the cleanup cancelled the pending animation frame
+      without clearing its handle, so every later update thought one was already queued.
+
+**Measured in the mock, 900×560 window:** plain fit 59%, readable 75% with the pill; Fit all
+59% and the pill hides; wheel in and it returns; 100% lands on exactly 100%. At 1600×1000 the
+content fits at 100% and nothing changes.
+
+**Tests: 8 new** — 6 bun (`canvasView.test.ts`: the floor, centring at the floor, no change
+when everything fits, never past 1:1, `contentInView`, `zoomTo`; switching the floor off fails
+3 of them) and 2 cargo (`vault.rs`: an old config opens readable at 75%, the clamp).
+**Suite: 965, measured** (**475 cargo** / **196 bun** / **294 jest**, `bun run test` green), on
+top of main at release 0.13.1 (without v0.30.5 or v0.30.6).
+
+**Verification** is `user_test.md` § v0.30.7. Checked in the browser mock only.

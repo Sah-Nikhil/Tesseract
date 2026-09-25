@@ -684,6 +684,8 @@ export const SETTINGS: VaultConfig = {
   notifyJobFailures: true,
   maxDevices: 3,
   allowLanFallback: false,
+  canvasOpenMode: "readable",
+  canvasReadableZoom: 0.75,
 };
 
 // --- The job queue, and what has gone wrong in it --------------------------

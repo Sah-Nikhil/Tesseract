@@ -10,6 +10,8 @@ import {
   hitTestBoxByOverlap,
   worldToClient,
   zoomAtCursor,
+  contentInView,
+  zoomTo,
   type Rect,
   type View,
 } from "./canvasView";
@@ -299,5 +301,60 @@ describe("v0_19_8 fitView", () => {
     expect(v.zoom).toBe(DEFAULT_ZOOM_RANGE[0]);
     expect(Number.isFinite(v.x)).toBe(true);
     expect(Number.isFinite(v.y)).toBe(true);
+  });
+});
+
+// v0.30.7: the canvas opens readable. `fitView` still fits when it can, but a
+// `minZoom` stops it zooming out past a level the user picked; the content stays
+// centred either way. From the report: the Inbox fitted a wide spread into a ~1500px
+// window at roughly half size, and 13px card titles came out near 6px.
+describe("v0_30_7 readable fit", () => {
+  // Two boxes 4000 world px apart, like a Vault that has spread out.
+  const wide = [
+    { x: 0, y: 0, w: 480, h: 360 },
+    { x: 3520, y: 800, w: 480, h: 360 },
+  ];
+  const viewport = { w: 1500, h: 900 };
+
+  test("v0_30_7 below the floor, the fit stops at the floor", () => {
+    const plain = fitView(wide, viewport)!;
+    expect(plain.zoom).toBeLessThan(0.75);
+    const readable = fitView(wide, viewport, { minZoom: 0.75 })!;
+    expect(readable.zoom).toBe(0.75);
+  });
+
+  test("v0_30_7 at the floor, the content's centre is the viewport's centre", () => {
+    const v = fitView(wide, viewport, { minZoom: 0.75 })!;
+    const b = contentBounds(wide)!;
+    const centre = worldToClient(v, b.x + b.w / 2, b.y + b.h / 2);
+    expect(centre.x).toBeCloseTo(viewport.w / 2);
+    expect(centre.y).toBeCloseTo(viewport.h / 2);
+  });
+
+  test("v0_30_7 when everything fits above the floor, the floor changes nothing", () => {
+    const small = [{ x: 0, y: 0, w: 600, h: 400 }];
+    expect(fitView(small, viewport, { minZoom: 0.75 })).toEqual(fitView(small, viewport));
+  });
+
+  test("v0_30_7 a floor above 1:1 still never zooms in past 1:1", () => {
+    expect(fitView(wide, viewport, { minZoom: 1.5 })!.zoom).toBe(1);
+  });
+
+  test("v0_30_7 contentInView is true only when every edge is on screen", () => {
+    const b = contentBounds(wide)!;
+    expect(contentInView(b, fitView(wide, viewport)!, viewport)).toBe(true);
+    expect(contentInView(b, fitView(wide, viewport, { minZoom: 0.75 })!, viewport)).toBe(false);
+    expect(contentInView(null, { x: 0, y: 0, zoom: 1 }, viewport)).toBe(true);
+  });
+
+  test("v0_30_7 zoomTo keeps the world point under the anchor", () => {
+    const v = { x: 120, y: -40, zoom: 0.5 };
+    const anchor = { x: 750, y: 450 };
+    const before = clientToWorld(v, anchor.x, anchor.y);
+    const next = zoomTo(v, anchor.x, anchor.y, 1);
+    expect(next.zoom).toBe(1);
+    const after = clientToWorld(next, anchor.x, anchor.y);
+    expect(after.x).toBeCloseTo(before.x);
+    expect(after.y).toBeCloseTo(before.y);
   });
 });

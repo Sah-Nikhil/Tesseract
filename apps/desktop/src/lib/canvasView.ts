@@ -57,6 +57,44 @@ export function zoomAtCursor(
 }
 
 /**
+ * v0.30.7: the `fitView` floor a canvas opens with, from Settings → General. `"all"`
+ * (or no setting yet) is v0.19.8's plain fit; `"readable"` is the chosen zoom.
+ */
+export function canvasFitFloor(
+  mode: "readable" | "all" | undefined,
+  readableZoom: number | undefined,
+): number | undefined {
+  return mode === "readable" ? (readableZoom ?? 0.75) : undefined;
+}
+
+/**
+ * v0.30.7: set an exact zoom, keeping the world point under `(cx, cy)` where it is.
+ * The zoom pill's "100%" anchors it at the viewport's centre.
+ */
+export function zoomTo(view: View, cx: number, cy: number, zoom: number): View {
+  const w = clientToWorld(view, cx, cy);
+  return { x: cx - w.x * zoom, y: cy - w.y * zoom, zoom };
+}
+
+/**
+ * v0.30.7: is the whole of `bounds` on screen at this view? Half a pixel of slack,
+ * because a fitted view sits its content exactly `FIT_PADDING` from the edges and
+ * floating-point arithmetic must not turn that into "one edge is off screen". No
+ * content counts as in view — there is nothing to find.
+ */
+export function contentInView(
+  bounds: Rect | null,
+  view: View,
+  viewport: { w: number; h: number },
+): boolean {
+  if (!bounds) return true;
+  const tl = worldToClient(view, bounds.x, bounds.y);
+  const br = worldToClient(view, bounds.x + bounds.w, bounds.y + bounds.h);
+  const slack = 0.5;
+  return tl.x >= -slack && tl.y >= -slack && br.x <= viewport.w + slack && br.y <= viewport.h + slack;
+}
+
+/**
  * v0.19.8: the breathing room left around the content when fitting, in *client*
  * px (so it doesn't shrink as you zoom out). Enough that a card's shadow and the
  * toolbar don't sit flush against the edge.
@@ -99,18 +137,24 @@ export function contentBounds(rects: readonly Rect[]): Rect | null {
  *
  * Returns null when there is nothing to fit — the caller keeps whatever view it
  * has rather than jumping to an arbitrary one.
+ *
+ * v0.30.7: `minZoom` is the readable floor. Fitting everything into a laptop window
+ * could zoom a spread-out Vault down to half size, where card titles stop being
+ * text; with a floor the fit stops there instead, still centred on the content, and
+ * the edges run off screen. The floor never lifts the zoom past the 1:1 ceiling.
  */
 export function fitView(
   rects: readonly Rect[],
   viewport: { w: number; h: number },
-  opts: { padding?: number; range?: [number, number]; maxZoom?: number } = {},
+  opts: { padding?: number; range?: [number, number]; maxZoom?: number; minZoom?: number } = {},
 ): View | null {
   const b = contentBounds(rects);
   if (!b) return null;
 
   const padding = opts.padding ?? FIT_PADDING;
-  const [min, max] = opts.range ?? DEFAULT_ZOOM_RANGE;
+  const [rangeMin, max] = opts.range ?? DEFAULT_ZOOM_RANGE;
   const ceiling = Math.min(max, opts.maxZoom ?? 1);
+  const min = Math.min(ceiling, Math.max(rangeMin, opts.minZoom ?? rangeMin));
 
   // A viewport narrower than its own padding would otherwise ask for a negative
   // zoom; the clamp below turns that into `min`, which is the sane floor.

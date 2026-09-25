@@ -70,3 +70,46 @@
   background: var(--border);
   margin: 2px 4px;
 }
+
+/* v0.30.7: the zoom pill. Bottom-left, because the Inbox's two status pills own the
+   bottom-right (`.board-pill-dock`). The same shape as `.board-pill` so the three read
+   as one family, but kept here rather than in board.css because every canvas has
+   one. Shown only while part of the canvas is off screen; like the status pills it
+   never animates. */
+.canvas-zoom-pill {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  font-size: 12px;
+  color: var(--muted-foreground);
+  cursor: default;
+}
+.canvas-zoom-pill .zoom-value {
+  min-width: 36px;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-zoom-pill button {
+  border: none;
+  background: none;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--foreground);
+}
+.canvas-zoom-pill button:hover:not(:disabled) {
+  background: var(--secondary);
+}
+.canvas-zoom-pill button:disabled {
+  color: var(--muted-foreground);
+  cursor: default;
+}

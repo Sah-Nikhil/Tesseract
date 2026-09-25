@@ -87,6 +87,13 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **A canvas fits its content when it opens**, until the user pans or zooms. Any new code that
   moves the view must set `viewAdjusted`, or the next window resize snaps the view back. It
   never zooms in past 100%.
+- **The fit has a readable floor** (v0.30.7, Settings → General → Canvas, `canvasOpenMode` /
+  `canvasReadableZoom`, default readable at 75%). `CanvasSurface`'s `fitMinZoom` passes it to
+  `fitView`'s `minZoom`; the fit stops there, centred on the content. Screens get it from
+  `useCanvasOpenZoom()` and pass `autoFit={ready}` so the one arrival fit waits for the
+  settings. The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
+  the canvas is off screen, reads the view through a small store rather than props (a pan
+  frame must not re-render every card), and never animates.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
   opening a note, drawing, canvas or memo pushes onto it.
 - **How an Object opens is decided in six places**: `Board.tsx`, `CustomCanvas.tsx`,

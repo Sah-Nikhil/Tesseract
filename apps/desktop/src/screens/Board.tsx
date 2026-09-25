@@ -11,6 +11,7 @@ import {
   invalidateObjectViews,
   invalidateQueueViews,
   useCanvasObjects,
+  useCanvasOpenZoom,
   useCanvasPreviews,
   useCollections,
   useInbox,
@@ -92,6 +93,8 @@ export default function Board({
   // v0.17 Commit A: pan/zoom/drag now live in <CanvasSurface>; the Board keeps
   // every query, every create action, Sync, and all the Collection semantics.
   const surfaceRef = useRef<CanvasSurfaceHandle>(null);
+  // v0.30.7: Settings → General → how a canvas frames itself on opening.
+  const openZoom = useCanvasOpenZoom();
 
   const cards = useMemo(
     () => objects.map((o) => ({ id: o.id, x: o.canvasX ?? 100, y: o.canvasY ?? 100 })),
@@ -604,6 +607,8 @@ export default function Board({
         ref={surfaceRef}
         cards={cards}
         boxes={boxes}
+        autoFit={openZoom.ready}
+        fitMinZoom={openZoom.minZoom}
         renderCard={(id) => {
           const o = objectById.get(id);
           if (!o) return null;

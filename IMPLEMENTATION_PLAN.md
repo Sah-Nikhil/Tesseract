@@ -717,6 +717,8 @@ interface VaultConfig {
   closeToTrayNoticeShown: boolean; // v0.19.7: the one-time "still running in the tray" notification has fired. Not user-facing
   closeToTrayPromptShown: boolean; // v0.19.7: the user has been ASKED whether ✕ keeps the app running (at FirstRun, or on first enabling Phone sync). Not user-facing
   notifyJobFailures: boolean;   // v0.20.5 (ADR-0030): OS notification when a background job fails for good. Default true
+  canvasOpenMode: "readable" | "all"; // v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening. "readable" fits everything but never zooms out past canvasReadableZoom, centred on the content; "all" is v0.19.8's plain fit. Default "readable". Any other value is refused by update_settings
+  canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)
 }
 ```
 

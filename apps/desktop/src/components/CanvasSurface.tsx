@@ -8,11 +8,15 @@ import {
 } from "react";
 import {
   clientToWorld as clientToWorldPure,
+  contentBounds,
+  contentInView,
   DEFAULT_ZOOM_RANGE,
   fitView,
   zoomAtCursor,
+  zoomTo,
   type Rect,
 } from "../lib/canvasView";
+import CanvasZoomPill, { type ZoomInfo } from "./CanvasZoomPill";
 import "./canvas-surface.css";
 
 /**
@@ -115,6 +119,13 @@ export interface CanvasSurfaceProps {
    * world origin instead of its own cards is never what was wanted.
    */
   autoFit?: boolean;
+  /**
+   * v0.30.7: the readable floor for that fit (`canvasOpenMode: "readable"`). The
+   * arrival fit and the resize re-fit never zoom out past it, and stay centred on the
+   * content, so a spread-out canvas opens legible with its edges off screen.
+   * `undefined` is v0.19.8's plain fit-everything.
+   */
+  fitMinZoom?: number;
 }
 
 const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(function CanvasSurface(
@@ -135,6 +146,7 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     zoomRange = DEFAULT_ZOOM_RANGE,
     cardWidth = 240,
     autoFit = true,
+    fitMinZoom,
   },
   ref,
 ) {
@@ -238,10 +250,15 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     });
   }, [boxes]);
 
+  // v0.30.7: every view change is also announced to the zoom pill. Through a ref,
+  // because the announcer needs `contentRects`, which is defined further down.
+  const publishViewRef = useRef<() => void>(() => {});
+
   const applyTransform = useCallback(() => {
     const v = viewRef.current;
     if (worldRef.current)
       worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
+    publishViewRef.current();
   }, []);
   useEffect(() => applyTransform(), [applyTransform]);
 
@@ -292,17 +309,109 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
     return rects;
   }, [cardWidth]);
 
-  const fitToContent = useCallback(() => {
+  const viewportSize = useCallback(() => {
     const r = containerRef.current?.getBoundingClientRect();
-    const next = fitView(contentRects(), { w: r?.width ?? 800, h: r?.height ?? 600 }, {
+    return { w: r?.width ?? 800, h: r?.height ?? 600 };
+  }, []);
+
+  const fitToContent = useCallback(() => {
+    const next = fitView(contentRects(), viewportSize(), {
       range: zoomRange,
+      minZoom: fitMinZoom,
     });
     if (!next) return;
     viewRef.current = next;
     applyTransform();
     viewAdjusted.current = false;
     didFit.current = true;
-  }, [contentRects, applyTransform, zoomRange]);
+  }, [contentRects, viewportSize, applyTransform, zoomRange, fitMinZoom]);
+
+  /**
+   * v0.30.7: the zoom pill's view of the view. A tiny external store rather than
+   * state, because the view changes on every pan frame and state would re-render
+   * every card to move one number. Coalesced to one computation per animation frame
+   * — `contentRects` measures the cards, which is cheap but not free.
+   */
+  const zoomInfo = useRef<ZoomInfo>({ zoom: 1, allInView: true });
+  const zoomListeners = useRef(new Set<() => void>());
+  const zoomFrame = useRef<number | null>(null);
+  const publishView = useCallback(() => {
+    if (zoomFrame.current !== null) return;
+    zoomFrame.current = requestAnimationFrame(() => {
+      zoomFrame.current = null;
+      const v = viewRef.current;
+      // Before the arrival fit has run, the view is the world origin at 1:1 for
+      // ~120 ms; announcing "off screen" then would flash the pill on every open.
+      const settling = autoFit && !didFit.current && !viewAdjusted.current;
+      const next: ZoomInfo = {
+        zoom: v.zoom,
+        allInView: settling || contentInView(contentBounds(contentRects()), v, viewportSize()),
+      };
+      const prev = zoomInfo.current;
+      if (prev.zoom === next.zoom && prev.allInView === next.allInView) return;
+      zoomInfo.current = next;
+      for (const l of zoomListeners.current) l();
+    });
+  }, [contentRects, viewportSize, autoFit]);
+  publishViewRef.current = publishView;
+  useEffect(
+    () => () => {
+      if (zoomFrame.current !== null) cancelAnimationFrame(zoomFrame.current);
+      // Cleared, not just cancelled: StrictMode runs this cleanup on a live mount,
+      // and a handle left behind makes every later `publishView` think a frame is
+      // already queued — the pill then never appears (seen in the mock).
+      zoomFrame.current = null;
+    },
+    [],
+  );
+  const subscribeZoom = useCallback((l: () => void) => {
+    zoomListeners.current.add(l);
+    return () => {
+      zoomListeners.current.delete(l);
+    };
+  }, []);
+  const getZoomInfo = useCallback(() => zoomInfo.current, []);
+  // Content moving (a drag, a Sync, a new card) can put it on or off screen without
+  // the view changing, and so can the window resizing.
+  useEffect(() => publishView(), [positions, boxPos, publishView]);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => publishView());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [publishView]);
+
+  /** v0.30.7, the pill's "Fit all": everything on screen, ignoring the readable
+   *  floor. A deliberate choice, so it counts as the user's view: a resize keeps it. */
+  const fitAll = useCallback(() => {
+    const next = fitView(contentRects(), viewportSize(), { range: zoomRange });
+    if (!next) return;
+    viewRef.current = next;
+    applyTransform();
+    viewAdjusted.current = true;
+    didFit.current = true;
+  }, [contentRects, viewportSize, applyTransform, zoomRange]);
+
+  /** v0.30.7, the pill's "100%": about the viewport's centre, like a wheel notch. */
+  const actualSize = useCallback(() => {
+    const { w, h } = viewportSize();
+    const [lo, hi] = zoomRange;
+    viewRef.current = zoomTo(viewRef.current, w / 2, h / 2, Math.min(hi, Math.max(lo, 1)));
+    applyTransform();
+    viewAdjusted.current = true;
+  }, [viewportSize, applyTransform, zoomRange]);
+
+  /**
+   * v0.30.7: changing the setting while a canvas is open re-frames it — but only a
+   * view that is still the automatic one; a canvas the user has moved is left alone.
+   */
+  const lastFloor = useRef(fitMinZoom);
+  useEffect(() => {
+    if (lastFloor.current === fitMinZoom) return;
+    lastFloor.current = fitMinZoom;
+    if (autoFit && didFit.current && !viewAdjusted.current) fitToContent();
+  }, [fitMinZoom, autoFit, fitToContent]);
 
   /**
    * Fit on arrival, once the content is actually there. The queries resolve after
@@ -580,6 +689,13 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
 
         {overlay}
       </div>
+
+      <CanvasZoomPill
+        subscribe={subscribeZoom}
+        getInfo={getZoomInfo}
+        onFitAll={fitAll}
+        onActualSize={actualSize}
+      />
 
       {chrome}
     </div>

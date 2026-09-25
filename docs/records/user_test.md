@@ -2713,3 +2713,24 @@ sentence.*
 - [ ] **A failed transcription job with `whisper-server.exe` removed says "the transcription
       engine is not installed"**, matching the row it points at.
 - [ ] **`bun run tour`** gets through Settings: it clicked a "Job queue" pane that v0.30 deleted.
+
+## v0.30.7 — A canvas opens readable (desktop)
+
+> **Run 1, 2026-09-25 (by Claude), browser mock only:** 900×560 and 1600×1000 windows, both
+> modes, the pill's two buttons and the wheel. No console errors. **Nothing below the mock
+> line has run in the real app**, where the Inbox holds far more than the fixture.
+
+- [x] **In a small window the Inbox opens at 75%, centred, with some cards off screen, and a
+      zoom pill bottom-left reads "75%".** *Run 1, mock.*
+- [x] **Fit all shows everything and the pill disappears; zooming in brings it back; 100%
+      lands on 100%.** *Run 1, mock.*
+- [x] **Settings → General → Canvas → Fit all: the Inbox opens with everything on screen and
+      no pill.** *Run 1, mock.*
+- [ ] **On the real Inbox in a normal (not full-screen) window**, card titles and box names are
+      readable when it opens, and the middle of your content is in the middle of the window.
+- [ ] **Full screen**, the Inbox still fits everything if it can at 75% or more.
+- [ ] **A Custom Canvas** opens the same way.
+- [ ] **Change "Readable zoom" to 50%** and reopen the Inbox: more fits, smaller.
+- [ ] **Resize the window without touching the canvas**: it re-frames with the same rule. After
+      a pan, zoom or Fit all, a resize leaves the view alone.
+- [ ] **The pill never animates**, and a click on it doesn't start a pan of the canvas.

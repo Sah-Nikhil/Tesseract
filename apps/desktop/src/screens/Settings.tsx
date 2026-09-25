@@ -220,6 +220,10 @@ function ModelRow({
 // appearance at all, and took "Startup & tray" from under Phone sync. The rule the
 // pane follows is that everything here is about the app itself, not about a feature.
 
+/** v0.30.7: the readable floors offered. Below 50% card titles stop being text on a
+ *  normal display; 100% is the most a fit will ever zoom in. */
+const READABLE_ZOOMS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1];
+
 function GeneralSection() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
@@ -265,6 +269,63 @@ function GeneralSection() {
                 <Monitor size={14} /> System
               </ToggleGroupItem>
             </ToggleGroup>
+          }
+        />
+      </SettingsGroup>
+
+      {/* v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening.
+          Readable fits everything but never zooms out past the chosen level,
+          centred on the content; Fit all is v0.19.8's plain fit. The zoom row is a
+          qualifier on the first, so it is indented and disabled with it. */}
+      <SettingsGroup title="Canvas">
+        <SettingRow
+          label="When a canvas opens"
+          hint={
+            (cfg?.canvasOpenMode ?? "readable") === "readable"
+              ? "Fit everything, but never smaller than the zoom below."
+              : "Fit everything on screen, however small."
+          }
+          control={
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={cfg?.canvasOpenMode ?? "readable"}
+              onValueChange={(v) => {
+                if (v) void patch({ canvasOpenMode: v as api.CanvasOpenMode });
+              }}
+              disabled={!cfg}
+            >
+              <ToggleGroupItem value="readable" aria-label="Keep a readable zoom">
+                Readable
+              </ToggleGroupItem>
+              <ToggleGroupItem value="all" aria-label="Fit everything">
+                Fit all
+              </ToggleGroupItem>
+            </ToggleGroup>
+          }
+        />
+        <SettingRow
+          indent
+          label="Readable zoom"
+          disabled={cfg?.canvasOpenMode === "all"}
+          control={
+            <Select
+              value={String(cfg?.canvasReadableZoom ?? 0.75)}
+              onValueChange={(v) => void patch({ canvasReadableZoom: Number(v) })}
+              disabled={!cfg || cfg.canvasOpenMode === "all"}
+            >
+              <SelectTrigger size="sm" aria-label="Readable zoom" className="w-24">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {READABLE_ZOOMS.map((z) => (
+                  <SelectItem key={z} value={String(z)}>
+                    {Math.round(z * 100)}%
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           }
         />
       </SettingsGroup>
