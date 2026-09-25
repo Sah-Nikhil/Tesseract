@@ -1837,3 +1837,25 @@ Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
       above "TRANSCRIPT".
 - [ ] **Open a note: "NOTE" sits right above the note's title**, with no blank line between.
 - [ ] **Notes and Search cards have 16dp margins** (v0.30.1's fix, first seen on this build).
+
+## v0.30.6 — A memo shows its transcript at once (mobile)
+
+**Nothing here has run.** Needs an APK built from this branch, with the desktop awake and
+Phone sync on.
+
+- [ ] **Record a short memo (10 s).** When "Transcribing…" ends, the transcript appears in the
+      bubble within about 4 s, with the player above it and "Drafting title & tags…" as one
+      line below it. It used to show only the status line until drafting finished.
+- [ ] **Keep watching:** once the "Tesseract AI" reply shows the desktop's title, the
+      "Drafting…" line goes (within a queue pass), and the memo is not listed in Settings →
+      Transcription → Queue.
+- [ ] **The bubble's tags match the desktop's** for that memo, with no draft dot.
+- [ ] **Airplane mode, record a memo:** the phone drafts as before (transcript, then
+      "Drafting…", then its own title and tags with the draft dot), because no desktop title can
+      arrive.
+- [ ] **A failed drafting step** (e.g. remove the Qwen3 model mid-queue) still shows its red
+      line and reason under the transcript, and tapping that line retries; tapping the player
+      plays without retrying.
+- [ ] **Diagnostics:** a memo whose desktop title arrived before its drafting step started
+      adds a `transcribe` timing and no `mold` timing. (If the title lands mid-draft, the draft
+      still runs to the end and is then discarded; a `mold` timing is expected then.)

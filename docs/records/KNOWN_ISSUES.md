@@ -2367,3 +2367,13 @@ ROADMAP section has the full detail.*
 | **Mobile: every round icon button was 31.5dp**, under Android's 48dp minimum | ✅ Fixed, 🔍 on a phone | Sizes written in px, and `hitSlopFor(size)` pads the hit area to 48dp. The rule is now in `apps/mobile/CLAUDE.md`. |
 | **Mobile: the Send button cast a square shadow** | ✅ Fixed, 🔍 on a phone | `elevation` on a `rounded-full` view. The shadow now sits on a view with a numeric radius. |
 | **`bun run tour` clicked a "Job queue" pane v0.30 deleted** | ✅ Fixed | `tour.spec.ts` had not been updated when v0.30 moved the queue to Insights. |
+
+## v0.30.6 — the phone drafted a title the desktop had already written (mobile)
+
+| Bug | Status | Notes |
+|---|---|---|
+| **A memo's transcript stayed hidden until the phone had drafted its title** (30–60 s) | ✅ Fixed, 🔍 on a phone | `CaptureBubble` rendered only the stage line while any stage was set, although `applyTranscript` had already written the text. The stage is now a line under the memo. |
+| **A memo said "Drafting title & tags…" after the desktop's title had arrived** | ✅ Fixed, 🔍 on a phone | The transcript is pushed as soon as Whisper finishes, so the desktop usually titles the memo before the phone's Qwen3 does. Drafting steps with a desktop title are now skipped and cleared (`DRAFT_SUPERSEDED`, `supersedeDesktopTitledDrafts`). Confirmed as the cause on the live Vault for the reported memo. |
+| **A late phone draft replaced the desktop's title on the phone** | ✅ Fixed, 🔍 on a phone | Found in the code, not observed in this report: `applyMoldResult` wrote unconditionally, the desktop refused the draft, and the desktop's row did not change, so the phone never re-pulled the real title. `APPLY_MOLD_SQL` keeps a desktop title. |
+| **The bubble showed the phone's draft tags after the desktop had replaced them** | ✅ Fixed, 🔍 on a phone | `draft_tags` is phone-only and no pull updates it. A desktop-enriched memo now shows the Vault's tags. |
+| **Open, not this phase: a desktop refinement of a memo the phone drafted first may never reach the phone** | 🔍 Unverified | If the phone's draft wins the race, the desktop's later `title_summary` writes `ai_title` and `ai_enriched_by = 'desktop'`. Whether that bumps the row's pull watermark (`modified_at` or `synced_at`) was not checked; if it doesn't, the phone keeps its draft until something else touches the memo. |
