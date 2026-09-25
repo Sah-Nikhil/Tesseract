@@ -1,9 +1,10 @@
 # What's left
 
-Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Newest release
-0.12.4 (built locally); newest published 0.12.1. Each "not built" row names what you would
-find in the code if it were built, so it can be re-checked quickly. Delete a row when it's
-done.
+Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
+2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
+Newest release **0.13.1**, published 2026-09-25 and GitHub's "Latest" (0.13.0 was bumped but
+never tagged). Each "not built" row names what you would find in the code if it were built,
+so it can be re-checked quickly. Delete a row when it's done.
 
 ## Summary
 
@@ -28,9 +29,18 @@ Nothing in the next sections is worth starting before some of this is done.
 - v0.28 (desktop transcription) ran end to end on a copy of the real Vault.
 - v0.30 and v0.30.4 were checked only in the browser mock — layout, not behaviour.
 
-**Never checked:** the `mobile_test.md` sections for v0.24.5–v0.26 and v0.28; the
-`user_test.md` sections for v0.24.7, v0.24.9, v0.24.11, v0.24.12, v0.24.13 and v0.27; and
-v0.30.1 and v0.30.4 on a phone. Daily use doesn't count as checking.
+**Never checked:**
+
+- **Phone:** the `mobile_test.md` sections for v0.24, v0.24.4, v0.24.5, v0.24.6, v0.24.8,
+  v0.24.10, v0.24.12, v0.25, v0.26, v0.27, v0.28, v0.30.1 and v0.30.4. That is 271 boxes,
+  none ticked (counted 2026-09-25). v0.24, v0.24.4 and v0.25 have been used daily since
+  release 0.9.0, but they were never worked through. v0.24.2 has no section at all, only
+  ROADMAP's unticked "None of v0.24.2 has been seen on the device". v0.30.1 and v0.30.4 are
+  in the published 0.13.1 APK, so installing that on the phone is how to reach them.
+- **Desktop:** the `user_test.md` sections for v0.24.7, v0.24.9, v0.24.11, v0.24.12,
+  v0.24.13 and v0.27.
+
+Daily use doesn't count as checking.
 
 **The two most useful checks:**
 
@@ -130,7 +140,9 @@ Leave them.
 ## Built recently: what's checked, what isn't
 
 Releases: 0.12.0 = v0.28, 0.12.1 = v0.28.1, 0.12.2 = v0.28.2, 0.12.3 = v0.28.3, 0.12.4 = v0.30
-and v0.30.1. v0.30.2–v0.30.4 are in no release yet.
+and v0.30.1, **0.13.1 = v0.30.2, v0.30.3 and v0.30.4**. Published: 0.12.0, 0.12.1 and 0.13.1.
+0.12.2–0.12.4 were local cuts, so the updater takes an installed 0.12.1 straight to 0.13.1.
+v0.30.5 is CI-only and ships in no app build.
 
 | Phase | Checked | Not checked |
 |---|---|---|
@@ -143,6 +155,7 @@ and v0.30.1. v0.30.2–v0.30.4 are in no release yet.
 | **v0.30.2** Vault survives a reinstall | 83 checks on an installed test build; 6 on a test phone. | The installer's own screens, upgrading from 0.12.4, a real logout. |
 | **v0.30.3** disconnect from either side | 40 desktop and 10 phone checks on test builds. | Unsynced changes warning, other confirm dialogs, recording with notifications denied. |
 | **v0.30.4** tidier Settings, aligned buttons | Desktop layout in the browser mock; 2 tests. | Everything on the phone; the desktop's real Tailscale row, engine download, pairing, backup, rebind. |
+| **v0.30.5** release builds start warm (CI only) | `actionlint` clean; 5 static tests, each proven failing. | Never run on GitHub. The first release after it merges still builds cold; check its `android-cache` run's "ccache statistics" (zero calls = the launcher never reached CMake). The second release should restore the Gradle home and show the Android step well under 38 minutes. |
 
 ## ADR numbers
 

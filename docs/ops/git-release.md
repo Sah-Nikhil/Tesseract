@@ -15,7 +15,9 @@ commits, pushes, **waits for a CI run to exist on that commit**, and only then p
 - **preflight** (ubuntu): typecheck + full test suite, and asserts the tag matches
   `apps/desktop/package.json`'s version.
 - **build-desktop** (windows): Tauri NSIS installer.
-- **build-mobile** (ubuntu): `assembleRelease` → signed APK.
+- **build-mobile** (ubuntu): `assembleRelease` → signed APK. The build itself is the
+  composite action `.github/actions/android-apk`, which this job runs restore-only
+  (v0.30.5).
 - **build-desktop-mac** (macos): Tauri aarch64 `.dmg` + updater artifact. **Best-effort
   (`continue-on-error`)** — a Mac build failure never blocks the release; **ad-hoc-signed
   only**, no notarization (ADR-0019); reuses the *same* Tauri updater secrets as
@@ -25,6 +27,12 @@ commits, pushes, **waits for a CI run to exist on that commit**, and only then p
   release, desktop included (self-protecting: a broken APK can't ship a half-release). The
   Mac artifact rides along if `build-desktop-mac` produced one, and is skipped silently if
   it didn't; `latest.json` gains a `darwin-aarch64` key **conditionally** for the same reason.
+
+One more workflow runs on the same push, outside release.yml:
+**`android-cache.yml`** runs the same Android build on `main` when the pushed head commit
+starts `Release v`, and saves the Gradle home and ccache there, the one scope a later tag can
+read. It warms the *next* release, never the one it runs beside. Run it by hand
+(`workflow_dispatch`) to warm without a release. See the Gotchas below.
 
 So the normal release is one command. **Do not hand-roll bump → commit → tag → push any
 more** (this line described that until 2026-09-15): release.yml now **refuses a tag whose
@@ -36,7 +44,9 @@ Three other things v0.27.1 changed in this gate, all invisible until they bite:
 
 - **preflight's wait gained an `ignore-checks` list**, because it had been waiting on the
   very jobs that `needs:` it. Each name must match a job's `name:` exactly and may contain
-  no comma.
+  no comma. Since v0.30.5 it also names `android-cache.yml`'s job, which lands on the same
+  commit, and `scripts/lib/release-workflow-caches.test.ts` fails if the list and the jobs
+  ever disagree.
 - **`cargo clippy` moved ahead of `cargo test`** in its job — it had been the step *after*,
   so a red test hid a clippy failure entirely.
 - **`tokens:check`, `brand:check` and the whole `brand` workspace joined CI.** They were in
@@ -189,6 +199,16 @@ WSL**, which has no Rust toolchain for `cargo test`); the Android ones also take
   Nobody sideloads x86. **`expo prebuild` silently resets this line back to the 4-ABI default**
   (`armeabi-v7a,arm64-v8a,x86,x86_64`) — if a release build suddenly balloons in time/memory or
   the APK grows, check this line first and re-pin it to `arm64-v8a`.
+- **A tag cannot read another tag's cache (v0.30.5).** GitHub scopes a cache to the ref that
+  saved it; a run on a tag reads its own tag's caches and the default branch's, nothing else.
+  So a cache `release.yml` saves is invisible to every later release, and until v0.30.5 the
+  Android build restored nothing at all: 38m50s cold, every time. Two rules follow:
+  **`release.yml` only restores** (`actions/cache/restore`, `save-if: false` on rust-cache,
+  `save-caches: "false"` to the Android action), and **anything a release should start warm
+  from must be saved by a run on `main`**, which is what ci.yml does for Rust and bun and
+  `android-cache.yml` does for Gradle and ccache. The static test named above enforces the
+  first. To check the second is working, read `android-cache`'s "ccache statistics" step:
+  zero calls means the launcher never reached CMake.
 - **Gradle JVM memory.** `org.gradle.jvmargs` in `gradle.properties` is bumped to
   `-Xmx4096m -XX:MaxMetaspaceSize=2048m` — the New-Architecture codegen + the full Expo module
   graph overran a 512m Metaspace cap with `OutOfMemoryError: Metaspace` on ubuntu-latest. If it
