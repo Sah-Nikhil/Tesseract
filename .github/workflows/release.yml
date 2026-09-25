@@ -100,7 +100,13 @@ jobs:
           # This list is comma-separated, which is why no job below is allowed a
           # comma in its `name:` — one would split into two names that match
           # nothing, and the deadlock would come back silently.
-          ignore-checks: Build Windows installer,Build macOS app (Apple Silicon ad-hoc signed),Build Android release APK,Publish the GitHub release,Publish the OTA update (EAS)
+          #
+          # The last entry is not this workflow's. android-cache.yml runs on the
+          # release commit itself, so its check lands on the very SHA this job
+          # waits on. Unlisted, every release would wait out a whole Android
+          # build, and a cancelled or failed warm-up would refuse the tag.
+          # `scripts/lib/release-workflow-caches.test.ts` checks this list.
+          ignore-checks: Build Windows installer,Build macOS app (Apple Silicon ad-hoc signed),Build Android release APK,Publish the GitHub release,Publish the OTA update (EAS),Warm the Android build caches
           allowed-conclusions: success
 
   build-desktop:
@@ -127,7 +133,10 @@ jobs:
           # release artefacts.
           shared-key: rust-desktop-test
           save-if: false
-      - uses: actions/cache@v6
+      # Restore-only for the same reason: ci.yml's Windows jobs save this key on
+      # main, and a save from here would land in the tag's scope, where nothing
+      # can ever read it.
+      - uses: actions/cache/restore@v6
         with:
           path: ~\.bun\install\cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -198,7 +207,13 @@ jobs:
           # Own key (no ci.yml mac job warms a shared one); rust-cache already
           # scopes by runner OS/arch so this can't collide with build-desktop.
           shared-key: rust-desktop-mac
-      - uses: actions/cache@v6
+          # Nothing on main builds for macOS, so this restores nothing, and a save
+          # lands in this tag's scope, which no later tag can read. v0.13.1's run
+          # saved 576 MB here and 395 MB of bun cache below, against the repo's
+          # 10 GB cache budget, where they could only evict main's useful entries.
+          # The one reader a tag-scoped save has is a re-run of this same tag.
+          save-if: false
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -239,63 +254,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      # Android native builds (NDK + llama.rn/whisper.rn .so libs) exhaust the
-      # ~14GB free on ubuntu-latest. Drop unused preinstalled toolchains first.
-      - name: Free up runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: oven-sh/setup-bun@v2
-      # setup-java and setup-gradle stay at v4 while everything else moved up
-      # (checkout v7, cache v6, upload/download-artifact v7/v8, gh-release v3).
-      # Not an oversight: those bumps match versions takyon already runs green,
-      # and takyon has no Android job, so nothing here has been seen working at a
-      # newer major. Bump them on their own, where a failure is unambiguous.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      # Caches ~/.gradle (deps + wrapper) and the Gradle build cache across runs,
-      # so Kotlin/Java + RN codegen tasks are restored instead of recompiled.
-      - uses: gradle/actions/setup-gradle@v4
-      # bun global install cache: speeds `bun install` by reusing downloaded
-      # packages. (Not node_modules itself — workspace layout makes a partial
-      # node_modules restore under --frozen-lockfile risky.)
-      - uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      # postinstall extracts llama.rn's .so libs — linux-safe (win32-only tar
-      # workaround is platform-gated).
-      - run: bun install --frozen-lockfile
-      # v0.15.2: CMake/NDK native intermediates (llama.rn/whisper.rn) — this was
-      # ALWAYS missing. It cached apps/mobile/android/app/.cxx (the *app*
-      # module's own native build dir), but the app module has no native code of
-      # its own: llama.rn/whisper.rn each ship their OWN android/.cxx under
-      # node_modules (node_modules/llama.rn/android/.cxx,
-      # node_modules/whisper.rn/android/.cxx — that's where the NDK/CMake
-      # compile actually happens), so the cached path never held anything.
-      # Also moved below `bun install` (was above it): node_modules doesn't
-      # exist until install runs, and restoring into node_modules/<pkg>/android
-      # before the fresh package is unpacked there risks bun's install
-      # overwriting/clobbering the just-restored .cxx dir.
-      - uses: actions/cache@v6
-        with:
-          path: |
-            apps/mobile/node_modules/llama.rn/android/.cxx
-            apps/mobile/node_modules/llama.rn/android/build/intermediates/cxx
-            apps/mobile/node_modules/whisper.rn/android/.cxx
-            apps/mobile/node_modules/whisper.rn/android/build/intermediates/cxx
-          key: android-cxx-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            android-cxx-${{ runner.os }}-
-      # ccache evaluated for this step and skipped: llama.rn/whisper.rn's CMake
-      # args are hardcoded inside their OWN build.gradle under node_modules
-      # (see cmakeArgs in node_modules/llama.rn/android/build.gradle) — there's
-      # no gradle.properties/env hook to inject CMAKE_CXX_COMPILER_LAUNCHER, so
-      # wiring ccache would mean patching those vendored files (the invasive
-      # edit this was explicitly scoped to avoid). The .cxx cache above is the
-      # real fix for this build.
+      # Before the shared build, which never reads it: the keystore only has to
+      # exist by the time Gradle evaluates the release signing config.
       - name: Materialize release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -310,9 +270,14 @@ jobs:
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
-      # Windows-pushed repos can lose the executable bit on gradlew.
-      - run: chmod +x apps/mobile/android/gradlew
-      - run: cd apps/mobile/android && ./gradlew assembleRelease --build-cache
+      # Everything from disk cleanup to `gradlew assembleRelease` lives in the
+      # composite action, shared with android-cache.yml. That workflow runs the
+      # same build on main's release commit and saves its caches in main's scope,
+      # the only scope a tag can read, so each release restores the previous
+      # release's Gradle home and ccache. This job saves nothing (v0.30.5).
+      - uses: ./.github/actions/android-apk
+        with:
+          save-caches: "false"
       # Gradle always emits `app-release.apk`; publish it under the same
       # self-describing name the desktop installer uses
       # (`Tesseract_<version>_x64-setup.exe`) and that `release-android.ts`

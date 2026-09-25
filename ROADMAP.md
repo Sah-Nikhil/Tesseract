@@ -4424,3 +4424,63 @@ whether a control is centred, which is the phone's job.
 checked in the browser mock (every Settings pane in both themes, plus Notes, Timeline,
 Folders, Insights and Trash); **nothing on mobile has been seen running**, because the APK
 builds only in WSL.
+
+## v0.30.5 — release builds start warm (2026-09-25, repo)
+
+Asked for as *"this takes upwards of 35mins to run the android release setup always, how
+can we reduce the time? (git version, local is somehow faster on wsl)"*. The answer was not
+the build. **Every release built the APK from nothing, because no cache the Android job set
+up could ever be read.** GitHub scopes a cache to the ref that saved it, a tag reads only the
+default branch's caches and its own, and `release.yml` runs only on tags while nothing on
+`main` built Android. v0.12.1's log: "Gradle User Home cache not found", "Cache not found for
+input keys: android-cxx-…", 1077 of 1240 tasks executed, 38m50s. Local WSL is faster because
+its clone keeps `~/.gradle` and the CMake output between releases, on 16 cores.
+
+- [x] **One definition of the Android build.** `.github/actions/android-apk/action.yml`, a
+      composite action taking `save-caches`. `release.yml`'s `build-mobile` keeps only the
+      checkout, keystore, rename, hash and upload around it. One file rather than two copies,
+      because a warm-up that drifts from the real build fills a cache the release cannot use.
+- [x] **`android-cache.yml` warms it on `main`.** It runs on a push to `main` whose head
+      commit starts `Release v` (case-insensitive), or by hand. It runs next to the release
+      it belongs to and warms the *next* one. Not on every push, because the repo is private
+      and minutes are metered. No keystore: the release build type falls back to debug
+      signing, which touches only packaging.
+- [x] **Its check can't stall a release.** It lands on the commit a release tags, so it is in
+      preflight's `ignore-checks`. Unlisted, every release would wait out a whole Android
+      build, and a cancelled warm-up would refuse the tag.
+- [x] **ccache for the C++ half** (~14 of the 38 minutes), through
+      `CMAKE_C/CXX_COMPILER_LAUNCHER` in the environment. v0.15.2 skipped ccache for want of a
+      hook without patching llama.rn and whisper.rn; CMake 3.17+ reads those variables on a
+      first configure. It replaces the `.cxx` cache, which never restored.
+- [x] **setup-gradle entries are shared across the two jobs.** Its restore looks only at
+      entries from the same job id, so `GRADLE_BUILD_ACTION_CACHE_KEY_JOB` is fixed, and both
+      jobs are also called `build-mobile`.
+- [x] **Tag runs restore and never save.** Every bun cache in `release.yml` is
+      `actions/cache/restore`, and the macOS Rust cache gained `save-if: false` (v0.13.1 had
+      saved 971 MB that no later tag could read). A re-run of a failed tag loses its own warm
+      copy; that is the one reader a tag-scoped save ever had.
+- [x] **Not done: an NDK cache.** The log shows NDK 27.1 and 27.0 already on the runner image,
+      each "install" finishing in milliseconds.
+- [x] **A static test**, `scripts/lib/release-workflow-caches.test.ts` (5 bun): `release.yml`
+      saves no cache, the action saves only when asked, and `ignore-checks` equals exactly the
+      jobs that can land on a release commit. **Proven non-vacuous, five ways**: dropping the
+      warm job from `ignore-checks`, turning the macOS bun cache back into a saving one,
+      removing its `save-if: false`, passing `save-caches: "true"` from `release.yml`, and
+      dropping the `if:` from the action's ccache save each fail exactly the test for that rule.
+
+### Verification
+
+`actionlint` 1.7.12 is clean on all three workflows, and it does read the composite action's
+inputs: a misspelt `save-caches` fails it. `typecheck:scripts` is green. **Bun 195** (190 + 5,
+measured); cargo and jest are untouched by this diff and were not re-run.
+
+**None of this has run on GitHub**, and there is no way to run it locally. Three things settle
+it, in order:
+
+1. The first release after this merges builds cold, as before, and its `android-cache` run
+   saves the caches. Check that run's **"ccache statistics"** step: a large number of calls
+   means the environment variables reached CMake; **zero calls means they did not**, and the
+   C++ half still compiles from scratch.
+2. The second release's `build-mobile` log should show the Gradle home **restored**, a ccache
+   **hit rate near 100%**, and most tasks `FROM-CACHE`.
+3. Its Gradle step time against 38m50s. The estimate was 12–15 minutes. It is an estimate.
