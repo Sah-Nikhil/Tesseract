@@ -1,0 +1,134 @@
+name: Build the Android release APK
+description: >
+  The one definition of the Android build. release.yml's build-mobile job runs it
+  on a tag and only restores caches; android-cache.yml runs it on main and saves
+  them. It is one file rather than two copies because a warm-up that drifts from
+  the real build (a different flag, a missing env var) fills a cache the release
+  build cannot use, and nothing would say so.
+
+inputs:
+  save-caches:
+    description: >
+      "true" only from android-cache.yml, on main. GitHub scopes a cache to the ref
+      that saved it, and a tag run can read the default branch's caches but never
+      another tag's, so a save from release.yml is invisible to every later release.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Android native builds (NDK + llama.rn/whisper.rn .so libs) exhaust the
+    # ~14GB free on ubuntu-latest. Drop unused preinstalled toolchains first.
+    - name: Free up runner disk space
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+        df -h /
+
+    - uses: oven-sh/setup-bun@v2
+
+    # setup-java and setup-gradle stay at v4 while everything else moved up
+    # (checkout v7, cache v6, upload/download-artifact v7/v8, gh-release v3).
+    # Not an oversight: those bumps match versions takyon already runs green,
+    # and takyon has no Android job, so nothing here has been seen working at a
+    # newer major. Bump them on their own, where a failure is unambiguous.
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    # setup-gradle keys its entries by job id and restores only entries from the
+    # same job id, and the two callers are different jobs in different workflows.
+    # Naming the job here makes the warm-up's entries the release build's entries.
+    # (android-cache.yml also calls its job `build-mobile`, so the ids match even
+    # if this override were ever ignored.)
+    - name: Share the Gradle cache between the release and warm-up jobs
+      shell: bash
+      run: echo "GRADLE_BUILD_ACTION_CACHE_KEY_JOB=android-apk" >> "$GITHUB_ENV"
+
+    # Caches ~/.gradle: the dependency jars, the wrapper and the Gradle build
+    # cache, so dependency resolution and the Kotlin/Java/lint tasks are restored
+    # instead of redone. Before android-cache.yml existed this never restored
+    # anything on a release: v0.12.1's log reads "Gradle User Home cache not
+    # found. Will initialize empty." and 1077 of 1240 tasks executed.
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        cache-read-only: ${{ inputs.save-caches != 'true' }}
+
+    # bun's download cache. ci.yml's Linux jobs save this key on main, so it is
+    # restored here and never saved: a save from either caller would only
+    # duplicate main's entry.
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.bun/install/cache
+        key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+    # postinstall extracts llama.rn's .so libs — linux-safe (win32-only tar
+    # workaround is platform-gated).
+    - run: bun install --frozen-lockfile
+      shell: bash
+
+    # The C++ half of the build (llama.rn ~5 min, whisper.rn ~3.5 min, op-sqlite,
+    # reanimated, worklets, expo-modules-core: ~14 of v0.12.1's 38 minutes).
+    #
+    # This replaces a cache of the packages' `.cxx` directories, which never
+    # restored once: it was saved under each tag's scope, and even restored it
+    # would have depended on file timestamps surviving a fresh `bun install`.
+    # ccache hashes content instead.
+    #
+    # There is no need to patch llama.rn's or whisper.rn's build.gradle to wire it
+    # in. CMake 3.17+ initialises CMAKE_<LANG>_COMPILER_LAUNCHER from the
+    # environment variable of the same name on a first configure, which a CI
+    # checkout always is, and AGP runs CMake with the Gradle daemon's environment.
+    - name: Install ccache
+      shell: bash
+      run: |
+        command -v ccache >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ccache; }
+        echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+        ccache --version | head -1
+
+    # Keyed on what decides the native sources and flags. With an unchanged key
+    # the entry is not re-saved, which is correct: nothing it would cache changed.
+    - if: inputs.save-caches == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.ccache
+        key: android-ccache-${{ runner.os }}-${{ hashFiles('bun.lock', 'apps/mobile/android/gradle.properties') }}
+        restore-keys: |
+          android-ccache-${{ runner.os }}-
+    - if: inputs.save-caches != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.ccache
+        key: android-ccache-${{ runner.os }}-${{ hashFiles('bun.lock', 'apps/mobile/android/gradle.properties') }}
+        restore-keys: |
+          android-ccache-${{ runner.os }}-
+
+    # Windows-pushed repos can lose the executable bit on gradlew.
+    - run: chmod +x apps/mobile/android/gradlew
+      shell: bash
+
+    - name: Build the APK
+      shell: bash
+      env:
+        CMAKE_C_COMPILER_LAUNCHER: ccache
+        CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        # The NDK's compiler is preinstalled on the runner image, so its mtime
+        # can change between images; hash the binary instead.
+        CCACHE_COMPILERCHECK: content
+        # RelWithDebInfo compiles with -g, which otherwise folds the working
+        # directory into every hash.
+        CCACHE_BASEDIR: ${{ github.workspace }}
+        CCACHE_NOHASHDIR: "true"
+        CCACHE_MAXSIZE: 2G
+      run: |
+        ccache --zero-stats
+        cd apps/mobile/android && ./gradlew assembleRelease --build-cache
+
+    # The evidence that the launcher reached CMake at all: a warm run should show
+    # mostly hits, and a run showing zero calls means the environment variables
+    # never arrived and the native half is still compiling from scratch.
+    - name: ccache statistics
+      if: always()
+      shell: bash
+      run: ccache --show-stats

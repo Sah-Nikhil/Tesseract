@@ -1,0 +1,51 @@
+name: android-cache
+
+# Warms the caches release.yml's Android build reads (v0.30.5).
+#
+# GitHub scopes a cache to the ref that saved it, and a run on a tag can read its
+# own tag's caches and the default branch's, never another tag's. release.yml runs
+# only on tags, so until this workflow existed every release built the APK from
+# nothing: v0.12.1's log reads "Gradle User Home cache not found. Will initialize
+# empty." and "Cache not found for input keys: android-cxx-…", then 1077 of 1240
+# tasks executed and the build took 38m50s. The same build, run here on main,
+# saves its Gradle home and ccache where every later tag can read them.
+#
+# Only on a release commit (`bun run release --git` pushes one, then tags it), not
+# on every push: the repo is private and Actions minutes are metered, and nothing
+# reads these caches between releases. The warm-up runs beside the release it
+# belongs to and warms the *next* one. `startsWith` ignores case, so a hand-cut
+# "release v0.12.4" commit counts too. workflow_dispatch warms by hand.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The same job id as release.yml's, for setup-gradle's cache key — see the
+  # composite action.
+  build-mobile:
+    # Listed in release.yml's preflight `ignore-checks`, because this check lands
+    # on the commit a release tags. No comma in it, for the same reason as there.
+    name: Warm the Android build caches
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # On the job, not the workflow: a workflow-level group would let the skipped
+    # run of an ordinary push, seconds after a release, cancel that release's
+    # warm-up. Of two releases cut back to back, only the newer one's is worth
+    # finishing.
+    concurrency:
+      group: android-cache
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      # No keystore. Without keystore.properties the release build type falls
+      # back to debug signing (apps/mobile/android/app/build.gradle), which
+      # changes only the last packaging step, never a cached compile.
+      - uses: ./.github/actions/android-apk
+        with:
+          save-caches: "true"
