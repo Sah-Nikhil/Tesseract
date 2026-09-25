@@ -666,12 +666,14 @@ export const useSettings = () =>
  * v0.30.7: how a canvas frames itself on opening, for `CanvasSurface`'s `autoFit`
  * and `fitMinZoom`. `ready` is false until the settings have loaded, so the arrival
  * fit waits for them rather than fitting once plain and never again (it fits once
- * per visit).
+ * per visit). A failed load is ready too, with no floor: without that, a settings
+ * error would leave the canvas at the world origin forever, which is worse than the
+ * plain fit it had before v0.30.7.
  */
 export function useCanvasOpenZoom(): { ready: boolean; minZoom: number | undefined } {
   const s = useSettings();
   return {
-    ready: !!s.data,
+    ready: !!s.data || s.isError,
     minZoom: canvasFitFloor(s.data?.canvasOpenMode, s.data?.canvasReadableZoom),
   };
 }

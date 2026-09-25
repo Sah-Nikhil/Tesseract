@@ -4453,6 +4453,12 @@ window came out near half size, with 13 px titles drawn at about 6 px. The user'
 - [x] **Found while checking it in the mock:** the pill never appeared. StrictMode runs an
       effect's cleanup on a live mount, and the cleanup cancelled the pending animation frame
       without clearing its handle, so every later update thought one was already queued.
+- [x] **Recheck against the ask:** the arrival fit waited for the settings to load, so a
+      settings *error* would have left every canvas at the world origin, unfitted. A failed
+      load now counts as ready, with no floor (`useCanvasOpenZoom`). `bun run test:visual`
+      passes 37/37 on this branch (1 skipped: the tour, `TOUR=1` only). **Open, for the user:**
+      box names are 11px uppercase, so at the 75% default they draw at about 8px, the smallest
+      text on the canvas, against 10.5px for card titles.
 
 **Measured in the mock, 900×560 window:** plain fit 59%, readable 75% with the pill; Fit all
 59% and the pill hides; wheel in and it returns; 100% lands on exactly 100%. At 1600×1000 the
