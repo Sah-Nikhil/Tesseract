@@ -135,6 +135,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   JS queue running with the screen off. No second JS engine. It loads with
   `requireOptionalNativeModule`, so a broken setup shows as `null`, not a crash.
 - **Still one model at a time.** The service changes *when* work runs, not how much.
+- **A desktop title ends the phone's drafting step** (v0.30.6). The transcript is pushed as
+  soon as Whisper finishes, so the desktop usually titles a memo before Qwen3 does, and its
+  title wins anyway. `DRAFT_SUPERSEDED` (`db/pipelineSql.ts`) keeps those rows out of every
+  queue read, the runner clears them each pass, and `APPLY_MOLD_SQL` never writes a draft over
+  a desktop title. **Compare `ai_enriched_by` with `IS`, never `=`**: it is NULL on every fresh
+  memo, and a `NOT (… = 'desktop')` drops them all from the queue silently. The statements run
+  against real SQLite in `scripts/lib/draft-superseded.test.ts`.
+- **The Stream bubble never hides a memo behind its queue step.** Player and transcript show as
+  soon as they exist; the step is one line under them. The decisions are the pure
+  `lib/memo-bubble.ts`.
 - **The wake lock must always be released:** a 2-hour limit, release in `onDestroy`, and
   `stopPipelineService()` in the queue's `finally`. The service is `START_NOT_STICKY`.
 - **The service is declared twice** — in the committed `android/` manifest and in

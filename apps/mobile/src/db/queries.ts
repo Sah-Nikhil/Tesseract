@@ -10,6 +10,13 @@ import type {
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
 
 import { groupTypeCounts } from './collectionCounts';
+import {
+  APPLY_MOLD_SQL,
+  DRAFT_SUPERSEDED,
+  SUPERSEDE_DRAFTS_SQL,
+  SYNCED_TAG_NAMES_COL,
+  parseSyncedTagNames,
+} from './pipelineSql';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, orderByIds } from './searchQuery';
@@ -105,17 +112,24 @@ export async function listCaptureStream(
       pipelineError: string | null;
       draftTags: string[] | null;
       attachmentPending: boolean;
+      syncedTags: string[];
     }
   >
 > {
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ` +
+    // v0.30.6: `SYNCED_TAG_NAMES_COL` — a desktop-enriched memo's bubble shows the
+    // Vault's tags, not the phone's draft (`lib/memo-bubble.ts`).
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${SYNCED_TAG_NAMES_COL}, ` +
       'EXISTS(SELECT 1 FROM attachments a WHERE a.object_id = objects.id AND a.needs_push = 1) AS attachment_pending ' +
       `FROM objects WHERE source = 'capture_stream' AND deleted_at IS NULL ` +
       'ORDER BY created_at DESC LIMIT ?',
     [limit],
   );
-  return r.rows.map((row) => ({ ...rowToObject(row), attachmentPending: !!row.attachment_pending }));
+  return r.rows.map((row) => ({
+    ...rowToObject(row),
+    attachmentPending: !!row.attachment_pending,
+    syncedTags: parseSyncedTagNames(row.synced_tag_names),
+  }));
 }
 
 /** v0.20.1 (ADR-0027): the Stream's Deletion Markers for captures currently in the
@@ -536,6 +550,8 @@ export async function listPendingPipeline(
   const r = await db.execute(
     `SELECT id, pending_pipeline, wav_path FROM objects WHERE pending_pipeline IS NOT NULL ` +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
+      // v0.30.6: a draft the desktop has already titled is not work.
+      `AND NOT ${DRAFT_SUPERSEDED} ` +
       `AND (pipeline_next_at IS NULL OR pipeline_next_at <= ?) ${PIPELINE_ORDER}`,
     [now],
   );
@@ -555,7 +571,8 @@ export async function listPendingPipeline(
 export async function nextPipelineWakeAt(db: DB, now: number = nowMs()): Promise<number | null> {
   const r = await db.execute(
     'SELECT MIN(pipeline_next_at) AS at FROM objects WHERE pending_pipeline IS NOT NULL ' +
-      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL AND pipeline_next_at > ?`,
+      `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL AND pipeline_next_at > ? ` +
+      `AND NOT ${DRAFT_SUPERSEDED}`,
     [now],
   );
   return (r.rows[0]?.at as number) ?? null;
@@ -585,7 +602,7 @@ export async function listPipelineQueue(db: DB, limit = 200): Promise<PipelineQu
     'SELECT id, pending_pipeline, title, ai_title, created_at, duration_ms, wav_path, ' +
       'pipeline_error, pipeline_next_at, pipeline_started_at, pipeline_priority ' +
       `FROM objects WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL ` +
-      `${PIPELINE_ORDER} LIMIT ?`,
+      `AND NOT ${DRAFT_SUPERSEDED} ${PIPELINE_ORDER} LIMIT ?`,
     [limit],
   );
   return r.rows.map((row) => ({
@@ -613,7 +630,8 @@ export async function countPipelineQueue(db: DB): Promise<{ pending: number; fai
     'SELECT ' +
       `SUM(CASE WHEN pending_pipeline LIKE '%:failed' THEN 0 ELSE 1 END) AS pending, ` +
       `SUM(CASE WHEN pending_pipeline LIKE '%:failed' THEN 1 ELSE 0 END) AS failed ` +
-      'FROM objects WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL',
+      'FROM objects WHERE pending_pipeline IS NOT NULL AND deleted_at IS NULL ' +
+      `AND NOT ${DRAFT_SUPERSEDED}`,
   );
   return {
     // SUM over zero rows is NULL, not 0.
@@ -711,22 +729,26 @@ export async function applyTranscript(db: DB, id: string, contentJson: string): 
 }
 
 /** D3 step 2 (mold, D4): draft title/summary/tags, `ai_enriched_by='mobile_draft'`,
- * clears the pipeline stage — the object is now a filed-pending-sync draft. */
+ * clears the pipeline stage — the object is now a filed-pending-sync draft.
+ *
+ * v0.30.6: unless the desktop's title arrived while the draft was running, in which
+ * case only the stage is cleared (`APPLY_MOLD_SQL`, tested against SQLite in
+ * `scripts/lib/draft-superseded.test.ts`). */
 export async function applyMoldResult(
   db: DB,
   id: string,
   result: { title: string; summary: string; tags: string[] },
 ): Promise<void> {
-  await db.execute(
-    `UPDATE objects SET ai_title = ?, ai_summary = ?, draft_tags = ?, ai_enriched_by = 'mobile_draft', ` +
-      `pending_pipeline = NULL, needs_push = 1, ` +
-      // v0.26: the pipeline is finished for this row, so all of its bookkeeping
-      // goes — including the error, which is cleared here and in `applyTranscript`
-      // and nowhere else (ADR-0030 Part 2).
-      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL, pipeline_priority = NULL ' +
-      'WHERE id = ?',
-    [result.title, result.summary, JSON.stringify(result.tags), id],
-  );
+  await db.execute(APPLY_MOLD_SQL, [result.title, result.summary, JSON.stringify(result.tags), id]);
+}
+
+/** v0.30.6: ends every drafting step whose title the desktop has already written
+ * (`SUPERSEDE_DRAFTS_SQL`). The queue reads skip those rows already; this is what
+ * takes them out of the database's queue state, so the Stream and the queue screen
+ * stop carrying a step nothing is going to run. Returns how many it ended. */
+export async function supersedeDesktopTitledDrafts(db: DB): Promise<number> {
+  const r = await db.execute(SUPERSEDE_DRAFTS_SQL);
+  return r.rowsAffected;
 }
 
 /** D8: the bubble's manual "retry" tap after the auto-retry cap — resets to the

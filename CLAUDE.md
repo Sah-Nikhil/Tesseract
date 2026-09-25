@@ -139,7 +139,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-25: **965 tests** (475 Rust, 196 bun, 294 jest), all passing. One known
+- Size on 2026-09-25: **985 tests** (475 Rust, 206 bun, 304 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
@@ -148,8 +148,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   the committed `.m4a` fixtures in `ai::audio`.
 - **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no
   `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` in the
-  desktop app, the Android service manifest matching its plugin, and the same Whisper model on
-  both apps. A rule written only in a CLAUDE.md gets broken; prefer a test like these.
+  desktop app, the Android service manifest matching its plugin, the same Whisper model on
+  both apps, and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
+  v0.30.5). A rule written only in a CLAUDE.md gets broken; prefer a test like these.
 - **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 37 desktop
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes
   `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures 15 screens from the phone
