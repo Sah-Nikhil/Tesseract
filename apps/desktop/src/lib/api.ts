@@ -506,7 +506,15 @@ export interface VaultConfig {
   // token. Off makes the server bind the Tailscale address alone and skip mDNS, so
   // the port isn't present on the LAN at all. v0.22 encrypts it (see ADR-0033).
   allowLanFallback: boolean;
+  // v0.30.7: how a canvas frames itself when it opens. "readable" fits everything
+  // but never zooms out past `canvasReadableZoom` (centred); "all" is v0.19.8's
+  // plain fit. Default "readable" at 0.75.
+  canvasOpenMode: CanvasOpenMode;
+  canvasReadableZoom: number;
 }
+
+/** v0.30.7: see `VaultConfig.canvasOpenMode`. */
+export type CanvasOpenMode = "readable" | "all";
 
 export interface SettingsPatch {
   serverEnabled?: boolean;
@@ -526,6 +534,8 @@ export interface SettingsPatch {
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
   closeToTrayPromptShown?: boolean; // v0.19.7 D2b
   notifyJobFailures?: boolean; // v0.20.5
+  canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
+  canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");

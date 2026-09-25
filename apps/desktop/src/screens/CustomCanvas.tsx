@@ -10,6 +10,7 @@ import * as api from "../lib/api";
 import {
   invalidateObjectViews,
   useCanvasObjects,
+  useCanvasOpenZoom,
   useCanvasPreviews,
   useCustomCanvas,
 } from "../lib/queries";
@@ -79,6 +80,8 @@ export default function CustomCanvas({
   const objects = useMemo(() => objectsQ.data ?? [], [objectsQ.data]);
 
   const surfaceRef = useRef<CanvasSurfaceHandle>(null);
+  // v0.30.7: Settings → General → how a canvas frames itself on opening.
+  const openZoom = useCanvasOpenZoom();
 
   const cards = useMemo(
     () => objects.map((o) => ({ id: o.id, x: o.canvasX ?? 100, y: o.canvasY ?? 100 })),
@@ -404,6 +407,8 @@ export default function CustomCanvas({
       <CanvasSurface
         ref={surfaceRef}
         cards={cards}
+        autoFit={openZoom.ready}
+        fitMinZoom={openZoom.minZoom}
         renderCard={(id) => {
           const o = objectById.get(id);
           if (!o) return null;

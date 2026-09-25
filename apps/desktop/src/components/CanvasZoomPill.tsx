@@ -1,0 +1,53 @@
+import { useSyncExternalStore } from "react";
+
+/** What the pill needs to know about the view, published by `CanvasSurface`. */
+export interface ZoomInfo {
+  zoom: number;
+  /** Is every card and box on screen? The pill hides when it is. */
+  allInView: boolean;
+}
+
+/**
+ * v0.30.7: the canvas's zoom readout, with "Fit all" and "100%".
+ *
+ * Shown **only while part of the canvas is off screen** — the moment a way back to
+ * everything is useful, which is also the moment the readable opening zoom
+ * (`canvasOpenMode: "readable"`) has cut something off. A canvas showing all of
+ * itself has nothing to offer here, so it draws nothing.
+ *
+ * It reads the view through `subscribe`/`getInfo` rather than a prop because the
+ * view lives in a ref inside `CanvasSurface` and changes on every pan frame: a prop
+ * would re-render every card on the canvas to update one number.
+ */
+export default function CanvasZoomPill({
+  subscribe,
+  getInfo,
+  onFitAll,
+  onActualSize,
+}: {
+  subscribe: (listener: () => void) => () => void;
+  getInfo: () => ZoomInfo;
+  onFitAll: () => void;
+  onActualSize: () => void;
+}) {
+  const info = useSyncExternalStore(subscribe, getInfo);
+  if (info.allInView) return null;
+  const pct = Math.round(info.zoom * 100);
+  return (
+    <div
+      className="canvas-zoom-pill"
+      // A press here must not start a pan of the canvas underneath.
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      aria-label={`Zoom ${pct}%`}
+    >
+      <span className="zoom-value">{pct}%</span>
+      <button type="button" onClick={onFitAll} title="Show every card at once">
+        Fit all
+      </button>
+      <button type="button" onClick={onActualSize} disabled={pct === 100} title="Zoom to 100%">
+        100%
+      </button>
+    </div>
+  );
+}

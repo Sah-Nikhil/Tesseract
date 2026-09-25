@@ -14,6 +14,7 @@ import type {
   RelationshipOrigin,
 } from "@tesseract/shared";
 import * as api from "./api";
+import { canvasFitFloor } from "./canvasView";
 
 // Every surface that renders Objects (Notes list, note editor, Inbox board, box
 // membership, v0.8 Folder/Tag views) must refetch after any object-touching
@@ -660,6 +661,22 @@ export const useDevices = (enabled = true) =>
 /** The `serverEnabled` / `maxDevices` half of the pill's question. */
 export const useSettings = () =>
   useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+
+/**
+ * v0.30.7: how a canvas frames itself on opening, for `CanvasSurface`'s `autoFit`
+ * and `fitMinZoom`. `ready` is false until the settings have loaded, so the arrival
+ * fit waits for them rather than fitting once plain and never again (it fits once
+ * per visit). A failed load is ready too, with no floor: without that, a settings
+ * error would leave the canvas at the world origin forever, which is worse than the
+ * plain fit it had before v0.30.7.
+ */
+export function useCanvasOpenZoom(): { ready: boolean; minZoom: number | undefined } {
+  const s = useSettings();
+  return {
+    ready: !!s.data || s.isError,
+    minZoom: canvasFitFloor(s.data?.canvasOpenMode, s.data?.canvasReadableZoom),
+  };
+}
 
 /** v0.30.2: is the listener actually up? Kept fresh by `SERVER_STATUS_EVENT` (App.tsx);
  *  the slow poll is only a backstop for an event missed while the webview loaded. */

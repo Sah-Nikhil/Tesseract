@@ -259,6 +259,42 @@ pub struct VaultConfig {
     /// so `default_notify_job_failures` supplies the true default instead.
     #[serde(default = "default_notify_job_failures")]
     pub notify_job_failures: bool,
+    /// v0.30.7: how a canvas (the Inbox and every Custom Canvas) frames itself when
+    /// it opens. `"readable"` fits everything but never zooms out past
+    /// `canvas_readable_zoom`, centred on the content, so a spread-out Vault in a
+    /// laptop window opens legible with its edges off screen. `"all"` is v0.19.8's
+    /// plain fit: everything on screen, however small. Defaults to readable — plain
+    /// fit is what made card titles unreadable in a normal window.
+    #[serde(default = "default_canvas_open_mode")]
+    pub canvas_open_mode: String,
+    /// v0.30.7: the readable floor, as a zoom factor (0.75 = 75%). Clamped by
+    /// `normalize_canvas_readable_zoom`; a canvas never fits in past 1:1 anyway.
+    #[serde(default = "default_canvas_readable_zoom")]
+    pub canvas_readable_zoom: f64,
+}
+
+/// v0.30.7: see `VaultConfig::canvas_open_mode`.
+pub const CANVAS_OPEN_MODES: [&str; 2] = ["readable", "all"];
+
+fn default_canvas_open_mode() -> String {
+    "readable".to_string()
+}
+
+/// v0.30.7: 75% keeps a 13px card title near 10px on screen.
+fn default_canvas_readable_zoom() -> f64 {
+    0.75
+}
+
+/// v0.30.7: the floor the Settings list offers is 50–100%. Anything outside the
+/// canvas's own zoom range is meaningless (below 0.2 the wheel can't reach it; above
+/// 1 a fit never zooms in), so it is clamped rather than refused, and a non-number
+/// falls back to the default.
+pub fn normalize_canvas_readable_zoom(v: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(0.2, 1.0)
+    } else {
+        default_canvas_readable_zoom()
+    }
 }
 
 fn default_server_port() -> u16 {
@@ -529,6 +565,12 @@ pub struct SettingsPatch {
     /// v0.20.5: see `VaultConfig::notify_job_failures`.
     #[serde(default)]
     pub notify_job_failures: Option<bool>,
+    /// v0.30.7: `"readable"` or `"all"`. See `VaultConfig::canvas_open_mode`.
+    #[serde(default)]
+    pub canvas_open_mode: Option<String>,
+    /// v0.30.7: the readable floor, clamped on write.
+    #[serde(default)]
+    pub canvas_readable_zoom: Option<f64>,
 }
 
 #[tauri::command]
@@ -588,6 +630,17 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.notify_job_failures {
         cfg.notify_job_failures = v;
+    }
+    if let Some(v) = patch.canvas_open_mode {
+        // Refused rather than stored: an unknown mode would read as "readable" in
+        // one place and "all" in another, depending on how each caller defaulted.
+        if !CANVAS_OPEN_MODES.contains(&v.as_str()) {
+            return Err(format!("unknown canvas open mode: {v}"));
+        }
+        cfg.canvas_open_mode = v;
+    }
+    if let Some(v) = patch.canvas_readable_zoom {
+        cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
     }
     write_config(&app, &cfg)?;
 
@@ -790,6 +843,8 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         // (ADR-0026), so there is nothing to ask about until phase 3.
         close_to_tray_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
+        canvas_open_mode: default_canvas_open_mode(),
+        canvas_readable_zoom: default_canvas_readable_zoom(),
     }
 }
 
@@ -1029,6 +1084,27 @@ mod tests {
     /// to today's behaviour — ✕ quits, nothing starts hidden, the one-time notice
     /// has not been shown. Same additive pattern as `fetchLinkPreviews` and
     /// `suggestTagsForFiled`.
+    #[test]
+    fn v0_30_7_old_config_opens_canvases_readable_at_75_percent() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.canvas_open_mode, "readable");
+        assert_eq!(cfg.canvas_readable_zoom, 0.75);
+        // A fresh Vault agrees with an upgraded one.
+        let fresh = fresh_config(Path::new("C:/vault"), None);
+        assert_eq!(fresh.canvas_open_mode, cfg.canvas_open_mode);
+        assert_eq!(fresh.canvas_readable_zoom, cfg.canvas_readable_zoom);
+        assert!(CANVAS_OPEN_MODES.contains(&cfg.canvas_open_mode.as_str()));
+    }
+
+    #[test]
+    fn v0_30_7_readable_zoom_is_clamped_to_what_a_canvas_can_show() {
+        assert_eq!(normalize_canvas_readable_zoom(0.6), 0.6);
+        assert_eq!(normalize_canvas_readable_zoom(3.0), 1.0);
+        assert_eq!(normalize_canvas_readable_zoom(0.01), 0.2);
+        assert_eq!(normalize_canvas_readable_zoom(f64::NAN), 0.75);
+    }
+
     #[test]
     fn v0_19_7_tray_fields_default_off_on_old_config() {
         let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
