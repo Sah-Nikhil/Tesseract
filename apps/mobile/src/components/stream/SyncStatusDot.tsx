@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet } from '@/components/ui/sheet';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
+import { glow } from '@/lib/color';
 import type { Palette } from '@tesseract/shared';
 import { getDb } from '@/db';
 import { countPendingBreakdown } from '@/db/queries';
@@ -50,7 +51,7 @@ const DOT_CLASS: Record<SyncHealth, string> = {
 };
 
 /** The same five colours as `DOT_CLASS`, as palette KEYS rather than Tailwind
- *  classes. `shadowColor` is a JS-side prop and cannot read a CSS variable, so the
+ *  classes. `boxShadow` is a JS-side prop and cannot read a CSS variable, so the
  *  glow has to come through `useTokens()` — this map exists purely so the class and
  *  the glow can never name different colours (ADR-0017: no hex in a component). */
 const DOT_TOKEN: Record<SyncHealth, keyof Palette> = {
@@ -144,7 +145,7 @@ function PulsingDot({ health }: { health: SyncHealth }) {
   const tokens = useTokens();
   const reduceMotion = useReducedMotion();
   const syncing = health === 'syncing';
-  const glow = tokens[DOT_TOKEN[health]];
+  const glowColor = tokens[DOT_TOKEN[health]];
 
   const progress = useDerivedValue(() => {
     if (!syncing || reduceMotion) return withTiming(1, { duration: 180 });
@@ -173,11 +174,8 @@ function PulsingDot({ health }: { health: SyncHealth }) {
           width: DOT_SIZE,
           height: DOT_SIZE,
           borderRadius: DOT_SIZE / 2,
-          shadowColor: glow,
-          shadowOffset: { width: 0, height: 0 },
-          shadowOpacity: 0.9,
-          shadowRadius: 6,
-          elevation: 4,
+          // `boxShadow`, never `elevation`: see `glow` (v0.30.10).
+          boxShadow: glow(glowColor, 0.9, 12),
         },
       ]}
       className={`rounded-full ${DOT_CLASS[health]}`}

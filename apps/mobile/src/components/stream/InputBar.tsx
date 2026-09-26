@@ -9,7 +9,7 @@ import { Animated } from '@/tw/animated';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { RADIUS } from '@/components/ui/surface';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
 
@@ -189,11 +189,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
             borderColor: recorder.isPaused
               ? tokens['hairline-top']
               : withAlpha(tokens.primary, 0.4),
-            shadowColor: tokens['glow-primary'],
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: recorder.isPaused ? 0 : 0.3,
-            shadowRadius: 12,
-            elevation: recorder.isPaused ? 0 : 6,
+            boxShadow: recorder.isPaused ? undefined : glow(tokens['glow-primary'], 0.3, 24),
           }}
         >
           <Text
@@ -311,9 +307,10 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           cream reads as a lit button, where the same fill across a full-width bar
           would dominate the screen. It also glows, because it is the action the
           whole screen exists for. */}
-      {/* The pressable is the 44dp slot; the disc is drawn inside it. The glow sits
-          on the disc with a NUMERIC radius: `elevation` on a `rounded-full` view cast
-          a square shadow on Android, visible as a pale box behind the Send button. */}
+      {/* The pressable is the 44dp slot; the disc is drawn inside it. The glow is a
+          `boxShadow`, never `elevation`: elevation casts from the view's outline, and
+          on the phone that stayed a rectangle — a pale square behind the disc, which
+          v0.30.4's numeric radius did not cure (v0.30.10, see `glow`). */}
       {text.trim() ? (
         <PressableSurface
           onPress={send}
@@ -328,11 +325,7 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
               width: DISC,
               height: DISC,
               borderRadius: DISC / 2,
-              shadowColor: tokens['glow-primary'],
-              shadowOffset: { width: 0, height: 0 },
-              shadowOpacity: 0.4,
-              shadowRadius: 10,
-              elevation: 6,
+              boxShadow: glow(tokens['glow-primary'], 0.4, 20),
             }}
           >
             <Ionicons name="arrow-up" size={20} color={tokens['primary-foreground']} />

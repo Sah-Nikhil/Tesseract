@@ -1797,6 +1797,8 @@ Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
       composer (the four centres in the dump within 1 px of each other).
 - [ ] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
 - [ ] **Send has no pale square behind it**, in light mode especially (it was clearest there).
+      **Failed (screenshot, dark mode, four lines typed): the square is still there.** Replaced
+      by § v0.30.10.
 - [ ] **Recording strip:** discard, pause and stop still line up with the timer pill.
 
 ### Touch targets
@@ -1859,3 +1861,21 @@ Phone sync on.
 - [ ] **Diagnostics:** a memo whose desktop title arrived before its drafting step started
       adds a `transcribe` timing and no `mold` timing. (If the title lands mid-draft, the draft
       still runs to the end and is then discarded; a `mold` timing is expected then.)
+
+## v0.30.10 — Send's glow is round (mobile)
+
+**Nothing here has run.** Needs an APK built from this branch. The square is faint: zoom into
+a screenshot of the disc's corners rather than trusting a glance.
+
+- [ ] **Dark mode, type a word:** Send is a cream disc with a soft round glow. Nothing square
+      at its corners, pale or dark.
+- [ ] **Type four lines** (the case in the report): still round, still no square.
+- [ ] **Light mode:** a round warm shadow, no square.
+- [ ] **Clear the field and type again, several times:** Send comes back round every time.
+      Mic and Send share one native view, so the swap is the path that might keep an old shape.
+- [ ] **The glow's strength looks right.** It is brighter than before (elevation's faint
+      alphas are gone). If it's too much, lower the alpha in `InputBar.tsx`, not the blur.
+- [ ] **Record a memo:** the strip glows warm with round ends while live, has no glow while
+      paused, and glows again on resume.
+- [ ] **The sync dot** (Stream header): a small round glow in each state (syncing pulses,
+      pending, failed, ok), no square around it, and while syncing the glow pulses with it.
