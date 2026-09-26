@@ -59,8 +59,7 @@ of truth.
 ## Documents
 
 The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`,
-`IMPLEMENTATION_PLAN.md`, `WHATS_LEFT.md` — plus five dated research notes (`JEV_*.md`,
-`LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`) that decide nothing. Everything else is under `docs/`:
+`IMPLEMENTATION_PLAN.md`, `WHATS_LEFT.md`. Everything else is under `docs/`:
 
 | Folder | Holds | Treat as |
 |---|---|---|
@@ -69,6 +68,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
+| `docs/research/` | five dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`) | decide nothing; an ADR wins |
 
 - `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
   Sync, Insights, …) and the words to avoid. Use them exactly.
