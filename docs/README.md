@@ -2,8 +2,8 @@
 
 Everything except the six project files the repo root keeps: `README.md`, `CLAUDE.md`,
 `CONTEXT.md`, `ROADMAP.md`, `IMPLEMENTATION_PLAN.md` and
-[`WHATS_LEFT.md`](../WHATS_LEFT.md). (Four Jev/Laya research notes from 2026-09-22 also sit at
-the root; they are dated snapshots, not project docs.)
+[`WHATS_LEFT.md`](../WHATS_LEFT.md). (Four Jev/Laya research notes from 2026-09-22 and a Tailscale one
+from 2026-09-25 also sit at the root; they are dated snapshots, not project docs.)
 
 Reorganized 2026-09-15. Before that, twelve markdown files sat at the root alongside those
 five; `docs/records/` and `docs/ops/` are new directories and nothing in them changed except

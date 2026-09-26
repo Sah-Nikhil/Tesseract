@@ -59,8 +59,8 @@ of truth.
 ## Documents
 
 The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `ROADMAP.md`,
-`IMPLEMENTATION_PLAN.md`, `WHATS_LEFT.md` — plus four dated research notes (`JEV_*.md`,
-`LAYA_RESEARCH.md`) that decide nothing. Everything else is under `docs/`:
+`IMPLEMENTATION_PLAN.md`, `WHATS_LEFT.md` — plus five dated research notes (`JEV_*.md`,
+`LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`) that decide nothing. Everything else is under `docs/`:
 
 | Folder | Holds | Treat as |
 |---|---|---|

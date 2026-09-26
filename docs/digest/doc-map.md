@@ -1,6 +1,6 @@
 # Doc map — which file owns what
 
-**Six project markdown files at the repo root, four research notes beside them, and five
+**Six project markdown files at the repo root, five research notes beside them, and five
 `docs/` trees**, ~2.1MB under `docs/` alone. This is what each one is *for*, so you can skip
 the rest. Sizes re-measured 2026-09-24.
 
@@ -48,8 +48,9 @@ the first sections anyone has worked through; before that, none had been.
 ## Not canonical, not project docs
 
 `JEV_RESEARCH.md`, `LAYA_RESEARCH.md`, `JEV_VS_LAYA.md` and `JEV_VS_LAYA_TESSERACT.md` at the
-root are research notes from 2026-09-22 on two classifier models. Dated snapshots; they settle
-nothing an ADR has not.
+root are research notes from 2026-09-22 on two classifier models. `TAILSCALE_RESEARCH.md`
+(2026-09-25) covers what sync uses Tailscale for and the options for dropping it. Dated
+snapshots; they settle nothing an ADR has not.
 
 ## Instructions to the agent (loaded automatically)
 
