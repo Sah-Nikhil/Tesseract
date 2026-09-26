@@ -158,6 +158,7 @@ v0.30.5 is CI-only and ships in no app build.
 | **v0.30.5** release builds start warm (CI only) | `actionlint` clean; 5 static tests, each proven failing. | Never run on GitHub. The first release after it merges still builds cold; check its `android-cache` run's "ccache statistics" (zero calls = the launcher never reached CMake). The second release should restore the Gradle home and show the Android step well under 38 minutes. |
 | **v0.30.8** in-app "Are you sure?" | 4 visual specs in the browser mock (dark, light, Custom Canvas, from a Radix menu); 6 tests, proven failing. | Everything in the installed app: no Windows box on any of the nine confirms, the theme switch, the keyboard in WebView2. |
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
+| **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
 
 ## ADR numbers
 

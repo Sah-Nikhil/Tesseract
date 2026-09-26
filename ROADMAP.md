@@ -4387,6 +4387,7 @@ General pane**, and **do all four UI fix groups**.
       `sm`/`md` `Button`s get vertical padding the same way.
 - [x] **Mobile: the Send button cast a square shadow.** `elevation` on a `rounded-full` view;
       the glow now sits on the drawn disc with a numeric radius.
+      **v0.30.10: this didn't fix it; the phone still showed the square.**
 - [x] **Mobile Settings:** no footnotes except the one reporting a problem (a build that
       cannot transcribe in the background); models read "Transcription" / "Titles & summaries"
       with "Installed · Whisper · 574 MB" (1834 MB is now 1.8 GB); Delete is a quiet ghost
@@ -4700,3 +4701,43 @@ passed, 1 skipped (the tour).
 **Verification** is `user_test.md` § v0.30.9. Checked in the browser mock only. Headless
 Chromium never draws a system tooltip, so "Windows' box doesn't appear" is checked by its
 precondition (no `title` under the mouse), not by looking. That needs the real app.
+
+## v0.30.10 — Send's glow is round on the phone (2026-09-26, mobile)
+
+The user's screenshot of the composer (four lines typed, dark mode) showed a pale square
+behind the Send disc, on a build that already had v0.30.4's fix: camera, gallery and Send sat
+on one centre line, which only v0.30.4's 44dp slots produce. Zoomed and contrast-stretched,
+the glow was a rounded square with a hard square cut out at the disc's 38dp bounds. That is
+Android's elevation shadow cast from a **rectangular outline** (Android skips the shadow under
+an opaque view, and the skipped area follows the outline). v0.30.4 moved the shadow onto a
+view with a numeric radius; that was not the cause.
+
+- [x] **Every glow on a round or pill-shaped view is now a `boxShadow`**, built by the new
+      `glow(hex, alpha, blur)` in `lib/color.ts`. RN draws a box shadow itself
+      (`OutsetBoxShadowDrawable`, Android 9+) from the border radius the view has when it
+      draws, so no outline is involved. On Android it replaces `elevation`, the only one of
+      the old five shadow props that drew anything. Changed: the Send disc (20px,
+      `glow-primary` at 40%), the recording strip (24px at 30%, none while paused) and the
+      sync dot (12px at 90% of its health colour). Blur is twice the old iOS `shadowRadius`.
+- [x] **Why the outline stayed a rectangle is not pinned down.** RN 0.85's
+      `CompositeBackgroundDrawable.getOutline` does build a round path from `borderRadius`.
+      But `BackgroundStyleApplicator.setBorderRadius` edits the drawable in place and never
+      calls `invalidateOutline()`, and the Send disc is the Mic disc's native view with new
+      props (same component in the same slot, so React reuses it). Either could leave Android
+      holding an old rectangle; neither was proven without a phone. `boxShadow` doesn't read
+      the outline, so it doesn't matter which.
+- [x] `apps/mobile/CLAUDE.md`'s rule "put the shadow on a view with a numeric radius" was
+      wrong. It now says a glow is `glow()`, never `elevation`.
+- [ ] **Not changed: six other `elevation` uses** — the search field, the Timeline, pairing
+      (two), `segmented.tsx`, `surface.tsx` and `tab-plate.tsx`. Same mechanism. Look at
+      each on the phone before converting it.
+
+**Tests: 3 new jest** (`lib/color.test.ts`, `v0_30_10 glow`): the string's format, replacing
+the alpha a token already carries, and throwing on an `oklch()` colour. Dropping `px` from
+`glow` turns two red. **Suite: 1001** (475 cargo / 219 bun / **307 jest**); only jest and
+`bun test scripts` (47) ran on this branch. Mobile typecheck clean; lint has 0 errors (its 13
+warnings are older, none in these files).
+
+**Verification** is `mobile_test.md` § v0.30.10. **Nothing has run on a phone.** The glow is
+also brighter than before: elevation drew the colour at Android's faint shadow alphas, and
+`boxShadow` draws it at the alpha given. Tune the numbers on the device.

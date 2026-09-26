@@ -18,8 +18,10 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   than 48dp a hit area with `hitSlopFor(size)` from `pressable-surface.tsx`.
 - **`items-end` only lines up things of equal height.** The composer gives every control a
   `COMPOSER_H` (44dp) slot for that reason.
-- `elevation` on a round view casts a **square** shadow. Put the shadow on a view with a
-  numeric `borderRadius`.
+- **A glow is `boxShadow: glow(...)` (`lib/color.ts`), never `elevation`.** Elevation casts
+  from the view's outline, which stayed a rectangle on the phone even with a numeric
+  `borderRadius` (v0.30.10): a pale square behind the round Send button. RN draws
+  `boxShadow` itself, from the current border radius.
 - **Combine classes with `lib/cn.ts`**, never string templates — otherwise a caller's override
   can silently lose.
 - **The look is `components/ui/` (ADR-0036).** Use a `text.tsx` variant, never a hand-picked

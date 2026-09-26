@@ -48,3 +48,20 @@ export function scaleAlpha(hex: string, factor: number): string {
   const current = m[2] === undefined ? 1 : parseInt(m[2], 16) / 255;
   return withAlpha(`#${m[1]}`, current * factor);
 }
+
+/**
+ * A soft glow centred on the view, as a `boxShadow` string: `hex` at `alpha`,
+ * blurred over `blur` px.
+ *
+ * v0.30.10: every glow here used to be iOS's `shadow*` props plus `elevation`. On
+ * Android only `elevation` draws, and it casts from the view's *outline*, which
+ * stayed a rectangle on the phone: the Send disc showed a pale square even after
+ * v0.30.4 gave it a numeric radius. RN draws `boxShadow` itself, from the border
+ * radius the view has when it draws, so a round view glows round.
+ *
+ * `blur` is a CSS blur radius (twice the Gaussian's sigma). An iOS `shadowRadius`
+ * of r looks about like a `blur` of 2r.
+ */
+export function glow(hex: string, alpha: number, blur: number): string {
+  return `0 0 ${blur}px ${withAlpha(hex, alpha)}`;
+}

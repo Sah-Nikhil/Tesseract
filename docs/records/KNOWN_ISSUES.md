@@ -2365,7 +2365,7 @@ ROADMAP section has the full detail.*
 | **The Notes list drew pin and trash on every row** | ✅ Fixed, 🔍 keyboard | Its `row-actions` class had no CSS rule behind it. Now revealed on hover, focus or selection. Hover seen in the mock; keyboard focus not checked. |
 | **Mobile: camera and gallery sat below the text field's centre** (14 px low, the mic 7 px) | ✅ Fixed, 🔍 on a phone | Controls of different heights in an `items-end` row. `h-9` is 31.5dp here because NativeWind resolves 1rem to 14px. Every composer control now fills a 44dp slot. **No APK has been built from this branch.** |
 | **Mobile: every round icon button was 31.5dp**, under Android's 48dp minimum | ✅ Fixed, 🔍 on a phone | Sizes written in px, and `hitSlopFor(size)` pads the hit area to 48dp. The rule is now in `apps/mobile/CLAUDE.md`. |
-| **Mobile: the Send button cast a square shadow** | ✅ Fixed, 🔍 on a phone | `elevation` on a `rounded-full` view. The shadow now sits on a view with a numeric radius. |
+| **Mobile: the Send button cast a square shadow** | ❌ Not fixed; see v0.30.10 | `elevation` on a `rounded-full` view. The shadow now sits on a view with a numeric radius. **The phone still showed the square; the cause named here was wrong.** |
 | **`bun run tour` clicked a "Job queue" pane v0.30 deleted** | ✅ Fixed | `tour.spec.ts` had not been updated when v0.30 moved the queue to Insights. |
 
 ## v0.30.5 — release builds start warm (CI only, 2026-09-25)
@@ -2400,3 +2400,10 @@ v0.15.2 row above that called the `.cxx` cache fix "speculative": it never resto
 | **With no description, the dialog's `aria-describedby` named a missing element** | ✅ Fixed | Radix sets it by default. Dropped when there is no description; `confirm.spec.ts` checks it. |
 | **A card on a Custom Canvas went to Trash without a question** | ✅ Fixed, 🔍 in the installed app | Against v0.3 D8, and unlike the Inbox. The card menu called `doTrash` directly since v0.17. `confirm.spec.ts` fails on the old code. |
 | **Excalidraw's own `window.confirm` / `window.alert`** (library link, library publish) | 🔍 Open | They reach the dialog plugin's native box; the confirm is always-true async. Our scan doesn't cover `node_modules`. See ROADMAP § v0.30.8, "Not done". |
+
+## v0.30.10 — v0.30.4's Send fix didn't fix it (mobile)
+
+| Bug | Status | Notes |
+|---|---|---|
+| **Mobile: a pale square behind the Send button, again** | ✅ Fixed, 🔍 on a phone | Seen in a screenshot (dark mode, four lines typed) of a build that has v0.30.4. The glow was Android's elevation shadow cast from a rectangular outline, with a hard square cut out where the disc sits. v0.30.4's numeric radius didn't change it. All three round glows (Send, the recording strip, the sync dot) now use `boxShadow` through `glow()` in `lib/color.ts`, which RN draws from the view's current border radius. Why the outline stayed a rectangle is unproven; the two suspects are in ROADMAP § v0.30.10. |
+| **Six other views still glow with `elevation`** | 🔍 Open | The search field, the Timeline, pairing (two), `segmented.tsx`, `surface.tsx`, `tab-plate.tsx`. Same mechanism as the Send button, not changed here. Look at each on the phone before converting it. |
