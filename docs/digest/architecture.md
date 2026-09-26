@@ -1,8 +1,9 @@
 # Architecture — the short version
 
-Canonical: `IMPLEMENTATION_PLAN.md` (880 lines, and the schema comments there are worth
+Canonical: `IMPLEMENTATION_PLAN.md` (883 lines, and the schema comments there are worth
 reading before you touch a column). This page is the map, not the territory. Refreshed
-2026-09-24 against v0.30.4.
+2026-09-24 against v0.30.4; re-checked 2026-09-26 against v0.30.10: no migration, table or
+HTTP route has changed since (still 18 desktop migrations, 10 mobile, 101 IPC commands).
 
 ## Layout
 

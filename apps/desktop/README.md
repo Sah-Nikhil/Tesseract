@@ -1,7 +1,10 @@
-# Tauri + React + Typescript
+# Tesseract — desktop app
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+The desktop app, which is also the Vault's server for the phone: Tauri 2 (Rust, in
+`src-tauri/`) around a React 19 + TypeScript UI (`src/`), built with Vite.
 
-## Recommended IDE Setup
-
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+- Run it: [`docs/ops/run.md`](../../docs/ops/run.md)
+- Rules and traps for the UI: [`CLAUDE.md`](CLAUDE.md); for the Rust core:
+  [`src-tauri/CLAUDE.md`](src-tauri/CLAUDE.md)
+- Screenshot tests (`tests/visual/`): [`docs/ops/visual-tests.md`](../../docs/ops/visual-tests.md)
+- Releases: [`docs/ops/releases-master.md`](../../docs/ops/releases-master.md)

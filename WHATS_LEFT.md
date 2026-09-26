@@ -2,8 +2,10 @@
 
 Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
 2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Newest release **0.13.1**, published 2026-09-25 and GitHub's "Latest" (0.13.0 was bumped but
-never tagged). Each "not built" row names what you would find in the code if it were built,
+Release and phase status updated 2026-09-26 (phase v0.30.10, `8c5d3ae`); line references not
+re-checked then. Newest release **0.14.1**, tagged and built locally but not published: GitHub
+has refused every Actions job since 2026-09-25 12:15 UTC over billing, CI included. Newest
+published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
 so it can be re-checked quickly. Delete a row when it's done.
 
 ## Summary
@@ -23,30 +25,35 @@ Nothing in the next sections is worth starting before some of this is done.
 
 **Checked so far:**
 
-- The real phone runs release 0.12.3 and was looked at screen by screen on 2026-09-24. So the
-  mobile phases up to v0.28 launch and draw.
+- The real phone ran release 0.12.3 and was looked at screen by screen on 2026-09-24. So the
+  mobile phases up to v0.28 launch and draw. A 2026-09-25 screenshot showed v0.30.4's
+  composer on it (and the Send-button square v0.30.10 fixes); which release it now runs is
+  not recorded.
 - v0.30.2 and v0.30.3 were checked on test builds of both apps (2026-09-23/24).
 - v0.28 (desktop transcription) ran end to end on a copy of the real Vault.
-- v0.30 and v0.30.4 were checked only in the browser mock — layout, not behaviour.
+- v0.30, v0.30.4, v0.30.7, v0.30.8 and v0.30.9 were checked only in the browser mock —
+  layout, not behaviour.
 
 **Never checked:**
 
 - **Phone:** the `mobile_test.md` sections for v0.24, v0.24.4, v0.24.5, v0.24.6, v0.24.8,
   v0.24.10, v0.24.12, v0.25, v0.26, v0.27, v0.28, v0.30.1 and v0.30.4. That is 271 boxes,
-  none ticked (counted 2026-09-25). v0.24, v0.24.4 and v0.25 have been used daily since
+  none ticked (counted 2026-09-25); v0.30.6 and v0.30.10 have added two more unworked
+  sections since. v0.24, v0.24.4 and v0.25 have been used daily since
   release 0.9.0, but they were never worked through. v0.24.2 has no section at all, only
-  ROADMAP's unticked "None of v0.24.2 has been seen on the device". v0.30.1 and v0.30.4 are
-  in the published 0.13.1 APK, so installing that on the phone is how to reach them.
+  ROADMAP's unticked "None of v0.24.2 has been seen on the device". v0.30.1, v0.30.4 and
+  v0.30.6 are in the published 0.14.0 APK; v0.30.10 is only in the local 0.14.1 APK
+  (`releases/v0.14.1/`).
 - **Desktop:** the `user_test.md` sections for v0.24.7, v0.24.9, v0.24.11, v0.24.12,
-  v0.24.13 and v0.27.
+  v0.24.13 and v0.27, and v0.30.7–v0.30.9 in the installed app.
 
 Daily use doesn't count as checking.
 
 **The two most useful checks:**
 
-1. **Phone:** on 0.12.3, record a memo and lock the screen. Does it get transcribed? That is
+1. **Phone:** on the installed build, record a memo and lock the screen. Does it get transcribed? That is
    v0.26's whole point, and no test can reach it.
-2. **Desktop:** on an installed 0.12.x, open a Vault that has boxes. v0.24.9's one-time layout
+2. **Desktop:** on an installed 0.12.x or later, open a Vault that has boxes. v0.24.9's one-time layout
    pass is the only thing that delivers v0.24.7's fix.
 
 **How to check safely** (neither touches the real install or Vault):
@@ -140,9 +147,10 @@ Leave them.
 ## Built recently: what's checked, what isn't
 
 Releases: 0.12.0 = v0.28, 0.12.1 = v0.28.1, 0.12.2 = v0.28.2, 0.12.3 = v0.28.3, 0.12.4 = v0.30
-and v0.30.1, **0.13.1 = v0.30.2, v0.30.3 and v0.30.4**. Published: 0.12.0, 0.12.1 and 0.13.1.
-0.12.2–0.12.4 were local cuts, so the updater takes an installed 0.12.1 straight to 0.13.1.
-v0.30.5 is CI-only and ships in no app build.
+and v0.30.1, 0.13.1 = v0.30.2, v0.30.3 and v0.30.4, **0.14.0 = v0.30.5–v0.30.7, 0.14.1 =
+v0.30.8–v0.30.10**. Published: 0.12.0, 0.12.1, 0.13.1 and 0.14.0. 0.12.2–0.12.4 were local cuts,
+so the updater took an installed 0.12.1 straight to 0.13.1. 0.14.1 is tagged and built locally
+only; its CI run was refused over GitHub billing. v0.30.5 is CI-only and ships in no app build.
 
 | Phase | Checked | Not checked |
 |---|---|---|
@@ -155,12 +163,14 @@ v0.30.5 is CI-only and ships in no app build.
 | **v0.30.2** Vault survives a reinstall | 83 checks on an installed test build; 6 on a test phone. | The installer's own screens, upgrading from 0.12.4, a real logout. |
 | **v0.30.3** disconnect from either side | 40 desktop and 10 phone checks on test builds. | Unsynced changes warning, other confirm dialogs, recording with notifications denied. |
 | **v0.30.4** tidier Settings, aligned buttons | Desktop layout in the browser mock; 2 tests. | Everything on the phone; the desktop's real Tailscale row, engine download, pairing, backup, rebind. |
-| **v0.30.5** release builds start warm (CI only) | `actionlint` clean; 5 static tests, each proven failing. | Never run on GitHub. The first release after it merges still builds cold; check its `android-cache` run's "ccache statistics" (zero calls = the launcher never reached CMake). The second release should restore the Gradle home and show the Android step well under 38 minutes. |
+| **v0.30.5** release builds start warm (CI only) | `actionlint` clean; 5 static tests, each proven failing. 0.14.0 (2026-09-25) was the first CI release after it and went green in 47 minutes. | Nobody has read that run's `android-cache` "ccache statistics" (zero calls = the launcher never reached CMake). The second, warm release hasn't happened: 0.14.1's jobs were refused over billing. |
+| **v0.30.6** a memo shows its transcript at once | 15 tests (10 jest, 5 bun), proven failing. | Everything on the phone (`mobile_test.md` § v0.30.6). |
+| **v0.30.7** a canvas opens readable | 8 tests (6 bun, 2 cargo); the browser mock. | The installed app (`user_test.md` § v0.30.7). |
 | **v0.30.8** in-app "Are you sure?" | 4 visual specs in the browser mock (dark, light, Custom Canvas, from a Radix menu); 6 tests, proven failing. | Everything in the installed app: no Windows box on any of the nine confirms, the theme switch, the keyboard in WebView2. |
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
 
 ## ADR numbers
 
-43 written (0001–0046). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0047.**
+44 written (0001–0047). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
+never reuse them. **Next free: 0048.**

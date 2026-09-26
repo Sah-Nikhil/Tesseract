@@ -1,6 +1,6 @@
 # History — every version in a line or two
 
-Condensed from `ROADMAP.md` (4,400+ lines). Extended through v0.30.4 on 2026-09-24. Sections there are ordered by when they were
+Condensed from `ROADMAP.md` (4,700+ lines). Extended through v0.30.10 on 2026-09-26. Sections there are ordered by when they were
 *written*, which is why v0.24.4 and v0.24.5 sit after v0.25. Everything below is built
 unless marked otherwise.
 
@@ -85,6 +85,12 @@ a mistake in the code.
 | **v0.30.2** | The Vault survives a reinstall (**ADR-0046**, ADR-0026 amended). An uninstall that deletes app data no longer orphans the Vault or every paired phone; FirstRun's one switch keeps Tesseract always running. Worked on an installed test build (83 checks) and a test phone, which found a grey screen after every QR scan. |
 | **v0.30.3** | Disconnect from either side. And, found while verifying: no confirm dialog in the app had ever stopped anything (`window.confirm` is async under the dialog plugin), and the app had never asked for notification permission, so v0.26's notification never appeared on Android 13+. |
 | **v0.30.4** | Settings says less, and both apps line up. One `SettingRow` pattern, General replaces Appearance, list titles get an ellipsis, and on the phone every control fills a 44dp slot with a 48dp hit area — `h-9` had been 31.5dp all along, because NativeWind resolves 1rem to 14px. Not yet on a phone. |
+| **v0.30.5** | Release builds start warm (CI only). Every release had built the APK from nothing, because a tag can't read another ref's cache. One composite action now defines the Android build, and `android-cache.yml` warms it on `main` after each `Release v…` commit. `release.yml` only ever restores caches, and a scan test keeps it that way. |
+| **v0.30.6** | A memo shows its transcript at once, and stops drafting what the desktop titled (mobile). The bubble no longer hides the transcript behind the queue step (`lib/memo-bubble.ts`); a drafting step whose memo already has a desktop title is skipped and cleared (`DRAFT_SUPERSEDED`), and a late phone draft never overwrites one. |
+| **v0.30.7** | A canvas opens readable (desktop). Settings → General → Canvas: *Readable* (the default, at 75%) or *Fit all* (v0.19.8's old behaviour). Readable fits everything when it can and otherwise stops at the chosen zoom, centred on the content. |
+| **v0.30.8** | "Are you sure?" looks like the app (desktop). Every confirm was Windows' own message box; `lib/confirm.ts` now queues the question for an in-app `ConfirmDialog`, and a scan test bans the dialog plugin's `confirm`/`ask`/`message`. A card on a Custom Canvas now asks before going to Trash. |
+| **v0.30.9** | Tooltips look like the app (desktop, **ADR-0047**). One `TooltipLayer`, mounted in `main.tsx`, draws every `title=` after 500 ms, mouse only; the drawing editor gets it too. |
+| **v0.30.10** | The Send button's glow is round (mobile). v0.30.4's numeric-radius fix hadn't worked: `elevation` casts from the view's outline, which stayed a rectangle. The three round glows now use `boxShadow` through `glow()` in `lib/color.ts`. |
 
 ## Not built
 

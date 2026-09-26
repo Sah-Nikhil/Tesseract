@@ -1,14 +1,17 @@
 # Open issues — what is actually still open
 
-`docs/records/KNOWN_ISSUES.md` is ~2,370 lines and most of it is resolved history. This page
+`docs/records/KNOWN_ISSUES.md` is ~2,400 lines and most of it is resolved history. This page
 keeps only what is still open, grouped by how much it should worry you. Full detail and the
 fixed history stay in the source file. **Re-checked against the code 2026-09-24** (v0.30.4);
-rows that turned out fixed were corrected in the source and dropped here.
+rows that turned out fixed were corrected in the source and dropped here. Release, phone and
+CI lines updated 2026-09-26 (v0.30.10).
 
 ## Would actually bite a user
 
 | | |
 |---|---|
+| **GitHub Actions refuses every job** (since 2026-09-25 12:15 UTC) | Account billing: "recent account payments have failed or your spending limit needs to be increased". CI has checked nothing since PR #30, and 0.14.1's tag published nothing, so installed copies stop updating at 0.14.0. Fix in GitHub → Settings → Billing, then `gh run rerun 36209769859`. |
+| **Six mobile views still glow with `elevation`** (v0.30.10) | The same mechanism that drew a square behind the Send button: the search field, Timeline, pairing (two), `segmented.tsx`, `surface.tsx`, `tab-plate.tsx`. Look at each on the phone before converting it to `glow()`. |
 | **Tauri's installer kills any running `desktop.exe`, by name** (v0.30.2) | **Needs a decision.** Silent and passive installs, including the in-app updater's, close any process of that name without asking. It closed the real Tesseract during a test install. Fix: a unique `mainBinaryName`, which moves the exe path and leaves the old one behind until an uninstall. |
 | **Objects filed before v0.20.2 stay stale on the phone** | Bounded and known. Repair: run Sync once on the desktop. |
 | **The update prompt is invisible when the app starts hidden** (v0.19.7) | Still true: the prompt is a toast, shown in whatever window exists. |
@@ -83,10 +86,14 @@ the next launch's sweep.
 
 These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
 
-- **Every mobile phase from v0.24.5 to v0.26.** Now running on the phone in 0.12.3, so a dead
-  launch is no longer the risk; the checklists are unworked, and screen-off transcription
+- **Every mobile phase from v0.24.5 to v0.26.** Running on the phone since 0.12.3
+  (2026-09-24), so a dead launch is no longer the risk; the checklists are unworked, and screen-off transcription
   has not been watched.
-- **v0.30.1 and v0.30.4 on the phone** — no APK carrying them is recorded as installed.
+- **v0.30.1, v0.30.4, v0.30.6 and v0.30.10 on the phone** — the only evidence is a
+  2026-09-25 screenshot of v0.30.4's composer (it caught the Send-button square v0.30.10
+  fixes). v0.30.10 is in no published APK.
+- **v0.30.7–v0.30.9 in the installed app** — the readable canvas zoom, the in-app confirm and
+  the app-drawn tooltips were checked in the browser mock only.
 - **v0.24.9** (box menu, locking, the one-time launch pass — the only thing that delivers
   v0.24.7), **v0.24.11** (a redirecting bookmark through the address guard), **v0.27**
   (two devices talking).
@@ -96,5 +103,5 @@ These are 🔍 rows, not bugs — they mean nobody has worked the checklist.
   engine download finishing.
 - **v0.20.5's failure reporting against a real model failure** — the badge has rendered in
   the browser mock; nothing has exercised it end to end.
-- **The OTA / updater path between two releases** — possible now that 0.12.0 and 0.12.1 are
-  both published.
+- **The OTA / updater path between two releases** — possible since 0.12.0; published
+  releases now run to 0.14.0.

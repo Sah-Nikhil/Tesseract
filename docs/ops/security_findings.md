@@ -16,8 +16,9 @@ White-box security assessment of the full monorepo: Tauri desktop app (`apps/des
 > still gets its title through the new address guard.
 >
 > **Re-checked against the code 2026-09-24 (`740675f`, working-tree v0.30.4).** v0.24.11 has
-> since shipped in every release through 0.12.4, and `user_test.md` § v0.24.11 still has no run
-> record. Every §4 item is still open as written: `"csp": null`, `opener:allow-open-url` /
+> since shipped in every release through 0.12.4 (through 0.14.1 as of 2026-09-26, when the
+> command count below was re-measured and still 101), and `user_test.md` § v0.24.11 still has
+> no run record. Every §4 item is still open as written: `"csp": null`, `opener:allow-open-url` /
 > `allow-open-path` unscoped, **101** registered IPC commands, all 8 registry `sha256` pins
 > `None`, no `X-Content-Type-Options` on attachment responses, and `android:allowBackup="true"`.
 > §5 items 1–4 are done (v0.24.11); 5–7 are not. §4 gained one entry of our own in v0.30.2.

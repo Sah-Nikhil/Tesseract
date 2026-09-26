@@ -17,8 +17,8 @@ and they are currently far apart:
 
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
-| **Release version** | **0.12.4** (2026-09-23, local only; the newest *published* is **0.12.1**) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.30.4** (0.12.4 carries every phase through v0.30.1; v0.30.2–v0.30.4 are in no release yet; v0.17.1, v0.21.5, v0.22, v0.23 and v0.29 are planned but unbuilt — see `WHATS_LEFT.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
+| **Release version** | **0.14.1** (2026-09-26, tagged and built locally but not published: GitHub refused to start its CI run; the newest *published* is **0.14.0**) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
+| **Working-tree version** | **v0.30.10** (0.14.1 carries every phase through v0.30.10; v0.17.1, v0.21.5, v0.22, v0.23 and v0.29 are planned but unbuilt — see `WHATS_LEFT.md`) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",
@@ -49,14 +49,24 @@ Which working-tree work is inside which build:
 | 0.10.1 | 2026-09-14 | the rest of v0.27.1 (`release --all`, the `pwsh` pin, BOMs on all four `.ps1`, `scripts/` joining the typecheck). **Published** — CI built it, and it is the first GitHub Release since `v0.9.0`. |
 | 0.11.0 | 2026-09-15 | **v0.26** (the transcription queue outlives the screen — ADR-0041, mobile migration 10, the repo's first hand-written native module). **Published**, installer and APK. Its APK is the first to contain v0.24.8, v0.24.10, v0.24.12 and v0.26, so it carries six unrun mobile phases at once. |
 | 0.12.0 | 2026-09-22 | v0.28 (the desktop transcribes what the phone cannot — ADR-0043/0044, migration 0018) and the visual-test layer. **Published** (`1af1324`), installer and APK. |
-| 0.12.1 | 2026-09-22 | v0.28.1 (one directory per model server). **Published** (`1c01c7b`), installer and APK; GitHub's "Latest". |
+| 0.12.1 | 2026-09-22 | v0.28.1 (one directory per model server). **Published** (`1c01c7b`), installer and APK; GitHub's "Latest" until 0.13.1. |
 | 0.12.2 | 2026-09-22 | v0.28.2 (the retry that retried nothing). Cut by hand; the version bump rode in `11f1f32` (the v0.30 plan commit), so there is no release commit and no tag. Cutting it is what exposed v0.28.3's local-release gaps. |
 | 0.12.3 | 2026-09-22 | v0.28.3 (the llama picker; the local release that signs and builds the APK). Local (`96c7855`), installer and APK, the APK built in WSL. **No tag, not published. This is the build on the real phone** (v0.30.4's audit, 2026-09-24). |
-| **0.12.4** | **2026-09-23** | **v0.30** (an empty feed says why) **and v0.30.1** (the queue row renders). Local (`7df80bd`), installer and APK. No tag, not published, not recorded as installed anywhere. |
+| 0.12.4 | 2026-09-23 | v0.30 (an empty feed says why) and v0.30.1 (the queue row renders). Local (`7df80bd`), installer and APK. No tag, not published, not recorded as installed anywhere. |
+| 0.13.0 | 2026-09-25 | Bump commit only (`b2f4df4`), pushed. 0.13.1 followed four minutes later with nothing but the version files changed; why 0.13.0 was dropped isn't recorded. No tag, no GitHub Release, no `releases/v0.13.0/`. |
+| 0.13.1 | 2026-09-25 | v0.30.2 (the Vault survives a reinstall), v0.30.3 (disconnect from either side) and v0.30.4 (tidier Settings, the composer lines up). **Published** by CI (`79ae857`), installer and APK. No local `releases/v0.13.1/`. |
+| 0.14.0 | 2026-09-25 | v0.30.5 (release builds start warm; CI only, nothing in either app), v0.30.6 (a memo shows its transcript at once; a desktop title ends the phone's draft) and v0.30.7 (a canvas opens readable, the Inbox included). **Published** by CI (`c4658df`), GitHub's "Latest"; also built locally (`releases/v0.14.0/`, installer and APK). |
+| **0.14.1** | **2026-09-26** | **v0.30.8** (in-app "Are you sure?"), **v0.30.9** (tooltips drawn by the app, ADR-0047) **and v0.30.10** (the Send button's glow is round). Tagged and pushed (`8c5d3ae`), but **CI never ran**: GitHub refused to start the release jobs ("recent account payments have failed or your spending limit needs to be increased", run 36209769859), so there is no GitHub Release and no OTA update. Built locally (`releases/v0.14.1/`, installer and APK). To publish: fix billing, then `gh run rerun 36209769859`. An earlier attempt that morning stopped in preflight with 0 cargo tests run (a cargo build error); its `Errors_Test.md` entry was discarded to get a clean tree, so the error text is lost. The retry passed 1001/1001. |
 
 *Checked 2026-09-24:* `releases/` on this machine now holds only `v0.11.0/`, `v0.12.3/` and
 `v0.12.4/`. Everything older, including the `.7z` above and the 0.9.x run, is gone from disk.
 0.12.0 and 0.12.1 survive as GitHub Releases.
+
+*Checked 2026-09-26:* `releases/` also holds `v0.14.0/` and `v0.14.1/`. GitHub Releases now
+run to 0.13.1 and 0.14.0 ("Latest"); 0.14.1 has a tag and no Release. **GitHub has refused
+every Actions job since 2026-09-25 12:15 UTC** ("recent account payments have failed…"), so
+`ci.yml` hasn't checked anything from PR #30 on either. Until billing is fixed, a tag push
+publishes nothing; mode **A** (local build + `gh release create`) is the only way out.
 
 Two consequences worth holding onto:
 
@@ -66,16 +76,17 @@ Two consequences worth holding onto:
   (`scripts/bump-version.ts`) is strictly increasing, so it cannot be walked back.
 - **A `v<version>` git tag names a release, not a phase**, and the tags record which mode
   each build used. Pushed (mode **B**, CI built and published them): `v0.7.0`, `v0.8.0`,
-  `v0.8.2`, `v0.9.0`, **`v0.10.1`, `v0.11.0`, `v0.12.0`, `v0.12.1`** — plus the old
+  `v0.8.2`, `v0.9.0`, **`v0.10.1`, `v0.11.0`, `v0.12.0`, `v0.12.1`, `v0.13.1`, `v0.14.0`** — plus the old
   `v0.1.x`–`v0.3.1` set.
   Local-only (mode **A**, never pushed): `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
   `v0.9.4`. **0.9.5, 0.12.2, 0.12.3 and 0.12.4 are not even that** — cut with no tag at all,
-  and 0.10.0 is a fourth case: bumped and pushed, no tag, no `releases/` directory.
+  and 0.10.0 is a fourth case: bumped and pushed, no tag, no `releases/` directory (0.13.0
+  is the same). `v0.14.1` is a fifth: pushed, but CI never started, so nothing was published.
 - **Publishing resumed at 0.10.1 (re-checked 2026-09-24 against `git ls-remote --tags origin`
   and `gh release list`).** This bullet said "the newest published GitHub Release is `v0.9.0`
-  — three releases behind" for a month. **0.12.1 is now the newest published Release**, so
-  the auto-updater (ADR-0018) stops there: 0.12.2–0.12.4 were cut locally and reach nobody
-  through it. The 0.9.1–0.9.5 run was never published and is now gone from disk as well — it
+  — three releases behind" for a month. **0.14.0 is now the newest published Release**
+  (re-checked 2026-09-26), so the auto-updater (ADR-0018) stops there: 0.14.1 is tagged but
+  unpublished, and 0.12.2–0.12.4 were cut locally and reach nobody through it. The 0.9.1–0.9.5 run was never published and is now gone from disk as well — it
   is skipped, not pending. If a mode-A build is
   meant to reach an installed copy, the `gh release create` step in **A** is not optional;
   it is the whole distribution.
@@ -88,7 +99,8 @@ Two consequences worth holding onto:
   verification.** *Updated 2026-09-24:* release 0.12.3's APK is now installed on the real
   phone and launches, so the six stacked phases are at least running; their
   `mobile_test.md` sections are still unworked. 0.12.0 and 0.12.1 published APKs too, and
-  0.12.4's exists only in `releases/`.
+  0.12.4's exists only in `releases/`. *2026-09-26:* 0.13.1 and 0.14.0 published APKs;
+  0.14.1's exists only in `releases/v0.14.1/` until its CI run goes through.
   Note that `latest.json` lists `windows-x86_64` only; the updater never carried Android, so
   a phone is always a manual install.
 

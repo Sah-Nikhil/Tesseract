@@ -9,7 +9,11 @@ Written 2026-08-15, against release **0.9.2** / working-tree **v0.24.7**. Refres
 2026-08-19 and 2026-09-15, and again **2026-09-24** against release **0.12.4** (newest
 published: 0.12.1) / working-tree **v0.30.4**, by a docs sync that checked the claims against
 the code. All ten pages were re-read that day: `state.md`, `open-issues.md` and `doc-map.md`
-were rewritten, and the other seven were extended through v0.30.4.
+were rewritten, and the other seven were extended through v0.30.4. **Updated 2026-09-26**
+against release **0.14.1** (unpublished: GitHub refused its CI run over billing; newest
+published 0.14.0) / working-tree **v0.30.10**: `state.md`, `releasing.md`, `open-issues.md`,
+`history.md`, `traps.md`, `doc-map.md` and `architecture.md` were brought up to date;
+`decisions.md` and `glossary.md` were checked and needed nothing.
 
 | Read this | For |
 |---|---|

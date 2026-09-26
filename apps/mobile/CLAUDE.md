@@ -182,7 +182,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   fails with `Cannot find module '@babel/runtime/helpers/...'`, that has regressed.
 - Setting up jest for another Expo package here: `transformIgnorePatterns: []`, an explicit
   `babel.config.js`, and `"types": ["jest"]` in `tsconfig.json`.
-- **What has run on a real phone** (2026-09-24): the real phone runs release 0.12.3, so
-  everything up to v0.28 launches. Most `mobile_test.md` sections are still unworked, and
+- **What has run on a real phone** (2026-09-26): the real phone ran release 0.12.3 on
+  2026-09-24, so everything up to v0.28 launches; a 2026-09-25 screenshot showed v0.30.4's
+  composer on it, release not recorded. Most `mobile_test.md` sections are still unworked, and
   nobody has watched a memo transcribe with the screen off. v0.30.2 and v0.30.3 were checked on
-  a test build; v0.30.1 and v0.30.4 have never been on a phone. There is no emulator in CI.
+  a test build; v0.30.1, v0.30.6 and v0.30.10 have never been on a phone. There is no emulator
+  in CI.

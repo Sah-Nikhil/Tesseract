@@ -4,7 +4,7 @@ A phased, dependency-ordered roadmap. Each phase ends with something you can act
 
 Reference: domain terms are defined in [`CONTEXT.md`](./CONTEXT.md); architectural decisions are in [`docs/adr/`](./docs/adr/); detailed per-version build plans live in [`docs/plans/`](./docs/plans/), one per version, v0.1 through v1.0.
 
-Every built phase from v0.1 on has phase-prefixed automated unit tests (`bun run test`, 957 as of v0.30.4; see CLAUDE.md § Testing) covering its non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `docs/records/mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
+Every built phase from v0.1 on has phase-prefixed automated unit tests (`bun run test`, 1001 as of v0.30.10; see CLAUDE.md § Testing) covering its non-GUI/non-model logic — v0.11/v0.12's mobile coverage is pure-logic seams only (DB/API/sync engine/model-touching AI code are manual-verification-only, see `docs/records/mobile_test.md`). v1.0 remains fully manual-verification-only (doesn't exist yet).
 
 ---
 

@@ -19,15 +19,16 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-24: newest phase **v0.30.4**; newest release **0.12.4** (built locally, not
-  published); newest published release **0.12.1**. Planned but unbuilt: v0.17.1, v0.21.5,
-  v0.22, v0.23, v0.29.
+- As of 2026-09-26: newest phase **v0.30.10**; newest release **0.14.1** (tagged and built
+  locally, but GitHub refused to start its CI run over billing, so it is not published);
+  newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
+  v0.29.
 
 **Two version numbers — don't mix them up.**
 
-- **Phase number** (v0.30.4, also called the *working-tree version*): a step in the build
+- **Phase number** (v0.30.10, also called the *working-tree version*): a step in the build
   plan. Used by `ROADMAP.md`, `docs/plans/` and `docs/records/`.
-- **Release number** (0.12.4): what ships. Lives in `apps/desktop/package.json`,
+- **Release number** (0.14.1): what ships. Lives in `apps/desktop/package.json`,
   `tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json` and `releases/`, and
   changes only through `bun run bump`.
 - They are unrelated: release 0.9.0 contains phase v0.25. **Never `bun run bump` to a phase
@@ -41,13 +42,15 @@ of truth.
   or `docs/records/mobile_test.md` (phone) has been worked through. Add a section there for
   each version. Daily use doesn't count: it only exercises what you happen to use.
 - Current state (details in `WHATS_LEFT.md`, "First: check what's already built"):
-  - The real phone runs release 0.12.3, so the mobile phases up to v0.28 launch and draw.
-    Their checklists (v0.24.5–v0.26, v0.28) are not worked through, and nobody has watched a
-    memo transcribe with the screen off.
-  - v0.30.2 and v0.30.3 were checked on test builds of both apps. v0.30.1 and v0.30.4 have
-    never been on a phone.
-  - Desktop: v0.28 ran end to end on a copy of the real Vault. v0.30 and v0.30.4 were checked
-    only in the browser mock (layout, not behaviour). v0.24.7, v0.24.9, v0.24.11, v0.24.12,
+  - The real phone ran release 0.12.3 on 2026-09-24, so the mobile phases up to v0.28 launch
+    and draw. Their checklists (v0.24.5–v0.26, v0.28) are not worked through, and nobody has
+    watched a memo transcribe with the screen off. A 2026-09-25 screenshot showed v0.30.4's
+    composer on the phone, so a newer build is installed now; which release is not recorded.
+  - v0.30.2 and v0.30.3 were checked on test builds of both apps. v0.30.4's only phone
+    evidence is that screenshot (it caught the Send-button square v0.30.10 fixes). v0.30.1,
+    v0.30.6 and v0.30.10 have never been on a phone.
+  - Desktop: v0.28 ran end to end on a copy of the real Vault. v0.30, v0.30.4, v0.30.7,
+    v0.30.8 and v0.30.9 were checked only in the browser mock (layout, not behaviour). v0.24.7, v0.24.9, v0.24.11, v0.24.12,
     v0.24.13 and v0.27 have no check recorded.
   - There is no Android emulator in CI, and the phone's database, network and sync code has
     no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
@@ -139,7 +142,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-25: **998 tests** (475 Rust, 219 bun, 304 jest), all passing. One known
+- Size on 2026-09-26: **1001 tests** (475 Rust, 219 bun, 307 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

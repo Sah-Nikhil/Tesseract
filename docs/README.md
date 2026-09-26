@@ -10,7 +10,7 @@ its path.
 
 | Directory | What it holds | How to treat it |
 |---|---|---|
-| [`adr/`](adr/) | 43 numbered ADRs (0001–0046), plus three reserved numbers (0021, 0033, 0034); next free is 0047 | **Canonical.** A settled tradeoff. Don't re-derive one — read it. |
+| [`adr/`](adr/) | 44 numbered ADRs (0001–0047), plus three reserved numbers (0021, 0033, 0034); next free is 0048 | **Canonical.** A settled tradeoff. Don't re-derive one — read it. |
 | [`plans/`](plans/) | 41 files: one agent-executable plan per version, plus six version-agnostic standalone plans. `WHATS_LEFT.md` says which have code behind them | **Canonical** for the phase it covers. |
 | [`records/`](records/) | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | **Append-only.** The two `*_test.md` checklists are where a claim actually gets settled. |
 | [`ops/`](ops/) | `releases-master.md`, `release-flow.md`, `git-release.md`, `local_release.md`, `run.md`, `models.md`, `tests_plan.md`, `security_findings.md`, `visual-tests.md` | How to build, run, release, and what the suite covers. |

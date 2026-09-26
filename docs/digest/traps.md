@@ -94,6 +94,11 @@ with the traps v0.28–v0.30.4 found.
   async, so `if (!window.confirm(msg)) return;` tests a Promise and never returns: nine guards,
   including Trash's permanent delete, ran the action first. The browser mock hides it,
   because its `window.confirm` is the real one. A static test now bans the pattern.
+  **Since v0.30.8 `confirmAction()` draws `components/ConfirmDialog.tsx`**, never the dialog
+  plugin's `confirm`/`ask`/`message` (Windows' grey box); a scan test bans those too.
+- **Tooltips: write `title=`, nothing else (v0.30.9, ADR-0047).** `TooltipLayer` draws every
+  one. It and `ConfirmDialog` mount in `main.tsx`, beside `<App />`: `App` returns early for
+  Loading, First run and the drawing editor, so anything mounted inside it is missing there.
 - **A queue is not a preference: the job queue lives on Insights, never Settings (v0.30).**
   Every string that names where it is must be a deep link, and they moved together once.
 
@@ -109,6 +114,10 @@ with the traps v0.28–v0.30.4 found.
 - **A spacing class is 0.875× what Tailwind's docs say (v0.30.4).** NativeWind resolves 1rem
   to 14px, so `h-9` is 31.5dp, not 36. Write exact sizes in px and give anything under 48dp a
   `hitSlop`.
+- **A glow is `boxShadow: glow(...)`, never `elevation` (v0.30.10).** Elevation casts from the
+  view's outline, which stayed a rectangle on the phone: a pale square behind the round Send
+  button, even after v0.30.4 gave it a numeric radius (that "fix" was ticked and didn't work).
+  RN draws `boxShadow` itself, from the current border radius.
 - **Declaring a permission is not asking for it (v0.30.3).** `POST_NOTIFICATIONS` is runtime
   on Android 13+, and nothing asked, so v0.26's notification never appeared anywhere. And
   audio-studio's `showNotification` must follow that permission, never lead it.

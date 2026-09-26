@@ -237,6 +237,12 @@ WSL**, which has no Rust toolchain for `cargo test`); the Android ones also take
   `res/drawable/ic_launcher_background.xml` on the way. Symptom of a regression: a white
   launch screen, or Expo's placeholder chevron instead of the Tesseract mark. That was the
   state of this project from scaffold until v0.24.4.
+- **Every job "fails" in about 2 seconds with no log: that is billing, not the build
+  (2026-09-25).** GitHub refuses to start a job when "recent account payments have failed or
+  your spending limit needs to be increased"; `gh run view <id>` shows it as an annotation and
+  `--log-failed` finds nothing. It hit every run from 2026-09-25 12:15 UTC on, including
+  0.14.1's release, which is tagged but published nothing. Fix it in GitHub → Settings →
+  Billing & plans, then `gh run rerun <id>`; until then only the local cut below publishes.
 
 `.github/workflows/ci.yml` runs typecheck + tests on every push/PR to `main` — no secrets
 required for that one.

@@ -36,15 +36,20 @@ while CI's publish silently overwrites. Bump a patch instead.
 ## What actually happened here
 
 Pushed tags, i.e. CI-built and published: `v0.7.0`, `v0.8.0`, `v0.8.2`, `v0.9.0`,
-`v0.10.1`, `v0.11.0`, **`v0.12.0`, `v0.12.1`**.
+`v0.10.1`, `v0.11.0`, `v0.12.0`, `v0.12.1`, **`v0.13.1`, `v0.14.0`**. `v0.14.1` is pushed but
+unpublished: GitHub refused its CI run over billing.
 Local-only, tagged here and never pushed: `v0.8.1`, `v0.8.3`, `v0.9.1`, `v0.9.2`, `v0.9.3`,
-`v0.9.4`. **Five builds have no tag at all** — `0.9.5`, `0.12.2`, `0.12.3` and `0.12.4`, cut
-locally with nothing naming them, and `0.10.0`, which was bumped and pushed to `main` but died
-in the local build before the tag step (`powershell` 5.1 vs `pwsh`). Checked against
-`git tag -l`, `git ls-remote --tags origin` and `gh release list` on 2026-09-24.
+`v0.9.4`. **Six builds have no tag at all** — `0.9.5`, `0.12.2`, `0.12.3` and `0.12.4`, cut
+locally with nothing naming them; `0.10.0`, which was bumped and pushed to `main` but died
+in the local build before the tag step (`powershell` 5.1 vs `pwsh`); and `0.13.0`, bumped and
+pushed and replaced four minutes later by 0.13.1. Checked against `git tag -l`,
+`git ls-remote --tags origin` and `gh release list` on 2026-09-26.
 
-**0.12.1 is the newest published Release** (2026-09-22), so the desktop auto-updater stops
-there: 0.12.2–0.12.4 were cut locally and reach an installed copy only by hand. The phone's
+**0.14.0 is the newest published Release** (2026-09-25), so the desktop auto-updater stops
+there. 0.14.1 exists only in `releases/v0.14.1/`: **GitHub has refused every Actions job since
+2026-09-25 12:15 UTC over billing**, so its tag push built nothing, and CI hasn't checked
+anything merged since then either. 0.12.2–0.12.4 were cut locally and reach an installed copy
+only by hand. The phone's
 0.12.3 was installed that way. The 0.9.1–0.9.5 gap was never published and its artifacts are
 now gone from `releases/` too. And the phone side of a release still does not travel by
 updater at all: `latest.json` carries `windows-x86_64` only, so an APK reaches a phone by hand
