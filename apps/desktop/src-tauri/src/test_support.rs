@@ -57,6 +57,9 @@ impl TestVault {
 
 impl Drop for TestVault {
     fn drop(&mut self) {
+        // Windows won't delete an open file and `.ok()` hides the failure,
+        // so the DB must close before its directory is removed.
+        drop(std::mem::replace(&mut self.conn, Connection::open_in_memory().unwrap()));
         std::fs::remove_dir_all(&self.dir).ok();
     }
 }

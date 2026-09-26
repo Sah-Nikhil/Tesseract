@@ -708,6 +708,7 @@ mod tests {
         conn.query_row("SELECT count(*) FROM fts_objects", [], |r| r.get::<_, i64>(0)).unwrap();
         conn.query_row("SELECT count(*) FROM search_history", [], |r| r.get::<_, i64>(0)).unwrap();
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -754,6 +755,7 @@ mod tests {
             "the migration is scoped to type = 'voice_memo'"
         );
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -792,6 +794,7 @@ mod tests {
         conn.execute("DELETE FROM objects WHERE id = 'o1'", []).unwrap();
         assert_eq!(hit("mclaren"), 0, "delete trigger must remove the row from the index");
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -829,6 +832,7 @@ mod tests {
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM insights", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 2, "pre-existing kind still inserts and the new kind is accepted");
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -977,6 +981,7 @@ mod tests {
         );
         assert!(bad.is_err(), "CHECK must reject a source outside user/import/ai");
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1109,6 +1114,7 @@ mod tests {
         assert!(insert("d2", "hash-a").is_err(), "a token hash must identify one device");
         insert("d3", "hash-b").unwrap();
 
+        drop(conn);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
