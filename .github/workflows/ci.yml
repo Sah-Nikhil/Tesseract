@@ -217,7 +217,7 @@ jobs:
       - uses: actions/checkout@v7
       # Pinned, and in step with rust-toolchain.toml. `@stable` let a Rust release
       # add a clippy lint and fail `-D warnings` with no commit behind it.
-      - uses: dtolnay/rust-toolchain@1.96.1
+      - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
@@ -238,7 +238,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.96.1
+      - uses: dtolnay/rust-toolchain@1.98.1
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2

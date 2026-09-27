@@ -52,8 +52,8 @@ Three other things v0.27.1 changed in this gate, all invisible until they bite:
 - **`tokens:check`, `brand:check` and the whole `brand` workspace joined CI.** They were in
   no job at all.
 
-The Rust toolchain is pinned to **1.96.1** in `rust-toolchain.toml` and in both workflows —
-the same build `stable` already resolved to, so nothing compiles differently.
+The Rust toolchain is pinned to **1.98.1** in `rust-toolchain.toml` and in both workflows
+(first pinned at 1.96.1, the build `stable` resolved to at the time; bumped 2026-09-26).
 `cargo fmt --check` is **deliberately absent**: the tree is not formatted.
 
 **Both workflows have now actually run.** ci.yml and release.yml went green on the `v0.11.0`
