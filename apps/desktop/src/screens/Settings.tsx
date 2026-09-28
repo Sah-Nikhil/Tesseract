@@ -1702,9 +1702,11 @@ export default function Settings({
         })}
       </nav>
 
-      {/* Content pane owns its own scroll so the sidebar stays fixed. */}
+      {/* Content pane owns its own scroll so the sidebar stays fixed. The column is
+          centred in the pane (mx-auto), so a wide window doesn't leave it hugging
+          the sidebar with empty space on the right. */}
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <main className="max-w-[860px] px-12 pt-8 pb-16">
+        <main className="mx-auto max-w-[860px] px-12 pt-8 pb-16">
           {active.render()}
         </main>
       </div>
