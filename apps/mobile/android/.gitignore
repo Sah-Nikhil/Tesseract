@@ -17,3 +17,7 @@ app/src/main/java/inline/
 
 # Bundle artifacts
 *.jsbundle
+
+# llama.rn's `syncRNLlamaHtpAssets` Gradle task copies its prebuilt Hexagon (Qualcomm
+# NPU) libraries here from node_modules on every build. Build output, not source.
+app/src/main/assets/ggml-hexagon/
