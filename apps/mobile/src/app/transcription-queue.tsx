@@ -26,7 +26,7 @@ import {
   setPipelinePriority,
   type PipelineQueueRow,
 } from '@/db/queries';
-import { parseStage, stageLabel } from '@/ai/pipelineStage';
+import { MISSING_SHARED_AUDIO_REASON, parseStage, stageLabel } from '@/ai/pipelineStage';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { usePipelineCurrentMemo, usePipelineRunning } from '@/hooks/use-pipeline-activity';
 import { moveToBottom, moveToIndex, moveToTop, type PriorityWrite } from '@/lib/queue-reorder';
@@ -435,8 +435,13 @@ function RowMenu({
   // A `transcribe` row whose recording is gone cannot be retried into existence —
   // whisper.rn needs the 16 kHz WAV and there is no m4a decoder on the phone, so
   // offering the button would be offering something that cannot work. A `mold`
-  // failure has the transcript already and is always retryable.
-  const retryable = failed && (row?.hasWav === true || parsed?.step === 'mold');
+  // failure has the transcript already and is always retryable. v0.31: so is a
+  // `decode` failure, unless it failed because the shared file itself is gone.
+  const retryable =
+    failed &&
+    (row?.hasWav === true ||
+      parsed?.step === 'mold' ||
+      (parsed?.step === 'decode' && row?.error !== MISSING_SHARED_AUDIO_REASON));
 
   return (
     <Sheet open onClose={onClose} title="Queue item">

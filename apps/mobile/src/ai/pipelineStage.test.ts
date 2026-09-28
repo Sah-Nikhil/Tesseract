@@ -1,11 +1,31 @@
 import {
   MAX_AUTO_RETRIES,
   missingModelLabel,
+  needsWhisper,
   nextRetryDelayMs,
   nextStageOnFailure,
   parseStage,
+  queueNotificationText,
   stageLabel,
 } from './pipelineStage';
+
+describe('v0_31 decode', () => {
+  it('v0_31 is a transcription step everywhere the user can see it', () => {
+    // A shared voice note decodes before Whisper runs. Showing "Drafting" or "Tap to
+    // download the drafting model" for it would be the v0.30.3 mislabel again.
+    expect(needsWhisper('decode')).toBe(true);
+    expect(stageLabel('decode')).toBe('Transcription');
+    expect(missingModelLabel('decode')).toBe('Tap to set up transcription');
+    expect(queueNotificationText('decode', 1)).toBe('Transcribing a voice memo');
+    expect(needsWhisper('mold')).toBe(false);
+  });
+
+  it('v0_31 fails and retries like any other step', () => {
+    expect(parseStage('decode:1')).toEqual({ step: 'decode', attempts: 1, failed: false });
+    expect(nextStageOnFailure('decode')).toBe('decode:1');
+    expect(nextStageOnFailure(`decode:${MAX_AUTO_RETRIES - 1}`)).toBe('decode:failed');
+  });
+});
 
 describe('v0_12 parseStage', () => {
   it('parses a bare step with zero attempts', () => {

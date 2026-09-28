@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import { runPipelineQueue } from '../ai/pipeline';
+import { drainShareInbox } from '../lib/share-drain';
 import { runSync } from './sync';
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -25,7 +27,22 @@ const SYNC_INTERVAL_MS = 60_000;
 export function useSyncTrigger(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
-    const fire = () => void runSync().catch(() => {});
+    // v0.31 (ADR-0048): drain the share spool first, so a share saved while the app
+    // was closed ("Wait until I open Tesseract", or a headless task Android killed)
+    // goes out with this sync instead of the next one. Listing an empty spool is one
+    // directory read. A failed drain never blocks the sync.
+    //
+    // A drained voice note is queued for `decode`, and the pipeline's own foreground
+    // trigger may already have looked at an empty queue on this same resume, so a
+    // drain that saved something kicks it once more (a no-op when it is running).
+    const fire = () =>
+      void drainShareInbox()
+        .then((drained) => {
+          if (drained.drained > 0) void runPipelineQueue();
+        })
+        .catch(() => {})
+        .then(() => runSync())
+        .catch(() => {});
 
     fire();
     let interval: ReturnType<typeof setInterval> | null = setInterval(fire, SYNC_INTERVAL_MS);

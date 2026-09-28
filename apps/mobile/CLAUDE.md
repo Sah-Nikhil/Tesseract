@@ -158,6 +158,38 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   Keep them equal. Dragging is hand-built on `Gesture.Pan`; "Move to top/bottom" in the row
   menu is the non-drag option.
 
+## Share target (v0.31, ADR-0048)
+
+- **`modules/share-intent/` is what Android's share sheet opens.** `ShareActivity` is a
+  native sheet that never starts React Native and never opens the database. It copies each
+  shared file **as soon as it opens** (a `content://` grant dies with the Activity) into
+  `share-inbox/<id>/`, and on Save writes `entry.json` last. The app turns entries into
+  captures in `lib/share-drain.ts`; what each becomes is the pure `lib/share-classify.ts`.
+  Don't make Kotlin write captures: that would be a second copy of `createCapture`.
+- **The drain must stay idempotent.** The spool id is the Object id; every step checks
+  whether it already happened; an entry leaves the spool only after its capture is complete.
+  Android can kill the headless task at any line.
+- **`main` is `index.ts`, not `expo-router/entry`.** It loads the router unchanged and
+  registers the headless task (`TesseractShareDrain`) during bundle evaluation, because the
+  task can start with no Activity and no component ever mounting. Break that file and the app
+  does not start at all.
+- **The manifest entries live in the module's own `AndroidManifest.xml`**, merged at build
+  time, so `prebuild` cannot drop them. Its MIME list must equal `objectTypeForMime`'s
+  families (`scripts/lib/share-manifest.test.ts`), and `ShareItem.familyOf` in Kotlin mirrors
+  both. Never register `*/*`.
+- **The sheet's colours are generated** (`res/values{,-night}/tesseract_tokens.xml`, from
+  `bun run tokens`). Add a token to `SHARE_SHEET_TOKENS` in `scripts/lib/android-tokens.ts`,
+  never a hex to Kotlin. Android writes alpha first (`#AARRGGBB`); `androidColor` converts.
+  Inside `GradientDrawable().apply {}`, a field named `colors` resolves to the drawable's own
+  property, which is why the palette field is `ui`.
+- The sheet's fonts are the app's `assets/fonts/`, packed as Android assets by the module's
+  `build.gradle`. The sheet follows the phone's dark mode, not the app's own theme setting.
+- **A shared voice note starts at the pipeline's `decode` step** (`decodeToWav`, Android's
+  MediaCodec, 16 kHz mono). It waits for the Whisper model like `transcribe`, and every
+  "transcribe or mold?" label asks `needsWhisper(step)`, so `decode` needs no branch there.
+- Release builds strip `console`: the share path logs through `shareLog` to logcat, so
+  `adb logcat -s TesseractShare` shows the native side and the JS drain in one stream.
+
 ## React rules
 
 - **The React Compiler is on and its lint rules are errors:** no reading a ref during render,

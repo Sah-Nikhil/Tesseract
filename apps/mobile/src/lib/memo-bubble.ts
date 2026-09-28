@@ -18,7 +18,7 @@
 
 // Relative, not `@/`: jest resolves this file too, and every other tested module
 // here imports its siblings relatively.
-import { parseStage, type PipelineStep } from '../ai/pipelineStage';
+import { needsWhisper, parseStage, type PipelineStep } from '../ai/pipelineStage';
 
 export type AiEnrichedBy = 'mobile_draft' | 'desktop' | null;
 
@@ -63,7 +63,7 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
   let status: MemoStatus | null = null;
   if (stage !== null && !draftSupersededByDesktop(stage, aiEnrichedBy)) {
     const { step, failed } = parseStage(stage);
-    const modelReady = step === 'transcribe' ? input.whisperReady : input.qwenReady;
+    const modelReady = needsWhisper(step) ? input.whisperReady : input.qwenReady;
     status = failed
       ? { kind: 'failed', step }
       : !modelReady
@@ -73,7 +73,7 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
 
   const body: MemoBubbleView['body'] = input.hasTranscript
     ? 'transcript'
-    : status?.step === 'transcribe'
+    : status !== null && needsWhisper(status.step)
       ? 'hidden'
       : 'noTranscript';
 

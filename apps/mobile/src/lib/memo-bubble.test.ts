@@ -10,6 +10,25 @@ const base: MemoBubbleInput = {
   syncedTags: [],
 };
 
+describe('v0_31 memoBubbleView, a shared voice note', () => {
+  test('v0_31 reads as transcribing while it decodes, with no "No transcript" line', () => {
+    const v = memoBubbleView({ ...base, stage: 'decode' });
+    expect(v.status).toEqual({ kind: 'working', step: 'decode' });
+    expect(v.body).toBe('hidden');
+  });
+
+  test('v0_31 waits on Whisper, not the drafting model', () => {
+    expect(memoBubbleView({ ...base, stage: 'decode', whisperReady: false }).status).toEqual({
+      kind: 'needsModel',
+      step: 'decode',
+    });
+    expect(memoBubbleView({ ...base, stage: 'decode', qwenReady: false }).status).toEqual({
+      kind: 'working',
+      step: 'decode',
+    });
+  });
+});
+
 describe('v0_30_6 memoBubbleView', () => {
   test('v0_30_6 the transcript shows while the phone is still drafting its title', () => {
     const v = memoBubbleView({ ...base, stage: 'mold', hasTranscript: true });

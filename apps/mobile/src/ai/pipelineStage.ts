@@ -7,7 +7,17 @@
 
 export const MAX_AUTO_RETRIES = 3;
 
-export type PipelineStep = 'transcribe' | 'mold';
+/** v0.31: `decode` comes first for a voice memo shared from another app. Recorded
+ *  memos arrive with a 16 kHz WAV already; a shared one arrives as whatever the
+ *  sending app used (`.opus`, `.m4a`, `.mp3`), and `decode` turns it into that WAV.
+ *  To the user it is part of transcription, so every label treats it as one. */
+export type PipelineStep = 'decode' | 'transcribe' | 'mold';
+
+/** Whether this step ends in Whisper. Every "transcribe or mold?" question in the
+ *  app asks this, so `decode` never needs a branch of its own there. */
+export function needsWhisper(step: PipelineStep): boolean {
+  return step !== 'mold';
+}
 
 export interface ParsedStage {
   step: PipelineStep;
@@ -59,7 +69,7 @@ export function nextRetryDelayMs(attempts: number): number {
  * the queue screen — they disagreed by construction while each had its own inline
  * ternary. */
 export function stageLabel(step: PipelineStep): string {
-  return step === 'transcribe' ? 'Transcription' : 'Drafting';
+  return needsWhisper(step) ? 'Transcription' : 'Drafting';
 }
 
 /** v0.30.3: what the Stream bubble says when the model this step needs is not
@@ -67,7 +77,7 @@ export function stageLabel(step: PipelineStep): string {
  * already transcribed and waiting only on the drafting model (Qwen3) claimed its
  * transcription was missing. */
 export function missingModelLabel(step: PipelineStep): string {
-  return step === 'transcribe'
+  return needsWhisper(step)
     ? 'Tap to set up transcription'
     : 'Transcribed · Drafting model missing, tap to download';
 }
@@ -90,7 +100,7 @@ export const MISSING_WAV_REASON = 'The recording is no longer on this device.';
  * step is for — so naming it individually would mean showing a UUID, which is
  * precisely the "gibberish" this phase is fixing elsewhere. */
 export function queueNotificationText(step: PipelineStep, remaining: number): string {
-  const what = step === 'transcribe' ? 'Transcribing a voice memo' : 'Drafting a title and tags';
+  const what = needsWhisper(step) ? 'Transcribing a voice memo' : 'Drafting a title and tags';
   if (remaining <= 1) return what;
   return `${what} · ${remaining - 1} more queued`;
 }
@@ -106,3 +116,8 @@ export function describeFailure(e: unknown): string {
   if (typeof e === 'string' && e.length > 0) return e;
   return 'Unknown failure.';
 }
+
+/** v0.31: the reason a `decode` row fails terminally, on the first attempt. The shared
+ * file is the only copy of that audio on the phone; if it is gone there is nothing a
+ * retry could decode. Same reasoning as `MISSING_WAV_REASON`. */
+export const MISSING_SHARED_AUDIO_REASON = 'The shared audio file is no longer on this device.';

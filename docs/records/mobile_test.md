@@ -1879,3 +1879,73 @@ a screenshot of the disc's corners rather than trusting a glance.
       paused, and glows again on resume.
 - [ ] **The sync dot** (Stream header): a small round glow in each state (syncing pulses,
       pending, failed, ok), no square around it, and while syncing the glow pulses with it.
+
+## v0.31 — Share to Tesseract (mobile)
+
+Needs an APK built from this branch and a paired desktop that is awake, with Phone sync on.
+Steps marked **(ADB)** can be driven with `adb shell am start -a android.intent.action.SEND …
+-n <app id>/expo.modules.shareintent.ShareActivity`; watch `adb logcat -s TesseractShare`
+while you go. Everything else needs real apps.
+
+**2026-09-28, ADB run on an unpaired test build (`com.v3sper.tesseract.test`)**, phone otherwise
+idle. Ticked below only where the whole item was seen; the rest of what was seen is in ROADMAP
+§ v0.31 "On the phone". The headless task's wake-lock fix came after that run; a rebuilt APK
+showed it working the same day (the task and its service end within 20 ms of the JS).
+
+### The sheet
+
+- [ ] **Share a link from X or Chrome:** "Tesseract" is in the share sheet. Tapping it slides
+      a sheet up over X within a moment, with the scrim over X. It says "Save to Tesseract",
+      "Link", and one row with the site's host and the shared text.
+- [ ] **Type a note in "Add a note", tap Save:** a toast "Saved to Tesseract", the sheet slides
+      away, and you are still in X.
+- [ ] **Cancel, Back, and a tap on the scrim** each close the sheet and save nothing (the Stream
+      gains nothing when you next open the app).
+- [x] **Share plain text** (a WhatsApp message, long-press → Share): the row shows its first
+      line; there is no "Add a note" field. *(2026-09-28, via `am start`: "Note", no field.)*
+- [ ] **Share one photo from the gallery:** the row shows "Copying…", then a thumbnail the right
+      way up and its size. Save only becomes available when the copy is done.
+- [ ] **Share three photos at once:** "3 photos", three rows, and three captures in the Stream,
+      in the order shared.
+- [ ] **Share a PDF from Gmail or Files**, and **a video**: each saves; the Stream bubble says
+      "PDF" / "Video" above the file name.
+- [ ] **Share a file over 200 MB:** its row says "Too large: … The limit is 200 MB." in red and
+      Save stays off for it (on its own, Save stays off entirely).
+- [x] **Share a .docx or a .zip:** Tesseract is not in the share sheet at all. *(2026-09-28,
+      `cmd package query-activities`: offered for the six registered types, not for zip/docx.)*
+- [ ] **Dark mode on the phone:** the sheet is dark, in the app's palette (cream Save text on a
+      dark warm button, not stock Android green or blue). **Light mode:** light.
+- [x] **The text is Switzer**, not Roboto (compare the "a" and "g" with the app). *(2026-09-28,
+      screenshots beside the app's pairing screen.)*
+- [x] **Type in "Add a note" with the keyboard up:** the sheet sits above the keyboard; nothing
+      is hidden behind it. *(2026-09-28.)*
+- [ ] **Nothing new appears in Recents** after a share, and Back from X after a share does not
+      land in Tesseract.
+
+### Sending
+
+- [ ] **Settings → Shared from other apps** shows "Right away" selected on a fresh install.
+- [ ] **Right away, desktop awake, app swiped away:** share a link. Within a few seconds it is
+      on the desktop's board, without opening the phone app. (ADB: logcat shows `task: start`,
+      `drain: 1 saved`, `task: sync pushed 1`.)
+- [ ] **Right away, desktop off:** share a link, then open the app later with the desktop on:
+      the link is in the Stream and reaches the desktop.
+- [ ] **Next open:** switch the setting, share a link with the app closed. The desktop does
+      not get it. Open the app: the link is in the Stream (dated when you shared it, not when you
+      opened the app) and reaches the desktop.
+- [ ] **Open in Tesseract:** the app opens on the Stream with the share as the newest capture.
+- [ ] **Open the app right after a "Right away" share** (the background task may still be
+      running): it launches normally, no stuck splash, and the share is there once, not twice.
+- [ ] **Unpaired phone** (a fresh test install): Save still works, and the share waits.
+
+### A shared voice note
+
+- [ ] **Share a WhatsApp voice note** (long-press it → Share → Tesseract): the row says
+      "AUDIO", its size, "transcribed after saving".
+- [ ] **Open the app:** the memo is in the Stream with a player, shows "Transcribing…", and a
+      transcript appears; the length shows next to the mic icon; the desktop gets the memo with
+      its audio and transcript.
+- [ ] **An .m4a or .mp3 from Files** transcribes the same way.
+- [ ] **Delete the shared audio file before it transcribes** (hard to arrange; skip if you
+      can't): the queue shows "The shared audio file is no longer on this device." and offers
+      no Retry.

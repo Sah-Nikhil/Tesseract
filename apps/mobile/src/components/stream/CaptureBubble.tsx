@@ -1,14 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useWindowDimensions } from 'react-native';
-import { formatDuration, type TesseractObject } from '@tesseract/shared';
+import { formatDuration, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
-import { missingModelLabel, parseStage, stageLabel } from '@/ai/pipelineStage';
+import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
 import { draftSupersededByDesktop, memoBubbleView, type MemoStatus } from '@/lib/memo-bubble';
+import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
@@ -68,11 +69,19 @@ function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
  * a plain chat message (default case just prints text), so it needs its own marker
  * too. Icon matches the Notes tab's own icon (_layout.tsx's 'document-text'). */
 function NoteLabel() {
+  return <TypeLabel type="note" />;
+}
+
+/** v0.31: the icon-and-word header a Note has, for any type. A PDF or a video shared
+ *  from another app is the first of its kind the phone itself creates, and without
+ *  this its bubble was a bare file name with nothing to say what it was. */
+function TypeLabel({ type }: { type: ObjectType }) {
   const color = useCSSVariable('--foreground');
+  const meta = TYPE_META[type];
   return (
     <View className="flex-row items-center gap-1.5 mb-1">
-      <Ionicons name="document-text" size={14} color={color} />
-      <Text className="text-foreground text-xs font-medium">Note</Text>
+      <Ionicons name={meta.icon} size={14} color={color} />
+      <Text className="text-foreground text-xs font-medium">{meta.label}</Text>
     </View>
   );
 }
@@ -110,7 +119,7 @@ function MemoStatusLine({
         onPress={onSetup}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={status.step === 'transcribe' ? 'Set up transcription' : 'Download the drafting model'}
+        accessibilityLabel={needsWhisper(status.step) ? 'Set up transcription' : 'Download the drafting model'}
         className="mt-1"
       >
         <Text className="text-muted-foreground text-xs">{missingModelLabel(status.step)}</Text>
@@ -119,7 +128,7 @@ function MemoStatusLine({
   }
   return (
     <Text className="text-muted-foreground text-xs mt-1">
-      {status.step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
+      {needsWhisper(status.step) ? 'Transcribing…' : 'Drafting title & tags…'}
     </Text>
   );
 }
@@ -261,6 +270,14 @@ function CaptureBody({
         </BubbleContent>
       );
     }
+    case 'pdf':
+    case 'video':
+      return (
+        <BubbleContent>
+          <TypeLabel type={object.type} />
+          <Text className="text-foreground">{bubbleText(object)}</Text>
+        </BubbleContent>
+      );
     default:
       return (
         <BubbleContent>

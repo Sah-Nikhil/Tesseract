@@ -13,7 +13,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Planned, not started** | 6 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29, v0.31 |
+| **Planned, not started** | 5 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29 |
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
@@ -74,7 +74,6 @@ Daily use doesn't count as checking.
 | **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
 | **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
 | **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
-| **v0.31** share to Tesseract from other apps (Android) | `docs/plans/v0.31-share-to-tesseract.md` | 0048 | No `apps/mobile/modules/share-intent/`; `AndroidManifest.xml` has no `android.intent.action.SEND`; no `share-inbox` in `apps/mobile/src`. |
 
 - **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
 - v0.17.1 also delivers the connector arrows v0.6 postponed.
@@ -172,6 +171,7 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
 | **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In the local 0.14.2. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
+| **v0.31** share to Tesseract from other apps (Android) | 23 jest and 11 bun tests, proven failing. On the phone (unpaired test build, ADB): share targets, the sheet for a link, text and a real photo, the keyboard, Save, Cancel, the headless task cold and warm (the spike: it works), the drain, "Open in Tesseract", a normal launch after a background run, and the fix for the task never ending (found on that run, then checked on a rebuild). | Everything that needs pairing or Whisper (reaching the desktop, "Next open", the Stream, a voice note's decode); multi-item, PDF, video, 200 MB, light mode, Recents (`mobile_test.md` § v0.31). |
 
 ## ADR numbers
 

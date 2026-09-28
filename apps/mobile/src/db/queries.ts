@@ -252,6 +252,10 @@ export async function createCapture(
     // v0.16.1: recorded length, voice memos only. Unlike wavPath/pendingPipeline
     // above this one IS pushed (it's a real cross-platform field, not local state).
     durationMs?: number;
+    // v0.31: when the capture was made, if not now. A share spooled while the app was
+    // closed drains later, and the Stream orders by `created_at`, so it takes the
+    // moment it was shared. `modified_at` stays now: it is the sync's clock.
+    createdAt?: number;
   },
 ): Promise<void> {
   const now = nowMs();
@@ -265,7 +269,7 @@ export async function createCapture(
       input.title,
       input.content,
       'capture_stream',
-      now,
+      input.createdAt ?? now,
       now,
       contentText,
       input.wavPath ?? null,
@@ -725,6 +729,18 @@ export async function applyTranscript(db: DB, id: string, contentJson: string): 
       'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
       'WHERE id = ?',
     [contentJson, contentText, id],
+  );
+}
+
+/** v0.31 step 0 (decode, shared audio only): the shared file is now a 16 kHz WAV at
+ * `wavPath`, the input `transcribe` expects, so the row moves on to it. The length is
+ * known only now, because the sending app never says it; like a recorded memo's it is
+ * pushed. Success clears the reason, as every step's success does. */
+export async function applyDecodedAudio(db: DB, id: string, wavPath: string, durationMs: number): Promise<void> {
+  await db.execute(
+    "UPDATE objects SET wav_path = ?, duration_ms = ?, pending_pipeline = 'transcribe', needs_push = 1, " +
+      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
+    [wavPath, Math.round(durationMs), id],
   );
 }
 

@@ -1,11 +1,14 @@
-import { File } from 'expo-file-system'
+import { Directory, File, Paths } from 'expo-file-system'
+import type { DB } from '@op-engineering/op-sqlite'
 
 import { getDb, nowMs } from '@/db'
 import {
+  applyDecodedAudio,
   applyMoldResult,
   applyTranscript,
   clearMissingWav,
   getContentText,
+  listAttachmentsForObject,
   listPendingPipeline,
   markPipelineStarted,
   nextPipelineWakeAt,
@@ -19,12 +22,15 @@ import {
   stopPipelineService,
   updatePipelineService,
 } from '@modules/pipeline-service'
+import { decodeToWav } from '@modules/share-intent'
 
 import { isModelDownloaded, MODELS } from './modelManager'
 import { moldTranscript } from './molding'
 import {
   describeFailure,
+  MISSING_SHARED_AUDIO_REASON,
   MISSING_WAV_REASON,
+  needsWhisper,
   nextRetryDelayMs,
   nextStageOnFailure,
   parseStage,
@@ -112,6 +118,21 @@ function wavIsMissing(wavPath: string | null): boolean {
   }
 }
 
+const MEMOS_DIR = new Directory(Paths.document, 'memos')
+
+/** v0.31: the local file a shared voice memo arrived as (its first attachment), or
+ * null when there is none on disk. Same "a failed probe counts as present" rule as
+ * `wavIsMissing`. */
+async function sharedAudioPath(db: DB, id: string): Promise<string | null> {
+  const path = (await listAttachmentsForObject(db, id))[0]?.localPath ?? null
+  if (!path) return null
+  try {
+    return new File(path).exists ? path : null
+  } catch {
+    return path
+  }
+}
+
 /**
  * v0.12 D3: the pipeline queue — one memo at a time, models loaded per task and
  * released. Re-entrant-safe via the module-level `running` guard, so an overlapping
@@ -190,11 +211,26 @@ export async function runPipelineQueue(): Promise<void> {
       }
 
       const { step } = parseStage(row.stage)
-      const modelReady =
-        step === 'transcribe' ? isModelDownloaded(MODELS.whisperTurbo) : isModelDownloaded(MODELS.qwen3)
+      // v0.31: `decode` needs no model itself, but it exists only to feed Whisper, so
+      // it waits for Whisper too. Decoding without it would leave a WAV sitting on
+      // disk for a transcription that cannot run.
+      const modelReady = needsWhisper(step)
+        ? isModelDownloaded(MODELS.whisperTurbo)
+        : isModelDownloaded(MODELS.qwen3)
       if (!modelReady) {
         modelMissingFor.add(row.id)
         continue
+      }
+
+      // v0.31: the shared file is the only copy of that audio on the phone. Gone means
+      // terminal, on the first attempt, for the same reason as a missing WAV below.
+      let sharedAudio: string | null = null
+      if (step === 'decode') {
+        sharedAudio = await sharedAudioPath(db, row.id)
+        if (!sharedAudio) {
+          await recordPipelineFailure(db, row.id, 'decode:failed', MISSING_SHARED_AUDIO_REASON, null)
+          continue
+        }
       }
 
       // A recording that is gone is terminal on the first attempt. Burning three
@@ -222,7 +258,15 @@ export async function runPipelineQueue(): Promise<void> {
       await markPipelineStarted(db, row.id)
 
       try {
-        if (step === 'transcribe') {
+        if (step === 'decode') {
+          // Written where the recorder writes its WAVs, and deleted after `transcribe`
+          // like theirs. The shared file itself stays: it is the memo's attachment,
+          // what plays in the Stream and what the desktop receives.
+          MEMOS_DIR.create({ idempotent: true, intermediates: true })
+          const wav = new File(MEMOS_DIR, `${row.id}.wav`)
+          const durationMs = await decodeToWav(sharedAudio ?? '', wav.uri)
+          await applyDecodedAudio(db, row.id, wav.uri, durationMs)
+        } else if (step === 'transcribe') {
           // `wavIsMissing` already rejected a null path; this narrows it for TS.
           const wavPath = row.wavPath ?? ''
           const { transcript } = await transcribeAudio(wavPath, { memoId: row.id })

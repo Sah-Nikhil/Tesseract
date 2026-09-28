@@ -1,6 +1,6 @@
 {
   "name": "@tesseract/mobile",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "version": "0.14.2",
   "private": true,
   "dependencies": {

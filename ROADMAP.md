@@ -4820,24 +4820,83 @@ absolute one, a relative one. Hardcoding `src-tauri/target` again turns two red.
 1013** (480 cargo / **226 bun** / 307 jest). `local-release.ps1` parses and keeps its BOM;
 it was not run.
 
-## v0.31 — Share to Tesseract (planned 2026-09-28, mobile)
+## v0.31 — Share to Tesseract (2026-09-28, mobile)
 
-**Nothing here is built.** Planned in `docs/plans/v0.31-share-to-tesseract.md`; decision in
+**Built; partly run on the phone** (an unpaired test build, over ADB; see "On the phone"
+below). Plan: `docs/plans/v0.31-share-to-tesseract.md`; decision:
 ADR-0048. Android only; iOS stays parked, but the spool format is what a Share Extension will
 write to.
 
 Tesseract appears in Android's share sheet. A native sheet (no React Native) slides up over the
 source app with a preview, a comment for links, Save and Cancel. Links, text, images, PDFs,
 videos and audio each become an existing Object Type. By default a headless task sends the item
-to the desktop in seconds; a Settings toggle switches to "wait until I open Tesseract".
+to the desktop in seconds; Settings → "Shared from other apps" switches to "Next open".
 
-- [ ] Spike: headless JS on RN 0.85 bridgeless with expo-router's entry (stop and report if it fails)
-- [ ] `modules/share-intent/` with `ShareActivity` and the `SEND` / `SEND_MULTIPLE` filters in its own manifest
-- [ ] The sheet: preview, link comment, Save / Cancel / Open in Tesseract, dark mode, Switzer
-- [ ] `gen-tokens.ts` writes the sheet's `tokens.xml` (light + night); `tokens:check` covers them
-- [ ] Spool at `share-inbox/<uuid>/`, bytes copied while the URI grant is live, 200 MB cap
-- [ ] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id
-- [ ] Pipeline `decode` stage for shared audio (MediaCodec → 16 kHz mono WAV); WhatsApp `.opus` transcribes
-- [ ] Headless drain-and-sync task; Settings row, default "Send right away"
-- [ ] `tesseract://share/<id>` route for Open in Tesseract
+- [x] Spike: headless JS on RN 0.85 bridgeless with expo-router's entry. **It works** (on the
+      phone, 2026-09-28): with the app killed, Save started React Native with no Activity and
+      the JS task began 1.6 s later; with the process alive, 37 ms later. It found one real bug
+      (below).
+- [x] **Found on the phone and fixed: the task never ended.** JS finished in 32 ms, but the
+      service and its `PARTIAL_WAKE_LOCK` stayed for minutes: RN 0.85 Android registers no
+      `HeadlessJsTaskSupport` module, so JS's `notifyTaskFinished` reaches nothing, and Android
+      froze the process 9 s later, before React Native's 60 s timeout could run. The task now
+      calls `finishShareTask()` in a `finally`, which ends the task on the service's own
+      context and stops the service (`ShareDrainTaskService.finishFromJs`). A `scripts/lib`
+      test pins the call. **Checked on the phone** (rebuilt test APK, 14:40): cold, the task
+      finished and the service stopped 2 ms after the JS ended; warm, 19 ms; `dumpsys power`
+      showed no `HeadlessJsTaskService` wake lock and no `ShareDrainTaskService` afterwards.
+- [x] `modules/share-intent/` with `ShareActivity` and the `SEND` / `SEND_MULTIPLE` filters in
+      its own manifest (merged into the app's with no config plugin; checked on Windows)
+- [x] The sheet (`ShareActivity.kt`, `ShareItem.kt`): preview rows with photo thumbnails, a
+      comment field for links, Save / Cancel / Open in Tesseract, scrim, slide in/out, dark mode,
+      Switzer from the app's own font files, padding for the nav bar and the keyboard
+- [x] `gen-tokens.ts` writes `res/values{,-night}/tesseract_tokens.xml`; `tokens:check` covers
+      them; `androidColor` puts alpha first, as Android reads it
+- [x] Spool at `share-inbox/<uuid>/`, bytes copied while the URI grant is live, 200 MB cap
+      (refused in the sheet, never spooled)
+- [x] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id;
+      `createCapture` takes `createdAt`, so a share is dated when it was shared
+- [x] Pipeline `decode` stage for shared audio (`AudioDecoder.kt`, MediaCodec → 16 kHz mono
+      WAV) and `applyDecodedAudio`; every step label asks `needsWhisper`. Whether a WhatsApp
+      `.opus` actually transcribes is phone-unchecked.
+- [x] Headless drain-and-sync task (`ShareDrainTaskService`, `lib/share-task.ts`, new
+      `index.ts` entry); Settings row, default "Right away"; every sync trigger drains first
+- [x] `tesseract://share/<id>` route: drains, then the Stream (the plan said the detail route;
+      changed, see KNOWN_ISSUES § v0.31)
+- [x] The Stream labels a PDF or video capture ("PDF" / "Video" above the file name)
 - [ ] `mobile_test.md` § v0.31 worked through on the phone
+
+**On the phone** (2026-09-28, Nothing Phone (3a) Pro, Android 16; test build
+`com.v3sper.tesseract.test`, unpaired, driven over ADB with the phone otherwise idle):
+
+- Tesseract is offered for `text/plain`, `image/*`, `application/pdf`, `video/*`, `audio/*`,
+  `application/ogg` and multi-item images and videos; not for `.zip`, `.docx` or multi-item text
+  (`cmd package query-activities`).
+- A link shared cold drew its sheet over X in ~180 ms from process start (94 ms to `onCreate`,
+  84 ms to the first frame); warm, 30–65 ms. Dark, Switzer, cream Save on the warm button, scrim
+  over the app beneath. With the note field focused the sheet sat above the keyboard.
+- Save → headless task → `drain: 1 saved`, cold and warm; the sync then stopped at "not
+  paired", as it must on an unpaired build.
+- A real photo shared from Google Photos (the chooser, not `am start`): file name, 323 KB and a
+  thumbnail the right way up; Save drained it with its attachment; focus went straight back to
+  Photos.
+- "Open in Tesseract" saved without starting the task, opened the app, and the share route
+  drained it (`drain: 1 saved`). The app then showed pairing, as unpaired.
+- Opening the app right after a background run launched normally (no stuck splash).
+- An unreadable URI (`am start` cannot grant MediaStore) showed "Couldn't read this file." in
+  red with Save disabled; Cancel closed the sheet.
+- **Not checked:** anything that needs pairing or Whisper (reaching the desktop, "Next open",
+  the Stream bubbles, a voice note's decode and transcript), multi-item shares, a PDF or video,
+  the 200 MB refusal, light mode and Recents.
+
+**Tests: 23 new jest** (`share-classify.test.ts` 19, plus two `decode` cases each in
+`pipelineStage.test.ts` and `memo-bubble.test.ts`), **11 new bun** (`android-tokens.test.ts`,
+`share-manifest.test.ts`). Breaking the capture date, the path check, the comment order,
+`needsWhisper`, `androidColor`'s alpha move, the manifest (a `*/*`) and the task's finish call
+each turned tests red. **Suite: 1047** (480 cargo / 237 bun / 330 jest), all passing. Typecheck and lint clean (mobile
+lint's 13 warnings are older). The module's Kotlin compiles, and Metro bundles the new entry,
+on Windows; the APK itself only builds in WSL.
+
+**Also:** mobile jest now resolves `@babel/runtime` for `packages/shared` code
+(`moduleDirectories`), because `share-classify.ts` is the first tested file that imports the
+shared package's runtime code rather than its types.

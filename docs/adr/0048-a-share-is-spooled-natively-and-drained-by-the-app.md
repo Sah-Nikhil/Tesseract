@@ -1,6 +1,6 @@
 # 0048 — A share is spooled natively and drained by the app
 
-**Status:** accepted (2026-09-28). Planned for v0.31, not built. Adds to
+**Status:** accepted (2026-09-28). Built in v0.31 (2026-09-28); not yet run on a phone. Adds to
 [ADR-0004](0004-fixed-object-type-enum.md) nothing: every share becomes an existing Object
 Type.
 

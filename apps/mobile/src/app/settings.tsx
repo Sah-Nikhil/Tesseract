@@ -24,6 +24,12 @@ import { countPipelineQueue } from '@/db/queries';
 import { TRANSCRIPTION_QUEUE_KEY } from '@/components/stream/TranscriptionQueueDot';
 import { isPipelineServiceAvailable } from '@modules/pipeline-service';
 import {
+  getShareSyncMode,
+  isShareIntentAvailable,
+  setShareSyncMode,
+  type ShareSyncMode,
+} from '@modules/share-intent';
+import {
   NOTIFICATION_ACCESS_KEY,
   askForNotificationsIfNeeded,
   notificationAccess,
@@ -59,6 +65,41 @@ function AppearanceSection() {
     <Group label="Appearance" className="mb-6">
       <GroupRow>
         <Segmented options={APPEARANCE_OPTIONS} value={preference} onChange={setPreference} />
+      </GroupRow>
+    </Group>
+  );
+}
+
+// v0.31 (ADR-0048, D3): when something shared from another app leaves the phone.
+// "Right away" starts React Native in the background after each share to send it;
+// "Next open" starts nothing and sends it the next time the app runs.
+const SHARE_MODE_OPTIONS: { value: ShareSyncMode; label: string }[] = [
+  { value: 'background', label: 'Right away' },
+  { value: 'wait', label: 'Next open' },
+];
+
+function SharingSection() {
+  const [mode, setMode] = useState<ShareSyncMode>(getShareSyncMode);
+  // The setting lives in the share module (ShareActivity reads it without React
+  // Native), so there is nothing to show on a build or platform without it.
+  if (!isShareIntentAvailable()) return null;
+
+  return (
+    <Group label="Shared from other apps" className="mb-6">
+      <GroupRow>
+        <Text variant="bodyStrong">Send to the desktop</Text>
+        <Text variant="caption" className="mb-2.5 mt-0.5">
+          {mode === 'background'
+            ? 'As soon as you tap Save.'
+            : 'The next time you open Tesseract.'}
+        </Text>
+        <Segmented
+          options={SHARE_MODE_OPTIONS}
+          value={mode}
+          onChange={(next) => {
+            if (setShareSyncMode(next)) setMode(next);
+          }}
+        />
       </GroupRow>
     </Group>
   );
@@ -209,6 +250,8 @@ export default function SettingsScreen() {
 
         {/* v0.30.3: this phone's Disconnect. */}
         <DesktopSection />
+
+        <SharingSection />
 
         <Group label="Voice memo models" className="mb-6">
           {models.map((status) => (
