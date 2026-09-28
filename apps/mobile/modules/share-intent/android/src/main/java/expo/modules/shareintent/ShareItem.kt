@@ -77,20 +77,27 @@ internal class ShareItem private constructor(
       ShareItem(Uuid7.next(), text, subject, null, "", "text/plain", text.length.toLong(), State.READY)
 
     /**
-     * Everything the sending app handed over, as items. Files win over text: an app
-     * that shares a photo often adds a line of text too, and that line is kept in the
-     * photo's spool entry rather than made into a second capture.
+     * Everything the sending app handed over, as items. An `EXTRA_STREAM` file wins over
+     * text: an app that shares a photo often adds a line of text too, and that line is kept
+     * in the photo's spool entry rather than made into a second capture.
+     *
+     * **A ClipData URI is not a file when there is text.** Chrome shares a page as
+     * `text/plain` with the URL in `EXTRA_TEXT` and the page's thumbnail in ClipData, which
+     * is only the preview Android's share sheet draws. Reading ClipData first turned a
+     * shared link into a photo of the site's logo (seen on the phone, 2026-09-28). ClipData
+     * counts only for a share with no text and no `EXTRA_STREAM`.
      */
     fun parse(activity: Activity, intent: Intent?): List<ShareItem> {
       intent ?: return emptyList()
-      val uris = when (intent.action) {
+      val streams = when (intent.action) {
         Intent.ACTION_SEND -> listOfNotNull(streamExtra(intent))
         Intent.ACTION_SEND_MULTIPLE -> streamListExtra(intent)
         else -> return emptyList()
-      }.ifEmpty { clipUris(intent.clipData) }
+      }
+      val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
+      val uris = streams.ifEmpty { if (text.isNullOrEmpty()) clipUris(intent.clipData) else emptyList() }
       if (uris.isNotEmpty()) return uris.distinct().map { fileItem(activity, it, intent.type) }
 
-      val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
       if (text.isNullOrEmpty()) return emptyList()
       return listOf(text(text, intent.getStringExtra(Intent.EXTRA_SUBJECT)))
     }

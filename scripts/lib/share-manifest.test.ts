@@ -68,4 +68,15 @@ describe("v0_31 the headless task ends itself", () => {
     expect(fin).toBeGreaterThan(-1);
     expect(task.indexOf("finishShareTask()", fin)).toBeGreaterThan(fin);
   });
+
+  test("never waits for the sync without a deadline under Android's freeze window", () => {
+    // Measured: with the desktop off, the sync tried three routes, Android froze the
+    // process 9 s in, and the wake lock stayed held for minutes. A bare `await runSync()`
+    // brings that back.
+    expect(task).toContain("withDeadline(runSync(), SHARE_SYNC_DEADLINE_MS)");
+    expect(task).not.toMatch(/await runSync\(\)/);
+    const ms = Number(/SHARE_SYNC_DEADLINE_MS = ([\d_]+)/.exec(task)?.[1]?.replace(/_/g, ""));
+    expect(ms).toBeGreaterThan(0);
+    expect(ms).toBeLessThan(9_000);
+  });
 });

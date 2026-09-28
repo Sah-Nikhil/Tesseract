@@ -19,7 +19,7 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-28: newest phase **v0.31** (share to Tesseract; built, partly run on a phone);
+- As of 2026-09-28: newest phase **v0.31** (share to Tesseract; built, run paired on a test phone);
   newest release **0.14.2** (built locally, not
   tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
   over billing. Newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
@@ -43,20 +43,18 @@ of truth.
   or `docs/records/mobile_test.md` (phone) has been worked through. Add a section there for
   each version. Daily use doesn't count: it only exercises what you happen to use.
 - Current state (details in `WHATS_LEFT.md`, "First: check what's already built"):
-  - The real phone ran release 0.12.3 on 2026-09-24, so the mobile phases up to v0.28 launch
-    and draw. Their checklists (v0.24.5–v0.26, v0.28) are not worked through, and nobody has
-    watched a memo transcribe with the screen off. A 2026-09-25 screenshot showed v0.30.4's
-    composer on the phone, so a newer build is installed now; which release is not recorded.
-  - v0.30.2 and v0.30.3 were checked on test builds of both apps. v0.30.4's only phone
-    evidence is that screenshot (it caught the Send-button square v0.30.10 fixes). v0.30.1,
-    v0.30.6 and v0.30.10 have never been on a phone. v0.31 (the share sheet) ran unpaired on a
-    test build over ADB: the sheet and the headless task work (including the fix for its
-    wake lock); everything that needs pairing or Whisper is unchecked.
-  - Desktop: v0.28 ran end to end on a copy of the real Vault. v0.30, v0.30.4, v0.30.7,
-    v0.30.8 and v0.30.9 were checked only in the browser mock (layout, not behaviour). v0.24.7, v0.24.9, v0.24.11, v0.24.12,
-    v0.24.13 and v0.27 have no check recorded. v0.30.11 (backup sees a USB SSD) was checked
-    by calling the Rust directly on the user's machine and in the browser mock, not in the
-    app.
+  - **2026-09-28 run** (Claude, over ADB and the desktop's debug port): a "Tesseract Test"
+    phone app paired to a TesseractTest desktop (a copy of the real Vault). v0.31 was worked
+    through on the phone (four bugs found and fixed there), and so were most of the phone's
+    v0.26, v0.28, v0.30.1, v0.30.4, v0.30.6 and v0.30.10 lines (a memo did transcribe with the
+    app swiped away), and most desktop sections from v0.30.9 back to v0.1 that a script can
+    reach. Results: the dated run logs at the end of `user_test.md` and `mobile_test.md`; the
+    ~25 bugs found in older phases (none fixed yet): `KNOWN_ISSUES.md` § "2026-09-28 test
+    run: older phases". What a script can't reach (tray, installer, login items, native
+    tooltips, Windows theme, a second device scanning) is still unchecked.
+  - v0.30.2 and v0.30.3 were checked on test builds of both apps earlier.
+  - v0.30.11 (backup sees a USB SSD) was checked by calling the Rust directly on the user's
+    machine and in the browser mock, not in the app.
   - There is no Android emulator in CI, and the phone's database, network and sync code has
     no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
 - **Before touching phone pairing (ADR-0032):** tokens are stored hashed, which protects the
@@ -147,7 +145,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-28: **1047 tests** (480 Rust, 237 bun, 330 jest), all passing. One known
+- Size on 2026-09-28: **1055 tests** (480 Rust, 241 bun, 334 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

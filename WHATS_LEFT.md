@@ -17,7 +17,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
-| **Open bugs** | 3 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off |
+| **Open bugs** | 3 + ~25 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off; plus the 2026-09-28 run's list (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
 ## First: check what's already built
 
@@ -33,8 +33,19 @@ Nothing in the next sections is worth starting before some of this is done.
 - v0.28 (desktop transcription) ran end to end on a copy of the real Vault.
 - v0.30, v0.30.4, v0.30.7, v0.30.8 and v0.30.9 were checked only in the browser mock —
   layout, not behaviour.
+- **2026-09-28:** a test phone app paired to a TesseractTest desktop (a Vault copy), driven
+  over ADB and the WebView's debug port. v0.31 worked through on the phone (four bugs fixed).
+  Phone: most of v0.26 (a memo transcribed with the app swiped away), v0.28, v0.30.1,
+  v0.30.4, v0.30.6, v0.30.10. Desktop: most script-reachable steps of every section from
+  v0.30.9 back to v0.1, including v0.24.7, v0.24.9, v0.24.11, v0.24.13 and v0.27, and
+  v0.30–v0.30.9 in a real (uninstalled) build. Run logs: the end of `user_test.md` and
+  `mobile_test.md`. ~25 older bugs found, none fixed yet: `KNOWN_ISSUES.md` § "2026-09-28
+  test run: older phases". Worth deciding first: a freshly paired phone's folder counts
+  disagree with the desktop's (App Ideas 0 vs 6); a title can't be cleared; "Phone sync off"
+  doesn't cut a connected phone; the Inbox opens on an empty gap; YouTube never previews;
+  the phone's System theme doesn't follow back to dark.
 
-**Never checked:**
+**Never checked** (as of 2026-09-25; the 2026-09-28 run above covers part of this):
 
 - **Phone:** the `mobile_test.md` sections for v0.24, v0.24.4, v0.24.5, v0.24.6, v0.24.8,
   v0.24.10, v0.24.12, v0.25, v0.26, v0.27, v0.28, v0.30.1 and v0.30.4. That is 271 boxes,

@@ -38,10 +38,9 @@ Usage: bun run screens:mobile [-- <options>]
   --keyword-query    Word to type in keyword mode (default "scholarship")
   --semantic-query   Phrase to type in semantic mode (default "funding to study abroad")
   --keep-awake       Leave the screen-on setting changed (default: restore it)
+  --package <id>     The installed app to drive (default com.v3sper.tesseract; a
+                     test build is com.v3sper.tesseract.test)
 `.trim();
-
-const PACKAGE = "com.v3sper.tesseract";
-const ACTIVITY = `${PACKAGE}/.MainActivity`;
 
 // --- argument parsing ------------------------------------------------------
 
@@ -51,6 +50,13 @@ const value = (name: string): string | null => {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null;
 };
+
+// A test build only changes the application id; its classes keep the
+// `com.v3sper.tesseract` namespace, so the Activity is named in full rather than as
+// `.MainActivity`, which would resolve against the test id and name a class that does
+// not exist.
+const PACKAGE = value("package") ?? "com.v3sper.tesseract";
+const ACTIVITY = `${PACKAGE}/com.v3sper.tesseract.MainActivity`;
 
 if (flag("help")) {
   console.log(HELP);
@@ -208,7 +214,9 @@ async function tapFirstRowBelow(y: number) {
 // --- navigation ------------------------------------------------------------
 
 async function deepLink(path: string) {
-  adb(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", `tesseract://${path}`]);
+  // `-p`: with a test build installed beside the real app, both claim `tesseract://`,
+  // and an unaddressed link opens Android's "Open with" chooser instead of a screen.
+  adb(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", `tesseract://${path}`, "-p", PACKAGE]);
   await sleep(1400);
 }
 

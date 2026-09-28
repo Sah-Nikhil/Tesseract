@@ -4822,8 +4822,9 @@ it was not run.
 
 ## v0.31 — Share to Tesseract (2026-09-28, mobile)
 
-**Built; partly run on the phone** (an unpaired test build, over ADB; see "On the phone"
-below). Plan: `docs/plans/v0.31-share-to-tesseract.md`; decision:
+**Built and run on the phone, paired** (a test build over ADB, unpaired first, then paired to
+a test desktop; see "On the phone" and "Paired run" below). Plan:
+`docs/plans/v0.31-share-to-tesseract.md`; decision:
 ADR-0048. Android only; iOS stays parked, but the spool format is what a Share Extension will
 write to.
 
@@ -4857,14 +4858,16 @@ to the desktop in seconds; Settings → "Shared from other apps" switches to "Ne
 - [x] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id;
       `createCapture` takes `createdAt`, so a share is dated when it was shared
 - [x] Pipeline `decode` stage for shared audio (`AudioDecoder.kt`, MediaCodec → 16 kHz mono
-      WAV) and `applyDecodedAudio`; every step label asks `needsWhisper`. Whether a WhatsApp
-      `.opus` actually transcribes is phone-unchecked.
+      WAV) and `applyDecodedAudio`; every step label asks `needsWhisper`. A WhatsApp-style
+      `.opus`, an `.m4a`, an `.mp3` and a 3-minute `.m4a` all decoded and transcribed word
+      for word on the phone (paired run).
 - [x] Headless drain-and-sync task (`ShareDrainTaskService`, `lib/share-task.ts`, new
       `index.ts` entry); Settings row, default "Right away"; every sync trigger drains first
 - [x] `tesseract://share/<id>` route: drains, then the Stream (the plan said the detail route;
       changed, see KNOWN_ISSUES § v0.31)
 - [x] The Stream labels a PDF or video capture ("PDF" / "Video" above the file name)
-- [ ] `mobile_test.md` § v0.31 worked through on the phone
+- [x] `mobile_test.md` § v0.31 worked through on the phone (all but one line: a single photo's
+      "Copying…" state was never caught on screen)
 
 **On the phone** (2026-09-28, Nothing Phone (3a) Pro, Android 16; test build
 `com.v3sper.tesseract.test`, unpaired, driven over ADB with the phone otherwise idle):
@@ -4900,3 +4903,33 @@ on Windows; the APK itself only builds in WSL.
 **Also:** mobile jest now resolves `@babel/runtime` for `packages/shared` code
 (`moduleDirectories`), because `share-classify.ts` is the first tested file that imports the
 shared package's runtime code rather than its types.
+
+**Paired run** (2026-09-28, later the same day): the same test app paired to a TesseractTest
+desktop (a copy of the real Vault, new identity, port 7415), Whisper and Qwen3 on the phone.
+Everything in `mobile_test.md` § v0.31 passed, most of it through real apps (Chrome's Share,
+the system Files app's multi-select), after four fixes, each re-checked on a rebuilt APK:
+
+- [x] **A Chrome share became a "Photo" of the page's thumbnail.** Chrome sends the URL as
+      text plus a `ClipData` thumbnail; `ShareItem.parse` fell back to ClipData whenever there
+      was no `EXTRA_STREAM`. ClipData now counts only when there is no text.
+- [x] **With the desktop off, the headless task held its wake lock for minutes** (frozen
+      mid-sync). The task now waits for its sync at most 6 s (`withDeadline`,
+      `SHARE_SYNC_DEADLINE_MS`), then ends; the share syncs next time. Seen after: task end at
+      6031 ms, no wake lock.
+- [x] **A black strip behind the gesture bar.** `navigationBarColor` alone did nothing; the
+      legacy `Theme.Translucent` parent never set `windowDrawsSystemBarBackgrounds`. The theme
+      and `ShareActivity` now set it; the sheet colour reaches the bottom edge in both themes.
+- [x] **A shared voice note could fail for good as "no longer on this device"** when "Open in
+      Tesseract" started the pipeline while the drain was between inserting the capture and
+      its attachment. The drain now creates the capture unqueued and queues it last
+      (`QUEUE_SHARED_CAPTURE_SQL`). Four notes shared the same way afterwards all queued.
+
+Also seen: 890 ms from Save (app killed) to the desktop; three photos, a PDF, a video, the
+200 MB refusal, light mode, Recents, Next open (dated at share time), Open in Tesseract, and a
+launch mid-task all as specified. A 3-minute memo takes about 8–9 minutes to transcribe on
+this phone and kept going with the app swiped away. **Tests added: 8** (`deadline.test.ts` 4,
+`share-manifest.test.ts` +1, `scripts/lib/share-drain-queue.test.ts` 3), each proven red.
+**Suite: 1055** (480 cargo / 241 bun / 334 jest), all passing; typecheck and lint clean.
+The same run worked through most of the older desktop and phone checklists; results are
+dated run logs at the end of `user_test.md` and `mobile_test.md`, and the bugs found are in
+`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".

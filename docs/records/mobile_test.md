@@ -1892,60 +1892,140 @@ idle. Ticked below only where the whole item was seen; the rest of what was seen
 § v0.31 "On the phone". The headless task's wake-lock fix came after that run; a rebuilt APK
 showed it working the same day (the task and its service end within 20 ms of the JS).
 
+**2026-09-28, second session: paired run.** The same test app, paired to a TesseractTest desktop
+(a copy of the real Vault with a new identity, port 7415) with Whisper and Qwen3 downloaded on
+the phone. Driven over ADB with the user's phone otherwise idle; files were shared through the
+system Files app and a real Chrome page, not `am start`. It found four bugs, each fixed and
+re-checked on a rebuilt APK the same day (`KNOWN_ISSUES.md` § v0.31).
+
 ### The sheet
 
-- [ ] **Share a link from X or Chrome:** "Tesseract" is in the share sheet. Tapping it slides
+- [x] **Share a link from X or Chrome:** "Tesseract" is in the share sheet. Tapping it slides
       a sheet up over X within a moment, with the scrim over X. It says "Save to Tesseract",
       "Link", and one row with the site's host and the shared text.
-- [ ] **Type a note in "Add a note", tap Save:** a toast "Saved to Tesseract", the sheet slides
-      away, and you are still in X.
-- [ ] **Cancel, Back, and a tap on the scrim** each close the sheet and save nothing (the Stream
-      gains nothing when you next open the app).
+      *(Chrome's toolbar Share. The first build showed "Photo: <n>.png" instead, the page's
+      thumbnail from ClipData; fixed, then "Link · rust-lang.org · https://rust-lang.org/learn/".)*
+- [x] **Type a note in "Add a note", tap Save:** a toast "Saved to Tesseract", the sheet slides
+      away, and you are still in X. *(Chrome kept focus; the desktop had the bookmark with the
+      note as its comment 3 s later.)*
+- [x] **Cancel, Back, and a tap on the scrim** each close the sheet and save nothing (the Stream
+      gains nothing when you next open the app). *(Cancel from Chrome returns to Chrome.)*
 - [x] **Share plain text** (a WhatsApp message, long-press → Share): the row shows its first
       line; there is no "Add a note" field. *(2026-09-28, via `am start`: "Note", no field.)*
 - [ ] **Share one photo from the gallery:** the row shows "Copying…", then a thumbnail the right
       way up and its size. Save only becomes available when the copy is done.
-- [ ] **Share three photos at once:** "3 photos", three rows, and three captures in the Stream,
-      in the order shared.
-- [ ] **Share a PDF from Gmail or Files**, and **a video**: each saves; the Stream bubble says
-      "PDF" / "Video" above the file name.
-- [ ] **Share a file over 200 MB:** its row says "Too large: … The limit is 200 MB." in red and
-      Save stays off for it (on its own, Save stays off entirely).
+- [x] **Share three photos at once:** "3 photos", three rows, and three captures in the Stream,
+      in the order shared. *(System Files, multi-select; pushed with 3 attachments in 2.7 s.)*
+- [x] **Share a PDF from Gmail or Files**, and **a video**: each saves; the Stream bubble says
+      "PDF" / "Video" above the file name. *(From Files.)*
+- [x] **Share a file over 200 MB:** its row says "Too large: … The limit is 200 MB." in red and
+      Save stays off for it (on its own, Save stays off entirely). *(210 MiB: "Too large: 220 MB.
+      The limit is 200 MB."; Save and Open in Tesseract both off.)*
 - [x] **Share a .docx or a .zip:** Tesseract is not in the share sheet at all. *(2026-09-28,
       `cmd package query-activities`: offered for the six registered types, not for zip/docx.)*
-- [ ] **Dark mode on the phone:** the sheet is dark, in the app's palette (cream Save text on a
+- [x] **Dark mode on the phone:** the sheet is dark, in the app's palette (cream Save text on a
       dark warm button, not stock Android green or blue). **Light mode:** light.
+      *(Light via `cmd uimode night no`, restored after.)*
+- [x] **The strip behind the gesture bar is the sheet's colour, not black.** *(Added 2026-09-28:
+      it was black in both themes. The first fix, `navigationBarColor` alone, did nothing; the
+      second, drawing the window's own bar backgrounds, works: sampled #23211F dark, #FFFFFF
+      light, to the bottom pixel.)*
 - [x] **The text is Switzer**, not Roboto (compare the "a" and "g" with the app). *(2026-09-28,
       screenshots beside the app's pairing screen.)*
 - [x] **Type in "Add a note" with the keyboard up:** the sheet sits above the keyboard; nothing
       is hidden behind it. *(2026-09-28.)*
-- [ ] **Nothing new appears in Recents** after a share, and Back from X after a share does not
-      land in Tesseract.
+- [x] **Nothing new appears in Recents** after a share, and Back from X after a share does not
+      land in Tesseract. *(The task carries FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS.)*
 
 ### Sending
 
-- [ ] **Settings → Shared from other apps** shows "Right away" selected on a fresh install.
-- [ ] **Right away, desktop awake, app swiped away:** share a link. Within a few seconds it is
+- [x] **Settings → Shared from other apps** shows "Right away" selected on a fresh install.
+      *(Caption "As soon as you tap Save.")*
+- [x] **Right away, desktop awake, app swiped away:** share a link. Within a few seconds it is
       on the desktop's board, without opening the phone app. (ADB: logcat shows `task: start`,
-      `drain: 1 saved`, `task: sync pushed 1`.)
-- [ ] **Right away, desktop off:** share a link, then open the app later with the desktop on:
-      the link is in the Stream and reaches the desktop.
-- [ ] **Next open:** switch the setting, share a link with the app closed. The desktop does
+      `drain: 1 saved`, `task: sync pushed 1`.) *(890 ms end to end, service stopped after.)*
+- [x] **Right away, desktop off:** share a link, then open the app later with the desktop on:
+      the link is in the Stream and reaches the desktop. *(It arrives once. The first build held
+      its wake lock 2½ minutes+ doing it, frozen mid-sync; the fixed build ends the task at 6 s:
+      "sync still running after 6000 ms; ending the task anyway", no wake lock left.)*
+- [x] **Next open:** switch the setting, share a link with the app closed. The desktop does
       not get it. Open the app: the link is in the Stream (dated when you shared it, not when you
-      opened the app) and reaches the desktop.
-- [ ] **Open in Tesseract:** the app opens on the Stream with the share as the newest capture.
-- [ ] **Open the app right after a "Right away" share** (the background task may still be
+      opened the app) and reaches the desktop. *(No task starts on Save; created_at = share
+      time.)*
+- [x] **Open in Tesseract:** the app opens on the Stream with the share as the newest capture.
+- [x] **Open the app right after a "Right away" share** (the background task may still be
       running): it launches normally, no stuck splash, and the share is there once, not twice.
-- [ ] **Unpaired phone** (a fresh test install): Save still works, and the share waits.
+      *(Opened 0.3 s after Save: once in the Stream, once on the desktop.)*
+- [x] **Unpaired phone** (a fresh test install): Save still works, and the share waits.
+      *(Shares made before pairing all pushed after it.)*
 
 ### A shared voice note
 
-- [ ] **Share a WhatsApp voice note** (long-press it → Share → Tesseract): the row says
-      "AUDIO", its size, "transcribed after saving".
-- [ ] **Open the app:** the memo is in the Stream with a player, shows "Transcribing…", and a
+- [x] **Share a WhatsApp voice note** (long-press it → Share → Tesseract): the row says
+      "AUDIO", its size, "transcribed after saving". *(A WhatsApp-style
+      `PTT-20260928-WA0001.opus` shared from Files, not from WhatsApp itself: "Voice note · AUDIO
+      · 22 KB · transcribed after saving".)*
+- [x] **Open the app:** the memo is in the Stream with a player, shows "Transcribing…", and a
       transcript appears; the length shows next to the mic icon; the desktop gets the memo with
-      its audio and transcript.
-- [ ] **An .m4a or .mp3 from Files** transcribes the same way.
-- [ ] **Delete the shared audio file before it transcribes** (hard to arrange; skip if you
+      its audio and transcript. *(Windows TTS speech; the transcript was word for word. The
+      desktop keeps the original `.ogg`.)*
+- [x] **An .m4a or .mp3 from Files** transcribes the same way. *(Both 44.1 kHz stereo, shared
+      together. On the first build the m4a failed at once: see the next line.)*
+- [x] **Delete the shared audio file before it transcribes** (hard to arrange; skip if you
       can't): the queue shows "The shared audio file is no longer on this device." and offers
-      no Retry.
+      no Retry. *(Not arranged on purpose. A race produced the message on a file that was still
+      there: the pipeline read the memo between its capture and its attachment. Fixed; four
+      notes shared the same way all queued. The Stream bubble did offer "Tap to retry" for it,
+      and the retry transcribed it.)*
+- [x] **Four voice notes shared at once (a 3-minute one first):** "4 voice notes", all queued,
+      the queue screen lists them in share order, and with the app swiped away from Recents all
+      four transcribe and reach the desktop with titles. *(Added 2026-09-28. The 3-minute note
+      took about 8–9 minutes on this phone.)*
+
+## Run log, 2026-09-28: older phases on the paired test phone
+
+Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
+branch, OTA off) on the Nothing Phone (3a) Pro, Android 16, paired to the TesseractTest
+desktop, Whisper and Qwen3 downloaded on the phone. Speech came from Windows TTS clips shared
+through the system Files app. **PASS** means the step behaved as written; bugs are in
+`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+
+- **v0.30.10** Send is a round cream disc with a round glow (pixels sampled outward: the same
+  value straight out and on the diagonal), in dark with one line and with four lines, and a
+  round dark disc in light mode; nothing square at any corner: PASS for steps 1–3.
+- **v0.30.6** After the desktop's Sync pass the memos show the desktop's tags with no draft
+  dots: PASS (step 3). The phone drafted first in every case seen, so steps 1–2's "desktop
+  title arrives first" never happened; Airplane mode (4) and a failed drafting step (5): not
+  run.
+- **v0.30.4** Composer: the four controls centre within 0.5 px (2132.5/2132.5/2133/2132.5,
+  were 2147/2147/2133/2140), and with four lines the field grows while camera, gallery and
+  Send stay on its bottom line: PASS. Back button and Settings gear are 84×85 px: PASS.
+  Settings: model rows, captions, the quiet Delete, Download with a progress caption, Stop,
+  the Wi-Fi-only refusal with "Download anyway", Queue, About, Diagnostics, the one-row
+  Desktop: PASS. The empty queue screen and "Run now" while memos wait: PASS. A network
+  switch mid-download shows a raw native error. Search's idle empty state and the long-title
+  memo: not run.
+- **v0.30.1** Queue rows render their title, duration, status, time and ⋯ with gaps and an
+  inset handle; Notes and Search results sit in inset cards; the memo screen has its gap
+  above "Transcript": PASS. The in-flight row reads "Transcription…", not "Transcribing…".
+- **v0.28** A memo synced from the desktop with no transcript and no queue entry reads "No
+  transcript", and the queue agrees; transcribed and failed memos are unchanged: PASS.
+- **v0.26** §1: four memos transcribed with the app swiped away from Recents and reached the
+  desktop with titles: PASS. §2: the process, service and notification survived the swipe
+  on this phone. §3: the header dot opens the queue (via a sheet), order matches the Stream,
+  Move to top works, a long-press drag reorders, the dot is gone when the queue is empty:
+  PASS. §5: after the drain, no notification, no wake lock, no service: PASS. The notification
+  while working: "Transcribing · Transcribing a voice memo · 3 more queued", silent: PASS.
+  §4 (forcing a failure by deleting a model mid-queue): not run.
+- **Theme (v0.15.1)** With Appearance on System, the running app follows the phone to light
+  but not back to dark until restarted (reproduced twice).
+- **Diagnostics** Every transcription costs at least ~55 s here (a 3-second clip took 55 s,
+  "0.04× realtime"); every drafting step is flagged "<think> LEAKED" by a check that matches
+  Qwen3's empty think tags.
+- **`bun run screens:mobile -- --package com.v3sper.tesseract.test`**: 15 screens, 0 failed.
+- **v0.25** Semantic search on the phone: "funding to study abroad" finds "DAAD Germany
+  scholarship for masters" (no word in common): PASS.
+- **v0.24.8** Browse's folders are a two-column grid of drawn folders with type chips and an
+  "empty" chip: PASS for the look. **v0.20.2 FAIL**: the counts disagree with the desktop's
+  (App Ideas 0 vs 6, HackerHut 5 vs 13, Tesseract 7 vs 16, Unfiled 46 vs 34; only folders
+  made that day match), after several desktop Syncs.

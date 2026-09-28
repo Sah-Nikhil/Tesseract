@@ -13,6 +13,7 @@ import { groupTypeCounts } from './collectionCounts';
 import {
   APPLY_MOLD_SQL,
   DRAFT_SUPERSEDED,
+  QUEUE_SHARED_CAPTURE_SQL,
   SUPERSEDE_DRAFTS_SQL,
   SYNCED_TAG_NAMES_COL,
   parseSyncedTagNames,
@@ -742,6 +743,12 @@ export async function applyDecodedAudio(db: DB, id: string, wavPath: string, dur
       'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
     [wavPath, Math.round(durationMs), id],
   );
+}
+
+/** v0.31: puts a shared voice note in the pipeline queue once its audio is attached
+ * (`QUEUE_SHARED_CAPTURE_SQL` says why not before). */
+export async function queueSharedCapture(db: DB, id: string, stage: string): Promise<void> {
+  await db.execute(QUEUE_SHARED_CAPTURE_SQL, [stage, id]);
 }
 
 /** D3 step 2 (mold, D4): draft title/summary/tags, `ai_enriched_by='mobile_draft'`,

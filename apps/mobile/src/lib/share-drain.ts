@@ -5,7 +5,7 @@ import { listSpoolEntries, removeSpoolEntry, shareLog, sweepSpool } from '@modul
 
 import { describeFailure } from '@/ai/pipelineStage';
 import { getDb } from '@/db';
-import { createCapture, createLocalAttachment, getObject, listAttachmentsForObject } from '@/db/queries';
+import { createCapture, createLocalAttachment, getObject, listAttachmentsForObject, queueSharedCapture } from '@/db/queries';
 import { uuidv7 } from '@/lib/uuid';
 
 import { parseSpoolEntry, planShare, type SharePlan } from './share-classify';
@@ -80,6 +80,8 @@ async function drainOnce(): Promise<DrainResult> {
 
 async function applyPlan(db: DB, plan: SharePlan): Promise<void> {
   if (!(await getObject(db, plan.id))) {
+    // Unqueued even when it is a voice note: queued now, the pipeline could reach it
+    // before its audio exists and fail it for good (`QUEUE_SHARED_CAPTURE_SQL`).
     await createCapture(db, {
       id: plan.id,
       type: plan.type,
@@ -87,7 +89,6 @@ async function applyPlan(db: DB, plan: SharePlan): Promise<void> {
       content: plan.content,
       comment: plan.comment,
       createdAt: plan.createdAt,
-      pendingPipeline: plan.pendingPipeline ?? undefined,
     });
   }
   if (plan.attachment && (await listAttachmentsForObject(db, plan.id)).length === 0) {
@@ -99,6 +100,7 @@ async function applyPlan(db: DB, plan: SharePlan): Promise<void> {
       mimeType: plan.attachment.mime,
     });
   }
+  if (plan.pendingPipeline) await queueSharedCapture(db, plan.id, plan.pendingPipeline);
 }
 
 /** The destination is named after the Object, so a drain killed between the move and

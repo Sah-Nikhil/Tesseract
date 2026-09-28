@@ -2811,3 +2811,117 @@ sentence.*
 - [ ] **A Vault on the USB SSD** (a copy of the Vault on `E:`, opened in a test build): the
       row says "Only the drive holding your Vault is connected." and offers no "Back up now".
       With a second USB drive plugged in, only that one is offered.
+
+## Run log, 2026-09-28: the checklists above, on a TesseractTest desktop
+
+Run by Claude at the user's request, newest phase first, as far as a script could reach. The
+desktop was a `tauri build --no-bundle` exe (`TesseractTest`, own identifier, never installed,
+port 7415) on a copy of the real Vault with a new Vault id; its AI folder was a set of NTFS
+hard links (`D:\TesseractTest-ai`), so nothing could touch the real one. The window was driven
+over the WebView's debug port: clicks, keys, `contextmenu`/`dblclick` events, and synthetic
+`paste` events carrying their own `DataTransfer`, so the OS clipboard was never read or
+written. Results were read from the DOM and from the test Vault's SQLite. A phone ("Tesseract
+Test", paired over Tailscale) supplied the two-device steps. The real Tesseract was never
+touched.
+
+**PASS** means the step behaved as written, **FAIL** that it didn't; *not run* says why. Every
+bug found is in `KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+
+- **v0.30.9** The tooltip bubble on a rail icon and on the sync pill, following the theme:
+  PASS. Native tooltips and Alt-Tab: not run (they need the real mouse).
+- **v0.30.8** Every confirm is the in-app dialog (Inbox, Notes, Custom Canvas, Empty Trash,
+  Delete forever, delete a model, Disconnect); Cancel, Escape and a click outside keep
+  things; focus starts on Cancel; dark in dark mode; no native window appeared (counted with
+  UI Automation): PASS. The "select a card, press Delete" step asks for a shortcut that
+  doesn't exist.
+- **v0.30.7** The readable-zoom setting, re-framing on resize, the pill's drag and no
+  animation, a Custom Canvas framed with no pill: PASS. **FAIL**: the real Inbox opens on the
+  empty gap between the boxes and the phone captures.
+- **v0.30.4** Row labels toggle their switches, the startup switch dependency, the Phone sync
+  hint, rebind + the reset counter, focused Notes rows, `bun run tour`: PASS.
+- **v0.30.3** Every other confirmation stops on Cancel: PASS.
+- **v0.30** Retry failed jobs, the failed-jobs toast and its Open, the amber badge, the work
+  pill, Sync's toast agreeing with the pill, the empty feed naming failures: PASS. **FAIL**: a
+  trashed Object's pending job reads "in progress" forever. The hidden-window OS notification
+  couldn't be judged (an uninstalled exe has no AppUserModelID).
+- **v0.28** A memo with no audio is never queued; engine missing → "the transcription engine
+  is not installed…"; model missing → "the transcription model is not downloaded…"; three
+  attempts, then failed, with toast, Background work entry and badge; Retry keeps the reason;
+  success clears it; a 44.1 kHz stereo memo transcribed word for word and got a title: PASS.
+  **FAIL**: a tone-only memo became "*phone rings*" instead of "no speech found".
+- **v0.27** The phone pill: placement, still through pan and zoom, beside the Inspector, absent
+  on a Custom Canvas, blue then green one second after a phone capture, Sync now reaching the
+  phone in 0.74 s, disabled with "Open the app on the phone to reach it." once the app closed,
+  the Settings row using the same words, the popover's settings link: PASS. **FAIL**: with
+  Phone sync switched off, the connected phone kept syncing and the popover kept saying
+  "connected". Not run: revoking every device, the error path (needs the phone off
+  Tailscale), the hour-long "synced Xh ago".
+- **v0.26** An untitled, untranscribed memo is "Voice memo" on its card and in its view;
+  titled memos keep their titles: PASS. The Timeline row says "voice memo" (lowercase).
+- **v0.24.13** The titlebar shows the bare mark: PASS. The titlebar did not follow the app's
+  Light/Dark setting (it follows Windows mode on this machine).
+- **v0.24.12** The favicon is the mark: PASS. Tray, taskbar, Start tile: not run.
+- **v0.24.11** Redirects (BBC 302, Wikipedia 301) get titles and thumbnails; 127.0.0.1 and
+  127.0.0.1.nip.io are refused with the right reason; the nested switch's disabled state; the
+  opt-in round trip; drawings save and reopen: PASS. **FAIL**: a YouTube link never previews
+  (the 64 KB read cap). The Bookmark dialog accepts a URL with no scheme.
+- **v0.24.9 / v0.24.7** Every box contains its cards; the box menu; flipping near the bottom;
+  Tidy up; Lock/Unlock with Sync leaving a locked box alone; a box drag carries its cards:
+  PASS. **FAIL**: Ctrl+Z after a box move leaves the frame drawn where it was dropped.
+- **Search restyle, v0.24.3, "Search shows its results again"** The reported "Searching…" hang
+  is gone; tag-only matches are found on both surfaces; the order is stable; a specific
+  phrase gives a short list; history works by keyboard; Board/List: PASS. **FAIL**: arriving
+  with a query opens Recent searches over the results; ✕ keeps the old results; gibberish
+  returns 21 results.
+- **Alt rebind** Alt+1…6, Ctrl+, and Ctrl+K; Ctrl+Q accepted, Ctrl+W and Alt+F4 refused; reset
+  back to Alt+N; Alt+2 inside the editor types nothing: PASS.
+- **Context menu placement** Menus flip up, left, and both at the window's edges: PASS.
+- **v0.21** The pairing code appears only on demand, counts down from 1:59 and removes itself;
+  the local-Wi-Fi switch moves the listener (on: 0.0.0.0, 401 on the LAN address; off: no
+  connection): PASS. Steps that need a phone to scan: not run.
+- **v0.20.6** Tag-from-Collection wording, Add tag, Never for these, a filing stamping the
+  box's name: PASS. **FAIL**: Sync adds a second card for the same Collection.
+- **v0.20.5** The Inspector's amber "Background work failed" block with the reason: PASS.
+- **v0.20.4** New notes overlap nothing: PASS. They stack in a column and aren't in frame.
+- **v0.20 Quick Open** Landing, drawn folders and chips, add and remove from both menus,
+  appending, drag to the front, order and dense ranks surviving a relaunch, closing up after
+  a removal: PASS.
+- **Tailwind phases** Hovering the active rail or Settings item changes nothing, inactive ones
+  highlight, the Inbox stays lit inside a Custom Canvas: PASS.
+- **Inspector redesign** The Pinning row in all three states, pin glyph propagation,
+  double-click rename, a rename surviving a preview refetch, per-section empty states: PASS.
+  **FAIL**: clearing a title and saving does nothing.
+- **v0.19.8** Every arrival re-fits (to the readable 60%), the Inspector re-centres an
+  untouched view, creating a card doesn't move the view: PASS.
+- **v0.19.7** Close to tray keeps the process and the server; a second launch reuses the
+  window: PASS. Tray menu, login items, installer: not run.
+- **v0.19.6** Sync put Goal Setting and Power Rangers in one box ("Discipline Goals"), the
+  step 3 warning sign.
+- **v0.19.5** No orphaned model servers after forced restarts; the embedder takes another port
+  when 51737 is held: PASS. Killing `llama-server` mid-Sync didn't fail the pass, so the error
+  path wasn't reached; the next Sync worked.
+- **v0.18.4 / v0.19 / v0.19.1 / v0.19.4** Dragging out shrinks the box with "Removed from box ·
+  Sync manages it again"; dropping back snaps into the grid; the corner never moves; trash
+  and undo; "Pin in place (keep this spot)" / "Un-pin (let the box arrange it)"; four across;
+  "Filed here by you…"; "Tag added" / "Tag removed · won't be suggested again": PASS.
+- **v0.18.3** Paste de-duplication, near-misses, `?page=2`, a remark updating the comment and
+  its undo, the Timeline's "Link already in the Inbox" with View, the Bookmark dialog still
+  creating a card: PASS.
+- **v0.18.1 / v0.18.2** A bare URL, a URL with words (kept as the comment), words on both
+  sides, a trailing dot, prose, a schemeless domain and two links each land as the right
+  type: PASS.
+- **v0.18** Memo View opens in the app with summary and transcript; the phone's Opus audio
+  plays; Back stops it: PASS.
+- **v0.17** Create, open, breadcrumb, a note on the canvas, nesting with the Canvas button
+  disabled at the depth cap, a trash dialog naming its 2 items: PASS.
+- **v0.16** Ctrl+N from the Board, Ctrl+Shift+B/L/N, Ctrl+/, no navigation under a dialog, an
+  image pasted on Settings ("Pasted image to Inbox" + View), undo scoped to its screen, the
+  Keyboard pane refusing Ctrl+K (it names "Open search"), Ctrl+C and a bare letter, Escape
+  cancelling, the locked Paste row: PASS.
+- **v0.16.1** Rename from the card, pre-filled: PASS. **FAIL**: "Leave it empty to fall back to
+  the AI-generated title" doesn't (the same bug as the Inspector).
+- **v0.1–v0.12** A title derived from the first line; `[[` inserting a wikilink and a
+  `manual_wikilink` relationship: PASS. **FAIL** (v0.9): the same query run twice in a row
+  appears twice in Recent searches. § v0.8.5's "back-date, relaunch → purged" no longer holds
+  (the purge is a daily job). Not run: seeded-topic Sync quality (v0.4/v0.5/v0.7), the API
+  smoke test, backup, moving the AI folder, the theme passes.

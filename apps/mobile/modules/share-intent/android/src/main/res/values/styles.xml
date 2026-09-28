@@ -6,6 +6,9 @@
 <resources>
   <style name="TesseractShareTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
     <item name="android:windowAnimationStyle">@null</item>
+    <!-- The legacy Translucent parent leaves this off, and without it Android paints the
+         gesture bar's strip black over the sheet whatever navigationBarColor says. -->
+    <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:windowBackground">@android:color/transparent</item>

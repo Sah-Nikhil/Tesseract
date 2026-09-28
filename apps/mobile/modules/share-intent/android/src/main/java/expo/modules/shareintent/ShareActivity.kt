@@ -24,6 +24,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
@@ -99,6 +100,16 @@ class ShareActivity : Activity() {
 
     ui = Colors(this)
     WindowCompat.setDecorFitsSystemWindows(window, false)
+    // The gesture bar's strip is the sheet's colour, never black: on the phone it drew a
+    // black band under the white sheet in light mode (2026-09-28). The colour only applies
+    // while the window draws its own bar backgrounds, which the legacy Translucent theme
+    // leaves off (so the first fix, the colour alone, still showed black). Where Android
+    // enforces edge to edge the colour does nothing and the sheet itself fills the strip
+    // (the insets listener pads it).
+    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    @Suppress("DEPRECATION")
+    window.navigationBarColor = ui.surface
+    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = !night
 
