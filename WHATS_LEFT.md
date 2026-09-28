@@ -2,10 +2,10 @@
 
 Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
 2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Release and phase status updated 2026-09-26 (phase v0.30.10, `8c5d3ae`); line references not
-re-checked then. Newest release **0.14.1**, tagged and built locally but not published: GitHub
-has refused every Actions job since 2026-09-25 12:15 UTC over billing, CI included. Newest
-published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
+Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`); line
+references not re-checked then. Newest release **0.14.2**, built locally, not tagged or
+published. 0.14.1 is tagged but not published: GitHub has refused every Actions job since
+2026-09-25 12:15 UTC over billing, CI included. Newest published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
 so it can be re-checked quickly. Delete a row when it's done.
 
 ## Summary
@@ -13,7 +13,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Planned, not started** | 5 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29 |
+| **Planned, not started** | 6 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29, v0.31 |
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
@@ -74,6 +74,7 @@ Daily use doesn't count as checking.
 | **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
 | **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
 | **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
+| **v0.31** share to Tesseract from other apps (Android) | `docs/plans/v0.31-share-to-tesseract.md` | 0048 | No `apps/mobile/modules/share-intent/`; `AndroidManifest.xml` has no `android.intent.action.SEND`; no `share-inbox` in `apps/mobile/src`. |
 
 - **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
 - v0.17.1 also delivers the connector arrows v0.6 postponed.
@@ -148,9 +149,10 @@ Leave them.
 
 Releases: 0.12.0 = v0.28, 0.12.1 = v0.28.1, 0.12.2 = v0.28.2, 0.12.3 = v0.28.3, 0.12.4 = v0.30
 and v0.30.1, 0.13.1 = v0.30.2, v0.30.3 and v0.30.4, **0.14.0 = v0.30.5–v0.30.7, 0.14.1 =
-v0.30.8–v0.30.10**. Published: 0.12.0, 0.12.1, 0.13.1 and 0.14.0. 0.12.2–0.12.4 were local cuts,
+v0.30.8–v0.30.10, 0.14.2 = v0.30.11**. Published: 0.12.0, 0.12.1, 0.13.1 and 0.14.0. 0.12.2–0.12.4 were local cuts,
 so the updater took an installed 0.12.1 straight to 0.13.1. 0.14.1 is tagged and built locally
-only; its CI run was refused over GitHub billing. v0.30.5 is CI-only and ships in no app build.
+only; its CI run was refused over GitHub billing. 0.14.2 is built locally only, with no tag.
+v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only and ships in no app build.
 
 | Phase | Checked | Not checked |
 |---|---|---|
@@ -169,9 +171,9 @@ only; its CI run was refused over GitHub billing. v0.30.5 is CI-only and ships i
 | **v0.30.8** in-app "Are you sure?" | 4 visual specs in the browser mock (dark, light, Custom Canvas, from a Radix menu); 6 tests, proven failing. | Everything in the installed app: no Windows box on any of the nine confirms, the theme switch, the keyboard in WebView2. |
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
-| **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In no release yet. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
+| **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In the local 0.14.2. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
 
 ## ADR numbers
 
-44 written (0001–0047). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0048.**
+45 written (0001–0048). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
+never reuse them. **Next free: 0049.**

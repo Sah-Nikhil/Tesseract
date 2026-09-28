@@ -57,7 +57,11 @@ Pop-Location
 Remove-Item Env:\TAURI_SIGNING_PRIVATE_KEY, Env:\TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 if ($desktopExit -ne 0) { Fail "release:desktop exited $desktopExit" }
 
-$nsisDir = Join-Path $Root "apps\desktop\src-tauri\target\release\bundle\nsis"
+# v0.30.12: Cargo builds into CARGO_TARGET_DIR when it is set (relative to src-tauri,
+# where Tauri runs Cargo). Same rule as nsisBundleDir in scripts/lib/release-utils.ts.
+$srcTauri = Join-Path $Root "apps\desktop\src-tauri"
+$targetDir = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $srcTauri) } else { Join-Path $srcTauri "target" }
+$nsisDir = Join-Path $targetDir "release\bundle\nsis"
 # Match $Version exactly. The bundle dir keeps every locally-built release, and a
 # "-First 1" pick sorts alphabetically — it would happily pair this release's
 # installer with an OLDER release's signature, which the updater then rejects.

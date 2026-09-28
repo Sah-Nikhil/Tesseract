@@ -7,7 +7,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT, runInherit, preflight, writeChecksum, loadSigningEnv } from "./lib/release-utils";
+import { ROOT, runInherit, preflight, writeChecksum, loadSigningEnv, nsisBundleDir } from "./lib/release-utils";
 
 const skipPreflight = process.argv.includes("--skip-preflight");
 
@@ -52,7 +52,7 @@ if (buildCode !== 0) {
 const tauriConf = JSON.parse(readFileSync(join(ROOT, "apps/desktop/src-tauri/tauri.conf.json"), "utf-8"));
 const version = tauriConf.version as string;
 
-const nsisDir = join(ROOT, "apps/desktop/src-tauri/target/release/bundle/nsis");
+const nsisDir = nsisBundleDir();
 // Match this build's version explicitly: the bundle dir accumulates every release
 // ever built locally, and a bare "exactly one *-setup.exe" check both fails on the
 // second local release and could copy an older installer if it sorted first.

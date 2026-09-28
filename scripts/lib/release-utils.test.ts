@@ -1,9 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-import { BUMP_COMMIT_FILES, parseReleaseArgs, writeChecksum } from "./release-utils";
+import { BUMP_COMMIT_FILES, ROOT, nsisBundleDir, parseReleaseArgs, writeChecksum } from "./release-utils";
+
+describe("v0_30_12 nsisBundleDir", () => {
+  const nsis = (target: string) => join(target, "release", "bundle", "nsis");
+
+  test("v0_30_12 with no CARGO_TARGET_DIR the installer is under src-tauri/target", () => {
+    expect(nsisBundleDir({})).toBe(nsis(join(ROOT, "apps/desktop/src-tauri/target")));
+  });
+
+  test("v0_30_12 an absolute CARGO_TARGET_DIR is where the installer is", () => {
+    const elsewhere = resolve(tmpdir(), "cargo-target");
+    expect(nsisBundleDir({ CARGO_TARGET_DIR: elsewhere })).toBe(nsis(elsewhere));
+  });
+
+  test("v0_30_12 a relative CARGO_TARGET_DIR counts from src-tauri", () => {
+    expect(nsisBundleDir({ CARGO_TARGET_DIR: "../../../build" })).toBe(nsis(join(ROOT, "build")));
+  });
+});
 
 describe("v0_27 parseReleaseArgs", () => {
   test("v0_27 --local builds here and may skip preflight or debug-sign", () => {

@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -200,6 +200,19 @@ export function writeChecksum(artefactPath: string, sumsPath: string, artefactNa
   const digest = createHash("sha256").update(readFileSync(artefactPath)).digest("hex");
   writeFileSync(sumsPath, `${digest}  ${artefactName}\n`);
   return digest;
+}
+
+/**
+ * v0.30.12: where `tauri build` leaves the NSIS installer and its `.sig`. Cargo builds
+ * into `CARGO_TARGET_DIR` when it is set, and a relative one counts from `src-tauri`,
+ * where Tauri runs Cargo. This machine sets it for the user (`D:\cargo-target`), so
+ * 0.14.2's installer was built there while this path still said `src-tauri/target`,
+ * and the release stopped after a good build. CI sets nothing and builds in `target`.
+ */
+export function nsisBundleDir(env: Record<string, string | undefined> = process.env): string {
+  const srcTauri = join(ROOT, "apps/desktop/src-tauri");
+  const target = env.CARGO_TARGET_DIR ? resolve(srcTauri, env.CARGO_TARGET_DIR) : join(srcTauri, "target");
+  return join(target, "release", "bundle", "nsis");
 }
 
 /**

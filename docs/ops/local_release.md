@@ -323,6 +323,7 @@ op-sqlite's Node fallback.
 | `node not found` in WSL | `source ~/env.sh` first. Ubuntu's `.bashrc` returns early for non-interactive shells, so scripted calls don't inherit PATH. |
 | Desktop app never offers an update | `latest.json` missing from the release, or its `url` doesn't match the uploaded asset name. |
 | `bun run bump` refuses | The new versionCode isn't greater than the current one. Versions must only ascend. |
+| "Expected Tesseract_<ver>_x64-setup.exe in ...\src-tauri\target\..." after a good build | `CARGO_TARGET_DIR` is set, so Cargo built elsewhere (`D:\cargo-target` on the main machine). The scripts read it since v0.30.12; for a by-hand copy (§2), look in `$env:CARGO_TARGET_DIR\release\bundle\nsis`. |
 
 ## See also
 

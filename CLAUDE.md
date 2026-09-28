@@ -19,16 +19,16 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-28: newest phase **v0.30.11**; newest release **0.14.1** (tagged and built
-  locally, but GitHub refused to start its CI run over billing, so it is not published);
-  newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
-  v0.29.
+- As of 2026-09-28: newest phase **v0.30.12**; newest release **0.14.2** (built locally, not
+  tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
+  over billing. Newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
+  v0.29, v0.31.
 
 **Two version numbers — don't mix them up.**
 
-- **Phase number** (v0.30.11, also called the *working-tree version*): a step in the build
+- **Phase number** (v0.30.12, also called the *working-tree version*): a step in the build
   plan. Used by `ROADMAP.md`, `docs/plans/` and `docs/records/`.
-- **Release number** (0.14.1): what ships. Lives in `apps/desktop/package.json`,
+- **Release number** (0.14.2): what ships. Lives in `apps/desktop/package.json`,
   `tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json` and `releases/`, and
   changes only through `bun run bump`.
 - They are unrelated: release 0.9.0 contains phase v0.25. **Never `bun run bump` to a phase
@@ -79,9 +79,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 44 written, numbered 0001–0047. **0021, 0033 and 0034 are reserved** for unbuilt work
+- ADRs: 45 written, numbered 0001–0048. **0021, 0033 and 0034 are reserved** for unbuilt work
   (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0048.** One-line summaries of every ADR:
+  reuse or renumber them. **Next free number: 0049.** One-line summaries of every ADR:
   `docs/digest/decisions.md`.
 
 ## Rules for working here
@@ -144,7 +144,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-28: **1010 tests** (480 Rust, 223 bun, 307 jest), all passing. One known
+- Size on 2026-09-28: **1013 tests** (480 Rust, 226 bun, 307 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

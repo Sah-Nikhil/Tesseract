@@ -4801,3 +4801,43 @@ Vault`) against `E:\`, true for a Vault on `E:`; and a stamp of `2026-09-28T05-5
 `list_removable_drives()` returned `E:\` "Extreme SSD". The Vault-drive hint was read off the
 browser mock. **Not run in the app:** the picker, "Back up now", the refusal and the
 snapshot list on that drive.
+
+## v0.30.12 — The local release finds its installer (2026-09-28, repo)
+
+Cutting 0.14.2 locally: preflight passed (1010/1010), `tauri build` made and signed the
+installer, and then `release-desktop.ts` stopped with "Expected Tesseract_0.14.2_x64-setup.exe
+in ...\src-tauri\target\release\bundle\nsis". This machine now sets `CARGO_TARGET_DIR`
+(`D:\cargo-target`) for the user, so Cargo built there. Both local scripts hardcoded
+`src-tauri\target`. The Android half never started.
+
+- [x] **`nsisBundleDir()`** (`scripts/lib/release-utils.ts`) reads `CARGO_TARGET_DIR`, an
+      absolute one as is and a relative one from `src-tauri` (where Tauri runs Cargo), and
+      falls back to `src-tauri/target`. `release-desktop.ts` uses it; `local-release.ps1`
+      spells the same rule in PowerShell. `release.yml` is unchanged: CI sets nothing.
+
+**Tests: 3 new bun** (`scripts/lib/release-utils.test.ts`, `v0_30_12`): no variable, an
+absolute one, a relative one. Hardcoding `src-tauri/target` again turns two red. **Suite:
+1013** (480 cargo / **226 bun** / 307 jest). `local-release.ps1` parses and keeps its BOM;
+it was not run.
+
+## v0.31 — Share to Tesseract (planned 2026-09-28, mobile)
+
+**Nothing here is built.** Planned in `docs/plans/v0.31-share-to-tesseract.md`; decision in
+ADR-0048. Android only; iOS stays parked, but the spool format is what a Share Extension will
+write to.
+
+Tesseract appears in Android's share sheet. A native sheet (no React Native) slides up over the
+source app with a preview, a comment for links, Save and Cancel. Links, text, images, PDFs,
+videos and audio each become an existing Object Type. By default a headless task sends the item
+to the desktop in seconds; a Settings toggle switches to "wait until I open Tesseract".
+
+- [ ] Spike: headless JS on RN 0.85 bridgeless with expo-router's entry (stop and report if it fails)
+- [ ] `modules/share-intent/` with `ShareActivity` and the `SEND` / `SEND_MULTIPLE` filters in its own manifest
+- [ ] The sheet: preview, link comment, Save / Cancel / Open in Tesseract, dark mode, Switzer
+- [ ] `gen-tokens.ts` writes the sheet's `tokens.xml` (light + night); `tokens:check` covers them
+- [ ] Spool at `share-inbox/<uuid>/`, bytes copied while the URI grant is live, 200 MB cap
+- [ ] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id
+- [ ] Pipeline `decode` stage for shared audio (MediaCodec → 16 kHz mono WAV); WhatsApp `.opus` transcribes
+- [ ] Headless drain-and-sync task; Settings row, default "Send right away"
+- [ ] `tesseract://share/<id>` route for Open in Tesseract
+- [ ] `mobile_test.md` § v0.31 worked through on the phone
