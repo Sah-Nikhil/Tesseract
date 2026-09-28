@@ -4741,3 +4741,63 @@ warnings are older, none in these files).
 **Verification** is `mobile_test.md` § v0.30.10. **Nothing has run on a phone.** The glow is
 also brighter than before: elevation drew the colour at Android's faint shadow alphas, and
 `boxShadow` draws it at the alpha given. Tune the numbers on the device.
+
+## v0.30.11 — Backup sees a USB SSD (2026-09-28, desktop)
+
+The user's screenshot: Settings → Backup said "No external drive connected." with a SanDisk
+Extreme SSD plugged in over USB. `list_removable_drives` kept only volumes where `sysinfo`'s
+`is_removable()` is true, and on Windows that is only `GetDriveTypeW == DRIVE_REMOVABLE`
+(sysinfo 0.32.1, `windows/disk.rs:241`): USB sticks and card readers. A USB SSD or hard drive
+reports `DRIVE_FIXED`, like an internal disk. So the drive ADR-0009 was written for, "the
+external SSD", has never appeared in the picker, and "Back up now" was unreachable for it.
+
+- [x] **A volume also counts when its disk sits on an external bus** (`backup.rs`,
+      `on_external_bus`): USB, FireWire, SD or MMC, read with `IOCTL_STORAGE_QUERY_PROPERTY`
+      on `\\.\E:`. Opening the volume with no access rights needs no admin. Folder mount
+      points and anything that won't answer are skipped. Internal NVMe and SATA drives stay
+      out, so the internal `D:` data drive doesn't show.
+- [x] The `windows` crate gains the `Win32_Security`, `Win32_Storage_FileSystem`,
+      `Win32_System_IO` and `Win32_System_Ioctl` features (same 0.61 copy Tauri already
+      builds).
+- [ ] **Not changed: a Thunderbolt NVMe enclosure** reports `BusTypeNvme`, the same as an
+      internal SSD, so it still won't show. Telling them apart needs the removal policy, not
+      the bus.
+- [x] **A drive on the Vault's own disk is never a backup target.** A backup there is lost
+      with the Vault. The user's choice (2026-09-28): refuse it in Rust, not only in the UI.
+      `DriveInfo.holdsVault` (`holds_vault`) is true when the drive has the Vault's letter, or
+      another letter on the same physical disk (`IOCTL_STORAGE_GET_DEVICE_NUMBER`), so `E:`
+      and `F:` on one USB SSD count as one. The Vault's path is resolved through junctions
+      first; a network share is never matched and never touches the network (it cost 10 s
+      per call before `letter_holding` checked for a letter first). Settings leaves such a
+      drive out of the picker; if it was the only one, the row says "Only the drive holding
+      your Vault is connected." `backup_now` refuses it whatever calls it.
+- [x] **Snapshot names show as dates.** `chrono_stamp` wrote `yyyy-MM-dd-HHmm` (UTC) while
+      Settings' `fmtSnapshot` parsed only `YYYY-MM-DDTHH-MM-SS`, so every row showed its raw
+      UTC name. Rust now writes `YYYY-MM-DDTHH-MM-SS` (`stamp_from_ms`), so two backups in
+      one minute no longer share a folder. The parser moved to `lib/backup.ts` and reads
+      both shapes, because snapshots already on a drive keep their old names. Pruning still
+      sorts them right: on the same day `-` sorts before `T`, and every old name is older.
+- [x] Found on the way: the drive picker kept a drive selected after it was unplugged. It
+      now falls back to the first drive offered.
+
+**Tests: 5 new cargo** (`backup.rs`, `v0_30_11_`): the system drive answers the real bus
+IOCTL with a non-external bus; which bus numbers count; the real disk-number IOCTL answers
+and a Vault on a drive is held by it, a network share by none; another partition of the
+Vault's disk counts; and the snapshot stamp. Changing the bus device path to `\\.\C:\`, the
+disk-number IOCTL code, `same_disk`'s `||` to `&&`, or the stamp back to the old shape each
+turns its test red. **4 new bun** (`lib/backup.test.ts`); dropping the old-shape fallback
+turns two red. **4 new visual specs** (`tests/visual/backup.spec.ts`, no screenshots): dates
+in both shapes, the Vault's drive alone, the Vault's drive beside another, and no drive. The
+mock gained an old-shape snapshot and `holdsVault`. **Suite: 1010** (**480 cargo** / **223
+bun** / 307 jest), all passing. Clippy, typecheck and lint clean (mobile lint's 13 warnings
+are older). The 9 `settings.spec.ts` screenshot comparisons fail on this machine against
+local reference images from before v0.30 (the Keyboard diff still shows "Appearance" and
+"Job queue"); regenerate them with `--update-snapshots`.
+
+**Verification** is `user_test.md` § v0.30.11. A throwaway test on the user's machine
+(removed after) printed `E:\` on bus 7 (USB) and `C:\`, `D:\` on bus 17 (NVMe); disk numbers
+0, 1 and 2 for `C:`, `D:`, `E:`; `holds_vault` false for the real Vault (`D:\Tesseract
+Vault`) against `E:\`, true for a Vault on `E:`; and a stamp of `2026-09-28T05-50-15`.
+`list_removable_drives()` returned `E:\` "Extreme SSD". The Vault-drive hint was read off the
+browser mock. **Not run in the app:** the picker, "Back up now", the refusal and the
+snapshot list on that drive.

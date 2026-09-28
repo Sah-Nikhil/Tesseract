@@ -767,6 +767,7 @@ export const DRIVES = [
     name: "BACKUP",
     totalSpace: 512_110_190_592,
     availableSpace: 291_035_119_616,
+    holdsVault: false,
   },
 ];
 
@@ -785,6 +786,12 @@ export const SNAPSHOTS = [
     name: "2026-09-12T22-05-00",
     path: "E:/tesseract-backups/2026-09-12T22-05-00",
     sizeBytes: 406_847_488,
+  },
+  // v0.30.11: named the way `backup.rs` did before; it must show as a date too.
+  {
+    name: "2026-09-11-2205",
+    path: "E:/tesseract-backups/2026-09-11-2205",
+    sizeBytes: 402_653_184,
   },
 ];
 

@@ -169,6 +169,7 @@ only; its CI run was refused over GitHub billing. v0.30.5 is CI-only and ships i
 | **v0.30.8** in-app "Are you sure?" | 4 visual specs in the browser mock (dark, light, Custom Canvas, from a Radix menu); 6 tests, proven failing. | Everything in the installed app: no Windows box on any of the nine confirms, the theme switch, the keyboard in WebView2. |
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
+| **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In no release yet. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
 
 ## ADR numbers
 

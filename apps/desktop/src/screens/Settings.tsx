@@ -64,6 +64,7 @@ import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirm";
+import { fmtSnapshot } from "../lib/backup";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
 
@@ -1307,19 +1308,6 @@ function PhoneSyncSection() {
 
 // --- Backup ---------------------------------------------------------------------
 
-// `backup.rs`'s `chrono_stamp` names a snapshot `YYYY-MM-DDTHH-MM-SS` in UTC. Shown
-// as a local date and time; anything that doesn't match (a folder copied in by hand)
-// is shown as it is.
-function fmtSnapshot(name: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})$/.exec(name);
-  if (!m) return name;
-  const [, y, mo, d, h, mi, s] = m.map(Number);
-  return new Date(Date.UTC(y, mo - 1, d, h, mi, s)).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
 function BackupSection() {
   const drives = useQuery({ queryKey: ["removableDrives"], queryFn: api.listRemovableDrives, refetchInterval: 5000 });
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
@@ -1328,7 +1316,10 @@ function BackupSection() {
   const [busy, setBusy] = useState(false);
   const [retentionDraft, setRetentionDraft] = useState<string>("");
 
-  const drive = selectedDrive || drives.data?.[0]?.mountPoint || "";
+  // v0.30.11: a drive on the Vault's own disk is never offered. The selection falls
+  // back to the first drive when the chosen one is unplugged.
+  const usable = drives.data?.filter((d) => !d.holdsVault) ?? [];
+  const drive = (usable.find((d) => d.mountPoint === selectedDrive) ?? usable[0])?.mountPoint ?? "";
   const snapshots = useQuery({
     queryKey: ["snapshots", drive],
     queryFn: () => api.listSnapshots(drive),
@@ -1370,8 +1361,15 @@ function BackupSection() {
     <>
       <PageHeader title="Backup" />
       <SettingsGroup>
-        {!drives.data?.length ? (
-          <SettingRow label="Drive" hint="No external drive connected." />
+        {!usable.length ? (
+          <SettingRow
+            label="Drive"
+            hint={
+              drives.data?.length
+                ? "Only the drive holding your Vault is connected."
+                : "No external drive connected."
+            }
+          />
         ) : (
           <SettingRow
             label="Drive"
@@ -1382,7 +1380,7 @@ function BackupSection() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {drives.data.map((d) => (
+                    {usable.map((d) => (
                       <SelectItem key={d.mountPoint} value={d.mountPoint}>
                         {d.name || d.mountPoint} ({d.mountPoint})
                       </SelectItem>

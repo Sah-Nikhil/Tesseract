@@ -19,24 +19,213 @@ pub struct DriveInfo {
     pub name: String,
     pub total_space: u64,
     pub available_space: u64,
+    /// v0.30.11: on the same physical disk as the Vault. A backup there would be
+    /// lost with the Vault, so Settings leaves it out of the picker and `backup_now`
+    /// refuses it.
+    pub holds_vault: bool,
 }
 
 /// D10: every currently-connected removable volume — the Settings drive picker's
-/// source list (and, indirectly, `poll_removable_drives`'s "is this new?" check).
+/// source list.
 #[tauri::command]
-pub fn list_removable_drives() -> Vec<DriveInfo> {
+pub fn list_removable_drives(state: State<AppState>) -> Vec<DriveInfo> {
+    let vault = state.vault.lock().unwrap().clone();
+    let mut drives = external_drives();
+    if let Some(vault) = vault {
+        for d in &mut drives {
+            d.holds_vault = holds_vault(&vault, Path::new(&d.mount_point));
+        }
+    }
+    drives
+}
+
+/// v0.30.11: `sysinfo`'s `is_removable` is only Windows' `DRIVE_REMOVABLE` (USB
+/// sticks, card readers). A USB SSD or hard drive reports `DRIVE_FIXED`, so the
+/// external SSD ADR-0009 is about never appeared. The bus the disk sits on decides
+/// it too (`on_external_bus`).
+fn external_drives() -> Vec<DriveInfo> {
     let disks = sysinfo::Disks::new_with_refreshed_list();
     disks
         .list()
         .iter()
-        .filter(|d| d.is_removable())
+        .filter(|d| d.is_removable() || on_external_bus(d.mount_point()))
         .map(|d| DriveInfo {
             mount_point: d.mount_point().to_string_lossy().to_string(),
             name: d.name().to_string_lossy().to_string(),
             total_space: d.total_space(),
             available_space: d.available_space(),
+            holds_vault: false,
         })
         .collect()
+}
+
+/// v0.30.11: whether `drive` (a mount point, `E:\`) is on the same physical disk as
+/// the Vault. Another partition of the Vault's disk counts too: `E:` and `F:` on
+/// one USB SSD fail together.
+fn holds_vault(vault: &Path, drive: &Path) -> bool {
+    let (Some(v), Some(d)) = (letter_holding(vault), root_letter(drive)) else {
+        return false; // a network share, or a folder mount point
+    };
+    same_disk(v, d, disk_of(v), disk_of(d))
+}
+
+/// Which physical disk a volume is on: Windows' `(DeviceType, DeviceNumber)`.
+type DiskId = (u32, u32);
+
+/// The same letter is the same disk. Different letters are the same disk only when
+/// both disk numbers are known and equal; an unknown one (a volume spanning disks)
+/// doesn't count as a match.
+fn same_disk(a: char, b: char, disk_a: Option<DiskId>, disk_b: Option<DiskId>) -> bool {
+    a == b || matches!((disk_a, disk_b), (Some(x), Some(y)) if x == y)
+}
+
+/// `E:\` → `E`. A folder mount point (`C:\mnt\usb`) is not a drive root, and asking
+/// `C:` about it would describe the wrong disk, so it gets `None`.
+fn root_letter(mount_point: &Path) -> Option<char> {
+    if mount_point.parent().is_some() {
+        return None;
+    }
+    prefix_letter(mount_point)
+}
+
+/// The letter of the drive a path lives on, after resolving junctions and symlinks,
+/// so a Vault reached through a link is placed on the disk it is really on.
+fn letter_holding(path: &Path) -> Option<char> {
+    // A network share has no letter. Checking first keeps `canonicalize` from
+    // waiting on the network (10 s for an unreachable server).
+    prefix_letter(path)?;
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    prefix_letter(&real)
+}
+
+fn prefix_letter(path: &Path) -> Option<char> {
+    use std::path::{Component, Prefix};
+    match path.components().next()? {
+        Component::Prefix(p) => match p.kind() {
+            Prefix::Disk(l) | Prefix::VerbatimDisk(l) => Some((l as char).to_ascii_uppercase()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn on_external_bus(mount_point: &Path) -> bool {
+    root_letter(mount_point).and_then(bus_type_of).is_some_and(is_external_bus)
+}
+
+#[cfg(not(windows))]
+fn on_external_bus(_mount_point: &Path) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn disk_of(letter: char) -> Option<DiskId> {
+    use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+    let volume = Volume::open(letter)?;
+    // SAFETY: `STORAGE_DEVICE_NUMBER` is three `u32`s; all-zero is valid.
+    let n: STORAGE_DEVICE_NUMBER = unsafe { volume.query::<(), _>(IOCTL_STORAGE_GET_DEVICE_NUMBER, None)? };
+    Some((n.DeviceType, n.DeviceNumber))
+}
+
+#[cfg(not(windows))]
+fn disk_of(_letter: char) -> Option<DiskId> {
+    None
+}
+
+/// USB, FireWire, SD and MMC: the buses of a drive you plug in and carry away.
+/// A Thunderbolt NVMe enclosure reports `BusTypeNvme`, the same as an internal SSD,
+/// so it still doesn't count.
+#[cfg(windows)]
+fn is_external_bus(bus: i32) -> bool {
+    use windows::Win32::Storage::FileSystem::{BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb};
+    [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].iter().any(|b| b.0 == bus)
+}
+
+/// The bus a volume's disk is attached through (Windows' `STORAGE_BUS_TYPE`), or
+/// `None` when the volume can't be asked.
+#[cfg(windows)]
+fn bus_type_of(letter: char) -> Option<i32> {
+    use windows::Win32::System::Ioctl::{
+        PropertyStandardQuery, StorageDeviceProperty, IOCTL_STORAGE_QUERY_PROPERTY,
+        STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+    };
+
+    // The descriptor is followed by the vendor and product strings. Room for them
+    // keeps drivers that won't truncate from failing the call.
+    #[repr(C)]
+    struct Reply {
+        desc: STORAGE_DEVICE_DESCRIPTOR,
+        _strings: [u8; 1024],
+    }
+
+    let volume = Volume::open(letter)?;
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceProperty,
+        QueryType: PropertyStandardQuery,
+        ..Default::default()
+    };
+    // SAFETY: `Reply` is integers, `bool`s and byte arrays; all-zero is valid.
+    let reply: Reply = unsafe { volume.query(IOCTL_STORAGE_QUERY_PROPERTY, Some(&query))? };
+    Some(reply.desc.BusType.0)
+}
+
+/// A volume opened by its letter (`\\.\E:`) with no access rights: enough for the
+/// storage queries, and needs no admin. Closed on drop.
+#[cfg(windows)]
+struct Volume(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Volume {
+    fn open(letter: char) -> Option<Self> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        let device: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain(Some(0)).collect();
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(device.as_ptr()),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
+        }
+        .ok()?;
+        Some(Self(handle))
+    }
+
+    /// One `DeviceIoControl` round trip. The reply starts zeroed, so fields a short
+    /// reply doesn't reach read as 0.
+    ///
+    /// Safety: `T` must be plain `repr(C)` data for which all-zero bytes are valid.
+    unsafe fn query<I, T>(&self, code: u32, input: Option<&I>) -> Option<T> {
+        use windows::Win32::System::IO::DeviceIoControl;
+        let mut reply: T = std::mem::zeroed();
+        let mut returned = 0u32; // required when there's no OVERLAPPED
+        DeviceIoControl(
+            self.0,
+            code,
+            input.map(|i| i as *const I as *const std::ffi::c_void),
+            input.map_or(0, |_| std::mem::size_of::<I>() as u32),
+            Some(&mut reply as *mut T as *mut std::ffi::c_void),
+            std::mem::size_of::<T>() as u32,
+            Some(&mut returned),
+            None,
+        )
+        .ok()?;
+        Some(reply)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Volume {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+    }
 }
 
 /// D10: called every 5s from the existing background loop in `lib.rs`. Emits a
@@ -46,7 +235,7 @@ pub fn list_removable_drives() -> Vec<DriveInfo> {
 pub fn poll_removable_drives(app: &AppHandle) {
     let state = app.state::<AppState>();
     let current: std::collections::HashSet<String> =
-        list_removable_drives().into_iter().map(|d| d.mount_point).collect();
+        external_drives().into_iter().map(|d| d.mount_point).collect();
     let mut known = state.known_removable.lock().unwrap();
     let new_drives: Vec<&String> = current.difference(&known).collect();
     if !new_drives.is_empty() {
@@ -126,13 +315,19 @@ it was taken.
    hash of each credential is stored, never the credential itself.
 ";
 
-/// D9: `TesseractBackups/<yyyy-MM-dd-HHmm>/` — DB via `rusqlite::backup` (online-
+/// D9: `TesseractBackups/<YYYY-MM-DDTHH-MM-SS>/` — DB via `rusqlite::backup` (online-
 /// consistent), then `attachments/`, then a redacted `config.json`, then `RESTORE.md`.
 /// Prunes beyond `backup_retention` (oldest-first) at the end.
 #[tauri::command]
 pub fn backup_now(app: AppHandle, state: State<AppState>, target_drive: String) -> Result<BackupSummary, String> {
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     let cfg = crate::vault::read_config(&app).ok_or("vault not initialized")?;
+
+    // v0.30.11: Settings already hides this drive; this is the guard that holds
+    // whatever calls the command.
+    if holds_vault(&vault, Path::new(&target_drive)) {
+        return Err("that drive holds the Vault, and a backup on the same disk would be lost with it".into());
+    }
 
     let stamp = chrono_stamp();
     let snapshot_dir = PathBuf::from(&target_drive).join(FOLDER).join(&stamp);
@@ -208,17 +403,27 @@ fn prune_snapshots(target_drive: &str, retention: u32) -> Result<usize, String> 
 }
 
 fn chrono_stamp() -> String {
-    // No chrono dependency needed — format the same `now_ms()` this codebase already
-    // uses everywhere else into `yyyy-MM-dd-HHmm`, UTC (matches every other
-    // timestamp in this schema, which are all UTC millis).
-    let ms = crate::commands::objects::now_ms();
-    let secs = ms / 1000;
+    stamp_from_ms(crate::commands::objects::now_ms())
+}
+
+/// No chrono dependency needed — format the same `now_ms()` this codebase already
+/// uses everywhere else, UTC (matches every other timestamp in this schema, which
+/// are all UTC millis).
+///
+/// v0.30.11: `YYYY-MM-DDTHH-MM-SS`, the shape Settings' `parseSnapshotName`
+/// (`lib/backup.ts`) reads. Until then it was `yyyy-MM-dd-HHmm`, which Settings never
+/// parsed, and two backups in one minute landed in the same folder. Old snapshots
+/// keep their names and still sort correctly for pruning: on the same day, `-`
+/// sorts before `T`, and every old name predates every new one.
+fn stamp_from_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);
     let time_of_day = secs.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
     let hh = time_of_day / 3600;
     let mm = (time_of_day % 3600) / 60;
-    format!("{y:04}-{m:02}-{d:02}-{hh:02}{mm:02}")
+    let ss = time_of_day % 60;
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}-{mm:02}-{ss:02}")
 }
 
 /// Howard Hinnant's `civil_from_days` — days-since-epoch to (year, month, day),
@@ -266,5 +471,68 @@ mod tests {
         assert!(names.contains(&"2026-01-04-0000".to_string()));
         assert!(names.contains(&"2026-01-03-0000".to_string()));
         assert!(!names.contains(&"2026-01-01-0000".to_string()), "the two oldest should be pruned");
+    }
+
+    #[cfg(windows)]
+    fn system_letter() -> char {
+        std::env::var("SystemDrive").ok().and_then(|d| d.chars().next()).unwrap_or('C')
+    }
+
+    /// Calls the real IOCTL, so it fails if the device path or the query is wrong
+    /// (`bus_type_of` would return `None`). The system drive is never on USB, on this
+    /// machine or on CI's.
+    #[cfg(windows)]
+    #[test]
+    fn v0_30_11_system_drive_answers_with_an_internal_bus() {
+        let bus = bus_type_of(system_letter()).expect("the system drive should report its bus type");
+        assert_ne!(bus, 0, "BusTypeUnknown means the reply was empty");
+        assert!(!is_external_bus(bus), "the system drive (bus {bus}) must not count as external");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn v0_30_11_usb_and_card_buses_count_as_external() {
+        // USB, 1394, SD, MMC count; ATA, SAS, SATA, NVMe and Virtual don't.
+        for bus in [7, 4, 12, 13] {
+            assert!(is_external_bus(bus), "bus {bus} should count as external");
+        }
+        for bus in [3, 10, 11, 17, 14] {
+            assert!(!is_external_bus(bus), "bus {bus} should not count as external");
+        }
+        assert_eq!(root_letter(Path::new(r"e:\")), Some('E'));
+        assert_eq!(root_letter(Path::new(r"C:\mounts\data")), None, "a folder mount point isn't asked");
+    }
+
+    /// Real IOCTL again: fails if the disk-number query is wrong.
+    #[cfg(windows)]
+    #[test]
+    fn v0_30_11_a_vault_on_a_drive_is_held_by_that_drive() {
+        let letter = system_letter();
+        let root = PathBuf::from(format!("{letter}:\\"));
+        assert!(disk_of(letter).is_some(), "the system drive should report its disk number");
+
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| format!("{letter}:\\Windows"));
+        assert!(holds_vault(Path::new(&windir), &root), "a Vault on the system drive is held by it");
+        assert!(
+            !holds_vault(Path::new(r"\\server\share\Vault"), &root),
+            "a Vault on a network share is on no local drive"
+        );
+    }
+
+    #[test]
+    fn v0_30_11_another_partition_of_the_vaults_disk_counts() {
+        let usb = Some((7, 2));
+        assert!(same_disk('E', 'E', None, None), "the same letter, even with no disk number");
+        assert!(same_disk('E', 'F', usb, usb), "two partitions of one disk");
+        assert!(!same_disk('E', 'F', usb, Some((7, 3))), "two disks");
+        assert!(!same_disk('E', 'F', None, None), "unknown disks don't match");
+        assert!(!same_disk('E', 'F', usb, None));
+    }
+
+    #[test]
+    fn v0_30_11_snapshot_names_are_what_settings_parses() {
+        // `lib/backup.test.ts` parses these same strings. Change both together.
+        assert_eq!(stamp_from_ms(0), "1970-01-01T00-00-00");
+        assert_eq!(stamp_from_ms(1_790_587_845_000), "2026-09-28T09-30-45");
     }
 }

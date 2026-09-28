@@ -673,6 +673,8 @@ export interface DriveInfo {
   name: string;
   totalSpace: number;
   availableSpace: number;
+  /** v0.30.11: on the Vault's own disk. Not offered; `backup_now` refuses it. */
+  holdsVault: boolean;
 }
 
 export const listRemovableDrives = () => invoke<DriveInfo[]>("list_removable_drives");

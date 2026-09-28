@@ -19,14 +19,14 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-26: newest phase **v0.30.10**; newest release **0.14.1** (tagged and built
+- As of 2026-09-28: newest phase **v0.30.11**; newest release **0.14.1** (tagged and built
   locally, but GitHub refused to start its CI run over billing, so it is not published);
   newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
   v0.29.
 
 **Two version numbers — don't mix them up.**
 
-- **Phase number** (v0.30.10, also called the *working-tree version*): a step in the build
+- **Phase number** (v0.30.11, also called the *working-tree version*): a step in the build
   plan. Used by `ROADMAP.md`, `docs/plans/` and `docs/records/`.
 - **Release number** (0.14.1): what ships. Lives in `apps/desktop/package.json`,
   `tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json` and `releases/`, and
@@ -51,7 +51,9 @@ of truth.
     v0.30.6 and v0.30.10 have never been on a phone.
   - Desktop: v0.28 ran end to end on a copy of the real Vault. v0.30, v0.30.4, v0.30.7,
     v0.30.8 and v0.30.9 were checked only in the browser mock (layout, not behaviour). v0.24.7, v0.24.9, v0.24.11, v0.24.12,
-    v0.24.13 and v0.27 have no check recorded.
+    v0.24.13 and v0.27 have no check recorded. v0.30.11 (backup sees a USB SSD) was checked
+    by calling the Rust directly on the user's machine and in the browser mock, not in the
+    app.
   - There is no Android emulator in CI, and the phone's database, network and sync code has
     no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
 - **Before touching phone pairing (ADR-0032):** tokens are stored hashed, which protects the
@@ -142,7 +144,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-26: **1001 tests** (475 Rust, 219 bun, 307 jest), all passing. One known
+- Size on 2026-09-28: **1010 tests** (480 Rust, 223 bun, 307 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

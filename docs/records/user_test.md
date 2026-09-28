@@ -2785,3 +2785,29 @@ sentence.*
 - [ ] **Pan the Inbox with the wheel while a tooltip is up:** it disappears and doesn't come
       back until the mouse moves to something else.
 - [ ] **Alt+Tab away with a tooltip up and come back:** no tooltip left floating.
+
+## v0.30.11 — Backup sees a USB SSD (desktop)
+
+> **Run 1, 2026-09-28 (by Claude), Rust and the browser mock only:** a throwaway test called
+> `list_removable_drives()` on the user's machine with the SanDisk Extreme SSD plugged in and
+> got `E:\` "Extreme SSD" back; `C:\` and `D:\` (NVMe) were left out. `holds_vault` said no
+> for the real Vault on `D:` and yes for a Vault on `E:`. The mock showed "Only the drive
+> holding your Vault is connected." and old and new snapshot names as dates
+> (`tests/visual/backup.spec.ts`). **Nothing below has run in the app.**
+
+- [ ] **Plug in the USB SSD, open Settings → Backup: the Drive row shows a picker naming
+      "Extreme SSD (E:\)"** and a "Back up now" button, not "No external drive connected."
+- [ ] **The internal `D:` drive is not in the picker.**
+- [ ] **Back up now: a toast says "Backed up to E:\."** and `E:\TesseractBackups\` holds a
+      new folder named like `2026-09-28T09-30-45` (UTC) with `tesseract.db`, `attachments\`,
+      `config.json` and `RESTORE.md`.
+- [ ] **The snapshot table lists it as a local date and time** ("Sep 28, 2026, 3:00 PM"),
+      never as `2026-09-28T09-30-45`. Any older snapshot named like `2026-09-20-1430` shows as
+      a date too.
+- [ ] **Back up twice within a minute: two folders, not one.**
+- [ ] **Unplug the SSD: within about 5 seconds the row goes back to "No external drive
+      connected."** Plug it back in: the picker returns without reopening Settings.
+- [ ] **A USB stick** (if one is handy) still shows, as before.
+- [ ] **A Vault on the USB SSD** (a copy of the Vault on `E:`, opened in a test build): the
+      row says "Only the drive holding your Vault is connected." and offers no "Back up now".
+      With a second USB drive plugged in, only that one is offered.

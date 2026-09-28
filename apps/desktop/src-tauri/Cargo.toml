@@ -111,9 +111,21 @@ tauri-plugin-notification = "2"
 # v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`
 # reads `SystemUsesLightTheme` to pick between them, then blocks a thread on
 # `RegNotifyChangeKeyValue` to swap when it changes. Both are plain Win32 registry
-# calls; nothing else in this crate needs the `windows` crate.
+# calls.
+#
+# v0.30.11: `backup.rs` asks a volume which bus its disk is on
+# (`IOCTL_STORAGE_QUERY_PROPERTY`), because a USB SSD reports itself as a fixed
+# drive. That needs the Storage, IO, Ioctl and Security (for `CreateFileW`'s
+# signature) features.
 #
 # Pinned to the same major Tauri already depends on (0.61 is in Cargo.lock via
 # tauri's own tree) so the two share one compiled copy rather than each building
 # their own.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Registry",
+] }
