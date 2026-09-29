@@ -150,6 +150,9 @@ export const getCustomCanvas = (objectId: string) =>
 // Writes `objects.title` AND `canvases.name` in one transaction — they must not diverge.
 export const renameCustomCanvas = (objectId: string, name: string) =>
   invoke<void>("rename_custom_canvas", { objectId, name });
+/** v0.31.1: the Custom Canvas Object owning a canvas; `null` for the Inbox or a trashed host. */
+export const canvasHostObject = (canvasId: string) =>
+  invoke<string | null>("canvas_host_object", { canvasId });
 
 // D5: previews are derived live and never stored (a cached raster would need
 // invalidating on every child edit). Keyed by HOST OBJECT id — the Inbox only ever

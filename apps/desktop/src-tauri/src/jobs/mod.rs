@@ -206,14 +206,14 @@ pub fn flatten_markdown(content: &str) -> String {
 /// includes its attachments' extracted_text, per ADR-0001 — inline images make the
 /// parent Note findable). None ⇒ nothing to embed in the text slot.
 pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<String>> {
-    let row: Option<(String, Option<String>, Option<String>, String)> = conn
+    let row: Option<(String, Option<String>, Option<String>, String, Option<String>)> = conn
         .query_row(
-            "SELECT type, title, content, content_format FROM objects WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT type, title, content, content_format, ai_title FROM objects WHERE id = ?1 AND deleted_at IS NULL",
             [object_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((type_, title, content, content_format)) = row else {
+    let Some((type_, title, content, content_format, ai_title)) = row else {
         return Ok(None);
     };
     let t = title.as_deref().unwrap_or("").trim().to_string();
@@ -240,7 +240,16 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
                 .collect();
             format!("{t}\n{body}\n{}", extra.join("\n"))
         }
-        "bookmark" | "website" => format!("{t} {}", content.as_deref().unwrap_or("").trim()),
+        // v0.31.1: the name the card shows — the user's title, else the page title the
+        // link preview wrote to `ai_title`. With `title` alone, every bookmark nobody
+        // renamed was embedded from its bare URL, so three YouTube links and bbc.co.uk
+        // sat together in the vector space: Sync boxed "Goal Setting and Discipline"
+        // with "Power Rangers", and they were the nearest results for gibberish.
+        // (Bookmarks get no `title_summary`, so `ai_title` here is always the page's.)
+        "bookmark" | "website" => {
+            let name = if t.is_empty() { ai_title.as_deref().unwrap_or("").trim() } else { t.as_str() };
+            format!("{name} {}", content.as_deref().unwrap_or("").trim())
+        }
         // v0.19.5: a Voice Memo's `content` is the phone-written **Tiptap JSON**
         // transcript (v0.18), not plain text — embedding it raw fed the model
         // `{"type":"doc","content":[{"type":"paragraph"...` and buried the words in
@@ -390,6 +399,30 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
     {
         insert_job(conn, object_id, "title_summary")?;
     }
+    Ok(())
+}
+
+/// Write a generated title and summary.
+///
+/// v0.31.1: a **voice memo** the phone hasn't drafted yet (`ai_enriched_by` NULL) is
+/// marked `'desktop'` and its `synced_at` bumped. The phone pushes a transcript before it
+/// drafts, so the desktop often titles a memo first — and with the mark left NULL, the
+/// phone's later draft replaced the desktop's title (the upsert and the phone's
+/// `DRAFT_SUPERSEDED` both yield only to `'desktop'`), and without the bump the phone
+/// never pulled the desktop's title at all. Seen 2026-09-29: "Basil watering reminder"
+/// overwritten by the phone's draft. A `mobile_draft` row keeps its mark: Sync's tag pass
+/// flips it once the draft tags are replaced, and flipping here would make that pass
+/// merge them instead.
+fn apply_title_summary(conn: &Connection, obj_id: &str, title: &str, summary: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE objects SET ai_title = ?1, ai_summary = ?2, \
+           synced_at = CASE WHEN type = 'voice_memo' THEN ?4 ELSE synced_at END, \
+           ai_enriched_by = CASE WHEN type = 'voice_memo' AND ai_enriched_by IS NULL \
+                                 THEN 'desktop' ELSE ai_enriched_by END \
+         WHERE id = ?3",
+        params![title, summary, obj_id, crate::commands::objects::next_watermark(conn)?],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1299,11 +1332,7 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                     let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("");
                     let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("");
                     // D11: ai_title only — never touches the user-owned `title`.
-                    conn.execute(
-                        "UPDATE objects SET ai_title = ?1, ai_summary = ?2 WHERE id = ?3",
-                        params![title, summary, obj_id],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    apply_title_summary(conn, &obj_id, title, summary)?;
                     mark(conn, &job_id, Ok(()));
                 }
                 Err(e) => mark(conn, &job_id, Err(format!("the generative model failed: {e}"))),
@@ -2106,6 +2135,103 @@ mod tests {
         assert!(input.contains("Tesseract spelling mistakes"), "title still leads the input");
         assert!(!input.contains("\"type\""), "no Tiptap scaffolding reaches the embedder: {input}");
         assert!(!input.contains("paragraph"), "no node names reach the embedder: {input}");
+    }
+
+    #[test]
+    fn v0_31_1_a_desktop_titled_memo_is_not_overwritten_by_the_phone() {
+        let v = TestVault::new();
+        let memo = make_object(&v.conn, "voice_memo", "placeholder");
+        let drafted = make_object(&v.conn, "voice_memo", "placeholder");
+        let note = make_object(&v.conn, "note", "placeholder");
+        v.conn
+            .execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&drafted])
+            .unwrap();
+        let read = |id: &str| -> (Option<String>, i64) {
+            v.conn
+                .query_row("SELECT ai_enriched_by, synced_at FROM objects WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap()
+        };
+        let (_, memo_before) = read(&memo);
+        let (_, note_before) = read(&note);
+
+        apply_title_summary(&v.conn, &memo, "Basil watering reminder", "s").unwrap();
+        apply_title_summary(&v.conn, &drafted, "Desktop title", "s").unwrap();
+        apply_title_summary(&v.conn, &note, "Note title", "s").unwrap();
+
+        let (by, synced) = read(&memo);
+        assert_eq!(by.as_deref(), Some("desktop"), "the phone's draft must now yield to it");
+        assert!(synced > memo_before, "and the phone must pull it");
+        assert_eq!(read(&drafted).0.as_deref(), Some("mobile_draft"), "Sync's tag pass flips a draft, not this");
+        assert_eq!(read(&note), (None, note_before), "other types are unchanged");
+
+        // The phone's draft then arrives through the ordinary push: it must not win.
+        let later = crate::commands::objects::now_ms() + 60_000;
+        let push = crate::models::IncomingObject {
+            id: memo.clone(),
+            r#type: "voice_memo".to_string(),
+            source: "capture_stream".to_string(),
+            created_at: later,
+            modified_at: later,
+            ai_title: Some("Water the basil".to_string()),
+            ai_summary: Some("draft".to_string()),
+            ai_enriched_by: Some("mobile_draft".to_string()),
+            ..Default::default()
+        };
+        let after = crate::commands::objects::upsert_object_core(&v.conn, &push).unwrap();
+        assert_eq!(after.ai_title.as_deref(), Some("Basil watering reminder"));
+        assert_eq!(after.ai_enriched_by.as_deref(), Some("desktop"));
+    }
+
+    #[test]
+    fn v0_31_1_a_bookmark_is_embedded_by_the_name_its_card_shows() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'Rick Astley - Never Gonna Give You Up', \
+                 content = 'https://youtu.be/dQw4w9WgXcQ' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert!(input.starts_with("Rick Astley - Never Gonna Give You Up"), "the preview's title leads: {input}");
+        assert!(input.contains("youtu.be"), "the URL stays: {input}");
+
+        // A user's rename wins over the page title, as on the card.
+        v.conn
+            .execute("UPDATE objects SET title = 'Song for the party' WHERE id = ?1", [&id])
+            .unwrap();
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert!(input.starts_with("Song for the party"), "{input}");
+        assert!(!input.contains("Rick Astley"), "{input}");
+    }
+
+    #[test]
+    fn v0_31_1_the_launch_backlog_re_embeds_a_bookmark_embedded_from_its_url() {
+        // A Vault from before the fix holds bookmarks whose embedded_hash is the bare
+        // URL's. The backlog (every launch) must notice the input changed.
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'BBC - Home', content = 'http://www.bbc.co.uk', \
+                 embedded_hash = ?1 WHERE id = ?2",
+                params![hash_input("http://www.bbc.co.uk"), id],
+            )
+            .unwrap();
+        clear_jobs(&v.conn);
+        enqueue_backlog(&v.conn).unwrap();
+        let pending: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'embed_text' AND status = 'pending'",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 1);
     }
 
     #[test]

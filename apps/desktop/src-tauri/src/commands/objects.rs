@@ -539,17 +539,23 @@ pub(crate) fn ext_contacts_for_objects(
 /// each run with no tiebreaker). The tie clause is opt-in, reached only while paging
 /// *within* one run — without that guard, a caught-up client re-pulls its whole
 /// newest watermark group on every sync.
+/// The pull's SQL, on its own so `v0_31_1_the_pull_uses_the_watermark_index` can ask
+/// SQLite how it plans exactly this text.
+fn list_since_sql() -> String {
+    format!(
+        "SELECT {COLS} FROM objects \
+         WHERE {SYNC_WATERMARK} > ?1 OR (?2 <> '' AND {SYNC_WATERMARK} = ?1 AND id > ?2) \
+         ORDER BY {SYNC_WATERMARK} ASC, id ASC LIMIT ?3"
+    )
+}
+
 pub(crate) fn list_since_core(
     conn: &Connection,
     since: i64,
     since_id: &str,
     limit: i64,
 ) -> Result<Vec<TesseractObject>, String> {
-    let sql = format!(
-        "SELECT {COLS} FROM objects \
-         WHERE {SYNC_WATERMARK} > ?1 OR (?2 <> '' AND {SYNC_WATERMARK} = ?1 AND id > ?2) \
-         ORDER BY {SYNC_WATERMARK} ASC, id ASC LIMIT ?3"
-    );
+    let sql = list_since_sql();
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let mut rows: Vec<TesseractObject> = stmt
         .query_map(params![since, since_id, limit], row_to_object)
@@ -831,6 +837,26 @@ pub fn set_pinned(state: State<AppState>, id: String, pinned: bool) -> Result<()
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+
+    #[test]
+    fn v0_31_1_the_pull_uses_the_watermark_index() {
+        // KNOWN_ISSUES § v0.20.2: migration 0012's index and `SYNC_WATERMARK` must be
+        // spelled alike, or the pull quietly becomes a full-table scan — slow, never
+        // wrong, so nothing else would notice. Ask SQLite, don't compare strings.
+        let v = TestVault::new();
+        let plan: Vec<String> = v
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", list_since_sql()))
+            .unwrap()
+            .query_map(params![0_i64, "", 10_i64], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|d| d.contains("idx_objects_sync_watermark")),
+            "the pull no longer uses its index: {plan:?}"
+        );
+    }
 
     #[test]
     fn v0_1_insert_object_ids_are_uuidv7_ordered() {

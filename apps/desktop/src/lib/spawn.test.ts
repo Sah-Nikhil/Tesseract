@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { CARD_H, CARD_W, freeSpot } from "./spawn";
+import { CARD_H, CARD_W, freeBoxSpot, freeSpot } from "./spawn";
 
 const overlaps = (a: { x: number; y: number }, b: { x: number; y: number }) =>
   Math.abs(a.x - b.x) < CARD_W && Math.abs(a.y - b.y) < CARD_H;
@@ -53,5 +53,28 @@ describe("v0_18_3 freeSpot", () => {
         occupied.push({ x: i * (CARD_W + 16), y: j * (CARD_H + 16) });
 
     expect(freeSpot({ x: 0, y: 0 }, occupied)).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("v0_31_1 freeBoxSpot", () => {
+  const overlaps = (a: { x: number; y: number }, w: number, h: number, r: { x: number; y: number; w: number; h: number }) =>
+    a.x < r.x + r.w && a.x + w > r.x && a.y < r.y + r.h && a.y + h > r.y;
+
+  it("keeps the spot when nothing is in the way", () => {
+    expect(freeBoxSpot({ x: 0, y: 0 }, 480, 360, [])).toEqual({ x: 0, y: 0 });
+  });
+
+  it("never lands inside or on top of another box", () => {
+    // The 2026-09-29 case: the view centre sat inside App Ideas' 1068×886 frame.
+    const appIdeas = { x: 1155, y: 994, w: 1068, h: 886 };
+    const spot = freeBoxSpot({ x: 1705 - 240, y: 1103 - 180 }, 480, 360, [appIdeas]);
+    expect(overlaps(spot, 480, 360, appIdeas)).toBe(false);
+  });
+
+  it("stays clear of loose cards too, and near the desired point", () => {
+    const card = { x: 0, y: 0, w: CARD_W, h: CARD_H };
+    const spot = freeBoxSpot({ x: -100, y: -100 }, 480, 360, [card]);
+    expect(overlaps(spot, 480, 360, card)).toBe(false);
+    expect(Math.hypot(spot.x + 100, spot.y + 100)).toBeLessThan(700);
   });
 });

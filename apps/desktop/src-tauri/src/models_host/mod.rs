@@ -233,11 +233,18 @@ impl TextEmbedder {
         self.embed_with_prefix(texts, config::DOC_PREFIX).await
     }
 
-    /// v0.9 D3: embed a single search query with the *query* prefix, not the
-    /// document one — the doc/query asymmetry the model family expects.
-    pub async fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
-        let mut vs = self.embed_with_prefix(&[text.to_string()], config::QUERY_PREFIX).await?;
-        vs.pop().ok_or_else(|| "embedding response was empty".to_string())
+    /// v0.9 D3: embed a search query with the *query* prefix, not the document one —
+    /// the doc/query asymmetry the model family expects. v0.31.1: together with the
+    /// empty query (the prefix alone) in one request, for search's
+    /// `NULL_QUERY_MARGIN`. Two inputs in one batch cost one round trip.
+    pub async fn embed_query_and_null(&self, text: &str) -> Result<(Vec<f32>, Vec<f32>), String> {
+        let mut vs = self
+            .embed_with_prefix(&[text.to_string(), String::new()], config::QUERY_PREFIX)
+            .await?;
+        match (vs.pop(), vs.pop()) {
+            (Some(null), Some(query)) => Ok((query, null)),
+            _ => Err("embedding response was short".to_string()),
+        }
     }
 
     async fn embed_with_prefix(&self, texts: &[String], prefix: &str) -> Result<Vec<Vec<f32>>, String> {

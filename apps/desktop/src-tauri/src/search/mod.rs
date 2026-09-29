@@ -113,6 +113,68 @@ const HISTORY_LIMIT: i64 = 20;
 /// here degrades semantic recall; it cannot make a literal search return nothing.
 const VECTOR_MAX_DISTANCE: f32 = 0.55;
 
+/// v0.31.1: **a query that means nothing gets no semantic results.**
+///
+/// `VECTOR_MAX_DISTANCE` is per result, and on its own it let gibberish through:
+/// "qwxzvbnm" returned 21 results on the 2026-09-28 test Vault. A few near-empty
+/// Objects (a bookmark that is only a title, "Goal Setting and Discipline", "BBC -
+/// Home") sit close to *every* query, so a contentless query's nearest neighbours land
+/// at 0.41–0.55, inside the ceiling and closer than some genuine matches (0.49).
+///
+/// No distance ceiling separates those two, so this compares against a contentless
+/// query instead: the query prefix alone, embedded beside every search. A document
+/// that is just as close to the empty query is close because it is generic, not
+/// because it matches. The vector half is kept only when its best result is at least
+/// this much nearer the query than the empty query is to that same result.
+///
+/// Swept 2026-09-29 (`docs/records/KNOWN_ISSUES.md` § v0.31.1 search row) on the
+/// TesseractTest Vault (192 embedded Objects) and a copy of the author's own (63),
+/// 15 queries with a known answer and 9 gibberish or off-topic ones:
+///
+/// ```text
+/// best result's margin over the empty query
+///   queries with a real match   0.105 … 0.364   (except "kids superhero tv show", 0.035)
+///   loose paraphrases           0.070 … 0.119   ("Funding to study abroad" → DAAD 0.079,
+///                                                 "plans for the tech meetup" 0.087)
+///   gibberish / off-topic       ≤ 0.058          ("qwxzvbnm" 0.058, "zxqv plorp" 0.050)
+/// ```
+///
+/// **0.065, and the gap is narrow.** The first cut, 0.08, was set before the paraphrases
+/// were measured and lost "Funding to study abroad" (the phone run found it empty the
+/// same afternoon). Between 0.058 and 0.070 there is nothing else to aim at. If either
+/// side moves, a second signal was seen in the same sweep: gibberish's top five margins
+/// are flat (0.058 → 0.026) where a real match stands out (0.079 → −0.099), but a query
+/// matching a whole cluster is flat too (the tech meetup, 0.087 → 0.060), so it is not
+/// a rule on its own. The one real query lost at 0.065 matched only "Power Rangers
+/// Jungle Fury" at 0.536. Keyword and tag matches are untouched, as with the ceiling.
+const NULL_QUERY_MARGIN: f32 = 0.065;
+
+/// Whether any retrieved Object is nearer the query than the empty query by at least
+/// `margin`. Pure, beside `apply_distance_ceiling`, for the same reason: a policy
+/// that can reject everything must be testable without a model.
+fn query_has_signal(scored: &[(String, f32)], null_dist: &HashMap<String, f32>, margin: f32) -> bool {
+    scored
+        .iter()
+        .any(|(id, d)| null_dist.get(id).is_some_and(|d0| d - d0 <= -margin))
+}
+
+/// Every live Object's distance to the empty query, for `query_has_signal`. A full
+/// scan like `vector_search` itself; the pool is filtered in Rust (see there for why
+/// no predicate goes on a vec0 distance).
+fn null_query_distances(conn: &Connection, null_json: &str) -> Result<HashMap<String, f32>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT o.id, vec_distance_cosine(e.embedding, ?1) \
+             FROM object_embeddings_text e JOIN objects o ON o.id = e.object_id \
+             WHERE o.deleted_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![null_json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)? as f32)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<HashMap<_, _>>>().map_err(|e| e.to_string())
+}
+
 /// Dev-only override for `VECTOR_MAX_DISTANCE`, so the value can be swept across a
 /// dozen queries in one session without a recompile per step.
 ///
@@ -467,20 +529,27 @@ pub(crate) async fn run_search_core(
         let embedded = {
             let g = state.embedder.lock().await;
             match g.as_ref() {
-                Some(emb) => emb.embed_query(trimmed).await,
+                // v0.31.1: the empty query rides in the same request (`NULL_QUERY_MARGIN`).
+                Some(emb) => emb.embed_query_and_null(trimmed).await,
                 None => Err("embedder gone".to_string()),
             }
         };
-        if let Ok(mut qvec) = embedded {
+        if let Ok((mut qvec, mut nullvec)) = embedded {
             normalize(&mut qvec);
+            normalize(&mut nullvec);
             let json = serde_json::to_string(&qvec).map_err(|e| e.to_string())?;
+            let null_json = serde_json::to_string(&nullvec).map_err(|e| e.to_string())?;
             let max_distance = vector_max_distance();
-            let scored = {
+            let (scored, null_dist) = {
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
-                vector_search(conn, &json, POOL_SIZE)?
+                (vector_search(conn, &json, POOL_SIZE)?, null_query_distances(conn, &null_json)?)
             };
-            vector_ids = apply_distance_ceiling(&scored, max_distance);
+            vector_ids = if query_has_signal(&scored, &null_dist, NULL_QUERY_MARGIN) {
+                apply_distance_ceiling(&scored, max_distance)
+            } else {
+                Vec::new()
+            };
             // Dev-build tuning aid: a sweep needs to see where this vault's real
             // query↔document distances actually fall, and there is no other way to
             // read them — the command returns Objects, not scores. Logged BEFORE the
@@ -492,8 +561,12 @@ pub(crate) async fn run_search_core(
                 // tuning aid must not shape the production path's locking.
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
+                let best_margin = scored
+                    .iter()
+                    .filter_map(|(id, d)| null_dist.get(id).map(|d0| d0 - d))
+                    .fold(f32::MIN, f32::max);
                 eprintln!(
-                    "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance}\n  {}",
+                    "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance} best_margin={best_margin:.3} (need {NULL_QUERY_MARGIN})\n  {}",
                     scored.len(),
                     vector_ids.len(),
                     debug_label_distances(conn, &scored, 10).join("\n  ")
@@ -887,6 +960,49 @@ mod tests {
         let keyword = keyword_search(&v.conn, &sanitize_fts_query("ferrari"), 100).unwrap();
         let fused = rrf_fuse(&[&keyword, &kept]);
         assert_eq!(fused, vec![id], "the keyword half still answers");
+    }
+
+    #[test]
+    fn v0_31_1_a_query_no_nearer_than_the_empty_query_has_no_signal() {
+        // "qwxzvbnm" on the 2026-09-28 Vault: its nearest Object (a title-only
+        // bookmark) was 0.410 away, but only 0.042 nearer than to the empty query.
+        let scored = vec![("goal-setting".to_string(), 0.410_f32), ("bbc".to_string(), 0.474)];
+        let null: HashMap<String, f32> =
+            [("goal-setting".to_string(), 0.452_f32), ("bbc".to_string(), 0.49)].into();
+        assert!(!query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // "mobile app tags and folders": 0.288, and 0.297 nearer than the empty query.
+        let scored = vec![("tags-screen".to_string(), 0.288_f32)];
+        let null: HashMap<String, f32> = [("tags-screen".to_string(), 0.585_f32)].into();
+        assert!(query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // "Funding to study abroad": a loose paraphrase of the DAAD note, 0.490 away and
+        // 0.079 nearer than the empty query. The first margin (0.08) lost it.
+        let scored = vec![("daad".to_string(), 0.490_f32)];
+        let null: HashMap<String, f32> = [("daad".to_string(), 0.569_f32)].into();
+        assert!(query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // An Object missing from the null map can't vouch for the query.
+        assert!(!query_has_signal(&scored, &HashMap::new(), NULL_QUERY_MARGIN));
+    }
+
+    #[test]
+    fn v0_31_1_null_query_distances_cover_every_live_embedded_object() {
+        let v = TestVault::new();
+        let a = make_note(&v.conn, "A", "a");
+        let b = make_note(&v.conn, "B", "b");
+        let gone = make_note(&v.conn, "Gone", "gone");
+        seed_embedding(&v.conn, &a, &embedding_vec(&[(0, 1.0)]));
+        seed_embedding(&v.conn, &b, &embedding_vec(&[(1, 1.0)]));
+        seed_embedding(&v.conn, &gone, &embedding_vec(&[(0, 1.0)]));
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone])
+            .unwrap();
+
+        let d = null_query_distances(&v.conn, &query_json(&[(0, 1.0)])).unwrap();
+        assert_eq!(d.len(), 2, "trashed Objects are not candidates");
+        assert!(d[&a] < 0.01, "same direction is distance 0, got {}", d[&a]);
+        assert!((d[&b] - 1.0).abs() < 0.01, "orthogonal is distance 1, got {}", d[&b]);
     }
 
     // --- v0.25: the three decisions `GET /search` makes (ADR-0037) ---

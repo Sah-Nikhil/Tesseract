@@ -56,7 +56,10 @@ import {
 } from "../lib/device-link";
 // v0.16: the settings chrome lives in its own module so KeyboardSection and
 // StartupSection can use it without a cycle back through this screen.
-import { PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
+import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
+import { draftChanged } from "../lib/settingsDraft";
+import { isAlreadyRunning, retagRun, useRetagRunning } from "../lib/retagRun";
+import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -80,12 +83,6 @@ const SLOT_LABEL: Record<string, string> = {
   // transcribe itself; the Transcription engine row says so where it is downloaded.
   audio: "Transcription",
 };
-
-// `mb` arrives fractional from the backup list (bytes / 1 MiB), so it is rounded here;
-// printing it raw rendered "398.640625 MB".
-function fmtMb(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
-}
 
 const pctOf = (p: DownloadProgress | null) =>
   p && p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : null;
@@ -124,7 +121,7 @@ function ModelRow({
   // rejection as a deliberate cancel (no error banner) rather than a failure.
   const abortedRef = useRef(false);
 
-  const downloading = busy && progress && !progress.done;
+  const downloading = isActiveDownload(progress);
   const pct = pctOf(progress);
 
   const download = async () => {
@@ -409,7 +406,7 @@ function ModelsSection() {
   // preference about an interruption; neither is a readout. The "N jobs pending"
   // line that used to sit here was a readout, and is gone: the Inbox pill and the
   // Background work panel already say it.
-  const [retagBusy, setRetagBusy] = useState(false);
+  const retagBusy = useRetagRunning();
 
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
@@ -435,21 +432,26 @@ function ModelsSection() {
   const missingSizeMb = missingDefaults.reduce((n, d) => n + d.model.sizeMb, 0);
   const serverMissing = !!status.data && !status.data.llamaServerInstalled;
   const serverProgress = progress["server:llama-server"] ?? null;
-  const serverDownloading = !!serverProgress && !serverProgress.done;
+  const serverDownloading = isActiveDownload(serverProgress);
   // v0.28: a second runtime binary, independent of the first. Both are "server"
   // slot keys so they share the progress channel, but a Vault can have either one
   // without the other and the two must be reported separately.
   const whisperMissing = !!status.data && !status.data.whisperServerInstalled;
   const whisperProgress = progress["server:whisper-server"] ?? null;
-  const whisperDownloading = !!whisperProgress && !whisperProgress.done;
+  const whisperDownloading = isActiveDownload(whisperProgress);
   const nothingToGet = missingDefaults.length === 0 && !serverMissing && !whisperMissing;
-  // v0.28.2: the size is printed only when one is known. `missingSizeMb` sums the
-  // models alone — neither runtime contributes a byte to it — so a Vault missing
-  // only the runtimes gets no number rather than "0 MB".
-  const bulkLabel = `Download recommended${missingSizeMb > 0 ? ` (${fmtMb(missingSizeMb)})` : ""}`;
+  // v0.31.1: the engines count too (lib/modelDownloads.ts). The label summed the models
+  // alone and read "(574 MB)" before fetching up to ~670 MB of transcription engine.
+  const bulkLabel = bulkDownloadLabel(
+    bulkDownloadSize({ modelsMb: missingSizeMb, llamaMissing: serverMissing, whisperMissing }),
+  );
+  // v0.31.1: Stop ends the whole batch, not just the file in flight. The flag is a ref
+  // because the loop below reads it between awaits, long after this render.
+  const bulkStop = useRef(false);
+  const bulkCurrent = useRef<{ slot: string; id: string } | null>(null);
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
-  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some((p) => !p.done);
+  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some(isActiveDownload);
 
   const downloadEngine = async () => {
     setEngineBusy("llama");
@@ -478,33 +480,60 @@ function ModelsSection() {
 
   const downloadAllDefaults = async () => {
     setBulkBusy(true);
-    // The llama-server binary underpins every slot — fetch it first so the models
-    // have something to run on.
-    if (serverMissing) await downloadEngine();
-    // v0.28: the transcription runtime, after llama-server and before the models.
-    // Its size depends on the GPU and the spread is large: the CPU build is ~8 MB,
-    // but the cuBLAS one bundles the CUDA runtime DLLs and is ~674 MB (measured
-    // 2026-09-21 against b5130), which is why its own row states the range.
-    if (whisperMissing) {
+    bulkStop.current = false;
+    // In order: the llama-server binary underpins every slot, so it goes first; then
+    // v0.28's transcription runtime (8 MB CPU build, ~674 MB cuBLAS, measured
+    // 2026-09-21 against b5130); then the models. Sequential, not parallel —
+    // multi-GB files back-to-back saturate bandwidth and disk far less painfully
+    // than four at once.
+    const steps: { slot: string; id: string; label: string; run: () => Promise<unknown> }[] = [
+      ...(serverMissing
+        ? [{ slot: "server", id: "llama-server", label: "AI engine", run: api.downloadLlamaServer }]
+        : []),
+      ...(whisperMissing
+        ? [{ slot: "server", id: "whisper-server", label: "Transcription engine", run: api.downloadWhisperServer }]
+        : []),
+      ...missingDefaults.map((d) => ({
+        slot: d.slot,
+        id: d.model.id,
+        label: d.model.label,
+        run: () => api.downloadModel(d.slot, d.model.id),
+      })),
+    ];
+    let failed = 0;
+    let stopped = false;
+    for (const step of steps) {
+      if (bulkStop.current) {
+        stopped = true;
+        break;
+      }
+      bulkCurrent.current = { slot: step.slot, id: step.id };
       try {
-        await api.downloadWhisperServer();
-        await refetchStatus();
+        await step.run();
+        if (step.slot === "server") await refetchStatus();
       } catch (e) {
-        toast.error(`Transcription engine download failed: ${String(e)}`);
+        // A Stop pressed on this item's own row counts as stopping the batch: the
+        // user who stops the engine doesn't want the model it exists to run.
+        if (bulkStop.current || isAbortedDownload(e)) {
+          stopped = true;
+          break;
+        }
+        failed += 1;
+        toast.error(`${step.label} failed: ${String(e)}`);
       }
     }
-    // Sequential, not parallel — multi-GB files back-to-back saturate bandwidth
-    // and disk far less painfully than four at once.
-    for (const d of missingDefaults) {
-      try {
-        await api.downloadModel(d.slot, d.model.id);
-      } catch (e) {
-        toast.error(`${d.model.label} failed: ${String(e)}`);
-      }
-    }
+    bulkCurrent.current = null;
     setBulkBusy(false);
     void refetchSlots();
-    toast.success("Recommended models downloaded.");
+    void refetchStatus();
+    if (stopped) toast("Download stopped.");
+    else if (failed === 0) toast.success("Recommended models downloaded.");
+  };
+
+  const stopAllDefaults = () => {
+    bulkStop.current = true;
+    const cur = bulkCurrent.current;
+    if (cur) void api.cancelDownload(cur.slot, cur.id);
   };
 
   // v0.14.5: the AI storage folder (models/ + bin/). A dedicated command
@@ -547,7 +576,7 @@ function ModelsSection() {
   // v0.19.6: recovery for the tag pass corrected in that release — an Object left
   // holding two bad suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD).
   const doRetagVault = async () => {
-    setRetagBusy(true);
+    retagRun.set(true);
     try {
       const s = await api.retagVault();
       toast.success(
@@ -555,9 +584,11 @@ function ModelsSection() {
       );
       await qc.invalidateQueries({ queryKey: ["queueSummary"] });
     } catch (e) {
-      toast.error(`Re-tag failed: ${String(e)}`);
+      // v0.31.1: a Sync (or the tray's Run Sync) holding the lock isn't a failure.
+      if (isAlreadyRunning(e)) toast("A Sync is running. Rebuild AI tags once it finishes.");
+      else toast.error(`Re-tag failed: ${String(e)}`);
     } finally {
-      setRetagBusy(false);
+      retagRun.set(false);
     }
   };
 
@@ -620,10 +651,19 @@ function ModelsSection() {
               <span className="inline-flex items-center gap-1 text-xs text-success">
                 <Check size={13} /> Installed
               </span>
+            ) : bulkBusy ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={stopAllDefaults}
+              >
+                <CircleStop /> Stop all
+              </Button>
             ) : (
-              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={bulkBusy}>
+              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={anyDownloading}>
                 <Download />
-                {bulkBusy ? "Downloading…" : bulkLabel}
+                {bulkLabel}
               </Button>
             )
           }
@@ -934,8 +974,9 @@ function PhoneSyncSection() {
   // requested by an explicit click, and it expires.
   const [pairing, setPairing] = useState<api.PairingInfo | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [portDraft, setPortDraft] = useState<string>("");
-  const [devicesDraft, setDevicesDraft] = useState<string>("");
+  // `null` = untouched: the field shows the saved value and Apply stays hidden.
+  const [portDraft, setPortDraft] = useState<string | null>(null);
+  const [devicesDraft, setDevicesDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // v0.19.7 D2b: asked at most once, on the *transition* into Phone sync being on.
   const [trayPromptOpen, setTrayPromptOpen] = useState(false);
@@ -1029,7 +1070,7 @@ function PhoneSyncSection() {
       await qc.invalidateQueries({ queryKey: ["settings"] });
       // The code embeds the port, so a port change invalidates the QR on screen.
       setPairing(null);
-      setPortDraft("");
+      setPortDraft(null);
     } finally {
       setBusy(false);
     }
@@ -1042,7 +1083,7 @@ function PhoneSyncSection() {
     try {
       await api.updateSettings({ maxDevices: n });
       await qc.invalidateQueries({ queryKey: ["settings"] });
-      setDevicesDraft("");
+      setDevicesDraft(null);
     } finally {
       setBusy(false);
     }
@@ -1176,18 +1217,15 @@ function PhoneSyncSection() {
                     type="number"
                     min={1}
                     placeholder={String(cfg.maxDevices)}
-                    value={devicesDraft}
+                    value={devicesDraft ?? String(cfg.maxDevices)}
                     onChange={(e) => setDevicesDraft(e.target.value)}
                     className="h-8 w-20"
                   />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void applyMaxDevices()}
-                    disabled={busy || !devicesDraft}
-                  >
-                    Apply
-                  </Button>
+                  <ApplyButton
+                    changed={draftChanged(devicesDraft, String(cfg.maxDevices))}
+                    busy={busy}
+                    onApply={() => void applyMaxDevices()}
+                  />
                 </>
               }
             />
@@ -1292,13 +1330,15 @@ function PhoneSyncSection() {
                     id="settings-port"
                     type="number"
                     placeholder={String(cfg.serverPort)}
-                    value={portDraft}
+                    value={portDraft ?? String(cfg.serverPort)}
                     onChange={(e) => setPortDraft(e.target.value)}
                     className="h-8 w-24"
                   />
-                  <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
-                    Apply
-                  </Button>
+                  <ApplyButton
+                    changed={draftChanged(portDraft, String(cfg.serverPort))}
+                    busy={busy}
+                    onApply={() => void applyPort()}
+                  />
                 </>
               }
             />
@@ -1319,7 +1359,7 @@ function BackupSection() {
   const qc = useQueryClient();
   const [selectedDrive, setSelectedDrive] = useState<string>("");
   const [busy, setBusy] = useState(false);
-  const [retentionDraft, setRetentionDraft] = useState<string>("");
+  const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
 
   // v0.30.11: a drive on the Vault's own disk is never offered. The selection falls
   // back to the first drive when the chosen one is unplugged.
@@ -1359,7 +1399,7 @@ function BackupSection() {
     if (!Number.isInteger(n) || n < 1) return;
     await api.updateSettings({ backupRetention: n });
     await qc.invalidateQueries({ queryKey: ["settings"] });
-    setRetentionDraft("");
+    setRetentionDraft(null);
   };
 
   return (
@@ -1427,13 +1467,14 @@ function BackupSection() {
                 id="settings-retention"
                 type="number"
                 placeholder={String(settings.data?.backupRetention ?? 3)}
-                value={retentionDraft}
+                value={retentionDraft ?? String(settings.data?.backupRetention ?? 3)}
                 onChange={(e) => setRetentionDraft(e.target.value)}
                 className="h-8 w-16"
               />
-              <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
-                Apply
-              </Button>
+              <ApplyButton
+                changed={draftChanged(retentionDraft, String(settings.data?.backupRetention ?? 3))}
+                onApply={() => void applyRetention()}
+              />
             </>
           }
         />
@@ -1545,14 +1586,11 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
                 onChange={(e) => setTagKeysDraft(e.target.value)}
                 className="h-8 w-64"
               />
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void applyTagKeys()}
-                disabled={tagKeysBusy || tagKeysDraft === null}
-              >
-                Apply
-              </Button>
+              <ApplyButton
+                changed={draftChanged(tagKeysDraft, (settings.data?.importTagKeys ?? []).join(", "), { allowEmpty: true })}
+                busy={tagKeysBusy}
+                onApply={() => void applyTagKeys()}
+              />
             </>
           }
         />

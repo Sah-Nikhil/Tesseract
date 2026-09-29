@@ -79,6 +79,9 @@ export const Wikilink = Node.create<WikilinkExtensionOptions>({
       Suggestion<TesseractObject, TesseractObject>({
         editor: this.editor,
         char: "[[",
+        // v0.31.1: titles are several words. Without this the popup closed at the
+        // first space, so "[[Wiki t" found nothing and only one-word queries worked.
+        allowSpaces: true,
         items: ({ query }) =>
           searchObjects(options.getObjects(), query, {
             excludeId: options.excludeId,

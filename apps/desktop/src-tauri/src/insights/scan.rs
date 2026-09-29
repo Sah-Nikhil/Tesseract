@@ -561,6 +561,15 @@ mod tests {
     }
 
     #[test]
+    fn v0_31_1_the_digest_value_never_changes() {
+        // KNOWN_ISSUES § v0.20.6: every dismissed card's `dedupe_key` is this digest.
+        // A different value for the same ids — a reimplementation, a switch to
+        // `DefaultHasher` — would reopen every card the user ever dismissed. The value
+        // is FNV-1a 64 of "one,two,", computed outside Rust (a BigInt script).
+        assert_eq!(digest(&["one".to_string(), "two".to_string()]), "374ad68ed495e483");
+    }
+
+    #[test]
     fn v0_7_scan_detects_duplicate_pair() {
         let v = TestVault::new();
         let a = make_object(&v.conn, "note", "A");

@@ -268,6 +268,7 @@ pub fn run() {
             commands::canvas::create_custom_canvas,
             commands::canvas::get_custom_canvas,
             commands::canvas::rename_custom_canvas,
+            commands::canvas::canvas_host_object,
             commands::canvas::canvas_previews,
             commands::canvas::canvas_descendant_count,
             commands::canvas::set_task_status,

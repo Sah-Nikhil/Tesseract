@@ -21,7 +21,7 @@ import { EMPTY_DOC } from "../lib/tiptap";
 import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
 import { pasteToInbox } from "../lib/inbox-paste";
-import { CARD_H, CARD_W, useSpawnPoint } from "../lib/spawn";
+import { CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { useFileDrop } from "../lib/use-file-drop";
@@ -449,7 +449,13 @@ export default function Board({
   const newBox = () => setNewBoxDialogOpen(true);
   const confirmNewBox = async (name: string) => {
     const c = worldCenter();
-    const coll = await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
+    // v0.31.1: clear of every box and card, not the raw view centre (which is often
+    // inside another box's frame).
+    const spot = freeBoxSpot({ x: c.x - BOX_W / 2, y: c.y - BOX_H / 2 }, BOX_W, BOX_H, [
+      ...boxes.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+      ...cards.map((p) => ({ x: p.x, y: p.y, w: CARD_W, h: CARD_H })),
+    ]);
+    const coll = await api.createCollection(name, spot.x, spot.y, BOX_W, BOX_H);
     refresh();
     // A Collection isn't an Object, so `delete_object` doesn't apply — the inverse
     // is `delete_collection`, with `unpinMembers: false` (a brand-new box is empty).

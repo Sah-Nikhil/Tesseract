@@ -79,20 +79,30 @@ pub fn delete_relationship(state: State<AppState>, id: String) -> Result<(), Str
 
 /// D7: retype an edge after creation (picker chooses type up front; the Inspector is
 /// the precision tool for changing it later).
+///
+/// v0.31.1: retyping a `manual_wikilink` edge makes it hand-set (`manual_picker`).
+/// `reconcile_wikilinks_core` owns only `relatedTo` wikilink edges, so a retyped one used
+/// to look missing to the next autosave, which added a second, `relatedTo` edge beside
+/// it. Now the retyped edge is the user's, like a picker link: the chip no longer adds
+/// or removes it.
+pub(crate) fn update_relationship_type_core(conn: &Connection, id: &str, ty: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE relationships SET type = ?1, \
+           origin = CASE WHEN origin = 'manual_wikilink' AND ?1 <> type THEN 'manual_picker' ELSE origin END \
+         WHERE id = ?2",
+        params![ty, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn update_relationship_type(
     state: State<AppState>,
     id: String,
     r#type: String,
 ) -> Result<(), String> {
-    conn!(state, c => {
-        c.execute(
-            "UPDATE relationships SET type = ?1 WHERE id = ?2",
-            params![r#type, id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    })
+    conn!(state, c => { update_relationship_type_core(c, &id, &r#type) })
 }
 
 /// Peer is always the `to` side here — this is used right after creating an edge,
@@ -175,8 +185,19 @@ pub(crate) fn reconcile_wikilinks_core(
         .map_err(|e| e.to_string())?;
     drop(stmt);
 
+    // v0.31.1: a chip adds its edge only if the note links to that target in no way
+    // at all — a retyped (hand-set) edge, a picker link or an Insight link already
+    // stands for it, and a second edge beside it was the duplicate.
+    let linked = |target: &str| -> Result<bool, String> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM relationships WHERE from_object_id = ?1 AND to_object_id = ?2)",
+            params![note_id, target],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
+    };
     for target in target_ids {
-        if !existing.contains(target) {
+        if !existing.contains(target) && !linked(target)? {
             let id = Uuid::now_v7().to_string();
             conn.execute(
                 "INSERT OR IGNORE INTO relationships \
@@ -214,6 +235,56 @@ pub fn reconcile_wikilinks(
 mod tests {
     use super::*;
     use crate::test_support::{make_object, TestVault};
+
+    fn edges(v: &TestVault, from: &str) -> Vec<(String, String)> {
+        let mut stmt = v
+            .conn
+            .prepare("SELECT type, origin FROM relationships WHERE from_object_id = ?1 ORDER BY type")
+            .unwrap();
+        stmt.query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// v0.31.1: retype a chip's edge, autosave again: still one edge, the retyped one.
+    /// Then remove the chip: the retyped (now hand-set) edge stays.
+    #[test]
+    fn v0_31_1_retyping_a_wikilink_edge_leaves_one_link() {
+        let v = TestVault::new();
+        let note = make_object(&v.conn, "note", "N");
+        let peer = make_object(&v.conn, "note", "peer");
+        reconcile_wikilinks_core(&v.conn, &note, &[peer.clone()]).unwrap();
+        let id: String = v
+            .conn
+            .query_row("SELECT id FROM relationships WHERE from_object_id = ?1", [&note], |r| r.get(0))
+            .unwrap();
+
+        update_relationship_type_core(&v.conn, &id, "partOf").unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, &[peer.clone()]).unwrap();
+        assert_eq!(edges(&v, &note), vec![("partOf".into(), "manual_picker".into())]);
+
+        reconcile_wikilinks_core(&v.conn, &note, &[]).unwrap();
+        assert_eq!(edges(&v, &note), vec![("partOf".into(), "manual_picker".into())]);
+    }
+
+    /// v0.31.1: an Obsidian frontmatter link (`partOf`, `manual_wikilink`, no chip in the
+    /// body) is not touched by an edit that has no chips.
+    #[test]
+    fn v0_31_1_frontmatter_part_of_links_survive_an_edit() {
+        let v = TestVault::new();
+        let note = make_object(&v.conn, "note", "N");
+        let group = make_object(&v.conn, "note", "group");
+        v.conn
+            .execute(
+                "INSERT INTO relationships (id, from_object_id, to_object_id, type, origin, created_at) \
+                 VALUES ('fm', ?1, ?2, 'partOf', 'manual_wikilink', 0)",
+                params![note, group],
+            )
+            .unwrap();
+        reconcile_wikilinks_core(&v.conn, &note, &[]).unwrap();
+        assert_eq!(edges(&v, &note), vec![("partOf".into(), "manual_wikilink".into())]);
+    }
 
     /// v0.11 D11: `list_relationships_core` backs both the desktop IPC command and
     /// the read-only `GET /objects/:id/relationships` — outgoing/incoming split,

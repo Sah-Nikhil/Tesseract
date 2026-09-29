@@ -95,6 +95,34 @@ export function freeSpot(desired: Point, occupied: Point[], opts: SpawnOptions =
   return desired;
 }
 
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/**
+ * v0.31.1: where a new box goes — the nearest top-left to `desired` at which a `w`×`h`
+ * box overlaps nothing in `obstacles` (every box, and every card), keeping a GAP.
+ *
+ * ＋ Box used to drop the box at the raw view centre, which on a busy Inbox is often
+ * inside another box's frame: the new box sat on top of the old one, and a card
+ * dropped in its middle was filed into the box underneath. The same ring walk as
+ * `freeSpot`, on a half-box grid so the answer stays close to where you are looking.
+ */
+export function freeBoxSpot(desired: Point, w: number, h: number, obstacles: Rect[], maxRing = 24): Point {
+  const stepX = (w + GAP) / 2;
+  const stepY = (h + GAP) / 2;
+  const clear = (x: number, y: number) =>
+    !obstacles.some(
+      (r) => x < r.x + r.w + GAP && x + w + GAP > r.x && y < r.y + r.h + GAP && y + h + GAP > r.y,
+    );
+  for (let r = 0; r <= maxRing; r++) {
+    for (const cell of ring(r)) {
+      const x = desired.x + cell.x * stepX;
+      const y = desired.y + cell.y * stepY;
+      if (clear(x, y)) return { x, y };
+    }
+  }
+  return desired;
+}
+
 /**
  * A spawn point for the live canvas, remembering the last few it handed out.
  *

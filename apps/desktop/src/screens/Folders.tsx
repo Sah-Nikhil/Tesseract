@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import {
   User as UserIcon,
   X,
 } from "lucide-react";
+import { SMALL_TAG_MAX, splitTags } from "../lib/tagGroups";
 import type {
   CollectionSummary,
   ObjectWithTags,
@@ -423,6 +424,12 @@ export default function Folders({
   const tagMembersQ = useTagMembers(selection.kind === "tag" ? selection.tagId : null);
   const contentQ = selection.kind === "tag" ? tagMembersQ : collMembersQ;
   const content = contentQ.data ?? [];
+  // v0.31.1: a failed load says so. The Tags tab's query failed on every tag for
+  // releases and the pane read "Nothing here." under "15 object(s)" — no error anywhere.
+  const contentError = contentQ.error ? String(contentQ.error) : null;
+  useEffect(() => {
+    if (contentError) toast.error(`Couldn't load this list: ${contentError}`);
+  }, [contentError]);
 
   const moveTo = useMoveToCollection();
   const mergeColl = useMergeCollections();
@@ -634,6 +641,62 @@ export default function Folders({
     t.sort((a, b) => (tagSort === "name" ? a.name.localeCompare(b.name) : b.count - a.count));
     return t;
   }, [allTags, tagSort, q]);
+  // v0.31.1: tags used by 3 Objects or fewer fold into a "Less used" section below the
+  // rest (lib/tagGroups.ts). Open or shut is a per-machine convenience, so localStorage.
+  const { shown: bigTags, tucked: smallTags } = useMemo(() => splitTags(sortedTags, { searching: !!q }), [sortedTags, q]);
+  const [smallTagsOpen, setSmallTagsOpen] = useState(() => {
+    try {
+      return localStorage.getItem("tesseract-tags-small-open") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSmallTags = () => {
+    const next = !smallTagsOpen;
+    setSmallTagsOpen(next);
+    try {
+      localStorage.setItem("tesseract-tags-small-open", next ? "1" : "0");
+    } catch {
+      // storage can be unavailable; the toggle still works for this session
+    }
+  };
+  const tagRow = (t: TagCount) => (
+    <div
+      key={t.id}
+      className={"tag-row" + (selection.kind === "tag" && selection.tagId === t.id ? " selected" : "")}
+      onClick={() => (tagSelectMode ? toggleTagSelected(t.id) : setSelection({ kind: "tag", tagId: t.id }))}
+    >
+      {tagSelectMode && (
+        <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
+      )}
+      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>#{t.name}</span>
+      <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
+      {!tagSelectMode && (
+        <span style={{ display: "flex", gap: 2 }}>
+          <button
+            title="Rename"
+            onClick={(e) => {
+              e.stopPropagation();
+              void renameTag(t);
+            }}
+            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            title="Delete"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteTag(t);
+            }}
+            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+          >
+            <X size={11} />
+          </button>
+        </span>
+      )}
+    </div>
+  );
 
   const toggleTagSelected = (id: string) =>
     setTagSelected((prev) => {
@@ -810,47 +873,20 @@ export default function Folders({
               </div>
             )}
             <div className="tag-list">
-              {sortedTags.map((t) => (
-                <div
-                  key={t.id}
-                  className={"tag-row" + (selection.kind === "tag" && selection.tagId === t.id ? " selected" : "")}
-                  onClick={() =>
-                    tagSelectMode ? toggleTagSelected(t.id) : setSelection({ kind: "tag", tagId: t.id })
-                  }
+              {bigTags.map(tagRow)}
+              {smallTags.length > 0 && (
+                <button
+                  className="tag-section-toggle"
+                  onClick={toggleSmallTags}
+                  aria-expanded={smallTagsOpen}
+                  title={`Tags on ${SMALL_TAG_MAX} items or fewer`}
                 >
-                  {tagSelectMode && (
-                    <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
-                  )}
-                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    #{t.name}
-                  </span>
-                  <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
-                  {!tagSelectMode && (
-                    <span style={{ display: "flex", gap: 2 }}>
-                      <button
-                        title="Rename"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void renameTag(t);
-                        }}
-                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
-                      >
-                        <Pencil size={11} />
-                      </button>
-                      <button
-                        title="Delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteTag(t);
-                        }}
-                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))}
+                  <span>Less used</span>
+                  {smallTagsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span className="tag-section-count">{smallTags.length}</span>
+                </button>
+              )}
+              {smallTagsOpen && smallTags.map(tagRow)}
               {sortedTags.length === 0 && (
                 <div style={{ padding: 10, color: "var(--muted-foreground)", fontSize: 12 }}>No tags yet.</div>
               )}
@@ -962,8 +998,19 @@ export default function Folders({
           </div>
         ) : (
           <div className="folders-content-list">
-            {content.length === 0 && (
-              <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+            {contentError ? (
+              <div role="alert" style={{ padding: 16, fontSize: 13 }}>
+                <div style={{ color: "var(--destructive)" }}>Couldn't load this list.</div>
+                <div style={{ color: "var(--muted-foreground)", marginTop: 4 }}>{contentError}</div>
+                <Button variant="outline" size="sm" className="mt-2" onClick={() => void contentQ.refetch()}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              content.length === 0 &&
+              !contentQ.isLoading && (
+                <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+              )
             )}
             {content.map((o) => (
               <ContentRow

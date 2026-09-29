@@ -82,6 +82,27 @@ pub fn list_tags_with_counts(state: State<AppState>) -> Result<Vec<TagCount>, St
     })
 }
 
+/// v0.8 §5.2: a tag's live members, newest edit first.
+///
+/// v0.31.1: an `EXISTS`, not a `JOIN`. `COLS` names its columns bare, and since
+/// `object_tags` gained its own `source` column a join made `source` ambiguous: the
+/// query failed on every tag and the Tags tab said "Nothing here." under "15 object(s)".
+pub(crate) fn list_tag_members_core(conn: &Connection, tag_id: &str) -> Result<Vec<TesseractObject>, String> {
+    let sql = format!(
+        "SELECT {COLS} FROM objects o \
+         WHERE o.deleted_at IS NULL \
+           AND EXISTS (SELECT 1 FROM object_tags ot WHERE ot.object_id = o.id AND ot.tag_id = ?1) \
+         ORDER BY o.modified_at DESC"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([tag_id], row_to_object)
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
 /// v0.8 §5.2: a tag's member list, with tag chips per row.
 #[tauri::command]
 pub fn list_tag_members(state: State<AppState>, tag_id: String) -> Result<Vec<ObjectWithTags>, String> {
@@ -89,18 +110,7 @@ pub fn list_tag_members(state: State<AppState>, tag_id: String) -> Result<Vec<Ob
     // needs the same thumbnail attach — see `attach_thumbnails`.
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized")?;
     conn!(state, c => {
-        let sql = format!(
-            "SELECT {COLS} FROM objects o \
-             JOIN object_tags ot ON ot.object_id = o.id \
-             WHERE ot.tag_id = ?1 AND o.deleted_at IS NULL \
-             ORDER BY o.modified_at DESC"
-        );
-        let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
-        let mut rows = stmt
-            .query_map([&tag_id], row_to_object)
-            .map_err(|e| e.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|e| e.to_string())?;
+        let mut rows = list_tag_members_core(c, &tag_id)?;
         crate::commands::objects::attach_thumbnails(c, &vault, &mut rows)?;
         with_tags(c, rows).map_err(|e| e.to_string())
     })
@@ -536,6 +546,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(source, "user");
+    }
+
+    /// v0.31.1: the Tags tab's member list, on the real schema (where `object_tags`
+    /// has a `source` column of its own). A `JOIN` here failed with "ambiguous column".
+    #[test]
+    fn v0_31_1_a_tags_members_are_listed() {
+        let v = TestVault::new();
+        let a = make_object(&v.conn, "note", "A");
+        let b = make_object(&v.conn, "note", "B");
+        let tag = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+        add_tag_core(&v.conn, &b, "ferrari").unwrap();
+        make_object(&v.conn, "note", "untagged");
+
+        let members = list_tag_members_core(&v.conn, &tag.id).unwrap();
+        let mut ids: Vec<_> = members.iter().map(|o| o.id.clone()).collect();
+        ids.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(ids, want);
     }
 
     #[test]

@@ -1801,6 +1801,25 @@ pub fn rename_custom_canvas(
     conn!(state, c => { rename_custom_canvas_core(c, &object_id, &name) })
 }
 
+/// v0.31.1: the live Custom Canvas Object that owns `canvas_id` — `None` for the Inbox
+/// (it has no host Object) or a trashed host. Ctrl+K uses it to open a note on the
+/// canvas it lives on instead of in the Notes editor.
+pub(crate) fn canvas_host_object_core(conn: &Connection, canvas_id: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT e.object_id FROM object_ext_canvas e JOIN objects o ON o.id = e.object_id \
+         WHERE e.canvas_id = ?1 AND o.deleted_at IS NULL",
+        [canvas_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn canvas_host_object(state: State<AppState>, canvas_id: String) -> Result<Option<String>, String> {
+    conn!(state, c => { canvas_host_object_core(c, &canvas_id) })
+}
+
 /// `?,?,?` placeholders for an `IN (...)` list — rusqlite has no array bind (nor
 /// does SQLite), same approach as `objects::tags_for_objects`.
 fn placeholders(n: usize) -> String {
@@ -2940,6 +2959,22 @@ mod tests {
         let card = create_custom_canvas_core(conn, name, parent_canvas_id, 0.0, 0.0).unwrap();
         let (canvas_id, _) = canvas_of_host(conn, &card.object.id).unwrap().unwrap();
         (card.object.id, canvas_id)
+    }
+
+    /// v0.31.1: Ctrl+K finds a canvas note's host Object from the note's `canvas_id`.
+    #[test]
+    fn v0_31_1_a_canvas_knows_its_host_object() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let card = create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
+        let canvas: String = v
+            .conn
+            .query_row("SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1", [&card.object.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(canvas_host_object_core(&v.conn, &canvas).unwrap(), Some(card.object.id.clone()));
+        assert_eq!(canvas_host_object_core(&v.conn, &inbox).unwrap(), None, "the Inbox has no host");
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&card.object.id]).unwrap();
+        assert_eq!(canvas_host_object_core(&v.conn, &canvas).unwrap(), None, "a trashed host");
     }
 
     #[test]

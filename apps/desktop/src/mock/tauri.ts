@@ -315,6 +315,7 @@ const COMMANDS: Record<string, Handler> = {
       depth: 1,
     };
   },
+  canvas_host_object: () => null, // v0.31.1: mock canvases have no Ctrl+K deep link
   rename_custom_canvas: (a) => {
     const row = find(a.objectId as string);
     if (row) row.title = a.name as string;

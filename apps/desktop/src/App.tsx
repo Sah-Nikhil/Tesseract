@@ -86,7 +86,7 @@ const current = (active: boolean) => (active ? ("page" as const) : undefined);
  */
 export type Route =
   | { kind: "board" }
-  | { kind: "canvas"; canvasObjectId: string } // v0.17, ADR-0020
+  | { kind: "canvas"; canvasObjectId: string; focusId?: string } // v0.17, ADR-0020; focusId v0.31.1
   | { kind: "notes"; noteId: string | null }
   | { kind: "drawing"; drawingId: string }
   | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
@@ -238,10 +238,16 @@ export default function App() {
 
   // Popup click: note/drawing open directly; anything else jumps to the Search
   // screen keyed on its own title (near-certain top hit there, with Inspector).
-  const openFromPopup = (o: TesseractObject) => {
+  const openFromPopup = async (o: TesseractObject) => {
     setSearchOpen(false);
     if (o.type === "custom_canvas") openCanvas(o.id); // v0.17: opens directly, like a note
-    else if (o.type === "note") openFromNote(o.id);
+    else if (o.type === "note") {
+      // v0.31.1: a note that lives on a Custom Canvas opens on that canvas, centred and
+      // flashed, with its breadcrumb — not in the Notes editor with no way back to it.
+      const host = o.canvasId && o.canvasId !== inboxId ? await api.canvasHostObject(o.canvasId).catch(() => null) : null;
+      if (host) push({ kind: "canvas", canvasObjectId: host, focusId: o.id });
+      else openFromNote(o.id);
+    }
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
     else if (o.type === "voice_memo") openMemo(o.id); // v0.18
     else submitSearch(o.title ?? o.aiTitle ?? "");
@@ -599,6 +605,7 @@ export default function App() {
           <CustomCanvas
             key={route.canvasObjectId}
             canvasObjectId={route.canvasObjectId}
+            focusId={route.focusId}
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}
@@ -652,7 +659,7 @@ export default function App() {
       </div>
 
       {searchOpen && (
-        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={openFromPopup} onSubmit={submitSearch} />
+        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={(o) => void openFromPopup(o)} onSubmit={submitSearch} />
       )}
       <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} />
       {/* v0.20: one global right-click menu for every text field and the note editor,

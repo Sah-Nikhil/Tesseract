@@ -6,6 +6,29 @@
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
+
+/**
+ * v0.31.1: the Apply beside a field that saves on click (port, device limit, snapshots,
+ * import tag keys). Hidden until the field holds a change (`draftChanged` in
+ * `lib/settingsDraft.ts`): a disabled Apply at half opacity beside every untouched field
+ * read as a greyed-out, broken setting. It keeps its space while hidden so the field
+ * doesn't jump when it appears.
+ */
+export function ApplyButton({ changed, busy, onApply }: { changed: boolean; busy?: boolean; onApply: () => void }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={onApply}
+      disabled={!changed || busy}
+      aria-hidden={!changed || undefined}
+      className={cn(!changed && "invisible")}
+    >
+      Apply
+    </Button>
+  );
+}
 
 /**
  * Shared card chrome (t3-style rounded surface, hairline border).
