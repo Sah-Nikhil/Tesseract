@@ -7,7 +7,41 @@ import {
   parseStage,
   queueNotificationText,
   stageLabel,
+  STEP_DEADLINE_CAP_MS,
+  stepDeadlineMs,
+  StepTimeoutError,
+  withDeadline,
 } from './pipelineStage';
+
+describe('v0_31_1 a step that never finishes', () => {
+  it('v0_31_1 a promise that never settles is given up on, as a StepTimeoutError', async () => {
+    // The test phone's drain sat 80+ minutes on a Whisper promise that never settled.
+    const never = new Promise<string>(() => {});
+    await expect(withDeadline(never, 20, 'gave up')).rejects.toBeInstanceOf(StepTimeoutError);
+  });
+
+  it('v0_31_1 a step that finishes in time is untouched, and so is its own failure', async () => {
+    await expect(withDeadline(Promise.resolve('transcript'), 1000, 'gave up')).resolves.toBe('transcript');
+    const own = new Error('no speech found in the recording');
+    await expect(withDeadline(Promise.reject(own), 1000, 'gave up')).rejects.toBe(own);
+  });
+
+  it('v0_31_1 deadlines are generous, scale with the audio, and stay under the 2-hour wake lock', () => {
+    const min = 60_000;
+    // The slowest draft seen on the test phone took 8 minutes.
+    expect(stepDeadlineMs('mold', null)).toBeGreaterThan(8 * min);
+    // Whisper at 4× a one-minute memo, plus room to load the model.
+    expect(stepDeadlineMs('transcribe', min)).toBeGreaterThanOrEqual(4 * min + 5 * min);
+    expect(stepDeadlineMs('transcribe', 10 * min)).toBeGreaterThan(stepDeadlineMs('transcribe', min));
+    // A shared file before `decode` has no length yet.
+    expect(stepDeadlineMs('decode', null)).toBeGreaterThanOrEqual(30 * min);
+    const wakeLockCeiling = 2 * 60 * min;
+    for (const audio of [null, 0, min, 60 * min, 600 * min]) {
+      expect(stepDeadlineMs('transcribe', audio)).toBeLessThan(wakeLockCeiling);
+      expect(stepDeadlineMs('transcribe', audio)).toBeLessThanOrEqual(STEP_DEADLINE_CAP_MS);
+    }
+  });
+});
 
 describe('v0_31 decode', () => {
   it('v0_31 is a transcription step everywhere the user can see it', () => {

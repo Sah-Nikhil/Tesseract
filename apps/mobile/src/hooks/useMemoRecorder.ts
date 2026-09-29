@@ -4,6 +4,8 @@ import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from '
 import { Directory, File, Paths } from 'expo-file-system'
 
 import { notificationAccess } from '@/lib/notifications'
+import { showToast } from '@/lib/toast'
+import { stopRecordingService } from '@modules/pipeline-service'
 
 /**
  * Dual-output voice capture via @siteed/audio-studio:
@@ -54,7 +56,24 @@ async function moveOnce(src: File, dest: File): Promise<void> {
 export function useMemoRecorder() {
   const studio = useStudioRecorder()
   const [error, setError] = useState<string | null>(null)
+  // v0.31.1: every recorder error is a toast (`lib/toast.ts`). The composer used to
+  // render it as a line inside its own row, which pushed the controls out of line.
+  // `error` stays for anything that wants to read the last one.
+  const fail = useCallback((message: string) => {
+    setError(message)
+    showToast(message)
+  }, [])
   const clientIdRef = useRef<string | null>(null)
+  /** v0.31.1: this recording ran with `showNotification` off, so audio-studio's stop
+   *  won't take its foreground service down (it only does when a notification was
+   *  shown), and the app stayed in Android's "active apps" after every recording.
+   *  Both finalisations call `releaseSilentService` once the native stop is done. */
+  const silentServiceRef = useRef(false)
+  const releaseSilentService = useCallback(() => {
+    if (!silentServiceRef.current) return
+    silentServiceRef.current = false
+    stopRecordingService()
+  }, [])
   /** In-flight finalisation (keep or discard), so a second call joins the first
    *  instead of running the file moves again — see `stop`. */
   const finalizeRef = useRef<Promise<CapturedMemo | null> | null>(null)
@@ -67,7 +86,13 @@ export function useMemoRecorder() {
         perm = await requestRecordingPermissionsAsync()
       }
       if (!perm.granted) {
-        setError('Microphone permission is required to record.')
+        // "Only this time" lapses silently; once Android stops asking, the only way
+        // back is the system Settings, so say so.
+        fail(
+          perm.canAskAgain
+            ? 'Microphone permission is required to record.'
+            : 'Tesseract needs the microphone to record. Allow it in the phone\'s Settings → Apps.',
+        )
         return false
       }
 
@@ -77,6 +102,8 @@ export function useMemoRecorder() {
       // Only when it can be posted: audio-studio rejects the whole recording with
       // NOTIFICATION_PERMISSION_DENIED if `showNotification` is on without it.
       const notify = (await notificationAccess()) === 'granted'
+      // v0.31.1: without the notification, audio-studio's stop leaves its service up.
+      silentServiceRef.current = !notify
 
       await studio.startRecording({
         sampleRate: 16000,
@@ -112,10 +139,10 @@ export function useMemoRecorder() {
       })
       return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to start recording.')
+      fail(e instanceof Error ? e.message : 'Failed to start recording.')
       return false
     }
-  }, [studio])
+  }, [studio, fail])
 
   /** Leave the paused state before finalising. `stopRecording` straight from a
    *  paused recorder isn't a transition audio-studio documents; resuming first is,
@@ -155,7 +182,7 @@ export function useMemoRecorder() {
         await unpause()
         const rec = await studio.stopRecording()
         if (!rec) {
-          setError('Recording produced no audio.')
+          fail('Recording produced no audio.')
           return null
         }
         const clientId = clientIdRef.current ?? makeClientId()
@@ -189,8 +216,10 @@ export function useMemoRecorder() {
           recordedAt: Date.now(),
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Failed to save recording.')
+        fail(e instanceof Error ? e.message : 'Failed to save recording.')
         return null
+      } finally {
+        releaseSilentService()
       }
     })()
 
@@ -200,23 +229,23 @@ export function useMemoRecorder() {
     } finally {
       finalizeRef.current = null
     }
-  }, [studio, unpause])
+  }, [studio, unpause, fail, releaseSilentService])
 
   const pause = useCallback(async (): Promise<void> => {
     try {
       await studio.pauseRecording()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to pause.')
+      fail(e instanceof Error ? e.message : 'Failed to pause.')
     }
-  }, [studio])
+  }, [studio, fail])
 
   const resume = useCallback(async (): Promise<void> => {
     try {
       await studio.resumeRecording()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to resume.')
+      fail(e instanceof Error ? e.message : 'Failed to resume.')
     }
-  }, [studio])
+  }, [studio, fail])
 
   /** Stop recording and discard the audio (the "X" / cancel action). Shares
    *  `finalizeRef` with `stop` for the same reason: two finalisations of one
@@ -247,6 +276,7 @@ export function useMemoRecorder() {
       } catch {
         // Best-effort: discarding shouldn't surface an error.
       }
+      releaseSilentService()
       clientIdRef.current = null
       return null
     })()
@@ -257,7 +287,7 @@ export function useMemoRecorder() {
     } finally {
       finalizeRef.current = null
     }
-  }, [studio, unpause])
+  }, [studio, unpause, releaseSilentService])
 
   // Normalised (0..1) live amplitudes for the waveform. The library accumulates
   // every analysis bucket for the session; the UI only needs a recent window.

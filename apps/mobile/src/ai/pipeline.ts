@@ -35,13 +35,34 @@ import {
   nextRetryDelayMs,
   nextStageOnFailure,
   parseStage,
+  type PipelineStep,
   queueNotificationText,
+  StepTimeoutError,
+  stepDeadlineMs,
+  stepTimeoutReason,
+  withDeadline,
 } from './pipelineStage'
 import { transcribeAudio } from './transcription'
 
 let running = false
 let currentMemoId: string | null = null
 let cancelled = false
+/** v0.31.1: the step the foreground notification names, while it is up; null
+ *  otherwise. `refreshQueueNotification` relabels it without touching the drain. */
+let notificationStep: PipelineStep | null = null
+
+/** Recount the workable queue and rewrite the notification's "N more queued". Only
+ *  while the service is up — it must never start one. */
+async function refreshQueueNotification(): Promise<void> {
+  const step = notificationStep
+  if (!step) return
+  try {
+    const pending = await listPendingPipeline(await getDb())
+    if (notificationStep === step) updatePipelineService(queueNotificationText(step, pending.length))
+  } catch {
+    // best-effort: a stale count is cosmetic, and the next memo relabels it anyway
+  }
+}
 
 /** How long the drain is willing to sit waiting for a backed-off row before
  * returning. Longer than the 2-minute second backoff, so both waits are servable in
@@ -165,7 +186,13 @@ async function sharedAudioPath(db: DB, id: string): Promise<string | null> {
  * once — the phone's version of the desktop's `make_room_for` (ADR-0009 D5).
  */
 export async function runPipelineQueue(): Promise<void> {
-  if (running) return
+  if (running) {
+    // v0.31.1: every capture calls this, and mid-drain it used to no-op — so the
+    // notification kept "· 2 more queued" while a third memo sat behind it. Recount
+    // and relabel instead; the drain itself picks the new memo up on its next pass.
+    void refreshQueueNotification()
+    return
+  }
   running = true
   cancelled = false
   armStopListener()
@@ -253,12 +280,18 @@ export async function runPipelineQueue(): Promise<void> {
       } else {
         updatePipelineService(queueNotificationText(step, pending.length))
       }
+      notificationStep = serviceStarted ? step : null
 
       currentMemoId = row.id
       emitActivity()
       await markPipelineStarted(db, row.id)
 
-      try {
+      // v0.31.1: every step has a deadline (`stepDeadlineMs`). A model call whose
+      // promise never settles otherwise parks this loop for good, with `running` true
+      // and the service and its notification up (seen on the test phone for 80+ min).
+      const deadlineMs = stepDeadlineMs(step, row.durationMs)
+      let timedOut = false
+      const work = async (): Promise<void> => {
         if (step === 'decode') {
           // Written where the recorder writes its WAVs, and deleted after `transcribe`
           // like theirs. The shared file itself stays: it is the memo's attachment,
@@ -295,7 +328,12 @@ export async function runPipelineQueue(): Promise<void> {
           const mold = await moldTranscript(contentText, { memoId: row.id })
           await applyMoldResult(db, row.id, mold)
         }
+      }
+
+      try {
+        await withDeadline(work(), deadlineMs, stepTimeoutReason(step, deadlineMs))
       } catch (e) {
+        timedOut = e instanceof StepTimeoutError
         const stage = nextStageOnFailure(row.stage)
         const delayMs = nextRetryDelayMs(parseStage(stage).attempts)
         await recordPipelineFailure(
@@ -309,6 +347,10 @@ export async function runPipelineQueue(): Promise<void> {
         currentMemoId = null
         emitActivity()
       }
+      // The call it gave up on may still hold a model; loading the next one beside it
+      // is how the phone gets killed for memory. End the drain; the `finally` below
+      // stops the service, and the next trigger starts a fresh one.
+      if (timedOut) break
     }
   } finally {
     // In a `finally` so a throw anywhere above — including from `getDb` — cannot
@@ -316,6 +358,7 @@ export async function runPipelineQueue(): Promise<void> {
     // is the one defect here that costs the user something whether or not they
     // notice it.
     if (serviceStarted) stopPipelineService()
+    notificationStep = null
     running = false
     currentMemoId = null
     emitActivity()

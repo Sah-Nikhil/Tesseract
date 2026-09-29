@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Ionicons } from '@expo/vector-icons'
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { formatDuration } from '@tesseract/shared'
@@ -21,9 +22,15 @@ import { useTokens } from '@/hooks/use-tokens'
  */
 export function AudioPlayer({ uri, durationMs }: { uri: string | null; durationMs: number | null }) {
   const tokens = useTokens()
-  // expo-audio's hook wants a stable source; `null` is a valid "nothing loaded".
-  const player = useAudioPlayer(uri ? { uri } : null)
+  // v0.31.1: created empty, and the file is loaded on the first Play. Loading on
+  // mount prepared a decoder, an AudioTrack and a playback thread for every memo
+  // bubble the Stream had rendered — 24 of each in one process on the test phone,
+  // which then ran the transcription models beside them and was killed for memory.
+  // `loadedUri` is what the player holds; a new `uri` (the file finished
+  // downloading, or a different memo) is loaded on the next Play, not before.
+  const player = useAudioPlayer(null)
   const status = useAudioPlayerStatus(player)
+  const [loadedUri, setLoadedUri] = useState<string | null>(null)
 
   const total = formatDuration(durationMs)
   const playing = status.playing
@@ -35,6 +42,12 @@ export function AudioPlayer({ uri, durationMs }: { uri: string | null; durationM
 
   const toggle = () => {
     if (!uri) return
+    if (loadedUri !== uri) {
+      player.replace({ uri })
+      setLoadedUri(uri)
+      player.play()
+      return
+    }
     if (playing) {
       player.pause()
       return

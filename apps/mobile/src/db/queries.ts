@@ -18,6 +18,7 @@ import {
   SYNCED_TAG_NAMES_COL,
   parseSyncedTagNames,
 } from './pipelineSql';
+import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, orderByIds } from './searchQuery';
@@ -174,27 +175,22 @@ export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<Del
   }));
 }
 
-/** Everything still waiting to reach the desktop — object rows and attachment
- * binaries both count (the Stream header's "n pending" line). */
+/** Everything still waiting to reach the desktop (the Disconnect warning's count).
+ * v0.31.1: a photo or memo waiting with its file counts once (`db/pendingSql.ts`). */
 export async function countPendingPush(db: DB): Promise<number> {
-  const r = await db.execute(
-    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) + ' +
-      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS n',
-  );
+  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) AS n`);
   return (r.rows[0]?.n as number) ?? 0;
 }
 
 /** The same backlog `countPendingPush` sums, split by what is actually stuck
  *  (v0.19.3). A queued row and a queued binary fail for different reasons — a
  *  large attachment on a slow link looks identical to a broken connection unless
- *  the two are reported apart. */
+ *  the two are reported apart. v0.31.1: an Object whose file is still waiting is
+ *  counted as the file only (`db/pendingSql.ts`). */
 export async function countPendingBreakdown(
   db: DB,
 ): Promise<{ objects: number; attachments: number }> {
-  const r = await db.execute(
-    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) AS objects, ' +
-      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS attachments',
-  );
+  const r = await db.execute(PENDING_BREAKDOWN_SQL);
   return {
     objects: (r.rows[0]?.objects as number) ?? 0,
     attachments: (r.rows[0]?.attachments as number) ?? 0,
@@ -571,9 +567,9 @@ const PIPELINE_ORDER = 'ORDER BY COALESCE(pipeline_priority, created_at) ASC, cr
 export async function listPendingPipeline(
   db: DB,
   now: number = nowMs(),
-): Promise<Array<{ id: string; stage: string; wavPath: string | null }>> {
+): Promise<Array<{ id: string; stage: string; wavPath: string | null; durationMs: number | null }>> {
   const r = await db.execute(
-    `SELECT id, pending_pipeline, wav_path FROM objects WHERE pending_pipeline IS NOT NULL ` +
+    `SELECT id, pending_pipeline, wav_path, duration_ms FROM objects WHERE pending_pipeline IS NOT NULL ` +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
       // v0.30.6: a draft the desktop has already titled is not work.
       `AND NOT ${DRAFT_SUPERSEDED} ` +
@@ -584,6 +580,8 @@ export async function listPendingPipeline(
     id: row.id as string,
     stage: row.pending_pipeline as string,
     wavPath: (row.wav_path as string) ?? null,
+    // v0.31.1: sizes the step's deadline (`stepDeadlineMs`).
+    durationMs: (row.duration_ms as number) ?? null,
   }));
 }
 

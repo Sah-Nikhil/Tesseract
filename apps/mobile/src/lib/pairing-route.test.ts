@@ -2,10 +2,22 @@ import {
   INITIAL_PAIRING_SNAPSHOT,
   disconnectFailureMessage,
   disconnectOutcome,
+  justPaired,
   nextPairingSnapshot,
   pairingRedirect,
   type PairingSnapshot,
 } from './pairing-route';
+
+describe('v0_31_1 a new pairing syncs at once', () => {
+  it('v0_31_1 fires on unpaired → paired only', () => {
+    // A re-pair kept the last session's "Sync failed" until the next 60 s tick.
+    expect(justPaired(false, true)).toBe(true);
+    // The launch read is not news: the launch has its own sync.
+    expect(justPaired(null, true)).toBe(false);
+    expect(justPaired(true, true)).toBe(false);
+    expect(justPaired(true, false)).toBe(false);
+  });
+});
 
 // v0.30.2: the gate's decisions. The blank-gray-screen-after-scan bug was the gate acting
 // on a stale "unpaired" while the tabs were already mounted; these pin what it may do.

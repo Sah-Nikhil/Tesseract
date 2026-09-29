@@ -20,6 +20,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * run fine while the app is open. The caller treats `false` as "no service, carry
  * on".
  */
+/** audio-studio's recording service (`@siteed/audio-studio`, AudioRecordingService.kt). */
+private const val AUDIO_STUDIO_SERVICE = "net.siteed.audiostudio.AudioRecordingService"
+
 class PipelineServiceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PipelineService")
@@ -42,6 +45,15 @@ class PipelineServiceModule : Module() {
 
     Function("update") { text: String -> startOrUpdate(text) }
 
+    // v0.31.1: audio-studio starts its foreground service for `keepAwake` but its stop
+    // path takes it down only when `showNotification` was set (AudioRecorderManager
+    // `stopRecording`). With notifications denied that stays false, so the service
+    // outlived every recording and kept the app in Android's "active apps" until it
+    // was killed. Its `onDestroy` only drops the foreground state, so stopping it from
+    // here after the recorder has finished is safe. By class name, so this module
+    // needs no compile dependency on the library.
+    Function("stopRecordingService") { stopAudioStudioService() }
+
     Function("stop") {
       val context = appContext.reactContext ?: return@Function false
       try {
@@ -50,6 +62,15 @@ class PipelineServiceModule : Module() {
       } catch (_: Throwable) {
         false
       }
+    }
+  }
+
+  private fun stopAudioStudioService(): Boolean {
+    val context = appContext.reactContext ?: return false
+    return try {
+      context.stopService(Intent().setClassName(context, AUDIO_STUDIO_SERVICE))
+    } catch (_: Throwable) {
+      false
     }
   }
 

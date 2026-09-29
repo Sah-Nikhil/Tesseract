@@ -3,6 +3,8 @@ import { AppState } from 'react-native';
 
 import { runPipelineQueue } from '../ai/pipeline';
 import { drainShareInbox } from '../lib/share-drain';
+import { getPairingSnapshot, subscribePairing } from '../lib/pairing-store';
+import { justPaired } from '../lib/pairing-route';
 import { runSync } from './sync';
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -47,6 +49,15 @@ export function useSyncTrigger(enabled = true) {
     fire();
     let interval: ReturnType<typeof setInterval> | null = setInterval(fire, SYNC_INTERVAL_MS);
 
+    // v0.31.1: a fresh pair or a re-pair syncs at once, instead of showing the previous
+    // session's "Sync failed" until the next interval tick (`justPaired`).
+    let wasPaired = getPairingSnapshot().paired;
+    const unsubPairing = subscribePairing(() => {
+      const paired = getPairingSnapshot().paired;
+      if (justPaired(wasPaired, paired)) fire();
+      wasPaired = paired;
+    });
+
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         fire();
@@ -60,6 +71,7 @@ export function useSyncTrigger(enabled = true) {
     });
 
     return () => {
+      unsubPairing();
       sub.remove();
       if (interval) clearInterval(interval);
     };

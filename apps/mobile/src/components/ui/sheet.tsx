@@ -28,6 +28,7 @@ import {
   BottomSheetView,
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
+import { BackHandler } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View } from '@/tw';
@@ -54,6 +55,19 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
     if (open) ref.current?.present();
     else ref.current?.dismiss();
   }, [open]);
+
+  // v0.31.1: Android's Back closes an open sheet and stops there. gorhom's modal
+  // doesn't listen for it (the RN `Modal` this replaced did, via `onRequestClose`), so
+  // Back went to the navigator underneath: from the queue row's ⋯ menu it left the
+  // queue screen, from the sync sheet it left the app (2026-09-29 phone run).
+  useEffect(() => {
+    if (!open) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [open, onClose]);
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (

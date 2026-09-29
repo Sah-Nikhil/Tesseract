@@ -361,7 +361,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           </View>
         </PressableSurface>
       )}
-      {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}
+      {/* v0.31.1: recorder errors are toasts now (`useMemoRecorder`'s `fail`); a line
+          here sat inside the composer row and pushed its controls out of line. */}
     </View>
   );
 }

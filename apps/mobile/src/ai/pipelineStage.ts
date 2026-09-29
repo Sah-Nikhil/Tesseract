@@ -117,6 +117,58 @@ export function describeFailure(e: unknown): string {
   return 'Unknown failure.';
 }
 
+// --- v0.31.1: a step that never finishes ---
+
+/** The longest one step may run before the drain gives up on it.
+ *
+ * The test phone held the foreground service, its notification and its wake lock for
+ * over an hour over an idle process: the drain sat on a model call whose promise never
+ * settled (whisper.rn drops a resolve in several shutdown paths), and nothing here had
+ * a deadline, so `running` stayed true and the service stayed up. The wake lock's
+ * 2-hour ceiling released the CPU but not the service or the notification.
+ *
+ * Generous on purpose: this catches a call that will never return, not a slow one.
+ * Drafting (Qwen3) took up to 8 minutes on the test phone, so 20. Whisper runs at worst
+ * about 4× the audio's length on this CPU, so 10 minutes plus 4× the audio, or an hour
+ * when the length isn't known (a shared file before `decode`). Always under the wake
+ * lock's 2 hours, or the ceiling would fire first and the step would run unprotected. */
+export const MOLD_DEADLINE_MS = 20 * 60_000;
+export const WHISPER_DEADLINE_UNKNOWN_MS = 60 * 60_000;
+export const STEP_DEADLINE_CAP_MS = 100 * 60_000;
+
+export function stepDeadlineMs(step: PipelineStep, audioMs: number | null): number {
+  if (!needsWhisper(step)) return MOLD_DEADLINE_MS;
+  if (audioMs === null || !(audioMs > 0)) return WHISPER_DEADLINE_UNKNOWN_MS;
+  return Math.min(10 * 60_000 + 4 * audioMs, STEP_DEADLINE_CAP_MS);
+}
+
+/** Thrown by `withDeadline`. The drain stops on it rather than moving on: the call it
+ * gave up on may still be holding a model, and loading a second beside it is the
+ * low-memory kill the one-model-at-a-time rule exists to avoid. */
+export class StepTimeoutError extends Error {}
+
+export function stepTimeoutReason(step: PipelineStep, ms: number): string {
+  return `${stageLabel(step)} didn't finish within ${Math.round(ms / 60_000)} minutes, so it was stopped. It will be tried again.`;
+}
+
+/** `promise`, or a `StepTimeoutError` once `ms` has passed. The timer is cleared
+ * either way, so a finished step leaves nothing behind to fire later. */
+export function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new StepTimeoutError(message)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 /** v0.31: the reason a `decode` row fails terminally, on the first attempt. The shared
  * file is the only copy of that audio on the phone; if it is gone there is nothing a
  * retry could decode. Same reasoning as `MISSING_WAV_REASON`. */

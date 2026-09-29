@@ -82,6 +82,14 @@ export function pairingRedirect(snapshot: PairingSnapshot, pathname: string): st
  *     "open the desktop and try again" would not help.
  *   - `unreachable` — no answer, or a 5xx: the desktop could not record it.
  */
+/** v0.31.1: a pairing just went from absent to present — a fresh pair or a re-pair,
+ *  not the launch-time read (`null` → paired), which has its own sync. After a re-pair
+ *  the Stream kept the old session's "Sync failed" for up to a minute, until the next
+ *  interval sync; the trigger runs one at once when this says so. */
+export function justPaired(prev: boolean | null, next: boolean | null): boolean {
+  return prev === false && next === true;
+}
+
 export type DisconnectOutcome = 'done' | 'outdated' | 'unreachable';
 
 export function disconnectOutcome(answer: { status: number } | null): DisconnectOutcome {

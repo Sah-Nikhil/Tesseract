@@ -28,6 +28,7 @@ import {
   updateLanAddr,
   updateVaultId,
 } from '@/lib/pairing-store';
+import { pairingKey, stillUnreachable, type UnreachableMark } from '@/lib/reachability';
 import {
   classifyProbe,
   isTerminalAuthFailure,
@@ -184,6 +185,10 @@ async function resolveBaseUrl(): Promise<{
   if (cached) return cached;
   const pairing = await loadPairing();
   if (!pairing) throw new Error('not paired');
+  // v0.31.1: a walk that just failed is believed for a few seconds (`lib/reachability.ts`),
+  // or every request in an offline sync run walks again: ~90 s of "Syncing…" per run.
+  const key = pairingKey(pairing);
+  if (stillUnreachable(unreachable, key, Date.now())) throw new Error(UNREACHABLE_MESSAGE);
 
   // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
   // desktop was found; it rejected us. Continuing to the next address would spend
@@ -194,6 +199,7 @@ async function resolveBaseUrl(): Promise<{
     const probe = await probeHealth(addr, pairing.port, pairing.token, pairing.vaultId);
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
+      unreachable = null;
       cached = {
         base: `http://${addr}:${pairing.port}`,
         token: pairing.token,
@@ -210,6 +216,7 @@ async function resolveBaseUrl(): Promise<{
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
       await updateLanAddr(rediscovered);
+      unreachable = null;
       cached = {
         base: `http://${rediscovered}:${pairing.port}`,
         token: pairing.token,
@@ -219,8 +226,13 @@ async function resolveBaseUrl(): Promise<{
       return cached;
     }
   }
-  throw new Error('desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)');
+  unreachable = { key, at: Date.now() };
+  throw new Error(UNREACHABLE_MESSAGE);
 }
+
+const UNREACHABLE_MESSAGE = 'desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)';
+/** The last failed walk, for `stillUnreachable`. Cleared by any successful one. */
+let unreachable: UnreachableMark | null = null;
 
 /**
  * Drop this device's stored pairing and tell the app. Never returns — it throws, so
