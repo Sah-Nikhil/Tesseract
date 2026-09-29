@@ -814,6 +814,12 @@ fn tag_filing_target(
 ///   replaced, so counting them would exclude the very Objects the pass exists for.
 /// - the `suggest_tags` pair — global switch AND the Collection's own opt-out, with an
 ///   unknown Collection treated as permissive rather than silently untaggable forever.
+/// - v0.31.1: a bookmark that is **nothing but its URL** (no name of yours, no page title
+///   from the preview, no comment) is not a candidate. The model was shown a bare URL and
+///   still returned five tags (an empty 404 bookmark, 2026-09-28 run); a URL names a
+///   site, not what the page is about. A rename, a comment or a preview that finds a
+///   title makes it a candidate again on the next Sync. Leaving it out here, not after
+///   the query, also keeps it from taking one of the capped slots every Sync.
 const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      JOIN object_embeddings_text e ON e.object_id = o.id \
      WHERE o.deleted_at IS NULL AND o.pinned = 0 \
@@ -823,7 +829,30 @@ const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      AND (o.primary_collection_id IS NULL \
           OR (? = 1 AND COALESCE(( \
                 SELECT c.suggest_tags FROM collections c \
-                WHERE c.id = o.primary_collection_id), 1) = 1))";
+                WHERE c.id = o.primary_collection_id), 1) = 1)) \
+     AND NOT (o.type IN ('bookmark', 'website') \
+          AND TRIM(COALESCE(o.title, '')) = '' \
+          AND TRIM(COALESCE(o.ai_title, '')) = '' \
+          AND TRIM(COALESCE((SELECT b.comment FROM object_ext_bookmark b \
+                             WHERE b.object_id = o.id), '')) = '')";
+
+/// The text the tag model reads under the Object's name: the AI summary, else the first
+/// 800 characters of `content` — plus, v0.31.1, a bookmark's comment. A bookmark has no
+/// summary (it gets no `title_summary` job), so without the comment the model saw only the
+/// URL even when the user had written what the link is for.
+const TAG_CANDIDATE_BODY: &str = "COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)) \
+     || COALESCE(char(10) || (SELECT b.comment FROM object_ext_bookmark b \
+                              WHERE b.object_id = o.id AND TRIM(b.comment) <> ''), '')";
+
+/// v0.31.1: which candidates a Vault-wide pass takes when there are more than
+/// `MAX_TAG_OBJECTS_PER_SYNC`. Phone drafts first (their tags are provisional until this
+/// pass replaces them), then the newest edit first. There was no `ORDER BY`: every Sync
+/// took the same first 40 rows in storage order — mostly Objects the model had already
+/// declined to tag, which stay candidates — so new phone memos at the end of the table
+/// were never reached and stayed `mobile_draft` with their draft tags (2026-09-29 run:
+/// 107 candidates, the 8 drafts at positions 98–106). Binds the cap.
+const TAG_CANDIDATE_ORDER_LIMIT: &str =
+    " ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC LIMIT ?";
 
 /// Split a `group_concat(..., char(31))` column into names. Unit Separator rather than
 /// a comma because a `source='user'` tag is whatever the user typed — `add_tag_core`
@@ -898,7 +927,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         let mut sql = format!(
             "SELECT o.id, \
              COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
-             COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
+             {TAG_CANDIDATE_BODY}, \
              vec_to_json(e.embedding), \
              o.ai_enriched_by, \
              o.primary_collection_id, \
@@ -945,7 +974,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 bind.push(Box::new(cid.to_string()));
             }
             None => {
-                sql.push_str(" LIMIT ?");
+                sql.push_str(TAG_CANDIDATE_ORDER_LIMIT);
                 bind.push(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64));
             }
         }
@@ -2505,6 +2534,102 @@ mod tests {
             .unwrap();
 
         assert!(tag_candidate_ids(&v.conn).contains(&memo));
+    }
+
+    /// v0.31.1: with more candidates than the per-Sync cap, a phone draft created last
+    /// is still in the batch. Without an `ORDER BY` the first rows in storage order filled
+    /// the cap every time and new memos stayed `mobile_draft` forever.
+    #[test]
+    fn v0_31_1_a_new_phone_draft_is_not_starved_by_the_cap() {
+        let v = TestVault::new();
+        for i in 0..(config::MAX_TAG_OBJECTS_PER_SYNC + 5) {
+            tagged_object(&v, &format!("Untaggable {i}"), &[]);
+        }
+        let memo = tagged_object(&v, "New memo", &[("draft", "ai")]);
+        v.conn
+            .execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&memo])
+            .unwrap();
+
+        let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{TAG_CANDIDATE_ORDER_LIMIT}");
+        let batch: Vec<String> = v
+            .conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map(
+                params![config::TAG_SPARSE_THRESHOLD, 1i64, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert_eq!(batch.len(), config::MAX_TAG_OBJECTS_PER_SYNC);
+        assert!(batch.contains(&memo), "the phone draft fell outside the capped batch");
+    }
+
+    /// An embedded bookmark with no user title, storing `url` as its content.
+    fn bookmark(v: &TestVault, url: &str) -> String {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let id = make_object(&v.conn, "bookmark", "");
+        v.conn
+            .execute("UPDATE objects SET title = NULL, content = ?1 WHERE id = ?2", params![url, id])
+            .unwrap();
+        seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+        id
+    }
+
+    /// v0.31.1: a bookmark that is only its URL (the preview found no title, nobody named
+    /// it or wrote a comment) gets no AI tags; the 2026-09-28 run saw an empty 404 page
+    /// get five unrelated ones. Any one of the three names brings it back.
+    #[test]
+    fn v0_31_1_a_bookmark_that_is_only_a_url_is_not_a_tag_candidate() {
+        let v = TestVault::new();
+        let bare = bookmark(&v, "https://example.com/gone");
+        let blank = bookmark(&v, "https://example.com/blank");
+        v.conn.execute("UPDATE objects SET title = '  ', ai_title = '' WHERE id = ?1", [&blank]).unwrap();
+        v.conn
+            .execute("INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, ' ')", [&blank])
+            .unwrap();
+        let previewed = bookmark(&v, "https://en.wikipedia.org/wiki/Tesseract");
+        v.conn
+            .execute("UPDATE objects SET ai_title = 'Tesseract - Wikipedia' WHERE id = ?1", [&previewed])
+            .unwrap();
+        let renamed = bookmark(&v, "https://example.com/a");
+        v.conn.execute("UPDATE objects SET title = 'Reading list' WHERE id = ?1", [&renamed]).unwrap();
+        let remarked = bookmark(&v, "https://example.com/b");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, 'ideas for the pitch deck')",
+                [&remarked],
+            )
+            .unwrap();
+        let note = tagged_object(&v, "A note", &[]);
+
+        let ids = tag_candidate_ids(&v.conn);
+        assert!(!ids.contains(&bare), "a bare URL must not be sent to the tag model");
+        assert!(!ids.contains(&blank), "whitespace is not a name");
+        for (id, what) in [(&previewed, "page title"), (&renamed, "user title"), (&remarked, "comment"), (&note, "note")] {
+            assert!(ids.contains(id), "a bookmark with a {what} must stay a candidate");
+        }
+    }
+
+    /// v0.31.1: the tag model reads a bookmark's comment; before, it saw only the URL.
+    #[test]
+    fn v0_31_1_the_tag_model_reads_a_bookmarks_comment() {
+        let v = TestVault::new();
+        let id = bookmark(&v, "https://example.com/b");
+        v.conn
+            .execute("INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, 'ideas for the pitch deck')", [&id])
+            .unwrap();
+        let plain = bookmark(&v, "https://example.com/c");
+        v.conn.execute("UPDATE objects SET ai_title = 'Page' WHERE id = ?1", [&plain]).unwrap();
+
+        let body = |oid: &str| -> String {
+            v.conn
+                .query_row(&format!("SELECT {TAG_CANDIDATE_BODY} FROM objects o WHERE o.id = ?1"), [oid], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(body(&id), "https://example.com/b\nideas for the pitch deck");
+        assert_eq!(body(&plain), "https://example.com/c", "no comment row adds nothing");
     }
 
     #[test]
