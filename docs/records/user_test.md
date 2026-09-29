@@ -3105,6 +3105,29 @@ sentence.*
       its embedding is still only the URL and no existing tag was near it. Both landed inside the
       Takyon box and were filed there (the TypeScript spiral ignores boxes; known).*
 
+## v0.31.3 — A bookmark is tagged from what its page said (desktop)
+
+**What changed:** the link preview also keeps the page's description; a bookmark isn't tagged
+while its preview is still coming; its comment and description are part of what it is embedded,
+searched and tagged by; a page that answers with an error-page title fails its preview. Plan:
+`docs/plans/v0.31.3-bookmark-page-details.md`.
+
+- [ ] **Sync right after pasting waits for the preview.** Paste a YouTube link and a news article,
+      press Sync at once → neither gets AI tags from its URL; Sync again after the cards show their
+      titles → tags that match the pages.
+- [ ] **The description is kept**: both bookmarks have a `page_description`, and searching a
+      phrase from it (not in the title) finds the bookmark.
+- [ ] **An error page fails the preview.** A link to a page that answers 200 with
+      `<title>404 Not Found</title>` → Background work lists the preview as failed, naming the
+      title; the card shows the URL; no AI tags.
+- [ ] **A comment gets a dead link tagged.** A link whose preview fails, with a comment
+      ("chord drills for guitar practice") → re-embedded after saving; Sync can tag it from the
+      comment.
+- [ ] **Previews off**: with Settings → General → link previews off, a renamed bookmark is still
+      tagged on Sync.
+- [ ] **Nothing else moved**: a bookmark's comment still shows on its card and in the Inspector,
+      and the phone still receives it.
+
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
 Run by Claude on the TesseractTest desktop (the v0.31.1 build) with the user's permission to

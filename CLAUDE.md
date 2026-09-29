@@ -154,11 +154,13 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-29: **1155 tests** (512 Rust, 270 bun, 373 jest), all passing. One known
+- Size on 2026-09-29: **1162 tests** (519 Rust, 270 bun, 373 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
-  here passed no matter what the code did, until someone tried.
+  here passed no matter what the code did, until someone tried. When you put the file back
+  from a backup, touch it (or edit it): `Copy-Item` keeps the backup's old timestamp, cargo
+  then skips the rebuild and the next run still tests the broken copy (2026-09-30).
 - **A test that builds its own input can't catch a missing dependency.** Use a real file, like
   the committed `.m4a` fixtures in `ai::audio`.
 - **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no

@@ -107,8 +107,15 @@ success while doing nothing. The rules below are the ones that have already caus
   (`strip_ai_tags_core` + `retag_vault`) does, and only ever deletes `source='ai'` rows.
 - **Who gets tagged is one SQL string, `TAG_CANDIDATE_FROM_WHERE`**, and what the model reads is
   `TAG_CANDIDATE_BODY`; both have tests that run them. A bookmark that is only its URL (no
-  title, page title or comment) is not a candidate (v0.31.1). Exclude in that SQL, not after the
-  query, or the excluded rows keep filling the per-Sync cap.
+  title, page title, page description or comment) is not a candidate (v0.31.1, v0.31.3), nor
+  is one whose link preview is still pending or running while previews are on (v0.31.3; the
+  third bound flag). Exclude in that SQL, not after the query, or the excluded rows keep
+  filling the per-Sync cap. Every binder of that string binds three values, in order.
+- **A bookmark's extras share `object_ext_bookmark`** (v0.31.3): the user's `comment` and the
+  page's `page_description`. The row lives while either is set; "has a comment" is
+  `comment IS NOT NULL`, never "the row exists". A comment change re-embeds the bookmark.
+  A page that answers 200 with an error or bot-check title fails its preview
+  (`link_preview::error_page_title`).
 
 ## The phone's pull (v0.20.2, ADR-0028)
 

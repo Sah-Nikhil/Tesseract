@@ -151,7 +151,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   fetched page title goes to `ai_title`, **never** `title`, or it would hide a rename. The
   user's remark is `object_ext_bookmark.comment`, shown beside the link, and it must be
   attached on every read path that draws a bookmark (`fetch_one`, `list_canvas_objects_core`,
-  `list_since_core`).
+  `list_since_core`). The page's own description (v0.31.3, `page_description`) sits in the
+  same row but isn't shown anywhere yet; it feeds the embedding, search and tagging only.
 - Bookmark cards are `components/BookmarkCard.tsx`. The preview image is a normal attachment,
   so it works offline. Never use an `<iframe>`.
 - **All audio plays through `components/AudioPlayer.tsx`**, which allows one player at a time.

@@ -5168,3 +5168,36 @@ file: a bounded fix, decided with the user in the session and recorded here.
 for the pinned version), each proven red by breaking the rule it covers.
 **Suite: 1155** (512 cargo / 270 bun / 373 jest), all passing. The phone app's typecheck needs
 whisper.rn 0.7.4 installed (the build script runs it); against 0.6.0 it fails on `audioCtx`.
+
+## v0.31.3 — A bookmark is tagged from what its page said (2026-09-30, desktop)
+
+**Built; unit-tested, live check next.** Plan: `docs/plans/v0.31.3-bookmark-page-details.md`
+(approved by the user 2026-09-29). v0.31.1's "URL-only bookmarks get no AI tags" floor stays; this
+fixes the three weaknesses the user's "is this the best way?" exposed: tagging depended on whether
+the preview had finished when Sync was pressed, a comment was read by the tag model but not
+embedded, and a page title is thin evidence.
+
+- [x] **A bookmark waits for its preview.** While link previews are on, a bookmark whose
+      `fetch_link_preview` job is pending or running is not a tag candidate
+      (`TAG_CANDIDATE_FROM_WHERE`, a third bound flag). With previews off it is judged on what it has.
+- [x] **The page's description is kept** (`og:description` → `twitter:description` →
+      `<meta name="description">`, capped at 600 chars) in `object_ext_bookmark.page_description`
+      (migration 0019). A refresh that finds none keeps it, like the thumbnail.
+- [x] **Embedded, searchable and tagged with the description and comment.** `embed_input_for`
+      appends both when present (byte-identical input otherwise, so no mass re-embed at launch);
+      saving or clearing a comment re-embeds; `TAG_CANDIDATE_BODY` adds the description, then the
+      comment.
+- [x] **An error page is a failed preview, not a name** (`error_page_title`: a leading 4xx/5xx or
+      a first segment like "Page Not Found", "Access denied", "Just a moment…"); the job fails
+      naming the title.
+- [x] **The row rule:** a row lives while a comment or a description does; "has a comment" is
+      `comment IS NOT NULL`; the batched reader skips description-only rows, so the canvas and the
+      phone's pull are unchanged. `object_ext_bookmark` is now in `IMPLEMENTATION_PLAN.md`'s schema
+      (it never was).
+- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.3).
+
+Out, noted in the plan: back-filling descriptions for bookmarks saved before this (it re-sends
+every saved URL; ask first), showing the description on the card, sending it to the phone.
+
+**Tests: 7 new** (cargo), each proven red by breaking the rule it covers.
+**Suite: 1162** (519 cargo / 270 bun / 373 jest), all passing.

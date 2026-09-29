@@ -124,6 +124,17 @@ CREATE TABLE object_ext_canvas (
   depth      INTEGER NOT NULL DEFAULT 1   -- 1 = hosted on the Inbox, 2 = hosted on another Custom Canvas. Capped at 2 in Rust (ADR-0020) — unbounded nesting makes breadcrumbs unbounded, back-nav ambiguous, and is the one shape that could become a containment cycle if a future "move to another Canvas" action ships.
 );
 
+-- v0.18.2 (0008_bookmark_comment.sql) + v0.31.3 (0019_bookmark_page_description.sql): a Bookmark's extras.
+-- Row rule (v0.31.3): a row exists while `comment` OR `page_description` is non-NULL; neither is ever stored as "".
+-- Clearing the comment sets it NULL and deletes the row only if `page_description` is NULL too. "Has a comment" is
+-- `comment IS NOT NULL`; the batched reader (`ext_bookmarks_for_objects`) skips description-only rows, so the canvas
+-- and the phone's pull see exactly what they saw before 0019.
+CREATE TABLE object_ext_bookmark (
+  object_id         TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+  comment           TEXT,   -- the user's remark about the link. User-owned: no AI or fetch pass writes it. Pushed and pulled with the Object (IncomingObject.comment, extBookmark.comment)
+  page_description  TEXT    -- v0.31.3: the page's og:description / twitter:description / meta description, from the link preview (`link_preview::apply_preview`), capped at 600 chars. Website-owned: a refresh overwrites it, a refresh that finds none keeps it. Desktop-only (not in the pull). Part of the bookmark's embedding input and of the tag model's text
+);
+
 -- Project's "member objects" are expressed via relationships(type='partOf'), not a column here.
 
 CREATE TABLE attachments (
@@ -894,6 +905,12 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - **The timing setting** ("Right away" / "Next open") lives in Android `SharedPreferences` (`tesseract.share` / `sync_mode`), because the share Activity reads it without React Native. Not in `config.json` (a desktop file) and not in AsyncStorage.
 - **Entry point:** `apps/mobile/package.json`'s `main` is now `index.ts`, which loads `expo-router/entry` unchanged and registers the headless task `TesseractShareDrain` (drain, then `runSync`).
 - **Route:** `tesseract://share/<id>` (`src/app/share/[id].tsx`) drains the spool and replaces itself with the Stream.
+
+### v0.31.3 — A bookmark is tagged from what its page said (desktop)
+- **Schema:** `object_ext_bookmark.page_description` (migration 0019, `user_version` 19) and the table's new row rule (see the table above). No API change: the pull still carries only `comment`.
+- **The link preview** (`link_preview.rs`) also reads the page's description (`og:description`, then `twitter:description`, then `<meta name="description">`), and a page that answers 200 with an error or bot-check title ("404 Not Found", "Just a moment…"; `error_page_title`) is a failed fetch naming the title, not a name.
+- **A bookmark's embedding input** (`jobs::embed_input_for`) is `"{name} {url}"` as before, then its page description and comment on their own lines when present. Saving or clearing a comment re-embeds (`set_bookmark_comment_core` → `enqueue_embed`), which also refreshes `content_text`, so the comment and description are keyword-searchable.
+- **Tag candidates** (`sync::TAG_CANDIDATE_FROM_WHERE`, a third bound flag): a bookmark whose `fetch_link_preview` job is pending or running is not a candidate while link previews are on; a description counts as something to tag from. `TAG_CANDIDATE_BODY` adds the description, then the comment.
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.
