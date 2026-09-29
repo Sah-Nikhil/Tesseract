@@ -112,15 +112,51 @@ Durations of the memos on a copy of the real Vault (2026-09-28): 11, 16, 18, 24,
 shorter; 8 are over 30 s. The short-window rule barely touches this user's own recordings; it
 helps quick captures, test memos and shared short voice notes.
 
-For a long memo only the **last** window is partly empty, so the waste is at most one window
-(~50 s on the phone) per memo.
+A first guess was that for a long memo only the **last** window is partly empty, so the waste
+is at most one window per memo. The real memos showed otherwise; see below.
 
-## Long memos: the last window on its own
+## Real memos (2026-09-29, second run)
 
-Idea: transcribe everything up to the last multiple of 30 s with the full window, then the
-remainder with the smallest fixed window that fits it, cutting at a quiet moment near the
-boundary. Being measured on the user's real memos (2026-09-29); results and the decision go
-here.
+Same server and flags, on the user's 15 real memos (two had no recorded duration: 85.4 s and
+36.2 s by ffprobe) and ~12 memos recorded on the test phone's mic, with the full-window
+transcript as the reference (no script). One run per case. A trap for anyone repeating this:
+`whisper-server`'s `verbose_json` runs an extra language-detection encode per request and
+doubles the time; `srt` or `json` don't (the desktop uses `json`).
+
+**Short memos, the rule as built:** 2.5–4.2× faster on every memo it applies to (a full window
+costs ~22 s on this PC whatever the length), no truncation. Differences against the full window
+were mostly formatting ("one" / "1", "q alpha" / "qalpha"), one garbled word at 768 and one
+dropped "a". One repeat: a 7.7 s memo came back with **its whole transcript again as an extra
+segment**, stamped past the end of the audio. "Same as the previous segment" missed it, so the
+guard now also drops a segment equal to everything before it (timestamps can't be used: a valid
+tail came back stamped 0–24.6 s). But the rule applies to **1 of the user's 15 real memos**.
+
+**The last window on its own (the "tail split"): measured, not built.** Transcribing up to the
+last multiple of 30 s at the full window and the remainder with a small window saved 1.5% net
+over the 5 memos it applied to, and made 2 of them slower: a 30 s head cut mid-speech needed
+two windows, the cut garbled words ("by" → "buy", a dropped word), and a 0.3 s tail invented
+"thank you".
+
+**What actually costs time on long memos: Whisper moves only 15–24 s per window.** After each
+30 s encode, whisper.cpp starts the next window where its last complete segment ended, so on
+real speech a window advances 22–24 s (short memos) or 15–16 s (90–97 s memos). A 34 s memo
+takes 2 windows, a 90 s memo 6. Cutting a memo at real pauses into pieces of at most 29.5 s and
+transcribing each piece once:
+
+| memo | full | pause-aligned pieces | speed-up | difference |
+|---|---|---|---|---|
+| 34.5 s | 45.2 s (2 windows) | 32.8 s | 1.38× | 0% |
+| 36.2 s | 44.2 s | 30.2 s | 1.47× | 0% |
+| 42.6 s | 45.2 s | 57.5 s | 0.79× | 0% (a weak pause, 9 dB down, still needed 2 windows) |
+| 90.3 s | 142.4 s (6 windows) | 92.5 s | 1.54× | 6.1%, mostly "data sets" / "datasets" |
+| 97.0 s | 136.4 s (6 windows) | 89.8 s | 1.52× | 2.7% (a 3-word garble at one cut) |
+
+Accepting a cut only at a real dip (≥ 15 dB below the memo's median loudness) and otherwise
+running the memo whole would have avoided the one slow case. Passing the previous piece's text
+as the prompt (it works since whisper.rn 0.7.3) should keep word forms consistent across cuts;
+not measured. If ~1.5× holds for the 80–148 s memos too, it saves about a third of this user's
+total transcription time; the 1710 s memo alone is two thirds of that total. Not built: a
+proposal, see `ROADMAP.md` § v0.31.2.
 
 ## Not tried
 

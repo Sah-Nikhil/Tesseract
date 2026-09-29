@@ -5155,10 +5155,16 @@ file: a bounded fix, decided with the user in the session and recorded here.
       1 repeat dropped"), so before/after records can be told apart.
 - [ ] **Checked on the phone** (`mobile_test.md` § v0.31.2): short memos transcribe word for
       word in about a quarter of the time; long memos unchanged.
-- [ ] **Long memos: the last, partly empty window on its own.** Approved if the measurement on
-      the user's real memos supports it; see the research note.
+- [x] **Long memos: the last, partly empty window on its own — measured, not built.** On the
+      user's real memos it saved 1.5% net and made 2 of 5 slower (a head cut mid-speech took two
+      windows; words garbled at the cut; a 0.3 s tail invented "thank you").
+- [x] **The repeat guard also drops the whole transcript said again** as one extra segment,
+      the shape the one real-memo repeat had.
+- [ ] **Proposed, not built: cut long memos at real pauses into pieces of ≤ 29.5 s.** Whisper
+      advances only 15–24 s per 30 s window on real speech (a 90 s memo costs 6 windows);
+      pause-aligned pieces were ~1.5× faster on 4 of 5 real memos. See the research note.
 
-**Tests: 16 new** (14 jest, 2 bun: `scripts/lib/whisper-patch.test.ts` keeps the patch registered
+**Tests: 17 new** (15 jest, 2 bun: `scripts/lib/whisper-patch.test.ts` keeps the patch registered
 for the pinned version), each proven red by breaking the rule it covers.
-**Suite: 1154** (512 cargo / 270 bun / 372 jest), all passing. The phone app's typecheck needs
+**Suite: 1155** (512 cargo / 270 bun / 373 jest), all passing. The phone app's typecheck needs
 whisper.rn 0.7.4 installed (the build script runs it); against 0.6.0 it fails on `audioCtx`.
