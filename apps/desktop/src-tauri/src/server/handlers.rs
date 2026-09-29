@@ -743,3 +743,21 @@ pub(crate) async fn device_commands(
     };
     Json(CommandsResponse { commands })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v0.31.1: `PatchRequest` flattens `ObjectPatch`, and a flattened field goes
+    /// through serde's buffered path — check the double option survives it, so the
+    /// HTTP route clears a title on `null` exactly like the IPC command.
+    #[test]
+    fn v0_31_1_the_http_patch_body_can_clear_a_title() {
+        let clear: PatchRequest = serde_json::from_str(r#"{ "title": null, "modifiedAt": 5 }"#).unwrap();
+        assert_eq!(clear.patch.title, Some(None));
+        let absent: PatchRequest = serde_json::from_str(r#"{ "modifiedAt": 5 }"#).unwrap();
+        assert_eq!(absent.patch.title, None);
+        let set: PatchRequest = serde_json::from_str(r#"{ "title": "x", "modifiedAt": 5 }"#).unwrap();
+        assert_eq!(set.patch.title, Some(Some("x".to_string())));
+    }
+}

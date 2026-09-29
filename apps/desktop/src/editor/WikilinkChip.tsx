@@ -2,6 +2,7 @@ import { NodeViewWrapper } from "@tiptap/react";
 import type { ReactNodeViewProps } from "@tiptap/react";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "../lib/api";
+import { titleFor } from "../lib/objectTitle";
 import type { WikilinkExtensionOptions } from "./wikilink";
 
 // D3: the chip's label re-resolves from the target's current title on every render
@@ -23,7 +24,8 @@ export default function WikilinkChip({ node, extension }: ReactNodeViewProps) {
   // or never-existed) target rather than rendering it as fully alive and clickable.
   const trashed = !!object?.deletedAt;
   const gone = isError || trashed;
-  const label = object ? (object.title ?? object.aiTitle ?? "Untitled") : fallbackLabel;
+  // v0.31.1: the same name the target has everywhere else (`lib/objectTitle.ts`).
+  const label = object ? (object.title ?? object.aiTitle ?? titleFor(object)) : fallbackLabel;
 
   return (
     <NodeViewWrapper as="span" style={{ display: "inline" }}>

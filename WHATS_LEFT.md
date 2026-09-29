@@ -17,7 +17,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
-| **Open bugs** | 3 + ~25 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off; plus the 2026-09-28 run's list (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
+| **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
 ## First: check what's already built
 
@@ -39,11 +39,17 @@ Nothing in the next sections is worth starting before some of this is done.
   v0.30.4, v0.30.6, v0.30.10. Desktop: most script-reachable steps of every section from
   v0.30.9 back to v0.1, including v0.24.7, v0.24.9, v0.24.11, v0.24.13 and v0.27, and
   v0.30–v0.30.9 in a real (uninstalled) build. Run logs: the end of `user_test.md` and
-  `mobile_test.md`. ~25 older bugs found, none fixed yet: `KNOWN_ISSUES.md` § "2026-09-28
-  test run: older phases". Worth deciding first: a freshly paired phone's folder counts
-  disagree with the desktop's (App Ideas 0 vs 6); a title can't be cleared; "Phone sync off"
-  doesn't cut a connected phone; the Inbox opens on an empty gap; YouTube never previews;
-  the phone's System theme doesn't follow back to dark.
+  `mobile_test.md`. ~25 older bugs found: `KNOWN_ISSUES.md` § "2026-09-28 test run: older
+  phases".
+- **2026-09-29:** v0.31.1 fixed most of those. The desktop fixes were re-checked on a rebuilt
+  test desktop (`user_test.md` § v0.31.1), and 6 of the 7 phone lines on a test APK
+  (`mobile_test.md` § v0.31.1; the folder counts now match). The same day, with the real
+  mouse, keyboard and tray: v0.30.9's native tooltips, v0.24.12's tray icon following
+  Windows' theme, v0.19.7's tray menu and close-to-tray, v0.21's pairing dialog (the PC
+  playing a second phone), v0.14.5's AI folder move, v0.10's API smoke test and v0.19.6's
+  tag rebuild (`user_test.md` § "Run log, 2026-09-29"). Two more bugs found and fixed:
+  Quit left `llama-server` running, and Retry failed broke once a job had failed twice.
+  **Still open on the phone:** a fresh pairing (the phone pairs by camera only).
 
 **Never checked** (as of 2026-09-25; the 2026-09-28 run above covers part of this):
 

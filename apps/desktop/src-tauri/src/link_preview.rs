@@ -28,7 +28,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
-const MAX_HTML: usize = 64 * 1024;
+/// v0.31.1: the page is read until `</head>` or this cap, whichever comes first. It was a
+/// flat 64 KB, and YouTube's `<title>` sits at byte ~708,000 of a 1.3 MB page (inline
+/// scripts first), so every YouTube bookmark finished "done" with no title and no image.
+/// Stopping at `</head>` keeps the ordinary case as cheap as before.
+const MAX_HTML: usize = 2 * 1024 * 1024;
 const MAX_IMAGE: usize = 5 * 1024 * 1024;
 const TIMEOUT_SECS: u64 = 10;
 const MAX_TITLE_CHARS: usize = 300;
@@ -226,6 +230,29 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Append one chunk of an HTML response to `buf`, never past `cap`, and say whether
+/// reading can stop: the cap is reached or `</head` has arrived (everything a preview
+/// reads is in the head). The search starts a few bytes back so a tag split across two
+/// chunks is still found.
+fn push_html_chunk(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> bool {
+    const END: &[u8] = b"</head";
+    let from = buf.len().saturating_sub(END.len() - 1);
+    let room = cap.saturating_sub(buf.len());
+    buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    buf.len() >= cap || buf[from..].windows(END.len()).any(|w| w.eq_ignore_ascii_case(END))
+}
+
+/// Read an HTML page's head: chunk by chunk, stopping at `</head>` or `cap`.
+async fn read_html_head(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if push_html_chunk(&mut buf, &chunk, cap) {
+            break;
+        }
+    }
+    Ok(buf)
+}
+
 /// Read at most `cap` bytes of a response body, chunk by chunk. A preview must never
 /// be able to pull a multi-GB response into memory because a URL pointed at one.
 async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
@@ -420,7 +447,7 @@ pub async fn fetch_preview(url: &str, allow_private: bool) -> Result<Fetched, St
     if !resp.status().is_success() {
         return Err(format!("{url} returned {}", resp.status()));
     }
-    let html_bytes = read_capped(resp, MAX_HTML).await?;
+    let html_bytes = read_html_head(resp, MAX_HTML).await?;
     let html = String::from_utf8_lossy(&html_bytes);
     let preview = parse_preview(&html);
 
@@ -539,6 +566,10 @@ pub async fn refresh_link_preview(app: AppHandle, object_id: String) -> Result<(
     apply_preview(conn, &vault, &object_id, &fetched)?;
     // The card's displayed name just changed, so its embedding input did too.
     let _ = crate::jobs::enqueue_embed(conn, &object_id);
+    // v0.31.1: this fetch is the preview job's work done by hand. Without closing the
+    // job, a failed automatic attempt kept its reason in Background work and on the
+    // badge after the card had its title.
+    crate::jobs::settle_jobs(conn, &object_id, "fetch_link_preview");
     Ok(())
 }
 
@@ -558,6 +589,48 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    /// Feeds `html` through `push_html_chunk` in `size`-byte chunks, as the network would.
+    fn read_in_chunks(html: &[u8], size: usize, cap: usize) -> Vec<u8> {
+        let mut buf = Vec::new();
+        for chunk in html.chunks(size) {
+            if push_html_chunk(&mut buf, chunk, cap) {
+                break;
+            }
+        }
+        buf
+    }
+
+    /// v0.31.1: a YouTube watch page carries ~700 KB of inline script before its
+    /// `<title>` and `og:` tags. The old flat 64 KB read never reached them, so every
+    /// YouTube bookmark ended "done" with no title and no thumbnail.
+    #[test]
+    fn v0_31_1_the_head_is_read_past_64_kb() {
+        let page = format!(
+            "<html><head><script>{}</script><title>Rick Astley - Never Gonna Give You Up - YouTube</title>\
+             <meta property=\"og:title\" content=\"Never Gonna Give You Up\">\
+             <meta property=\"og:image\" content=\"https://i.ytimg.com/vi/x/maxresdefault.jpg\"></head>\
+             <body>{}</body></html>",
+            "x".repeat(710_000),
+            "y".repeat(500_000),
+        );
+        let buf = read_in_chunks(page.as_bytes(), 16 * 1024, MAX_HTML);
+        let p = parse_preview(&String::from_utf8_lossy(&buf));
+        assert_eq!(p.title.as_deref(), Some("Never Gonna Give You Up"));
+        assert_eq!(p.image_url.as_deref(), Some("https://i.ytimg.com/vi/x/maxresdefault.jpg"));
+        assert!(buf.len() < page.len() - 400_000, "reading stops at </head>, not at the end of the body");
+    }
+
+    #[test]
+    fn v0_31_1_the_head_scan_stops_at_a_split_tag_and_never_passes_the_cap() {
+        // "</head>" split across two chunks is still the end.
+        let mut buf = Vec::new();
+        assert!(!push_html_chunk(&mut buf, b"<head><title>t</title></HE", 1024));
+        assert!(push_html_chunk(&mut buf, b"AD><body>", 1024));
+        // A head that never ends stops exactly at the cap.
+        let endless = "z".repeat(10_000);
+        assert_eq!(read_in_chunks(endless.as_bytes(), 777, 4096).len(), 4096);
     }
 
     #[test]

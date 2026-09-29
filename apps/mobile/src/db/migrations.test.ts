@@ -226,12 +226,11 @@ const m10 = MIGRATIONS.find((m) => m[0] === 10)?.[1];
 const PIPELINE_COLUMNS = ['pipeline_error', 'pipeline_next_at', 'pipeline_started_at', 'pipeline_priority'];
 
 describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', () => {
-  it('v0_26 is registered at key 10, exactly once, and is now the highest', () => {
+  it('v0_26 is registered at key 10, exactly once', () => {
     expect(m10).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 10)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(10);
   });
 
   it('v0_26 adds exactly the four pipeline columns, each as its own statement', () => {
@@ -273,5 +272,23 @@ describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', (
       expect(OBJECT_COLUMNS).not.toContain(col);
     }
     expect(OBJECT_COLUMNS).toHaveLength(24);
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m11 = MIGRATIONS.find((m) => m[0] === 11)?.[1];
+
+describe('v0_31_1 MIGRATION_11 (one full re-pull)', () => {
+  it('v0_31_1 is registered at key 11, exactly once, and is now the highest', () => {
+    expect(m11).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 11)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(11);
+  });
+
+  it('v0_31_1 clears the pull cursor and nothing else', () => {
+    // The key `api/sync.ts` reads as CURSOR_KEY. Any other key, or a wider DELETE,
+    // would also wipe the last-sync status or the settings kept in sync_meta.
+    expect(m11).toEqual([`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`]);
   });
 });

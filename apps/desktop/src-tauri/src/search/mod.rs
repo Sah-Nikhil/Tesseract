@@ -12,7 +12,7 @@ use crate::models::TesseractObject;
 use crate::vault::AppState;
 use filter::FilterSpec;
 use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
@@ -311,6 +311,7 @@ fn vector_search(
 /// not relate the query to that document.
 #[cfg(debug_assertions)]
 fn debug_label_distances(conn: &Connection, scored: &[(String, f32)], take: usize) -> Vec<String> {
+    use rusqlite::OptionalExtension;
     scored
         .iter()
         .take(take)
@@ -607,22 +608,19 @@ pub fn list_timeline(
 
 // --- Search History (CONTEXT.md) ---
 
-/// Logs a query on explicit submit (Enter → board), not per keystroke. Skips a
-/// back-to-back duplicate of the most recent entry rather than re-inserting it.
+/// Logs a query on explicit submit (Enter → board), not per keystroke.
+///
+/// v0.31.1: a query already in the history moves to the top instead of adding a second
+/// row (compared case-insensitively). Only a back-to-back repeat used to be skipped, so
+/// a Vault's Recent searches read "hackerhut" six times out of twenty rows.
 pub(crate) fn add_search_history_core(conn: &Connection, query: &str) -> Result<(), String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
 
-    let last: Option<String> = conn
-        .query_row("SELECT query FROM search_history ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
-        .optional()
+    conn.execute("DELETE FROM search_history WHERE lower(query) = lower(?1)", [trimmed])
         .map_err(|e| e.to_string())?;
-    if last.as_deref() == Some(trimmed) {
-        return Ok(());
-    }
-
     conn.execute(
         "INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, ?3)",
         params![Uuid::now_v7().to_string(), trimmed, crate::commands::objects::now_ms()],
@@ -649,8 +647,18 @@ pub fn add_search_history(state: State<AppState>, query: String) -> Result<(), S
 pub fn list_search_history(state: State<AppState>) -> Result<Vec<String>, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
+    list_search_history_core(conn)
+}
+
+/// Newest first, one row per query (v0.31.1): history written before the move-to-top
+/// rule can still hold repeats, and those collapse to their newest use here.
+pub(crate) fn list_search_history_core(conn: &Connection) -> Result<Vec<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT query FROM search_history ORDER BY created_at DESC LIMIT ?1")
+        .prepare(
+            "SELECT query FROM search_history h WHERE created_at = \
+               (SELECT MAX(created_at) FROM search_history d WHERE lower(d.query) = lower(h.query)) \
+             GROUP BY lower(query) ORDER BY created_at DESC LIMIT ?1",
+        )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![HISTORY_LIMIT], |r| r.get::<_, String>(0))
@@ -990,5 +998,34 @@ mod tests {
         }
         let count: i64 = v.conn.query_row("SELECT COUNT(*) FROM search_history", [], |r| r.get(0)).unwrap();
         assert_eq!(count, HISTORY_LIMIT, "search history should be capped at HISTORY_LIMIT");
+    }
+
+    /// v0.31.1: a repeated query moves to the top instead of adding a row, whatever sat
+    /// in between and whatever the case.
+    #[test]
+    fn v0_31_1_a_repeated_search_moves_to_the_top() {
+        let v = TestVault::new();
+        for q in ["hackerhut", "application", "HackerHut", "app"] {
+            add_search_history_core(&v.conn, q).unwrap();
+        }
+        let rows: i64 = v.conn.query_row("SELECT COUNT(*) FROM search_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 3, "the repeat replaced its older row rather than adding one");
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["app", "HackerHut", "application"]);
+    }
+
+    /// v0.31.1: history written before that rule can still hold repeats; the list shows
+    /// each query once, at its newest use.
+    #[test]
+    fn v0_31_1_the_history_list_collapses_old_repeats() {
+        let v = TestVault::new();
+        for (i, q) in ["hackerhut", "tauri", "hackerhut", "hackerhut", "tauri"].iter().enumerate() {
+            v.conn
+                .execute(
+                    "INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, ?3)",
+                    params![format!("h{i}"), q, 1000 + i as i64],
+                )
+                .unwrap();
+        }
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["tauri", "hackerhut"]);
     }
 }

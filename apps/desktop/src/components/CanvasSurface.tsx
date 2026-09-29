@@ -70,6 +70,13 @@ export interface CanvasSurfaceHandle {
    */
   setCardPosition(id: string, x: number, y: number): void;
   /**
+   * v0.31.1: force a box's bounds, for the same reason. Box bounds re-sync from
+   * `boxes` on every refetch, but undoing a move writes back the bounds the cache
+   * already holds (a move doesn't refetch), so the refetch changes nothing and the
+   * frame stayed at the dropped spot.
+   */
+  setBoxBounds(id: string, b: { x: number; y: number; w: number; h: number }): void;
+  /**
    * v0.18.3: pan (at the current zoom) so a card sits in the middle of the
    * viewport, and flash it. The screen calls this when it has to point at a card
    * the user didn't just make — pasting a link that is already here being the
@@ -469,6 +476,11 @@ const CanvasSurface = forwardRef<CanvasSurfaceHandle, CanvasSurfaceProps>(functi
       },
       getBoxes: () => [...boxPosRef.current.values()],
       setCardPosition: (id, x, y) => setPositions((prev) => new Map(prev).set(id, { x, y })),
+      setBoxBounds: (id, b) =>
+        setBoxPos((prev) => {
+          const cur = prev.get(id);
+          return cur ? new Map(prev).set(id, { ...cur, ...b }) : prev;
+        }),
       fitToContent,
       revealCard: (id) => {
         const card = cardsRef.current.find((c) => c.id === id);

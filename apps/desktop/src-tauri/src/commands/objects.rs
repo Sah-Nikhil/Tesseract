@@ -1042,7 +1042,7 @@ mod tests {
             &v.conn,
             &id,
             &ObjectPatch {
-                title: Some("Updated".to_string()),
+                title: Some(Some("Updated".to_string())),
                 content: None,
                 list_pinned: None,
                 pinned: None,
@@ -1056,6 +1056,36 @@ mod tests {
             patched.modified_at >= before && patched.modified_at <= after,
             "patch should stamp modified_at to now"
         );
+    }
+
+    /// v0.31.1: the Inspector and the card's Rename dialog clear a name by sending
+    /// `{ "title": null }`. Parsed as a plain `Option<String>` that was the same as
+    /// leaving the key out, so the rename stayed while the UI said "Title cleared".
+    #[test]
+    fn v0_31_1_a_null_title_clears_the_rename() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "My name for it");
+        v.conn
+            .execute("UPDATE objects SET ai_title = 'Fetched title' WHERE id = ?1", [&id])
+            .unwrap();
+
+        let clear: ObjectPatch = serde_json::from_str(r#"{ "title": null }"#).unwrap();
+        let patched = patch_object_core(&v.conn, &id, &clear).unwrap();
+        assert_eq!(patched.title, None, "null must clear the title");
+        assert_eq!(patched.ai_title.as_deref(), Some("Fetched title"), "the fetched title is untouched");
+    }
+
+    #[test]
+    fn v0_31_1_an_absent_title_leaves_the_rename_alone() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "note", "Keep me");
+        let unrelated: ObjectPatch = serde_json::from_str(r#"{ "listPinned": true }"#).unwrap();
+        let patched = patch_object_core(&v.conn, &id, &unrelated).unwrap();
+        assert_eq!(patched.title.as_deref(), Some("Keep me"));
+
+        let set: ObjectPatch = serde_json::from_str(r#"{ "title": "New" }"#).unwrap();
+        assert_eq!(set.title, Some(Some("New".to_string())));
+        assert_eq!(serde_json::from_str::<ObjectPatch>("{}").unwrap().title, None);
     }
 
     #[test]

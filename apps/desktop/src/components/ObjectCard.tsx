@@ -5,6 +5,7 @@ import { Pin } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import type { CanvasObject } from "@tesseract/shared";
 import { summarize } from "../lib/tiptap";
+import { titleFor } from "../lib/objectTitle";
 import TypeIcon from "./TypeIcon";
 import "./object-card.css";
 
@@ -16,27 +17,8 @@ import "./object-card.css";
  * position-agnostic.
  */
 
-export function fileName(p: string | null): string {
-  return p ? (p.split(/[\\/]/).pop() ?? "") : "";
-}
-
-export function titleFor(o: CanvasObject): string {
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
-  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  // v0.26 (ADR-0041): a voice memo never falls through to its filename.
-  //
-  // `put_with_id_core` stores an upload as `attachments/{the phone's uuidv7}.m4a`,
-  // so for an untranscribed memo this arm printed the attachment's id on the card —
-  // the "gibberish" in the report that prompted v0.26. It is not a name anyone
-  // typed and it cannot become one: `enqueue_enrichment` gates on `has_content`, so
-  // the desktop will not even queue a `title_summary` job for a memo whose
-  // transcript never arrived. Matched to `screens/MemoView.tsx`'s
-  // `memo.title ?? memo.aiTitle ?? "Voice memo"`, which is what the same memo
-  // already said when opened — the card and the detail view disagreed about the
-  // same row.
-  if (o.type === "voice_memo") return o.title || o.aiTitle || "Voice memo";
-  return o.title || o.aiTitle || fileName(o.attachmentPath) || o.type.replace("_", " ");
-}
+// v0.31.1: one copy for every screen, in `lib/objectTitle.ts`.
+export { titleFor };
 
 export function snippetFor(o: CanvasObject): string {
   return o.type === "note" ? summarize(o.content, o.contentFormat).snippet : "";

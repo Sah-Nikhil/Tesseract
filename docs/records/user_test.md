@@ -152,7 +152,7 @@ No migration, no model. Every "Delete" in the app now soft-deletes.
 - [ ] **Trash view** (🗑️ at the bottom of the rail): shows "N days remaining."
 - [ ] **Restore**: back everywhere, same box/tags/pin state — true undo, not a re-creation.
 - [ ] **Delete now**: strong confirm → gone for real (no `objects` row, new `object_tombstones` row with `purged_at`, attachment file removed from disk if any).
-- [ ] **15-day purge** (force it: `UPDATE objects SET deleted_at = deleted_at - 16*24*60*60*1000 WHERE id='<id>';` then relaunch) → purged on startup, tombstone written, same as above.
+- [ ] **15-day purge** (force it: `UPDATE objects SET deleted_at = deleted_at - 16*24*60*60*1000 WHERE id='<id>';` and `DELETE FROM sync_jobs WHERE job_type = 'purge_trash';`, then relaunch) → purged by the first job drain, tombstone written, same as above. *(Corrected 2026-09-29: the purge is a `purge_trash` job queued at most once a day, so without clearing the last one a relaunch purges nothing.)*
 - [ ] **Merge-loser → Trash, not oblivion**: approving a v0.7 duplicate merge leaves the loser restorable in Trash.
 - [ ] **Sync/Insights ignore trashed items** entirely.
 
@@ -2755,8 +2755,10 @@ sentence.*
       the AI models folder and moving it back, Disconnect and Disconnect all (Settings →
       Phone sync).
 - [ ] **The dialog follows the theme** after switching light/dark in Settings → General.
-- [ ] **Select a card, press Delete, then press Delete again with the dialog open:** still one
-      question, and Enter moves one card.
+- [ ] ~~**Select a card, press Delete, then press Delete again with the dialog open:** still one
+      question, and Enter moves one card.~~ *Not applicable (2026-09-29): there is no Delete-key
+      shortcut on a canvas (`Delete` is reserved in `lib/shortcuts.ts`); Move to Trash is on
+      the card's right-click menu, and the open dialog blocks a second one.*
 - [ ] **Move a card to Trash, then Ctrl+Z:** it comes back.
 - [ ] **With the Empty Trash dialog open, click outside it:** nothing happens. Only Cancel,
       Escape or the red button close it.
@@ -2776,15 +2778,24 @@ sentence.*
 - [x] **The sync pill, bottom right: the tooltip opens above it. A click hides it.** *Run 1,
       mock.*
 - [x] **The drawing editor's toolbar shows the same bubble.** *Run 1, mock.*
-- [ ] **In the installed app, no grey Windows tooltip appears anywhere** you rest the mouse:
+- [x] **In the installed app, no grey Windows tooltip appears anywhere** you rest the mouse:
       the rail, the Inbox toolbar, a card, the pills, Folders, Notes, Settings, Trash, the
-      Inspector, the drawing editor.
-- [ ] **Never two at once:** no Windows tooltip appearing late beside the app's, including
-      on a disabled button (the zoom pill's 100% when already at 100%).
-- [ ] **Switch light/dark** in Settings → General: the bubble switches with the app.
-- [ ] **Pan the Inbox with the wheel while a tooltip is up:** it disappears and doesn't come
-      back until the mouse moves to something else.
-- [ ] **Alt+Tab away with a tooltip up and come back:** no tooltip left floating.
+      Inspector, the drawing editor. *Run 2 (2026-09-29, TesseractTest exe, the real cursor
+      moved with `SetCursorPos` and Windows' `tooltips_class32` windows counted): the eight
+      rail entries, both pills, the toolbar, a card and the zoom pill: the app's bubble each
+      time it has a title, and no Windows tooltip anywhere. Folders, Notes, Settings, Trash,
+      the Inspector and the drawing editor not covered.*
+- [x] **Never two at once:** no Windows tooltip appearing late beside the app's, including
+      on a disabled button (the zoom pill's 100% when already at 100%). *Run 2: the disabled
+      100% drops its title, so neither appears; the bubble hides as soon as the cursor
+      leaves.*
+- [x] **Switch light/dark** in Settings → General: the bubble switches with the app. *Run
+      2026-09-28.*
+- [x] **Pan the Inbox with the wheel while a tooltip is up:** it disappears and doesn't come
+      back until the mouse moves to something else. *Run 2: a real wheel notch over "Fit
+      all" hid the bubble; 1.5 s later, cursor unmoved, still hidden.*
+- [x] **Alt+Tab away with a tooltip up and come back:** no tooltip left floating. *Run 2:
+      real Alt+Tab away and back with "Notes" up: none.*
 
 ## v0.30.11 — Backup sees a USB SSD (desktop)
 
@@ -2811,6 +2822,112 @@ sentence.*
 - [ ] **A Vault on the USB SSD** (a copy of the Vault on `E:`, opened in a test build): the
       row says "Only the drive holding your Vault is connected." and offers no "Back up now".
       With a second USB drive plugged in, only that one is offered.
+
+## v0.31.1 — Fixes from the 2026-09-28 run (desktop)
+
+> **Run 1, 2026-09-29 (by Claude), on a rebuilt TesseractTest desktop over its debug port**
+> (script `verify311.mjs` in the job folder; the Vault is the test copy). Each line says how it
+> was checked. The phone half is `mobile_test.md` § v0.31.1.
+
+- [x] **The Inbox opens on content.** Leave the Inbox and come back: cards and boxes fill the
+      window, not the empty canvas between the boxes and the captures. *Run 1: 23 cards and 3
+      boxes in view at the 60% floor.*
+- [x] **Ctrl+N three times from the Notes screen: the three notes sit side by side** at the
+      bottom of the Inbox, not one under another. *Run 1: same y, x 328 / 628 / 928.*
+- [x] **Move a box, Ctrl+Z: the frame goes back with its cards.** *Run 1: 785,212 → 965,352 →
+      785,212; "Undid: Move box".*
+- [x] **Rename an Object, then clear the name: it falls back** to the AI title or the URL, and
+      stays cleared after a reload. *Run 1: set, left alone by a patch without a title,
+      cleared by `null`, through the app's own IPC; the database holds NULL.*
+- [x] **Search from Ctrl+K: the results show with no "Recent searches" list over them.** ✕
+      brings back "Search the Vault". Recent searches lists a query once, however often it
+      ran. *Run 1: all three.*
+- [x] **Add bookmark "nytimes.com"-style: saved as `https://…`**; "not a url" is refused with
+      "That isn't a web address." and the dialog stays open. *Run 1: both.*
+- [x] **A bookmark with a fetched page title shows that title**, on its card, in Search, Ctrl+K,
+      Folders, Timeline and Trash; an untitled memo is "Voice memo" everywhere. *Run 1: no card
+      showed a URL where a title existed; the Timeline says "Voice memo".*
+- [x] **A YouTube link gets its title.** *Run 1: the youtu.be test bookmark reads "Rick Astley
+      - Never Gonna Give You Up (Official Video) (4K Remaster)".*
+- [x] **Insights shows one "Tag from Collection" card per Collection** after a Sync or Refresh.
+      *Run 1: 3, 3 and 2 cards became 1 each on Refresh.*
+- [x] **A failed job on a trashed Object isn't counted** by the work pill or the Insights badge.
+      *Run 1: no failed row on a trashed Object is counted; the badge matches the live failures.*
+- [x] **A wikilink's name finds the note in Search.** *Run 1: the probe note's search text now
+      reads "…links to Hypercube - Wikipedia and done."*
+- [x] **A screen that crashes shows "Something went wrong on this screen"** with Try again and
+      Reload, and the rail still works. *Run 1: forced through React's own state; Try again
+      brought the Inbox back.*
+- [x] **The titlebar matches the app's theme**, System included, with Windows' default mode
+      dark and app mode light. *Run 1: light (243,243,243) once the window has had focus; dark
+      only while a window launched in the background had never been focused.*
+- [x] **Switching Light/Dark/System in Settings changes every button at once**, with no
+      moment where they look grey and disabled. *Run 1: 40 ms after the click the buttons
+      already had their final colours, both ways.*
+- [ ] **An untitled note is "New note", an untitled PDF "PDF"** on cards, Search, Folders and
+      the Inspector's relationship rows. *Not run by hand; unit-tested (`objectTitle.test.ts`).*
+- [x] **The rail says which screen is open** (`aria-current="page"` on exactly one entry).
+      *Run 1: on all seven screens.*
+- [x] **A pairing code on screen goes away when the device limit is reached.** *Run 1: shown at
+      cap 2, gone at cap 1 with "Device limit reached…".*
+- [x] **Switch Phone sync off with the phone open: the phone stops syncing at once**, and the
+      popover no longer says connected. *Run 2 (2026-09-29, with the phone on the Stream):
+      switched off at 07:10:13; the desktop's last-seen stayed at 07:09:50, the pill said
+      "Phone sync off", and after a full sync interval the phone read "Sync failed". Back on,
+      it reconnected.*
+- [ ] **A successful right-click → Fetch preview clears the job's old failure** from Background
+      work. *Not run by hand; unit-tested.*
+
+## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
+
+Run by Claude on the TesseractTest desktop (the v0.31.1 build) with the user's permission to
+take control of the machine: the real cursor and keyboard (`SetCursorPos`, `mouse_event`,
+`keybd_event`), the tray found by revealing the auto-hidden taskbar and reading the overflow
+flyout and its native menu through UI Automation, and the PC playing a second phone over
+`POST /pair`. **PASS** means the step behaved as written.
+
+- **v0.30.9** Native tooltips, never two at once, wheel, Alt+Tab: PASS (see the section).
+- **v0.24.12** The tray icon is cream on the dark taskbar and switches live to a dark glyph
+  when Windows' system mode goes light, and back: PASS (theme flipped for ~10 s and
+  restored).
+- **v0.19.7** (1) the icon sits behind the `^` overflow; (2) left-click restores a minimized
+  window and brings it to the front; (3) the menu has Open Tesseract, Run Sync, Quit
+  Tesseract; (3b) Run Sync with the window open gives the Board's own toast ("0 embedded ·
+  50 filed · 0 new · 29 loose · 34 pinned untouched · 0 named · 3 tagged"); (3d) a second
+  Run Sync while one runs says "Sync is already running."; (5) ✕ with close-to-tray on
+  hides the window, the process stays and the server still answers; Open Tesseract brings
+  it back with no duplicate toast: PASS. **FAIL, fixed**: (7) Quit left a loaded
+  `llama-server` running (KNOWN_ISSUES § 2026-09-28 run); after the fix, nothing is left.
+  Not judged: (3c)'s Windows notification (Do Not Disturb is on and an uninstalled exe has
+  no app identity). Not run: 4 and 8 (a fresh Vault / config edits), the install-only steps.
+- **v0.21** (2) a code used 2 min 21 s after it was shown is refused (410 "That pairing code
+  has expired. Show a fresh one on the desktop."); (3) the dialog names the device, platform and IP, and *Don't pair* declines at
+  once (403 "The desktop declined this pairing request."); (4) Esc does the same; (5)
+  Approve pairs and lists the device; (7) at the cap a still-valid code is refused (409,
+  naming Settings → Phone sync) with no dialog; (8) disconnecting one device refuses its
+  token and leaves the phone live; (9) lowering the cap below the live count revokes
+  nothing; (10) with the window hidden in the tray, a request brings it forward with the
+  dialog: PASS. Not run: 12 (stopping Tailscale), 13 (no removable drive attached).
+- **v0.14.5** Moving the AI models folder (on the test copy, `set_ai_data_dir` called
+  directly, not through the folder picker) to another folder on D: and back: a 25 ms
+  rename each way, and a semantic search loaded the embedder from the new place both
+  times: PASS. The real `D:\Tesseract Vault\ai` was not touched.
+- **v0.10** `scripts/api-smoke.ps1` against the test desktop, paired through the in-app
+  approval: every scripted check passed, including the 25 s long-poll and the self-revoke.
+- **v0.20.5 / v0.28.2** **FAIL, fixed**: "Retry failed" did nothing once a job had failed
+  twice, and the failed count grew by one row per job per launch (76 for 16 jobs). After
+  the fix, the next launch collapsed them to 26 pending.
+- **v0.19.6 (c)–(d)** (7) "Strip and rebuild AI tags" removed 387 AI tag rows (51 tags left
+  the vocabulary); all 33 user tags (65 rows) were still there afterwards. (8) The bookmark
+  named in step 6 isn't in this Vault, so the worst polluted Object stood in: the "DAAD
+  Germany scholarship" note had `remote-jobs`, `job-board`, `openai`, `app-ideas`,
+  `startup-ideas`, and after the drain (38 Objects re-tagged in 200 s) it has none, the
+  answer the step calls correct. (9) A note (DAAD: none), an image ("Exploring
+  rust-lang.org/tools": none, was five agent/app tags), a voice memo ("Tesseract Spelling
+  Mistakes": `spell-check`, `tesseract variants`, … plus its user tag) no longer share tags:
+  PASS. (10) A note about a sourdough starter got the AI title "Sourdough starter feeding
+  and baking schedule", no tags and no box, not nonsense: PASS. 124 AI tag rows exist after
+  the drain, down from 387.
 
 ## Run log, 2026-09-28: the checklists above, on a TesseractTest desktop
 

@@ -43,6 +43,7 @@ import Search from "./screens/Search";
 import Timeline from "./screens/Timeline";
 import Settings, { type SettingsPage } from "./screens/Settings";
 import Trash from "./screens/Trash";
+import ErrorBoundary from "./components/ErrorBoundary";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
@@ -70,6 +71,9 @@ const railButtonIdle = "hover:bg-secondary hover:text-foreground";
 
 /** The 10px caption under each rail icon. Was `.rail button span`. */
 const railLabel = "text-[10px]";
+
+/** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
+const current = (active: boolean) => (active ? ("page" as const) : undefined);
 
 /**
  * v0.17: routes carry their own parameters, and navigation is a STACK.
@@ -452,6 +456,8 @@ export default function App() {
             route.kind === "board" || route.kind === "canvas" ? railButtonActive : railButtonIdle,
           )}
           onClick={() => reset({ kind: "board" })}
+          // v0.31.1: say which screen is open, not only show it in colour.
+          aria-current={current(route.kind === "board" || route.kind === "canvas")}
           title="Inbox (bulletin board)"
         >
           <Inbox size={20} strokeWidth={1.75} />
@@ -460,6 +466,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "notes" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "notes", noteId: null })}
+          aria-current={current(route.kind === "notes")}
           title="Notes"
         >
           <NotebookPen size={20} strokeWidth={1.75} />
@@ -468,6 +475,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "folders" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "folders" })}
+          aria-current={current(route.kind === "folders")}
           title="Folders & Tags"
         >
           <Folder size={20} strokeWidth={1.75} />
@@ -476,6 +484,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "timeline" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "timeline" })}
+          aria-current={current(route.kind === "timeline")}
           title="Timeline"
         >
           <History size={20} strokeWidth={1.75} />
@@ -494,6 +503,7 @@ export default function App() {
           className={cn(railButton, route.kind === "insights" ? railButtonActive : railButtonIdle)}
           // nav click ⇒ full feed, not a stale filter
           onClick={() => reset({ kind: "insights", filterObjectId: null })}
+          aria-current={current(route.kind === "insights")}
           title={
             failedJobs.data
               ? `Insights — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
@@ -538,6 +548,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
+          aria-current={current(route.kind === "settings")}
           title="Settings"
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
@@ -553,6 +564,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "trash" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "trash" })}
+          aria-current={current(route.kind === "trash")}
           title="Trash"
           style={{ marginTop: "auto", opacity: 0.75 }}
         >
@@ -561,6 +573,7 @@ export default function App() {
         </button>
       </nav>
       <div style={{ flex: 1, minWidth: 0 }}>
+        <ErrorBoundary resetKey={JSON.stringify(route)}>
         {route.kind === "board" ? (
           <Board
             onOpenNote={openFromNote}
@@ -635,6 +648,7 @@ export default function App() {
         ) : (
           <Notes openNoteId={route.noteId} onOpenInsights={openInsightsFor} />
         )}
+        </ErrorBoundary>
       </div>
 
       {searchOpen && (

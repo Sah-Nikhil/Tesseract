@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } from "../lib/queries";
 import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
+import { titleFor } from "../lib/objectTitle";
 import TypeIcon from "../components/TypeIcon";
 import TrashCanvasChildren from "../components/TrashCanvasChildren";
 import { confirmAction } from "../lib/confirm";
@@ -18,11 +19,6 @@ function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
-  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  return o.title || o.aiTitle || o.type.replace("_", " ");
-}
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";

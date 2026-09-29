@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
 import type { Palette } from '@tesseract/shared';
+import { UNTITLED_LABEL } from '@tesseract/shared';
 
 import { View, Pressable, ScrollView, TextInput } from '@/tw';
 import { getDb } from '@/db';
@@ -283,7 +284,7 @@ export default function NoteDetailScreen() {
             can only push the first, so an edit here would silently diverge the card
             title from the breadcrumb — render it read-only instead. */}
         {isCanvas ? (
-          <Text variant="title">{title || 'Untitled'}</Text>
+          <Text variant="title">{title || UNTITLED_LABEL[note.type]}</Text>
         ) : (
           <TextInput
             value={title}

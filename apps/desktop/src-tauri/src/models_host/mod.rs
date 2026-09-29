@@ -296,7 +296,8 @@ impl TextEmbedder {
             .await;
     }
 
-    #[allow(dead_code)] // wired to an explicit exit handler in v0.5; kill_on_drop covers normal exit
+    // v0.31.1: called on exit by `lib.rs::shutdown_model_servers`. kill_on_drop does not
+    // cover a normal exit: the process ends through `process::exit`, with no drops.
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
     }

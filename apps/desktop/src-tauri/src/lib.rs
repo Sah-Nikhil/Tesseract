@@ -340,6 +340,59 @@ pub fn run() {
             commands::system::failed_jobs_for_object,
             obsidian::import_obsidian_vault,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                shutdown_model_servers(app);
+            }
+        });
+}
+
+/// v0.31.1: stop every model server as the app exits.
+///
+/// The tray's Quit (`app.exit(0)`) and the last window closing were meant to reach
+/// cleanup through `RunEvent::Exit`, but nothing listened for it, and the process then
+/// ends through `process::exit`, which runs no destructors, so `kill_on_drop` never
+/// fired. A loaded model outlived the app until the next launch's `sweep_orphans`:
+/// found as an embedding `llama-server` still running after "Quit Tesseract", and the
+/// same path would leave Qwen3-8B holding the GPU. Capped at 5 s so a slot held by a
+/// running job can't stall the exit; anything left is still swept at the next launch.
+fn shutdown_model_servers(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    tauri::async_runtime::block_on(async {
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            if let Some(e) = state.embedder.lock().await.take() {
+                e.shutdown().await;
+            }
+            if let Some(c) = state.generative.lock().await.take() {
+                c.shutdown().await;
+            }
+            if let Some(c) = state.captioner.lock().await.take() {
+                c.shutdown().await;
+            }
+            if let Some(t) = state.transcriber.lock().await.take() {
+                t.shutdown().await;
+            }
+        })
+        .await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    /// v0.31.1: the exit handler is the only thing that stops a loaded model when the
+    /// app quits (`process::exit` skips `kill_on_drop`). Dropping it compiles, passes
+    /// every other test, and leaks a model server per quit.
+    #[test]
+    fn v0_31_1_quitting_stops_the_model_servers() {
+        let src = include_str!("lib.rs");
+        let run = src.split("fn shutdown_model_servers").next().unwrap();
+        assert!(run.contains("tauri::RunEvent::Exit"), "run() must handle RunEvent::Exit");
+        assert!(run.contains("shutdown_model_servers(app)"), "and stop the model servers there");
+        let body = src.split("fn shutdown_model_servers").nth(1).unwrap();
+        for slot in ["embedder", "generative", "captioner", "transcriber"] {
+            assert!(body.contains(&format!("state.{slot}")), "{slot} must be shut down on exit");
+        }
+    }
 }

@@ -38,6 +38,17 @@
   --font-mono: var(--font-mono);
 }
 
+/* v0.31.1: a theme switch is instant everywhere. Controls with `transition-all` (every
+   shadcn button) otherwise faded between the two themes' colours for 150 ms while text
+   flipped at once, and in that moment they looked disabled (grey on grey, the primary
+   one tan). `lib/theme.ts` sets this class for the one frame the theme changes in. */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
 /* ---------------------------------------------------------------- base */
 
 @layer base {

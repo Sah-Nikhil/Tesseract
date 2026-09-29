@@ -1982,6 +1982,59 @@ re-checked on a rebuilt APK the same day (`KNOWN_ISSUES.md` § v0.31).
       four transcribe and reach the desktop with titles. *(Added 2026-09-28. The 3-minute note
       took about 8–9 minutes on this phone.)*
 
+## v0.31.1 — Fixes from the 2026-09-28 run (mobile)
+
+Needs a test APK built from this branch (the WSL script) on the paired test phone.
+
+> **Run 1, 2026-09-29 (by Claude, over ADB):** test APK built 06:58 from this branch,
+> installed over the existing "Tesseract Test" app (data kept) on the Nothing Phone (3a) Pro,
+> paired to the TesseractTest desktop.
+
+- [x] **Folders match the desktop after the update.** Install over the existing test app and
+      let it sync (the first sync re-pulls the whole Vault once, `MIGRATION_11`): Browse's
+      counts for App Ideas, HackerHut, Tesseract, Takyon and Unfiled equal the desktop's
+      Folders. Before the fix: App Ideas 0 vs 6, HackerHut 5 vs 13, Unfiled 46 vs 34.
+      *Run 1: the first sync after install reported "ok" (07:00:42), and all 13 folders plus
+      Unfiled matched the desktop's database exactly: Unfiled 45, App Ideas 6, HackerHut 13,
+      Tesseract 16, Takyon 5, Cold Pair Check 15, Rust Exploration 6, Discipline Goals 5,
+      Tesseract Test Reminders 4, and 3 each for Money printing AI, Cue Test Memos,
+      Tesseract Variants and Zuck SF Proximity.*
+- [ ] **A fresh pairing gets them right too.** Clear the test app's data, pair again: after the
+      first two syncs, the counts match.
+- [x] **Appearance on System follows the phone both ways while the app stays open**: dark →
+      light → dark, without a restart. *Run 1: `cmd uimode night` no/yes/no/yes with the app
+      in front on Settings; the background read 22,21,21 → 249,248,248 → 22,21,21 →
+      249,248,248 → 22,21,21, no restart. Forced Light stayed light with the phone dark,
+      forced Dark stayed dark with the phone light.*
+- [x] **Switch networks mid-download** (a model in Settings, Wi-Fi off): the row says "The
+      download stopped because the connection dropped or changed. Tap Download to try again."
+      *Run 1: deleted Transcription, Download, Wi-Fi off at 49% (`cmd wifi set-wifi-enabled
+      disabled`; the phone fell back to 5G): the row showed exactly that sentence in a red
+      block with Download back. Wi-Fi on, Download started again from 0% (no resume) and
+      finished: "Installed · Whisper · 574 MB".*
+- [x] **Diagnostics: a drafting step with Qwen3's empty think tags is not "<think> LEAKED".**
+      *Run 1: the oat-milk memo's line reads "mold · load 5.5s · compute 11.0s · total 16.5s ·
+      337→43 tok @ 6.0 tok/s · 186 chars", no flag (43 tokens, so `/no_think` held).*
+- [x] **An untitled note reads "New note" in Browse and Search, as on the desktop** — not
+      "(note)"; an untitled PDF reads "PDF". *Run 1: Browse → Unfiled shows seven "New note"
+      rows and no bracketed type anywhere in the list; Search and an untitled PDF not
+      looked at.*
+- [x] **A memo of only a tone or silence fails its transcription step** with "no speech found
+      in the recording…" instead of saving "*phone rings*". *Run 1: a 22 s memo recorded in a
+      quiet room (mic granted "Only this time") ended "0 waiting, 1 failed" in the queue and
+      reached the desktop with no transcript. A second memo recorded while the PC's speakers
+      read a sentence was transcribed ("Remember to buy oat milk and call the dentist
+      tomorrow morning about the cleaning appointment.") and drafted ("Oat milk and dentist
+      appointment reminder"), so the check doesn't reject real speech. The failed memo's
+      bubble in the Stream reads "Transcription failed — Tap to retry / no speech found in the
+      recording (Whisper heard only "\*Piano music\*")"; Diagnostics shows its three attempts
+      (3, 13 and 13 characters). The queue screen's row says only "Transcription failed",
+      without the reason.*
+- [x] **Desktop: switch Phone sync off with this app open: the next sync fails at once** and
+      the desktop's popover stops saying connected. *Run 1: with the app on the Stream, the
+      desktop switched off at 07:10:13; the phone read "Sync failed" and the desktop never
+      heard from it again (last seen 07:09:50). Switched back on, it reconnected.*
+
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

@@ -4933,3 +4933,109 @@ this phone and kept going with the app swiped away. **Tests added: 8** (`deadlin
 The same run worked through most of the older desktop and phone checklists; results are
 dated run logs at the end of `user_test.md` and `mobile_test.md`, and the bugs found are in
 `KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+
+## v0.31.1 — Fixes from the 2026-09-28 test run (2026-09-29, desktop + mobile)
+
+**Built; checked live on both apps.** The bugs the v0.31 paired run found in older
+phases (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases"), fixed. No plan file: each is a
+fix to an existing phase, recorded there and here. Desktop fixes were checked on a rebuilt
+TesseractTest desktop over its debug port (`user_test.md` § v0.31.1), the phone fixes on a
+test APK over ADB (`mobile_test.md` § v0.31.1: 6 of 7 lines; a fresh pairing needs a camera).
+
+Rust core:
+
+- [x] **A title can be cleared.** `ObjectPatch.title` is a double option (`models.rs`), so
+      `null` clears it and a missing field leaves it; the phone's `PATCH` body too. Checked
+      through the real IPC call.
+- [x] **Jobs on a trashed Object don't count.** `LIVE_JOB_SQL` (`jobs/mod.rs`) keeps them out
+      of the pending and failed counts, the queue summary and the failed list, and "Retry
+      failed" skips them.
+- [x] **A manual "Fetch preview" that worked closes the failed automatic job**
+      (`jobs::settle_jobs`).
+- [x] **YouTube previews.** The page is read up to `</head>`, capped at 2 MB (`MAX_HTML`); the
+      title sat at byte 708,858. Checked: a youtu.be link got its real title.
+- [x] **Search history holds one row per query**, case-insensitive, newest first; the list
+      also collapses older repeats.
+- [x] **"*phone rings*" is not speech.** `ai::transcribe::is_speech` fails a memo whose
+      transcript is only `*…*`, `[…]` or `(…)` with "no speech found"; mirrored on the phone.
+- [x] **One pending "Tag from Collection" card per Collection**: the card for the current set
+      replaces the older pending ones. Checked: 3, 3 and 2 cards became 1 each after a scan.
+- [x] **"Phone sync off" reaches a connected phone.** `server::stop_guard` answers every request
+      on a stopped server's kept-alive connection with 503 + `Connection: close`
+      (`SERVER_GENERATION`). Tested with a real socket and keep-alive client; not re-checked
+      with the phone.
+- [x] **A wikilink's name is part of the note's search text** (`jobs::collect_text`). Checked:
+      the probe note now reads "…links to Hypercube - Wikipedia and done.".
+- [x] **"Retry failed" survives a job that failed twice** (`jobs::retry_failed`): the older
+      failed duplicates are dropped before the move back to `pending`. Before, the move broke
+      the pending-unique index and rolled back, so nothing was retried and each launch added
+      a failed row (76 for 16 jobs). Found on 2026-09-29; the next launch collapsed them.
+- [x] **Quitting stops the model servers** (`lib.rs::shutdown_model_servers` on
+      `RunEvent::Exit`). Nothing handled that event, and `process::exit` skips
+      `kill_on_drop`, so a loaded model outlived "Quit Tesseract" until the next launch's
+      sweep. Found and checked with the real tray menu on 2026-09-29.
+- [x] **Unaimed arrivals fill a row** (`commands::canvas::arrival_spot`): the lowest row of
+      cards, left to right, when it sits clear below every box; `GRID_COLS` wide, then a new
+      row under it. Before, each one-at-a-time arrival landed a row lower (a column). Checked:
+      three Ctrl+N notes from the Notes screen landed side by side.
+
+Desktop UI:
+
+- [x] `titleFor` is one function (`lib/objectTitle.ts`) instead of six copies; a Bookmark shows
+      `title ?? aiTitle ?? URL`, an untitled memo is "Voice memo" everywhere, and the Inspector
+      header falls back to it instead of "Untitled". A test fails on a second copy.
+- [x] Search: arriving with a query doesn't open Recent searches over the results; ✕ returns to
+      "Search the Vault"; a late reply can't land after ✕ or a newer search.
+- [x] The Bookmark dialog puts `https://` in front of a bare domain and refuses what can't be a
+      web page (`bookmarkUrl` in `packages/shared/src/link-capture.ts`, inline error in
+      `TextPromptDialog`'s new `validate`).
+- [x] An error boundary (`components/ErrorBoundary.tsx`) around the screen area, keyed by the
+      route so the rail still works, and one around the whole app. Checked by forcing it.
+- [x] Undoing a box move puts the frame back (`CanvasSurface`'s new `setBoxBounds`).
+- [x] The titlebar follows the app's theme: `setTheme` with the *resolved* theme on every
+      change, re-sent on the window's next focus (a theme set while the window is hidden
+      doesn't repaint the bar). Needs `core:window:allow-set-theme`.
+- [x] The rail marks the open screen with `aria-current="page"`.
+- [x] A pairing code on screen goes away when the device limit is reached.
+- [x] **The Inbox opens on content, not on the gap** (`lib/canvasView.ts`): when the readable
+      floor stops the fit short, it centres on the window-sized part of the content that shows
+      the most of it. Checked: 23 cards and 3 boxes in view on the test Vault, where it used to
+      open on empty canvas.
+- [x] **A theme switch is instant.** Buttons (`transition-all`) faded between the two themes'
+      colours for 150 ms while text flipped at once, and a screenshot caught them looking
+      disabled; the run's "grey buttons on AI models" note was that, not a steady state.
+      `lib/theme.ts` sets `.theme-switching` (no transitions) for the frame the theme flips.
+      Checked: 40 ms after Dark or System, the buttons already have their final colours.
+- [x] **An untitled Object has one name on both apps** (`UNTITLED_LABEL` in
+      `packages/shared/src/untitled.ts`): "New note", "Voice memo", "PDF", "Image"… The phone
+      said "(note)", its raw type in brackets; the desktop said "image"/"pdf" for most types.
+      Also the Inspector's relationship rows and wikilink chips, which said "Untitled".
+
+Mobile (checked on the test phone, 2026-09-29):
+
+- [x] **Folder membership lost on a first sync is re-pulled.** On the test phone every folder
+      held only what the desktop had touched since the pairing (the desktop's watermarks
+      matched the phone's counts exactly): a pulled row whose Collection wasn't on the phone
+      yet was stored Unfiled and never sent again. `upsertFromServer` now reports a dropped
+      Collection or tag link, the pull remembers that page's start (`tesseract.repullFrom`,
+      `lib/pull-cursor.ts`) and starts there next time. `MIGRATION_11` clears the cursor once so
+      affected phones re-pull the Vault. No schema or API change.
+- [x] Theme "System" is `Appearance.setColorScheme('unspecified')`; the one-shot flag that
+      swallowed the next dark-mode change is gone.
+- [x] A failed model download says the connection dropped (`ai/downloadError.ts`) instead of
+      Expo's native rejection text.
+- [x] Diagnostics' "<think> LEAKED" fires only for a think block with something in it
+      (`leakedThinking`).
+- [x] The phone's transcription step fails an annotation-only transcript (`ai/speech.ts`).
+
+Docs: `apps/desktop/CLAUDE.md` (the fit's centring, the pills rule: the sync pill's glyph pulses
+by design), `apps/desktop/src-tauri/CLAUDE.md` (`arrival_spot`), `IMPLEMENTATION_PLAN.md`
+(the re-pull and `MIGRATION_11`), `user_test.md` (§ v0.8.5's purge step needs the daily job
+cleared; § v0.30.8's Delete-key step doesn't apply).
+
+**Left open, on purpose:** Sync's `DBSCAN_EPS` and search's distance ceiling need a re-tune on
+real data (v0.19.6 / v0.24.3); the ~55 s floor per transcription; AI output quality on thin
+input.
+
+**Tests: 40 new** (18 cargo, 9 bun, 13 jest), each proven red by breaking the code it covers.
+**Suite: 1095** (498 cargo / 250 bun / 347 jest), all passing; typecheck, lint and clippy clean.

@@ -1,6 +1,6 @@
 import { initLlama, type LlamaContext } from 'llama.rn'
 import { ensureModel, MODELS } from './modelManager'
-import { parseMold, type MoldResult } from './moldParse'
+import { leakedThinking, parseMold, type MoldResult } from './moldParse'
 import { MOLD_SYSTEM_PROMPT } from './prompts/moldPrompt'
 import { recordTiming } from './timingLog'
 import type { ModelDownloadProgress } from './types'
@@ -71,7 +71,7 @@ export async function moldTranscript(
           predictedTokens: t?.predicted_n ?? out.tokens_predicted ?? 0,
           tokensPerSecond: t?.predicted_per_second ?? 0,
           hitPredictLimit: Boolean(out.stopped_limit),
-          sawThinkBlock: /<think[\s>]/i.test(raw) || (out.reasoning_content ?? '').length > 0,
+          sawThinkBlock: leakedThinking(raw, out.reasoning_content),
           outputChars: raw.length,
         },
       })

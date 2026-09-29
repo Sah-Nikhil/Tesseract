@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { LayoutDashboard, Lock, Plus, RefreshCw, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
+import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -317,6 +318,7 @@ export default function Board({
         objectId: id,
         undo: async () => {
           await api.updateCollectionBounds(id, from.x, from.y, from.w, from.h);
+          surfaceRef.current?.setBoxBounds(id, from);
           invalidateObjectViews(qc);
         },
       });
@@ -812,7 +814,8 @@ export default function Board({
         label="URL"
         placeholder="https://…"
         confirmLabel="Add"
-        onConfirm={(url) => void confirmAddBookmark(url)}
+        validate={(url) => (bookmarkUrl(url) ? null : "That isn't a web address.")}
+        onConfirm={(url) => void confirmAddBookmark(bookmarkUrl(url) ?? url)}
       />
 
       {/* v0.13 D9: Sync gate — pending import-placement insights block Sync until

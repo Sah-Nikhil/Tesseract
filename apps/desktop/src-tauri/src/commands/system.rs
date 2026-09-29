@@ -115,8 +115,19 @@ pub struct QueueRow {
 pub fn queue_summary(state: State<AppState>) -> Result<Vec<QueueRow>, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
+    queue_summary_core(conn)
+}
+
+/// v0.31.1: only live jobs (`jobs::LIVE_JOB_SQL`). The Inbox's work pill reads its "in
+/// progress" count from here, and a trashed bookmark's pending preview job used to hold
+/// it at "1 in progress" until the purge.
+pub(crate) fn queue_summary_core(conn: &rusqlite::Connection) -> Result<Vec<QueueRow>, String> {
     let mut stmt = conn
-        .prepare("SELECT job_type, status, COUNT(*) FROM sync_jobs GROUP BY job_type, status ORDER BY job_type, status")
+        .prepare(&format!(
+            "SELECT job_type, status, COUNT(*) FROM sync_jobs WHERE {} \
+             GROUP BY job_type, status ORDER BY job_type, status",
+            crate::jobs::LIVE_JOB_SQL
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -152,7 +163,8 @@ const FAILED_JOB_SELECT: &str = "SELECT j.id, j.job_type, j.object_id, \
      COALESCE(NULLIF(TRIM(o.title), ''), NULLIF(TRIM(o.ai_title), ''), SUBSTR(o.content, 1, 80)), \
      j.attempts, j.last_error, j.last_failed_at \
      FROM sync_jobs j LEFT JOIN objects o ON o.id = j.object_id \
-     WHERE j.status = 'failed'";
+     WHERE j.status = 'failed' \
+     AND (j.object_id IS NULL OR (o.id IS NOT NULL AND o.deleted_at IS NULL))";
 
 fn row_to_failed_job(r: &rusqlite::Row) -> rusqlite::Result<FailedJob> {
     Ok(FailedJob {
@@ -171,6 +183,12 @@ fn row_to_failed_job(r: &rusqlite::Row) -> rusqlite::Result<FailedJob> {
 pub fn failed_jobs(state: State<AppState>) -> Result<Vec<FailedJob>, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
+    failed_jobs_core(conn)
+}
+
+/// v0.31.1: live jobs only, the same rule as `jobs::LIVE_JOB_SQL` (spelled against the
+/// join here): a trashed Object's failure isn't listed or counted on the badge.
+pub(crate) fn failed_jobs_core(conn: &rusqlite::Connection) -> Result<Vec<FailedJob>, String> {
     let mut stmt = conn
         .prepare(&format!("{FAILED_JOB_SELECT} ORDER BY j.last_failed_at DESC"))
         .map_err(|e| e.to_string())?;

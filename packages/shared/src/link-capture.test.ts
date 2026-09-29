@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { linkKey, parseLinkCapture, sameLink } from './link-capture';
+import { bookmarkUrl, linkKey, parseLinkCapture, sameLink } from './link-capture';
 
 describe('v0_18_1 parseLinkCapture', () => {
   it('treats a bare URL as a link with no comment', () => {
@@ -108,5 +108,26 @@ describe('v0_18_3 linkKey / sameLink', () => {
     expect(linkKey('mailto:me@x.test')).toBe('mailto:me@x.test');
     expect(sameLink('not a url', 'not a url')).toBe(true);
     expect(sameLink('not a url', 'other')).toBe(false);
+  });
+});
+
+describe('v0_31_1 bookmarkUrl', () => {
+  it('puts https:// in front of a bare domain typed into Add bookmark', () => {
+    expect(bookmarkUrl('nytimes.com')).toBe('https://nytimes.com');
+    expect(bookmarkUrl('  www.example.org/a?b=1  ')).toBe('https://www.example.org/a?b=1');
+    expect(bookmarkUrl('localhost:3000/x')).toBe('https://localhost:3000/x');
+    expect(bookmarkUrl('münchen.de')).toBe('https://münchen.de');
+  });
+
+  it('keeps a typed http or https URL as it is', () => {
+    expect(bookmarkUrl('https://x.test/a')).toBe('https://x.test/a');
+    expect(bookmarkUrl('HTTP://Example.com')).toBe('HTTP://Example.com');
+    expect(bookmarkUrl('http://user@host.test:8080/p')).toBe('http://user@host.test:8080/p');
+  });
+
+  it('refuses what can never be a web page', () => {
+    for (const bad of ['', '   ', 'not a url', 'hello', 'mailto:me@x.test', 'ftp://x.test', 'javascript:alert(1)', 'http:x.test', 'https://', 'x.']) {
+      expect(bookmarkUrl(bad)).toBeNull();
+    }
   });
 });

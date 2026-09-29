@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// D1: fixed default, Settings-editable.
@@ -492,7 +493,8 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("failed to bind {addr}: {e}"))?;
-    let router = router(app.clone());
+    let generation = SERVER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let router = stop_guard(router(app.clone()), &SERVER_GENERATION, generation);
     // v0.21: `into_make_service_with_connect_info` is what gives `POST /pair` the
     // peer address. The approval dialog names where the request came from, and
     // "somewhere on your network" is not a thing a user can act on.
@@ -508,10 +510,36 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// v0.31.1: bumped by every start and every stop. Each started router remembers the
+/// value it started with (`stop_guard`); once it moves on, that router refuses.
+static SERVER_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// v0.31.1: "Phone sync off" must reach a phone that is already connected.
+///
+/// Aborting the accept loop (`stop`) closes the listener, but hyper's per-connection
+/// tasks are separate: a phone's keep-alive connections stayed open and kept being
+/// served. Seen on the phone: it synced "ok" 12 s after the switch-off, and its next
+/// parked long-poll re-registered it as connected after `Presence::clear()`. This layer
+/// makes every request on a stopped server's connection a 503 with `Connection: close`,
+/// so hyper closes the connection after answering and nothing more is served.
+fn stop_guard(router: Router, current: &'static AtomicU64, mine: u64) -> Router {
+    router.layer(middleware::from_fn(move |req: Request, next: Next| async move {
+        if current.load(Ordering::SeqCst) != mine {
+            let mut res = (StatusCode::SERVICE_UNAVAILABLE, "phone sync is off on this desktop").into_response();
+            res.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+            return res;
+        }
+        next.run(req).await
+    }))
+}
+
 /// Aborts the server task + tears down mDNS. Cheap and idempotent — safe to call
 /// even if nothing is running (Settings toggle-off, app shutdown).
 pub async fn stop(app: &AppHandle) {
     let state = app.state::<AppState>();
+    // v0.31.1: first, so a request already in flight on a kept-alive connection is
+    // refused from this moment on (`stop_guard`).
+    SERVER_GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Some(handle) = state.server_handle.lock().unwrap().take() {
         handle.abort();
     }
@@ -523,7 +551,8 @@ pub async fn stop(app: &AppHandle) {
     // 25s timeout — and its `Registration` would keep that phone marked connected
     // while Phone sync is switched off. Clearing the map is the statement that
     // nothing is reachable any more; the stale handlers then find their slot gone
-    // and free nothing on the way out.
+    // and free nothing on the way out. (v0.31.1: a kept-alive connection outlived it
+    // for much longer than 25 s and served new requests; `stop_guard` closes those.)
     app.state::<presence::Presence>().clear();
 }
 
@@ -687,6 +716,39 @@ mod tests {
     }
 
     const ONE_MS: std::time::Duration = std::time::Duration::from_millis(1);
+
+    /// v0.31.1: stopping must reach a connection the phone already holds. Aborting the
+    /// accept loop (what `stop` does) leaves a kept-alive connection being served; the
+    /// guard answers its next request with a 503 and closes it, so nothing after that
+    /// gets through.
+    #[tokio::test]
+    async fn v0_31_1_a_stopped_server_refuses_a_kept_alive_connection() {
+        static GENERATION: AtomicU64 = AtomicU64::new(1);
+        let app = stop_guard(Router::new().route("/ping", get(|| async { "pong" })), &GENERATION, 1);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ping", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = reqwest::Client::new();
+        let first = client.get(&url).send().await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.text().await.unwrap(), "pong");
+
+        // What `stop` does, in its order.
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        server.abort();
+        let _ = server.await;
+
+        let second = client.get(&url).send().await.expect("the kept-alive connection answers");
+        assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE, "a stopped server serves nothing");
+        assert_eq!(second.headers().get(header::CONNECTION).unwrap(), "close");
+        let _ = second.text().await;
+
+        assert!(
+            client.get(&url).send().await.is_err(),
+            "the connection was closed and the listener is gone, so nothing answers"
+        );
+    }
 
     /// D15: no Tailscale and no fallback is a refusal, not a silent downgrade — and
     /// the message must name both ways out, because either is a valid answer.

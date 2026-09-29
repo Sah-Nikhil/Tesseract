@@ -155,7 +155,8 @@ impl Transcriber {
             .await;
     }
 
-    #[allow(dead_code)] // symmetry with the other slots; normal exit is kill_on_drop
+    // v0.31.1: called on exit by `lib.rs::shutdown_model_servers` (kill_on_drop never
+    // runs: the process ends through `process::exit`).
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
     }
@@ -199,9 +200,52 @@ pub fn parse_transcript(body: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// Does a transcript contain any speech? (v0.31.1)
+///
+/// Whisper describes non-speech instead of returning nothing: "*phone rings*",
+/// "[BLANK_AUDIO]", "(music)", "♪". A tone-only memo came back as "*phone rings*" and
+/// was saved as its transcript, done for good. Speech here means a letter or digit
+/// outside `*…*`, `[…]` and `(…)`. A real transcript keeps its annotations; this only
+/// decides whether there is anything else. Mirrored on the phone in
+/// `apps/mobile/src/ai/speech.ts` — change both.
+pub fn is_speech(transcript: &str) -> bool {
+    let (mut square, mut round, mut star) = (0i32, 0i32, false);
+    for c in transcript.chars() {
+        match c {
+            '[' => square += 1,
+            ']' => square = (square - 1).max(0),
+            '(' => round += 1,
+            ')' => round = (round - 1).max(0),
+            '*' => star = !star,
+            c if square == 0 && round == 0 && !star && c.is_alphanumeric() => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.31.1: sound annotations alone are not speech; speech with annotations is.
+    /// The same cases as `apps/mobile/src/ai/speech.test.ts`: the devices must agree.
+    #[test]
+    fn v0_31_1_annotation_only_transcripts_are_not_speech() {
+        for none in ["", "   ", "*phone rings*", "[BLANK_AUDIO]", "(music)", "♪ ♪", "[Music] *applause*", "(inaudible)."] {
+            assert!(!is_speech(none), "{none:?} is not speech");
+        }
+        for some in [
+            "Remember to buy oat milk.",
+            "*phone rings* Hello?",
+            "I said (quietly) hello",
+            "5 * 3 = 15",
+            "[Music] Welcome back",
+            "नमस्ते",
+        ] {
+            assert!(is_speech(some), "{some:?} is speech");
+        }
+    }
 
     /// Every one of these flags was measured rather than assumed, and dropping any of
     /// them degrades the transcript **without failing anything** — which is the only

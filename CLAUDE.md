@@ -19,7 +19,9 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-28: newest phase **v0.31** (share to Tesseract; built, run paired on a test phone);
+- As of 2026-09-29: newest phase **v0.31.1** (fixes from the v0.31 test run; desktop checked
+  live, phone half mostly checked on a test APK), after **v0.31** (share to Tesseract; built, run paired
+  on a test phone);
   newest release **0.14.2** (built locally, not
   tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
   over billing. Newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
@@ -49,9 +51,12 @@ of truth.
     v0.26, v0.28, v0.30.1, v0.30.4, v0.30.6 and v0.30.10 lines (a memo did transcribe with the
     app swiped away), and most desktop sections from v0.30.9 back to v0.1 that a script can
     reach. Results: the dated run logs at the end of `user_test.md` and `mobile_test.md`; the
-    ~25 bugs found in older phases (none fixed yet): `KNOWN_ISSUES.md` § "2026-09-28 test
-    run: older phases". What a script can't reach (tray, installer, login items, native
-    tooltips, Windows theme, a second device scanning) is still unchecked.
+    ~25 bugs found in older phases: `KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+    v0.31.1 (2026-09-29) fixed most of them; the desktop fixes were re-checked on the test
+    desktop (`user_test.md` § v0.31.1), 6 of 7 phone fixes on a test APK (`mobile_test.md`
+    § v0.31.1). The tray, native tooltips, the Windows theme and pairing a second device were
+    then checked with the real mouse and keyboard (`user_test.md` § "Run log, 2026-09-29").
+    Still unchecked: the installer, login items, a phone scanning a fresh pairing code.
   - v0.30.2 and v0.30.3 were checked on test builds of both apps earlier.
   - v0.30.11 (backup sees a USB SSD) was checked by calling the Rust directly on the user's
     machine and in the browser mock, not in the app.
@@ -145,7 +150,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-28: **1055 tests** (480 Rust, 241 bun, 334 jest), all passing. One known
+- Size on 2026-09-29: **1095 tests** (498 Rust, 250 bun, 347 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

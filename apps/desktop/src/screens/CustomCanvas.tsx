@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronRight, LayoutDashboard, Plus, SquareCheck } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
+import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -547,7 +548,8 @@ export default function CustomCanvas({
         label="URL"
         placeholder="https://…"
         confirmLabel="Add"
-        onConfirm={(url) => void confirmAddBookmark(url)}
+        validate={(url) => (bookmarkUrl(url) ? null : "That isn't a web address.")}
+        onConfirm={(url) => void confirmAddBookmark(bookmarkUrl(url) ?? url)}
       />
       <TextPromptDialog
         open={newCanvasDialogOpen}

@@ -99,9 +99,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   never zooms in past 100%.
 - **The fit has a readable floor** (v0.30.7, Settings → General → Canvas, `canvasOpenMode` /
   `canvasReadableZoom`, default readable at 75%). `CanvasSurface`'s `fitMinZoom` passes it to
-  `fitView`'s `minZoom`; the fit stops there, centred on the content. Screens get it from
+  `fitView`'s `minZoom`; the fit stops there. Screens get it from
   `useCanvasOpenZoom()` and pass `autoFit={ready}` so the one arrival fit waits for the
-  settings. The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
+  settings. When the floor stops the fit short, the view centres on the window-sized part
+  of the content that shows the most of it, not the bounding box's middle, which can be
+  empty canvas (v0.31.1). The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
   the canvas is off screen, reads the view through a small store rather than props (a pan
   frame must not re-render every card), and never animates.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
@@ -165,8 +167,10 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - The **sync pill** (`components/DeviceSyncPill.tsx`) says whether the phone is synced; the
   **work pill** (`components/BackgroundWorkPill.tsx`) says what this machine is doing. They
   sit in `.board-pill-dock`, bottom right, Inbox only.
-- **Neither may spin or animate.** The toolbar's Sync button runs the local clustering pass,
-  which has nothing to do with the phone, and a spinner here reads as that button.
+- **Neither may spin.** The toolbar's Sync button runs the local clustering pass, which has
+  nothing to do with the phone, and a spinner here reads as that button. The sync pill's
+  glyph pulses in one state (`state.pulse`, while the phone is syncing), by design; the
+  work pill never animates at all.
 - Everything the sync pill says comes from the phone's own report or an open channel, never
   from `lastSeenAt`. `lib/device-link.ts` owns every device-time sentence; use `toneFor` for
   colours. A phone that has never reported is **unknown**, not failing.
@@ -181,6 +185,14 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - `icons/window-icon.png` (no dark plate) is the titlebar and taskbar icon; the bundled
   `icon.ico` keeps its plate. Tauri's config has no window-icon field, so
   `tray::apply_window_icon` sets it from Rust, **before `win.show()`**.
+- **The titlebar's theme is set from `lib/theme.ts`** (v0.31.1): `setTheme` with the
+  *resolved* theme, never `null` (that ties it to Windows' system mode while the page follows
+  app mode), and sent again on the window's next focus, because a theme set while the window
+  is hidden isn't painted. WebView2's `document.hasFocus()` is true even behind other apps,
+  so it can't decide that. The same function sets `.theme-switching` (no transitions) for
+  the frame the theme flips, or `transition-all` buttons fade and look disabled for 150 ms.
+- **An untitled Object's name is `UNTITLED_LABEL`** (`packages/shared/src/untitled.ts`), on
+  both apps. Don't write a new "Untitled" or raw-type fallback.
 
 ## Tray, startup and staying open (ADR-0026)
 

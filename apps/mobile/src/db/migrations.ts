@@ -403,6 +403,17 @@ const MIGRATION_10: string[] = [
   `ALTER TABLE objects ADD COLUMN pipeline_priority INTEGER`,
 ];
 
+// v0.31.1: one full re-pull, to repair what the pull already lost.
+//
+// Before v0.31.1 a pulled Object whose Collection (or a tag) wasn't on the phone yet
+// was stored without that link, and nothing ever sent it again unless the desktop
+// touched it. On the test phone, every folder held only what had changed since the
+// pairing. `lib/pull-cursor.ts` stops that from happening again; this makes the next
+// sync start from zero once, so rows already stored without their links are sent
+// again now that the phone has the Collections. Tombstones are replayed too, which
+// deletes nothing the phone still has. No schema change.
+const MIGRATION_11: string[] = [`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -414,4 +425,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [8, MIGRATION_8],
   [9, MIGRATION_9],
   [10, MIGRATION_10],
+  [11, MIGRATION_11],
 ];

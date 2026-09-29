@@ -343,15 +343,19 @@ export async function patchLocalObject(
  * come from `fetch_one`, not the enriched pull) leaves them `undefined`, which is
  * a plain "nothing to reconcile" no-op here, not an error — never treat `undefined`
  * as "the object now has zero tags."
+ *
+ * v0.31.1: returns true when the row's Collection wasn't on the phone, so its
+ * membership was dropped (see below). The pull uses that to fetch the row again once
+ * the Collection is here (`api/sync.ts`, `REPULL_KEY`).
  */
 export async function upsertFromServer(
   db: DB,
   obj: TesseractObject,
   knownTagIds?: ReadonlySet<string>,
-): Promise<void> {
+): Promise<boolean> {
   const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
   if (existing.rows[0] && existing.rows[0].needs_push === 1) {
-    return;
+    return false;
   }
   const contentText = flattenTiptap(obj.content);
 
@@ -364,9 +368,11 @@ export async function upsertFromServer(
   // design so the cursor can always advance (see the tag note below); a page-wide
   // transaction would roll back 499 good rows for one bad one and hand back the
   // wedge this granularity exists to prevent.
+  let dropped = false;
   await db.transaction(async (tx) => {
-    await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
+    dropped = await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
   });
+  return dropped;
 }
 
 async function upsertFromServerInTx(
@@ -374,18 +380,24 @@ async function upsertFromServerInTx(
   obj: TesseractObject,
   contentText: string | null,
   knownTagIds?: ReadonlySet<string>,
-): Promise<void> {
+): Promise<boolean> {
   // v0.15 Part A: defensive against a same-pull-page race — Part A's reorder runs
   // `replaceCollections` before any object pull, so the referenced collection
   // should already exist locally; if it's still somehow absent, null the FK
-  // column instead of letting op-sqlite's FK constraint abort the whole sync (the
-  // next cycle repairs it once the collection genuinely lands). See
+  // column instead of letting op-sqlite's FK constraint abort the whole sync. See
   // docs/records/KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
+  //
+  // v0.31.1: "the next cycle repairs it" was not true. The next cycle only re-sends
+  // rows past the cursor, so an Object that isn't edited again stayed Unfiled for
+  // good: a freshly paired phone's folders held only what the desktop had touched
+  // since the pairing. The caller now re-pulls from here (`api/sync.ts`).
   let primaryCollectionId = obj.primaryCollectionId;
+  let dropped = false;
   if (primaryCollectionId != null) {
     const coll = await tx.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
     if (coll.rows.length === 0) {
       primaryCollectionId = null;
+      dropped = true;
     }
   }
 
@@ -464,11 +476,18 @@ async function upsertFromServerInTx(
   if (obj.tags !== undefined) {
     await tx.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
     for (const tag of obj.tags) {
+      // v0.31.1: a skipped link is a dropped one too — re-pulled like a membership.
       if (knownTagIds !== undefined) {
-        if (!knownTagIds.has(tag.id)) continue;
+        if (!knownTagIds.has(tag.id)) {
+          dropped = true;
+          continue;
+        }
       } else {
         const known = await tx.execute('SELECT 1 FROM tags WHERE id = ?', [tag.id]);
-        if (known.rows.length === 0) continue;
+        if (known.rows.length === 0) {
+          dropped = true;
+          continue;
+        }
       }
       await tx.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
     }
@@ -502,6 +521,7 @@ async function upsertFromServerInTx(
       [obj.id, obj.extContact.email, obj.extContact.phone, obj.extContact.handle],
     );
   }
+  return dropped;
 }
 
 /**

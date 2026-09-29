@@ -168,12 +168,65 @@ export function fitView(
   // ceiling, i.e. "centre it at 1:1", which is the only meaningful answer.
   const zoom = Math.min(ceiling, Math.max(min, needed));
 
-  // Solve `world * zoom + offset = viewport centre` for the content's centre.
+  // v0.31.1: when the floor stops the fit short, the middle of the bounding box can
+  // be empty canvas: the Inbox had Collection boxes at the top and a column of phone
+  // captures far below, and opened on the gap between them. Show the part of the
+  // content that fills the window best instead.
+  const centre =
+    needed < zoom
+      ? busiestWindowCentre(rects, b, (viewport.w - padding * 2) / zoom, (viewport.h - padding * 2) / zoom)
+      : { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+
+  // Solve `world * zoom + offset = viewport centre` for that point.
   return {
-    x: viewport.w / 2 - (b.x + b.w / 2) * zoom,
-    y: viewport.h / 2 - (b.y + b.h / 2) * zoom,
+    x: viewport.w / 2 - centre.x * zoom,
+    y: viewport.h / 2 - centre.y * zoom,
     zoom,
   };
+}
+
+/**
+ * v0.31.1: the centre of the `winW` × `winH` world window that shows the most of
+ * `rects`, each counted by the fraction of it inside (so one big box can't outweigh
+ * the cards around it). Candidate windows line up with rect edges, which is where the
+ * best one always sits; ties go to the one nearest the bounding box's centre, so
+ * evenly spread content still opens where it used to.
+ */
+function busiestWindowCentre(
+  rects: readonly Rect[],
+  b: Rect,
+  winW: number,
+  winH: number,
+): { x: number; y: number } {
+  const clampX = (x: number) => Math.min(Math.max(x, b.x), Math.max(b.x, b.x + b.w - winW));
+  const clampY = (y: number) => Math.min(Math.max(y, b.y), Math.max(b.y, b.y + b.h - winH));
+  const xs = new Set<number>([clampX(b.x + b.w / 2 - winW / 2)]);
+  const ys = new Set<number>([clampY(b.y + b.h / 2 - winH / 2)]);
+  for (const r of rects) {
+    xs.add(clampX(r.x));
+    xs.add(clampX(r.x + r.w - winW));
+    ys.add(clampY(r.y));
+    ys.add(clampY(r.y + r.h - winH));
+  }
+  const mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  let best = { score: -1, dist: Infinity, x: mid.x, y: mid.y };
+  for (const x of xs) {
+    for (const y of ys) {
+      let score = 0;
+      for (const r of rects) {
+        const iw = Math.min(x + winW, r.x + r.w) - Math.max(x, r.x);
+        const ih = Math.min(y + winH, r.y + r.h) - Math.max(y, r.y);
+        if (iw > 0 && ih > 0) score += r.w > 0 && r.h > 0 ? (iw * ih) / (r.w * r.h) : 1;
+      }
+      const cx = x + winW / 2;
+      const cy = y + winH / 2;
+      const dist = Math.hypot(cx - mid.x, cy - mid.y);
+      if (score > best.score + 1e-9 || (Math.abs(score - best.score) <= 1e-9 && dist < best.dist)) {
+        best = { score, dist, x: cx, y: cy };
+      }
+    }
+  }
+  return { x: best.x, y: best.y };
 }
 
 /**

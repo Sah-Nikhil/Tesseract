@@ -11,7 +11,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { formatDuration } from "@tesseract/shared";
+import { formatDuration, UNTITLED_LABEL } from "@tesseract/shared";
 import type { Relationship, RelationshipType, TesseractObject } from "@tesseract/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -33,6 +33,7 @@ import {
 import * as api from "../lib/api";
 import { setPinned as apiSetPinned } from "../lib/api";
 import { objectLabel, searchObjects } from "../lib/search";
+import { titleFor } from "../lib/objectTitle";
 import AudioPlayer from "./AudioPlayer";
 import TypeIcon from "./TypeIcon";
 import { Button } from "./ui/button";
@@ -275,7 +276,9 @@ function TitleField({ object, pinned }: { object: TesseractObject; pinned: boole
   const stored = object.title ?? object.aiTitle ?? "";
   const [draft, setDraft] = useState(stored);
 
-  const shown = stored || "Untitled";
+  // v0.31.1: with no name yet, show what every other screen shows (a bookmark's URL,
+  // a note's first line, "Voice memo"), not "Untitled".
+  const shown = stored || titleFor(object);
 
   const commit = () => {
     setEditing(false);
@@ -369,7 +372,7 @@ function RelRow({
   onDelete: () => void;
   onRetype: (type: RelationshipType) => void;
 }) {
-  const peerTitle = rel.peer.title ?? rel.peer.aiTitle ?? "Untitled";
+  const peerTitle = rel.peer.title ?? rel.peer.aiTitle ?? UNTITLED_LABEL[rel.peer.type];
   return (
     <div className={listRow}>
       <span

@@ -1068,6 +1068,11 @@ function PhoneSyncSection() {
   const cfg = settings.data;
   const liveDevices = (devices.data ?? []).filter((d) => d.revokedAt === null);
   const atCap = !!cfg && liveDevices.length >= cfg.maxDevices;
+  // v0.31.1: a code on screen once the limit is reached (the maximum lowered, or the
+  // last free slot just taken) can only lead to a refused pairing, so it goes.
+  useEffect(() => {
+    if (atCap) setPairing(null);
+  }, [atCap]);
   const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
   const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
   const listenError =

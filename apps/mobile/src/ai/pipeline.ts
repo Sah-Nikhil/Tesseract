@@ -26,6 +26,7 @@ import { decodeToWav } from '@modules/share-intent'
 
 import { isModelDownloaded, MODELS } from './modelManager'
 import { moldTranscript } from './molding'
+import { isSpeech } from './speech'
 import {
   describeFailure,
   MISSING_SHARED_AUDIO_REASON,
@@ -270,6 +271,15 @@ export async function runPipelineQueue(): Promise<void> {
           // `wavIsMissing` already rejected a null path; this narrows it for TS.
           const wavPath = row.wavPath ?? ''
           const { transcript } = await transcribeAudio(wavPath, { memoId: row.id })
+          // v0.31.1: "*phone rings*" is Whisper saying it heard no words. Fail the
+          // step with the desktop's wording rather than save it as the transcript.
+          if (!isSpeech(transcript)) {
+            throw new Error(
+              transcript
+                ? `no speech found in the recording (Whisper heard only "${transcript.slice(0, 80)}")`
+                : 'no speech found in the recording',
+            )
+          }
           await applyTranscript(db, row.id, wrapPlainText(transcript))
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.

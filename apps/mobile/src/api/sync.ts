@@ -17,6 +17,7 @@ import {
   replaceTags,
   upsertFromServer,
 } from '../db/queries';
+import { laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
 
@@ -38,6 +39,21 @@ async function setCursor(db: DB, value: number): Promise<void> {
     'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     [CURSOR_KEY, String(value)],
   );
+}
+
+// v0.31.1: where the next object pull must start again, if a page stored rows without
+// a Collection or tag the phone didn't have yet. Absent when nothing was dropped.
+const REPULL_KEY = 'tesseract.repullFrom';
+
+async function getRepullFrom(db: DB): Promise<number | null> {
+  const r = await db.execute('SELECT value FROM sync_meta WHERE key = ?', [REPULL_KEY]);
+  const raw = r.rows[0]?.value;
+  return typeof raw === 'string' && raw !== '' ? Number(raw) : null;
+}
+
+async function setRepullFrom(db: DB, value: number | null): Promise<void> {
+  if (value === null) await db.execute('DELETE FROM sync_meta WHERE key = ?', [REPULL_KEY]);
+  else await setMeta(db, REPULL_KEY, String(value));
 }
 
 async function setMeta(db: DB, key: string, value: string): Promise<void> {
@@ -279,7 +295,10 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   // which is exactly what the per-tag SELECT would have reported too.
   const knownTagIds = await loadKnownTagIds(db);
   const cursor = await getCursor(db);
-  let since = cursor;
+  // v0.31.1: start earlier when the last run stored rows without a Collection or tag
+  // it didn't have yet (`lib/pull-cursor.ts`). Tombstones still read from `cursor`.
+  let since = pullStart(cursor, await getRepullFrom(db));
+  let repullFrom: number | null = null;
   // v0.20.2 (ADR-0028): the second half of the pull cursor. Empty on the first page
   // and reset every run — only `serverTime` is durable (step 6), and that always sits
   // above the watermarks this run just read.
@@ -287,9 +306,10 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   let pulled = 0;
   let serverTime = cursor;
   for (;;) {
+    const pageSince = since;
     const page = await api.listObjectsSince(since, sinceId);
     for (const obj of page.objects) {
-      await upsertFromServer(db, obj, knownTagIds);
+      if (await upsertFromServer(db, obj, knownTagIds)) repullFrom = laterRepullFrom(repullFrom, pageSince);
       pulled += 1;
     }
     serverTime = page.serverTime;
@@ -314,6 +334,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
 
   // 6. Commit the cursor last, after everything above succeeded.
   await setCursor(db, serverTime);
+  await setRepullFrom(db, repullFrom);
 
   return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };
 }

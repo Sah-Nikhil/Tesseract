@@ -1,4 +1,15 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// A field that can be absent (`None`, via `#[serde(default)]`), explicitly `null`
+/// (`Some(None)`) or set (`Some(Some(v))`). Pair it with `#[serde(default)]`: serde only
+/// calls this when the key is present.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
 
 /// Mirrors `@tesseract/shared` `TesseractObject`. snake_case in Rust/SQL,
 /// camelCase over IPC (D8).
@@ -135,11 +146,16 @@ pub struct NewObject {
 /// `deleted` is a bool, not a raw timestamp — the server always stamps `now_ms()` on
 /// delete/restore itself rather than trusting a client-supplied instant (matches D7's
 /// "don't trust client clocks for the sync cursor" reasoning).
+///
+/// v0.31.1: `title` is a double option. Absent means "leave it", `null` means "clear it"
+/// (the shared `PatchRequest` contract), a string sets it. A plain `Option<String>` made
+/// `null` and absent identical, so clearing a rename in the Inspector or the card's
+/// Rename dialog silently kept the old title while the UI said "Title cleared".
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectPatch {
-    #[serde(default)]
-    pub title: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub title: Option<Option<String>>,
     #[serde(default)]
     pub content: Option<String>,
     #[serde(default)]

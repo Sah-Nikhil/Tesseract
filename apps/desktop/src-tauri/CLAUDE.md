@@ -119,11 +119,13 @@ success while doing nothing. The rules below are the ones that have already caus
 
 ## Placing cards and laying out boxes (`commands/canvas.rs`)
 
-- **Where an unaimed card lands:** `spawn_anchor_of` puts it under the existing content, not at
-  the top-left corner. Its callers are `ensure_inbox` (phone captures) and `next_spawn_spot`
-  (the desktop's off-canvas creates). Read the anchor once before placing a batch. Unlike the TypeScript
-  copy, the Rust spiral avoids Collection boxes — a card inside a box frame must really be
-  filed there.
+- **Where an unaimed card lands:** `arrival_spot` (v0.31.1) fills the lowest row of cards left
+  to right, `GRID_COLS` wide, when that row sits clear below every box; otherwise
+  `spawn_anchor_of` starts a new row under the existing content, never the top-left corner.
+  Its callers are `ensure_inbox` (phone captures, one card at a time) and `next_spawn_spot`
+  (the desktop's off-canvas creates). Re-reading only the anchor per card stacks one-at-a-time
+  arrivals into a column. Unlike the TypeScript copy, the Rust spiral avoids Collection boxes
+  — a card inside a box frame must really be filed there.
 - `row_to_collection` reads columns by position — always select `COLLECTION_COLS`.
 - `collections.quick_open_rank` must stay 0, 1, 2… with no gaps. Every path that removes a
   Collection goes through `densify_quick_open`.

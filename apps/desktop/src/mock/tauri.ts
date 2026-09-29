@@ -534,6 +534,8 @@ const COMMANDS: Record<string, Handler> = {
   // update prompt on launch would cover whichever screen was being photographed.
   "plugin:updater|check": () => null,
   "plugin:process|restart": () => null,
+  // v0.31.1: `lib/theme.ts` sets the titlebar's theme with every theme change.
+  "plugin:window|set_theme": () => null,
   "plugin:process|exit": () => null,
 };
 

@@ -26,6 +26,15 @@ fn collect_text(v: &serde_json::Value, out: &mut String) {
         out.push_str(t);
         out.push(' ');
     }
+    // v0.31.1: a wikilink is an atom node with no `text`; its words are the `label`
+    // attr (`editor/wikilink.ts`). Without this, "links to [[Hypercube]] and" was
+    // indexed as "links to   and", so the linked name wasn't searchable from the note.
+    if v.get("type").and_then(|t| t.as_str()) == Some("wikilink") {
+        if let Some(label) = v.pointer("/attrs/label").and_then(|l| l.as_str()) {
+            out.push_str(label);
+            out.push(' ');
+        }
+    }
     if let Some(arr) = v.get("content").and_then(|c| c.as_array()) {
         for c in arr {
             collect_text(c, out);
@@ -510,14 +519,32 @@ pub fn write_tag_embedding(conn: &Connection, tag_id: &str, vec: &[f32]) -> Resu
     write_vec_row(conn, "tag_embeddings", "tag_id", tag_id, vec)
 }
 
+/// v0.31.1: a job counts only while its Object is live, or when it has no Object at all
+/// (`purge_trash`, `insight_scan`). `claim` has always skipped trashed Objects, but the
+/// counts and "Retry failed" did not, so a bookmark trashed with its preview job still
+/// pending read "1 in progress" on the Inbox until the purge, and a trashed Object's
+/// failed job was retried forever without ever being claimed. Restoring the Object
+/// brings its jobs back. Written against the unaliased `sync_jobs` table.
+pub(crate) const LIVE_JOB_SQL: &str = "(sync_jobs.object_id IS NULL OR EXISTS \
+     (SELECT 1 FROM objects lj WHERE lj.id = sync_jobs.object_id AND lj.deleted_at IS NULL))";
+
 /// v0.10 D6a/D11: shared by the desktop IPC command and `GET /health`'s `pendingJobs`.
 pub(crate) fn pending_count_core(conn: &Connection) -> Result<i64, String> {
     conn.query_row(
-        "SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending'",
+        &format!("SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending' AND {LIVE_JOB_SQL}"),
         [],
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
+}
+
+/// Live jobs sitting in `failed` (v0.31.1: a trashed Object's failure is not counted).
+pub(crate) fn failed_count_core(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM sync_jobs WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
+        [],
+        |r| r.get(0),
+    )
 }
 
 #[tauri::command]
@@ -648,6 +675,25 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
     }
 }
 
+/// v0.31.1: the user did this job's work by hand (a manual "Fetch preview" that
+/// succeeded), so every open `job_type` job for the Object — failed or still pending —
+/// is finished through `mark`, which is also what clears the stored reason.
+pub(crate) fn settle_jobs(conn: &Connection, object_id: &str, job_type: &str) {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 \
+             AND status IN ('failed', 'pending')",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![object_id, job_type], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        mark(conn, &id, Ok(()));
+    }
+}
+
 /// Move every `failed` job back to `pending` with a clean attempt budget (v0.20.5).
 ///
 /// Shared by the Settings button and the once-per-launch auto-retry, so the two can
@@ -675,8 +721,30 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
 /// The `object_id IS NOT NULL` guard matches the index exactly. SQLite treats NULLs as
 /// distinct in a unique index, so vault-wide jobs (`purge_trash`, `name_cluster`) never
 /// collide and must not be deleted as though they had.
+///
+/// **v0.31.1: older failed duplicates are dropped too, for the same reason.** The
+/// backlog re-queues a job for an Object whose last attempt failed (a dead link's
+/// preview, a memo with no speech); that attempt fails and becomes a *second* failed
+/// row. Moving both back to `pending` then broke the same index and rolled everything
+/// back, so from the second failure on nothing was ever retried, and each launch added
+/// one more failed row: 16 dead jobs read "76 failed" after five launches. The newest
+/// failed row (latest reason) is the one kept.
 pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM sync_jobs
+           WHERE status = 'failed'
+             AND object_id IS NOT NULL
+             AND EXISTS (
+                   SELECT 1 FROM sync_jobs n
+                    WHERE n.status = 'failed'
+                      AND n.job_type = sync_jobs.job_type
+                      AND n.object_id = sync_jobs.object_id
+                      AND (COALESCE(n.last_failed_at, 0) > COALESCE(sync_jobs.last_failed_at, 0)
+                           OR (COALESCE(n.last_failed_at, 0) = COALESCE(sync_jobs.last_failed_at, 0)
+                               AND n.id > sync_jobs.id)))",
+        [],
+    )?;
     tx.execute(
         "DELETE FROM sync_jobs
            WHERE status = 'pending'
@@ -689,7 +757,7 @@ pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
         [],
     )?;
     let n = tx.execute(
-        "UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'",
+        &format!("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
         [],
     )?;
     tx.commit()?;
@@ -790,12 +858,7 @@ fn failed_count(app: &AppHandle) -> i64 {
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let Some(conn) = guard.as_ref() else { return 0 };
-    conn.query_row(
-        "SELECT COUNT(*) FROM sync_jobs WHERE status = 'failed'",
-        [],
-        |r| r.get(0),
-    )
-    .unwrap_or(0)
+    failed_count_core(conn).unwrap_or(0)
 }
 
 /// Tell the user a job gave up for good (v0.20.5).
@@ -1379,6 +1442,16 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
         // 0.4s" against a 28-minute memo names the second one immediately.
         return Err(format!(
             "no speech found in the recording ({:.1}s of audio decoded)",
+            pcm.duration_secs()
+        ));
+    }
+    // v0.31.1: Whisper describes a silent or noise-only recording ("*phone rings*",
+    // "[BLANK_AUDIO]") rather than returning nothing. Saving that as the transcript
+    // marked the memo done for good with a made-up sound as its content.
+    if !crate::ai::transcribe::is_speech(&transcript) {
+        let heard: String = transcript.trim().chars().take(80).collect();
+        return Err(format!(
+            "no speech found in the recording ({:.1}s of audio decoded; Whisper heard only \"{heard}\")",
             pcm.duration_secs()
         ));
     }
@@ -2113,6 +2186,22 @@ mod tests {
         assert_eq!(flatten_tiptap("  plain text  "), "plain text");
     }
 
+    /// v0.31.1: the name inside a wikilink is part of the note's searchable text.
+    #[test]
+    fn v0_31_1_a_wikilinks_label_is_in_the_flattened_text() {
+        let doc = serde_json::json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [
+                {"type": "text", "text": "This links to "},
+                {"type": "wikilink", "attrs": {"objectId": "0199", "label": "Hypercube - Wikipedia"}},
+                {"type": "text", "text": " and done."}
+            ]}]
+        });
+        let flat = flatten_tiptap(&doc.to_string());
+        let words: Vec<&str> = flat.split_whitespace().collect();
+        assert_eq!(words.join(" "), "This links to Hypercube - Wikipedia and done.");
+    }
+
     /// Read one job's terminal state: (status, attempts, last_error).
     fn job_state(conn: &Connection, job_id: &str) -> (String, i64, Option<String>) {
         conn.query_row(
@@ -2213,6 +2302,136 @@ mod tests {
 
         let (_, _, err) = job_state(&v.conn, &job);
         assert_eq!(err.unwrap().chars().count(), ERROR_MAX_CHARS);
+    }
+
+    /// v0.31.1: a manual "Fetch preview" that worked closes the automatic job it did the
+    /// work of, so its old failure stops showing in Background work and on the badge.
+    #[test]
+    fn v0_31_1_settle_jobs_closes_a_failed_preview_job() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn.execute("UPDATE objects SET title = NULL, ai_title = NULL WHERE id = ?1", [&id]).unwrap();
+        insert_job(&v.conn, &id, "fetch_link_preview").unwrap();
+        let job: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'fetch_link_preview'", [&id], |r| r.get(0))
+            .unwrap();
+        for _ in 0..config::MAX_ATTEMPTS {
+            mark(&v.conn, &job, Err("refusing to preview 127.0.0.1".into()));
+        }
+        assert_eq!(job_state(&v.conn, &job).0, "failed");
+
+        settle_jobs(&v.conn, &id, "fetch_link_preview");
+
+        let (status, _, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "done");
+        assert_eq!(err, None, "success clears the reason");
+        assert_eq!(failed_count_core(&v.conn).unwrap(), 0);
+    }
+
+    /// v0.31.1: a job whose Object is in the Trash is not "in progress" and not
+    /// "failed": `claim` never takes it, so counting it held the Inbox's work pill at
+    /// "1 in progress" until the purge. A Vault-wide job (no Object) still counts.
+    #[test]
+    fn v0_31_1_a_trashed_objects_jobs_are_not_counted() {
+        let v = TestVault::new();
+        let live = make_note(&v.conn, "Live", "body");
+        let gone = make_note(&v.conn, "Gone", "other body");
+        enqueue_embed(&v.conn, &live).unwrap();
+        enqueue_embed(&v.conn, &gone).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+                 VALUES ('vault-wide', NULL, 'purge_trash', 'pending', 0, 0)",
+                [],
+            )
+            .unwrap();
+        let pending_for = |id: &str| -> i64 {
+            v.conn
+                .query_row("SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending' AND object_id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        let live_pending = pending_for(&live);
+        assert!(live_pending > 0 && pending_for(&gone) > 0, "both notes have pending jobs");
+
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone]).unwrap();
+
+        assert_eq!(pending_count_core(&v.conn).unwrap(), live_pending + 1, "the live note's jobs + the vault-wide one");
+        let summary_pending: i64 = crate::commands::system::queue_summary_core(&v.conn)
+            .unwrap()
+            .iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| r.count)
+            .sum();
+        assert_eq!(summary_pending, live_pending + 1, "the work pill reads this");
+    }
+
+    /// v0.31.1: "Retry failed" leaves a trashed Object's failed job where it is (it could
+    /// never be claimed), the failure isn't listed or counted, and restoring the Object
+    /// brings it back so it can be retried then.
+    #[test]
+    fn v0_31_1_retry_failed_leaves_a_trashed_objects_failure_alone() {
+        let v = TestVault::new();
+        let live = make_note(&v.conn, "Live", "body");
+        let gone = make_note(&v.conn, "Gone", "other body");
+        enqueue_embed(&v.conn, &live).unwrap();
+        enqueue_embed(&v.conn, &gone).unwrap();
+        v.conn.execute("UPDATE sync_jobs SET status = 'failed', attempts = 3", []).unwrap();
+        let jobs_of = |id: &str, status: &str| -> i64 {
+            v.conn
+                .query_row("SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND status = ?2", [id, status], |r| r.get(0))
+                .unwrap()
+        };
+        let (live_n, gone_n) = (jobs_of(&live, "failed"), jobs_of(&gone, "failed"));
+        assert!(live_n > 0 && gone_n > 0);
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone]).unwrap();
+
+        assert_eq!(failed_count_core(&v.conn).unwrap(), live_n);
+        let listed = crate::commands::system::failed_jobs_core(&v.conn).unwrap();
+        assert_eq!(listed.len() as i64, live_n);
+        assert!(listed.iter().all(|j| j.object_id.as_deref() == Some(live.as_str())), "only the live note's failures are listed");
+
+        retry_failed(&v.conn).unwrap();
+        assert_eq!(jobs_of(&gone, "failed"), gone_n, "a trashed Object's jobs are not re-queued");
+        assert_eq!(jobs_of(&live, "pending"), live_n, "the live note's jobs are");
+        assert_eq!(failed_count_core(&v.conn).unwrap(), 0);
+
+        v.conn.execute("UPDATE objects SET deleted_at = NULL WHERE id = ?1", [&gone]).unwrap();
+        assert_eq!(failed_count_core(&v.conn).unwrap(), gone_n, "restored, its failures show again");
+    }
+
+    /// v0.31.1: two failed rows for one job (the backlog re-queued it, it failed again)
+    /// must not stop "Retry failed". Moving both to `pending` broke the unique index and
+    /// rolled back everything, and each launch added another failed row.
+    #[test]
+    fn v0_31_1_retry_failed_survives_a_job_that_failed_twice() {
+        let v = TestVault::new();
+        let obj = make_note(&v.conn, "Dead link", "body");
+        let other = make_note(&v.conn, "Other", "other body");
+        for (i, (id, err, at)) in [(&obj, "old reason", 100), (&obj, "newest reason", 300), (&obj, "middle", 200), (&other, "its own", 50)]
+            .iter()
+            .enumerate()
+        {
+            v.conn
+                .execute(
+                    "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                     VALUES (?1, ?2, 'fetch_link_preview', 'failed', 3, 0, ?3, ?4)",
+                    params![format!("job-{i}"), id, err, at],
+                )
+                .unwrap();
+        }
+
+        let n = retry_failed(&v.conn).expect("retry must not roll back on duplicate failures");
+        assert_eq!(n, 2, "one job per Object goes back to pending");
+        let rows: Vec<(String, String, Option<String>)> = {
+            let mut stmt = v.conn
+                .prepare("SELECT object_id, status, last_error FROM sync_jobs WHERE job_type = 'fetch_link_preview' ORDER BY object_id = ?1 DESC")
+                .unwrap();
+            stmt.query_map([&obj], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(rows.len(), 2, "the older duplicates are gone: {rows:?}");
+        assert_eq!(rows[0], (obj.clone(), "pending".to_string(), Some("newest reason".to_string())));
+        assert_eq!(rows[1].1, "pending");
     }
 
     /// Migration 0013 adds the columns and backfills nothing — a job that failed
