@@ -118,6 +118,15 @@ describe('v0_31_2 dropRepeatedSegments', () => {
     expect(dropRepeatedSegments([seg(' Call Sam.', 0), seg(' call sam', 200)]).length).toBe(1)
   })
 
+  it('drops the whole transcript said again as one extra segment (seen on a real memo)', () => {
+    const kept = dropRepeatedSegments([
+      seg(' Pick up the dry cleaning.', 0),
+      seg(' Then call the bank.', 300),
+      seg(' Pick up the dry cleaning, then call the bank.', 680),
+    ])
+    expect(kept.map((s) => s.t0).join(',')).toBe('0,300')
+  })
+
   it('keeps a line that only comes back later, and different lines', () => {
     const kept = dropRepeatedSegments([seg(' Yes.', 0), seg(' No.', 100), seg(' Yes.', 200)])
     expect(kept.length).toBe(3)

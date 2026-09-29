@@ -85,18 +85,25 @@ function normalise(text: string): string {
 }
 
 /**
- * Drop a segment whose text is the same as the one before it. Every repeat seen with a
- * shortened window had exactly this shape (the whole sentence again), and full-window Whisper
- * loops the same way on long audio. Empty segments are kept and don't reset the comparison.
+ * Drop a segment that repeats what came before it: the segment just before, or the whole
+ * transcript so far. On TTS clips every repeat was the sentence again; on a real-mic memo it
+ * was the entire transcript again as one extra segment, stamped past the end of the audio
+ * (timestamps are unreliable with a shortened window, so they aren't used). A line that
+ * comes back later, after something else was said, is kept. Empty segments are kept and
+ * don't reset the comparison.
  */
 export function dropRepeatedSegments<T extends { text: string }>(segments: readonly T[]): T[] {
   const kept: T[] = []
   let previous = ''
+  let soFar = ''
   for (const segment of segments) {
     const text = normalise(segment.text)
-    if (text !== '' && text === previous) continue
+    if (text !== '' && (text === previous || text === soFar)) continue
     kept.push(segment)
-    if (text !== '') previous = text
+    if (text !== '') {
+      previous = text
+      soFar = soFar === '' ? text : `${soFar} ${text}`
+    }
   }
   return kept
 }
