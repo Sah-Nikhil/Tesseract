@@ -98,6 +98,15 @@ Daily use doesn't count as checking.
 | **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
 | **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
 | **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
+| **v0.31.3** tag a bookmark from what its page said (approved 2026-09-29, in progress) | `docs/plans/v0.31.3-bookmark-page-details.md` | none (0022, 0039 apply) | No `page_description` column; `parse_preview` reads no description. |
+| **v0.31.4** AI tags that fit (proposed) | `docs/plans/v0.31.4-tags-that-fit.md` | none | Applied tags are checked by name only (`sync/mod.rs` ~1187); cap still 5. |
+| **v0.31.5** summaries say only what was written (proposed) | `docs/plans/v0.31.5-summaries-from-what-was-written.md` | none | `TITLE_SUMMARY_SCHEMA` still requires a summary for any input. |
+| **v0.31.6** long memos transcribed in pieces cut at pauses (proposed) | `docs/plans/v0.31.6-whisper-in-pieces.md` | none | `transcription.ts` makes one `transcribe` call per memo. |
+| **v0.31.7** three small search fixes (proposed) | `docs/plans/v0.31.7-search-small-fixes.md` | none | `sanitize_fts_query` adds no prefix wildcard. |
+
+Everything else raised in the 2026-09-28 → 30 test runs (decisions waiting on the user, watch
+items, unchecked steps, cleanup waiting for permission) is collected in
+`docs/plans/after-v0.31-backlog.md`.
 
 - **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
 - v0.17.1 also delivers the connector arrows v0.6 postponed.

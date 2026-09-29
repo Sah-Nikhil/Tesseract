@@ -1,0 +1,109 @@
+# Paired test runs: a test desktop and a test phone app, driven by an agent
+
+How the 2026-09-23 → 2026-09-30 runs worked `user_test.md` and `mobile_test.md` through without
+touching the real install, and the rules that came out of them. For the desktop's own release
+and install steps see `run.md` / `local_release.md`; for screenshots, `visual-tests.md`.
+
+## The setup
+
+**Desktop: "TesseractTest", never installed.**
+
+- Build a runnable exe with its own identity and target folder, and run it straight from there:
+  `bunx tauri build --no-bundle --config <override.json>` from `apps/desktop`, with
+  `CARGO_TARGET_DIR` set to a separate folder (e.g. `D:\cargo-target-v031test`; ~1 min warm,
+  ~10 min cold). The override sets `productName` "TesseractTest", its own `identifier`, no updater
+  artifacts (an updater endpoint must be `https://` or the app panics at startup), and
+  `app.windows[0].additionalBrowserArgs = "--remote-debugging-port=9333"`.
+- **Never run the installer for a test build.** Tauri's installer and uninstaller kill every
+  running `desktop.exe` by name, silently under `/S`, including the real Tesseract (KNOWN_ISSUES
+  § v0.30.2; the fix is renaming `mainBinaryName`, a decision still open).
+- Seed `%APPDATA%\<test identifier>\config.json`: its own Vault (a `VACUUM INTO` copy of the real
+  database with `DELETE FROM devices`), `serverPort` 7415 so the real app keeps 7414.
+- **Never let it share the real `ai` folder.** At startup `models_host::supervisor::sweep_orphans`
+  kills every process whose exe path equals that folder's server, i.e. the real app's
+  `llama-server`. Give it a folder of NTFS hard links to the real model files instead (same
+  volume, no disk cost; deleting a link leaves the original). The same sweep kills any
+  `whisper-server` you started from the test folder yourself, so don't restart the test desktop
+  while a measurement uses it.
+- Drive the WebView with Node (not Bun: Bun's WebSocket times out on `connectOverCDP`) and
+  playwright-core from the root `node_modules/.bun/playwright-core@*/`. IPC is
+  `window.__TAURI_INTERNALS__.invoke(cmd, args)`.
+  - Paste: dispatch a synthetic `ClipboardEvent("paste")` with its own `DataTransfer`, so the OS
+    clipboard is never touched.
+  - Right-click: dispatch a `contextmenu` MouseEvent on the element.
+  - Mouse coordinates are CSS pixels. The board culls off-screen cards, so press "Fit all" before
+    looking a card up.
+  - **Never `.remove()` DOM nodes React owns** (a toast): it blanked the app until a reload.
+- Read the test Vault's database with `bun:sqlite` **read-only**. bun can't load `vec0`, so
+  anything that joins `object_embeddings_text` must use its shadow table
+  `object_embeddings_text_rowids` (`id`, `chunk_id`, `chunk_offset`) and read vectors from
+  `object_embeddings_text_vector_chunks00`.
+
+**Phone: "Tesseract Test" (`com.v3sper.tesseract.test`), debug-signed, OTA off.**
+
+- The APK builds only in WSL (Ubuntu-24.04); an agent's sandbox can't call `wsl`, so the user runs
+  the script in their own terminal. Build in a scratch clone (e.g. `~/tesseract-v031test`), never
+  in `~/tesseract`: check out a base commit that exists in WSL, `git apply --binary` a patch made
+  on Windows with `git diff --binary <base> HEAD`, then sed the identity: `applicationId`
+  `com.v3sper.tesseract.test`, `app_name` "Tesseract Test", `expo.modules.updates.ENABLED` false
+  (without it, OTA replaces the branch's JS with the production bundle). It installs beside the
+  real app. Check the patch applies first with a throwaway index:
+  `GIT_INDEX_FILE=<tmp> git read-tree <base>` then `git apply --check --cached <patch>`.
+- `git clean -fd` in the scratch clone keeps `node_modules` and the gradle caches (ignored), so a
+  rebuild is minutes, but it also means a previous run's install is still there: verify installed
+  versions by reading `apps/mobile/node_modules/<pkg>/package.json` directly
+  (`require.resolve('<pkg>/package.json')` fails for packages whose `exports` hide it, whisper.rn
+  among them).
+- When the build changes dependencies, run `bun install` without `--frozen-lockfile` and copy the
+  regenerated `bun.lock` back to be committed with the change.
+- Pairing needs the user to scan the desktop's QR; there is no manual entry.
+- Release builds strip `console`, so logcat has no JS logs (the share path logs through
+  `shareLog`, tag `TesseractShare`).
+
+## Phone safety rules (mandatory; learned the hard way)
+
+The phone is the user's own, in daily use, while ADB is attached.
+
+1. **2026-09-29: a scripted tap landed on a WhatsApp heads-up notification that slid in at that
+   moment and opened a private chat** (~20 s on screen; nothing typed or sent; its messages were
+   probably marked read). Since then, before **every** tap, swipe, text or key event:
+   - `dumpsys window` → `mCurrentFocus` and `dumpsys activity activities` →
+     `topResumedActivity` must both be the test app;
+   - no notification may have been posted in the last ~10–12 s (compare post times from
+     `dumpsys notification --noredact` with the phone's clock; read times and package names only,
+     never notification text). Some apps (e.g. a screen-filter app) re-post a silent notification
+     every few seconds, which blocks the gate; wait rather than relax it;
+   - tap only coordinates from a `uiautomator dump` taken seconds before, on a node whose package
+     is the test app; `input text` only into a focused test-app field.
+2. **If the user is using the phone (any other app in front, the shade open, "could not get idle
+   state" from `uiautomator` because a video plays), send nothing and wait.** Poll every 60 s; give
+   up after ~10 minutes and report.
+3. **Never try to dismiss or bypass the lock screen** (`wm dismiss-keyguard` and the like). On
+   2026-09-29 an agent tried it after waking a dozing screen; the permission check refused it.
+   If the screen locks, stop and wait for the user.
+4. Launch the test app only with an explicit component
+   (`monkey -p com.v3sper.tesseract.test -c android.intent.category.LAUNCHER 1`), never a deep
+   link (it could open the real app).
+5. Screenshots only while the test app is in front: `adb exec-out screencap -p > file.png` from
+   Git Bash (PowerShell redirection corrupts the bytes). `screencap` renders a camera preview
+   black.
+6. Restore anything changed for the run (e.g. `settings put system screen_off_timeout 300000`)
+   and leave with HOME only if the test app is in front.
+7. Test files left on the phone (`/sdcard/Pictures/V031Test/`, `/sdcard/Music/V031Test/`,
+   `/sdcard/Download/`) are deleted only with the user's say-so.
+
+A ready-made gate script from the 2026-09-29 runs (`safe.ps1`) lived in that job's scratch
+folder; rewrite it from rule 1 if it is gone.
+
+## Other traps
+
+- A PowerShell function named `Adb` shadows `adb.exe` and recurses; call `adb.exe`.
+- PowerShell variables are case-insensitive: `$h` silently overwrote `$H`.
+- `tauri build` can rewrite `src-tauri/Cargo.toml`'s line endings; check `git diff` after.
+- A new `.ps1` with non-ASCII text fails the repo's BOM test; run `bun run test:ts` after adding
+  one.
+- `whisper-server`'s `verbose_json` response format runs an extra language-detection encode per
+  request and doubles the time; use `json` or `srt` when measuring.
+- Speech for memo tests: Windows TTS (`System.Speech`) to WAV, ffmpeg to m4a/opus, push to
+  `/sdcard/Music/<dir>/`, then `MEDIA_SCANNER_SCAN_FILE`, and share it from the Files app. A shell
+  `am start --grant-read-uri-permission` can't grant a `content://media/` URI.

@@ -15,7 +15,7 @@ their paths changed. [`../README.md`](../README.md) is the index of the new tree
 | `docs/adr/` | 44 files | Settled architectural tradeoffs | Before re-deriving a decision. Three numbers are reserved; next free is 0048 — see [decisions.md](decisions.md) |
 | `IMPLEMENTATION_PLAN.md` | 883 lines | The SQLite schema, the HTTP contract, `config.json` | Before any schema or API change — **and amend it in the same session** |
 | `ROADMAP.md` | 4,743 lines | What was built, in order, with exit criteria | Start of a session: read the last two or three sections, not the file |
-| `docs/plans/` | 41 files | One standalone, agent-executable plan per version, plus six version-agnostic ones | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22, v0.23 and v0.29 all do) |
+| `docs/plans/` | 48 files | One standalone, agent-executable plan per version, plus seven version-agnostic ones (`after-v0.31-backlog.md` collects the open items of the 2026-09-28 → 30 test runs) | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22, v0.23, v0.29 and v0.31.3–v0.31.7 all do) |
 | `WHATS_LEFT.md` | 176 lines | **What is left to build**, audited against the code | Deciding what to work on next, or when a checkbox and the code disagree |
 
 ## Working records — append, never rewrite
@@ -43,6 +43,7 @@ the first sections anyone has worked through; before that, none had been.
 | `docs/ops/run.md` | Running the thing locally |
 | `docs/ops/security_findings.md` | The 2026-08-21 assessment's findings and their dispositions (full reports live in the gitignored `strix_runs/`) |
 | `docs/ops/visual-tests.md` | The browser-mock screenshot suite (desktop) and the ADB capture (mobile), and what each can and cannot settle |
+| `docs/ops/paired-test-runs.md` | Running the checklists on a TesseractTest desktop and a "Tesseract Test" phone app without touching the real install, and the phone safety rules |
 
 ## Not canonical, not project docs
 

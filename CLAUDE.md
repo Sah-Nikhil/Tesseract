@@ -79,7 +79,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | Folder | Holds | Treat as |
 |---|---|---|
 | `docs/adr/` | numbered decisions | settled — read, don't re-decide |
-| `docs/plans/` | one build plan per version, plus six standalone plans | the "how" for a phase |
+| `docs/plans/` | one build plan per version, plus seven standalone plans (one is `after-v0.31-backlog.md`, the open items from the 2026-09-28 → 30 test runs) | the "how" for a phase |
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
