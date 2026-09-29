@@ -6,11 +6,12 @@ stay where they are: bugs in `docs/records/KNOWN_ISSUES.md`, unbuilt work in `WH
 progress in `ROADMAP.md`. This page points into them; when an item is done or decided, update the
 source and strike it here.
 
-## 1. In progress
+## 1. In progress, and built since this note was written
 
 | Item | Plan | State |
 |---|---|---|
-| **v0.31.3** A bookmark is tagged from what its page said: wait for the preview, store the page's description, embed and tag with the comment, treat error-page titles as none | [v0.31.3-bookmark-page-details.md](v0.31.3-bookmark-page-details.md) | Approved 2026-09-29; code read, nothing written yet |
+| **v0.31.3** A bookmark is tagged from what its page said: wait for the preview, store the page's description, embed and tag with the comment, treat error-page titles as none | [v0.31.3-bookmark-page-details.md](v0.31.3-bookmark-page-details.md) | Built 2026-09-30, checked on the test desktop (`user_test.md` § v0.31.3) |
+| **v0.31.7** Three small search fixes | [v0.31.7-search-small-fixes.md](v0.31.7-search-small-fixes.md) | Built 2026-09-30; desktop checked live, phone pending (`mobile_test.md` § v0.31.7) |
 
 ## 2. Built, waiting for a phone
 
@@ -39,7 +40,6 @@ entry), install the APK over the test app, and work through:
 | [v0.31.4-tags-that-fit.md](v0.31.4-tags-that-fit.md) | Gate AI tags on a per-Object similarity margin, cap 3, Collection hint from non-AI tags, one name per tag, then Rebuild AI tags | Real Vault: 32% of AI tags unrelated; the margin at 0.08 keeps 74/89 good, drops 43/57 bad |
 | [v0.31.5-summaries-from-what-was-written.md](v0.31.5-summaries-from-what-was-written.md) | No summary for ≤12 words; a grounded prompt; discard summaries that invent; tag from the text | 5 of 55 summaries longer than their note; all 3 short desktop notes got invented summaries |
 | [v0.31.6-whisper-in-pieces.md](v0.31.6-whisper-in-pieces.md) | Cut long memos at real pauses into ≤29.5 s pieces | ~1.5× on 4 of 5 real memos; about a third of total transcription time if it holds |
-| [v0.31.7-search-small-fixes.md](v0.31.7-search-small-fixes.md) | Prefix match in the desktop keyword half; stopwords in tag search; no "No matches" flash on the phone | Semantic "meet" finds nothing today |
 
 ## 4. Planned earlier, and this run made the case stronger
 

@@ -90,6 +90,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   deliberate: loading the model on a cold desktop takes several seconds.
 - **Refuse before sending** while the desktop's local-Wi-Fi fallback is on (it's unencrypted).
   A missing `lanFallbackEnabled` counts as on.
+- **"No matches" only after a search for the current text finished** (`searchEmptyState`,
+  v0.31.7): while the text is still inside the debounce or a fetch runs, Semantic shows the
+  desktop spinner and Keyword shows nothing.
 - Pure search helpers live in `db/searchQuery.ts`, because `db/queries.ts` imports native code
   jest can't load. `ftsMatchQuery` quotes each word and puts the `*` outside the quotes
   (`"tok"*`), so user text can't inject search operators but `meet` still finds `meeting`.

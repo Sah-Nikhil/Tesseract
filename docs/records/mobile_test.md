@@ -2258,6 +2258,17 @@ lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
 - [ ] **No repeated sentences** in any transcript; if a line says "1 repeat dropped", read the
       transcript against what was said.
 
+## v0.31.7 — Search says "No matches" only when it means it (mobile)
+
+**What changed:** the Search tab's empty state waits for the search of the current text
+(`searchEmptyState`); the desktop's keyword half now prefix-matches, so Semantic "meet" finds
+what Keyword "meet" finds. Plan: `docs/plans/v0.31.7-search-small-fixes.md`.
+
+- [ ] **No "No matches" flash**: type a word that has results, in Keyword and in Semantic, with
+      screencaps every ~100 ms → never "Nothing in your Vault matches …" before the results.
+- [ ] **A real miss still says so**: "qwxzvbnm" → "No matches" once the search finished.
+- [ ] **Semantic "meet"** → the same two notes as Keyword "meet".
+
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

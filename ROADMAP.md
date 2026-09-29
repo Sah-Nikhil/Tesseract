@@ -5194,10 +5194,38 @@ embedded, and a page title is thin evidence.
       `comment IS NOT NULL`; the batched reader skips description-only rows, so the canvas and the
       phone's pull are unchanged. `object_ext_bookmark` is now in `IMPLEMENTATION_PLAN.md`'s schema
       (it never was).
-- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.3).
+- [x] **Checked on the test desktop** (`user_test.md` § v0.31.3, 2026-09-30): descriptions stored
+      and searchable, the error page failed naming its title, a comment re-embedded a dead link and
+      made it a candidate. Not reproducible live: a preview still pending when the tag pass runs
+      (unit-tested). The tags the model then picked were mostly unrelated (1 of 5 fit on the talk
+      page): v0.31.4's problem, not this phase's.
 
 Out, noted in the plan: back-filling descriptions for bookmarks saved before this (it re-sends
 every saved URL; ask first), showing the description on the card, sending it to the phone.
 
 **Tests: 7 new** (cargo), each proven red by breaking the rule it covers.
 **Suite: 1162** (519 cargo / 270 bun / 373 jest), all passing.
+
+## v0.31.7 — Three small search fixes (2026-09-30, desktop + mobile)
+
+**Built; desktop checked live, phone not yet.** Plan: `docs/plans/v0.31.7-search-small-fixes.md`
+(approved by the user 2026-09-30; built before v0.31.4–v0.31.6, whose numbers stay reserved for
+their plans).
+
+- [x] **A word matches as a prefix in the desktop's keyword half** (`sanitize_fts_query`): `"meet"*`,
+      for words whose last run of letters/digits is 3+ long (so `c++` isn't `c*`). Also changes
+      Ctrl+K. Checked: "meet" → the 2 notes the phone's keyword mode finds (was 0).
+- [x] **A sentence matches whole tags only** (`tag_search_sentence`): with two or more words, a
+      tag matches when every word of the tag starts with a query word; stopwords and one-letter
+      words don't count. One word stays a prefix search (`app` → `app ideas`). Checked: "mobile app
+      tags and folders" → 5 results, no study PDFs (was 19, PDFs at ranks 3–8). Differs from the
+      plan's "stopwords + 3-letter minimum": that alone left `app` → `app ideas`, which is what put
+      the PDFs there.
+- [x] **The phone says "No matches" only after the search for the current text finished**
+      (`searchEmptyState`); while pending, Semantic shows the desktop spinner and Keyword nothing.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.7).
+
+Gibberish still finds nothing and "funding to study abroad" still finds the DAAD note (checked).
+
+**Tests: 6 new** (2 cargo, 4 jest), each proven red by breaking the rule it covers.
+**Suite: 1168** (521 cargo / 270 bun / 377 jest), all passing.

@@ -3115,18 +3115,55 @@ searched and tagged by; a page that answers with an error-page title fails its p
 - [ ] **Sync right after pasting waits for the preview.** Paste a YouTube link and a news article,
       press Sync at once → neither gets AI tags from its URL; Sync again after the cards show their
       titles → tags that match the pages.
-- [ ] **The description is kept**: both bookmarks have a `page_description`, and searching a
+      *2026-09-30 (rebuilt test desktop, `v0313.mjs`): not reproducible live. A preview gives up
+      after 10 s and Sync's tag pass runs minutes in (the first Sync took 417 s), so no preview was
+      still pending when it ran; the rule is unit-tested (`v0_31_3_a_bookmark_waits_for_its_preview`).
+      No URL-derived tags in the first Sync (the new bookmarks were still awaiting embeddings).
+      Second Sync: the local "Spaced repetition for students" page got `spaced-repetition` plus
+      four unrelated tags (`tempo-run`, `running-pacing`, `pacing-notes`, `tesseract test
+      reminders`); the YouTube bookmark got none. The mechanics hold; the picking is v0.31.4's.*
+- [x] **The description is kept**: both bookmarks have a `page_description`, and searching a
       phrase from it (not in the title) finds the bookmark.
-- [ ] **An error page fails the preview.** A link to a page that answers 200 with
+      *2026-09-30: YouTube's ("The official video for "Never Gonna Give You Up" … Autobiography …")
+      and the local page's; Search "exam preparation" → the talk bookmark first; Ctrl+K
+      "Autobiography" → the Rick Astley bookmark. Both in `content_text`.*
+- [x] **An error page fails the preview.** A link to a page that answers 200 with
       `<title>404 Not Found</title>` → Background work lists the preview as failed, naming the
       title; the card shows the URL; no AI tags.
-- [ ] **A comment gets a dead link tagged.** A link whose preview fails, with a comment
+      *2026-09-30: `fetch_link_preview` failed "… answered with an error page ("404 Not Found")";
+      no title, not a tag candidate, no tags after two Syncs. A page answering 500 failed with its
+      status, as before.*
+- [x] **A comment gets a dead link tagged.** A link whose preview fails, with a comment
       ("chord drills for guitar practice") → re-embedded after saving; Sync can tag it from the
       comment.
+      *2026-09-30: saving the comment ran a second `embed_text`; the comment is in its search text
+      (Search "guitar practice" finds it) and it became a tag candidate. The next Sync's model gave
+      it no tags.*
 - [ ] **Previews off**: with Settings → General → link previews off, a renamed bookmark is still
       tagged on Sync.
 - [ ] **Nothing else moved**: a bookmark's comment still shows on its card and in the Inspector,
       and the phone still receives it.
+
+## v0.31.7 — Three small search fixes (desktop)
+
+**What changed:** the keyword half prefix-matches words of 3+ letters; a query of several words
+matches a tag only when all of the tag's words are in it. Plan:
+`docs/plans/v0.31.7-search-small-fixes.md`.
+
+- [x] **One word finds longer words**: Search "meet" → Objects containing "meeting".
+      *2026-09-30 (test desktop, `v0313.mjs search`): "Ideas - Solutions" and "Computer vision
+      fundamentals and tracking challenges", the two the phone's keyword mode finds (was 0).*
+- [x] **A sentence doesn't drag in tags one of its words begins**: "mobile app tags and folders"
+      → no study PDFs in the top 8.
+      *2026-09-30: 5 results: Mobile App Folder and Tag Interface, Mobile browser interface with
+      folders and tags, Cluly for mobile., two mobile notes. Was 19 with PDFs at 3, 5, 6, 8.*
+- [x] **Nothing lost**: "qwxzvbnm" → nothing; "funding to study abroad" → the DAAD note.
+      *2026-09-30: both as before.*
+- [x] **Ctrl+K** finds a note by the start of a word ("meet") and a tag by the start of its
+      name ("hacker" → hackerhut).
+      *2026-09-30 (`quick.mjs`, Ctrl+K's `quick_search`): "meet" → the same 2 notes; "hacker" →
+      8 hackerhut-tagged Objects; "app ideas" (both words of the tag) → the Objects tagged "app
+      ideas", which in the test Vault include four study PDFs.*
 
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 

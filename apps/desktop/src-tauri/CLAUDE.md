@@ -76,8 +76,13 @@ success while doing nothing. The rules below are the ones that have already caus
   (`search::tag_search`) merged by `rrf_fuse`. If you ever add a tags column instead, it needs
   triggers on both `object_tags` and `tags`.
 - `rrf_fuse` takes a list of result lists; ties break on id so results don't shuffle.
-- Tag search matches prefixes (`hacker` finds `hackerhut`); text search doesn't. Escape user
-  text with `escape_like` before a `LIKE`.
+- **Both halves match prefixes now, differently** (v0.31.7). Text search: a word of 3+ letters
+  gets `*` after its closing quote (`"meet"*`, `sanitize_fts_query`), judged on the word's last
+  run of letters, because the tokenizer splits a quoted token at punctuation and `"c++"*` would
+  be `c*`. Tag search: one word is a prefix of the tag name (`hacker` finds `hackerhut`); a query
+  of several words is a sentence, so a tag matches only when every word of the tag starts with
+  a query word, ignoring `TAG_STOPWORDS` (`tag_search_sentence`). Escape user text with
+  `escape_like` before a `LIKE`.
 - `quick_search` (Ctrl+K) also merges tags, but never calls the embedding model, so it stays
   fast.
 - **Vector search needs a distance cut-off** (`VECTOR_MAX_DISTANCE = 0.55`), or it returns the
