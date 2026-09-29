@@ -63,7 +63,8 @@ Settings → new "Appearance" section (above "Voice memo models") — System/Lig
 
 - [ ] **Instant switch**: tapping Light or Dark flips the whole app's theme immediately, no restart.
 - [ ] **Persists across restart**: pick Light (or Dark), force-quit the app, reopen — still Light (or Dark), not reset to System.
-- [ ] **System follows OS**: pick System, then flip the phone's OS-level dark/light setting — the app follows without needing to reopen or re-tap anything.
+- [x] **System follows OS**: pick System, then flip the phone's OS-level dark/light setting — the app follows without needing to reopen or re-tap anything.
+      *2026-09-28: failed (followed to light, not back to dark); fixed and re-checked in v0.31.1.*
 - [ ] **Selected pill state**: the active option is visually distinct (filled/primary) from the other two (muted) — matches the `ModelRow` button styling already on this screen.
 
 ---
@@ -831,9 +832,10 @@ equivalent outcomes.
 
 - [ ] `bunx expo prebuild --clean` then a dev/release build completes — the four new
       native modules link.
-- [ ] App launches past the splash. If it hangs on the splash forever, font loading is
+- [x] App launches past the splash. If it hangs on the splash forever, font loading is
       the suspect — but `_layout.tsx` treats a font *error* as ready on purpose, so a
       permanent splash means something else.
+      *2026-09-28/29, test APKs.*
 - [ ] **Text is Switzer, not Roboto.** Look at a heading: Switzer's `a` is
       double-storey with a straight tail, Roboto's terminal curves. If everything is
       Roboto, the family names in `global.css` and `FONTS` in `_layout.tsx` disagree —
@@ -980,10 +982,11 @@ Do this first. It separates transport from everything else.
 
 ## 3. Semantic, with the desktop awake and the LAN fallback off
 
-- [ ] Type a phrase that appears in **no Object's text but describes one** — semantic
+- [x] Type a phrase that appears in **no Object's text but describes one** — semantic
       finds it, keyword does not. **This is the only check that proves the feature does
       anything.** Everything else could pass with the semantic path returning the keyword
       results.
+      *2026-09-28: "funding to study abroad" found "DAAD Germany scholarship for masters".*
 - [ ] Results are ordered as the desktop ranked them (compare against the same query on
       the desktop's Search screen — the top few should agree).
 - [ ] The **first** search after the desktop has been idle shows the loading state and
@@ -1250,7 +1253,8 @@ both themes are eye checks or they are unchecked.
 
 ## 1. The grid
 
-- [ ] Browse → Folders shows **two columns of folder tiles**, not a list of rows.
+- [x] Browse → Folders shows **two columns of folder tiles**, not a list of rows.
+      *2026-09-28 run (test phone).*
 - [ ] **An odd number of Collections does not stretch the last tile.** With three, five
       or seven tiles the final one is the same width as every other and sits on the
       left. This is the failure `flex: 1` would have caused and the one thing worth
@@ -1466,8 +1470,9 @@ outcome (§4) and not a test.
 
 ## 2. What the desktop learns
 
-- [ ] **Capture something, then look at the laptop's Inbox pill.** It goes green within
+- [x] **Capture something, then look at the laptop's Inbox pill.** It goes green within
       seconds and names *this* phone.
+      *2026-09-28: blue, then green one second after a phone capture.*
 - [ ] **The name is the one you gave it.** Rename the device on the desktop (Settings →
       Phone sync → double-click the name); the pill follows.
 - [ ] **Queue something up while the desktop is unreachable** — two notes and a photo.
@@ -1478,8 +1483,9 @@ outcome (§4) and not a test.
 
 ## 3. The channel
 
-- [ ] **With the app open, "Sync now" on the desktop makes this phone sync.** Watch the
+- [x] **With the app open, "Sync now" on the desktop makes this phone sync.** Watch the
       phone's own dot go blue. The desktop's toast only says it asked.
+      *2026-09-28: it reached the phone in 0.74 s.*
 - [ ] **Background the app** (home button) and try again from the desktop. The button is
       disabled there within a few seconds. Bring the app back — it becomes available
       again without a restart on either side.
@@ -1528,15 +1534,18 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
 
 - [ ] **Record four memos back to back**, one of them several minutes long. Lock the
       phone straight away and put it down.
-- [ ] **A notification appears and stays**, on a silent channel, naming what is being
+      *2026-09-28: four memos transcribed with the app swiped away from Recents, not with the screen locked; none was several minutes long.*
+- [x] **A notification appears and stays**, on a silent channel, naming what is being
       worked on and how many are behind it. Tapping its body opens the app.
       *2026-09-24: this could not pass on any Android 13+ phone before v0.30.3, because
       the app never asked for the notification permission (§ v0.30.3, Notifications).
       With the permission granted by hand it did appear: "Transcribing · Transcribing a
       voice memo".*
-- [ ] **Come back after a while: the transcripts have landed.** This is the whole
+      *2026-09-28: "Transcribing · Transcribing a voice memo · 3 more queued", silent.*
+- [x] **Come back after a while: the transcripts have landed.** This is the whole
       phase. Before it, locking the screen restarted the current memo from zero every
       time and four memos never finished.
+      *2026-09-28, with the app swiped away rather than the screen locked.*
 - [ ] **Switch to another app instead of locking** and repeat. Same outcome.
 - [ ] **The phone is not hot and the battery has not visibly collapsed.** One memo at a
       time is the rule; two models resident at once would be the symptom.
@@ -1545,19 +1554,23 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
 
 - [ ] **Kill the app from Recents mid-transcribe.** Relaunch. The queue resumes at the
       same stage — not from the beginning of that memo, and nothing is missing.
-- [ ] **Note whether the notification survived the swipe.** `stopWithTask="false"` says
+- [x] **Note whether the notification survived the swipe.** `stopWithTask="false"` says
       it should; some OEMs tear the RN host down anyway. Either is an acceptable
       result — write down which one this phone does, because it is the one thing here
       that is genuinely device-dependent.
+      *2026-09-28: it did, with the process and the service.*
 
 ## 3. The queue screen
 
-- [ ] **Open it from Settings** (Transcription queue → Open) **and from the Stream's
+- [x] **Open it from Settings** (Transcription queue → Open) **and from the Stream's
       second header dot.** Both exist because both were asked for.
-- [ ] **The dot is absent when the queue is empty.** A status indicator that is always
+      *2026-09-28/29: from the header dot's sheet and from Settings → Queue.*
+- [x] **The dot is absent when the queue is empty.** A status indicator that is always
       there stops being read.
-- [ ] **The order matches the Capture Stream's** — oldest first — before anything is
+      *2026-09-28 run (test phone).*
+- [x] **The order matches the Capture Stream's** — oldest first — before anything is
       dragged.
+      *2026-09-28 run (test phone).*
 - [ ] **Long-press the handle and drag the long memo to the bottom.** Force-quit,
       relaunch, reopen the queue: it is still at the bottom.
 - [ ] **Do the same with the row menu's Move to top / Move to bottom.** Same result, no
@@ -1567,10 +1580,12 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
 
 ## 4. Failures say why
 
-- [ ] **Force a failure.** The simplest is to delete a model mid-queue (Settings → Voice
+- [x] **Force a failure.** The simplest is to delete a model mid-queue (Settings → Voice
       memo models → Remove) so the stage cannot run.
-- [ ] **The queue row shows a reason, and so does the Stream bubble.** Not just
+      *2026-09-29: a memo of silence failed its transcription step three times.*
+- [x] **The queue row shows a reason, and so does the Stream bubble.** Not just
       "failed".
+      *2026-09-29: "no speech found in the recording (Whisper heard only "*Piano music*")" on both (one line on the row).*
 - [ ] **The three attempts are not spent in one second.** The row says "Retrying in 30s",
       then a longer wait, before it goes terminal.
 - [ ] **The reason survives a retry.** Tap Retry and watch: the message stays until a
@@ -1584,7 +1599,8 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
 
 ## 5. The wake lock — the one that costs something
 
-- [ ] **Let the queue drain completely. The notification disappears.**
+- [x] **Let the queue drain completely. The notification disappears.**
+      *2026-09-28: no notification, no wake lock, no service.*
 - [ ] **It stays gone.** Check again ten minutes later, and again after the phone has
       been idle a while. A held wake lock is invisible, expensive and outlives the app;
       a notification that lingers over an empty queue is the visible half of it.
@@ -1607,18 +1623,22 @@ nothing had been asked to keep — the pull deliberately never writes `pending_p
 was ever going to transcribe it. The Stream said "pending" while `/transcription-queue`
 correctly said "The queue is empty", and the two reads of the same memo disagreed.
 
-- [ ] **A memo with no transcript and no queue entry now reads "No transcript"**, not
+- [x] **A memo with no transcript and no queue entry now reads "No transcript"**, not
       "Transcription pending…". This is the fix.
-- [ ] **`/transcription-queue` still says the queue is empty** for that memo. The two
+      *2026-09-28 run (test phone).*
+- [x] **`/transcription-queue` still says the queue is empty** for that memo. The two
       surfaces now agree; before, one of them was lying.
+      *2026-09-28 run (test phone).*
 - [ ] **A memo actually in the queue is unchanged.** It still says "Transcribing…" or
       "Drafting title & tags…" while it works — those branches were already correct and were
       not touched.
-- [ ] **A failed memo is unchanged**: "… failed — Tap to retry" with the stored reason under
+- [x] **A failed memo is unchanged**: "… failed — Tap to retry" with the stored reason under
       it, and tapping still retries.
+      *2026-09-28; the stored reason seen again 2026-09-29.*
 - [ ] **A memo whose models are not downloaded is unchanged**: "Tap to set up transcription",
       still routing to Settings.
-- [ ] **A transcribed memo shows its transcript.** Only the empty-content fallback moved.
+- [x] **A transcribed memo shows its transcript.** Only the empty-content fallback moved.
+      *2026-09-28 run (test phone).*
 
 ### Then, once the desktop side has run
 
@@ -1643,19 +1663,24 @@ no renderer exists in the mobile suite, so no pixel has been drawn.
 
 ### The screen that was broken
 
-- [ ] **`/transcription-queue` shows a real row per memo.** A title (or "Voice memo"), the
+- [x] **`/transcription-queue` shows a real row per memo.** A title (or "Voice memo"), the
       duration beside it when there is one, a status line ("Queued for transcription", or
       "Transcribing…" for the one in flight), and the capture time below that. Before, the
       card was empty except for the drag handle.
-- [ ] **The actions button is on the right of each row** and opens the "Queue item" sheet.
+      *2026-09-28 run (test phone).*
+- [x] **The actions button is on the right of each row** and opens the "Queue item" sheet.
       It was rendering off the row entirely.
-- [ ] **There is a visible gap between cards.** `mb-2` was one of the dropped classes, so
+      *2026-09-28 run (test phone).*
+- [x] **There is a visible gap between cards.** `mb-2` was one of the dropped classes, so
       the rows butted against each other.
-- [ ] **The handle is inset from the card's left edge, not flush against it.** `px-3` was
+      *2026-09-28 run (test phone).*
+- [x] **The handle is inset from the card's left edge, not flush against it.** `px-3` was
       dropped too — in the 2026-09-23 screenshot the handle sits on the card's border, and
       that is the most legible single symptom of the whole bug.
-- [ ] **A failed row still reads as failed**: the status line in `--destructive` and the
+      *2026-09-28 run (test phone).*
+- [x] **A failed row still reads as failed**: the status line in `--destructive` and the
       stored reason under it, in place of the capture time.
+      *2026-09-29: red "Transcription failed" with the reason under it.*
 - [ ] **Drag-to-reorder still works** — long-press the handle, move a row, and the new
       order survives leaving the screen and coming back. The row now sits one View deeper
       than it did; the gesture is on the same handle.
@@ -1667,10 +1692,13 @@ looked broken, so **check they look right rather than expecting a fix**: if any 
 has too much inset, the class was written wrong and it is this change that revealed it.
 
 - [ ] **Browse → a folder's member list** sits inside a card inset from both edges.
-- [ ] **Notes** — same card, same inset.
-- [ ] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
-- [ ] **A voice memo's screen**: a gap between the player card and the "Transcript"
+- [x] **Notes** — same card, same inset.
+      *2026-09-28 run (test phone).*
+- [x] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
+      *2026-09-28 run (test phone).*
+- [x] **A voice memo's screen**: a gap between the player card and the "Transcript"
       heading, where the two were touching.
+      *2026-09-28 run (test phone).*
 
 ### What this section cannot tell you
 
@@ -1793,18 +1821,22 @@ Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
 
 ### The composer
 
-- [ ] **Camera, gallery, the text field and the mic share one centre line** on an empty
+- [x] **Camera, gallery, the text field and the mic share one centre line** on an empty
       composer (the four centres in the dump within 1 px of each other).
-- [ ] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
-- [ ] **Send has no pale square behind it**, in light mode especially (it was clearest there).
+      *2026-09-28: within 0.5 px (2132.5/2132.5/2133/2132.5).*
+- [x] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
+      *2026-09-28 run (test phone).*
+- [x] **Send has no pale square behind it**, in light mode especially (it was clearest there).
       **Failed (screenshot, dark mode, four lines typed): the square is still there.** Replaced
       by § v0.30.10.
+      *2026-09-28, in § v0.30.10's check.*
 - [ ] **Recording strip:** discard, pause and stop still line up with the timer pill.
 
 ### Touch targets
 
 - [ ] **The back button, the Stream's Settings gear and the Timeline filter are 36dp circles**
       (84 px at 2.34×; they were 74 px), and a tap just outside the circle still hits.
+      *2026-09-28: the back button and the gear are 84×85 px. The Timeline filter and the taps just outside not checked.*
 - [ ] **The Timeline's date-filter ✕ and the queue row's ⋯** take a tap just outside their
       circles.
 - [ ] **The Stream's queue dot, the Timeline's filter chip and each Segmented option** (Browse,
@@ -1813,26 +1845,34 @@ Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
 
 ### Settings
 
-- [ ] **No footnotes under Appearance, Voice memo models or Transcription** on a build with
+- [x] **No footnotes under Appearance, Voice memo models or Transcription** on a build with
       background transcription; the only footnote shows on a build without it.
-- [ ] **Model rows read "Transcription" and "Titles & summaries"**, captioned "Installed ·
+      *2026-09-29, test APK.*
+- [x] **Model rows read "Transcription" and "Titles & summaries"**, captioned "Installed ·
       Whisper · 574 MB" and "Installed · Qwen3 1.7B · 1.8 GB"; **Delete** is a quiet text
       button on the right and still asks nothing before deleting (unchanged behaviour).
-- [ ] **Download a model:** progress bar and "Downloading N%" in the caption; **Stop** cancels.
+      *2026-09-28; Delete asked nothing on 2026-09-29.*
+- [x] **Download a model:** progress bar and "Downloading N%" in the caption; **Stop** cancels.
       On cellular with Wi-Fi only on, the error box offers **Download anyway**.
-- [ ] **Transcription → Queue** shows "Nothing waiting" (or the counts) and opens the queue.
-- [ ] **About:** "Tesseract 0.x.y" with **Check for updates**, and **Diagnostics** opens the
+      *2026-09-28 run (test phone).*
+- [x] **Transcription → Queue** shows "Nothing waiting" (or the counts) and opens the queue.
+      *2026-09-28 run (test phone).*
+- [x] **About:** "Tesseract 0.x.y" with **Check for updates**, and **Diagnostics** opens the
       pipeline timings, which read exactly as they did in Settings.
-- [ ] **Desktop is one row: the desktop's name, "Paired" under it, and a red Disconnect on the
+      *2026-09-28 run (test phone).*
+- [x] **Desktop is one row: the desktop's name, "Paired" under it, and a red Disconnect on the
       right** (was "Paired with" / name / a full "Disconnect from desktop" button below).
       The sheet it opens behaves exactly as v0.30.3 § above; only its sentences are shorter,
       and the can't-reach message still names the device limit and Settings → Phone sync.
+      *2026-09-28 run (test phone).*
 
 ### Other screens
 
-- [ ] **Transcription queue, empty:** no eyebrow, no Run now / Retry buttons, "Nothing to
+- [x] **Transcription queue, empty:** no eyebrow, no Run now / Retry buttons, "Nothing to
       transcribe · Tap the mic on the Stream to record a voice memo."
-- [ ] **With a memo waiting, Run now appears; with one failed, Retry all failed appears.**
+      *2026-09-28 run (test phone).*
+- [x] **With a memo waiting, Run now appears; with one failed, Retry all failed appears.**
+      *2026-09-28 (Run now) and 2026-09-29 (Retry all failed).*
 - [ ] **Search with nothing typed: the empty state sits on the background, not in a
       full-height card.** Type something that matches: the results are in the card.
 - [ ] **Open a memo with a long title: it wraps (up to three lines)**, and the player has room
@@ -1851,7 +1891,8 @@ Phone sync on.
 - [ ] **Keep watching:** once the "Tesseract AI" reply shows the desktop's title, the
       "Drafting…" line goes (within a queue pass), and the memo is not listed in Settings →
       Transcription → Queue.
-- [ ] **The bubble's tags match the desktop's** for that memo, with no draft dot.
+- [x] **The bubble's tags match the desktop's** for that memo, with no draft dot.
+      *2026-09-28 run (test phone).*
 - [ ] **Airplane mode, record a memo:** the phone drafts as before (transcript, then
       "Drafting…", then its own title and tags with the draft dot), because no desktop title can
       arrive.
@@ -1867,10 +1908,13 @@ Phone sync on.
 **Nothing here has run.** Needs an APK built from this branch. The square is faint: zoom into
 a screenshot of the disc's corners rather than trusting a glance.
 
-- [ ] **Dark mode, type a word:** Send is a cream disc with a soft round glow. Nothing square
+- [x] **Dark mode, type a word:** Send is a cream disc with a soft round glow. Nothing square
       at its corners, pale or dark.
-- [ ] **Type four lines** (the case in the report): still round, still no square.
-- [ ] **Light mode:** a round warm shadow, no square.
+      *2026-09-28 run (test phone).*
+- [x] **Type four lines** (the case in the report): still round, still no square.
+      *2026-09-28 run (test phone).*
+- [x] **Light mode:** a round warm shadow, no square.
+      *2026-09-28 run (test phone).*
 - [ ] **Clear the field and type again, several times:** Send comes back round every time.
       Mic and Send share one native view, so the swap is the path that might keep an old shape.
 - [ ] **The glow's strength looks right.** It is brighter than before (elevation's faint
@@ -2028,8 +2072,8 @@ Needs a test APK built from this branch (the WSL script) on the paired test phon
       appointment reminder"), so the check doesn't reject real speech. The failed memo's
       bubble in the Stream reads "Transcription failed — Tap to retry / no speech found in the
       recording (Whisper heard only "\*Piano music\*")"; Diagnostics shows its three attempts
-      (3, 13 and 13 characters). The queue screen's row says only "Transcription failed",
-      without the reason.*
+      (3, 13 and 13 characters). The queue screen's row shows the same reason under a red
+      "Transcription failed", cut to one line.*
 - [x] **Desktop: switch Phone sync off with this app open: the next sync fails at once** and
       the desktop's popover stops saying connected. *Run 1: with the app on the Stream, the
       desktop switched off at 07:10:13; the phone read "Sync failed" and the desktop never

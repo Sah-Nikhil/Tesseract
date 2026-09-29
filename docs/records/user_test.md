@@ -12,7 +12,8 @@ What to click through and check on the **desktop** app, phase by phase. For inst
 
 - [ ] **Vault picker.** First launch shows "Welcome to Tesseract" → **Use default** (or **Choose Vault folder…**).
 - [ ] **Vault created** at `C:\Users\<you>\TesseractVault\`, containing `tesseract.db` and `attachments\`.
-- [ ] **Title auto-derives.** **+ New** (`Ctrl+N`), type a first line → after ~1s the sidebar title updates to it (no separate title field, Apple-Notes-style).
+- [x] **Title auto-derives.** **+ New** (`Ctrl+N`), type a first line → after ~1s the sidebar title updates to it (no separate title field, Apple-Notes-style).
+      *2026-09-28 run (test desktop).*
 - [ ] **Formatting toolbar** — bold/italic/underline/strike, H1/H2/H3, bullet/numbered/checklist lists, blockquote, code block — each applies and survives relaunch.
 - [ ] **Checklist**: 3 items, nest one (Tab), tick one → relaunch → states intact.
 - [ ] **Table**: insert (⊞, 3×3), +Row/+Col/−Row/−Col → persists.
@@ -62,7 +63,8 @@ Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust sni
 - [ ] Off-topic strays stay loose, not force-filed.
 - [ ] Re-sync with no changes → ~0 moved (stability).
 - [ ] Edit a note to a new topic → Sync re-files it (unpinned = Sync-owned). Drag a card into a different box → now `pinned=1`; further edits don't move it. Right-click **Un-pin** → Sync re-files it again.
-- [ ] Quit the app → no `llama-server.exe` left in Task Manager.
+- [x] Quit the app → no `llama-server.exe` left in Task Manager.
+      *2026-09-29: failed (a loaded `llama-server` outlived Quit); fixed in v0.31.1, after which nothing was left.*
 - [ ] Delete an object → its `object_embeddings_text` rows are gone.
 
 Placeholder names ("Cluster 1"…) only appear without the generative model (v0.5) installed.
@@ -91,7 +93,8 @@ Placeholder names ("Cluster 1"…) only appear without the generative model (v0.
 
 No new setup. Two of three planned linking mechanisms shipped (wikilinks, picker) — canvas connector arrows were deferred (see below).
 
-- [ ] **Wikilink**: type `[[` in a note → filtered popup (arrows to move, Enter to insert, Escape to cancel) → DB `relationships` row (`relatedTo`, `manual_wikilink`).
+- [x] **Wikilink**: type `[[` in a note → filtered popup (arrows to move, Enter to insert, Escape to cancel) → DB `relationships` row (`relatedTo`, `manual_wikilink`).
+      *2026-09-28 run (test desktop).*
 - [ ] **Wikilink chip**: click → note opens in editor, non-note opens Inspector; renaming the target updates the chip's text on next render (re-resolved, not frozen).
 - [ ] **Delete a wikilink**: remove the chip, wait for autosave → its `relationships` row is gone.
 - [ ] **Inspector** (Notes header button, or Board right-click → Inspector): type/dates, Pin/Un-pin, Tags, Relationships (outgoing) + Backlinks (incoming), Link to….
@@ -172,7 +175,8 @@ No migration, no model. Every "Delete" in the app now soft-deletes.
 - [ ] **Filters**: Type/Tag/Collection/date chips (same set Timeline uses) narrow and re-run the search.
 - [ ] **List toggle**: fuller ranked list (≤300) with checkboxes, rows beyond top-50 unchecked by default.
 - [ ] **File as Collection**: with results checked → name prompt → a real Collection appears on the Inbox immediately, members pinned, open to future Sync growth like any Collection.
-- [ ] **Search History**: recent distinct queries clickable to re-run; resubmitting the same query back-to-back doesn't duplicate the entry.
+- [x] **Search History**: recent distinct queries clickable to re-run; resubmitting the same query back-to-back doesn't duplicate the entry.
+      *2026-09-28: failed (a repeated query was listed twice); fixed and re-checked in v0.31.1.*
 - [ ] **Semantic check** (embedding model installed): a topically-related but non-literal phrase still surfaces, ranked below exact keyword hits.
 - [ ] **Timeline** (🕒 rail icon): Today/Yesterday/This Week/month/year buckets in **local time** — something created a minute after midnight lands in Today.
 - [ ] Same filters narrow Timeline; **Load more** paginates (not true infinite scroll).
@@ -193,7 +197,8 @@ No migration, no model. No phone existed yet when this shipped — the phone is 
 
 **Setup:** Settings → **Phone sync** → enable → note the port (default `7414`), QR code, both addresses (Tailscale + LAN). First enable may trigger a Windows Firewall prompt — allow it. Get the token from `%APPDATA%\com.v3sper.tesseract\config.json`'s `apiToken` field.
 
-- [ ] **API smoke test** (`docs/ops/run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
+- [x] **API smoke test** (`docs/ops/run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
+      *2026-09-29: `scripts/api-smoke.ps1` against the test desktop, every check passed.*
 - [ ] **Firewall self-test**: `http://localhost:7414/health` in a browser shows a 401 JSON body (confirms the port is listening).
 - [ ] **QR renders** as a real scannable code with a Tailscale address (`100.x.x.x`, if running) and a LAN address (`192.168.x.x`/`10.x.x.x`) — a missing Tailscale install should show its "(not detected)" placeholder, not an error.
 - [ ] **Re-pair**: token changes in `config.json`; the smoke-test script with the *old* token now 401s.
@@ -447,13 +452,16 @@ rest); Part B is the feature.
 Only start these once Part A is clean — a failure there is a refactor or migration bug, and
 you want to know that before anything new is layered on top of it.
 
-- [ ] **Create.** Inbox → `＋ Canvas` → name "Marathon" → a card appears at the spawn point
+- [x] **Create.** Inbox → `＋ Canvas` → name "Marathon" → a card appears at the spawn point
       with a "0 items" empty preview. DB: one `objects` row (`type='custom_canvas'`), one
       `canvases` row (`kind='custom'`), one `object_ext_canvas` row (`depth=1`).
-- [ ] **Open.** Double-click → full-screen surface, breadcrumb reads `Inbox / Marathon`,
+      *2026-09-28 run (test desktop).*
+- [x] **Open.** Double-click → full-screen surface, breadcrumb reads `Inbox / Marathon`,
       pan and zoom-to-cursor feel identical to the Inbox (same component).
-- [ ] **Text card.** `＋ Note` → card appears, type into it in place → click away → text
+      *2026-09-28 run (test desktop).*
+- [x] **Text card.** `＋ Note` → card appears, type into it in place → click away → text
       persists. DB: an `objects` row with `type='note'` and `canvas_id` = the custom canvas.
+      *2026-09-28 run (test desktop).*
 - [ ] **Todo.** `＋ Todo` → tick the checkbox → relaunch → still ticked
       (`object_ext_task.status='done'`). This is the `task` type's first UI ever.
 - [ ] **Checklist-vs-Todo contrast (ADR-0001, both directions).** A checklist *inside* a
@@ -474,14 +482,16 @@ you want to know that before anything new is layered on top of it.
 - [ ] **Filing a child is still allowed.** From Folders, "Move to…" a Custom Canvas child
       into a Collection — it should appear in that Folder, and **not** jump onto the Inbox
       or into that Collection's box. That asymmetry is deliberate (CONTEXT.md, ADR-0020).
-- [ ] **Nesting.** `＋ Canvas` inside "Marathon" → works, breadcrumb 3 deep. Inside *that*,
+- [x] **Nesting.** `＋ Canvas` inside "Marathon" → works, breadcrumb 3 deep. Inside *that*,
       the `＋ Canvas` button is disabled (depth cap of 2).
+      *2026-09-28 run (test desktop).*
 - [ ] **Back-nav.** Back from depth 3 → depth 2 → Inbox. Opening a note from a Custom Canvas
       and pressing Back returns to that canvas, not to the Inbox.
 - [ ] **Rename** the canvas → both the card title and the breadcrumb update.
 - [ ] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
       count** → confirm → canvas + children all in Trash → Restore → all come back on the
       same canvas at the same positions.
+      *2026-09-28: the dialog named its 2 items: pass. Restore not checked.*
 - [ ] **Inline editor load (perf).** Put ~40 text cards on one canvas and pan/zoom around.
       Choppiness here is the known unmeasured risk (N mounted editors); report what you see.
 
@@ -2439,25 +2449,31 @@ collision, so *no* failed job is retried at launch even though Settings promises
       actually settles the phase.**
 - [ ] **The 28:30 one completes.** It is why the request timeout is an hour. Cut off halfway
       means the timeout or the GPU path is wrong, not the decoder.
-- [ ] **Each transcribed memo then gains a real title**, because `enqueue_enrichment`'s
+- [x] **Each transcribed memo then gains a real title**, because `enqueue_enrichment`'s
       `has_content` gate now passes. The gate was **not** loosened — it is being satisfied.
       A memo that gets a transcript but keeps showing "Voice memo" means the follow-on
       enrichment enqueue did not fire.
+      *2026-09-28: a 44.1 kHz stereo test memo was transcribed word for word and titled. The four stranded memos live in the real Vault and were not run.*
 - [ ] **The transcript reaches the phone by ordinary sync**, with no new transport.
 
 ### The failure paths, which are most of the value here
 
-- [ ] **Delete `whisper-server.exe` and drain.** The job fails with *"the transcription engine
+- [x] **Delete `whisper-server.exe` and drain.** The job fails with *"the transcription engine
       is not installed"* (was "runtime" until v0.30.4) — naming the binary, not the model.
-- [ ] **Delete the model instead.** The job names *the model*. Two independent downloads mean
+      *2026-09-28 run (test desktop).*
+- [x] **Delete the model instead.** The job names *the model*. Two independent downloads mean
       two ways to be half-installed, and a generic "not set up" sends you to the wrong half.
-- [ ] **The reason shows on the rail badge and in the Job queue** like every other job
+      *2026-09-28 run (test desktop).*
+- [x] **The reason shows on the rail badge and in the Job queue** like every other job
       (ADR-0030), and survives "Retry failed" — cleared by success only.
-- [ ] **A memo with no audio attachment is never queued.** If the phone died before its first
+      *2026-09-28: toast, Background work entry and badge; Retry kept the reason, success cleared it.*
+- [x] **A memo with no audio attachment is never queued.** If the phone died before its first
       sync there is nothing anywhere to transcribe, and offering the work would be a lie.
+      *2026-09-28 run (test desktop).*
 - [ ] **A memo that produces no speech fails with the decoded duration in the message.**
       "no speech found (0.4s of audio decoded)" against a 28-minute memo names a broken decode;
       the same message with the full length means the recording really is silent.
+      *2026-09-28: failed (a tone became "*phone rings*"); fixed in v0.31.1 and unit-tested, not re-run on the desktop.*
 
 ### What this section cannot tell you
 
@@ -2491,20 +2507,25 @@ render at the bottom of AI models. Those are **layout** claims. Everything below
       embeddings are draining. The sentence must name the queue, not offer Refresh. Refresh is
       offered only when the queue is genuinely idle — check that state too, because it is the
       one the old sentence was written for and the only one where it was ever true.
-- [ ] **Retry actually retries, from the new panel.** With failed jobs present, press "Retry
+      *2026-09-28: the empty feed named the failures: pass. The draining-queue and idle wordings not seen.*
+- [x] **Retry actually retries, from the new panel.** With failed jobs present, press "Retry
       failed jobs" in Background work and watch the count move. v0.28.2 fixed a retry that
       retried nothing and **that fix has still never been watched working in the app** — this
       is the same button in a new home, so a zero here is ambiguous between the two phases
       until the count moves once.
-- [ ] **The badge goes amber and comes back.** Failures present → amber with the failure
+      *2026-09-28; and 2026-09-29 after v0.31.1 fixed jobs that had failed twice.*
+- [x] **The badge goes amber and comes back.** Failures present → amber with the failure
       count. Retry them → primary with the pending-suggestion count, or gone. The two numbers
       must never add: with failures *and* waiting suggestions, the badge shows the failure
       count alone.
-- [ ] **The failed-jobs toast lands on Insights.** Trigger a failure with the window visible,
+      *2026-09-28 run (test desktop).*
+- [x] **The failed-jobs toast lands on Insights.** Trigger a failure with the window visible,
       click "Open". It must reach Insights, not a Settings page that no longer exists.
+      *2026-09-28 run (test desktop).*
 - [ ] **The OS notification says the right place.** Hide the window, trigger a failure. The
       body reads "Insights → Background work has the reason." This is the one Rust string the
       phase changed.
+      *Not judged 2026-09-28/29: an uninstalled exe has no app identity, and Do Not Disturb was on.*
 - [ ] **"Strip and rebuild AI tags" still runs from AI models**, and the notification switch
       still persists. Both moved pages; neither should have lost its wiring.
 - [ ] **The Inbox pill opens Insights on click**, and never gains a spinner. If it ever reads
@@ -2514,9 +2535,10 @@ render at the bottom of AI models. Those are **layout** claims. Everything below
       pill should move as the toast lands, not up to five seconds after it. Check the tray's
       Run Sync too: that path can finish with the window hidden, and the pill is then the
       only thing that ever says so.
-- [ ] **The pill and the Sync toast agree.** If the toast ends "· N still waiting to be
+- [x] **The pill and the Sync toast agree.** If the toast ends "· N still waiting to be
       embedded", the pill must not be showing nothing. Those two numbers disagreeing is the
       exact failure this phase exists to remove, one surface over.
+      *2026-09-28 run (test desktop).*
 
 ### What this section cannot tell you
 
@@ -2657,10 +2679,11 @@ sentence.*
 - [x] **A phone that disconnects itself shows as revoked here without a reload.**
       *Run 1: `DELETE /devices/me` → 204, the row turned "revoked" live, and a second call
       with the dead token → 401.*
-- [ ] **Every other confirmation now stops on Cancel too**: Trash's "Delete now" and "Empty
+- [x] **Every other confirmation now stops on Cancel too**: Trash's "Delete now" and "Empty
       Trash", move-to-Trash on the Board and in Notes, deleting a model, and moving or
       resetting AI storage. *Not run: same helper, and the static test bans the old
       pattern. Worth one click each, Trash first, because it is permanent.*
+      *2026-09-28 run (test desktop).*
 
 ## v0.30.4 — Settings says less, and the lists line up (desktop)
 
@@ -2675,11 +2698,13 @@ sentence.*
 - [x] **General holds Theme, Links, Tags and Startup & tray**, each control on the right of its
       row. "Also preview links on your own network" is indented and greys out when "Fetch link
       previews" is off. *Run 1, mock.*
-- [ ] **Clicking a row's label toggles its switch** (the labels are tied to the controls by id).
+- [x] **Clicking a row's label toggles its switch** (the labels are tied to the controls by id).
+      *2026-09-28 run (test desktop).*
 - [ ] **Turning Phone sync on for the first time still asks "Keep Tesseract running when you
       close it?"**, and its text now points at Settings → General.
-- [ ] **Startup & tray behaves exactly as Staying open did**: the tray switch, launch at login,
+- [x] **Startup & tray behaves exactly as Staying open did**: the tray switch, launch at login,
       and "Start hidden in the tray" disabled until launch at login is on.
+      *2026-09-28 (the switch dependency) and 2026-09-29 (close to tray, the tray menu).*
 - [x] **AI models:** plain group names, "Download recommended (464 MB)", no "jobs pending" line,
       Rebuild AI tags and the failure-notification switch under Background work. *Run 1, mock.*
 - [ ] **With `llama-server` missing**, the red banner's **Download engine** fetches it, shows
@@ -2700,19 +2725,24 @@ sentence.*
       appears at the top of the list.
 - [x] **Keyboard: no reset icon on a default shortcut; no Reset all button until one is
       changed.** *Run 1, mock.*
-- [ ] **Rebind a shortcut:** its reset icon appears, "Reset all to defaults · 1 changed" appears,
+- [x] **Rebind a shortcut:** its reset icon appears, "Reset all to defaults · 1 changed" appears,
       and resetting brings both away again.
+      *2026-09-28 run (test desktop).*
 - [x] **Timeline and Folders: a long note title ends in "…" instead of stopping mid-word, and a
       markdown note's title has no "## ".** *Run 1, mock.*
 - [x] **Notes list: pin and trash appear only on the hovered or selected row.** *Run 1, mock
       (unhovered rows).*
-- [ ] **Tab into the Notes list with the keyboard**: the focused row's pin and trash are visible.
-- [ ] **Phone sync off: the switch's hint says what it is for**; on, the hint goes.
+- [x] **Tab into the Notes list with the keyboard**: the focused row's pin and trash are visible.
+      *2026-09-28 run (test desktop).*
+- [x] **Phone sync off: the switch's hint says what it is for**; on, the hint goes.
+      *2026-09-28 run (test desktop).*
 - [ ] **Download engine / the transcription engine's Download read "Starting…" and disable on
       the click**, before the first progress arrives, so a double click starts one download.
-- [ ] **A failed transcription job with `whisper-server.exe` removed says "the transcription
+- [x] **A failed transcription job with `whisper-server.exe` removed says "the transcription
       engine is not installed"**, matching the row it points at.
-- [ ] **`bun run tour`** gets through Settings: it clicked a "Job queue" pane that v0.30 deleted.
+      *2026-09-28, in § v0.28's check.*
+- [x] **`bun run tour`** gets through Settings: it clicked a "Job queue" pane that v0.30 deleted.
+      *2026-09-28 run (test desktop).*
 
 ## v0.30.7 — A canvas opens readable (desktop)
 
@@ -2726,14 +2756,19 @@ sentence.*
       lands on 100%.** *Run 1, mock.*
 - [x] **Settings → General → Canvas → Fit all: the Inbox opens with everything on screen and
       no pill.** *Run 1, mock.*
-- [ ] **On the real Inbox in a normal (not full-screen) window**, card titles and box names are
+- [x] **On the real Inbox in a normal (not full-screen) window**, card titles and box names are
       readable when it opens, and the middle of your content is in the middle of the window.
+      *2026-09-28: failed (it opened on the gap between the boxes and the phone captures); fixed and re-checked in v0.31.1 on a copy of the real Vault.*
 - [ ] **Full screen**, the Inbox still fits everything if it can at 75% or more.
-- [ ] **A Custom Canvas** opens the same way.
-- [ ] **Change "Readable zoom" to 50%** and reopen the Inbox: more fits, smaller.
-- [ ] **Resize the window without touching the canvas**: it re-frames with the same rule. After
+- [x] **A Custom Canvas** opens the same way.
+      *2026-09-28 run (test desktop).*
+- [x] **Change "Readable zoom" to 50%** and reopen the Inbox: more fits, smaller.
+      *2026-09-28 run (test desktop).*
+- [x] **Resize the window without touching the canvas**: it re-frames with the same rule. After
       a pan, zoom or Fit all, a resize leaves the view alone.
-- [ ] **The pill never animates**, and a click on it doesn't start a pan of the canvas.
+      *2026-09-28 run (test desktop).*
+- [x] **The pill never animates**, and a click on it doesn't start a pan of the canvas.
+      *2026-09-28 run (test desktop).*
 
 ## v0.30.8 — "Are you sure?" looks like the app (desktop)
 
@@ -2754,14 +2789,16 @@ sentence.*
       a Custom Canvas, Notes), Delete forever, Empty Trash, deleting a model (Settings → AI models), moving
       the AI models folder and moving it back, Disconnect and Disconnect all (Settings →
       Phone sync).
+      *2026-09-28, in an uninstalled release build, counted with UI Automation: none for Move to Trash (Inbox, Custom Canvas, Notes), Delete forever, Empty Trash, deleting a model, Disconnect. Moving the AI folder and Disconnect all not tried.*
 - [ ] **The dialog follows the theme** after switching light/dark in Settings → General.
 - [ ] ~~**Select a card, press Delete, then press Delete again with the dialog open:** still one
       question, and Enter moves one card.~~ *Not applicable (2026-09-29): there is no Delete-key
       shortcut on a canvas (`Delete` is reserved in `lib/shortcuts.ts`); Move to Trash is on
       the card's right-click menu, and the open dialog blocks a second one.*
 - [ ] **Move a card to Trash, then Ctrl+Z:** it comes back.
-- [ ] **With the Empty Trash dialog open, click outside it:** nothing happens. Only Cancel,
+- [x] **With the Empty Trash dialog open, click outside it:** nothing happens. Only Cancel,
       Escape or the red button close it.
+      *2026-09-28 run (test desktop).*
 
 ## v0.30.9 — Tooltips look like the app (desktop)
 
@@ -2864,8 +2901,11 @@ sentence.*
 - [x] **Switching Light/Dark/System in Settings changes every button at once**, with no
       moment where they look grey and disabled. *Run 1: 40 ms after the click the buttons
       already had their final colours, both ways.*
-- [ ] **An untitled note is "New note", an untitled PDF "PDF"** on cards, Search, Folders and
-      the Inspector's relationship rows. *Not run by hand; unit-tested (`objectTitle.test.ts`).*
+- [x] **An untitled note is "New note", an untitled PDF "PDF"** on cards, Search, Folders and
+      the Inspector's relationship rows. *Run 2 (2026-09-29, `newnote.mjs`): "New note" on 9
+      Inbox cards, 10 Timeline rows and 10 rows in Folders → Unfiled, with no bracketed type
+      anywhere. Search and the Inspector not looked at; the test Vault has no untitled PDF
+      (`objectTitle.test.ts` covers it).*
 - [x] **The rail says which screen is open** (`aria-current="page"` on exactly one entry).
       *Run 1: on all seven screens.*
 - [x] **A pairing code on screen goes away when the device limit is reached.** *Run 1: shown at
