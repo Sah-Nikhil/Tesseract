@@ -1,4 +1,29 @@
-import { ftsMatchQuery, orderByIds } from './searchQuery';
+import { ftsMatchQuery, orderByIds, searchEmptyState } from './searchQuery';
+
+describe('v0_31_7 searchEmptyState', () => {
+  const state = (query: string, debounced: string, mode: 'keyword' | 'semantic', isFetching: boolean) =>
+    searchEmptyState({ query, debounced, mode, isFetching });
+
+  it('never says "No matches" while the typed text has not been searched yet', () => {
+    expect(state('meet', 'mee', 'keyword', false)).toBe('pending');
+    expect(state('meet', '', 'keyword', false)).toBe('pending');
+    expect(state('meet', 'mee', 'semantic', false)).toBe('waiting-on-desktop');
+  });
+
+  it('never says it while the search for it is running', () => {
+    expect(state('meet', 'meet', 'keyword', true)).toBe('pending');
+    expect(state('meet', 'meet', 'semantic', true)).toBe('waiting-on-desktop');
+  });
+
+  it('says it once the search for the current text finished empty', () => {
+    expect(state('meet', 'meet', 'keyword', false)).toBe('no-matches');
+    expect(state(' meet ', 'meet', 'semantic', false)).toBe('no-matches');
+  });
+
+  it('is idle with nothing typed', () => {
+    expect(state('   ', 'meet', 'keyword', true)).toBe('idle');
+  });
+});
 
 // NOTE: no array destructuring and no spread anywhere in this file. bun's flattened
 // node_modules doesn't hoist `@babel/runtime` into apps/mobile, so a construct that

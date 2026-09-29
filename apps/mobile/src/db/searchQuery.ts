@@ -43,6 +43,34 @@ export function ftsMatchQuery(query: string): string {
   return phrases.join(' ');
 }
 
+/** What the Search screen's empty list shows (it shows rows whenever there are any). */
+export type SearchEmptyState = 'idle' | 'pending' | 'waiting-on-desktop' | 'no-matches';
+
+/**
+ * v0.31.7: what the empty result list should say, given the text in the box, the text
+ * the last search ran with (after the 400 ms debounce), the mode and whether a fetch is
+ * in flight.
+ *
+ * **"No matches" only once a search for the current text has finished.** Before this,
+ * the empty state read the undebounced text, so for the 400 ms after every keystroke,
+ * and while the local query ran, the screen said "Nothing in your Vault matches …" and
+ * then replaced it with the results (2026-09-29 phone run, both modes). While a search
+ * is pending: Semantic shows the desktop spinner and its sentence (the model load can
+ * take seconds), Keyword shows nothing (it is milliseconds).
+ */
+export function searchEmptyState(input: {
+  query: string;
+  debounced: string;
+  mode: 'keyword' | 'semantic';
+  isFetching: boolean;
+}): SearchEmptyState {
+  const typed = input.query.trim();
+  if (typed.length === 0) return 'idle';
+  const pending = typed !== input.debounced.trim() || input.isFetching;
+  if (pending) return input.mode === 'semantic' ? 'waiting-on-desktop' : 'pending';
+  return 'no-matches';
+}
+
 /**
  * D4/ADR-0037: reorder locally-fetched rows to match a ranking the desktop produced,
  * dropping any id with no local row.

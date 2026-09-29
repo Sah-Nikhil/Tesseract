@@ -202,14 +202,41 @@ pub struct SearchResults {
     pub vector_used: bool,
 }
 
+/// v0.31.7: the shortest word that gets a prefix wildcard in the keyword half.
+const FTS_PREFIX_MIN_CHARS: usize = 3;
+
 /// FTS5 query syntax injection guard (§7 risk item): wrap every whitespace-split
 /// token as its own quoted string literal (doubling embedded quotes). Adjacent
 /// quoted literals default to implicit AND in FTS5 (D3/D6's "F1" + "Ferrari"
 /// behavior), and wrapping neutralizes special characters (`-`, `:`, `NEAR`, `*`)
 /// a raw token could otherwise be interpreted as.
+///
+/// v0.31.7: **and a prefix wildcard after the closing quote** (`"meet"*`), so `meet`
+/// finds `meeting`, as the phone's own keyword search has since v0.25
+/// (`ftsMatchQuery`). Semantic "meet" found nothing while the phone's keyword mode
+/// found two notes (2026-09-29): the vector half had nothing for a lone word, and this
+/// half matched whole words only. The `*` sits outside the quotes, so it is FTS5's
+/// prefix syntax, never anything the user typed. It is added only when the token's
+/// **last** run of letters/digits has `FTS_PREFIX_MIN_CHARS` or more, because the
+/// tokenizer splits a quoted token at punctuation and the wildcard lands on its last
+/// piece: `"c++"*` would be `c*` and `"ferrari's"*` would be `s*`.
 fn sanitize_fts_query(q: &str) -> String {
     q.split_whitespace()
-        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .map(|tok| {
+            let quoted = format!("\"{}\"", tok.replace('"', "\"\""));
+            // Trailing punctuation ("notes,") is dropped by the tokenizer, so it
+            // doesn't move the wildcard; measure the run before it.
+            let last_run = tok
+                .trim_end_matches(|c: char| !c.is_alphanumeric())
+                .split(|c: char| !c.is_alphanumeric())
+                .next_back()
+                .map_or(0, |run| run.chars().count());
+            if last_run >= FTS_PREFIX_MIN_CHARS {
+                format!("{quoted}*")
+            } else {
+                quoted
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -274,13 +301,23 @@ fn escape_like(tok: &str) -> String {
 /// already this codebase's mechanism for "another system also thinks these are
 /// relevant" and costs no schema.
 ///
-/// A token matches a tag name as a **prefix** (`hacker` finds `hackerhut`), which the
-/// FTS half deliberately does not do for body text — a tag vocabulary is small,
-/// hand-made and hyphenated, so a prefix there is a hit rather than noise. Shorter
-/// tag names rank first: they are the closest thing to what was typed.
+/// A one-word query matches a tag name as a **prefix** (`hacker` finds `hackerhut`,
+/// `app` finds `app ideas`): that is Ctrl+K type-ahead, and a tag vocabulary is small,
+/// hand-made and hyphenated, so a prefix there is a hit rather than noise. Shorter tag
+/// names rank first: they are the closest thing to what was typed.
+///
+/// v0.31.7: a query of **several words** is a sentence, and "any word is a prefix of the
+/// tag" turned it into noise: "mobile app tags and folders" ranked study PDFs 3rd–8th
+/// because "and" matched `android-integration` and "app" matched `app ideas`. So with two
+/// or more words a tag matches only when **every word of the tag** starts with one of the
+/// query's words (`machine learning notes` → `machine-learning`), stopwords and one-letter
+/// words don't count, and `app` alone no longer pulls in `app ideas`.
 fn tag_search(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<String>, String> {
     if tokens.is_empty() {
         return Ok(Vec::new());
+    }
+    if tokens.len() > 1 {
+        return tag_search_sentence(conn, tokens, limit);
     }
     let clauses = tokens
         .iter()
@@ -305,6 +342,78 @@ fn tag_search(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<St
         .query_map(params_from_iter(all_params.iter()), |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// v0.31.7: words too common to say which tag was meant. Only consulted for queries of
+/// several words; a one-word query is taken as typed.
+const TAG_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "the", "of", "for", "to", "in", "on", "at", "by", "with", "from", "about",
+    "into", "or", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these",
+    "those", "what", "which", "who", "why", "how", "when", "where", "my", "me", "i", "you",
+    "your", "our", "we", "not", "no", "but", "so", "if", "than", "then", "them", "they", "their",
+    "there", "all", "any", "some", "more", "most", "very", "just", "also", "only", "can", "will",
+    "do", "does", "did", "has", "have", "had", "as", "up", "out", "via", "per",
+];
+
+/// The words of a query or a tag name: lowercased runs of letters and digits.
+fn words_of(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// v0.31.7: `tag_search` for a query of several words. A tag matches when every word of
+/// its name starts with one of the query's meaningful words (see `tag_search`).
+fn tag_search_sentence(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<String>, String> {
+    let mut query_words: Vec<String> = tokens
+        .iter()
+        .flat_map(|t| words_of(t))
+        .filter(|w| w.chars().count() >= 2 && !TAG_STOPWORDS.contains(&w.as_str()))
+        .collect();
+    query_words.sort();
+    query_words.dedup();
+    if query_words.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Candidates: tags containing any query word anywhere; coverage is decided below.
+    let clauses = query_words
+        .iter()
+        .map(|_| "t.name LIKE ? ESCAPE '\\'")
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let sql = format!(
+        "SELECT o.id, t.name, o.modified_at FROM objects o \
+         JOIN object_tags ot ON ot.object_id = o.id \
+         JOIN tags t ON t.id = ot.tag_id \
+         WHERE o.deleted_at IS NULL AND ({clauses})"
+    );
+    let bind: Vec<Value> = query_words.iter().map(|w| Value::from(format!("%{}%", escape_like(w)))).collect();
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(bind.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+
+    // Per Object: the shortest covered tag name (closest match), then newest.
+    let mut best: HashMap<String, (usize, i64)> = HashMap::new();
+    for (id, name, modified_at) in rows {
+        let tag_words = words_of(&name);
+        let covered = !tag_words.is_empty()
+            && tag_words.iter().all(|w| query_words.iter().any(|q| w.starts_with(q.as_str())));
+        if !covered {
+            continue;
+        }
+        let len = name.chars().count();
+        let entry = best.entry(id).or_insert((len, modified_at));
+        entry.0 = entry.0.min(len);
+    }
+    let mut ranked: Vec<(String, usize, i64)> = best.into_iter().map(|(id, (len, m))| (id, len, m)).collect();
+    ranked.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
+    Ok(ranked.into_iter().take(limit.max(0) as usize).map(|(id, _, _)| id).collect())
 }
 
 fn keyword_search(conn: &Connection, sanitized: &str, limit: i64) -> Result<Vec<String>, String> {
@@ -748,11 +857,57 @@ mod tests {
     fn v0_9_sanitize_neutralizes_fts_syntax() {
         // Injection guard (§7 risk item): special chars land inside a quoted
         // literal, not raw FTS syntax.
-        assert_eq!(sanitize_fts_query("ferrari"), "\"ferrari\"");
-        assert_eq!(sanitize_fts_query("ferrari f1"), "\"ferrari\" \"f1\"");
+        // (v0.31.7 added the prefix `*` after the closing quote of longer words.)
+        assert_eq!(sanitize_fts_query("ferrari"), "\"ferrari\"*");
+        assert_eq!(sanitize_fts_query("ferrari f1"), "\"ferrari\"* \"f1\"");
         assert_eq!(sanitize_fts_query("NEAR(a b)"), "\"NEAR(a\" \"b)\"");
-        assert_eq!(sanitize_fts_query("say \"hi\""), "\"say\" \"\"\"hi\"\"\"");
+        assert_eq!(sanitize_fts_query("say \"hi\""), "\"say\"* \"\"\"hi\"\"\"");
         assert_eq!(sanitize_fts_query(""), "");
+    }
+
+    /// v0.31.7: a word of three or more letters matches as a prefix, as on the phone;
+    /// the wildcard follows the tokenizer, so punctuation inside a token can't turn it
+    /// into a one-letter prefix that matches half the Vault.
+    #[test]
+    fn v0_31_7_keyword_words_match_as_prefixes() {
+        assert_eq!(sanitize_fts_query("meet"), "\"meet\"*");
+        assert_eq!(sanitize_fts_query("notes,"), "\"notes,\"*", "trailing punctuation doesn't move it");
+        assert_eq!(sanitize_fts_query("ai"), "\"ai\"", "too short for a prefix");
+        assert_eq!(sanitize_fts_query("c++"), "\"c++\"", "would be c*");
+        assert_eq!(sanitize_fts_query("ferrari's"), "\"ferrari's\"", "would be s*");
+
+        let v = TestVault::new();
+        let meeting = make_note(&v.conn, "Standup", "the weekly meeting moved to Thursday");
+        let other = make_note(&v.conn, "Groceries", "milk and eggs");
+        for id in [&meeting, &other] {
+            crate::jobs::enqueue_embed(&v.conn, id).unwrap(); // writes content_text for FTS
+        }
+        let hits = keyword_search(&v.conn, &sanitize_fts_query("meet"), 10).unwrap();
+        assert_eq!(hits, vec![meeting], "`meet` finds `meeting`");
+    }
+
+    /// v0.31.7: a sentence no longer pulls in every tag one of its words begins; a tag
+    /// matches when all of its own words are in the query. One word stays type-ahead.
+    #[test]
+    fn v0_31_7_a_sentence_matches_whole_tags_only() {
+        let v = TestVault::new();
+        let mut tagged = HashMap::new();
+        for (tid, name) in [("t1", "app ideas"), ("t2", "android-integration"), ("t3", "mobile"), ("t4", "mobile-app")] {
+            let id = make_object(&v.conn, "note", name);
+            v.conn.execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name]).unwrap();
+            v.conn.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, ?2)", params![id, tid]).unwrap();
+            tagged.insert(name, id);
+        }
+
+        let hits = tag_search(&v.conn, &query_tokens("mobile app tags and folders"), 10).unwrap();
+        assert_eq!(hits, vec![tagged["mobile"].clone(), tagged["mobile-app"].clone()], "shortest covered tag first");
+
+        let hits = tag_search(&v.conn, &query_tokens("ideas for the app"), 10).unwrap();
+        assert_eq!(hits, vec![tagged["app ideas"].clone()], "all of a tag's words, in any order");
+
+        let one = tag_search(&v.conn, &query_tokens("app"), 10).unwrap();
+        assert!(one.contains(&tagged["app ideas"]), "one word is still a prefix search");
+        assert!(tag_search(&v.conn, &query_tokens("and the of"), 10).unwrap().is_empty(), "stopwords alone match nothing");
     }
 
     #[test]
