@@ -5110,7 +5110,8 @@ Desktop, second round (checked on the test desktop, 2026-09-29):
       off, and switching off removes the Run value.
 - [x] Three latent "two copies must agree" risks guarded by tests: the pull's watermark index (by
       query plan), the spawn spiral's constants (TS vs Rust), the Insights digest's value.
-- [ ] **A bookmark that is only its URL gets no AI tags** (`TAG_CANDIDATE_FROM_WHERE`): no name of
+- [x] **A bookmark that is only its URL gets no AI tags** (`TAG_CANDIDATE_FROM_WHERE`; checked on the
+      rebuilt test desktop, `user_test.md` § v0.31.1): no name of
       the user's, no page title from the preview and no comment means it is not a tag candidate,
       so the model is never asked to tag a bare URL (an empty 404 page got five tags). The tag
       model now also reads a bookmark's comment (`TAG_CANDIDATE_BODY`).

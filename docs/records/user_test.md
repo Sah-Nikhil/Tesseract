@@ -3095,10 +3095,15 @@ sentence.*
 - [x] **A successful right-click → Fetch preview clears the job's old failure** from Background
       work. *Not run by hand; unit-tested.*
       *Run 2 (2026-09-29, `fetchclear.mjs`): a local page answering 503 failed the job three times; once it answered, Fetch preview said "Preview fetched", the card took the page title, the job is done with no error, and Background work no longer lists it.*
-- [ ] **A bookmark that is only its URL gets no AI tags.** Paste a link whose preview fails
+- [x] **A bookmark that is only its URL gets no AI tags.** Paste a link whose preview fails
       (a private address, or a page with no title), give it no name and no comment, then Sync →
       it has no AI tags. Add a comment to a second such link and Sync → that one can be tagged,
       from the comment.
+      *2026-09-29 (rebuilt test desktop, `tagskip.mjs`): two links to `127.0.0.1:9`, preview
+      failed, no title. Sync (111 s, 38 Objects tagged): the bare one got no AI tags and is not
+      a tag candidate by the committed SQL; the commented one is a candidate but got none, since
+      its embedding is still only the URL and no existing tag was near it. Both landed inside the
+      Takyon box and were filed there (the TypeScript spiral ignores boxes; known).*
 
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
