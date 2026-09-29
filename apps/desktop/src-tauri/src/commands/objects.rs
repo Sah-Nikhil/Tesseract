@@ -435,6 +435,10 @@ pub(crate) fn ext_tasks_for_objects(conn: &Connection, ids: &[String]) -> rusqli
 
 /// v0.18.2: batched `object_ext_bookmark` lookup, keyed by object id. Called with
 /// `bookmark`/`website` ids. A missing entry means no comment has been written.
+///
+/// v0.31.3: a row can now hold only the page's description (migration 0019); those
+/// rows are skipped, so every reader (the canvas, the phone's pull) sees exactly what it
+/// saw before: no entry means no comment.
 pub(crate) fn ext_bookmarks_for_objects(
     conn: &Connection,
     ids: &[String],
@@ -444,8 +448,10 @@ pub(crate) fn ext_bookmarks_for_objects(
         return Ok(out);
     }
     let placeholders = vec!["?"; ids.len()].join(",");
-    let sql =
-        format!("SELECT object_id, comment FROM object_ext_bookmark WHERE object_id IN ({placeholders})");
+    let sql = format!(
+        "SELECT object_id, comment FROM object_ext_bookmark \
+         WHERE object_id IN ({placeholders}) AND comment IS NOT NULL"
+    );
     let mut stmt = conn.prepare(&sql)?;
     let bind: Vec<&dyn ToSql> = ids.iter().map(|i| i as &dyn ToSql).collect();
     let rows =
@@ -457,8 +463,12 @@ pub(crate) fn ext_bookmarks_for_objects(
     Ok(out)
 }
 
-/// v0.18.2: write (or clear, with `None`) a link's comment. `None`/empty deletes the
-/// row rather than storing `""`, so "has a comment" is one condition everywhere.
+/// v0.18.2: write (or clear, with `None`) a link's comment. `None`/empty stores NULL,
+/// never `""`, so "has a comment" is one condition everywhere (`comment IS NOT NULL`).
+///
+/// v0.31.3: the row can also hold the page's description (migration 0019), so clearing
+/// the comment deletes the row only when there is no description left in it. And the
+/// comment is now part of the bookmark's embedding input, so a change re-embeds it.
 pub(crate) fn set_bookmark_comment_core(
     conn: &Connection,
     object_id: &str,
@@ -471,13 +481,21 @@ pub(crate) fn set_bookmark_comment_core(
              ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment",
             params![object_id, c],
         ),
-        None => conn.execute("DELETE FROM object_ext_bookmark WHERE object_id = ?1", [object_id]),
+        None => conn
+            .execute("UPDATE object_ext_bookmark SET comment = NULL WHERE object_id = ?1", [object_id])
+            .and_then(|_| {
+                conn.execute(
+                    "DELETE FROM object_ext_bookmark WHERE object_id = ?1 AND page_description IS NULL",
+                    [object_id],
+                )
+            }),
     }
     .map_err(|e| e.to_string())?;
     // A comment is user content, so it must ride the `?since=modified_at` sync pull
     // to the phone — same reasoning as `set_task_status_core`'s bump.
     conn.execute("UPDATE objects SET modified_at = ?1 WHERE id = ?2", params![now_ms(), object_id])
         .map_err(|e| e.to_string())?;
+    crate::jobs::enqueue_embed(conn, object_id).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1526,6 +1544,62 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM object_ext_bookmark WHERE object_id = ?1", [&id], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0, "a blank comment deletes the row rather than storing \"\"");
+    }
+
+    /// v0.31.3: the row can also hold the page's description. Clearing the comment keeps
+    /// the description (and the row); a description-only row reads as "no comment" on
+    /// every path; and a comment change re-embeds the bookmark, because the comment is
+    /// now part of its embedding input.
+    #[test]
+    fn v0_31_3_a_comment_and_a_page_description_share_the_row() {
+        let v = TestVault::new();
+        let id = crate::test_support::make_object(&v.conn, "bookmark", "");
+        v.conn
+            .execute("UPDATE objects SET title = NULL, content = 'https://example.com/talk' WHERE id = ?1", [&id])
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description) VALUES (?1, 'A talk on memory.')",
+                [&id],
+            )
+            .unwrap();
+
+        // A description-only row is not a comment, on the single and the batched path.
+        assert_eq!(bookmark_comment(&v.conn, &id).unwrap(), None);
+        assert!(ext_bookmarks_for_objects(&v.conn, std::slice::from_ref(&id)).unwrap().is_empty());
+
+        let embed_jobs = || -> i64 {
+            v.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'embed_text' AND status = 'pending'",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+        set_bookmark_comment_core(&v.conn, &id, Some("for the study group")).unwrap();
+        assert_eq!(embed_jobs(), 1, "saving a comment re-embeds the bookmark");
+        assert_eq!(bookmark_comment(&v.conn, &id).unwrap().as_deref(), Some("for the study group"));
+
+        set_bookmark_comment_core(&v.conn, &id, None).unwrap();
+        let (comment, description): (Option<String>, Option<String>) = v
+            .conn
+            .query_row(
+                "SELECT comment, page_description FROM object_ext_bookmark WHERE object_id = ?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((comment, description.as_deref()), (None, Some("A talk on memory.")), "clearing keeps the description");
+
+        v.conn.execute("UPDATE object_ext_bookmark SET page_description = NULL WHERE object_id = ?1", [&id]).unwrap();
+        set_bookmark_comment_core(&v.conn, &id, None).unwrap();
+        let rows: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM object_ext_bookmark WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "with neither left, the row goes");
     }
 
     /// v0.18.2: the bug class v0.17's stress test found — an ext field a card reads

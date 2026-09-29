@@ -246,9 +246,31 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
         // sat together in the vector space: Sync boxed "Goal Setting and Discipline"
         // with "Power Rangers", and they were the nearest results for gibberish.
         // (Bookmarks get no `title_summary`, so `ai_title` here is always the page's.)
+        //
+        // v0.31.3: then what the page said about itself and what the user wrote about it.
+        // Both are appended only when present, so a bookmark with neither keeps exactly
+        // v0.31.1's input and isn't re-embedded at launch. Without the comment here, a
+        // commented dead link was a tag candidate whose shortlist came from its URL alone.
         "bookmark" | "website" => {
             let name = if t.is_empty() { ai_title.as_deref().unwrap_or("").trim() } else { t.as_str() };
-            format!("{name} {}", content.as_deref().unwrap_or("").trim())
+            let mut s = format!("{name} {}", content.as_deref().unwrap_or("").trim());
+            let ext: Option<(Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT page_description, comment FROM object_ext_bookmark WHERE object_id = ?1",
+                    [object_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((description, comment)) = ext {
+                for extra in [description, comment].into_iter().flatten() {
+                    let extra = extra.trim();
+                    if !extra.is_empty() {
+                        s.push('\n');
+                        s.push_str(extra);
+                    }
+                }
+            }
+            s
         }
         // v0.19.5: a Voice Memo's `content` is the phone-written **Tiptap JSON**
         // transcript (v0.18), not plain text — embedding it raw fed the model
@@ -1068,7 +1090,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
                 match fetched {
-                    Ok(f) if f.title.is_some() || f.image.is_some() => {
+                    Ok(f) if !f.is_empty() => {
                         let applied =
                             crate::link_preview::apply_preview(conn, &vault, &obj_id, &f);
                         if applied.is_ok() {
@@ -1081,9 +1103,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                             applied.map_err(|e| format!("storing the link preview failed: {e}")),
                         );
                     }
-                    // A page with no OG tags and no <title> is a *successful* fetch
-                    // that found nothing. Retrying finds the same nothing twice more
-                    // and burns the attempt budget, so this is done, not failed.
+                    // A page with no OG tags, no description and no <title> is a
+                    // *successful* fetch that found nothing. Retrying finds the same
+                    // nothing twice more and burns the attempt budget, so this is done,
+                    // not failed. (An error page that answered 200 is an Err from
+                    // `fetch_preview` since v0.31.3, so it fails below with its title.)
                     Ok(_) => mark(conn, &job_id, Ok(())),
                     Err(e) => mark(conn, &job_id, Err(format!("fetching the page failed: {e}"))),
                 }
@@ -2206,6 +2230,42 @@ mod tests {
         let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
         assert!(input.starts_with("Song for the party"), "{input}");
         assert!(!input.contains("Rick Astley"), "{input}");
+    }
+
+    /// v0.31.3: what the page said and what the user wrote join the name and URL, and a
+    /// bookmark with neither keeps v0.31.1's exact input, so the launch backlog doesn't
+    /// re-embed every bookmark for nothing.
+    #[test]
+    fn v0_31_3_a_bookmark_is_embedded_with_its_description_and_comment() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'A talk', content = 'https://example.com/talk' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(embed_input_for(&v.conn, &id).unwrap().unwrap(), "A talk https://example.com/talk");
+
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description, comment) \
+                 VALUES (?1, 'On spaced repetition.', NULL)",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(
+            embed_input_for(&v.conn, &id).unwrap().unwrap(),
+            "A talk https://example.com/talk\nOn spaced repetition."
+        );
+
+        v.conn
+            .execute("UPDATE object_ext_bookmark SET comment = ' for the study group ' WHERE object_id = ?1", [&id])
+            .unwrap();
+        assert_eq!(
+            embed_input_for(&v.conn, &id).unwrap().unwrap(),
+            "A talk https://example.com/talk\nOn spaced repetition.\nfor the study group"
+        );
     }
 
     #[test]

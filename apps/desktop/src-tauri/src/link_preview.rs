@@ -36,6 +36,9 @@ const MAX_HTML: usize = 2 * 1024 * 1024;
 const MAX_IMAGE: usize = 5 * 1024 * 1024;
 const TIMEOUT_SECS: u64 = 10;
 const MAX_TITLE_CHARS: usize = 300;
+/// v0.31.3: a page description is a sentence or two; anything longer is body text a site
+/// stuffed into the tag, and it would crowd the name out of the embedding input.
+const MAX_DESCRIPTION_CHARS: usize = 600;
 
 /// v0.24.11: how many redirects a preview will follow **itself**. reqwest's own
 /// follower is switched off (see `client`), because a hop it follows internally is a
@@ -43,20 +46,30 @@ const MAX_TITLE_CHARS: usize = 300;
 /// (`http`→`https`→`www`→locale is three) and far below reqwest's default ten.
 const MAX_REDIRECTS: usize = 5;
 
-/// What the page advertised about itself. Both fields are optional — plenty of pages
+/// What the page advertised about itself. Every field is optional — plenty of pages
 /// have no Open Graph tags at all, and a preview with just a title is still better
 /// than a card showing a raw URL.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Preview {
     pub title: Option<String>,
     pub image_url: Option<String>,
+    /// v0.31.3: `og:description`, else `twitter:description`, else `<meta name=description>`.
+    pub description: Option<String>,
 }
 
-/// The fetched result: a title, and the image **bytes** (already downloaded, so the
-/// caller only has to write them to the Vault).
+/// The fetched result: a title, a description, and the image **bytes** (already
+/// downloaded, so the caller only has to write them to the Vault).
 pub struct Fetched {
     pub title: Option<String>,
     pub image: Option<(Vec<u8>, String)>, // (bytes, mime)
+    pub description: Option<String>,
+}
+
+impl Fetched {
+    /// Whether the page gave anything worth storing.
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.image.is_none() && self.description.is_none()
+    }
 }
 
 /// Decode the handful of HTML entities that actually show up in `og:title`
@@ -141,6 +154,9 @@ pub fn parse_preview(html: &str) -> Preview {
     let mut tw_title = None;
     let mut og_image = None;
     let mut tw_image = None;
+    let mut og_desc = None;
+    let mut tw_desc = None;
+    let mut meta_desc = None;
 
     let mut from = 0;
     while let Some(rel) = low[from..].find("<meta") {
@@ -165,6 +181,9 @@ pub fn parse_preview(html: &str) -> Preview {
             // it appears *after* `og:image`, so take the first of either and stop.
             "og:image" | "og:image:secure_url" => og_image.get_or_insert(content),
             "twitter:image" | "twitter:image:src" => tw_image.get_or_insert(content),
+            "og:description" => og_desc.get_or_insert(content),
+            "twitter:description" => tw_desc.get_or_insert(content),
+            "description" => meta_desc.get_or_insert(content),
             _ => continue,
         };
     }
@@ -177,11 +196,59 @@ pub fn parse_preview(html: &str) -> Preview {
         (!t.is_empty()).then_some(t)
     });
 
-    let clip = |s: String| s.chars().take(MAX_TITLE_CHARS).collect::<String>();
+    let clip = |max: usize| move |s: String| s.chars().take(max).collect::<String>().trim().to_string();
     Preview {
-        title: og_title.or(tw_title).or(doc_title).map(clip),
+        title: og_title.or(tw_title).or(doc_title).map(clip(MAX_TITLE_CHARS)),
         image_url: og_image.or(tw_image),
+        description: og_desc
+            .or(tw_desc)
+            .or(meta_desc)
+            .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(clip(MAX_DESCRIPTION_CHARS))
+            .filter(|d| !d.is_empty()),
     }
+}
+
+/// v0.31.3: whether a page title is really an error or bot-check page that answered
+/// 200 ("soft 404"). A real 4xx/5xx already fails the fetch (`fetch_preview`); these got
+/// through and became the card's name and the tag model's only evidence. Matches the
+/// title's first segment (split on " | ", " - ", " — ", " · ") so a site name after the
+/// separator doesn't hide it, and only as a whole segment or a leading status code, so
+/// "Not Found: A Memoir" or "The 404 Project" pass.
+pub fn error_page_title(title: &str) -> bool {
+    let low = title.trim().to_lowercase();
+    let first = [" | ", " - ", " — ", " – ", " · "]
+        .iter()
+        .fold(low.as_str(), |acc, sep| acc.split(sep).next().unwrap_or(acc))
+        .trim()
+        .trim_end_matches(['.', '…', '!', '?'])
+        .trim();
+    // "404", "404 Not Found", "Error 404", "HTTP 503 Service Unavailable".
+    let code = first
+        .strip_prefix("error ")
+        .or_else(|| first.strip_prefix("http "))
+        .unwrap_or(first);
+    let leading_status = code.len() >= 3
+        && code.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+        && matches!(code.as_bytes()[0], b'4' | b'5')
+        && code.as_bytes().get(3).is_none_or(|b| !b.is_ascii_alphanumeric());
+    leading_status
+        || matches!(
+            first,
+            "not found"
+                | "page not found"
+                | "file not found"
+                | "access denied"
+                | "forbidden"
+                | "error"
+                | "something went wrong"
+                | "just a moment"
+                | "attention required"
+                | "are you a robot"
+                | "security check"
+                | "service unavailable"
+                | "bad gateway"
+        )
 }
 
 /// `scheme://host` of an absolute http(s) URL.
@@ -450,6 +517,12 @@ pub async fn fetch_preview(url: &str, allow_private: bool) -> Result<Fetched, St
     let html_bytes = read_html_head(resp, MAX_HTML).await?;
     let html = String::from_utf8_lossy(&html_bytes);
     let preview = parse_preview(&html);
+    // v0.31.3: an error or bot-check page that answered 200 is a failed fetch, not a
+    // name. Failing (rather than storing nothing) tells the user why the card has no
+    // title, and lets the normal retry try again later (a bot check can clear).
+    if let Some(t) = preview.title.as_deref().filter(|t| error_page_title(t)) {
+        return Err(format!("{url} answered with an error page (\"{t}\")"));
+    }
 
     let mut image = None;
     // The og:image target comes out of the fetched page, i.e. from whoever controls
@@ -474,7 +547,7 @@ pub async fn fetch_preview(url: &str, allow_private: bool) -> Result<Fetched, St
         }
     }
 
-    Ok(Fetched { title: preview.title, image })
+    Ok(Fetched { title: preview.title, image, description: preview.description })
 }
 
 /// Write a fetched preview into the Vault.
@@ -493,6 +566,7 @@ pub fn apply_preview(
         conn.execute("UPDATE objects SET ai_title = ?1 WHERE id = ?2", params![t, object_id])
             .map_err(|e| e.to_string())?;
     }
+    set_page_description(conn, object_id, fetched.description.as_deref())?;
     if let Some((bytes, mime)) = &fetched.image {
         // Replace, don't stack. `list_canvas_objects_core` resolves `attachmentPath`
         // to the OLDEST attachment (`ORDER BY created_at LIMIT 1`), so a second
@@ -514,6 +588,22 @@ pub fn apply_preview(
         persist_attachment(conn, vault, object_id, bytes, mime)?;
     }
     Ok(())
+}
+
+/// v0.31.3: store the page's own description beside the user's comment. A refresh that
+/// finds none keeps the old one, the same rule as the thumbnail below: a page served
+/// without its meta tags once shouldn't blank what the bookmark already had.
+fn set_page_description(conn: &Connection, object_id: &str, description: Option<&str>) -> Result<(), String> {
+    let Some(d) = description.map(str::trim).filter(|d| !d.is_empty()) else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT INTO object_ext_bookmark (object_id, page_description) VALUES (?1, ?2) \
+         ON CONFLICT(object_id) DO UPDATE SET page_description = excluded.page_description",
+        params![object_id, d],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// The bookmark's URL — for a Bookmark Object, `content` *is* the URL (that is what
@@ -557,8 +647,8 @@ pub async fn refresh_link_preview(app: AppHandle, object_id: String) -> Result<(
     let allow_private =
         crate::vault::read_config(&app).is_some_and(|c| c.allow_private_link_previews);
     let fetched = fetch_preview(&url, allow_private).await?;
-    if fetched.title.is_none() && fetched.image.is_none() {
-        return Err("no title or image metadata at that URL".to_string());
+    if fetched.is_empty() {
+        return Err("no title, description or image at that URL".to_string());
     }
 
     let guard = state.db.lock().unwrap();
@@ -692,6 +782,7 @@ mod tests {
         let first = Fetched {
             title: Some("Original page title".into()),
             image: Some((b"first-thumb".to_vec(), "image/png".into())),
+            description: None,
         };
         apply_preview(&v.conn, v.vault_path(), &id, &first).unwrap();
 
@@ -709,6 +800,7 @@ mod tests {
         let second = Fetched {
             title: Some("Updated title".into()),
             image: Some((b"second-thumb".to_vec(), "image/png".into())),
+            description: None,
         };
         apply_preview(&v.conn, v.vault_path(), &id, &second).unwrap();
 
@@ -737,14 +829,18 @@ mod tests {
             &v.conn,
             v.vault_path(),
             &id,
-            &Fetched { title: Some("T".into()), image: Some((b"thumb".to_vec(), "image/png".into())) },
+            &Fetched {
+                title: Some("T".into()),
+                image: Some((b"thumb".to_vec(), "image/png".into())),
+                description: None,
+            },
         )
         .unwrap();
         apply_preview(
             &v.conn,
             v.vault_path(),
             &id,
-            &Fetched { title: Some("T2".into()), image: None },
+            &Fetched { title: Some("T2".into()), image: None, description: None },
         )
         .unwrap();
 
@@ -982,5 +1078,90 @@ mod tests {
         assert_eq!(absolutize(base, "//cdn.x/a.png").as_deref(), Some("https://cdn.x/a.png"));
         assert_eq!(absolutize(base, "/img/a.png").as_deref(), Some("https://example.com/img/a.png"));
         assert_eq!(absolutize(base, "a.png"), None, "path-relative is skipped, not guessed");
+    }
+
+    /// v0.31.3: the page's own description, from the first source present, decoded,
+    /// with its whitespace collapsed and its length capped.
+    #[test]
+    fn v0_31_3_parse_preview_reads_the_description() {
+        let all = r#"<head><meta name="description" content="Meta text.">
+            <meta name="twitter:description" content="Card text.">
+            <meta property="og:description" content="Open Graph &amp; friends,
+                on two lines."></head>"#;
+        assert_eq!(parse_preview(all).description.as_deref(), Some("Open Graph & friends, on two lines."));
+
+        let tw = r#"<meta name="description" content="Meta text."><meta name="twitter:description" content="Card text.">"#;
+        assert_eq!(parse_preview(tw).description.as_deref(), Some("Card text."), "twitter beats plain meta");
+
+        let meta = r#"<META NAME="Description" CONTENT="Plain meta.">"#;
+        assert_eq!(parse_preview(meta).description.as_deref(), Some("Plain meta."));
+
+        let long = format!(r#"<meta name="description" content="{}">"#, "word ".repeat(400));
+        let d = parse_preview(&long).description.unwrap();
+        assert!(d.chars().count() <= MAX_DESCRIPTION_CHARS, "{} chars", d.chars().count());
+
+        assert_eq!(parse_preview(r#"<meta name="description" content="   ">"#).description, None);
+        assert_eq!(parse_preview("<title>Only a title</title>").description, None);
+    }
+
+    /// v0.31.3: soft 404s and bot checks answer 200; their titles must not become a
+    /// bookmark's name. Real titles that merely contain the words must pass.
+    #[test]
+    fn v0_31_3_error_page_titles_are_recognised() {
+        for t in [
+            "404",
+            "404 Not Found",
+            "Error 404",
+            "503 Service Unavailable",
+            "HTTP 403 - Forbidden",
+            "Page Not Found | BBC",
+            "Not Found",
+            "Access denied",
+            "Just a moment...",
+            "Just a moment…",
+            "Attention Required! | Cloudflare",
+            "Are you a robot?",
+            "Something went wrong - Example",
+            "Error",
+        ] {
+            assert!(error_page_title(t), "{t} is an error page");
+        }
+        for t in [
+            "Not Found: A Memoir",
+            "The 404 Project",
+            "Error correction codes explained",
+            "4040 Main Street",
+            "Rick Astley - Never Gonna Give You Up - YouTube",
+            "Tesseract - Wikipedia",
+            "Access Denied (2023 film) - Wikipedia",
+        ] {
+            assert!(!error_page_title(t), "{t} is a real title");
+        }
+    }
+
+    /// v0.31.3: a preview stores the description beside the user's comment without
+    /// touching it, and a refresh that finds none keeps the old one (like the thumbnail).
+    #[test]
+    fn v0_31_3_apply_preview_stores_the_description_beside_the_comment() {
+        let v = TestVault::new();
+        let id = make_bookmark(&v.conn, "https://example.com/talk");
+        crate::commands::objects::set_bookmark_comment_core(&v.conn, &id, Some("for the study group")).unwrap();
+
+        let fetched = Fetched { title: Some("A talk".into()), image: None, description: Some("On spaced repetition.".into()) };
+        apply_preview(&v.conn, v.vault_path(), &id, &fetched).unwrap();
+        let row = || -> (Option<String>, Option<String>) {
+            v.conn
+                .query_row(
+                    "SELECT comment, page_description FROM object_ext_bookmark WHERE object_id = ?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(row(), (Some("for the study group".into()), Some("On spaced repetition.".into())));
+
+        let refresh = Fetched { title: Some("A talk".into()), image: None, description: None };
+        apply_preview(&v.conn, v.vault_path(), &id, &refresh).unwrap();
+        assert_eq!(row().1.as_deref(), Some("On spaced repetition."), "a refresh without one keeps it");
     }
 }

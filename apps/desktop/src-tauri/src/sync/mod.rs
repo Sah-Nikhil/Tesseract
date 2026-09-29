@@ -804,7 +804,8 @@ fn tag_filing_target(
 /// Who is eligible for tag suggestion, as one string both the real query and its test
 /// build on — the predicate is the part with the interesting behaviour, and leaving it
 /// inline in an `async fn` that needs an `AppHandle` put it permanently out of reach of
-/// the suite. Binds, in order: `TAG_SPARSE_THRESHOLD`, then `suggest_for_filed`.
+/// the suite. Binds, in order: `TAG_SPARSE_THRESHOLD`, then `suggest_for_filed`, then
+/// (v0.31.3) whether link previews are switched on.
 ///
 /// The clauses, and what each is for:
 /// - `pinned = 0` — an explicit Pin silences suggestions outright (ADR-0024).
@@ -819,7 +820,14 @@ fn tag_filing_target(
 ///   still returned five tags (an empty 404 bookmark, 2026-09-28 run); a URL names a
 ///   site, not what the page is about. A rename, a comment or a preview that finds a
 ///   title makes it a candidate again on the next Sync. Leaving it out here, not after
-///   the query, also keeps it from taking one of the capped slots every Sync.
+///   the query, also keeps it from taking one of the capped slots every Sync. v0.31.3:
+///   the page's own description counts too.
+/// - v0.31.3: a bookmark whose link preview is still **pending or running** is not a
+///   candidate yet, while previews are switched on. Before, a Sync pressed a few seconds
+///   after pasting a link tagged it from whatever the preview had or hadn't fetched yet,
+///   so the same link got different tags depending on timing. With previews off the job
+///   waits forever by design (`jobs::drain`'s gate), so the flag keeps that from making
+///   every bookmark untaggable.
 const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      JOIN object_embeddings_text e ON e.object_id = o.id \
      WHERE o.deleted_at IS NULL AND o.pinned = 0 \
@@ -833,14 +841,20 @@ const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      AND NOT (o.type IN ('bookmark', 'website') \
           AND TRIM(COALESCE(o.title, '')) = '' \
           AND TRIM(COALESCE(o.ai_title, '')) = '' \
-          AND TRIM(COALESCE((SELECT b.comment FROM object_ext_bookmark b \
-                             WHERE b.object_id = o.id), '')) = '')";
+          AND NOT EXISTS (SELECT 1 FROM object_ext_bookmark b WHERE b.object_id = o.id \
+                          AND (TRIM(COALESCE(b.comment, '')) <> '' \
+                               OR TRIM(COALESCE(b.page_description, '')) <> ''))) \
+     AND NOT (? = 1 AND o.type IN ('bookmark', 'website') \
+          AND EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = o.id \
+                      AND j.job_type = 'fetch_link_preview' AND j.status IN ('pending', 'running')))";
 
 /// The text the tag model reads under the Object's name: the AI summary, else the first
-/// 800 characters of `content` — plus, v0.31.1, a bookmark's comment. A bookmark has no
-/// summary (it gets no `title_summary` job), so without the comment the model saw only the
-/// URL even when the user had written what the link is for.
+/// 800 characters of `content` — plus a bookmark's page description (v0.31.3) and its
+/// comment (v0.31.1). A bookmark has no summary (it gets no `title_summary` job), so
+/// without them the model saw only the URL.
 const TAG_CANDIDATE_BODY: &str = "COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)) \
+     || COALESCE(char(10) || (SELECT b.page_description FROM object_ext_bookmark b \
+                              WHERE b.object_id = o.id AND TRIM(b.page_description) <> ''), '') \
      || COALESCE(char(10) || (SELECT b.comment FROM object_ext_bookmark b \
                               WHERE b.object_id = o.id AND TRIM(b.comment) <> ''), '')";
 
@@ -913,6 +927,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
     // not silently disable suggestions, so `unwrap_or(true)`.
     let suggest_for_filed =
         crate::vault::read_config(app).is_none_or(|c| c.suggest_tags_for_filed);
+    // v0.31.3: read the same way the drain reads it (`jobs::drain`'s preview phase), so
+    // "a preview is still coming" means exactly what the drain will do with it.
+    let previews_on = crate::vault::read_config(app).is_some_and(|c| c.fetch_link_previews);
 
     // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
     // each candidate's Collection context.
@@ -967,6 +984,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
             Box::new(config::TAG_SPARSE_THRESHOLD),
             Box::new(i64::from(suggest_for_filed)),
+            Box::new(i64::from(previews_on)),
         ];
         match scope {
             Some(cid) => {
@@ -2452,12 +2470,19 @@ mod tests {
 
     /// Runs the real eligibility predicate — `TAG_CANDIDATE_FROM_WHERE` is shared with
     /// `suggest_tags_pass_scoped`, so this cannot drift from what Sync actually asks.
-    /// `suggest_for_filed` is bound to 1 (the global switch on, its default).
+    /// `suggest_for_filed` is bound to 1 (the global switch on, its default), and link
+    /// previews to on.
     fn tag_candidate_ids(conn: &Connection) -> Vec<String> {
+        tag_candidate_ids_with(conn, true)
+    }
+
+    fn tag_candidate_ids_with(conn: &Connection, previews_on: bool) -> Vec<String> {
         let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}");
         let mut stmt = conn.prepare(&sql).unwrap();
         let out = stmt
-            .query_map(params![config::TAG_SPARSE_THRESHOLD, 1i64], |r| r.get::<_, String>(0))
+            .query_map(params![config::TAG_SPARSE_THRESHOLD, 1i64, i64::from(previews_on)], |r| {
+                r.get::<_, String>(0)
+            })
             .unwrap()
             .filter_map(|r| r.ok())
             .collect();
@@ -2556,7 +2581,7 @@ mod tests {
             .prepare(&sql)
             .unwrap()
             .query_map(
-                params![config::TAG_SPARSE_THRESHOLD, 1i64, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
+                params![config::TAG_SPARSE_THRESHOLD, 1i64, 1i64, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
                 |r| r.get::<_, String>(0),
             )
             .unwrap()
@@ -2566,7 +2591,9 @@ mod tests {
         assert!(batch.contains(&memo), "the phone draft fell outside the capped batch");
     }
 
-    /// An embedded bookmark with no user title, storing `url` as its content.
+    /// An embedded bookmark with no user title, storing `url` as its content, whose
+    /// link preview has already run (and found nothing). Creating a bookmark queues that
+    /// preview, and since v0.31.3 a bookmark waits for it before it can be tagged.
     fn bookmark(v: &TestVault, url: &str) -> String {
         use crate::test_support::{embedding_vec, seed_embedding};
         let id = make_object(&v.conn, "bookmark", "");
@@ -2574,6 +2601,12 @@ mod tests {
             .execute("UPDATE objects SET title = NULL, content = ?1 WHERE id = ?2", params![url, id])
             .unwrap();
         seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'done' WHERE object_id = ?1 AND job_type = 'fetch_link_preview'",
+                [&id],
+            )
+            .unwrap();
         id
     }
 
@@ -2630,6 +2663,82 @@ mod tests {
         };
         assert_eq!(body(&id), "https://example.com/b\nideas for the pitch deck");
         assert_eq!(body(&plain), "https://example.com/c", "no comment row adds nothing");
+    }
+
+    /// v0.31.3: a Sync pressed while a bookmark's preview is still queued or running
+    /// leaves it for the next Sync, instead of tagging it from whatever the preview had
+    /// fetched so far. Only while previews are switched on: with them off the job never
+    /// runs, and the bookmark is judged on what it has.
+    #[test]
+    fn v0_31_3_a_bookmark_waits_for_its_preview() {
+        let v = TestVault::new();
+        let named = bookmark(&v, "https://example.com/named");
+        v.conn.execute("UPDATE objects SET title = 'Reading list' WHERE id = ?1", [&named]).unwrap();
+        // Creating the bookmark queued its preview; `bookmark()` marked it done.
+        let jobs: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'fetch_link_preview'",
+                [&named],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 1, "a new bookmark queues its preview");
+        let status = |s: &str| {
+            v.conn
+                .execute(
+                    "UPDATE sync_jobs SET status = ?1 WHERE object_id = ?2 AND job_type = 'fetch_link_preview'",
+                    params![s, named],
+                )
+                .unwrap();
+        };
+
+        for (s, waits) in [("pending", true), ("running", true), ("failed", false), ("done", false)] {
+            status(s);
+            assert_eq!(
+                !tag_candidate_ids_with(&v.conn, true).contains(&named),
+                waits,
+                "preview job {s}, previews on"
+            );
+            assert!(tag_candidate_ids_with(&v.conn, false).contains(&named), "preview job {s}, previews off");
+        }
+    }
+
+    /// v0.31.3: the page's own description is something to tag from, like a name or a
+    /// comment; and the model reads it, before the comment.
+    #[test]
+    fn v0_31_3_a_page_description_counts_and_is_read() {
+        let v = TestVault::new();
+        let described = bookmark(&v, "https://example.com/talk");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description, comment) \
+                 VALUES (?1, 'A talk on spaced repetition.', NULL)",
+                [&described],
+            )
+            .unwrap();
+        let blank = bookmark(&v, "https://example.com/blank-desc");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description) VALUES (?1, '   ')",
+                [&blank],
+            )
+            .unwrap();
+
+        let ids = tag_candidate_ids(&v.conn);
+        assert!(ids.contains(&described), "a description alone makes a bookmark taggable");
+        assert!(!ids.contains(&blank), "a blank description is not one");
+
+        v.conn
+            .execute("UPDATE object_ext_bookmark SET comment = 'for the study group' WHERE object_id = ?1", [&described])
+            .unwrap();
+        let body: String = v
+            .conn
+            .query_row(&format!("SELECT {TAG_CANDIDATE_BODY} FROM objects o WHERE o.id = ?1"), [&described], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(body, "https://example.com/talk\nA talk on spaced repetition.\nfor the study group");
     }
 
     #[test]

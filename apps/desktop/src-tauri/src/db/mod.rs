@@ -46,6 +46,7 @@ const MIGRATION_0015: &str = include_str!("migrations/0015_devices.sql");
 const MIGRATION_0016: &str = include_str!("migrations/0016_box_layout_lock.sql");
 const MIGRATION_0017: &str = include_str!("migrations/0017_device_sync_report.sql");
 const MIGRATION_0018: &str = include_str!("migrations/0018_transcribe_job.sql");
+const MIGRATION_0019: &str = include_str!("migrations/0019_bookmark_page_description.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -67,10 +68,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (16, MIGRATION_0016),
     (17, MIGRATION_0017),
     (18, MIGRATION_0018),
+    (19, MIGRATION_0019),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 18;
+pub(crate) const LATEST_VERSION: i64 = 19;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -669,6 +671,13 @@ mod tests {
         conn.query_row("SELECT count(*) FROM objects", [], |r| r.get::<_, i64>(0)).unwrap();
         // v0.18.2: migration 0008's extension table
         conn.query_row("SELECT count(*) FROM object_ext_bookmark", [], |r| r.get::<_, i64>(0)).unwrap();
+        // v0.31.3: migration 0019's page description beside the comment
+        conn.query_row(
+            "SELECT count(*) FROM object_ext_bookmark WHERE page_description IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
         // v0.19: migration 0009's layout-ownership flag
         conn.query_row("SELECT count(*) FROM objects WHERE box_placed = 0", [], |r| r.get::<_, i64>(0))
             .unwrap();
