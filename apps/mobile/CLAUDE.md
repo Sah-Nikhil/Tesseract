@@ -149,6 +149,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `lib/memo-bubble.ts`.
 - **The wake lock must always be released:** a 2-hour limit, release in `onDestroy`, and
   `stopPipelineService()` in the queue's `finally`. The service is `START_NOT_STICKY`.
+- **Every queue step runs under a deadline** (`withDeadline(work(), stepDeadlineMs(…))`,
+  v0.31.1). A native model promise can fail to settle (whisper.rn drops one silently in its
+  shutdown paths), and without a deadline that parked the drain with the service up for
+  80+ min. A timed-out step ends the drain rather than moving on, so two models are never
+  loaded at once. Keep every deadline under the wake lock's 2 hours.
 - **The service is declared twice** — in the committed `android/` manifest and in
   `plugins/withPipelineService.ts` — and a test keeps them equal.
 - **A failed step saves its reason** in `pipeline_error`. Only success clears it — not
@@ -157,6 +162,23 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **The queue order is written twice**, in SQL (`PIPELINE_ORDER`) and in JS (`sortQueue`).
   Keep them equal. Dragging is hand-built on `Gesture.Pan`; "Move to top/bottom" in the row
   menu is the non-drag option.
+- **Whisper's window follows the memo's length** (v0.31.2, `ai/whisperWindow.ts`): fixed sizes
+  (512 up to 9 s, 768 up to 14 s, else full), never "length × 50 + padding", which repeated
+  and garbled sentences in testing. `audioCtx` exists only through
+  `patches/whisper.rn@0.7.4.patch`, registered in the **root** `package.json`; upgrading
+  whisper.rn means re-making that patch for the new version, or the option is silently ignored.
+  Measurements: `docs/research/WHISPER_WINDOW_RESEARCH.md`.
+
+## Small rules from the 2026-09-29 phone run (v0.31.1)
+
+- **Errors the user must see are toasts** (`lib/toast.ts`), never a line inside a layout row.
+- **One failed transport walk is believed for 10 s** (`lib/reachability.ts`). Without it an
+  offline sync walked Tailscale, LAN and mDNS once per request (~90 s of "Syncing…").
+- **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
+  on both sides of a 7 dp gap put one dot's target over the other's centre.
+- **A list of media never prepares players up front** (`ui/audio-player.tsx` loads on Play).
+- **Any library foreground service is ours to stop.** audio-studio leaves its service up when
+  `showNotification` is off; `stopRecordingService` stops it after a recording.
 
 ## Share target (v0.31, ADR-0048)
 

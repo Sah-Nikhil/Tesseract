@@ -683,6 +683,13 @@ The QR now encodes `{ tsAddr, lanAddr, port, vaultId, code }` — a **Pairing Co
 
 **v0.27 amendment (ADR-0042) — the phone reports its own sync state, and the desktop asks it nothing.** `devices.last_seen_at` witnesses that a phone *spoke*, never what it said, and it cannot see the phone's push queue at all — so the desktop could not answer "is my phone synced?" and had no channel through which to ask for one. Both are fixed by the two routes above: the phone volunteers `{ pendingObjects, pendingAttachments, status }` on every run, and holds a long-poll open while its app is foregrounded. The held request is what "connected" means, and the honest limit is that **a desktop-initiated sync only works while the phone's app is open** — Android suspends the JS thread otherwise, so `request_device_sync` refuses rather than pretending.
 
+**v0.31.1 amendment — what the two pending counts count.** `pendingAttachments` is file
+binaries waiting to upload. `pendingObjects` is Object rows waiting to upload **that have no
+file of their own still waiting**: a photo or memo captured offline is one pending item (its
+file), not two. Before this the phone counted it in both, so the desktop's sum and the phone's
+sync sheet were each one too high per photo or memo. Same fields, no schema or route change
+(`apps/mobile/src/db/pendingSql.ts`).
+
 **A 401 on any other endpoint is terminal, not transient.** It means this device's token is no longer live (revoked, or minted before v0.21), and the client must clear its stored pairing and send the user to re-pair rather than retry — mobile's `probeHealth` distinguishes it from unreachable for exactly this reason (ADR-0032 D13).
 
 The transport is still plain HTTP and the LAN fallback is still unencrypted; `allowLanFallback` (default **false** since v0.24.11; it was true when this line was written) makes that exposure visible and stoppable, and turning it off binds the Tailscale address alone so the port is not present on the LAN at all. Encrypting it is **ADR-0033 / v0.22**.

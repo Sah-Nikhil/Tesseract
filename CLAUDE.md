@@ -19,9 +19,10 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-29: newest phase **v0.31.1** (fixes from the v0.31 test run; desktop checked
-  live, phone half mostly checked on a test APK), after **v0.31** (share to Tesseract; built, run paired
-  on a test phone);
+- As of 2026-09-29: newest phase **v0.31.2** (the phone's Whisper encodes a shorter window for
+  memos up to 14 s; whisper.rn 0.7.4 plus a patch; built, not yet on a phone), after
+  **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
+  on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
   newest release **0.14.2** (built locally, not
   tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
   over billing. Newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
@@ -56,6 +57,9 @@ of truth.
     desktop (`user_test.md` § v0.31.1), 6 of 7 phone fixes on a test APK (`mobile_test.md`
     § v0.31.1). The tray, native tooltips, the Windows theme and pairing a second device were
     then checked with the real mouse and keyboard (`user_test.md` § "Run log, 2026-09-29").
+    A second phone run the same day (85 `mobile_test.md` boxes, 63 passed) found ~10 more;
+    two are fixed in code but not yet on a phone (the queue's step deadline, the sync
+    sheet's double count), the rest are open in `KNOWN_ISSUES.md`.
     Still unchecked: the installer, login items, a phone scanning a fresh pairing code.
   - v0.30.2 and v0.30.3 were checked on test builds of both apps earlier.
   - v0.30.11 (backup sees a USB SSD) was checked by calling the Rust directly on the user's
@@ -79,7 +83,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
-| `docs/research/` | five dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`) | decide nothing; an ADR wins |
+| `docs/research/` | six dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`) | decide nothing; an ADR wins |
 
 - `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
   Sync, Insights, …) and the words to avoid. Use them exactly.
@@ -150,7 +154,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-29: **1095 tests** (498 Rust, 250 bun, 347 jest), all passing. One known
+- Size on 2026-09-29: **1154 tests** (512 Rust, 270 bun, 372 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
@@ -160,7 +164,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - **Some rules are checked by tests that scan whole folders** (`scripts/lib/*.test.ts`): no
   `className` on third-party mobile components, no `window.confirm`/`alert`/`prompt` or dialog-plugin
   message box in the desktop app, the Android service manifest matching its plugin, the same Whisper model on
-  both apps, and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
+  both apps, the whisper.rn patch registered for the exact pinned version (v0.31.2), and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
   v0.30.5). A rule written only in a CLAUDE.md gets broken; prefer a test like these.
 - **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 41 desktop
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes

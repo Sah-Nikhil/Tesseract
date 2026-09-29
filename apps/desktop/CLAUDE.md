@@ -66,6 +66,9 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 
 - **Every control is a `SettingRow` inside a `SettingsGroup`** (`components/settings-ui.tsx`):
   label and at most one line of hint on the left, control on the right.
+- **A field that saves on a button uses `ApplyButton`** (v0.31.1): the field holds the saved
+  value (draft `null` until typed into), and Apply stays hidden until `draftChanged` says the
+  value differs. A disabled Apply beside an untouched field reads as a broken setting.
 - No page descriptions (only Keyboard has one line). A hint is one line; anything longer
   belongs in an ADR. Every pane renders `PageHeader`.
 - Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
@@ -118,6 +121,9 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   free spot to the view centre; every create path on a canvas must use it. Anywhere else,
   `defaultSpot()` asks Rust (`next_spawn_spot`) for a spot under the existing content. The
   spiral is written twice (`lib/spawn.ts` and `commands/canvas.rs`) — change both together.
+  A new **box** goes through `freeBoxSpot` (v0.31.1), which keeps it clear of every box
+  and card; the card spiral ignores boxes, and a box dropped inside another box's frame
+  files cards into the wrong one.
 
 ## Collection boxes
 
@@ -158,6 +164,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **Quick Open is about access, never about Sync.** A shelf drag carries
   `application/x-tesseract-collection-id`, never the Object drag type, so reordering the shelf
   can't file anything. A Collection card opens on one click.
+- **The Tags tab folds small tags** (used by `SMALL_TAG_MAX` = 3 Objects or fewer) into a
+  "Less used ›" section header below the rest, like t3code's "Recents" (`lib/tagGroups.ts`,
+  `.tag-section-toggle` in `folders.css`, v0.31.1). Never while
+  searching, never when every tag is small, never for fewer than 3. Open/shut is a
+  localStorage convenience.
 - **Image rows show thumbnails** only if the backend attached them. The three queries feeding
   that screen (`useCollectionMembers`, `useTagMembers`, `useTimeline`) all must.
   `thumbnailPath` is images only; don't swap in `attachmentPath`, which can be a PDF.

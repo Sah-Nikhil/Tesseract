@@ -50,6 +50,13 @@ Nothing in the next sections is worth starting before some of this is done.
   tag rebuild (`user_test.md` § "Run log, 2026-09-29"). Two more bugs found and fixed:
   Quit left `llama-server` running, and Retry failed broke once a job had failed twice.
   **Still open on the phone:** a fresh pairing (the phone pairs by camera only).
+- **2026-09-29, second phone run** (a subagent over ADB): 85 `mobile_test.md` boxes, 63
+  passed, 16 partial, 3 failed. Two failures fixed in code (queue step deadline, sync sheet
+  double count; unticked in `mobile_test.md` § v0.31.1 until a new test APK). Seven more
+  open in `KNOWN_ISSUES.md` (low-memory kill, dot hit-slop, offline dot, retry reason, stale
+  notification count, Timeline's 100-row presets, an 8-minute draft). Not reached: the lock
+  test, v0.24.4–v0.24.6 splash, v0.24.8, v0.24.12, most of v0.24, v0.25 semantic search,
+  v0.18.x, v0.20.x, Notes, Browse, Trash.
 
 **Never checked** (as of 2026-09-25; the 2026-09-28 run above covers part of this):
 

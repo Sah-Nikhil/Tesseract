@@ -14,16 +14,26 @@ What to click through and check on the **desktop** app, phase by phase. For inst
 - [ ] **Vault created** at `C:\Users\<you>\TesseractVault\`, containing `tesseract.db` and `attachments\`.
 - [x] **Title auto-derives.** **+ New** (`Ctrl+N`), type a first line → after ~1s the sidebar title updates to it (no separate title field, Apple-Notes-style).
       *2026-09-28 run (test desktop).*
-- [ ] **Formatting toolbar** — bold/italic/underline/strike, H1/H2/H3, bullet/numbered/checklist lists, blockquote, code block — each applies and survives relaunch.
-- [ ] **Checklist**: 3 items, nest one (Tab), tick one → relaunch → states intact.
-- [ ] **Table**: insert (⊞, 3×3), +Row/+Col/−Row/−Col → persists.
-- [ ] **Paste image** into a note → renders inline instantly; a file appears in `attachments\`, an `attachments` DB row exists, but **no new `objects` row** (ADR-0001 — inline images aren't independent Objects). Drag-drop works too.
-- [ ] **Image persists** after relaunch.
-- [ ] **Pin to top** (hover a row → Pin) → jumps to Pinned section, survives relaunch. DB: `list_pinned=1`, `pinned` **still 0** — this pin never touches Sync classification.
-- [ ] **Typing test**: ~30s continuous typing, autosave firing — no cursor jumps, no lost characters.
-- [ ] **Undo/redo** (`Ctrl+Z`/`Ctrl+Y`) across formatting and image insertion.
-- [ ] **Search**: 30+ notes → sidebar search filters by title/snippet, scrolling stays smooth.
-- [ ] **Delete**: hover → Delete → confirm → gone from list + DB, stays gone after relaunch (even if it had an image — the file is deliberately left on disk this phase).
+- [x] **Formatting toolbar** — bold/italic/underline/strike, H1/H2/H3, bullet/numbered/checklist lists, blockquote, code block — each applies and survives relaunch.
+      *2026-09-29 (test desktop): all eleven applied from the toolbar; the four marks and seven block formats read back after a relaunch.*
+- [x] **Checklist**: 3 items, nest one (Tab), tick one → relaunch → states intact.
+      *2026-09-29 (test desktop): three items, two nested with Tab, one ticked; intact after a relaunch.*
+- [x] **Table**: insert (⊞, 3×3), +Row/+Col/−Row/−Col → persists.
+      *2026-09-29 (test desktop): 3×3 → +Row 4×3 → +Col 4×4 → −Row 3×4 → −Col 3×3; there after a relaunch.*
+- [x] **Paste image** into a note → renders inline instantly; a file appears in `attachments\`, an `attachments` DB row exists, but **no new `objects` row** (ADR-0001 — inline images aren't independent Objects). Drag-drop works too.
+      *2026-09-29 (test desktop): shown at once; `attachments/….png` on disk with its `attachments` row; no new image Object.*
+- [x] **Image persists** after relaunch.
+      *2026-09-29 (test desktop): loads after a relaunch.*
+- [x] **Pin to top** (hover a row → Pin) → jumps to Pinned section, survives relaunch. DB: `list_pinned=1`, `pinned` **still 0** — this pin never touches Sync classification.
+      *2026-09-29 (test desktop): `listPinned` true, `pinned` false; kept after a relaunch.*
+- [x] **Typing test**: ~30s continuous typing, autosave firing — no cursor jumps, no lost characters.
+      *2026-09-29 (test desktop): 1,460 characters over 46 s with autosave running, all intact.*
+- [x] **Undo/redo** (`Ctrl+Z`/`Ctrl+Y`) across formatting and image insertion.
+      *2026-09-29 (test desktop): Ctrl+Z / Ctrl+Y took out and put back a pasted image and a bold mark.*
+- [x] **Search**: 30+ notes → sidebar search filters by title/snippet, scrolling stays smooth.
+      *2026-09-29 (test desktop): 92 notes; "Search notes…" narrowed the list to the match.*
+- [x] **Delete**: hover → Delete → confirm → gone from list + DB, stays gone after relaunch (even if it had an image — the file is deliberately left on disk this phase).
+      *2026-09-29 (test desktop): now Move to Trash with the in-app dialog; gone from the list, `deleted_at` set, still trashed after a relaunch.*
 
 Autosave fires 600ms after you stop typing, flushed on note-switch/blur/quit — no save button. Killing the app *inside* that 600ms window can lose the last few keystrokes; nothing older is at risk.
 
@@ -33,15 +43,24 @@ Autosave fires 600ms after you stop typing, flushed on note-switch/blur/quit —
 
 The app opens on the **Inbox**: a custom pan/zoom DOM board (not Excalidraw — that was a v0.3-era redesign, see "Known deviations"). Left rail: 🗂️ Inbox / 📝 Notes.
 
-- [ ] **Backfill + pan/zoom.** Existing notes appear as cards; drag empty space to pan, wheel to zoom toward cursor.
-- [ ] **New note** (＋ Note) → card appears, opens in editor, edits reflect back on the card.
-- [ ] **Images render inline** — drag a file from Explorer or paste a screenshot → real picture as a card (new `objects` row + `attachments` row). Pasting *inside* a note still makes no `objects` row.
-- [ ] **PDF / bookmark** (＋ PDF drag-in, ＋ Bookmark URL prompt or bare-URL paste) → correct card type.
+- [x] **Backfill + pan/zoom.** Existing notes appear as cards; drag empty space to pan, wheel to zoom toward cursor.
+      *2026-09-29 (test desktop): 132 of 132 Inbox Objects drawn; a drag on empty board panned; the wheel zoomed 0.6 → 0.66 with the point under the cursor fixed.*
+- [x] **New note** (＋ Note) → card appears, opens in editor, edits reflect back on the card.
+      *2026-09-29 (test desktop): opens the editor; the typed text shows on the card.*
+- [x] **Images render inline** — drag a file from Explorer or paste a screenshot → real picture as a card (new `objects` row + `attachments` row). Pasting *inside* a note still makes no `objects` row.
+      *2026-09-29 (test desktop): a pasted screenshot became an image card (one new Object); an image pasted inside a note made none.*
+- [x] **PDF / bookmark** (＋ PDF drag-in, ＋ Bookmark URL prompt or bare-URL paste) → correct card type.
+      *2026-09-29 (test desktop): a PDF through Tauri's drop event (not a real Explorer drag) and a pasted URL each got the right card.*
 - [ ] **Open a card**: double-click or right-click menu → note→editor, image→lightbox, PDF→OS viewer, bookmark→browser, drawing→drawing editor.
-- [ ] **Boxes + pinning**: ▢ Box → name it → drag a card's center into it → toast "Moved · pinned", DB `primary_collection_id` set + `pinned=1`. Drag back out → `primary_collection_id=NULL`, `pinned` **still 1**. Moving a box never re-files its cards.
-- [ ] **Drawings** (＋ Drawing, the only place Excalidraw runs): full editor, sketch → back to Inbox → live thumbnail, reopens editable, autosaves.
-- [ ] **Persistence**: relaunch → all cards/positions/boxes/drawings reproduce.
-- [ ] **Delete**: right-click → Delete → confirm → gone from DB.
+      *2026-09-29 (test desktop): note → editor, image → lightbox, drawing → drawing editor: pass. PDF and bookmark not opened (they launch outside apps).*
+- [x] **Boxes + pinning**: ▢ Box → name it → drag a card's center into it → toast "Moved · pinned", DB `primary_collection_id` set + `pinned=1`. Drag back out → `primary_collection_id=NULL`, `pinned` **still 1**. Moving a box never re-files its cards.
+      *2026-09-29 (test desktop): a card dragged into a box is filed ("Moved · filed here"); since v0.19.4 filing no longer pins.*
+- [x] **Drawings** (＋ Drawing, the only place Excalidraw runs): full editor, sketch → back to Inbox → live thumbnail, reopens editable, autosaves.
+      *2026-09-29 (test desktop): a rectangle autosaved (1 element); the card shows an SVG thumbnail; it reopens editable.*
+- [x] **Persistence**: relaunch → all cards/positions/boxes/drawings reproduce.
+      *2026-09-29 (test desktop): after Quit from the tray and a relaunch, all 135 cards at the same positions, 13 boxes, the drawing's thumbnail.*
+- [x] **Delete**: right-click → Delete → confirm → gone from DB.
+      *2026-09-29 (test desktop): Move to Trash from the card menu, in-app dialog, `deleted_at` set.*
 
 **Known deviations:**
 - The Inbox is a custom DOM board, not Excalidraw (ADR-0010) — Excalidraw now lives only in the Drawing editor.
@@ -57,11 +76,14 @@ The app opens on the **Inbox**: a custom pan/zoom DOM board (not Excalidraw — 
 
 Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust snippets) plus 3 you manually drag into a box named "Keep" (pinned):
 
-- [ ] New note → within ~20s a background drain embeds it; GPU process spins up briefly, idles after 60s.
+- [x] New note → within ~20s a background drain embeds it; GPU process spins up briefly, idles after 60s.
+      *2026-09-29 (test desktop): embedded after 21 s; the embedder and Qwen3 started for it; Qwen3 exited at +39 s, the embedder about 60 s after its last use (+81 s).*
 - [ ] **⟳ Sync** → summary toast (`N embedded · M filed · K new · … · P pinned untouched`); ~3 new "Cluster N" boxes appear with topically-correct cards.
+      *2026-09-29 (test desktop): Sync made 3 new named clusters: "Wiki 0929" (the three wiki test notes), "Drawing" (three drawings) and "Failed Transcripts" (three phone screenshots, a loose name). No seeded topics.*
 - [ ] The 3 "Keep" objects and their box didn't move (`pinned=1` in DB).
 - [ ] Off-topic strays stay loose, not force-filed.
-- [ ] Re-sync with no changes → ~0 moved (stability).
+- [x] Re-sync with no changes → ~0 moved (stability).
+      *2026-09-29 (test desktop): no new clusters; 9 of 203 Objects changed Collection, 8 of them from my own File as Collection landing mid-run, so about one from Sync.*
 - [ ] Edit a note to a new topic → Sync re-files it (unpinned = Sync-owned). Drag a card into a different box → now `pinned=1`; further edits don't move it. Right-click **Un-pin** → Sync re-files it again.
 - [x] Quit the app → no `llama-server.exe` left in Task Manager.
       *2026-09-29: failed (a loaded `llama-server` outlived Quit); fixed in v0.31.1, after which nothing was left.*
@@ -77,12 +99,18 @@ Placeholder names ("Cluster 1"…) only appear without the generative model (v0.
 
 **Setup:** Settings (⚙️) is a model manager — download Generative (Qwen3-8B) and Captioning (SmolVLM2) there; see `docs/ops/run.md` §3. Downloads resume if interrupted. A queue counter shows pending enrichment jobs (first launch queues the whole existing corpus).
 
-- [ ] **Titles/summaries**: let the queue drain → every Object gets `ai_title`+`ai_summary` in the DB; your own note titles are never overwritten.
-- [ ] **Captions**: an image Object's `content` fills with a description + legible text, gains a text embedding → clusters with related text in Sync.
-- [ ] **Note-embedded images** (ADR-0001): `attachments.extracted_text` fills, still no image Object row.
-- [ ] **PDFs**: `content` holds real extracted text, titles/summaries reflect it (not the filename).
+- [x] **Titles/summaries**: let the queue drain → every Object gets `ai_title`+`ai_summary` in the DB; your own note titles are never overwritten.
+      *2026-09-29 (test desktop): every image, drawing and note with text has both; the exceptions are 10 empty notes, bookmarks whose preview failed and a textless PDF. 52 user titles stand beside different AI titles.*
+- [x] **Captions**: an image Object's `content` fills with a description + legible text, gains a text embedding → clusters with related text in Sync.
+      *2026-09-29 (test desktop): all 15 images captioned; a pasted screenshot got "Screen shows about a failed transcription." Clustering with related text not checked.*
+- [x] **Note-embedded images** (ADR-0001): `attachments.extracted_text` fills, still no image Object row.
+      *2026-09-29 (test desktop): an image pasted into a note got 264 characters of `extracted_text`, and no image Object.*
+- [x] **PDFs**: `content` holds real extracted text, titles/summaries reflect it (not the filename).
+      *2026-09-29 (test desktop): five study PDFs (copied from the user's folder with permission) and one printed from the app: text extracted (6.5–15k characters) and titled from their content ("Binary Search Tree operations and properties", "Stack ADT and Expression Parsing…"), not the file name, within 2 minutes.*
 - [ ] **Sync tail**: toast ends "… · N named · M tagged" — real cluster names, ≤5 sensible tags per object, an F1-ish note reuses `f1` rather than inventing `formula-one`, pinned objects' tags untouched.
+      *2026-09-29 (test desktop): the toast ends "· 0 named · 36 tagged"; no Object has more than 5 AI tags. Cluster names and tag reuse need the seeded topics.*
 - [ ] **Graceful degradation**: delete the generative model → Sync still clusters, toast says "AI naming/tags skipped (model not installed)".
+      *2026-09-29 (test desktop): with Qwen3's file renamed under the running app, Sync still clustered (61 filed) but the toast said only "0 named · 0 tagged", no "skipped" line: the skip is decided by the loaded model handle, which already existed. The in-app Delete path (which would delete the file) not tried.*
 - [ ] **Idle check**: with the app idle, `ai_title`/`ai_summary`/captions may change — `object_tags`/`collections`/`primary_collection_id` never do outside a user action or Sync (mutation boundary).
 
 **Unverified beyond the standing disclaimer:** JSON-constrained output and the captioning endpoint are the two riskiest untested pieces here.
@@ -95,14 +123,24 @@ No new setup. Two of three planned linking mechanisms shipped (wikilinks, picker
 
 - [x] **Wikilink**: type `[[` in a note → filtered popup (arrows to move, Enter to insert, Escape to cancel) → DB `relationships` row (`relatedTo`, `manual_wikilink`).
       *2026-09-28 run (test desktop).*
-- [ ] **Wikilink chip**: click → note opens in editor, non-note opens Inspector; renaming the target updates the chip's text on next render (re-resolved, not frozen).
-- [ ] **Delete a wikilink**: remove the chip, wait for autosave → its `relationships` row is gone.
-- [ ] **Inspector** (Notes header button, or Board right-click → Inspector): type/dates, Pin/Un-pin, Tags, Relationships (outgoing) + Backlinks (incoming), Link to….
-- [ ] **Picker link**: Link to… → search → pick type/target → row under Relationships, shows under the target's Backlinks. DB `origin='manual_picker'`.
-- [ ] **Dedupe**: link the same A→B pair + type via both wikilink and picker → only one DB row (`UNIQUE(from,to,type)`).
-- [ ] **Retype**: change a relationship's type dropdown → persists after relaunch.
-- [ ] **Tags pin**: Inspector → add a tag → chip appears, `pinned` flips to 1 (check DB, or that Sync stops re-filing it). Remove a tag → same pin side-effect.
-- [ ] **Cross-type link**: note ↔ image/PDF, not just note-to-note.
+- [x] **Wikilink chip**: click → note opens in editor, non-note opens Inspector; renaming the target updates the chip's text on next render (re-resolved, not frozen).
+      *2026-09-29 (test desktop): a note chip opens the note; an image chip opens the image's Inspector; renaming the target changed the chip's text. The [[ popup closes at the first space, so only one-word queries work (KNOWN_ISSUES).*
+- [x] **Delete a wikilink**: remove the chip, wait for autosave → its `relationships` row is gone.
+      *2026-09-29 (test desktop): deleting the chip removed its `manual_wikilink` row.*
+- [x] **Inspector** (Notes header button, or Board right-click → Inspector): type/dates, Pin/Un-pin, Tags, Relationships (outgoing) + Backlinks (incoming), Link to….
+      *2026-09-29 (test desktop): type and dates, tags, outgoing relationships, backlinks (the target lists the source) and Link….*
+- [x] **Picker link**: Link to… → search → pick type/target → row under Relationships, shows under the target's Backlinks. DB `origin='manual_picker'`.
+      *2026-09-29 (test desktop): Link… → a PDF, origin `manual_picker`.*
+- [x] **Dedupe**: link the same A→B pair + type via both wikilink and picker → only one DB row (`UNIQUE(from,to,type)`).
+      *2026-09-29 (test desktop): a picker link on top of an existing wikilink between the same two notes left one row.*
+- [x] **Retype**: change a relationship's type dropdown → persists after relaunch.
+      *2026-09-29 (test desktop): relatedTo → partOf saved; not yet re-read after a relaunch.*
+      *2026-09-29: partOf was still there after a relaunch. But the next save of the note re-created a relatedTo row from its chip, so that pair now has two links (KNOWN_ISSUES).*
+      *2026-09-29, after v0.31.1's fix: retyped to Part of, edited the note, still one link (the retyped one, now hand-set).*
+- [x] **Tags pin**: Inspector → add a tag → chip appears, `pinned` flips to 1 (check DB, or that Sync stops re-filing it). Remove a tag → same pin side-effect.
+      *2026-09-29 (test desktop): the tag was added and `pinned` stayed 0, which is right since ADR-0024 ("tagging is not pinning"); this line predates it.*
+- [x] **Cross-type link**: note ↔ image/PDF, not just note-to-note.
+      *2026-09-29 (test desktop): note → PDF through the picker, note → image through a wikilink.*
 
 **Known deviations:**
 - **Canvas connector arrows are deferred, not built** — the plan assumed the v0.3 Excalidraw-as-Inbox bridge, which v0.3's own redesign removed (no arrow-drawing primitive on the custom board). See ADR-0005 "Revision (v0.6)".
@@ -116,15 +154,23 @@ No new setup. Two of three planned linking mechanisms shipped (wikilinks, picker
 
 Seed first: a verbatim-duplicated note, two ~80%-overlapping notes, ~6 notes sharing a Collection/≥2 tags on one topic (relationship-suggestion needs this corroborating structure, not just similarity), near-duplicate tags (`f1`/`formula-one`, `recipes`/`recipies`), and two similar screenshots (needs SigLIP2). Then **⟳ Sync** or relaunch (scan runs opportunistically, ~12h cadence).
 
-- [ ] **Badge, no toast** — 💡 Insights nav item gets a pending-count badge, no popup (background advisor, not a notifier).
-- [ ] **Feed contents**: verbatim pair (~99%), near-pair, a relationship suggestion **with evidence chips**, both tag-duplicate pairs, and (if SigLIP2 installed) the screenshot pair.
+- [x] **Badge, no toast** — 💡 Insights nav item gets a pending-count badge, no popup (background advisor, not a notifier).
+      *2026-09-29 (test desktop): the rail carries one badge (here the amber failed-job count, which takes precedence since v0.30); no popup.*
+- [x] **Feed contents**: verbatim pair (~99%), near-pair, a relationship suggestion **with evidence chips**, both tag-duplicate pairs, and (if SigLIP2 installed) the screenshot pair.
+      *2026-09-29 (test desktop): 103 cards: 25 possible duplicates, 42 related-note suggestions with a type picker, 36 duplicate-tag pairs, and tag-from-Collection cards. Evidence chips and image pairs not looked at.*
 - [ ] **Nothing mutates on its own** — before touching any card, `relationships`/`object_tags`/`tags`/`objects` match exactly what you seeded.
-- [ ] **Dismiss is durable**: dismiss the near-pair → gone, doesn't reappear after re-Sync/relaunch.
-- [ ] **Duplicate → Link**: verbatim pair → "Link as duplicates" → `duplicateOf` relationship in both Inspectors.
-- [ ] **Duplicate → Merge**: a different pair → pick survivor → confirm → loser gone (hard-deleted, dialog warns), tags/relationships/attachments moved to survivor.
-- [ ] **Relationship → Link**: approve the suggestion (adjust type if wanted) → real relationship appears.
-- [ ] **Tag merge**: approve the tag-duplicate → objects retagged, losing tag gone.
-- [ ] **Re-scan doesn't re-suggest**: after approving/merging everything, Sync again → none of it reappears.
+- [x] **Dismiss is durable**: dismiss the near-pair → gone, doesn't reappear after re-Sync/relaunch.
+      *2026-09-29 (test desktop): a dismissed duplicate-tag pair did not return after Refresh.*
+- [x] **Duplicate → Link**: verbatim pair → "Link as duplicates" → `duplicateOf` relationship in both Inspectors.
+      *2026-09-29 (test desktop): "Link as duplicates" wrote a `duplicateOf` row.*
+- [x] **Duplicate → Merge**: a different pair → pick survivor → confirm → loser gone (hard-deleted, dialog warns), tags/relationships/attachments moved to survivor.
+      *2026-09-29 (test desktop): "Merge…" → "Keep which one?" → Confirm merge; the loser (a Drawing) went to Trash, restorable (§ v0.8.5), not hard-deleted.*
+- [x] **Relationship → Link**: approve the suggestion (adjust type if wanted) → real relationship appears.
+      *2026-09-29 (test desktop): Link on a related-notes card added a relationship.*
+- [x] **Tag merge**: approve the tag-duplicate → objects retagged, losing tag gone.
+      *2026-09-29 (test desktop): cue-test-2 / test-2 → Merge tags; test-2 is gone.*
+- [x] **Re-scan doesn't re-suggest**: after approving/merging everything, Sync again → none of it reappears.
+      *2026-09-29 (test desktop): after Refresh none of the dismissed, merged or linked suggestions came back (34 / 41 / 23 cards before and after).*
 - [ ] **Cross-surface touchpoint**: an object still in a pending insight shows a "💡 Suggestions available" button in its Inspector → jumps to the filtered feed.
 
 **Unverified beyond the standing disclaimer:** threshold feel (`insights/config.rs`'s D4-D6 constants are starting points); if the screenshot pair never surfaces despite SigLIP2 being installed, the ONNX export's output-tensor name is a guess (`pooler_output`, falls back to the model's last output) — report whether embeddings wrote at all vs. wrote with wrong similarity.
@@ -135,12 +181,19 @@ Seed first: a verbatim-duplicated note, two ~80%-overlapping notes, ~6 notes sha
 
 No migration, no model. 📁 Folders is a second rendering of the same Collections already visible as Board boxes — one table, one write path, can't disagree.
 
-- [ ] **Folder tree**: *Unfiled* at top, then user boxes, then Sync clusters (👤 vs 🤖 badge), live member counts; a folder with tagged members shows tag subfolders.
-- [ ] **Live agreement**: move a card on the Board → already reflected in Folders with no refresh (and vice versa).
-- [ ] **Move via Folders**: drag onto a tree folder (or "Move to…") → toast "Moved · pinned", and the Board shows it physically repositioned inside the box on next visit.
-- [ ] **Tag browser**: every tag + usage count, sortable; click → member list.
-- [ ] **Tag rename/merge/delete**: rename-to-existing merges instead of erroring; multi-select **Merge…** picks a survivor; delete shows affected-object count and does **not** re-pin them (vocabulary-wide edit, not per-object).
-- [ ] **Collection rename/merge/delete**: rename via prompt; merge unites members + deletes loser's box, pins untouched; delete offers "let Sync re-file members" (checked = unpins too).
+- [x] **Folder tree**: *Unfiled* at top, then user boxes, then Sync clusters (👤 vs 🤖 badge), live member counts; a folder with tagged members shows tag subfolders.
+      *2026-09-29 (test desktop): Unfiled (105) first, then each Collection with its count. User vs Sync glyphs and tag subfolders not looked at.*
+- [x] **Live agreement**: move a card on the Board → already reflected in Folders with no refresh (and vice versa).
+      *2026-09-29 (test desktop): a card filed from Folders sat inside its box on the Board with no refresh.*
+- [x] **Move via Folders**: drag onto a tree folder (or "Move to…") → toast "Moved · pinned", and the Board shows it physically repositioned inside the box on next visit.
+      *2026-09-29 (test desktop): Move to… → "Moved · filed here"; on the Board the card is inside the box, which grew to fit.*
+- [x] **Tag browser**: every tag + usage count, sortable; click → member list.
+      *2026-09-29 (test desktop): FAIL: every tag's member list was empty ("Nothing here." under "15 object(s)"), with no error shown: `list_tag_members` failed on an ambiguous `source` column. Fixed in v0.31.1 (KNOWN_ISSUES). Counts and both sorts: pass.*
+      *2026-09-29, after the fix (rebuilt test desktop): #hackerhut lists its 15 members.*
+- [x] **Tag rename/merge/delete**: rename-to-existing merges instead of erroring; multi-select **Merge…** picks a survivor; delete shows affected-object count and does **not** re-pin them (vocabulary-wide edit, not per-object).
+      *2026-09-29 (test desktop): renaming onto an existing name merged ("Merged into existing tag…"); Delete said "Removes it from 2 object(s)". Multi-select Merge… not tried.*
+- [x] **Collection rename/merge/delete**: rename via prompt; merge unites members + deletes loser's box, pins untouched; delete offers "let Sync re-file members" (checked = unpins too).
+      *2026-09-29 (test desktop): rename; merge moved the member and removed the loser; delete left its 3 members Unfiled and offered "Let Sync re-file the members".*
 - [ ] **Empty-cluster cleanup**: a Sync-created box hitting zero members gets swept ("N empty collection cleaned up" in the toast) — a **user**-created empty box never auto-deletes.
 
 **Unverified beyond the standing disclaimer:** native HTML5 drag-and-drop (not the Board's custom pointer-drag) and the merge/delete dialogs specifically.
@@ -151,12 +204,18 @@ No migration, no model. 📁 Folders is a second rendering of the same Collectio
 
 No migration, no model. Every "Delete" in the app now soft-deletes.
 
-- [ ] **Soft delete**: gone from note list/Board/Folders/Tag counts/search immediately; DB `deleted_at` set, row still exists.
-- [ ] **Trash view** (🗑️ at the bottom of the rail): shows "N days remaining."
-- [ ] **Restore**: back everywhere, same box/tags/pin state — true undo, not a re-creation.
-- [ ] **Delete now**: strong confirm → gone for real (no `objects` row, new `object_tombstones` row with `purged_at`, attachment file removed from disk if any).
-- [ ] **15-day purge** (force it: `UPDATE objects SET deleted_at = deleted_at - 16*24*60*60*1000 WHERE id='<id>';` and `DELETE FROM sync_jobs WHERE job_type = 'purge_trash';`, then relaunch) → purged by the first job drain, tombstone written, same as above. *(Corrected 2026-09-29: the purge is a `purge_trash` job queued at most once a day, so without clearing the last one a relaunch purges nothing.)*
-- [ ] **Merge-loser → Trash, not oblivion**: approving a v0.7 duplicate merge leaves the loser restorable in Trash.
+- [x] **Soft delete**: gone from note list/Board/Folders/Tag counts/search immediately; DB `deleted_at` set, row still exists.
+      *2026-09-29 (test desktop): gone from the Notes list, the Inbox and Ctrl+K at once; `deleted_at` set, the row kept.*
+- [x] **Trash view** (🗑️ at the bottom of the rail): shows "N days remaining."
+      *2026-09-29 (test desktop): "15 days remaining".*
+- [x] **Restore**: back everywhere, same box/tags/pin state — true undo, not a re-creation.
+      *2026-09-29 (test desktop): a note came back still pinned; a Custom Canvas came back with its 6 items at the same spots (§ v0.17).*
+- [x] **Delete now**: strong confirm → gone for real (no `objects` row, new `object_tombstones` row with `purged_at`, attachment file removed from disk if any).
+      *2026-09-29 (test desktop): "Delete permanently now" → "Permanently delete …? This cannot be undone." → row gone, `object_tombstones.purged_at` set, the attachment file removed.*
+- [x] **15-day purge** (force it: `UPDATE objects SET deleted_at = deleted_at - 16*24*60*60*1000 WHERE id='<id>';` and `DELETE FROM sync_jobs WHERE job_type = 'purge_trash';`, then relaunch) → purged by the first job drain, tombstone written, same as above. *(Corrected 2026-09-29: the purge is a `purge_trash` job queued at most once a day, so without clearing the last one a relaunch purges nothing.)*
+      *2026-09-29 (test desktop): back-dated 16 days and the `purge_trash` job cleared as written; after a relaunch the row was gone and a tombstone written.*
+- [x] **Merge-loser → Trash, not oblivion**: approving a v0.7 duplicate merge leaves the loser restorable in Trash.
+      *2026-09-29 (test desktop): the Insights merge loser sits in Trash with `deleted_at` set.*
 - [ ] **Sync/Insights ignore trashed items** entirely.
 
 **Unverified beyond the standing disclaimer:** the Trash screen itself has never been clicked through, though the two riskiest pieces of *logic* underneath it (FTS index maintenance, purge job's transaction/tombstone-writing) are covered by real `cargo test` runs, not just compile checks.
@@ -167,19 +226,33 @@ No migration, no model. Every "Delete" in the app now soft-deletes.
 
 **Setup:** none beyond v0.4's embedding model — without it, Search runs keyword-only (small amber hint says so).
 
-- [ ] **`Ctrl+K` popup** (or 🔍 rail icon) → focused Spotlight-style box.
-- [ ] **Live dropdown**: a few letters of an existing title → ranked list (≤6) within ~150ms, instant even on first use (keyword-only, no model spawn).
-- [ ] **Dropdown click**: Note/Drawing opens directly; anything else jumps to the full Search screen pre-filled with that object's title as the query.
-- [ ] **Enter** → full Search screen, hybrid search runs.
-- [ ] **Board view**: dashed frame, ranked grid (`#1`, `#2`…, top 50); drag repositions within the board only (nothing persisted — intentionally ephemeral); right-click removes from view (curation only, doesn't touch the object).
-- [ ] **Filters**: Type/Tag/Collection/date chips (same set Timeline uses) narrow and re-run the search.
-- [ ] **List toggle**: fuller ranked list (≤300) with checkboxes, rows beyond top-50 unchecked by default.
-- [ ] **File as Collection**: with results checked → name prompt → a real Collection appears on the Inbox immediately, members pinned, open to future Sync growth like any Collection.
+- [x] **`Ctrl+K` popup** (or 🔍 rail icon) → focused Spotlight-style box.
+      *2026-09-29 (test desktop): the box has focus.*
+- [x] **Live dropdown**: a few letters of an existing title → ranked list (≤6) within ~150ms, instant even on first use (keyword-only, no model spawn).
+      *2026-09-29 (test desktop): "Binary" → first hit 144 ms after the last key, 3 PDFs listed.*
+- [x] **Dropdown click**: Note/Drawing opens directly; anything else jumps to the full Search screen pre-filled with that object's title as the query.
+      *2026-09-29 (test desktop): a note opens directly (§ v0.17); a PDF opened the full Search screen with "15 BST_study.pdf" as the query.*
+- [x] **Enter** → full Search screen, hybrid search runs.
+      *2026-09-29 (test desktop): "funding to study abroad" + Enter ran the full search and found the DAAD note, which shares no words with it.*
+- [x] **Board view**: dashed frame, ranked grid (`#1`, `#2`…, top 50); drag repositions within the board only (nothing persisted — intentionally ephemeral); right-click removes from view (curation only, doesn't touch the object).
+      *2026-09-29 (test desktop): "tree" → 8 ranked cards in a dashed frame. Dragging not tried.*
+- [x] **Filters**: Type/Tag/Collection/date chips (same set Timeline uses) narrow and re-run the search.
+      *2026-09-29 (test desktop): Type = PDF took "tree" from 8 results to 3, all PDFs.*
+- [x] **List toggle**: fuller ranked list (≤300) with checkboxes, rows beyond top-50 unchecked by default.
+      *2026-09-29 (test desktop): List view shows checkboxes, all 8 ticked; the "beyond 50 unticked" part needs a query with more than 50 results.
+      Run 2 (`search-list.mjs`): "run" → "52 results", List view has 52 rows, the first 50 ticked and rows 51–52 not, "50 selected".*
+- [x] **File as Collection**: with results checked → name prompt → a real Collection appears on the Inbox immediately, members pinned, open to future Sync growth like any Collection.
+      *2026-09-29 (test desktop): 8 Objects filed into "Search filed 0929", which appeared as a box on the Inbox. Members are `filed_by_user`, not pinned (ADR-0024 since this line was written).*
 - [x] **Search History**: recent distinct queries clickable to re-run; resubmitting the same query back-to-back doesn't duplicate the entry.
       *2026-09-28: failed (a repeated query was listed twice); fixed and re-checked in v0.31.1.*
-- [ ] **Semantic check** (embedding model installed): a topically-related but non-literal phrase still surfaces, ranked below exact keyword hits.
+- [x] **Semantic check** (embedding model installed): a topically-related but non-literal phrase still surfaces, ranked below exact keyword hits.
+      *2026-09-29 (test desktop): see Enter above; the DAAD note came back with no keyword in common.*
 - [ ] **Timeline** (🕒 rail icon): Today/Yesterday/This Week/month/year buckets in **local time** — something created a minute after midnight lands in Today.
-- [ ] Same filters narrow Timeline; **Load more** paginates (not true infinite scroll).
+      *2026-09-29 (test desktop, `timeline.mjs`): PARTIAL: the first 180 rows fall under TODAY and
+      YESTERDAY, as their dates say; the minute-after-midnight case needs a capture at that hour.*
+- [x] Same filters narrow Timeline; **Load more** paginates (not true infinite scroll).
+      *2026-09-29 (test desktop, `timeline.mjs`): 120 rows with a Load more button, 180 after
+      one click; Type = Note narrowed it to 60 notes, Load more still offered.*
 - [ ] **Exit criterion check**: Timeline (Type=Note + date≥2024) and Search ("F1" + same filters) surface the same underlying notes, just ranked vs. bucketed.
 
 **Known deviations:**
@@ -199,14 +272,20 @@ No migration, no model. No phone existed yet when this shipped — the phone is 
 
 - [x] **API smoke test** (`docs/ops/run.md` §4) → every step prints `ok`: `/health` w/wrong/no token (200/401/401), `/objects?since=0` paginated, `POST /objects` idempotent, `PATCH` applies-then-409s-on-stale-`modifiedAt`, soft-delete via `PATCH deleted=true`, `/collections`, `/insights?status=pending`, `/sync/run`.
       *2026-09-29: `scripts/api-smoke.ps1` against the test desktop, every check passed.*
-- [ ] **Firewall self-test**: `http://localhost:7414/health` in a browser shows a 401 JSON body (confirms the port is listening).
-- [ ] **QR renders** as a real scannable code with a Tailscale address (`100.x.x.x`, if running) and a LAN address (`192.168.x.x`/`10.x.x.x`) — a missing Tailscale install should show its "(not detected)" placeholder, not an error.
+- [x] **Firewall self-test**: `http://localhost:7414/health` in a browser shows a 401 JSON body (confirms the port is listening).
+      *2026-09-29 (test desktop): the port answers 401 on the Tailscale address (7415 now). localhost refuses, because since v0.24.11 the server listens only on Tailscale while local-Wi-Fi sync is off. The body is plain "unauthorized", not JSON.*
+- [x] **QR renders** as a real scannable code with a Tailscale address (`100.x.x.x`, if running) and a LAN address (`192.168.x.x`/`10.x.x.x`) — a missing Tailscale install should show its "(not detected)" placeholder, not an error.
+      *2026-09-29 (test desktop): the code shows on demand with Tailscale 100.102.140.112 under Connection details (§ v0.21, § v0.30.4); a LAN address appears only with local-Wi-Fi sync on (v0.24.11).*
 - [ ] **Re-pair**: token changes in `config.json`; the smoke-test script with the *old* token now 401s.
+      *Superseded by v0.21 (ADR-0032): each phone is a device with its own token, disconnected one at a time (§ v0.21 steps 8–9, pass).*
 - [ ] **Port change**: Apply → server restarts on the new port, old port stops answering.
+      *2026-09-29 (test desktop): not run; it would cut the paired test phone off mid-run.*
 - [ ] **Backup detection**: plug in a USB drive → within ~5s it's pickable in Settings (no auto-start).
+      *2026-09-29 (test desktop): not run, no removable drive attached (see § v0.30.11).*
 - [ ] **Back up now**: `TesseractBackups\<yyyy-MM-dd-HHmm>\` appears with `tesseract.db` (row counts should match), a full `attachments\` copy, `config.json` with **`apiToken` redacted to `null`**, and `RESTORE.md`.
 - [ ] **Retention**: "Keep last" = 2, back up 3× → oldest snapshot pruned each time.
-- [ ] **Job queue inspector**: Settings → table of job types/statuses/counts; **Retry failed jobs** flips `failed`→`pending`.
+- [x] **Job queue inspector**: Settings → table of job types/statuses/counts; **Retry failed jobs** flips `failed`→`pending`.
+      *Now Insights → Background work (v0.30). Retry failed moved failed jobs to pending on 2026-09-28 and, after v0.31.1's fix, for jobs that had failed twice.*
 
 **Unverified beyond the standing disclaimer:** whether the Tailscale/LAN addresses are genuinely reachable from a second device, and whether `dns-sd -B _tesseract._tcp` (or an mDNS browser app) actually sees the advertisement — needs a second device to check at all.
 
@@ -220,10 +299,14 @@ No new UI, no migration. Almost all of v0.12 is on the phone (`docs/records/mobi
 
 Needs a paired phone that's recorded at least one voice memo (`docs/records/mobile_test.md`'s Voice Memo pipeline section):
 
-- [ ] **Draft arrives**: after the phone's first sync push, the memo shows on the Inbox with whatever draft title/tags the phone's on-device Qwen3 produced — don't wait for a Sync click.
-- [ ] **Re-enrichment fires despite an existing title**: `ai_title`/`ai_summary` update again once the queue drains (the 8B model re-running) — the one case where a non-null `ai_title` still gets a fresh `title_summary` job.
-- [ ] **Tag replacement, not merge**: after **⟳ Sync**, the memo's tags are *replaced* by grounded picks (an F1 memo lands on the existing `f1` tag, no near-duplicate) — check `object_tags` before/after if you want to confirm it's a real replace.
-- [ ] **State flips to `'desktop'`** only after that Sync pass — `SELECT ai_enriched_by FROM objects WHERE id='<id>'` reads `mobile_draft` right after the push, `desktop` only after Sync.
+- [x] **Draft arrives**: after the phone's first sync push, the memo shows on the Inbox with whatever draft title/tags the phone's on-device Qwen3 produced — don't wait for a Sync click.
+      *2026-09-29 (test desktop, 8 memos recorded on the test phone): each arrived with the phone's draft title and tags ("Q test first memo", q-test) and `mobile_draft`.*
+- [x] **Re-enrichment fires despite an existing title**: `ai_title`/`ai_summary` update again once the queue drains (the 8B model re-running) — the one case where a non-null `ai_title` still gets a fresh `title_summary` job.
+      *2026-09-29 (test desktop, 8 memos recorded on the test phone): the desktop re-titled them after its drain ("Long memo with random phrases" → "Long rambling memo with random phrases").*
+- [x] **Tag replacement, not merge**: after **⟳ Sync**, the memo's tags are *replaced* by grounded picks (an F1 memo lands on the existing `f1` tag, no near-duplicate) — check `object_tags` before/after if you want to confirm it's a real replace.
+      *2026-09-29 (test desktop, 8 memos recorded on the test phone): after Sync the draft tags were replaced by grounded picks reusing existing tags ("cue test memos"), at most 5. FAIL first, fixed: until v0.31.1 no Sync reached them (KNOWN_ISSUES, the per-Sync cap had no order).*
+- [x] **State flips to `'desktop'`** only after that Sync pass — `SELECT ai_enriched_by FROM objects WHERE id='<id>'` reads `mobile_draft` right after the push, `desktop` only after Sync.
+      *2026-09-29 (test desktop, 8 memos recorded on the test phone): all 8 read `mobile_draft` before the Sync and `desktop` after it.*
 - [ ] **A stale re-push can't undo it**: if the phone re-sends the same memo later, its already-`desktop`-refined fields/tags are unaffected.
 - [ ] **Manual tag edit still pins normally**: edit tags on the memo before the next Sync pass → pins (ADR-0002), Sync's replacement step leaves it alone from then on.
 
@@ -462,38 +545,52 @@ you want to know that before anything new is layered on top of it.
 - [x] **Text card.** `＋ Note` → card appears, type into it in place → click away → text
       persists. DB: an `objects` row with `type='note'` and `canvas_id` = the custom canvas.
       *2026-09-28 run (test desktop).*
-- [ ] **Todo.** `＋ Todo` → tick the checkbox → relaunch → still ticked
+- [x] **Todo.** `＋ Todo` → tick the checkbox → relaunch → still ticked
       (`object_ext_task.status='done'`). This is the `task` type's first UI ever.
-- [ ] **Checklist-vs-Todo contrast (ADR-0001, both directions).** A checklist *inside* a
+      *2026-09-29 (test desktop): ticked on the canvas; still ticked after a relaunch.*
+- [x] **Checklist-vs-Todo contrast (ADR-0001, both directions).** A checklist *inside* a
       text card creates **no** `objects` rows; a `＋ Todo` card creates one. Same visual,
       different model — this is the boundary check, and the one thing worth doing carefully.
-- [ ] **Image / PDF / Bookmark.** Paste a screenshot, drop a PDF, paste a URL → three
+      *2026-09-29 (test desktop): a checklist typed into a text card stayed inside the note (no new rows); ＋ Todo made one `task` row.*
+- [x] **Image / PDF / Bookmark.** Paste a screenshot, drop a PDF, paste a URL → three
       correct cards, three `objects` rows, all with `canvas_id` = the custom canvas.
-- [ ] **Search reach.** Ctrl+K → search a word that appears only in a Custom Canvas note →
+      *2026-09-29 (test desktop): pasted screenshot, a PDF through Tauri's drop event, a pasted URL: three rows, all with the canvas's `canvas_id`.*
+- [x] **Search reach.** Ctrl+K → search a word that appears only in a Custom Canvas note →
       found; opening it navigates in, and the breadcrumb is correct on arrival.
-- [ ] **Timeline / Folders / Tags** show the children like any other Object.
-- [ ] **Preview.** Back on the Inbox → the canvas card shows a cover image + "6 items".
-- [ ] **Sync isolation (the big one).** Note each child's `canvas_x/y` → run Sync → the
+      *2026-09-29 (test desktop): Ctrl+K finds the canvas-only note, but opening it goes to Notes, not onto its canvas: no breadcrumb, no way back but the rail (KNOWN_ISSUES).*
+      *2026-09-29, after v0.31.1's fix (rebuilt test desktop): Ctrl+K → "carb load" opens Marathon with its breadcrumb and the note's card centred and flashed.*
+- [x] **Timeline / Folders / Tags** show the children like any other Object.
+      *2026-09-29 (test desktop): Timeline and Folders → Unfiled list the children (none is tagged).*
+- [x] **Preview.** Back on the Inbox → the canvas card shows a cover image + "6 items".
+      *2026-09-29 (test desktop): cover image and "5 items".*
+- [x] **Sync isolation (the big one).** Note each child's `canvas_x/y` → run Sync → the
       toast reports Inbox counts only → every child's `canvas_x`/`canvas_y`/`canvas_id`/
       `primary_collection_id` is **unchanged**, and no Inbox box changed size.
-- [ ] **Auto-file isolation.** Create an Inbox box, drag an Inbox card into it (still works,
+      *2026-09-29 (test desktop): Sync reported Inbox counts; all 10 children and all 12 boxes unchanged.*
+- [x] **Auto-file isolation.** Create an Inbox box, drag an Inbox card into it (still works,
       still toasts "Moved · pinned"), then confirm no Custom Canvas child was affected and
       the box did not grow to enclose one.
-- [ ] **Filing a child is still allowed.** From Folders, "Move to…" a Custom Canvas child
+      *2026-09-29 (test desktop): a card dragged into a new box was filed; no canvas child changed. The new box had landed inside App Ideas' frame, so the card went to App Ideas (KNOWN_ISSUES).*
+- [x] **Filing a child is still allowed.** From Folders, "Move to…" a Custom Canvas child
       into a Collection — it should appear in that Folder, and **not** jump onto the Inbox
       or into that Collection's box. That asymmetry is deliberate (CONTEXT.md, ADR-0020).
+      *2026-09-29 (test desktop): moved into a Collection from Folders; listed there, not on the Inbox, same canvas spot, box size unchanged.*
 - [x] **Nesting.** `＋ Canvas` inside "Marathon" → works, breadcrumb 3 deep. Inside *that*,
       the `＋ Canvas` button is disabled (depth cap of 2).
       *2026-09-28 run (test desktop).*
 - [ ] **Back-nav.** Back from depth 3 → depth 2 → Inbox. Opening a note from a Custom Canvas
       and pressing Back returns to that canvas, not to the Inbox.
-- [ ] **Rename** the canvas → both the card title and the breadcrumb update.
-- [ ] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
+      *2026-09-29 (test desktop): the breadcrumb goes depth 2 → 1 → Inbox and a drawing's back button returns to its canvas (though it says "Inbox"); a note opened from a canvas has no Back.*
+- [x] **Rename** the canvas → both the card title and the breadcrumb update.
+      *2026-09-29 (test desktop): from the breadcrumb; the card title and the breadcrumb both changed.*
+- [x] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
       count** → confirm → canvas + children all in Trash → Restore → all come back on the
       same canvas at the same positions.
       *2026-09-28: the dialog named its 2 items: pass. Restore not checked.*
-- [ ] **Inline editor load (perf).** Put ~40 text cards on one canvas and pan/zoom around.
+      *2026-09-29 (test desktop): "This also moves its 6 items to Trash"; all 7 rows trashed, all restored at the same positions.*
+- [x] **Inline editor load (perf).** Put ~40 text cards on one canvas and pan/zoom around.
       Choppiness here is the known unmeasured risk (N mounted editors); report what you see.
+      *2026-09-29 (test desktop): 41 text cards: wheel zoom and drag pan held 4.2 ms frames (p95 4.4, max 4.5, none over 33 ms); no editor mounts until a card is clicked. At 1100 px wide a nested canvas's breadcrumb covers ＋ Note and ＋ Todo (KNOWN_ISSUES).*
 
 **Not built — don't test for these:** freehand ink and connector arrows on a Custom Canvas
 (sub-phase b), link-preview cards with cached thumbnails (sub-phase c), Collection boxes or a
@@ -1135,8 +1232,12 @@ last or in a throwaway location. `close_to_tray_prompt_shown` is the flag under 
    `Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name Tesseract`
 10. **Reboot with "Start hidden in the tray" OFF** → the window appears at login.
 11. **Reboot with it ON** → only the tray icon; no window, no flash of a window
-    appearing and vanishing. `http://127.0.0.1:7414/health` answers without touching
-    the window. Left-click the tray icon → the window appears.
+    appearing and vanishing. `/health` answers without touching the window. Left-click the
+    tray icon → the window appears.
+    **Which address (found 2026-09-29):** the server listens where Phone sync does — the
+    Tailscale address, plus the LAN one only while the LAN fallback is on. With the fallback
+    off (the default) nothing answers on `127.0.0.1`, so every `127.0.0.1:7414/health` in this
+    file means `http://<Tailscale IP>:7414/health`; a 401 there counts as "up".
 12. **Capture on the phone while the laptop sits at the login screen**, then log in →
     it syncs with no interaction. (Running while *logged out* is explicitly out of
     scope — that would be a Windows Service.)
@@ -2424,22 +2525,27 @@ collision, so *no* failed job is retried at launch even though Settings promises
 
 ### Setup — the slot is two downloads, not one
 
-- [ ] **Settings → AI models shows a fifth slot, "Transcription".** It did not exist before.
-- [ ] **A "Transcription runtime" card offers "Download runtime"** when `whisper-server` is
+- [x] **Settings → AI models shows a fifth slot, "Transcription".** It did not exist before.
+      *2026-09-29 (test desktop).*
+- [x] **A "Transcription runtime" card offers "Download runtime"** when `whisper-server` is
       absent. It is deliberately *not* styled as a red alert like the llama-server row — that
       binary missing kills every slot; this one missing disables one optional feature.
       *(v0.30.4: now a "Transcription engine" row with **Download**, same styling rule.)*
+      *2026-09-29 (test desktop): with both `whisper-server.exe` copies hidden, a plain "Transcription engine" row with Download; the missing llama engine is the red banner.*
 - [ ] **Download the runtime. It is not small on this machine — it is ~674 MB.** Corrected
       2026-09-21 by measuring the asset the picker actually resolves to. The ~8 MB figure
       this line used to give is `whisper-bin-x64.zip`, the **CPU** build; the cuBLAS build
       bundles the CUDA runtime DLLs and is `b5130`'s 674,539,285 bytes. So an NVIDIA machine
       downloads ~1.25 GB to enable this feature, not ~580 MB. On this machine (RTX 4060) it should
       fetch the **cuBLAS 12.4** build; without an NVIDIA GPU it falls back to the CPU build.
+      *2026-09-29 (test desktop): started (a progress bar, ~37% after 20 s) and stopped; which build it picks isn't shown.*
 - [ ] **Download the model** (574 MB, `ggml-large-v3-turbo-q5_0.bin`) — the same file the phone
       already downloads, deliberately, so a memo reads the same whichever machine got to it.
-- [ ] **"Download all defaults" fetches both**, runtime first, then the model.
+- [x] **"Download all defaults" fetches both**, runtime first, then the model.
       *(v0.30.4: the button is "Download recommended".)*
-- [ ] **Abort works on both**, and leaves no partial file that makes the slot look installed.
+      *2026-09-29 (test desktop): "Download recommended" fetched the engine, then the model. Its label said 574 MB (the model only), and Stop cancelled only the engine (KNOWN_ISSUES).*
+- [x] **Abort works on both**, and leaves no partial file that makes the slot look installed.
+      *2026-09-29 (test desktop): Stop on the engine and on a model (Moondream2 at 8%) left no `.part` or staging files and the rows read Download again.*
 
 ### The thing this phase exists for
 
@@ -2470,10 +2576,11 @@ collision, so *no* failed job is retried at launch even though Settings promises
 - [x] **A memo with no audio attachment is never queued.** If the phone died before its first
       sync there is nothing anywhere to transcribe, and offering the work would be a lie.
       *2026-09-28 run (test desktop).*
-- [ ] **A memo that produces no speech fails with the decoded duration in the message.**
+- [x] **A memo that produces no speech fails with the decoded duration in the message.**
       "no speech found (0.4s of audio decoded)" against a 28-minute memo names a broken decode;
       the same message with the full length means the recording really is silent.
       *2026-09-28: failed (a tone became "*phone rings*"); fixed in v0.31.1 and unit-tested, not re-run on the desktop.*
+      *2026-09-29 (test desktop): on the rebuilt desktop the tone memo failed with "no speech found in the recording (2.1s of audio decoded; Whisper heard only "*phone rings*")".*
 
 ### What this section cannot tell you
 
@@ -2526,15 +2633,18 @@ render at the bottom of AI models. Those are **layout** claims. Everything below
       body reads "Insights → Background work has the reason." This is the one Rust string the
       phase changed.
       *Not judged 2026-09-28/29: an uninstalled exe has no app identity, and Do Not Disturb was on.*
-- [ ] **"Strip and rebuild AI tags" still runs from AI models**, and the notification switch
+- [x] **"Strip and rebuild AI tags" still runs from AI models**, and the notification switch
       still persists. Both moved pages; neither should have lost its wiring.
-- [ ] **The Inbox pill opens Insights on click**, and never gains a spinner. If it ever reads
+      *2026-09-29 (test desktop): Rebuild ran from AI models (AI tag rows 96 → 127 while it worked); the notification switch kept a new value after leaving the page. Mid-rebuild the button forgets it is busy (KNOWN_ISSUES).*
+- [x] **The Inbox pill opens Insights on click**, and never gains a spinner. If it ever reads
       as the toolbar's Sync verb, that is the specific mistake `apps/desktop/CLAUDE.md` names.
+      *2026-09-29 (test desktop): "Background work: 18 failed", nothing animating in it; a click opened Insights.*
 - [ ] **Press Sync and watch the pill.** It must react without waiting out a poll — Sync
       drains the queue on the way in and enqueues an `insight_scan` on the way out, so the
       pill should move as the toast lands, not up to five seconds after it. Check the tray's
       Run Sync too: that path can finish with the window hidden, and the pill is then the
       only thing that ever says so.
+      *2026-09-29 (test desktop): the pill changed to "1 in progress · 18 failed" in the same instant as the toast (+205.7 s). The tray's Run Sync not watched.*
 - [x] **The pill and the Sync toast agree.** If the toast ends "· N still waiting to be
       embedded", the pill must not be showing nothing. Those two numbers disagreeing is the
       exact failure this phase exists to remove, one surface over.
@@ -2700,15 +2810,17 @@ sentence.*
       previews" is off. *Run 1, mock.*
 - [x] **Clicking a row's label toggles its switch** (the labels are tied to the controls by id).
       *2026-09-28 run (test desktop).*
-- [ ] **Turning Phone sync on for the first time still asks "Keep Tesseract running when you
+- [x] **Turning Phone sync on for the first time still asks "Keep Tesseract running when you
       close it?"**, and its text now points at Settings → General.
+      *2026-09-29 (test desktop): with close-to-tray off and the prompt never shown, Phone sync off → on asked "Keep Tesseract running when you close it?", naming Settings → General. Settings restored.*
 - [x] **Startup & tray behaves exactly as Staying open did**: the tray switch, launch at login,
       and "Start hidden in the tray" disabled until launch at login is on.
       *2026-09-28 (the switch dependency) and 2026-09-29 (close to tray, the tray menu).*
 - [x] **AI models:** plain group names, "Download recommended (464 MB)", no "jobs pending" line,
       Rebuild AI tags and the failure-notification switch under Background work. *Run 1, mock.*
-- [ ] **With `llama-server` missing**, the red banner's **Download engine** fetches it, shows
+- [x] **With `llama-server` missing**, the red banner's **Download engine** fetches it, shows
       progress, and Stop cancels it.
+      *2026-09-29 (test desktop): the red banner's Download engine fetched it in ~8 s (too fast to see progress or press Stop; Stop checked on the transcription engine).*
 - [x] **Phone sync, with Tailscale up: the Tailscale row says "Connected · 100.x…" before any
       pairing code is shown.** *Run 1, mock (the mock answers `tailscale_addr`).*
 - [ ] **The same on the real machine**, and "Not detected" with a **Set up** button when
@@ -2736,8 +2848,9 @@ sentence.*
       *2026-09-28 run (test desktop).*
 - [x] **Phone sync off: the switch's hint says what it is for**; on, the hint goes.
       *2026-09-28 run (test desktop).*
-- [ ] **Download engine / the transcription engine's Download read "Starting…" and disable on
+- [x] **Download engine / the transcription engine's Download read "Starting…" and disable on
       the click**, before the first progress arrives, so a double click starts one download.
+      *2026-09-29 (test desktop): both read "Starting…", disabled, for ~1.5 s after the click.*
 - [x] **A failed transcription job with `whisper-server.exe` removed says "the transcription
       engine is not installed"**, matching the row it points at.
       *2026-09-28, in § v0.28's check.*
@@ -2760,6 +2873,7 @@ sentence.*
       readable when it opens, and the middle of your content is in the middle of the window.
       *2026-09-28: failed (it opened on the gap between the boxes and the phone captures); fixed and re-checked in v0.31.1 on a copy of the real Vault.*
 - [ ] **Full screen**, the Inbox still fits everything if it can at 75% or more.
+      *2026-09-29 (test desktop): maximised (1707×1044) the Inbox opened at the readable floor (0.6) with 61 of 135 cards in view; this Vault can't fit at 75%, so not settled.*
 - [x] **A Custom Canvas** opens the same way.
       *2026-09-28 run (test desktop).*
 - [x] **Change "Readable zoom" to 50%** and reopen the Inbox: more fits, smaller.
@@ -2790,12 +2904,15 @@ sentence.*
       the AI models folder and moving it back, Disconnect and Disconnect all (Settings →
       Phone sync).
       *2026-09-28, in an uninstalled release build, counted with UI Automation: none for Move to Trash (Inbox, Custom Canvas, Notes), Delete forever, Empty Trash, deleting a model, Disconnect. Moving the AI folder and Disconnect all not tried.*
-- [ ] **The dialog follows the theme** after switching light/dark in Settings → General.
+- [x] **The dialog follows the theme** after switching light/dark in Settings → General.
+      *2026-09-29 (test desktop): the confirm dialog was light (L 0.98) after switching to Light and dark (L 0.18) after Dark.*
 - [ ] ~~**Select a card, press Delete, then press Delete again with the dialog open:** still one
       question, and Enter moves one card.~~ *Not applicable (2026-09-29): there is no Delete-key
       shortcut on a canvas (`Delete` is reserved in `lib/shortcuts.ts`); Move to Trash is on
       the card's right-click menu, and the open dialog blocks a second one.*
-- [ ] **Move a card to Trash, then Ctrl+Z:** it comes back.
+- [x] **Move a card to Trash, then Ctrl+Z:** it comes back. *2026-09-29 (test desktop,
+      `trash-undo.mjs`): "Airplane note one" → right-click → Move to Trash → confirm: gone from
+      the Inbox; Ctrl+Z: back on the Inbox, toast "Undid: Delete".*
 - [x] **With the Empty Trash dialog open, click outside it:** nothing happens. Only Cancel,
       Escape or the red button close it.
       *2026-09-28 run (test desktop).*
@@ -2906,6 +3023,66 @@ sentence.*
       Inbox cards, 10 Timeline rows and 10 rows in Folders → Unfiled, with no bracketed type
       anywhere. Search and the Inspector not looked at; the test Vault has no untitled PDF
       (`objectTitle.test.ts` covers it).*
+- [x] **No greyed-out Apply in Settings.** Phone sync's Maximum devices and Port, Backup's
+      Snapshots to keep and Import's tag keys show their saved value in the field and no Apply
+      button; typing a different value brings Apply, typing the old one back hides it, and
+      Apply saves and hides it again. *Run 2 (2026-09-29, `apply-check.mjs`, rebuilt test
+      desktop): all four fields; Maximum devices 2 → 3 (badge "1 / 3") → 2 through Apply.*
+- [x] **Folders → Tags: clicking a tag lists its members** (it said "Nothing here." for every
+      tag). *Run 2 (2026-09-29, rebuilt test desktop): #hackerhut lists its 15.*
+- [x] **＋ Box on a busy Inbox lands clear of every box and card.** *Run 2: at (2202, 2106),
+      overlapping none of 13 boxes and 135 cards.*
+- [x] **`[[` plus two words still suggests** ("[[Wiki t"). *Run 2: "Wiki target renamed 0929"
+      first.*
+- [x] **Two levels into Custom Canvases in a narrow window, ＋ Note and ＋ Todo can be clicked.**
+      *Run 2: at 1100 px the toolbar sits under the breadcrumb (top 56) and the point under ＋
+      Note is the button.*
+- [x] **The drawing editor's back button reads "Back".** *Run 2.*
+- [x] **Ctrl+K on a note that lives on a Custom Canvas opens that canvas**, breadcrumb shown,
+      the card centred and flashed. A note on the Inbox still opens in Notes. *Run 2: "carb
+      load" → "Inbox › Marathon 0929 renamed", "Race week plan" flashed at the window's centre.*
+- [x] **Retype a wikilink's link in the Inspector, then edit the note: still one link.** *Run 2:
+      Related to → Part of, typed into the note, one Part of edge (now hand-set).*
+- [x] **Rebuild AI tags, leave Settings, come back: still "Rebuilding…".** *Run 2.*
+- [x] **A Folders list that fails to load shows "Couldn't load this list." with Try again.** *Run 2
+      (`folders-error.mjs`): the tag-members IPC request answered as an error (Playwright route
+      on `ipc.localhost`): after the query's retries (~7 s) a toast "Couldn't load this list:
+      …" and the pane's red line, the reason and Try again; with the request let through, Try
+      again listed the members.*
+- [x] **Little-used tags fold under "Less used ›"**: Folders → Tags shows tags on 4+ Objects,
+      then a "Less used" header with a right chevron and a count; clicking it turns the chevron
+      down and lists the rest below; it stays as left across a restart; a search shows every
+      match and no header. *Run 2 (`tags-more.mjs`): 54 tags → 18 rows (smallest 4) and "Less
+      used 36"; open → 36 more below the header (largest 3); reload → still open; "cue" →
+      "#cue test memos 17", no header; closed → reload → closed; a folded tag opens its
+      members ("#agentic-development | 1 object(s)").*
+- [x] **"Download recommended" says what it will fetch, and Stop ends it.** With the transcription
+      engine and model missing, the button reads "Download recommended (up to 1.2 GB)". Start it,
+      then press **Stop all** while the engine downloads → "Download stopped.", and the model never
+      starts. Again with the engine row's own **Stop** → same. After either, the button and the
+      engine row's Download are clickable again. *Run 2 (`desk-fixes2.mjs`/`desk-fixes3.mjs`, the
+      test AI folder's engine and model renamed away and back): all of it, both Stops.*
+- [x] **Gibberish finds nothing; real searches don't change.** "qwxzvbnm", "asdfghjkl", "lorem ipsum
+      dolor sit amet" → no results and "No matches"; "mobile app tags and folders" still leads with
+      the Mobile App Folder and Tag Interface; the Zuckerberg query still finds its three memos.
+      *Run 2: exactly that, on the Search popup and through `run_search`. The first margin
+      (0.08) also emptied "Funding to study abroad", which the phone run caught; at 0.065 it
+      finds the DAAD note again and all four gibberish queries still find nothing.*
+- [x] **A bookmark is embedded by its title.** A bookmark nobody renamed has its page title in its
+      search text after the next launch ("Rick Astley - Never Gonna Give You Up … https://youtu.be/…",
+      "BBC - Home http://www.bbc.co.uk") and its embed job done. *Run 2: those three, re-embedded.*
+- [x] **Launch at login, short of a reboot** (§ v0.19.7 steps 9, 11, 13–15). Turn "Start … when I
+      log in" and "Start hidden" on → a `TesseractTest` Run value `…\desktop.exe --minimized`; quit
+      and run exactly that → no window, tray icon window present, server answering; launch again →
+      no second process, the window shows; mark it disabled the way Task Manager does → the switch
+      reads off; switch off → the Run value is gone. *Run 2 (`login-sim.ps1`, `autostart.mjs`):
+      all of it; the real `Tesseract` Run value untouched throughout. The server listens on the
+      Tailscale address only (the LAN fallback is off), so § v0.19.7 step 11's
+      `127.0.0.1:7414/health` is the wrong address; it answered 401 on 100.x:7415. The plugin
+      leaves a `StartupApproved\Run` value behind after switching off (harmless). A real login
+      (steps 10–12) not done.*
+- [x] **A Sync reaches memos just recorded on the phone**: they go from `mobile_draft` to
+      `desktop` with grounded tags. *Run 2: 8 test-phone memos, all flipped in one Sync.*
 - [x] **The rail says which screen is open** (`aria-current="page"` on exactly one entry).
       *Run 1: on all seven screens.*
 - [x] **A pairing code on screen goes away when the device limit is reached.** *Run 1: shown at
@@ -2915,8 +3092,13 @@ sentence.*
       switched off at 07:10:13; the desktop's last-seen stayed at 07:09:50, the pill said
       "Phone sync off", and after a full sync interval the phone read "Sync failed". Back on,
       it reconnected.*
-- [ ] **A successful right-click → Fetch preview clears the job's old failure** from Background
+- [x] **A successful right-click → Fetch preview clears the job's old failure** from Background
       work. *Not run by hand; unit-tested.*
+      *Run 2 (2026-09-29, `fetchclear.mjs`): a local page answering 503 failed the job three times; once it answered, Fetch preview said "Preview fetched", the card took the page title, the job is done with no error, and Background work no longer lists it.*
+- [ ] **A bookmark that is only its URL gets no AI tags.** Paste a link whose preview fails
+      (a private address, or a page with no title), give it no name and no comment, then Sync →
+      it has no AI tags. Add a comment to a second such link and Sync → that one can be tagged,
+      from the comment.
 
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 

@@ -88,6 +88,12 @@ success while doing nothing. The rules below are the ones that have already caus
   debug build can print what the cut-off rejected.
 - The cut-off applies only to the vector list; exact keyword and tag matches always come
   back. Keep it that way.
+- **A query must mean something** (`NULL_QUERY_MARGIN`, v0.31.1). Near-empty Objects sit close
+  to every query, so gibberish passed the per-result cut-off. The query is embedded beside an
+  empty one (`embed_query_and_null`), and the vector list is dropped unless its best result is
+  0.065 nearer the query than the empty query is; the gap to gibberish (0.058) is narrow, see the constant's doc. Re-sweep both numbers together, reading titles.
+- **A bookmark is embedded by its card's name** (`title`, else the preview's `ai_title`) plus
+  the URL. Embedded from the URL alone, unrelated bookmarks clustered and drew gibberish.
 
 ## Sync's vector space (v0.19.6)
 
@@ -99,6 +105,10 @@ success while doing nothing. The rules below are the ones that have already caus
   empty.
 - Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags"
   (`strip_ai_tags_core` + `retag_vault`) does, and only ever deletes `source='ai'` rows.
+- **Who gets tagged is one SQL string, `TAG_CANDIDATE_FROM_WHERE`**, and what the model reads is
+  `TAG_CANDIDATE_BODY`; both have tests that run them. A bookmark that is only its URL (no
+  title, page title or comment) is not a candidate (v0.31.1). Exclude in that SQL, not after the
+  query, or the excluded rows keep filling the per-Sync cap.
 
 ## The phone's pull (v0.20.2, ADR-0028)
 
@@ -127,6 +137,13 @@ success while doing nothing. The rules below are the ones that have already caus
   arrivals into a column. Unlike the TypeScript copy, the Rust spiral avoids Collection boxes
   — a card inside a box frame must really be filed there.
 - `row_to_collection` reads columns by position — always select `COLLECTION_COLS`.
+- **`commands::objects::COLS` names its columns bare.** Select it from `objects o` alone and
+  filter with `EXISTS (…)`; a top-level `JOIN` with `object_tags` (or any table sharing a
+  column name, e.g. `source`) fails "ambiguous column" and the screen shows an empty list
+  (v0.31.1, the Tags tab).
+- **Sync's tag pass is capped** (`MAX_TAG_OBJECTS_PER_SYNC`) and takes phone drafts first,
+  then the newest (`TAG_CANDIDATE_ORDER_LIMIT`). Without that order the same rows filled
+  every pass and new phone memos stayed `mobile_draft` for ever.
 - `collections.quick_open_rank` must stay 0, 1, 2… with no gaps. Every path that removes a
   Collection goes through `densify_quick_open`.
 - **Changing box-layout maths does nothing to boxes already saved** — `layout_box` only runs

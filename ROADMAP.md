@@ -2004,7 +2004,12 @@ right answer was always first, with the whole vault stapled underneath it.
 ### Exit criteria
 - [x] **Sweep `TESSERACT_SEARCH_MAX_DISTANCE`** and record the vault — done above.
   Re-run if the Vault's character changes, and **read titles, not numbers**
-- [ ] **Decide the space question — downgraded, not closed.** Search compares in **raw**
+- [x] **Decide the space question — downgraded, not closed.** *Decided 2026-09-29 (v0.31.1):
+  raw space stays. Re-swept on two Vaults (192 and 63 embedded Objects, 24 queries with
+  titles read): real matches still sit well clear (0.18–0.49 for the right answers), and the
+  one thing the narrow gap broke — gibberish reaching near-empty bookmarks at 0.41 — is
+  handled by comparing against an empty query (`NULL_QUERY_MARGIN`), not by centring.*
+  Search compares in **raw**
   vector space; `mean_center` is never called here. The sweep shows raw space *does*
   separate on this Vault: 0.29–0.45 for real matches against a 0.488 noise floor is a
   usable gap, so the prefixes (`QUERY_PREFIX`/`DOC_PREFIX`) are doing their job and this
@@ -2394,9 +2399,11 @@ height.
   `nominal_card_h` and therefore agreed with it. Re-pointed at v0.19.1's image budget it
   fails with *"an image card (285px from y=221) must fit inside a box 495 tall"*; with
   the CSS-derived bound it passes. That check was run, not assumed
-- [ ] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
+- [x] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
   pass, so existing boxes keep their too-short height until something touches them.
-  See `docs/records/user_test.md` § v0.24.7 — the check is the screenshot that started this
+  See `docs/records/user_test.md` § v0.24.7 — the check is the screenshot that started this.
+  *Seen 2026-09-28 on the TesseractTest desktop (`user_test.md` run log, v0.24.9 / v0.24.7):
+  every box contains its cards: PASS.*
 
 ---
 
@@ -2577,9 +2584,12 @@ the reason it looked intermittent is that only portrait sources hit the cap.
   member translation fails **5** of them; the 3 that still pass are the negative
   controls (a resize carries nothing, a Custom Canvas child is untouched, a
   Collection with no box is not counted), which is what they should do
-- [ ] **Nothing seen in the app.** Everything here is judged by watching a box move.
+- [x] **Nothing seen in the app.** Everything here is judged by watching a box move.
   See `docs/records/user_test.md` § v0.24.9 — and note the first step is the one that finally
-  settles v0.24.7 as well
+  settles v0.24.7 as well. *Seen 2026-09-28 on the TesseractTest desktop: the box menu,
+  flipping near the bottom, Tidy up, Lock/Unlock with Sync leaving a locked box alone, a box
+  drag carrying its cards: PASS. The one FAIL (Ctrl+Z after a box move left the frame behind)
+  was fixed and re-checked in v0.31.1.*
 
 ---
 
@@ -5006,6 +5016,36 @@ Desktop UI:
       disabled; the run's "grey buttons on AI models" note was that, not a steady state.
       `lib/theme.ts` sets `.theme-switching` (no transitions) for the frame the theme flips.
       Checked: 40 ms after Dark or System, the buttons already have their final colours.
+- [x] **No greyed-out Apply beside an untouched setting.** Maximum devices, Port, Snapshots to
+      keep and the import tag keys showed a disabled Apply at half opacity, and their saved
+      value only as grey placeholder text, so each row looked switched off. The field now
+      holds the saved value and `ApplyButton` (`components/settings-ui.tsx`) stays hidden,
+      keeping its space, until `draftChanged` (`lib/settingsDraft.ts`) sees a new value.
+- [x] **Folders → Tags lists a tag's members again.** `list_tag_members` joined `object_tags`,
+      whose own `source` column made the bare `COLS` ambiguous, so every tag read "Nothing
+      here." Now an `EXISTS` (`list_tag_members_core`). Checked: #hackerhut lists its 15.
+- [x] **＋ Box lands clear of other boxes and cards** (`freeBoxSpot` in `lib/spawn.ts`); it used
+      to go to the view centre, inside App Ideas' frame, and a card dropped in it was filed
+      into App Ideas. Checked: a new box overlapped none of 13 boxes and 135 cards.
+- [x] **`[[` searches titles with spaces** (`allowSpaces` on the wikilink Suggestion). Checked:
+      "[[Wiki t" lists "Wiki target renamed 0929".
+- [x] **A nested canvas's toolbar stays clickable**: when the breadcrumb would reach the centred
+      toolbar, the toolbar drops a row. Checked at 1100 px, two levels deep.
+- [x] The drawing editor's back button says "Back" (it returns to wherever it was opened from).
+- [x] **Sync reaches new phone memos.** The tag pass capped its candidates at 40 with no order,
+      so the same first 40 rows (mostly Objects the model declines to tag) filled every Sync
+      and new memos stayed `mobile_draft` with their draft tags. Now drafts first, then newest
+      (`TAG_CANDIDATE_ORDER_LIMIT`). Checked: one Sync flipped 8 test-phone memos to `desktop`.
+- [x] **Ctrl+K opens a canvas note on its canvas**, centred and flashed, with the breadcrumb
+      (`canvas_host_object`, the canvas route's `focusId`). Checked: "carb load" → Marathon.
+- [x] **Retyping a wikilink's link keeps one link**: the retyped edge becomes hand-set and a chip
+      adds an edge only where none exists. Checked: Related to → Part of, edit, still one.
+- [x] **"Rebuild AI tags" stays "Rebuilding…"** after leaving Settings (`lib/retagRun.ts`).
+- [x] A Folders list that fails to load says so, with Try again (was "Nothing here.").
+- [x] **Little-used tags fold away.** Tags on 3 Objects or fewer sit under a "Less used ›"
+      header below the rest, like t3code's "Recents" (`lib/tagGroups.ts`); open or shut is
+      remembered. Not while searching. Checked: 54 tags → 18 plus "Less used 36", opens to
+      all 54, stays open across a reload.
 - [x] **An untitled Object has one name on both apps** (`UNTITLED_LABEL` in
       `packages/shared/src/untitled.ts`): "New note", "Voice memo", "PDF", "Image"… The phone
       said "(note)", its raw type in brackets; the desktop said "image"/"pdf" for most types.
@@ -5028,6 +5068,53 @@ Mobile (checked on the test phone, 2026-09-29):
       (`leakedThinking`).
 - [x] The phone's transcription step fails an annotation-only transcript (`ai/speech.ts`).
 
+Mobile, from the 2026-09-29 phone run (in code and unit-tested; not yet on a phone):
+
+- [x] **Every queue step has a deadline** (`stepDeadlineMs`/`withDeadline`, `ai/pipelineStage.ts`):
+      drafting 20 min, Whisper 10 min + 4× the audio (an hour if unknown), capped at 100 min.
+      A step that hits it fails with a reason and ends the drain, which stops the service. The
+      test phone held the "Transcribing" notification and wake lock 80+ min over a Whisper
+      promise that never settled; the cause of the lost promise is not proven.
+- [x] **"Waiting to upload" counts a photo or memo once** (`db/pendingSql.ts`): two notes and a
+      photo read "3 items · 2 notes · 1 file" on the sheet, and the desktop's popover sums to 3.
+- [x] Recorder errors are toasts (`lib/toast.ts`); the mic message no longer sits in the composer.
+- [x] The sync dot takes its own tap: the dots' facing slop is 3 dp each (`SLOP_TOWARD_QUEUE`).
+- [x] Offline, a sync run walks the transports once, not once per item (`lib/reachability.ts`).
+- [x] A retrying row keeps its reason and names its attempt (`lib/queue-row-state.ts`).
+- [x] A memo recorded mid-drain relabels the notification's "N more queued".
+- [x] The Timeline pages past 100 (`nextTimelineCursor`, `useInfiniteQuery`).
+- [x] A new pairing syncs at once (`justPaired`), so a re-pair doesn't show the old "Sync failed".
+- [x] audio-studio's recording service is stopped after a recording that had no notification
+      (`stopRecordingService` in `modules/pipeline-service`).
+- [x] A memo bubble's player loads its file on the first Play, not on mount (24 prepared players
+      were alive in one process on the test phone).
+- [x] Android's Back closes an open sheet instead of leaving the screen or the app (`Sheet`).
+- [x] The Timeline's date filter resets on leaving the tab (the tab screen stays mounted).
+- [x] **A desktop title is no longer replaced by the phone's draft** (desktop, `apply_title_summary`):
+      a voice memo the desktop titles before the phone drafts is marked `'desktop'` and its
+      `synced_at` bumped, so the upsert keeps it and the phone pulls it and stops drafting.
+
+Desktop, second round (checked on the test desktop, 2026-09-29):
+
+- [x] **"Download recommended" counts the engines and Stop ends the batch** (`lib/modelDownloads.ts`):
+      "Download recommended (up to 1.2 GB)"; "Stop all" and a row's own Stop both stopped the
+      batch before the model started; a stopped download no longer counts as running.
+- [x] **Search needs a query that means something** (`NULL_QUERY_MARGIN`): the vector half is kept
+      only when its best result is 0.065 nearer the query than an empty query is (first set at 0.08, which lost loose paraphrases like "Funding to study abroad"; lowered the same day). Swept on the
+      test Vault and a copy of the real one; gibberish now gets "No matches", real queries as before.
+- [x] **Bookmarks are embedded by their name, not their URL** (`embed_input_for`): the page title in
+      `ai_title` counts when the user hasn't renamed it. That was why Sync boxed "Goal Setting and
+      Discipline" with "Power Rangers"; `DBSCAN_EPS` re-checked on the real Vault and kept at 0.70.
+- [x] **Launch at login observed, short of a reboot:** the registered `--minimized` command shows no
+      window, the server answers, a second launch shows the first, a Task Manager disable reads
+      off, and switching off removes the Run value.
+- [x] Three latent "two copies must agree" risks guarded by tests: the pull's watermark index (by
+      query plan), the spawn spiral's constants (TS vs Rust), the Insights digest's value.
+- [ ] **A bookmark that is only its URL gets no AI tags** (`TAG_CANDIDATE_FROM_WHERE`): no name of
+      the user's, no page title from the preview and no comment means it is not a tag candidate,
+      so the model is never asked to tag a bare URL (an empty 404 page got five tags). The tag
+      model now also reads a bookmark's comment (`TAG_CANDIDATE_BODY`).
+
 Docs: `apps/desktop/CLAUDE.md` (the fit's centring, the pills rule: the sync pill's glyph pulses
 by design), `apps/desktop/src-tauri/CLAUDE.md` (`arrival_spot`), `IMPLEMENTATION_PLAN.md`
 (the re-pull and `MIGRATION_11`), `user_test.md` (§ v0.8.5's purge step needs the daily job
@@ -5037,5 +5124,40 @@ cleared; § v0.30.8's Delete-key step doesn't apply).
 real data (v0.19.6 / v0.24.3); the ~55 s floor per transcription; AI output quality on thin
 input.
 
-**Tests: 40 new** (18 cargo, 9 bun, 13 jest), each proven red by breaking the code it covers.
-**Suite: 1095** (498 cargo / 250 bun / 347 jest), all passing; typecheck, lint and clippy clean.
+**Tests: 83 new** (32 cargo, 27 bun, 24 jest), each proven red by breaking the code it covers.
+**Suite: 1138** (512 cargo / 268 bun / 358 jest), all passing; typecheck, lint and clippy clean.
+
+## v0.31.2 — The phone's Whisper encodes only what a short memo needs (2026-09-29, mobile)
+
+**Built; not yet on a phone.** Whisper encodes a full 30-second window however short the
+memo, so a 3-second memo cost the phone ~55 s of CPU, about as much as a 30-second one.
+whisper.cpp's `audio_ctx` shrinks the window, but no whisper.rn release passes it to Whisper.
+The problem, the measurements and the rule: `docs/research/WHISPER_WINDOW_RESEARCH.md`. No plan
+file: a bounded fix, decided with the user in the session and recorded here.
+
+- [x] **whisper.rn 0.6.0 → 0.7.4**, pinned exactly (the patch is per version). Same
+      `initWhisper` / `transcribe` / `release`, same Android build (compiled from source), still
+      `wsp_`-prefixed ggml beside llama.rn. It also fixes whisper.rn#333: 0.6.0 pointed
+      `params.language` at a string that no longer existed by the time the task ran, so
+      `language: 'en'` was read from freed memory.
+- [x] **`patches/whisper.rn@0.7.4.patch`** (root `package.json` `patchedDependencies`, the only
+      place bun reads it): Whisper's `createTranscribeConfig` reads `audioCtx`, plus the
+      option type. `.gitattributes` keeps `patches/*.patch` LF.
+- [x] **The window follows the memo's length** (`ai/whisperWindow.ts`): the WAV header gives the
+      length exactly (`wavDurationSeconds`: the `data` chunk over the `fmt ` byte rate); up to
+      9 s uses 512 (10.24 s of window), up to 14 s uses 768 (15.36 s), anything longer or
+      unreadable the full window. Fixed sizes, because "length × 50 + padding" repeated or
+      garbled sentences in testing.
+- [x] **A segment that repeats the one before it is dropped** (`dropRepeatedSegments`), the one
+      failure shape a short window showed; the transcript is rebuilt only when one was dropped.
+- [x] Settings → Pipeline timings names the window and any dropped repeats ("10s window ·
+      1 repeat dropped"), so before/after records can be told apart.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.2): short memos transcribe word for
+      word in about a quarter of the time; long memos unchanged.
+- [ ] **Long memos: the last, partly empty window on its own.** Approved if the measurement on
+      the user's real memos supports it; see the research note.
+
+**Tests: 16 new** (14 jest, 2 bun: `scripts/lib/whisper-patch.test.ts` keeps the patch registered
+for the pinned version), each proven red by breaking the rule it covers.
+**Suite: 1154** (512 cargo / 270 bun / 372 jest), all passing. The phone app's typecheck needs
+whisper.rn 0.7.4 installed (the build script runs it); against 0.6.0 it fails on `audioCtx`.
