@@ -14,6 +14,9 @@
     "postcss": "^8.5.23",
     "js-yaml": "^4.3.1"
   },
+  "patchedDependencies": {
+    "whisper.rn@0.7.4": "patches/whisper.rn@0.7.4.patch"
+  },
   "scripts": {
     "postinstall": "cd apps/mobile && node scripts/install-llama-artifacts.mjs",
     "dev": "bun --cwd=apps/desktop run tauri dev",

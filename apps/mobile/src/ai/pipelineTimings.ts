@@ -10,6 +10,8 @@
 // itself — driven by model tier and thread count. A single "it took 4 minutes" can't
 // tell those apart, and they'd be fixed in opposite directions.
 
+import { POSITIONS_PER_SECOND } from './whisperWindow'
+
 /** The two pipeline steps that cost real time (mirrors pipelineStage.ts's `step`). */
 export type PipelineStep = 'transcribe' | 'mold'
 
@@ -17,6 +19,11 @@ export type TranscribeDetail = {
   /** Length of the audio Whisper was handed, in seconds. */
   audioSeconds: number
   transcriptChars: number
+  /** v0.31.2: the `audioCtx` it ran with (0 = the full 30 s window). Optional because
+   *  records saved before v0.31.2 don't have it. */
+  audioCtx?: number
+  /** v0.31.2: segments dropped for repeating the one before (`dropRepeatedSegments`). */
+  droppedRepeats?: number
 }
 
 export type MoldDetail = {
@@ -90,7 +97,13 @@ export function formatTimingLine(t: PipelineTiming): string {
   if (t.step === 'transcribe') {
     const x = realtimeFactor(t.detail.audioSeconds, t.computeMs)
     const rt = x > 0 ? ` (${x.toFixed(2)}× realtime)` : ''
-    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars`
+    // v0.31.2: say when a short window ran, so a before/after comparison can tell which
+    // records it applied to. The full window is today's default and stays unsaid.
+    const ctx = t.detail.audioCtx ?? 0
+    const window = ctx > 0 ? ` · ${Math.round(ctx / POSITIONS_PER_SECOND)}s window` : ''
+    const repeats = t.detail.droppedRepeats ?? 0
+    const dropped = repeats > 0 ? ` · ${repeats} repeat${repeats === 1 ? '' : 's'} dropped` : ''
+    return `${head} · ${Math.round(t.detail.audioSeconds)}s audio${rt} · ${t.detail.transcriptChars} chars${window}${dropped}`
   }
   const d = t.detail
   const flags = [

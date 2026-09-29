@@ -1,0 +1,135 @@
+import {
+  audioCtxFor,
+  dropRepeatedSegments,
+  FULL_WINDOW,
+  POSITIONS_PER_SECOND,
+  wavDurationSeconds,
+  WINDOW_STEPS,
+} from './whisperWindow'
+
+// NOTE: no array destructuring / spread in this file (see pipelineTimings.test.ts).
+
+/** A WAV header as the recorder writes it: RIFF, `fmt ` (16 kHz mono 16-bit), optional
+ *  extra chunk, then `data` with the given length field. */
+function wavHead(opts: { dataBytes: number; sampleRate?: number; channels?: number; extraChunk?: number }): Uint8Array {
+  const sampleRate = opts.sampleRate ?? 16000
+  const channels = opts.channels ?? 1
+  const extra = opts.extraChunk ?? 0
+  const bytes = new Uint8Array(12 + 24 + (extra > 0 ? 8 + extra + (extra % 2) : 0) + 8)
+  const view = new DataView(bytes.buffer)
+  const put = (at: number, s: string) => {
+    for (let i = 0; i < 4; i++) bytes[at + i] = s.charCodeAt(i)
+  }
+  put(0, 'RIFF')
+  view.setUint32(4, 0, true)
+  put(8, 'WAVE')
+  put(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * channels * 2, true)
+  view.setUint16(32, channels * 2, true)
+  view.setUint16(34, 16, true)
+  let pos = 36
+  if (extra > 0) {
+    put(pos, 'LIST')
+    view.setUint32(pos + 4, extra, true)
+    pos += 8 + extra + (extra % 2)
+  }
+  put(pos, 'data')
+  view.setUint32(pos + 4, opts.dataBytes, true)
+  return bytes
+}
+
+describe('v0_31_2 audioCtxFor', () => {
+  it('gives a short memo the smallest window that fits it', () => {
+    expect(audioCtxFor(2.3)).toBe(512)
+    expect(audioCtxFor(9)).toBe(512)
+    expect(audioCtxFor(9.01)).toBe(768)
+    expect(audioCtxFor(14)).toBe(768)
+  })
+
+  it('gives anything longer, or unknown, the full window', () => {
+    expect(audioCtxFor(14.01)).toBe(FULL_WINDOW)
+    expect(audioCtxFor(90)).toBe(FULL_WINDOW)
+    expect(audioCtxFor(null)).toBe(FULL_WINDOW)
+    expect(audioCtxFor(0)).toBe(FULL_WINDOW)
+    expect(audioCtxFor(Number.NaN)).toBe(FULL_WINDOW)
+  })
+
+  it('leaves at least a second spare in every window (audio past the end is cut)', () => {
+    for (const step of WINDOW_STEPS) {
+      expect(step[1] / POSITIONS_PER_SECOND).toBeGreaterThanOrEqual(step[0] + 1)
+    }
+  })
+})
+
+describe('v0_31_2 wavDurationSeconds', () => {
+  it('reads the length from the data chunk and the byte rate', () => {
+    // 3.5 s of 16 kHz mono 16-bit = 112,000 bytes.
+    expect(wavDurationSeconds(wavHead({ dataBytes: 112_000 }), 44 + 112_000)).toBeCloseTo(3.5)
+  })
+
+  it('uses the byte rate, not an assumed 16 kHz mono', () => {
+    const head = wavHead({ dataBytes: 441_000 * 4, sampleRate: 44_100, channels: 2 })
+    expect(wavDurationSeconds(head, 44 + 441_000 * 4)).toBeCloseTo(10)
+  })
+
+  it('skips chunks between fmt and data', () => {
+    const head = wavHead({ dataBytes: 320_000, extraChunk: 27 })
+    expect(wavDurationSeconds(head, head.length + 320_000)).toBeCloseTo(10)
+  })
+
+  it('trusts the file size when the header was never finished', () => {
+    expect(wavDurationSeconds(wavHead({ dataBytes: 0 }), 44 + 64_000)).toBeCloseTo(2)
+    expect(wavDurationSeconds(wavHead({ dataBytes: 0xffffffff }), 44 + 64_000)).toBeCloseTo(2)
+    // A length running past the end of the file is capped by what is there.
+    expect(wavDurationSeconds(wavHead({ dataBytes: 10_000_000 }), 44 + 64_000)).toBeCloseTo(2)
+  })
+
+  it('refuses anything it cannot read, so the caller keeps the full window', () => {
+    expect(wavDurationSeconds(new Uint8Array(0), 0)).toBeNull()
+    const notWav = wavHead({ dataBytes: 100 })
+    notWav[8] = 'X'.charCodeAt(0)
+    expect(wavDurationSeconds(notWav, 200)).toBeNull()
+    // `data` before any `fmt ` has no byte rate to divide by.
+    const noFmt = new Uint8Array(20)
+    const put = (at: number, s: string) => {
+      for (let i = 0; i < 4; i++) noFmt[at + i] = s.charCodeAt(i)
+    }
+    put(0, 'RIFF')
+    put(8, 'WAVE')
+    put(12, 'data')
+    expect(wavDurationSeconds(noFmt, 1000)).toBeNull()
+  })
+})
+
+describe('v0_31_2 dropRepeatedSegments', () => {
+  const seg = (text: string, t0: number) => ({ text, t0, t1: t0 + 100 })
+
+  it('drops a segment that repeats the one before it', () => {
+    const kept = dropRepeatedSegments([seg(' Buy oat milk on the way home.', 0), seg(' Buy oat milk on the way home.', 300)])
+    expect(kept.length).toBe(1)
+    expect(kept[0]?.t0).toBe(0)
+  })
+
+  it('ignores case and punctuation when comparing', () => {
+    expect(dropRepeatedSegments([seg(' Call Sam.', 0), seg(' call sam', 200)]).length).toBe(1)
+  })
+
+  it('keeps a line that only comes back later, and different lines', () => {
+    const kept = dropRepeatedSegments([seg(' Yes.', 0), seg(' No.', 100), seg(' Yes.', 200)])
+    expect(kept.length).toBe(3)
+  })
+
+  it('keeps empty segments and compares across them', () => {
+    const kept = dropRepeatedSegments([seg(' Hello.', 0), seg('', 100), seg(' Hello.', 200)])
+    expect(kept.map((s) => s.t0).join(',')).toBe('0,100')
+  })
+
+  it('leaves a clean transcript untouched', () => {
+    const clean = [seg(' One.', 0), seg(' Two.', 100)]
+    expect(dropRepeatedSegments(clean)).toEqual(clean)
+  })
+})

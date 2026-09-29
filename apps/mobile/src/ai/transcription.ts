@@ -1,7 +1,30 @@
+import { File } from 'expo-file-system'
 import { initWhisper } from 'whisper.rn'
 import { ensureModel, MODELS } from './modelManager'
 import { recordTiming } from './timingLog'
 import type { ModelDownloadProgress, TranscriptResult } from './types'
+import { audioCtxFor, dropRepeatedSegments, WAV_HEAD_BYTES, wavDurationSeconds } from './whisperWindow'
+
+/**
+ * Seconds of audio in the WAV, read from its header (a few KB, never the whole file).
+ * Null on any failure: the caller then uses the full window, which is what every memo got
+ * before v0.31.2.
+ */
+function wavDuration(wavPath: string): number | null {
+  try {
+    const file = new File(wavPath)
+    const size = file.size ?? 0
+    if (size <= 0) return null
+    const handle = file.open()
+    try {
+      return wavDurationSeconds(handle.readBytes(Math.min(WAV_HEAD_BYTES, size)), size)
+    } finally {
+      handle.close()
+    }
+  } catch {
+    return null
+  }
+}
 
 /**
  * Stage 1 — transcribe a 16 kHz mono WAV file with Whisper (large-v3-turbo).
@@ -17,6 +40,11 @@ import type { ModelDownloadProgress, TranscriptResult } from './types'
  * Runs on the CPU on Android, always: whisper.rn's `useGpu` is iOS-only. That is
  * why the timings below matter — there is no GPU path to fall back on, so model
  * tier and thread count are the only levers.
+ *
+ * v0.31.2: plus the window. Whisper encodes a full 30 s window however short the memo,
+ * so a memo of 14 s or less is transcribed with a smaller `audioCtx` (`whisperWindow.ts`;
+ * the option exists only through `patches/whisper.rn@0.7.4.patch`), and a segment that
+ * repeats the one before it is dropped.
  */
 export async function transcribeAudio(
   wavPath: string,
@@ -26,12 +54,16 @@ export async function transcribeAudio(
 
   // Timed from *after* ensureModel on purpose: a first-run download is hundreds of
   // megabytes over the network and would swamp the load figure it isn't part of.
+  const audioCtx = audioCtxFor(wavDuration(wavPath))
+
   const loadStart = Date.now()
   const ctx = await initWhisper({ filePath: modelPath })
   const loadMs = Date.now() - loadStart
   try {
     const computeStart = Date.now()
     const { promise } = ctx.transcribe(wavPath, {
+      // v0.31.2: how much of the 30 s window to encode (0 = all of it).
+      audioCtx,
       // ── Transcription language knob ──────────────────────────────────────
       // 'en'   : force English. Stable; large-v3 renders Hindi as its English
       //          translation (loses original wording). Current default.
@@ -49,7 +81,11 @@ export async function transcribeAudio(
     const last = segments[segments.length - 1]
     // whisper.rn segment timestamps are in centiseconds.
     const durationSeconds = last && typeof last.t1 === 'number' ? last.t1 / 100 : 0
-    const transcript = (result.result ?? '').trim()
+    // `result.result` is the segments joined; rebuild it only when a repeat was dropped,
+    // so a clean transcript comes back byte-for-byte as before.
+    const kept = dropRepeatedSegments(segments)
+    const droppedRepeats = segments.length - kept.length
+    const transcript = (droppedRepeats > 0 ? kept.map((s) => s.text).join('') : (result.result ?? '')).trim()
 
     if (opts?.memoId) {
       recordTiming({
@@ -58,7 +94,7 @@ export async function transcribeAudio(
         finishedAt: Date.now(),
         loadMs,
         computeMs,
-        detail: { audioSeconds: durationSeconds, transcriptChars: transcript.length },
+        detail: { audioSeconds: durationSeconds, transcriptChars: transcript.length, audioCtx, droppedRepeats },
       })
     }
 

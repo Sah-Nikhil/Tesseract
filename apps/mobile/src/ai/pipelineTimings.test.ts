@@ -124,6 +124,18 @@ describe('v0_21_2 formatTimingLine', () => {
     expect(line).toContain('412 chars')
   })
 
+  it('v0_31_2 names a short window and dropped repeats, and stays quiet on a full window', () => {
+    const short = formatTimingLine(
+      transcribe({ detail: { audioSeconds: 3, transcriptChars: 40, audioCtx: 512, droppedRepeats: 1 } }),
+    )
+    expect(short).toContain('40 chars · 10s window · 1 repeat dropped')
+    const full = formatTimingLine(transcribe({ detail: { audioSeconds: 90, transcriptChars: 412, audioCtx: 0, droppedRepeats: 0 } }))
+    expect(full).not.toContain('window')
+    expect(full).not.toContain('dropped')
+    // A record saved before v0.31.2 has neither field.
+    expect(formatTimingLine(transcribe())).toContain('412 chars')
+  })
+
   it('reports token counts and rate for a mold step', () => {
     const line = formatTimingLine(mold())
     expect(line).toContain('486→213 tok @ 3.1 tok/s')
