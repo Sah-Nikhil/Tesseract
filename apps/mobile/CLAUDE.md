@@ -177,6 +177,12 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Errors the user must see are toasts** (`lib/toast.ts`), never a line inside a layout row.
 - **One failed transport walk is believed for 10 s** (`lib/reachability.ts`). Without it an
   offline sync walked Tailscale, LAN and mDNS once per request (~90 s of "Syncing…").
+- **Every request has a time limit** (v0.31.8, `requestTimeoutMs`): React Native's Android HTTP
+  client has none, so a request to a dead cached address waited ~2 min for the OS. 10 s by
+  default, 30 s for Object pages; only file transfers, the command channel (own `signal`) and
+  `POST /sync/run` pass `timeoutMs: null`. A new long-running call must opt out explicitly.
+- **A run checks the cached address first** (`checkCachedRoute`, 3 s) and **ends at the first
+  `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
 - **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
   on both sides of a 7 dp gap put one dot's target over the other's centre.
 - **A list of media never prepares players up front** (`ui/audio-player.tsx` loads on Play).

@@ -5,6 +5,7 @@ import { runPipelineQueue } from '../ai/pipeline';
 import { drainShareInbox } from '../lib/share-drain';
 import { getPairingSnapshot, subscribePairing } from '../lib/pairing-store';
 import { justPaired } from '../lib/pairing-route';
+import { onDesktopReachableAgain } from './client';
 import { runSync } from './sync';
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -58,6 +59,11 @@ export function useSyncTrigger(enabled = true) {
       wasPaired = paired;
     });
 
+    // v0.31.8 (E): the desktop is back (usually the command channel's 15 s reconnect
+    // found it), so sync now instead of waiting up to 60 s for the next tick. A run
+    // already in flight absorbs it (`runSync`'s guard).
+    const unsubReachable = onDesktopReachableAgain(fire);
+
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         fire();
@@ -71,6 +77,7 @@ export function useSyncTrigger(enabled = true) {
     });
 
     return () => {
+      unsubReachable();
       unsubPairing();
       sub.remove();
       if (interval) clearInterval(interval);

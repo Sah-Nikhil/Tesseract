@@ -5234,3 +5234,26 @@ Gibberish still finds nothing and "funding to study abroad" still finds the DAAD
 
 **Tests: 6 new** (2 cargo, 4 jest), each proven red by breaking the rule it covers.
 **Suite: 1168** (521 cargo / 270 bun / 377 jest), all passing.
+
+## v0.31.8 — An offline sync fails fast, once (2026-09-30, mobile)
+
+**Built; jest-tested; phone not yet.** Plan: `docs/plans/v0.31.8-offline-sync-fails-fast.md`
+(routes A, B, D and E chosen by the user 2026-09-30, after the phone run found v0.31.1's offline
+fix still took ~150 s and listed four failures).
+
+- [x] **A. Every request has a limit** (`requestTimeoutMs`): 10 s by default, 30 s for an Object
+      page and the tombstone list, none for file transfers and the command channel. A timeout
+      reads "no answer from the desktop within 10 s".
+- [x] **B. The cached address is checked at the start of each run** (`checkCachedRoute`, 3 s
+      `/health`), so a run never starts by waiting on an address that died.
+- [x] **D. "Desktop unreachable" ends the run** (`DesktopUnreachableError`): one line in Last
+      error; unpushed rows go out on the next run; no failure report sent to a desktop that
+      isn't there.
+- [x] **E. The desktop coming back starts a sync** (`onDesktopReachableAgain`): usually within
+      the command channel's 15 s reconnect, instead of up to 60 s.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.8): offline fails in ~11 s with one
+      error; back online syncs by itself within ~15 s; big transfers still finish.
+
+**Tests: 5 new** (jest), each proven red by breaking the helper it covers.
+**Suite: 1173** (521 cargo / 270 bun / 382 jest), all passing (cargo not re-run: no Rust
+change).

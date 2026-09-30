@@ -2345,6 +2345,29 @@ what Keyword "meet" finds. Plan: `docs/plans/v0.31.7-search-small-fixes.md`.
 - [x] **Semantic "meet"** → the same two notes as Keyword "meet". *Run 1: both modes list "Ideas
       - Solutions" and "Computer vision fundamentals and tracking challenges", "2 matches".*
 
+## v0.31.8 — An offline sync fails fast, once (mobile)
+
+**What changed:** every request has a time limit (10 s, 30 s for Object pages, none for files and
+the command channel); each run first checks the cached desktop address with a 3 s `/health`;
+"desktop unreachable" ends the run with one error; the desktop coming back starts a sync. Plan:
+`docs/plans/v0.31.8-offline-sync-fails-fast.md`. Needs a test APK built from this branch.
+
+- [ ] **Offline, a sync fails in about 11 s with one error.** App open on the Stream, paired and
+      green. Airplane mode on (leave the Tailscale app as it is), capture a note: the dot goes
+      blue, then red within ~11 s; the sync sheet's Last error is the single line "Error:
+      desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)" and "Waiting to upload"
+      counts the note.
+- [ ] **It stays quick while offline.** Wait for the next automatic attempt (≤60 s) or tap Sync
+      now: red again within ~11 s, same one line.
+- [ ] **Back online, it syncs by itself.** Airplane mode off, touch nothing: within ~15 s the dot
+      goes blue then green and the note is on the desktop.
+- [ ] **Nothing online got a limit it can't meet.** Record a 60 s memo and share a large photo
+      (or video) while online: both reach the desktop. A first full pull after clearing the app's
+      data (if a re-pair is being done anyway) completes.
+- [ ] **The desktop asleep, the phone's network unchanged.** Quit the test desktop, capture a
+      note: red within ~11 s. Start the desktop again: green within ~15–30 s without touching
+      the phone.
+
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

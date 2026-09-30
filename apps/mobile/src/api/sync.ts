@@ -3,7 +3,7 @@ import type { DB } from '@op-engineering/op-sqlite';
 import type { IncomingObject, PatchRequest } from '@tesseract/shared';
 import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
-import { api, ConflictError } from './client';
+import { api, checkCachedRoute, ConflictError } from './client';
 import { getDb } from '../db';
 import {
   clearAttachmentNeedsPush,
@@ -18,6 +18,7 @@ import {
   upsertFromServer,
 } from '../db/queries';
 import { laterRepullFrom, pullStart } from '../lib/pull-cursor';
+import { isDesktopUnreachable } from '../lib/reachability';
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
 
@@ -147,6 +148,10 @@ async function runSyncRecorded(): Promise<SyncResult> {
   // § "Mobile sync wedged permanently on a re-created tag id". This string is the
   // only diagnostic the phone has.
   const errors: string[] = [];
+  // v0.31.8 (B): before anything leans on the cached address, make sure it still
+  // answers. Without this the report below went to an address that died with airplane
+  // mode and waited on it.
+  await checkCachedRoute();
   // v0.27: say that a run has begun. This is the only way the desktop can ever show
   // "syncing right now" — it is not on this wire until the phone puts it there, and a
   // report sent only at the end could never tell an in-flight run from a finished one.
@@ -168,11 +173,11 @@ async function runSyncRecorded(): Promise<SyncResult> {
     const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
     const status = `${String(e)}${swallowed}`;
     await setMeta(db, LAST_SYNC_STATUS_KEY, status);
-    // The failure path reports too, and usually cannot: if the run threw because the
-    // desktop was unreachable, this will not reach it either. It is here for the runs
-    // that failed for some *other* reason — a conflict, a bad row, a full disk — where
-    // the desktop is right there and has no other way to learn what went wrong.
-    await reportSyncOutcome(status);
+    // The failure path reports too, for the runs that failed for some *other* reason — a
+    // conflict, a bad row, a full disk — where the desktop is right there and has no
+    // other way to learn what went wrong. v0.31.8: not when the run ended because no
+    // desktop could be found; that report could only fail, and could walk again to do it.
+    if (!isDesktopUnreachable(e)) await reportSyncOutcome(status);
     throw e;
   }
 }
@@ -242,6 +247,11 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
       await clearNeedsPush(db, obj.id);
       pushed += 1;
     } catch (e) {
+      // v0.31.8 (D): no desktop anywhere ends the run. Every later step would fail the
+      // same way and add the same sentence to Last error; the unpushed rows keep their
+      // `needs_push` and go out on the next run (60 s, a capture, or the desktop coming
+      // back, `onDesktopReachableAgain`).
+      if (isDesktopUnreachable(e)) throw e;
       if (e instanceof ConflictError) {
         // Server row is newer — take it, drop the local edit (D4/IMPLEMENTATION_PLAN
         // LWW: single-writer-in-practice, no CRDT).
@@ -264,6 +274,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
       await clearAttachmentNeedsPush(db, att.id, uploaded.filePath);
       attachmentsPushed += 1;
     } catch (e) {
+      if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D), see the push loop
       errors.push(`attachment ${att.id}: ${String(e)}`);
     }
   }
@@ -274,12 +285,14 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
     const tags = await api.listTags();
     await replaceTags(db, tags);
   } catch (e) {
+    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
     errors.push(`tags: ${String(e)}`);
   }
   try {
     const collections = await api.listCollections();
     await replaceCollections(db, collections);
   } catch (e) {
+    if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
     errors.push(`collections: ${String(e)}`);
   }
 

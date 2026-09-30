@@ -25,3 +25,71 @@ export function pairingKey(p: { tsAddr: string | null; lanAddr: string | null; p
 export function stillUnreachable(mark: UnreachableMark | null, key: string, now: number): boolean {
   return mark !== null && mark.key === key && now - mark.at < UNREACHABLE_HOLD_MS;
 }
+
+// v0.31.8: the 2026-09-30 phone still spent ~150 s on an offline run, because the walk
+// above never ran: `request` reused the address cached while online, and a sync request
+// had no timeout at all (React Native's Android HTTP client sets none), so the first one
+// hung until Android gave up on the connect.
+
+/** A walk of every transport found no desktop. The one failure that ends a sync run
+ *  early: every later step would fail the same way (`stillUnreachable`), and each would
+ *  add the same sentence to Last error. */
+export class DesktopUnreachableError extends Error {
+  constructor(message = 'desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)') {
+    // No `name` of its own: Last error keeps reading "Error: desktop unreachable …".
+    super(message);
+  }
+}
+
+export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
+  return e instanceof DesktopUnreachableError;
+}
+
+/** A small JSON call (a push, tags, Collections, the sync report, a tombstone page). */
+export const REQUEST_TIMEOUT_MS = 10_000;
+/** A page of up to 500 Objects: the first sync of a big Vault over a slow link. */
+export const PAGE_TIMEOUT_MS = 30_000;
+/** The `/health` check of the cached address at the start of a run. */
+export const ROUTE_CHECK_TIMEOUT_MS = 3_000;
+
+/**
+ * How long `request` waits for a response, or null for no limit.
+ *
+ * - A caller's own `signal` (the command channel's parked poll) wins: its wait is the
+ *   point, and it is cancelled from outside.
+ * - A file transfer has no limit: a photo or memo over a slow link can legitimately take
+ *   longer than any number picked here, and a stale route is caught before it by the
+ *   run's route check and by the small calls around it.
+ * - `null` asks for no limit; a number is used as given; anything else gets the default.
+ */
+export function requestTimeoutMs(init?: {
+  timeoutMs?: number | null;
+  signal?: unknown;
+  rawBody?: unknown;
+}): number | null {
+  if (init?.signal) return null;
+  if (init?.timeoutMs === null) return null;
+  if (typeof init?.timeoutMs === 'number') return init.timeoutMs;
+  if (init?.rawBody !== undefined) return null;
+  return REQUEST_TIMEOUT_MS;
+}
+
+/**
+ * v0.31.8: "the desktop is back" as an edge, so a sync can start the moment any request
+ * (usually the command channel's 15 s reconnect) finds it, instead of up to 60 s later on
+ * the interval. `failed()` after a walk found nothing; `found()` after one succeeded
+ * returns true only for the first success after a failure.
+ */
+export function createRecoveryEdge(): { failed(): void; found(): boolean } {
+  let down = false;
+  return {
+    failed() {
+      down = true;
+    },
+    found() {
+      const was = down;
+      down = false;
+      return was;
+    },
+  };
+}

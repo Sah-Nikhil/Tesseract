@@ -28,7 +28,16 @@ import {
   updateLanAddr,
   updateVaultId,
 } from '@/lib/pairing-store';
-import { pairingKey, stillUnreachable, type UnreachableMark } from '@/lib/reachability';
+import {
+  createRecoveryEdge,
+  DesktopUnreachableError,
+  pairingKey,
+  PAGE_TIMEOUT_MS,
+  requestTimeoutMs,
+  ROUTE_CHECK_TIMEOUT_MS,
+  stillUnreachable,
+  type UnreachableMark,
+} from '@/lib/reachability';
 import {
   classifyProbe,
   isTerminalAuthFailure,
@@ -73,8 +82,7 @@ export class UnauthorizedError extends ApiError {
  * A 401 means we found the desktop and it doesn't know us.
  */
 async function probeHealth(
-  addr: string,
-  port: number,
+  base: string,
   token: string,
   pairedVaultId: string,
   timeoutMs = 3000,
@@ -82,7 +90,7 @@ async function probeHealth(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://${addr}:${port}/health`, {
+    const res = await fetch(`${base}/health`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
@@ -188,7 +196,7 @@ async function resolveBaseUrl(): Promise<{
   // v0.31.1: a walk that just failed is believed for a few seconds (`lib/reachability.ts`),
   // or every request in an offline sync run walks again: ~90 s of "Syncing…" per run.
   const key = pairingKey(pairing);
-  if (stillUnreachable(unreachable, key, Date.now())) throw new Error(UNREACHABLE_MESSAGE);
+  if (stillUnreachable(unreachable, key, Date.now())) throw new DesktopUnreachableError();
 
   // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
   // desktop was found; it rejected us. Continuing to the next address would spend
@@ -196,43 +204,83 @@ async function resolveBaseUrl(): Promise<{
   const attempts: (string | null)[] = [pairing.tsAddr, pairing.lanAddr];
   for (const addr of attempts) {
     if (!addr) continue;
-    const probe = await probeHealth(addr, pairing.port, pairing.token, pairing.vaultId);
+    const base = `http://${addr}:${pairing.port}`;
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
-      unreachable = null;
-      cached = {
-        base: `http://${addr}:${pairing.port}`,
+      return found({
+        base,
         token: pairing.token,
         vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
-      };
-      return cached;
+      });
     }
   }
 
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
   if (rediscovered) {
-    const probe = await probeHealth(rediscovered, pairing.port, pairing.token, pairing.vaultId);
+    const base = `http://${rediscovered}:${pairing.port}`;
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
     if (probe.result === 'unauthorized') return unpaired();
     if (probe.result === 'ok') {
       await updateLanAddr(rediscovered);
-      unreachable = null;
-      cached = {
-        base: `http://${rediscovered}:${pairing.port}`,
+      return found({
+        base,
         token: pairing.token,
         vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
-      };
-      return cached;
+      });
     }
   }
   unreachable = { key, at: Date.now() };
-  throw new Error(UNREACHABLE_MESSAGE);
+  recovery.failed();
+  throw new DesktopUnreachableError();
 }
 
-const UNREACHABLE_MESSAGE = 'desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)';
 /** The last failed walk, for `stillUnreachable`. Cleared by any successful one. */
 let unreachable: UnreachableMark | null = null;
+
+/** v0.31.8 (E): the first walk that finds the desktop after one that didn't. */
+const recovery = createRecoveryEdge();
+const reachableAgainListeners = new Set<() => void>();
+
+/** Called once each time the desktop is found again after a walk that found nothing
+ *  (`use-sync-trigger` starts a sync on it). Returns the unsubscribe. */
+export function onDesktopReachableAgain(listener: () => void): () => void {
+  reachableAgainListeners.add(listener);
+  return () => {
+    reachableAgainListeners.delete(listener);
+  };
+}
+
+function found(route: NonNullable<typeof cached>): NonNullable<typeof cached> {
+  unreachable = null;
+  cached = route;
+  if (recovery.found()) {
+    // `.forEach`, not `for…of` — see `api/sync.ts`'s note on babel runtime helpers.
+    reachableAgainListeners.forEach((listener) => {
+      listener();
+    });
+  }
+  return route;
+}
+
+/**
+ * v0.31.8 (B): check the cached address before a sync run leans on it. The cache lives
+ * for the session, so an address that worked before airplane mode, a Wi-Fi switch or a
+ * sleeping laptop is still the one every request goes to first. A 3 s `/health` on it
+ * costs one small request a minute while online, and when it fails the run's first
+ * request walks at once instead of waiting on a dead connection.
+ *
+ * Never throws. A 401 only drops the route: the walk that follows sees it too and
+ * unpairs through the one path that already does that correctly.
+ */
+export async function checkCachedRoute(): Promise<void> {
+  const route = cached;
+  if (!route) return;
+  const probe = await probeHealth(route.base, route.token, route.vaultId, ROUTE_CHECK_TIMEOUT_MS);
+  if (probe.result !== 'ok' && cached === route) cached = null;
+}
 
 /**
  * Drop this device's stored pairing and tell the app. Never returns — it throws, so
@@ -256,10 +304,11 @@ async function request<T>(
     body?: unknown;
     rawBody?: Uint8Array | ArrayBuffer;
     contentType?: string;
-    /** v0.25: abort after this long. Only the interactive routes set it — a sync page
-     * or an attachment transfer is background work that is allowed to take its time,
-     * and capping those would turn a slow link into a failed pull. */
-    timeoutMs?: number;
+    /** Abort after this long. v0.31.8: every request has a limit unless it says
+     * otherwise (`requestTimeoutMs`): 10 s by default, a longer one for an Object page,
+     * `null` for none. Before, only the interactive routes set one, and a sync request
+     * sent to a dead cached address waited ~2 minutes for Android to give up. */
+    timeoutMs?: number | null;
     /** v0.27: cancel from outside. The command channel parks a request for ~25s and
      * has to be able to abandon it the instant the app backgrounds — a timeout cannot
      * express that, because the wait is the point. */
@@ -277,9 +326,9 @@ async function request<T>(
     body = JSON.stringify(init.body);
   }
 
-  const controller = init?.timeoutMs === undefined ? null : new AbortController();
-  const timer =
-    controller === null ? null : setTimeout(() => controller.abort(), init?.timeoutMs);
+  const timeoutMs = requestTimeoutMs(init);
+  const controller = timeoutMs === null ? null : new AbortController();
+  const timer = controller === null ? null : setTimeout(() => controller.abort(), timeoutMs ?? 0);
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
@@ -297,6 +346,10 @@ async function request<T>(
     // `/health` probe walk — every time the app leaves the screen.
     if (!init?.signal?.aborted) {
       cached = null; // force re-resolution (transport may have changed) on the next call
+    }
+    // v0.31.8: our own limit ran out. Say so, rather than "Aborted", in Last error.
+    if (controller?.signal.aborted) {
+      throw new Error(`no answer from the desktop within ${Math.round((timeoutMs ?? 0) / 1000)} s`);
     }
     throw e;
   } finally {
@@ -492,6 +545,7 @@ export const api = {
   listObjectsSince: (since: number, sinceId = '', limit = 500) =>
     request<ObjectsPage>(
       `/objects?since=${since}&sinceId=${encodeURIComponent(sinceId)}&limit=${limit}`,
+      { timeoutMs: PAGE_TIMEOUT_MS },
     ),
   pushObject: (obj: IncomingObject) => request<TesseractObject>('/objects', { method: 'POST', body: obj }),
   patchObject: (id: string, patch: PatchRequest) =>
@@ -501,10 +555,12 @@ export const api = {
 
   listInsights: () => request<Insight[]>('/insights?status=pending'),
 
-  listTombstonesSince: (since: number) => request<Tombstone[]>(`/tombstones?since=${since}`),
+  listTombstonesSince: (since: number) =>
+    request<Tombstone[]>(`/tombstones?since=${since}`, { timeoutMs: PAGE_TIMEOUT_MS }),
 
   listAttachments: (objectId: string) => request<Attachment[]>(`/objects/${objectId}/attachments`),
-  getAttachment: (id: string) => request<ArrayBuffer>(`/attachments/${id}`),
+  // v0.31.8: a file download has no limit, like an upload (`requestTimeoutMs`).
+  getAttachment: (id: string) => request<ArrayBuffer>(`/attachments/${id}`, { timeoutMs: null }),
   putAttachment: (id: string, objectId: string, bytes: Uint8Array, mimeType: string) =>
     request<Attachment>(`/attachments/${id}?objectId=${objectId}`, {
       method: 'PUT',
@@ -512,7 +568,8 @@ export const api = {
       contentType: mimeType,
     }),
 
-  runSync: () => request<unknown>('/sync/run', { method: 'POST' }),
+  // v0.31.8: no limit — the desktop's Sync can take minutes (unused by the app today).
+  runSync: () => request<unknown>('/sync/run', { method: 'POST', timeoutMs: null }),
 
   // v0.11 D11 amendment (never in v0.10's original contract — see
   // docs/records/KNOWN_ISSUES.md §v0.10/§v0.11).

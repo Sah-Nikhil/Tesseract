@@ -1,4 +1,15 @@
-import { UNREACHABLE_HOLD_MS, pairingKey, stillUnreachable } from './reachability';
+import {
+  createRecoveryEdge,
+  DesktopUnreachableError,
+  isDesktopUnreachable,
+  PAGE_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
+  requestTimeoutMs,
+  ROUTE_CHECK_TIMEOUT_MS,
+  UNREACHABLE_HOLD_MS,
+  pairingKey,
+  stillUnreachable,
+} from './reachability';
 
 const pairing = { tsAddr: '100.102.140.112', lanAddr: null, port: 7415, vaultId: 'v1' };
 const key = pairingKey(pairing);
@@ -19,5 +30,54 @@ describe('v0_31_1 an offline sync fails once, not once per item', () => {
     expect(stillUnreachable(null, key, 1_001)).toBe(false);
     // Short enough that the next 60 s sync, and the command channel's 15 s retry, walk.
     expect(UNREACHABLE_HOLD_MS).toBeLessThan(15_000);
+  });
+});
+
+describe('v0_31_8 no sync request waits on a dead address', () => {
+  it('v0_31_8 a small call gets the default limit, a page a longer one, a transfer none', () => {
+    // The 2026-09-30 phone: the run's first request went to the address cached while
+    // online, had no limit, and "Syncing…" lasted ~150 s in airplane mode.
+    expect(requestTimeoutMs()).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutMs({ timeoutMs: undefined })).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutMs({ timeoutMs: PAGE_TIMEOUT_MS })).toBe(PAGE_TIMEOUT_MS);
+    expect(requestTimeoutMs({ rawBody: new Uint8Array(1) })).toBeNull();
+    expect(requestTimeoutMs({ timeoutMs: null })).toBeNull();
+  });
+
+  it('v0_31_8 a caller that cancels from outside keeps its own wait', () => {
+    // The command channel parks ~25 s on purpose; a timeout would cut it every time.
+    expect(requestTimeoutMs({ signal: {} })).toBeNull();
+    expect(requestTimeoutMs({ signal: {}, timeoutMs: 5_000 })).toBeNull();
+  });
+
+  it('v0_31_8 the limits fit inside the run they protect', () => {
+    // Route check + one walk (3 s Tailscale + 5 s mDNS) must stay near the ~10 s the
+    // checklist asks for; a small call must fail before the 15 s channel retry.
+    expect(ROUTE_CHECK_TIMEOUT_MS).toBeLessThanOrEqual(3_000);
+    expect(REQUEST_TIMEOUT_MS).toBeLessThan(15_000);
+    expect(PAGE_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS);
+  });
+});
+
+describe('v0_31_8 "desktop unreachable" ends the run with one error', () => {
+  it('v0_31_8 only a failed walk counts, and its text is unchanged', () => {
+    const e = new DesktopUnreachableError();
+    expect(isDesktopUnreachable(e)).toBe(true);
+    expect(e).toBeInstanceOf(Error);
+    // Last error and the desktop's report keep the sentence they always had.
+    expect(String(e)).toBe('Error: desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)');
+    expect(isDesktopUnreachable(new Error('no answer from the desktop within 10 s'))).toBe(false);
+    expect(isDesktopUnreachable('desktop unreachable')).toBe(false);
+  });
+});
+
+describe('v0_31_8 the desktop coming back starts a sync', () => {
+  it('v0_31_8 fires once, on the first success after a failure', () => {
+    const edge = createRecoveryEdge();
+    expect(edge.found()).toBe(false); // launch: found, never lost
+    edge.failed();
+    edge.failed();
+    expect(edge.found()).toBe(true);
+    expect(edge.found()).toBe(false); // every later request is not "back again"
   });
 });
