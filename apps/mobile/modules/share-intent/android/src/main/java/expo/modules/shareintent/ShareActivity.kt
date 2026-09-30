@@ -40,8 +40,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -142,41 +140,22 @@ class ShareActivity : Activity() {
 
   // --- the copy ---------------------------------------------------------------
 
+  // v0.31.13: the byte copy itself is `SpoolCopy`, shared with the Attach button's
+  // picker (`FilePick`); what a stopped copy means for the sheet stays here.
   private fun copy(item: ShareItem) {
     if (cancelled) return
-    val dir = ShareSpool.folder(this, item.id)
-    val out = File(dir, item.payloadName)
     try {
-      if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create $dir")
-      val input = contentResolver.openInputStream(item.uri ?: return) ?: throw IOException("no stream")
-      input.use { src ->
-        FileOutputStream(out).use { dst ->
-          val buf = ByteArray(1 shl 16)
-          var lastPost = 0L
-          while (true) {
-            if (cancelled) return
-            val n = src.read(buf)
-            if (n < 0) break
-            dst.write(buf, 0, n)
-            item.copied += n
-            // A sending app that did not say how big the file is finds out here.
-            if (item.copied > ShareItem.MAX_BYTES) {
-              item.state = ShareItem.State.TOO_LARGE
-              break
-            }
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastPost > 150) {
-              lastPost = now
-              onUi { render(item) }
-            }
-          }
+      when (SpoolCopy.copy(this, item, { cancelled }) { onUi { render(item) } }) {
+        SpoolCopy.Outcome.CANCELLED -> return
+        // A sending app that did not say how big the file is finds out here.
+        SpoolCopy.Outcome.TOO_LARGE -> {
+          item.state = ShareItem.State.TOO_LARGE
+          ShareSpool.remove(this, item.id)
         }
-      }
-      if (item.state == ShareItem.State.COPYING) {
-        item.state = ShareItem.State.READY
-        if (item.family == ShareItem.Family.PHOTO) item.thumbnail = thumbnail(out)
-      } else {
-        ShareSpool.remove(this, item.id)
+        SpoolCopy.Outcome.DONE -> {
+          item.state = ShareItem.State.READY
+          if (item.family == ShareItem.Family.PHOTO) item.thumbnail = thumbnail(SpoolCopy.payloadFile(this, item))
+        }
       }
     } catch (e: Exception) {
       Log.w(TAG, "share: copy failed for ${item.id}", e)
@@ -272,14 +251,7 @@ class ShareActivity : Activity() {
       item.subject?.let { entry.put("subject", it) }
       if (item.link != null && comment != null) entry.put("comment", comment)
     } else {
-      entry.put("kind", "file").put(
-        "file",
-        JSONObject()
-          .put("name", item.name)
-          .put("mime", item.mime)
-          .put("bytes", item.copied)
-          .put("path", item.payloadName),
-      )
+      entry.put("kind", "file").put("file", ShareSpool.fileJson(item))
       // Text the sending app sent beside the file. Kept, not yet used (v0.31 plan).
       sharedText?.let { entry.put("text", it) }
     }

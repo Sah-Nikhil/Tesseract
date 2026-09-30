@@ -156,7 +156,7 @@ export function planShare(entry: SpoolEntry, mode: TranscriptionMode = DEFAULT_T
   return {
     ...common,
     type,
-    // A photo gets no title, as from the gallery picker, and neither does a voice
+    // A photo gets no title, as from the camera, and neither does a voice
     // note, which is titled from its transcript like a recorded memo. A PDF or a
     // video is usually known by its file name, and the phone has no other title.
     title: type === 'pdf' || type === 'video' ? titleFromFileName(file.name) : null,

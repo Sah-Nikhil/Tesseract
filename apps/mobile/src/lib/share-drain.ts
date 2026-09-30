@@ -41,6 +41,15 @@ export function drainShareInbox(): Promise<DrainResult> {
   return inFlight;
 }
 
+/** v0.31.13: a drain that lists the spool after this call, for entries just written
+ *  (the Attach button's picks). Joining a drain already running would miss them: it
+ *  listed the spool before they were committed, and the next drain can be a minute
+ *  away. So this waits that one out and then drains. */
+export async function drainNewShareEntries(): Promise<DrainResult> {
+  if (inFlight) await inFlight.catch(() => undefined);
+  return drainShareInbox();
+}
+
 async function drainOnce(): Promise<DrainResult> {
   const result: DrainResult = { drained: 0, skipped: 0, failed: 0 };
   const raws = listSpoolEntries();

@@ -2,6 +2,7 @@ package expo.modules.shareintent
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -102,11 +103,16 @@ internal class ShareItem private constructor(
       return listOf(text(text, intent.getStringExtra(Intent.EXTRA_SUBJECT)))
     }
 
-    private fun fileItem(activity: Activity, uri: Uri, intentType: String?): ShareItem {
+    /** v0.31.13: a file picked with the Stream composer's Attach button. The same
+     *  checks as a shared file (family, declared size), so a pick and a share of the
+     *  same file become the same spool entry. */
+    fun picked(context: Context, uri: Uri): ShareItem = fileItem(context, uri, null)
+
+    private fun fileItem(context: Context, uri: Uri, intentType: String?): ShareItem {
       var name: String? = null
       var size = -1L
       try {
-        activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
           ?.use { c ->
             if (c.moveToFirst()) {
               val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -119,7 +125,7 @@ internal class ShareItem private constructor(
         // Some providers refuse the query and still serve the stream. The copy decides.
       }
       val displayName = name?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "file"
-      val mime = resolveMime(activity.contentResolver.getType(uri), intentType, displayName)
+      val mime = resolveMime(context.contentResolver.getType(uri), intentType, displayName)
       val state = when {
         familyOf(mime) == Family.OTHER -> State.UNSUPPORTED
         size > MAX_BYTES -> State.TOO_LARGE

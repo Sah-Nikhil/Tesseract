@@ -15,7 +15,11 @@ import { askForNotificationsIfNeeded } from '@/lib/notifications';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
+  /** The camera's photo. */
   onPickImage: (uri: string, mimeType: string) => void;
+  /** v0.31.13: the Attach button. The screen opens the system file picker and turns
+   *  every picked file into a capture through the share drain; resolves when done. */
+  onAttachFiles: () => Promise<void>;
   // v0.12 §5.2: wavPath is the raw 16kHz WAV the pipeline transcribes — discarded
   // once whisper.rn has run, kept only transiently (see useMemoRecorder's own note).
   onVoiceMemoRecorded: (localAudioPath: string, wavPath: string, durationMs: number) => void;
@@ -83,8 +87,11 @@ function LevelMeter({ amplitudes, muted }: { amplitudes: number[]; muted: boolea
 // v0.11 D7: text/camera/mic capture, all offline-capable — nothing here blocks on
 // connectivity, the sync engine's push loop uploads whenever the desktop is next
 // reachable (ADR-0009: capture never depends on the laptop being on).
-export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: InputBarHandlers) {
+export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRecorded }: InputBarHandlers) {
   const [text, setText] = useState('');
+  // v0.31.13: from the tap until the picked files are captures. Copying a large video
+  // out of the picker takes seconds, and a dimmed button says the tap was taken.
+  const [attaching, setAttaching] = useState(false);
   // Finalising a recording is a native stop plus two file moves — 100-500ms during
   // which the strip is still on screen. Without this the buttons stay live and a
   // second tap issues a second finalisation; `useMemoRecorder` de-dupes that too,
@@ -121,12 +128,16 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
     if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
   };
 
-  const pickFromLibrary = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
-    const asset = result.assets?.[0];
-    if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
+  // v0.31.13: replaces the gallery button. Android's file picker needs no permission,
+  // offers photos, PDFs, videos and audio in one place, and takes several at once.
+  const attach = async () => {
+    if (attaching) return;
+    setAttaching(true);
+    try {
+      await onAttachFiles();
+    } finally {
+      setAttaching(false);
+    }
   };
 
   const finish = async () => {
@@ -257,13 +268,17 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
         <Ionicons name="camera-outline" size={22} color={iconColor} />
       </PressableSurface>
       <PressableSurface
-        onPress={() => void pickFromLibrary()}
+        onPress={() => void attach()}
+        disabled={attaching}
         scaleTo={0.88}
         hitSlop={hitSlopFor(COMPOSER_H)}
         className="h-[44px] w-[44px] items-center justify-center"
-        accessibilityLabel="Choose photo"
+        style={{ opacity: attaching ? 0.5 : 1 }}
+        accessibilityLabel="Attach files"
       >
-        <Ionicons name="image-outline" size={22} color={iconColor} />
+        {/* The paperclip is a thin diagonal, so it is drawn a size up to weigh the
+            same as the camera beside it. */}
+        <Ionicons name="attach-outline" size={24} color={iconColor} />
       </PressableSurface>
       {/* The pill is a wrapper View, and the TextInput inside carries NO vertical
           padding. On Android the caret is drawn over the full line box *including*

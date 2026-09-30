@@ -48,6 +48,15 @@ internal object ShareSpool {
     if (!tmp.renameTo(File(dir, ENTRY))) throw IOException("could not commit $id")
   }
 
+  /** The `file` object of a file entry, as `parseSpoolEntry` in `lib/share-classify.ts`
+   *  reads it. One place for the share sheet and the Attach button (v0.31.13). */
+  fun fileJson(item: ShareItem): JSONObject =
+    JSONObject()
+      .put("name", item.name)
+      .put("mime", item.mime)
+      .put("bytes", item.copied)
+      .put("path", item.payloadName)
+
   /** Every finished entry, oldest first, each with `dir` (a file:// URI) added. */
   fun list(context: Context): List<String> {
     val dirs = root(context).listFiles { f -> f.isDirectory && ID_RE.matches(f.name) } ?: return emptyList()

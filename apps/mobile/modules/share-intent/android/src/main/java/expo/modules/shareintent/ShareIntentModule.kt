@@ -3,6 +3,7 @@ package expo.modules.shareintent
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -47,7 +48,27 @@ class ShareIntentModule : Module() {
         AudioDecoder.decodeToWav(fileFromUri(src), fileFromUri(dest)).toDouble()
       }
     }
+
+    // v0.31.13: the Stream composer's Attach button. Opens the system file picker and
+    // spools every picked file like a share, so `lib/share-drain.ts` is the one capture
+    // path for both. Resolves with a JSON string and never rejects (see FilePick).
+    AsyncFunction("pickFilesToSpool") { mimeTypes: List<String>, promise: Promise ->
+      try {
+        picker.start(appContext.currentActivity, mimeTypes, promise)
+      } catch (e: Exception) {
+        Log.w(TAG, "attach: could not start", e)
+        promise.resolve("{\"status\":\"error\",\"reason\":\"failed\"}")
+      }
+    }
+
+    OnActivityResult { activity, payload ->
+      picker.onResult(activity, payload.requestCode, payload.resultCode, payload.data)
+    }
+
+    OnDestroy { picker.close() }
   }
+
+  private val picker = FilePick()
 
   private val context: Context?
     get() = appContext.reactContext

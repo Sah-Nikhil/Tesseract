@@ -24,6 +24,9 @@ declare class ShareIntentNativeModule extends NativeModule {
   /** Decodes any audio Android can read into 16 kHz mono 16-bit WAV. Resolves with
    *  the length in milliseconds. */
   decodeToWav(src: string, dest: string): Promise<number>;
+  /** v0.31.13: opens the system file picker and spools every picked file like a share.
+   *  Resolves with JSON (`parsePickResult` in `src/lib/attach-files.ts`); never rejects. */
+  pickFilesToSpool(mimeTypes: string[]): Promise<string>;
 }
 
 const native =
@@ -78,5 +81,20 @@ export async function decodeToWav(src: string, dest: string): Promise<number> {
     // rejected.\n→ Caused by: <message>". Only the message is fit for the queue screen.
     const message = e instanceof Error ? e.message : String(e);
     throw new Error(message.split('Caused by:').pop()?.trim() || message);
+  }
+}
+
+/** v0.31.13: the Stream composer's Attach button. Opens Android's file picker filtered to
+ *  `mimeTypes`, copies every picked file into the share spool (the grant dies with the
+ *  pick), and resolves with the native result as raw JSON for `parsePickResult`. The
+ *  new entries are ordinary spool entries: `drainShareInbox` makes them captures.
+ *  Never rejects: a missing module or a native failure is an `error` result. */
+export async function pickFilesIntoSpool(mimeTypes: readonly string[]): Promise<string> {
+  if (!native) return JSON.stringify({ status: 'error', reason: 'unavailable' });
+  try {
+    return await native.pickFilesToSpool([...mimeTypes]);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return JSON.stringify({ status: 'error', reason: message.split('Caused by:').pop()?.trim() || message });
   }
 }

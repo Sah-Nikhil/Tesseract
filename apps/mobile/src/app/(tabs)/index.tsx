@@ -36,6 +36,10 @@ import {
   TRANSCRIPTION_QUEUE_KEY,
 } from '@/components/stream/TranscriptionQueueDot';
 import { Marker } from '@/components/ui/marker';
+import { pickFilesIntoSpool } from '@modules/share-intent';
+import { drainNewShareEntries } from '@/lib/share-drain';
+import { ATTACH_MIME_TYPES, attachToast, parsePickResult, pickNeedsPipeline, spooledFiles } from '@/lib/attach-files';
+import { showToast } from '@/lib/toast';
 
 const STREAM_QUERY_KEY = ['captureStream'];
 
@@ -171,6 +175,29 @@ export default function StreamScreen() {
     },
     [refresh, syncThenRefresh],
   );
+
+  // v0.31.13: the composer's Attach button. The native picker writes each picked file to
+  // the share spool as a share would (`FilePick.kt`), so the drain is the one capture path
+  // for picks and shares (ADR-0048) and a picked PDF becomes exactly the Object a shared
+  // one does. Draining here, not on the next sync tick, puts the bubbles on screen at once.
+  const onAttachFiles = useCallback(async () => {
+    const pick = parsePickResult(await pickFilesIntoSpool(ATTACH_MIME_TYPES));
+    if (spooledFiles(pick).length > 0) {
+      // A failed drain leaves the entries in the spool; the next sync trigger retries.
+      await drainNewShareEntries().catch(() => undefined);
+      refresh();
+      syncThenRefresh();
+      // A picked audio file is queued for `decode`, like a shared voice note.
+      if (pickNeedsPipeline(pick)) {
+        void runPipelineQueue().then(() => {
+          refresh();
+          syncThenRefresh();
+        });
+      }
+    }
+    const message = attachToast(pick);
+    if (message) showToast(message);
+  }, [refresh, syncThenRefresh]);
 
   const onVoiceMemoRecorded = useCallback(
     async (localAudioPath: string, wavPath: string, durationMs: number) => {
@@ -346,7 +373,12 @@ export default function StreamScreen() {
           />
         }
       />
-      <InputBar onSendText={onSendText} onPickImage={onPickImage} onVoiceMemoRecorded={onVoiceMemoRecorded} />
+      <InputBar
+        onSendText={onSendText}
+        onPickImage={onPickImage}
+        onAttachFiles={onAttachFiles}
+        onVoiceMemoRecorded={onVoiceMemoRecorded}
+      />
     </KeyboardAvoidingView>
   );
 }

@@ -26,10 +26,23 @@ export const ORPHAN_TOASTS = {
   stuck: 'A recording is stuck. Swipe Tesseract away, then reopen it.',
 } as const;
 
+/** v0.31.13: the Attach button (`lib/attach-files.ts` builds the counted ones). */
+export const ATTACH_TOASTS = {
+  /** No activity, no picker app, or the native call failed. */
+  noPicker: "Couldn't open the file picker.",
+  /** The one picked file has no Object Type (a .docx, a .zip). */
+  unsupported: 'Only photos, PDFs, videos and audio can be attached.',
+  /** The one picked file could not be copied. */
+  unreadable: "Couldn't read that file.",
+} as const;
+
 /** Every fixed toast sentence, for the length test. Add a new one here. */
 export const FIXED_TOASTS: readonly string[] = [
   MIC_TOASTS.denied,
   MIC_TOASTS.blocked,
   ORPHAN_TOASTS.saved,
   ORPHAN_TOASTS.stuck,
+  ATTACH_TOASTS.noPicker,
+  ATTACH_TOASTS.unsupported,
+  ATTACH_TOASTS.unreadable,
 ];

@@ -237,6 +237,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `share-inbox/<id>/`, and on Save writes `entry.json` last. The app turns entries into
   captures in `lib/share-drain.ts`; what each becomes is the pure `lib/share-classify.ts`.
   Don't make Kotlin write captures: that would be a second copy of `createCapture`.
+- **The composer's Attach button is a share without the sheet** (v0.31.13). `FilePick.kt`
+  opens `ACTION_OPEN_DOCUMENT` and spools each picked file with the sheet's own code
+  (`ShareItem.picked`, `SpoolCopy`, `ShareSpool.fileJson`); the Stream then drains
+  (`drainNewShareEntries`). Never give picks a capture path of their own. The picker's
+  MIME list, answer and toast are the pure `lib/attach-files.ts`.
 - **The drain must stay idempotent.** The spool id is the Object id; every step checks
   whether it already happened; an entry leaves the spool only after its capture is complete.
   Android can kill the headless task at any line.
