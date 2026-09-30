@@ -1,3 +1,4 @@
+import { File, UploadType, type UploadResult } from 'expo-file-system';
 import Zeroconf from 'react-native-zeroconf';
 import type {
   AddTagRequest,
@@ -23,6 +24,12 @@ import type {
 } from '@tesseract/shared';
 import { SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
 
+import {
+  attachmentDownloadRequest,
+  attachmentUploadRequest,
+  downloadFailure,
+  uploadOutcome,
+} from '@/lib/attachment-transfer';
 import {
   clearPairing,
   loadPairing,
@@ -384,9 +391,9 @@ async function request<T>(
   path: string,
   init?: {
     method?: string;
+    /** Sent as JSON. v0.31.12: there is no way to send raw bytes here, on purpose: a
+     * file goes through `uploadAttachment`, from disk. */
     body?: unknown;
-    rawBody?: Uint8Array | ArrayBuffer;
-    contentType?: string;
     /** Abort after this long. v0.31.8: every request has a limit unless it says
      * otherwise (`requestTimeoutMs`): 10 s by default, a longer one for an Object page,
      * `null` for none. Before, only the interactive routes set one, and a sync request
@@ -400,11 +407,8 @@ async function request<T>(
 ): Promise<T> {
   const { base, token, vaultId } = await resolveBaseUrl();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-  let body: BodyInit | undefined;
-  if (init?.rawBody !== undefined) {
-    headers['Content-Type'] = init.contentType ?? 'application/octet-stream';
-    body = init.rawBody as BodyInit;
-  } else if (init?.body !== undefined) {
+  let body: string | undefined;
+  if (init?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(init.body);
   }
@@ -466,6 +470,84 @@ async function request<T>(
     return (await res.json()) as T;
   }
   return (await res.arrayBuffer()) as unknown as T;
+}
+
+/**
+ * v0.31.12: `PUT` an attachment's file to the desktop straight from disk.
+ *
+ * Not `request`: `fetch` takes the body as bytes, so the file had to be read whole
+ * first, and a 150 MB video ended every sync in `OutOfMemoryError` (the app's heap is
+ * 256 MB). `File.upload` hands OkHttp a body that copies the file to the socket 8 KB
+ * at a time (expo-file-system's `FileSystemUploadTask.kt`, `asRequestBody`), so the
+ * size of the file never reaches either heap. One path for every size.
+ *
+ * What it keeps from `request`: the route from `resolveBaseUrl` (so no desktop is still
+ * `DesktopUnreachableError`), the token, a dropped route on any failure to get an
+ * answer, and the same reading of a 401 (`lib/attachment-transfer.ts`). No time limit
+ * on the whole transfer: the native client only gives up on a connect, or a single
+ * read or write, that stalls for 60 s.
+ */
+async function uploadAttachment(
+  id: string,
+  objectId: string,
+  localPath: string,
+  mimeType: string | null,
+): Promise<Attachment> {
+  const { base, token, vaultId } = await resolveBaseUrl();
+  const file = new File(localPath);
+  // Said here rather than by the native call: a file that is gone is not a network
+  // failure, and the catch below would drop a working route for it.
+  if (!file.exists) throw new Error('the file is no longer on this phone');
+  const { url, headers } = attachmentUploadRequest(base, token, { id, objectId, mimeType });
+  let answer: UploadResult;
+  try {
+    answer = await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
+  } catch (e) {
+    // No answer, or the connection broke part-way. A desktop that refuses the token
+    // can also end here: it answers 401 and closes while the file is still being
+    // written. The walk this forces asks `/health` and unpairs then.
+    cached = null;
+    throw e;
+  }
+  const outcome = uploadOutcome(answer, vaultId);
+  switch (outcome.kind) {
+    case 'ok':
+      return outcome.attachment;
+    case 'unauthorized':
+      return unpaired();
+    case 'unreachable':
+      cached = null;
+      throw new ApiError(outcome.status, 'a different Vault answered at this address');
+    case 'error':
+      throw new ApiError(outcome.status, outcome.body);
+  }
+}
+
+/**
+ * v0.31.12: `GET` an attachment's file straight onto disk, for the same reason as
+ * `uploadAttachment`. Through `fetch` the whole response sat in the Java heap as a
+ * blob, was turned into a base64 string and then into an `ArrayBuffer` before it was
+ * written. `File.downloadFileAsync` copies the response into `dest`
+ * (`FileSystemDownload.kt`), overwriting what is there.
+ *
+ * On a failure part of a file may be left at `dest`; the caller removes it. No time
+ * limit on the whole transfer; a connect or a read that stalls for 10 s ends it.
+ */
+async function downloadAttachment(id: string, dest: File): Promise<void> {
+  const { base, token } = await resolveBaseUrl();
+  const { url, headers } = attachmentDownloadRequest(base, token, id);
+  try {
+    await File.downloadFileAsync(url, dest, { headers, idempotent: true });
+  } catch (e) {
+    const failure = downloadFailure(e);
+    if (failure.kind === 'error') throw new ApiError(failure.status, 'the desktop did not send the file');
+    cached = null;
+    if (failure.kind === 'no-answer') throw e;
+    // A 401, and the download reports no headers to say which Vault sent it. The walk's
+    // `/health` probe reads them: it unpairs (and throws) if our own Vault refused us.
+    await resolveBaseUrl();
+    throw new ApiError(401, 'a different Vault answered at this address');
+  }
 }
 
 /**
@@ -642,14 +724,10 @@ export const api = {
     request<Tombstone[]>(`/tombstones?since=${since}`, { timeoutMs: PAGE_TIMEOUT_MS }),
 
   listAttachments: (objectId: string) => request<Attachment[]>(`/objects/${objectId}/attachments`),
-  // v0.31.8: a file download has no limit, like an upload (`requestTimeoutMs`).
-  getAttachment: (id: string) => request<ArrayBuffer>(`/attachments/${id}`, { timeoutMs: null }),
-  putAttachment: (id: string, objectId: string, bytes: Uint8Array, mimeType: string) =>
-    request<Attachment>(`/attachments/${id}?objectId=${objectId}`, {
-      method: 'PUT',
-      rawBody: bytes,
-      contentType: mimeType,
-    }),
+  // v0.31.12: both take a file, never bytes. An attachment is not read into memory to
+  // move it (`uploadAttachment`, `downloadAttachment`); neither transfer has a time limit.
+  downloadAttachment,
+  putAttachment: uploadAttachment,
 
   // v0.31.8: no limit — the desktop's Sync can take minutes (unused by the app today).
   runSync: () => request<unknown>('/sync/run', { method: 'POST', timeoutMs: null }),

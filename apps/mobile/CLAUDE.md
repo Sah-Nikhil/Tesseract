@@ -133,6 +133,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `selectionColor`.
 - **Only the Stream handles the keyboard** (`keyboardVerticalOffset={0}`, reasoning at the call
   site). Search and Browse have none.
+- **A `Sheet` with a text field takes `keyboardAware`** (v0.31.12) and uses gorhom's
+  `BottomSheetTextInput`. Without it gorhom waits for a window resize that edge-to-edge never
+  does, and the keyboard covers the whole sheet (`lib/sheet-keyboard.ts`).
 
 ## Background transcription (v0.26, ADR-0041)
 
@@ -199,8 +202,14 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   offline sync walked Tailscale, LAN and mDNS once per request (~90 s of "Syncing…").
 - **Every request has a time limit** (v0.31.8, `requestTimeoutMs`): React Native's Android HTTP
   client has none, so a request to a dead cached address waited ~2 min for the OS. 10 s by
-  default, 30 s for Object pages; only file transfers, the command channel (own `signal`) and
-  `POST /sync/run` pass `timeoutMs: null`. A new long-running call must opt out explicitly.
+  default, 30 s for Object pages; only the command channel (own `signal`) and
+  `POST /sync/run` pass `timeoutMs: null` (file transfers are not `request`s, see below).
+  A new long-running call must opt out explicitly.
+- **An attachment is never read into memory to send it** (v0.31.12), nor to fetch it: a
+  150 MB video overflowed the app's 256 MB heap and could never upload. `api.putAttachment`
+  takes a path and `api.downloadAttachment` a destination (`File.upload` /
+  `File.downloadFileAsync`, which copy between disk and socket in native code); `request`
+  has no raw-body option. The decisions are the pure `lib/attachment-transfer.ts`.
 - **A run checks the cached address first** (`checkCachedRoute`, 3 s) and **ends at the first
   `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
 - **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop

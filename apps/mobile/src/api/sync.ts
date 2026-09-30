@@ -1,4 +1,3 @@
-import { File } from 'expo-file-system';
 import type { DB } from '@op-engineering/op-sqlite';
 import type { IncomingObject, PatchRequest, TesseractObject } from '@tesseract/shared';
 import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
@@ -285,8 +284,9 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   for (const att of pendingAttachments) {
     if (!att.localPath) continue;
     try {
-      const bytes = await new File(att.localPath).arrayBuffer();
-      const uploaded = await api.putAttachment(att.id, att.objectId, new Uint8Array(bytes), att.mimeType ?? 'application/octet-stream');
+      // v0.31.12: by path, never by bytes. Reading the file to send it put a 150 MB
+      // video in the app's 256 MB heap and every run ended in OutOfMemoryError.
+      const uploaded = await api.putAttachment(att.id, att.objectId, att.localPath, att.mimeType);
       await clearAttachmentNeedsPush(db, att.id, uploaded.filePath);
       attachmentsPushed += 1;
     } catch (e) {
