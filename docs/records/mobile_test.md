@@ -2393,6 +2393,29 @@ Needs a test APK built from this branch.
       no playback in it.
 - [ ] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
       on the Stream, read "Janky frames", against the previous build.
+## v0.31.10 — The desktop finalises a short memo's transcript (mobile)
+
+**What changed:** a transcript the phone made with the 10 s or 15 s window is a *draft*: it shows
+at once with a small "Draft" label, the desktop re-transcribes the memo on the full window when
+its audio arrives, and the desktop's text replaces the draft quietly; Diagnostics says how many
+words changed. The phone's repeat filter also drops a sentence that repeats any earlier one. Plan:
+`docs/plans/v0.31.10-desktop-finalises-short-transcripts.md`, ADR-0049. Needs a test APK and a
+test desktop built from this branch.
+
+- [ ] **A short memo shows a draft, then the desktop's transcript.** Record a 5 s memo with the
+      desktop up: the transcript appears within ~20 s with "Draft" beside it (Stream and memo
+      screen); within about a minute the label goes, and Diagnostics has a "desktop transcript ·
+      … words changed" (or "· unchanged") line for it.
+- [ ] **The title comes from the final text.** The memo's title on the desktop matches the
+      desktop's transcript, not a word only the draft had.
+- [ ] **A long memo is not a draft.** A 20 s memo: no "Draft" label, no desktop transcribe job
+      for it (Insights → Background work).
+- [ ] **Desktop off, then on.** Quit the test desktop, record a 5 s memo: "Draft" stays. Start the
+      desktop: within ~1–2 minutes the draft is replaced.
+- [ ] **A shared short voice note** (the v0312-short clip from Files): "Draft", then replaced; the
+      2026-09-30 echo ("… Short chair test." at the end) is gone from the draft already.
+- [ ] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
+      (or trigger any re-push): the desktop's transcript stays on both apps.
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

@@ -19,10 +19,12 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-29: newest phase **v0.31.2** (the phone's Whisper encodes a shorter window for
-  memos up to 14 s; whisper.rn 0.7.4 plus a patch; checked on a test phone 2026-09-30, one box
-  fails: the 10 s window can loop, see KNOWN_ISSUES § "2026-09-30 phone run"), after
-  **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
+- As of 2026-09-30: newest phase **v0.31.10** (a short memo's phone transcript is a draft the
+  desktop re-transcribes on the full window, ADR-0049; built, not yet on a phone), after **v0.31.9**
+  (one shared memo player) and **v0.31.8** (offline sync fails fast), both built, not yet on a
+  phone. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
+  0.7.4 plus a patch) was checked on a test phone 2026-09-30; its 10 s window can loop, which
+  v0.31.10 answers. Before those, **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
   on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
   newest release **0.14.2** (built locally, not
   tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
@@ -155,7 +157,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-30: **1179 tests** (521 Rust, 270 bun, 388 jest), all passing. One known
+- Size on 2026-09-30: **1212 tests** (530 Rust, 270 bun, 412 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

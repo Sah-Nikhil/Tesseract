@@ -3165,6 +3165,21 @@ matches a tag only when all of the tag's words are in it. Plan:
       8 hackerhut-tagged Objects; "app ideas" (both words of the tag) → the Objects tagged "app
       ideas", which in the test Vault include four study PDFs.*
 
+## v0.31.10 — The desktop finalises a short memo's transcript (desktop)
+
+**What changed:** a phone memo whose transcript is the phone's short-window draft
+(`transcript_by = 'mobile_draft'`) gets a `transcribe` job when its audio arrives; the desktop's
+full-window transcript replaces the draft and its title, tags and embedding are made from it.
+ADR-0049.
+
+- [ ] **The job runs after the audio lands**: with the paired test phone, record a 5 s memo;
+      Insights → Background work shows a transcription job for it, then its enrichment.
+- [ ] **The transcript and title are the desktop's**: MemoView shows the full-window text; the
+      read-only DB check `SELECT transcript_by FROM objects WHERE id = …` says `desktop`.
+- [ ] **Without the audio slot** (rename the test AI folder's `bin\whisper\whisper-server.exe`
+      hard link, restart the test desktop): the memo is titled from the draft, and the failed
+      transcription job says why (ADR-0030). Rename it back after.
+- [ ] **A memo over 14 s** gets no transcription job.
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
 Run by Claude on the TesseractTest desktop (the v0.31.1 build) with the user's permission to

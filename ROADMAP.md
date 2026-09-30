@@ -5275,3 +5275,34 @@ on a Stream where nothing had played).
 
 **Tests: 6 new** (jest), each proven red by breaking the rule it covers.
 **Suite: 1179** (521 cargo / 270 bun / 388 jest), all passing (cargo not re-run: no Rust change).
+## v0.31.10 — The desktop finalises a short memo's transcript (2026-09-30, desktop + mobile)
+
+**Built; tested; not yet on a phone.** Plan:
+`docs/plans/v0.31.10-desktop-finalises-short-transcripts.md`; decision:
+[ADR-0049](docs/adr/0049-the-phone-drafts-the-desktop-finalises.md) (amends ADR-0043). Chosen by
+the user 2026-09-30 after the phone run and a 70-clip measurement found the 10 s window bad on 7
+of 57 short clips and the full window on none, with no phone-only fix that kept the speed.
+
+- [x] **`transcript_by`** on both apps (desktop migration 0020, phone migration 12) and on the
+      push and pull: `'mobile_draft'`, `'desktop'`, `'user'` (reserved), or NULL.
+- [x] **The phone marks a short-window transcript as a draft** (`isDraftWindow`), recorded memos
+      and shared voice notes alike, and shows a small "Draft" label in the Stream and on the
+      memo screen until the desktop's arrives.
+- [x] **The any-earlier repeat filter**: `dropRepeatedSegments` also drops a 2+ word segment
+      that repeats any earlier one (the 2026-09-30 "Short chair test." echo).
+- [x] **The desktop transcribes a draft memo once its audio arrives** (`queue_desktop_transcript`,
+      from the push and from `PUT /attachments`), writes `transcript_by = 'desktop'`
+      (`write_desktop_transcript`: `modified_at` past the phone's clock when the words changed,
+      `synced_at` when they didn't; never over `'user'`).
+- [x] **A later draft push never brings the draft back** (the upsert's `KEEP_TRANSCRIPT` guard,
+      outside the LWW `WHERE`), and the phone stores the desktop's kept row from the push reply.
+- [x] **Title, tags and embedding wait for the desktop's transcript**, and run from the draft if
+      the desktop can't transcribe (no audio slot, the engine not starting, a failure):
+      `finish_transcribe_job`.
+- [x] **Diagnostics records how many words the desktop changed** ("desktop transcript · 3 words
+      changed" / "· unchanged").
+- [ ] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.10).
+
+**Tests: 33 new** (9 cargo, 24 jest), each proven red by breaking the code it covers.
+**Suite: 1212** (530 cargo / 270 bun / 412 jest), all passing.
