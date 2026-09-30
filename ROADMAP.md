@@ -5361,8 +5361,17 @@ evening run of v0.31.8–11 found five things; the user asked for the Rename she
       `File.downloadFileAsync`). A 150 MB shared video failed every sync with
       `OutOfMemoryError`; files from roughly 90 MB up to the 200 MB share limit could never be
       sent. The desktop's route accepts 210 MiB.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.12). The keyboard behaviour and the
-      native transfers can't be tested off the phone.
+- [x] **An orphaned recording is recovered** (added after the first phone run, from a
+      screenshot of the real app: "Recording is already in progress" and a mic that never
+      records again): a mic tap or the recorder mounting checks audio-studio's native status;
+      an orphan is stopped and saved as a memo if it holds ≥ 1 s, with a toast, then the new
+      recording starts (`lib/recorder-recovery.ts`).
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.12, 2026-09-30 22:34–22:58, APK from
+      commit 1a589e1): Rename above the keyboard and Back; "7s audio"; a Desktop-mode shared
+      note's length; the whole mic toast; the stuck 150 MB video, a 190 MB one, a photo and a
+      memo uploaded exactly; a download plays; a cut mid-upload recovers. Not yet: the orphaned
+      recording (needs the next APK), a revoked phone with an upload queued (needs a re-pair),
+      the other sheets.
 
-**Tests: 21 new** (2 cargo, 19 jest), each proven red by breaking the code it covers.
-**Suite: 1287** (544 cargo / 273 bun / 470 jest), all passing.
+**Tests: 36 new** (2 cargo, 34 jest), each proven red by breaking the code it covers.
+**Suite: 1302** (544 cargo / 273 bun / 485 jest), all passing.

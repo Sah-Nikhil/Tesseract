@@ -2559,28 +2559,59 @@ length; a shared voice note gets its length in Desktop mode (from the desktop); 
 shorter; attachments are uploaded and downloaded from disk instead of through memory. Plan:
 `docs/plans/v0.31.12-evening-run-fixes.md`. Needs a test APK and the test desktop from this branch.
 
-- [ ] **Rename above the keyboard.** Browse → a folder → long-press a row → Rename, tap the field:
+- [x] **Rename above the keyboard.** Browse → a folder → long-press a row → Rename, tap the field:
       the field, Save and Cancel sit just above the keyboard, with no gap and no double lift.
       Back hides the keyboard and the sheet drops back; a second Back closes it. Rename, Save:
       the new title shows.
+      *Run 1, 2026-09-30 22:41 (by Claude, over ADB; test APK built 22:31 from commit 1a589e1, the
+      test desktop rebuilt from the same commit): Unfiled → long-press → Rename, field tapped: the
+      field, Cancel and Save sat just above the keyboard (screenshot). Back hid the keyboard and the
+      sheet dropped back into place, still open; a second Back closed it, the list still there.*
 - [ ] **The other sheets didn't move**: the sync sheet, the queue sheet, a queue row's ⋯ menu and
       the Timeline's date filter open and close as before.
-- [ ] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
+      *Run 1: the sync sheet opened and closed with Back as before. The queue sheet, the ⋯ menu and
+      the date filter were not reopened on this build.*
+- [x] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
       audio").
-- [ ] **A shared voice note in Desktop mode gets a length.** Desktop mode, share v0312-mid from
+      *Run 1: a 7.5 s memo: "transcribe · … · 7s audio (0.50× realtime) · 40 chars · 10s window".*
+- [x] **A shared voice note in Desktop mode gets a length.** Desktop mode, share v0312-mid from
       Files: after the desktop's transcript arrives the bubble shows "0:12", not "—".
-- [ ] **The mic toast is whole.** Mic permission blocked, tap the mic: "Allow the microphone in
+      *Run 1: Desktop mode, v0312-mid shared: "—" while it waited, "0:12" once the desktop's
+      transcript arrived (+61 s). Mode set back to Both.*
+- [x] **The mic toast is whole.** Mic permission blocked, tap the mic: "Allow the microphone in
       Settings → Apps to record." on two lines, nothing cut off.
-- [ ] **The stuck 150 MB video uploads.** With the app open, the "Uploading" video from
+      *Run 1: mic revoked and fixed as denied (restored after): "Allow the microphone in Settings →
+      Apps to record." on two lines, nothing cut off.*
+- [x] **The stuck 150 MB video uploads.** With the app open, the "Uploading" video from
       2026-09-30 reaches the desktop (same byte count), the dot goes green and Last error clears.
-- [ ] **A file near the limit** (~195 MB) uploads too.
-- [ ] **Small things still upload**: a photo, a recorded memo (and the desktop transcribes it).
-- [ ] **Downloads still work**: an image and a memo added on the desktop (or after clearing the
+      *Run 1: the video that had failed every sync since 21:09 reached the desktop after the
+      install, 149,762,974 bytes (the file's exact size); the dot went green; the app's Java heap
+      was ~30 MB afterwards.*
+- [x] **A file near the limit** (~195 MB) uploads too.
+      *Run 1: a 189,766,016-byte video shared at 22:54:25 was on the desktop, whole, within ~16 s.*
+- [x] **Small things still upload**: a photo, a recorded memo (and the desktop transcribes it).
+      *Run 1: a shared PNG (407,991 bytes, exact; the desktop captioned it) and the 7.5 s recorded
+      memo (its m4a on the desktop, transcribed there, `transcript_by` desktop).*
+- [x] **Downloads still work**: an image and a memo added on the desktop (or after clearing the
       app's cache) open and play on the phone.
-- [ ] **Airplane mode mid-upload**: the upload fails, the phone stays paired, and it is sent
+      *Run 1: a memo added by a scripted phone (the desktop's copy only) appeared on the phone and
+      played (`dumpsys audio`: started), so its audio was downloaded by the new path.*
+- [x] **Airplane mode mid-upload**: the upload fails, the phone stays paired, and it is sent
       again once back online.
-- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
+      *Run 1: airplane mode on 2.5 s after sharing the 150 MB video again: "Sync failed", Last error
+      "desktop unreachable …" plus "also: attachment …: Call to function
+      'FileSystemUploadTask.start' has been rejected → Unable to upload a file: Software caused
+      connection abort"; still paired. Airplane mode off: the whole file was on the desktop 25 s
+      later and the dot was green.*
+- [ ] **An orphaned recording is saved, and the mic works again** (added after Run 1; needs the
+      next APK). `adb shell settings put global always_finish_activities 1`; start a memo, talk
+      ~10 s, press Home (the Activity is destroyed, the recording service keeps the process);
+      reopen from the launcher: the toast "An earlier recording was still running. It's saved.",
+      a new ~10 s memo that transcribes, the recording notification gone, and the next tap
+      records. Then `settings put global always_finish_activities 0`. (Seen on the real app,
+      release 0.14.2: "Recording is already in progress" and a mic that never records again.)- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
       forever).
+      *Run 1: not run (needs a re-pair by QR afterwards).*
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
