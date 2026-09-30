@@ -142,6 +142,9 @@ success while doing nothing. The rules below are the ones that have already caus
   `modified_at` for a filing would re-date the Object on four screens. Today four functions
   set `synced_at`: `assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
   `delete_collection_core`.
+- **A memo with no `duration_ms` gets the length the desktop decoded** (v0.31.12,
+  `jobs::fill_missing_duration`, called by `transcribe_one`): only ever over a NULL, and on
+  `synced_at`, because a length is phone-visible but not a content edit.
 - `synced_at` can run ahead of the clock; never show it as a date.
 - The pull cursor is a `(watermark, id)` pair; a missing `sinceId` keeps the old behaviour.
 - Migration 0012 backfills nothing, on purpose — so no phone re-downloads the Vault.

@@ -447,9 +447,12 @@ async function upsertFromServerInTx(
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
       'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
       'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
-      // COALESCE, not a plain overwrite: the phone is the only writer of
-      // `duration_ms`, so a pull that predates the desktop having it (or any row
-      // the desktop hasn't been told about) must not blank the local value.
+      // COALESCE, not a plain overwrite: a pull that predates the desktop having
+      // `duration_ms` (or any row the desktop hasn't been told about) must not blank
+      // the local value. v0.31.12: the phone is no longer its only writer. A shared
+      // voice note captured in `desktop` mode has none here (no `decode` step), the
+      // desktop fills it from its own decode (`fill_missing_duration`), and this is
+      // where it arrives. The desktop never replaces a length the phone pushed.
       'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms), ' +
       // v0.31.10 (ADR-0049): COALESCE for the same reason. An older desktop never
       // sends `transcriptBy`, and by the contract no desktop replaces a draft with

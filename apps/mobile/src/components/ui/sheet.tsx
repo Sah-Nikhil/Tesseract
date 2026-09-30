@@ -28,11 +28,12 @@ import {
   BottomSheetView,
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
-import { BackHandler } from 'react-native';
+import { BackHandler, Keyboard } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { View } from '@/tw';
 import { useTokens } from '@/hooks/use-tokens';
+import { sheetBackAction, sheetKeyboardInputMode } from '@/lib/sheet-keyboard';
 import { Text } from './text';
 import { RADIUS } from './surface';
 
@@ -40,10 +41,14 @@ export interface SheetProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** v0.31.12: set it on a sheet that holds a text field, so the sheet rises with the
+   *  keyboard and the field and its buttons stay in view. The field itself must be
+   *  gorhom's `BottomSheetTextInput`. Reasoning: `lib/sheet-keyboard.ts`. */
+  keyboardAware?: boolean;
   children?: ReactNode;
 }
 
-export function Sheet({ open, onClose, title, children }: SheetProps) {
+export function Sheet({ open, onClose, title, keyboardAware = false, children }: SheetProps) {
   const ref = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   const tokens = useTokens();
@@ -60,10 +65,15 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
   // doesn't listen for it (the RN `Modal` this replaced did, via `onRequestClose`), so
   // Back went to the navigator underneath: from the queue row's ⋯ menu it left the
   // queue screen, from the sync sheet it left the app (2026-09-29 phone run).
+  //
+  // v0.31.12: with the keyboard up, Back hides the keyboard and leaves the sheet open
+  // (`sheetBackAction`). Android normally takes that press itself; when a keyboard
+  // passes it on, this keeps the press from closing a half-typed rename.
   useEffect(() => {
     if (!open) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
+      if (sheetBackAction(Keyboard.isVisible()) === 'hideKeyboard') Keyboard.dismiss();
+      else onClose();
       return true;
     });
     return () => sub.remove();
@@ -101,13 +111,15 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
       enableDynamicSizing
       enablePanDownToClose
       // A sheet containing a text field (the rename dialog) must lift with the
-      // keyboard, and on Android that needs the input mode set explicitly —
-      // otherwise the field ends up behind the keyboard exactly like the Stream's
-      // composer did before v0.18.2. A field inside a Sheet must also use gorhom's
-      // own `BottomSheetTextInput`, or the sheet cannot see the focus.
+      // keyboard. v0.31.12: `adjustResize` here told gorhom that Android resizes the
+      // window, so it left the sheet where it was; under edge-to-edge the window does
+      // not resize, and the whole sheet sat behind the keyboard. A `keyboardAware`
+      // sheet passes `adjustPan`, gorhom's "lift it yourself" (`lib/sheet-keyboard.ts`).
+      // A field inside a Sheet must also use gorhom's own `BottomSheetTextInput`, or
+      // the sheet cannot see the focus.
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
-      android_keyboardInputMode="adjustResize"
+      android_keyboardInputMode={sheetKeyboardInputMode(keyboardAware)}
       onChange={onChange}
       onDismiss={onClose}
       backdropComponent={renderBackdrop}

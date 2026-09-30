@@ -29,6 +29,8 @@ export type ModelDownloadProgress = {
 
 export type TranscriptResult = {
   transcript: string
+  /** Seconds of audio transcribed: the WAV's real length, or the last segment's end when
+   *  the header can't be read (v0.31.12, `audioSecondsOf`). 0 = unknown. */
   durationSeconds: number
   detectedLanguage: string
   /** v0.31.10: the `audioCtx` Whisper ran with (0 = the full window). A shortened one

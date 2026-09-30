@@ -3,7 +3,7 @@ import { initWhisper } from 'whisper.rn'
 import { ensureModel, MODELS } from './modelManager'
 import { recordTiming } from './timingLog'
 import type { ModelDownloadProgress, TranscriptResult } from './types'
-import { audioCtxFor, dropRepeatedSegments, WAV_HEAD_BYTES, wavDurationSeconds } from './whisperWindow'
+import { audioCtxFor, audioSecondsOf, dropRepeatedSegments, WAV_HEAD_BYTES, wavDurationSeconds } from './whisperWindow'
 
 /**
  * Seconds of audio in the WAV, read from its header (a few KB, never the whole file).
@@ -48,6 +48,9 @@ function wavDuration(wavPath: string): number | null {
  *
  * v0.31.10: returns the `audioCtx` it used, so the caller can mark a short-window
  * transcript as a draft (`isDraftWindow`, ADR-0049).
+ *
+ * v0.31.12: `durationSeconds` and Diagnostics' "audio" seconds are the WAV's real length
+ * (`audioSecondsOf`), not the last segment's timestamp, which a short window gets wrong.
  */
 export async function transcribeAudio(
   wavPath: string,
@@ -57,7 +60,8 @@ export async function transcribeAudio(
 
   // Timed from *after* ensureModel on purpose: a first-run download is hundreds of
   // megabytes over the network and would swamp the load figure it isn't part of.
-  const audioCtx = audioCtxFor(wavDuration(wavPath))
+  const wavSeconds = wavDuration(wavPath)
+  const audioCtx = audioCtxFor(wavSeconds)
 
   const loadStart = Date.now()
   const ctx = await initWhisper({ filePath: modelPath })
@@ -82,8 +86,9 @@ export async function transcribeAudio(
     const computeMs = Date.now() - computeStart
     const segments = result.segments ?? []
     const last = segments[segments.length - 1]
-    // whisper.rn segment timestamps are in centiseconds.
-    const durationSeconds = last && typeof last.t1 === 'number' ? last.t1 / 100 : 0
+    // v0.31.12: the WAV's own length; the last segment's end (centiseconds) only when
+    // the header couldn't be read. A short window stamps segments past the audio's end.
+    const durationSeconds = audioSecondsOf(wavSeconds, last?.t1)
     // `result.result` is the segments joined; rebuild it only when a repeat was dropped,
     // so a clean transcript comes back byte-for-byte as before.
     const kept = dropRepeatedSegments(segments)

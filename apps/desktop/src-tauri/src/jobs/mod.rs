@@ -603,6 +603,36 @@ pub(crate) fn write_desktop_transcript(
     Ok(())
 }
 
+/// v0.31.12: give a memo the length the desktop just decoded, when it has none.
+///
+/// A recorded memo's `duration_ms` comes from the phone's recorder and a shared voice
+/// note's from the phone's `decode` step, which `desktop` transcription mode skips
+/// (ADR-0050): that note's bubble showed "—" for good. `transcribe_one` has the decoded
+/// audio in hand anyway, so it calls this before transcribing, and the length arrives
+/// even when no speech is found.
+///
+/// - Only a NULL is filled. A length the phone wrote is never replaced.
+/// - A length is phone-visible but not a content edit, so `synced_at` moves via
+///   `next_watermark` and `modified_at` stays (the memo is not re-dated).
+/// - A decode of no samples writes nothing: NULL ("unknown") is truer than 0:00.
+///
+/// Returns whether it wrote.
+pub(crate) fn fill_missing_duration(conn: &Connection, obj_id: &str, decoded_secs: f64) -> Result<bool, String> {
+    let duration_ms = (decoded_secs * 1000.0).round() as i64;
+    if !decoded_secs.is_finite() || duration_ms <= 0 {
+        return Ok(false);
+    }
+    let watermark = crate::commands::objects::next_watermark(conn)?;
+    let written = conn
+        .execute(
+            "UPDATE objects SET duration_ms = ?1, synced_at = ?2 \
+             WHERE id = ?3 AND duration_ms IS NULL",
+            params![duration_ms, watermark, obj_id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(written > 0)
+}
+
 /// v0.31.10: finish one `transcribe` job, then enqueue what waited for it.
 ///
 /// Title, summary and embedding are enqueued **on failure too**: a draft memo's were
@@ -1604,6 +1634,15 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("the decoder panicked: {e}"))??;
+
+    // v0.31.12: a shared voice note captured in `desktop` mode has no length yet.
+    // Before transcribing, so a recording with no speech still gets one. Its own
+    // block: the database guard must be gone before the `await` below.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("no Vault is open")?;
+        fill_missing_duration(conn, obj_id, pcm.duration_secs())?;
+    }
 
     let transcript = {
         let guard = state.transcriber.lock().await;
@@ -3123,5 +3162,77 @@ mod tests {
         v.conn.execute("UPDATE sync_jobs SET status = 'failed' WHERE id = ?1", [&job_id]).unwrap();
         assert!(!queue_desktop_transcript(&v.conn, &id).unwrap(), "a job failed for good stops the hold");
         assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "no new job next to the failed one");
+    }
+
+    // ── v0.31.12: a memo with no length gets the one the desktop decoded ────────────
+
+    fn duration_of(conn: &Connection, id: &str) -> Option<i64> {
+        conn.query_row("SELECT duration_ms FROM objects WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// A shared voice note captured in `desktop` mode arrives with no `duration_ms`.
+    /// The decoded length is written, and the phone's pull must carry it: `synced_at`
+    /// moves past every other row's watermark, `modified_at` stays (not re-dated).
+    /// The length comes from a real decode of a committed recording, not a number
+    /// the test made up.
+    #[test]
+    fn v0_31_12_a_memo_with_no_length_gets_the_decoded_one_and_the_pull_sees_it() {
+        const TONE_16K: &[u8] = include_bytes!("../../fixtures/audio/tone-16k-mono.m4a");
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn
+            .execute("UPDATE objects SET modified_at = 1000, synced_at = 0 WHERE id = ?1", [&id])
+            .unwrap();
+        assert_eq!(duration_of(&v.conn, &id), None);
+        let newest_other: i64 = v
+            .conn
+            .query_row(
+                "SELECT IFNULL(MAX(MAX(modified_at, synced_at)), 0) FROM objects WHERE id <> ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let pcm = crate::ai::audio::decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).unwrap();
+        assert!(fill_missing_duration(&v.conn, &id, pcm.duration_secs()).unwrap());
+
+        let ms = duration_of(&v.conn, &id).expect("the decoded length is stored");
+        assert!((1900..=2200).contains(&ms), "about 2 s of audio, in milliseconds, got {ms}");
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(modified, 1000, "a length is not a content edit: the memo is not re-dated");
+        assert!(
+            synced > 1000 && synced > newest_other,
+            "the pull must carry the length (synced_at {synced}, newest other row {newest_other})"
+        );
+        assert_eq!(by.as_deref(), Some("desktop_pending"), "the transcript's owner is untouched");
+        assert_eq!(content, None);
+    }
+
+    /// The phone's own length wins: a recorded memo (or a note the phone decoded) keeps
+    /// it, and nothing is re-sent. Nor does an empty decode write 0:00 over "unknown".
+    #[test]
+    fn v0_31_12_a_length_the_phone_wrote_is_never_replaced() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn
+            .execute(
+                "UPDATE objects SET duration_ms = 7000, modified_at = 1000, synced_at = 0 WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let before = clocks(&v.conn, &id);
+
+        assert!(!fill_missing_duration(&v.conn, &id, 11.0).unwrap());
+        assert_eq!(duration_of(&v.conn, &id), Some(7000));
+        assert_eq!(clocks(&v.conn, &id), before, "nothing changed, so nothing for the phone to pull");
+
+        let empty = pending_memo(&v.conn);
+        v.conn.execute("UPDATE objects SET synced_at = 0 WHERE id = ?1", [&empty]).unwrap();
+        let before = clocks(&v.conn, &empty);
+        assert!(!fill_missing_duration(&v.conn, &empty, 0.0).unwrap());
+        assert!(!fill_missing_duration(&v.conn, &empty, f64::NAN).unwrap());
+        assert_eq!(duration_of(&v.conn, &empty), None, "no samples decoded: still unknown");
+        assert_eq!(clocks(&v.conn, &empty), before);
     }
 }

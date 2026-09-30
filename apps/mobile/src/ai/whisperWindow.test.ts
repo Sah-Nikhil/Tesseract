@@ -1,5 +1,6 @@
 import {
   audioCtxFor,
+  audioSecondsOf,
   dropRepeatedSegments,
   FULL_WINDOW,
   isDraftWindow,
@@ -193,5 +194,26 @@ describe('v0_31_10 dropRepeatedSegments, any earlier segment', () => {
   it('does not drop a segment that only shares words with an earlier one', () => {
     const kept = dropRepeatedSegments([seg(' Short chair test.', 0), seg(' Other thing.', 100), seg(' Short chair test two.', 200)])
     expect(kept.length).toBe(3)
+  })
+})
+
+describe('v0_31_12 audioSecondsOf', () => {
+  it('reports the real length of the WAV, not the last segment of a short window', () => {
+    // 2026-09-30: a 7 s memo on the 10 s window, last segment stamped at 11 s.
+    expect(audioSecondsOf(7.04, 1100)).toBe(7.04)
+    expect(audioSecondsOf(7.04, undefined)).toBe(7.04)
+  })
+
+  it('falls back to the last segment, in centiseconds, when the WAV could not be read', () => {
+    expect(audioSecondsOf(null, 1652)).toBe(16.52)
+    expect(audioSecondsOf(0, 1652)).toBe(16.52)
+    expect(audioSecondsOf(Number.NaN, 1652)).toBe(16.52)
+  })
+
+  it('is 0 when neither is known, which Diagnostics prints without a realtime factor', () => {
+    expect(audioSecondsOf(null, undefined)).toBe(0)
+    expect(audioSecondsOf(null, null)).toBe(0)
+    expect(audioSecondsOf(null, Number.NaN)).toBe(0)
+    expect(audioSecondsOf(-1, -5)).toBe(0)
   })
 })

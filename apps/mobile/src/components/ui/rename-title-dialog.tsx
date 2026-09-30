@@ -75,14 +75,16 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
   }
 
   return (
-    <Sheet open onClose={onClose} title="Rename">
+    // v0.31.12: `keyboardAware`, or the keyboard covers the field, Save and Cancel.
+    <Sheet open onClose={onClose} title="Rename" keyboardAware>
       <Text variant="caption" className="mb-3">
         Leave it empty to fall back to the AI-generated title.
       </Text>
       {/* `BottomSheetTextInput`, not the `@/tw` one: gorhom tracks focus through
           its own input to know when to lift the sheet. A plain TextInput here
-          leaves the field sitting behind the keyboard. Being a raw component it
-          takes `style`, never `className`. */}
+          leaves the field sitting behind the keyboard, and so does a Sheet
+          without `keyboardAware`. Being a raw component it takes `style`, never
+          `className`. */}
       <BottomSheetTextInput
         autoFocus
         value={value}

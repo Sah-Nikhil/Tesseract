@@ -91,6 +91,23 @@ export function wavDurationSeconds(head: Uint8Array, fileSize: number): number |
   return null
 }
 
+/**
+ * v0.31.12: how many seconds of audio a transcription covered, for Diagnostics and
+ * `TranscriptResult.durationSeconds`. The WAV's real length when it could be read
+ * (`wavDurationSeconds`), else the end of Whisper's last segment (centiseconds), else 0.
+ *
+ * The segment's timestamp used to be the only source, and on a shortened window it is
+ * wrong: a 7 s memo was stamped 11 s (2026-09-30), so the line read "11s audio" with a
+ * realtime factor computed from it. It stays the fallback for a header that can't be read.
+ */
+export function audioSecondsOf(wavSeconds: number | null, lastSegmentEndCs: number | null | undefined): number {
+  if (wavSeconds !== null && Number.isFinite(wavSeconds) && wavSeconds > 0) return wavSeconds
+  if (typeof lastSegmentEndCs === 'number' && Number.isFinite(lastSegmentEndCs) && lastSegmentEndCs > 0) {
+    return lastSegmentEndCs / 100
+  }
+  return 0
+}
+
 /** Lowercase letters and digits only, so "Buy milk." and "buy milk" count as the same line. */
 function normalise(text: string): string {
   return text

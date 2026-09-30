@@ -6,6 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { pauseMemoPlayback } from '@/components/ui/memo-player'
 import { notificationAccess } from '@/lib/notifications'
 import { showToast } from '@/lib/toast'
+import { MIC_TOASTS } from '@/lib/toast-messages'
 import { stopRecordingService } from '@modules/pipeline-service'
 
 /**
@@ -88,12 +89,10 @@ export function useMemoRecorder() {
       }
       if (!perm.granted) {
         // "Only this time" lapses silently; once Android stops asking, the only way
-        // back is the system Settings, so say so.
-        fail(
-          perm.canAskAgain
-            ? 'Microphone permission is required to record.'
-            : 'Tesseract needs the microphone to record. Allow it in the phone\'s Settings → Apps.',
-        )
+        // back is the system Settings, so say so. v0.31.12: in a sentence that fits a
+        // toast's two lines (`lib/toast-messages.ts`); the longer one was cut off
+        // before it reached "Settings".
+        fail(perm.canAskAgain ? MIC_TOASTS.denied : MIC_TOASTS.blocked)
         return false
       }
 
