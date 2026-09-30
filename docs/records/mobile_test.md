@@ -2390,8 +2390,11 @@ the command channel); each run first checks the cached desktop address with a 3 
       data (if a re-pair is being done anyway) completes.
       *Run 1: a 51 s memo (transcribed on the phone in ~95 s) and its audio reached the desktop, as
       did a shared photo-sized clip and three shared voice notes; the routine pulls of a 180-Object
-      Vault kept working all evening. Not run: a large video, and a first full pull after clearing
-      the app's data.*
+      Vault kept working all evening. Not run: a first full pull after clearing the app's data.
+      A large video was tried at 21:09: the 200 MB share limit refused a 220 MB file as designed,
+      and a 150 MB one was accepted but can never upload, because the sync reads the whole file
+      into memory and Android refuses the allocation (OutOfMemoryError). That is not a time limit;
+      KNOWN_ISSUES "a large attachment can never upload", fixed in v0.31.12.*
 - [x] **The desktop asleep, the phone's network unchanged.** Quit the test desktop, capture a
       note: red within ~11 s. Start the desktop again: green within ~15–30 s without touching
       the phone.
@@ -2549,6 +2552,35 @@ transcribes nothing and the memo waits for the desktop. Plan:
       ("Waiting for the desktop to transcribe"), then the mode switched to Phone: both still read
       the same; when the desktop came back it finalised both.*
 
+## v0.31.12 — Fixes from the 2026-09-30 evening run (mobile)
+
+**What changed:** the Rename sheet rises with the keyboard; Diagnostics shows a memo's real
+length; a shared voice note gets its length in Desktop mode (from the desktop); the mic toast is
+shorter; attachments are uploaded and downloaded from disk instead of through memory. Plan:
+`docs/plans/v0.31.12-evening-run-fixes.md`. Needs a test APK and the test desktop from this branch.
+
+- [ ] **Rename above the keyboard.** Browse → a folder → long-press a row → Rename, tap the field:
+      the field, Save and Cancel sit just above the keyboard, with no gap and no double lift.
+      Back hides the keyboard and the sheet drops back; a second Back closes it. Rename, Save:
+      the new title shows.
+- [ ] **The other sheets didn't move**: the sync sheet, the queue sheet, a queue row's ⋯ menu and
+      the Timeline's date filter open and close as before.
+- [ ] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
+      audio").
+- [ ] **A shared voice note in Desktop mode gets a length.** Desktop mode, share v0312-mid from
+      Files: after the desktop's transcript arrives the bubble shows "0:12", not "—".
+- [ ] **The mic toast is whole.** Mic permission blocked, tap the mic: "Allow the microphone in
+      Settings → Apps to record." on two lines, nothing cut off.
+- [ ] **The stuck 150 MB video uploads.** With the app open, the "Uploading" video from
+      2026-09-30 reaches the desktop (same byte count), the dot goes green and Last error clears.
+- [ ] **A file near the limit** (~195 MB) uploads too.
+- [ ] **Small things still upload**: a photo, a recorded memo (and the desktop transcribes it).
+- [ ] **Downloads still work**: an image and a memo added on the desktop (or after clearing the
+      app's cache) open and play on the phone.
+- [ ] **Airplane mode mid-upload**: the upload fails, the phone stays paired, and it is sent
+      again once back online.
+- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
+      forever).
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

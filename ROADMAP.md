@@ -5343,3 +5343,26 @@ the user 2026-09-30; amends ADR-0043).
 
 **Tests: 54 new** (12 cargo, 3 bun, 39 jest), each proven red by breaking the code it covers.
 **Suite: 1266** (542 cargo / 273 bun / 451 jest), all passing.
+## v0.31.12 — Fixes from the 2026-09-30 evening run (2026-09-30, mobile + desktop)
+
+**Built; tested; not yet on a phone.** Plan: `docs/plans/v0.31.12-evening-run-fixes.md`. The
+evening run of v0.31.8–11 found five things; the user asked for the Rename sheet by name.
+
+- [x] **The Rename sheet rises with the keyboard** (`Sheet`'s `keyboardAware`, `adjustPan`;
+      Back hides the keyboard first). Only the Rename sheet holds a text field.
+- [x] **Diagnostics reports a memo's real length** (`audioSecondsOf`: the WAV's length, not
+      Whisper's last timestamp).
+- [x] **A shared voice note gets its length in Desktop mode**: the desktop writes the decoded
+      length over a NULL `duration_ms` (`fill_missing_duration`, `synced_at`), the pull takes it.
+- [x] **The mic-permission toast fits two lines** ("Allow the microphone in Settings → Apps to
+      record."), and a test caps fixed toasts at 70 characters.
+- [x] **An attachment is sent and fetched from disk, never through memory**
+      (`uploadAttachment` / `downloadAttachment`, expo-file-system's `File.upload` and
+      `File.downloadFileAsync`). A 150 MB shared video failed every sync with
+      `OutOfMemoryError`; files from roughly 90 MB up to the 200 MB share limit could never be
+      sent. The desktop's route accepts 210 MiB.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.12). The keyboard behaviour and the
+      native transfers can't be tested off the phone.
+
+**Tests: 21 new** (2 cargo, 19 jest), each proven red by breaking the code it covers.
+**Suite: 1287** (544 cargo / 273 bun / 470 jest), all passing.
