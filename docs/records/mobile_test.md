@@ -2612,6 +2612,22 @@ shorter; attachments are uploaded and downloaded from disk instead of through me
       release 0.14.2: "Recording is already in progress" and a mic that never records again.)- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
       forever).
       *Run 1: not run (needs a re-pair by QR afterwards).*
+## v0.31.13 — Attach files from the composer (mobile)
+
+**What changed:** the composer's gallery button is now "Attach" (a paperclip): Android's file
+picker for images, PDFs, videos and audio, several at once; each file becomes what a share of it
+would. Plan: `docs/plans/v0.31.13-attach-files.md`. Needs a test APK built from this branch.
+
+- [ ] **It opens and cancels cleanly.** Tap Attach: the system picker; back out: nothing happens,
+      no toast. A double tap opens one picker.
+- [ ] **Several at once.** Pick two images and a PDF: three bubbles, in the order picked.
+- [ ] **Each kind is right.** An image (no title), a PDF and a video (titled from the file name),
+      an audio file (a voice memo that decodes, then transcribes per the mode): each syncs to the
+      desktop with its file.
+- [ ] **Refusals say why.** A file over 200 MB: a toast naming the limit, the rest still added.
+      An unsupported file (via the picker's own Browse, which ignores the filter): refused.
+- [ ] **Nothing else moved.** The camera button still takes a photo; a normal share from another
+      app still copies and saves; `adb logcat -s TesseractShare` shows `attach:` lines.
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31

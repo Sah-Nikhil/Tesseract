@@ -19,7 +19,7 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-30: newest phase **v0.31.12** (five fixes from that evening's phone run, among
+- As of 2026-09-30: newest phase **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; built, not yet on a phone), after **v0.31.12** (five fixes from that evening's phone run, among
   them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
   phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
   phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
@@ -161,7 +161,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-30: **1302 tests** (544 Rust, 273 bun, 485 jest), all passing. One known
+- Size on 2026-09-30: **1318 tests** (544 Rust, 273 bun, 501 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
