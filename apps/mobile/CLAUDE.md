@@ -185,7 +185,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
 - **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
   on both sides of a 7 dp gap put one dot's target over the other's centre.
-- **A list of media never prepares players up front** (`ui/audio-player.tsx` loads on Play).
+- **A list of media never prepares players up front**, and since v0.31.9 **never owns one**:
+  every memo control shows the app's one player (`ui/memo-player.ts`) for its memo id. Don't
+  call `useAudioPlayer` per row: expo-audio builds an ExoPlayer and a MediaSession per hook on
+  mount (Android refuses a 101st session per app, then the constructor crashes). Warm-up is
+  `onPressIn`, never while something plays; at most 3 paused memos keep their place.
 - **Any library foreground service is ours to stop.** audio-studio leaves its service up when
   `showNotification` is off; `stopRecordingService` stops it after a recording.
 

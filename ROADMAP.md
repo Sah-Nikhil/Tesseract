@@ -5257,3 +5257,21 @@ fix still took ~150 s and listed four failures).
 **Tests: 5 new** (jest), each proven red by breaking the helper it covers.
 **Suite: 1173** (521 cargo / 270 bun / 382 jest), all passing (cargo not re-run: no Rust
 change).
+## v0.31.9 — One memo player for the whole app (2026-09-30, mobile)
+
+**Built; jest-tested; phone not yet.** Plan: `docs/plans/v0.31.9-one-memo-player.md` (design
+chosen by the user 2026-09-30 after the phone run found 32 idle ExoPlayers and 33 media sessions
+on a Stream where nothing had played).
+
+- [x] **One player for every memo control** (`components/ui/memo-player.ts`): created on the first
+      touch of Play, never released; bubbles and the memo screen read its state per memo id.
+- [x] **Warm-up on finger-down**: `onPressIn` loads the memo when nothing is playing, so most of
+      the start happens before the finger lifts.
+- [x] **Going back to a paused memo resumes it**; at most 3 paused memos keep their place
+      (`KEPT_POSITIONS_MAX`), a finished one replays from the start.
+- [x] **Replay from the end awaits the seek** before playing; **a recording pauses playback**.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.9): 0 players before any Play and 1
+      after; resume; one memo at a time; Play no slower; scrolling no jankier.
+
+**Tests: 6 new** (jest), each proven red by breaking the rule it covers.
+**Suite: 1179** (521 cargo / 270 bun / 388 jest), all passing (cargo not re-run: no Rust change).

@@ -71,7 +71,7 @@ export default function MemoViewScreen() {
       <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16">
         <Surface className="mb-6">
           <View className="p-4">
-            <AudioPlayer uri={audioUri} durationMs={memo?.durationMs ?? null} />
+            <AudioPlayer memoId={id} uri={audioUri} durationMs={memo?.durationMs ?? null} />
           </View>
         </Surface>
 

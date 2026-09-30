@@ -3,6 +3,7 @@ import { useAudioRecorder as useStudioRecorder } from '@siteed/audio-studio'
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio'
 import { Directory, File, Paths } from 'expo-file-system'
 
+import { pauseMemoPlayback } from '@/components/ui/memo-player'
 import { notificationAccess } from '@/lib/notifications'
 import { showToast } from '@/lib/toast'
 import { stopRecordingService } from '@modules/pipeline-service'
@@ -105,6 +106,8 @@ export function useMemoRecorder() {
       // v0.31.1: without the notification, audio-studio's stop leaves its service up.
       silentServiceRef.current = !notify
 
+      // v0.31.9: a memo playing through the speaker would be recorded into this one.
+      pauseMemoPlayback()
       await studio.startRecording({
         sampleRate: 16000,
         channels: 1,

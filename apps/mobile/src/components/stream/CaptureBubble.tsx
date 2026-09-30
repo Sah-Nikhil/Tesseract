@@ -171,7 +171,7 @@ function VoiceMemoBubble({
   return (
     <BubbleContent>
       <VoiceMemoLabel durationMs={object.durationMs} />
-      <AudioPlayer uri={audioUri} durationMs={object.durationMs} />
+      <AudioPlayer memoId={object.id} uri={audioUri} durationMs={object.durationMs} />
       {/* v0.28 (ADR-0043): "No transcript", not 'Transcription pending…', when no
           stage is queued — nothing on this phone is going to transcribe it. That is
           the normal state of a memo restored by sync: `upsertFromServerInTx` excludes

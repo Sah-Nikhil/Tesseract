@@ -2368,6 +2368,31 @@ the command channel); each run first checks the cached desktop address with a 3 
       note: red within ~11 s. Start the desktop again: green within ~15–30 s without touching
       the phone.
 
+## v0.31.9 — One memo player for the whole app (mobile)
+
+**What changed:** memo controls no longer own a player; one shared player plays one memo at a
+time, loads a memo when a finger lands on its Play, resumes a paused memo where it was left (up to
+three remember their place) and pauses for a recording. Plan: `docs/plans/v0.31.9-one-memo-player.md`.
+Needs a test APK built from this branch.
+
+- [ ] **No players until one is needed.** Fresh launch, Stream full of memos, nothing played:
+      `ps -T -p <pid> | grep -c ExoPlayer` prints 0 and `dumpsys media_session | grep -c
+      'package=com.v3sper.tesseract.test'` prints 0. Play one memo: 1 and 1. Scroll the whole
+      Stream and back: still 1 and 1 (was 32 and 33 on 2026-09-30).
+- [ ] **Resume.** Memo 1 to about the middle, pause; play memo 2; tap memo 1: it continues from
+      the middle, and its bar showed that point while paused. Pause four different memos part
+      way: the first of them starts from the beginning again, the last three resume.
+- [ ] **One at a time, and it keeps playing.** Playing memo 2 stops memo 1. Memo 1 keeps playing
+      when its bubble is scrolled off screen. Open the memo screen of the memo playing: its bar
+      moves. A memo that played to the end replays from the start on the next tap.
+- [ ] **A finger on Play doesn't interrupt.** With a memo playing, start a scroll on another
+      memo's Play button: the playing memo doesn't stop.
+- [ ] **Play is no slower.** Tap → first sound, first play after launch and a later one, against
+      the previous build (screen recording with audio, or `logcat` around `AudioTrack` start).
+- [ ] **Recording pauses playback.** Play a memo, tap the mic: playback pauses, the new memo has
+      no playback in it.
+- [ ] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
+      on the Stream, read "Janky frames", against the previous build.
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
