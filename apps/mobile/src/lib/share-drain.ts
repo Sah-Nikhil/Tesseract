@@ -9,6 +9,7 @@ import { createCapture, createLocalAttachment, getObject, listAttachmentsForObje
 import { uuidv7 } from '@/lib/uuid';
 
 import { parseSpoolEntry, planShare, type SharePlan } from './share-classify';
+import { currentTranscriptionMode } from './transcription-mode-store';
 
 // v0.31 (ADR-0048): turns spooled shares into captures. Runs from the headless task
 // (`apps/mobile/index.ts`, "Send right away"), and before every automatic sync
@@ -45,6 +46,9 @@ async function drainOnce(): Promise<DrainResult> {
   const raws = listSpoolEntries();
   if (raws.length > 0) {
     const db = await getDb();
+    // v0.31.11 (ADR-0050): read once per drain, after the stored value has loaded. The
+    // headless task can run this with no screen ever mounted, so nothing else has.
+    const mode = await currentTranscriptionMode();
     for (const raw of raws) {
       const parsed = parseSpoolEntry(raw);
       if ('error' in parsed) {
@@ -54,7 +58,7 @@ async function drainOnce(): Promise<DrainResult> {
         continue;
       }
       const { entry } = parsed;
-      const plan = planShare(entry);
+      const plan = planShare(entry, mode);
       if (!plan) {
         shareLog(`drain: ${entry.id} has no Object Type, removed`);
         removeSpoolEntry(entry.id);
@@ -89,6 +93,9 @@ async function applyPlan(db: DB, plan: SharePlan): Promise<void> {
       content: plan.content,
       comment: plan.comment,
       createdAt: plan.createdAt,
+      // v0.31.11: a voice note shared in `desktop` mode is marked for the desktop here
+      // and is never queued below (its plan carries no stage).
+      ...(plan.transcriptBy ? { transcriptBy: plan.transcriptBy } : {}),
     });
   }
   if (plan.attachment && (await listAttachmentsForObject(db, plan.id)).length === 0) {

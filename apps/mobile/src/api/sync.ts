@@ -18,6 +18,7 @@ import {
   upsertFromServer,
 } from '../db/queries';
 import { laterRepullFrom, pullStart } from '../lib/pull-cursor';
+import { desktopKeptItsTranscript, pushedTranscriptBy } from '../lib/transcription-mode';
 import { isDesktopUnreachable } from '../lib/reachability';
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
@@ -244,10 +245,10 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
             }
           : {}),
         // v0.31.10 (ADR-0049): a short-window transcript is a draft the desktop
-        // re-transcribes. Only that value is ever sent; a final transcript omits it.
-        ...(obj.type === 'voice_memo' && obj.transcriptBy === 'mobile_draft'
-          ? { transcriptBy: 'mobile_draft' as const }
-          : {}),
+        // re-transcribes. v0.31.11 (ADR-0050): and a memo captured in `desktop` mode
+        // is one it transcribes from nothing. Only those two marks are ever sent; a
+        // final transcript omits the field.
+        ...pushedTranscriptBy(obj.type, obj.transcriptBy),
       };
       const stored = await api.pushObject(incoming);
       await clearNeedsPush(db, obj.id);
@@ -256,7 +257,9 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
       // with the row it kept. If that transcript was already pulled while this row
       // waited to push (the pull skips unpushed rows), the cursor is past it and no
       // later pull brings it back, so the row is taken after step 3 below.
-      if (incoming.transcriptBy === 'mobile_draft' && stored?.transcriptBy != null && stored.transcriptBy !== 'mobile_draft') {
+      // v0.31.11: the same for a `desktop_pending` memo pushed again (a rename) after
+      // the desktop transcribed it.
+      if (desktopKeptItsTranscript(incoming.transcriptBy, stored?.transcriptBy)) {
         keptByDesktop.push(stored);
       }
     } catch (e) {
@@ -309,7 +312,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
     errors.push(`collections: ${String(e)}`);
   }
 
-  // 3b. v0.31.10: rows whose draft push the desktop answered with its own transcript
+  // 3b. v0.31.10: rows whose marked push the desktop answered with its own transcript
   // (step 1). After step 3, so their Collection is here; before step 4, so a newer
   // pulled copy of the same row still lands last.
   for (const obj of keptByDesktop) {

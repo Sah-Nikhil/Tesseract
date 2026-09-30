@@ -8,7 +8,12 @@ import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
 import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
-import { draftSupersededByDesktop, memoBubbleView, type MemoStatus } from '@/lib/memo-bubble';
+import {
+  draftSupersededByDesktop,
+  memoBubbleView,
+  WAITING_FOR_DESKTOP_LABEL,
+  type MemoStatus,
+} from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { digitRunMinWidth } from '@/lib/digit-width';
@@ -191,9 +196,15 @@ function VoiceMemoBubble({
           Draft
         </UIText>
       )}
+      {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
+          on. It has no stage, so there is no status line and nothing to tap. */}
       {view.body !== 'hidden' && (
         <Text className="text-muted-foreground text-xs mt-1">
-          {view.body === 'transcript' ? transcript : 'No transcript'}
+          {view.body === 'transcript'
+            ? transcript
+            : view.body === 'waitingForDesktop'
+              ? WAITING_FOR_DESKTOP_LABEL
+              : 'No transcript'}
         </Text>
       )}
       {view.tags.length > 0 && (

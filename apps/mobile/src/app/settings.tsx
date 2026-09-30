@@ -18,6 +18,13 @@ import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { useModels, type ModelStatus } from '@/hooks/useModels';
 import { useThemePreference, type ThemePreference } from '@/lib/theme-preference';
+import {
+  PENDING_MODE_NOTE,
+  TRANSCRIPTION_MODE_OPTIONS,
+  transcriptionModeHint,
+} from '@/lib/transcription-mode';
+import { transcriptionModeStore, useTranscriptionMode } from '@/lib/transcription-mode-store';
+import { pushTranscriptionMode } from '@/api/client';
 import { checkForUpdatesManual } from '@/lib/updates';
 import { getDb } from '@/db';
 import { countPipelineQueue } from '@/db/queries';
@@ -102,6 +109,38 @@ function SharingSection() {
         />
       </GroupRow>
     </Group>
+  );
+}
+
+// v0.31.11 (ADR-0050): who transcribes a memo recorded on this phone. The desktop's
+// setting, mirrored here: a change made on either side reaches the other. It sits at
+// the top of the models group because it decides whether the phone's models are used
+// at all (`desktop` needs neither).
+function TranscribedByRow() {
+  const { mode, pending } = useTranscriptionMode();
+
+  return (
+    <GroupRow>
+      <Text variant="bodyStrong">Transcribed by</Text>
+      <Text variant="caption" className="mb-2.5 mt-0.5">
+        {transcriptionModeHint(mode)}
+      </Text>
+      <Segmented
+        options={TRANSCRIPTION_MODE_OPTIONS}
+        value={mode}
+        onChange={(next) => {
+          // Applies on this phone at once, and is kept as pending until the desktop
+          // has taken it. The send is attempted now; offline, the next contact does it.
+          transcriptionModeStore.choose(next);
+          void pushTranscriptionMode();
+        }}
+      />
+      {pending ? (
+        <Text variant="caption" className="mt-2.5">
+          {PENDING_MODE_NOTE}
+        </Text>
+      ) : null}
+    </GroupRow>
   );
 }
 
@@ -254,6 +293,7 @@ export default function SettingsScreen() {
         <SharingSection />
 
         <Group label="Voice memo models" className="mb-6">
+          <TranscribedByRow />
           {models.map((status) => (
             <ModelRow
               key={status.descriptor.key}

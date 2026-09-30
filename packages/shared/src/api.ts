@@ -2,7 +2,7 @@
 // Tailscale-or-LAN (ADR-0009); mirrors `apps/desktop/src-tauri/src/server/handlers.rs`
 // 1:1. See IMPLEMENTATION_PLAN.md §"Sync API contract" for the endpoint list and D7/D8's
 // pull-cursor / LWW semantics.
-import type { TesseractObject } from './schema';
+import type { TesseractObject, TranscriptionMode } from './schema';
 
 // Every route requires `Authorization: Bearer <token>` (D1/D2) — `/health` included.
 export const AUTH_HEADER = 'Authorization';
@@ -63,7 +63,9 @@ export type IncomingObject = Pick<
   // v0.31.10 (ADR-0049): sent only for a voice memo whose transcript is the phone's
   // short-window draft. The desktop then re-transcribes it, and never lets a draft
   // push overwrite a 'desktop' or 'user' transcript. Omitted means final.
-  transcriptBy?: 'mobile_draft' | null;
+  // v0.31.11 (ADR-0050): also 'desktop_pending', for a memo the phone captured in
+  // `desktop` mode and did not transcribe. Guarded on the desktop like a draft.
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | null;
 };
 
 // --- PATCH /objects/:id (D8) ---
@@ -119,6 +121,18 @@ export interface HealthResponse {
   /** v0.30.3: the desktop's machine name. A phone paired before v0.30.3 learns it
    *  here on its next probe. Absent from older desktops. */
   desktopName?: string | null;
+  /** v0.31.11 (ADR-0050): who transcribes a phone memo. The phone adopts it unless it
+   *  holds a change of its own still to send. Absent from older desktops. */
+  transcriptionMode?: TranscriptionMode;
+}
+
+// --- PUT /settings/transcription-mode (v0.31.11, ADR-0050) ---
+
+export const TRANSCRIPTION_MODE_PATH = '/settings/transcription-mode';
+
+/** The phone's change of the setting. `204` on success, `400` for any other value. */
+export interface TranscriptionModeRequest {
+  mode: TranscriptionMode;
 }
 
 // --- GET /search?q=&limit= (v0.25, ADR-0037) ---
@@ -221,6 +235,7 @@ export interface AddTagRequest {
 //   POST /pair                             <- PairRequest      -> PairResponse (v0.21, UNAUTHENTICATED)
 //   POST /devices/me/sync-report           <- SyncReportRequest -> 200         (v0.27, ADR-0042)
 //   GET  /devices/me/commands              -> DeviceCommandsResponse           (v0.27, ADR-0042 — blocks up to 25s)
+//   PUT  /settings/transcription-mode      <- TranscriptionModeRequest -> 204  (v0.31.11, ADR-0050)
 
 // --- v0.27 (ADR-0042): the phone reports itself, and parks a channel ---
 

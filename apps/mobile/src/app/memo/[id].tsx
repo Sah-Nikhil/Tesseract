@@ -10,7 +10,7 @@ import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { flattenTiptap } from '@/db/flatten';
 import { getObject } from '@/db/queries';
-import { isDraftTranscript } from '@/lib/memo-bubble';
+import { isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
 import { ScrollView, View } from '@/tw';
 
@@ -93,7 +93,12 @@ export default function MemoViewScreen() {
         {/* Read-only on purpose — see the header comment. Selectable, because the
             transcript is the one thing on this screen worth copying out. */}
         <Text variant="body" className="leading-[23px]" selectable>
-          {transcript || 'No transcript yet — it appears once the memo has been transcribed.'}
+          {transcript ||
+            // v0.31.11 (ADR-0050): a memo left for the desktop says so.
+            missingTranscriptLabel(
+              memo?.transcriptBy,
+              'No transcript yet — it appears once the memo has been transcribed.',
+            )}
         </Text>
       </ScrollView>
     </View>

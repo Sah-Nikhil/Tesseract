@@ -18,8 +18,10 @@ import type {
   Tag,
   TesseractObject,
   Tombstone,
+  TranscriptionMode,
+  TranscriptionModeRequest,
 } from '@tesseract/shared';
-import { SEARCH_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
+import { SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
 
 import {
   clearPairing,
@@ -44,6 +46,7 @@ import {
   refusedByAnotherVault,
   type ProbeResult,
 } from '@/lib/pairing-payload';
+import { transcriptionModeStore } from '@/lib/transcription-mode-store';
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
@@ -89,6 +92,9 @@ async function probeHealth(
 ): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean; vaultId: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // v0.31.11: taken before the request, so an answer that was already on its way when
+  // the user changed the mode here is recognised as older than that change.
+  const modeEpoch = transcriptionModeStore.epoch();
   try {
     const res = await fetch(`${base}/health`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -119,6 +125,10 @@ async function probeHealth(
     if (vaultId !== pairedVaultId) await updateVaultId(vaultId);
     // v0.30.3: a phone paired before the desktop sent its name learns it here.
     if (body?.desktopName) await updateDesktopName(body.desktopName);
+    // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
+    // Not awaited: the probe's caller is a request someone is waiting on. A body that
+    // did not parse says nothing about the mode, so nothing is adopted from it.
+    if (body) syncTranscriptionMode(base, token, body.transcriptionMode, modeEpoch);
     return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId };
   } catch {
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
@@ -146,6 +156,79 @@ async function readHealthBody(res: Response): Promise<HealthResponse | null> {
     return (await res.json()) as HealthResponse;
   } catch {
     return null;
+  }
+}
+
+/**
+ * v0.31.11 (ADR-0050): adopt the desktop's transcription mode, or send this phone's
+ * pending change to it. The rules are `lib/transcription-mode.ts`. Never throws and is
+ * never awaited by a probe.
+ */
+function syncTranscriptionMode(base: string, token: string, fromDesktop: unknown, epoch: number): void {
+  void transcriptionModeStore
+    .learn(fromDesktop, epoch)
+    .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token)))
+    .catch(() => {});
+}
+
+let modeSendInFlight: Promise<void> | null = null;
+
+/**
+ * `PUT` the pending mode to the address a probe just answered on. One send at a time:
+ * a second caller joins the first. If the user changed the mode again while a send was
+ * out, the newer one goes next; a failure leaves the change pending for the next probe.
+ *
+ * A plain `fetch`, not `request`: this runs from inside a probe, before the route is
+ * cached, and `request` would start another walk to find one. It is also best effort,
+ * so a failure here must not drop the cached route or unpair the phone; the next real
+ * request finds either problem by itself.
+ */
+function sendPendingTranscriptionMode(base: string, token: string): Promise<void> {
+  modeSendInFlight ??= (async () => {
+    for (;;) {
+      const { mode, pending } = transcriptionModeStore.get();
+      if (!pending) return;
+      const ok = await putTranscriptionMode(base, token, mode);
+      transcriptionModeStore.sent(mode, ok);
+      if (!ok) return;
+    }
+  })().finally(() => {
+    modeSendInFlight = null;
+  });
+  return modeSendInFlight;
+}
+
+/** Whether the desktop took the mode. Never throws. The default request limit (10 s). */
+async function putTranscriptionMode(base: string, token: string, mode: TranscriptionMode): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
+  try {
+    const res = await fetch(`${base}${TRANSCRIPTION_MODE_PATH}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode } satisfies TranscriptionModeRequest),
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * v0.31.11: the user changed the transcription mode on this phone (Settings). The
+ * store already applies and keeps it; this tells the desktop now rather than at the
+ * next probe. Never throws: with no desktop in reach the change stays pending, and the
+ * probe that next finds the desktop sends it.
+ */
+export async function pushTranscriptionMode(): Promise<void> {
+  try {
+    const { base, token } = await resolveBaseUrl();
+    await sendPendingTranscriptionMode(base, token);
+  } catch {
+    // Not paired, unreachable, or unpaired by the walk: all of them leave it pending.
   }
 }
 

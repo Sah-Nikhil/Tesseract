@@ -177,6 +177,20 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   Diagnostics logs how many words changed. The pull `COALESCE`s `transcript_by` (an older
   desktop sends none), and the "Draft" label is the pure `isDraftTranscript` in
   `lib/memo-bubble.ts`.
+- **Who transcribes is a setting** (v0.31.11, ADR-0050): `both` / `phone` / `desktop`, the
+  desktop's value mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
+  AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision:**
+  `captureTranscription(mode, kind)` decides at capture (recorded memo and shared voice
+  note alike), `transcriptByAfterPhone(mode, audioCtx)` at the transcribe step. `desktop`
+  queues no stage, writes `transcript_by = 'desktop_pending'` and deletes the WAV (never
+  the m4a, and not the WAV when it is the only audio). Read the mode with
+  `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
+  runs with no screen mounted, so nothing else has loaded the stored value.
+- **The mode is learned on every `/health` probe and sent with a plain `fetch`**
+  (`api/client.ts`), not `request`: the probe runs before the route is cached, and
+  `request` would start another walk. A change made here stays pending until the desktop
+  took it, and a pending change wins over the desktop's value. A probe asked before the
+  change was confirmed is ignored (`epoch`), or its older answer would undo the change.
 
 ## Small rules from the 2026-09-29 phone run (v0.31.1)
 

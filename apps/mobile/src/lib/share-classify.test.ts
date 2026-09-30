@@ -144,3 +144,30 @@ describe('v0_31 helpers', () => {
     expect(joinComments(undefined, 'x')).toBe('x');
   });
 });
+
+describe('v0_31_11 planShare, a voice note and the transcription mode', () => {
+  const note = { kind: 'file', file: { name: 'PTT-1.opus', mime: 'audio/ogg', bytes: 10, path: 'PTT-1.opus' } };
+
+  it('v0_31_11 both and phone queue it for decoding, unmarked, as before', () => {
+    for (const mode of ['both', 'phone'] as const) {
+      expect(planShare(parsed(note), mode)).toMatchObject({ pendingPipeline: 'decode', transcriptBy: null });
+    }
+    // No mode given is `both`.
+    expect(planShare(parsed(note))).toMatchObject({ pendingPipeline: 'decode', transcriptBy: null });
+  });
+
+  it('v0_31_11 desktop queues nothing and marks it for the desktop, audio still attached', () => {
+    const plan = planShare(parsed(note), 'desktop');
+    expect(plan).toMatchObject({ type: 'voice_memo', pendingPipeline: null, transcriptBy: 'desktop_pending' });
+    expect(plan?.attachment).toEqual({ uri: `${DIR}/PTT-1.opus`, mime: 'audio/ogg', name: 'PTT-1.opus' });
+  });
+
+  it('v0_31_11 the mode never marks anything that is not a voice note', () => {
+    const photo = { kind: 'file', file: { name: 'a.jpg', mime: 'image/jpeg', bytes: 10, path: 'a.jpg' } };
+    expect(planShare(parsed(photo), 'desktop')).toMatchObject({ pendingPipeline: null, transcriptBy: null });
+    expect(planShare(parsed({ kind: 'text', text: 'hello' }), 'desktop')).toMatchObject({
+      pendingPipeline: null,
+      transcriptBy: null,
+    });
+  });
+});

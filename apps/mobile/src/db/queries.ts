@@ -261,13 +261,17 @@ export async function createCapture(
     // closed drains later, and the Stream orders by `created_at`, so it takes the
     // moment it was shared. `modified_at` stays now: it is the sync's clock.
     createdAt?: number;
+    // v0.31.11 (ADR-0050): a voice memo captured in `desktop` mode. The phone queues no
+    // pipeline stage for it and the push tells the desktop to transcribe it
+    // (`captureTranscription` in `lib/transcription-mode.ts` decides).
+    transcriptBy?: 'desktop_pending';
   },
 ): Promise<void> {
   const now = nowMs();
   const contentText = flattenTiptap(input.content);
   await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)',
     [
       input.id,
       input.type,
@@ -280,6 +284,7 @@ export async function createCapture(
       input.wavPath ?? null,
       input.pendingPipeline ?? null,
       input.durationMs ?? null,
+      input.transcriptBy ?? null,
     ],
   );
   if (input.comment) {
@@ -765,7 +770,8 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
  * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'.
  *
  * v0.31.10 (ADR-0049): and who wrote it — `'mobile_draft'` for a short-window
- * transcript the desktop will replace, NULL for a final one (`isDraftWindow`). */
+ * transcript the desktop will replace, NULL for a final one. v0.31.11: the caller
+ * decides with `transcriptByAfterPhone`, which also asks the transcription mode. */
 export async function applyTranscript(
   db: DB,
   id: string,

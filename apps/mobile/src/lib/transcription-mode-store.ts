@@ -1,0 +1,44 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useSyncExternalStore } from 'react';
+import type { TranscriptionMode } from '@tesseract/shared';
+
+import { createTranscriptionModeStore, type ModeState } from './transcription-mode';
+
+// v0.31.11 (ADR-0050): the phone's copy of the transcription mode, kept in AsyncStorage
+// like the theme preference. The rules are `transcription-mode.ts` (pure, tested); this
+// file only binds them to storage and to React.
+//
+// A module-level store rather than context, like `pairing-store.ts`: the capture path,
+// the pipeline, the share drain (which can run with no component mounted) and
+// `api/client.ts` all read it, and none of them is inside a provider.
+
+const STORAGE_KEY = 'transcription-mode';
+
+export const transcriptionModeStore = createTranscriptionModeStore({
+  read: () => AsyncStorage.getItem(STORAGE_KEY),
+  write: (value) => AsyncStorage.setItem(STORAGE_KEY, value),
+});
+
+/**
+ * The mode to apply to a memo right now. Waits for the stored value first (at most a
+ * second, `READY_TIMEOUT_MS`), so a capture made the instant the app starts, or from
+ * the headless share task, is not decided by the default.
+ */
+export async function currentTranscriptionMode(): Promise<TranscriptionMode> {
+  await transcriptionModeStore.ready();
+  return transcriptionModeStore.get().mode;
+}
+
+/** The mode and whether a change made here is still to reach the desktop. */
+export function useTranscriptionMode(): ModeState {
+  // Starts the read of the stored value. In an effect, not in `subscribe`: React may
+  // call `subscribe` more than once, and the read only has to be asked for.
+  useEffect(() => {
+    void transcriptionModeStore.ready();
+  }, []);
+  return useSyncExternalStore(
+    transcriptionModeStore.subscribe,
+    transcriptionModeStore.get,
+    transcriptionModeStore.get,
+  );
+}

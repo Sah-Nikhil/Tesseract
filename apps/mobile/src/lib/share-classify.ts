@@ -1,6 +1,7 @@
-import { parseLinkCapture, type ObjectType } from '@tesseract/shared';
+import { parseLinkCapture, type ObjectType, type TranscriptionMode } from '@tesseract/shared';
 
 import { wrapPlainText } from './tiptap';
+import { captureTranscription, DEFAULT_TRANSCRIPTION_MODE } from './transcription-mode';
 
 // v0.31 (ADR-0048): what a spooled share becomes. Pure, so jest reaches it; the drain
 // (`share-drain.ts`) does the I/O.
@@ -104,16 +105,22 @@ export interface SharePlan {
   /** A file to move into `attachments/` and attach, when the share was a file. */
   attachment: { uri: string; mime: string; name: string } | null;
   /** v0.31: `decode` for shared audio, so the pipeline turns it into the WAV Whisper
-   *  takes and then transcribes it like a recorded memo. Null for everything else. */
+   *  takes and then transcribes it like a recorded memo. Null for everything else, and
+   *  (v0.31.11) for shared audio in `desktop` mode, which the phone does not transcribe. */
   pendingPipeline: 'decode' | null;
+  /** v0.31.11 (ADR-0050): `'desktop_pending'` on a voice note shared in `desktop` mode. */
+  transcriptBy: 'desktop_pending' | null;
 }
 
 const NOTE_TITLE_MAX = 80;
 
 /** `null` means Tesseract has no Object Type for this share (ADR-0004). The manifest
- *  should never let one in; the drain removes such an entry with a log line. */
-export function planShare(entry: SpoolEntry): SharePlan | null {
-  const common = { id: entry.id, createdAt: entry.sharedAt, pendingPipeline: null };
+ *  should never let one in; the drain removes such an entry with a log line.
+ *
+ *  v0.31.11: `mode` is the transcription mode at the time of the drain. It only
+ *  matters to a shared voice note, which follows the same rule as a recorded memo. */
+export function planShare(entry: SpoolEntry, mode: TranscriptionMode = DEFAULT_TRANSCRIPTION_MODE): SharePlan | null {
+  const common = { id: entry.id, createdAt: entry.sharedAt, pendingPipeline: null, transcriptBy: null };
 
   if (entry.kind === 'text') {
     const text = (entry.text ?? '').trim();
@@ -145,6 +152,7 @@ export function planShare(entry: SpoolEntry): SharePlan | null {
   if (!file) return null;
   const type = objectTypeForMime(file.mime);
   if (!type) return null;
+  const transcription = type === 'voice_memo' ? captureTranscription(mode, 'shared') : null;
   return {
     ...common,
     type,
@@ -155,7 +163,8 @@ export function planShare(entry: SpoolEntry): SharePlan | null {
     content: null,
     comment: null,
     attachment: { uri: joinUri(entry.dir, file.path), mime: file.mime, name: file.name },
-    pendingPipeline: type === 'voice_memo' ? 'decode' : null,
+    pendingPipeline: transcription?.pendingPipeline === 'decode' ? 'decode' : null,
+    transcriptBy: transcription?.transcriptBy ?? null,
   };
 }
 

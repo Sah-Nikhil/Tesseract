@@ -16,6 +16,8 @@ import {
   supersedeDesktopTitledDrafts,
 } from '@/db/queries'
 import { wrapPlainText } from '@/lib/tiptap'
+import { transcriptByAfterPhone } from '@/lib/transcription-mode'
+import { currentTranscriptionMode } from '@/lib/transcription-mode-store'
 import {
   addPipelineStopListener,
   startPipelineService,
@@ -43,7 +45,6 @@ import {
   withDeadline,
 } from './pipelineStage'
 import { transcribeAudio } from './transcription'
-import { isDraftWindow } from './whisperWindow'
 
 let running = false
 let currentMemoId: string | null = null
@@ -319,7 +320,10 @@ export async function runPipelineQueue(): Promise<void> {
           // v0.31.10 (ADR-0049): a shortened window makes this a draft, which the
           // desktop re-transcribes on the full window and replaces. The full window
           // (memos over 14 s) is final, as before.
-          await applyTranscript(db, row.id, wrapPlainText(transcript), isDraftWindow(audioCtx) ? 'mobile_draft' : null)
+          // v0.31.11 (ADR-0050): unless the mode is `phone`, where every transcript
+          // this phone makes is final. Read here, when the mark is written.
+          const transcriptBy = transcriptByAfterPhone(await currentTranscriptionMode(), audioCtx)
+          await applyTranscript(db, row.id, wrapPlainText(transcript), transcriptBy)
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
             // synchronous. The await was on `undefined` and did nothing — the

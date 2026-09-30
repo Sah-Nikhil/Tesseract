@@ -48,8 +48,9 @@ export interface MemoBubbleView {
   /** The one line under the memo saying what the phone is still doing, or null. */
   status: MemoStatus | null;
   /** `transcript` shows the text; `noTranscript` says there is none; `hidden` draws
-   *  nothing because the status line ("Transcribing…") already answers it. */
-  body: 'transcript' | 'noTranscript' | 'hidden';
+   *  nothing because the status line ("Transcribing…") already answers it;
+   *  `waitingForDesktop` (v0.31.11) says the desktop is the one that will write it. */
+  body: 'transcript' | 'noTranscript' | 'hidden' | 'waitingForDesktop';
   tags: string[];
   /** Whether `tags` are the phone's ungrounded draft (drawn with the draft dot). */
   draftTags: boolean;
@@ -64,6 +65,25 @@ export interface MemoBubbleView {
  */
 export function isDraftTranscript(transcriptBy: TranscriptBy | null | undefined, hasTranscript: boolean): boolean {
   return hasTranscript && transcriptBy === 'mobile_draft';
+}
+
+/** v0.31.11 (ADR-0050): what a memo left for the desktop says where its transcript
+ *  will be, in the Stream bubble and on the memo screen. */
+export const WAITING_FOR_DESKTOP_LABEL = 'Waiting for the desktop to transcribe';
+
+/**
+ * v0.31.11 (ADR-0050): a memo captured in `desktop` mode that the desktop has not
+ * transcribed yet. ADR-0043's rule about labels: say who the transcript is waiting on,
+ * not "No transcript" (one is coming) and not a retry (there is nothing on this phone
+ * to retry). Once a transcript exists the mark no longer matters.
+ */
+export function isWaitingForDesktop(transcriptBy: TranscriptBy | null | undefined, hasTranscript: boolean): boolean {
+  return !hasTranscript && transcriptBy === 'desktop_pending';
+}
+
+/** The line a memo shows in place of a transcript it does not have. */
+export function missingTranscriptLabel(transcriptBy: TranscriptBy | null | undefined, fallback: string): string {
+  return isWaitingForDesktop(transcriptBy, false) ? WAITING_FOR_DESKTOP_LABEL : fallback;
 }
 
 /** True when the desktop has written this memo's title, which is the only thing the
@@ -86,11 +106,16 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
         : { kind: 'working', step };
   }
 
+  // v0.31.11: a memo left for the desktop has no stage, so no status line, no retry
+  // and no Whisper download to offer. Behind the phone's own transcribing line on
+  // purpose: if this phone is somehow working on it, that is the truer thing to say.
   const body: MemoBubbleView['body'] = input.hasTranscript
     ? 'transcript'
     : status !== null && needsWhisper(status.step)
       ? 'hidden'
-      : 'noTranscript';
+      : isWaitingForDesktop(input.transcriptBy, input.hasTranscript)
+        ? 'waitingForDesktop'
+        : 'noTranscript';
 
   // Tags follow whoever wrote the title. A desktop-enriched memo shows the Vault's
   // tags, because the desktop replaces the phone's draft tags (v0.12 D5) and the
