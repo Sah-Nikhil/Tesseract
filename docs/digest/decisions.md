@@ -56,6 +56,7 @@ default was wrong.
 | 0047 | **Tooltips are drawn by one layer, from `title`.** `TooltipLayer`, mounted in `main.tsx`, lifts an element's `title` while the mouse rests on it and draws the app's own bubble, so Windows' tooltip never appears and no call site changes. A Radix `<Tooltip>` at every site was rejected, and is written out in the ADR as the way back. (Built v0.30.9.) |
 | 0048 | **A share is spooled natively and drained by the app.** A native `ShareActivity` receives Android shares, copies the bytes while the URI grant is live and writes `share-inbox/<id>/` without starting React Native or opening the database; TypeScript turns entries into captures through `createCapture`, idempotent on the id. `SEND` on `MainActivity`, Kotlin writing SQLite and Rust were rejected. (Built v0.31.) |
 | 0049 | **The phone drafts a short memo's transcript; the desktop finalises it.** A transcript the phone made with a shortened Whisper window is marked `mobile_draft`; the desktop re-transcribes that memo on the full window once its audio arrives and its transcript replaces the draft, always, guarded against a later draft push; title, tags and embedding wait for it. Amends 0043's one-owner rule for this case only. (v0.31.10.) |
+| 0050 | **Who transcribes a phone memo is a setting with three values.** `transcriptionMode` in the desktop's `config.json`, mirrored on the phone and changeable from either: `both` (0049's draft-then-final, the default), `phone` (the phone's transcript is final, short window included) or `desktop` (the phone transcribes nothing; the memo waits, labelled, for the desktop). The memo carries the decision (`transcript_by`), not the setting. Amends 0043: the user may choose that the phone transcribes nothing. (v0.31.11.) |
 
 ## Reserved — do not reuse or renumber
 
@@ -70,4 +71,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0050.**
+**Next free number: 0051.**
