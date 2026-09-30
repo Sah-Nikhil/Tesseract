@@ -1,4 +1,4 @@
-import { FIXED_TOASTS, MIC_TOASTS, TOAST_MAX_CHARS } from './toast-messages';
+import { FIXED_TOASTS, MIC_TOASTS, ORPHAN_TOASTS, TOAST_MAX_CHARS } from './toast-messages';
 
 describe('v0_31_12 toast sentences fit the two lines Android shows', () => {
   test('v0_31_12 no fixed toast is longer than the limit', () => {
@@ -14,5 +14,10 @@ describe('v0_31_12 toast sentences fit the two lines Android shows', () => {
     expect(MIC_TOASTS.blocked).toContain('microphone');
     expect(FIXED_TOASTS).toContain(MIC_TOASTS.blocked);
     expect(FIXED_TOASTS).toContain(MIC_TOASTS.denied);
+  });
+
+  test('v0_31_12 the orphaned-recording toasts are length-checked too', () => {
+    expect(FIXED_TOASTS).toContain(ORPHAN_TOASTS.saved);
+    expect(FIXED_TOASTS).toContain(ORPHAN_TOASTS.stuck);
   });
 });

@@ -17,5 +17,19 @@ export const MIC_TOASTS = {
   blocked: 'Allow the microphone in Settings → Apps to record.',
 } as const;
 
+/** A native recording the mic button didn't know about (`lib/recorder-recovery.ts`). */
+export const ORPHAN_TOASTS = {
+  /** It was stopped and kept as a memo. */
+  saved: "An earlier recording was still running. It's saved.",
+  /** audio-studio would not stop it. Swiping the app away is the one thing that does
+   *  (its service stops the recording in `onTaskRemoved`). */
+  stuck: 'A recording is stuck. Swipe Tesseract away, then reopen it.',
+} as const;
+
 /** Every fixed toast sentence, for the length test. Add a new one here. */
-export const FIXED_TOASTS: readonly string[] = [MIC_TOASTS.denied, MIC_TOASTS.blocked];
+export const FIXED_TOASTS: readonly string[] = [
+  MIC_TOASTS.denied,
+  MIC_TOASTS.blocked,
+  ORPHAN_TOASTS.saved,
+  ORPHAN_TOASTS.stuck,
+];

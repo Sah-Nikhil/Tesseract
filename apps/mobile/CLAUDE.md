@@ -124,6 +124,13 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
+- **The native recorder outlives the hook** (v0.31.12). audio-studio's recorder is a
+  process-wide singleton; `useAudioRecorder` starts idle on every mount and only reads
+  `status()` while it already says "recording". A rebuilt Stream over a live recording
+  left the mic idle and every tap failing with `ALREADY_RECORDING`. `useMemoRecorder`
+  reads `AudioStudioModule.status()` once on mount and before each start, and on an
+  orphan (or that error code) stops it and keeps its audio as a memo through
+  `saveToMemos`. The rules are the pure `lib/recorder-recovery.ts`. Never poll `status()`.
 - **Asking for a permission is separate from declaring it.** `POST_NOTIFICATIONS` must be
   requested at run time on Android 13+. `lib/notifications.ts` asks on each mic press while
   it's denied, and on the Whisper download. audio-studio's `showNotification` is set only when

@@ -90,7 +90,11 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
   // second tap issues a second finalisation; `useMemoRecorder` de-dupes that too,
   // but not letting it happen is the better half of the fix.
   const [finalizing, setFinalizing] = useState(false);
-  const recorder = useMemoRecorder();
+  // v0.31.12: a native recording the recorder had lost track of (see
+  // `lib/recorder-recovery.ts`) is saved into the same capture as one stopped here.
+  const recorder = useMemoRecorder({
+    onOrphanSaved: (memo) => onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs),
+  });
   const tokens = useTokens();
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
