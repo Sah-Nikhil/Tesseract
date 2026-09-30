@@ -43,6 +43,7 @@ import {
   withDeadline,
 } from './pipelineStage'
 import { transcribeAudio } from './transcription'
+import { isDraftWindow } from './whisperWindow'
 
 let running = false
 let currentMemoId: string | null = null
@@ -303,7 +304,9 @@ export async function runPipelineQueue(): Promise<void> {
         } else if (step === 'transcribe') {
           // `wavIsMissing` already rejected a null path; this narrows it for TS.
           const wavPath = row.wavPath ?? ''
-          const { transcript } = await transcribeAudio(wavPath, { memoId: row.id })
+          // A shared voice note reaches here too: `decode` wrote its WAV and moved it on
+          // to this step, so it is drafted by the same rule.
+          const { transcript, audioCtx } = await transcribeAudio(wavPath, { memoId: row.id })
           // v0.31.1: "*phone rings*" is Whisper saying it heard no words. Fail the
           // step with the desktop's wording rather than save it as the transcript.
           if (!isSpeech(transcript)) {
@@ -313,7 +316,10 @@ export async function runPipelineQueue(): Promise<void> {
                 : 'no speech found in the recording',
             )
           }
-          await applyTranscript(db, row.id, wrapPlainText(transcript))
+          // v0.31.10 (ADR-0049): a shortened window makes this a draft, which the
+          // desktop re-transcribes on the full window and replaces. The full window
+          // (memos over 14 s) is final, as before.
+          await applyTranscript(db, row.id, wrapPlainText(transcript), isDraftWindow(audioCtx) ? 'mobile_draft' : null)
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
             // synchronous. The await was on `undefined` and did nothing — the

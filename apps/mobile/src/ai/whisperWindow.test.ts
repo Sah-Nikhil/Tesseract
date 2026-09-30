@@ -2,6 +2,8 @@ import {
   audioCtxFor,
   dropRepeatedSegments,
   FULL_WINDOW,
+  isDraftWindow,
+  MODEL_WINDOW_POSITIONS,
   POSITIONS_PER_SECOND,
   wavDurationSeconds,
   WINDOW_STEPS,
@@ -140,5 +142,56 @@ describe('v0_31_2 dropRepeatedSegments', () => {
   it('leaves a clean transcript untouched', () => {
     const clean = [seg(' One.', 0), seg(' Two.', 100)]
     expect(dropRepeatedSegments(clean)).toEqual(clean)
+  })
+})
+
+describe('v0_31_10 isDraftWindow', () => {
+  it('marks a transcript made on a shortened window as a draft', () => {
+    expect(isDraftWindow(512)).toBe(true)
+    expect(isDraftWindow(768)).toBe(true)
+    expect(isDraftWindow(MODEL_WINDOW_POSITIONS - 1)).toBe(true)
+  })
+
+  it('treats the full window, however it is spelled, as final', () => {
+    expect(isDraftWindow(FULL_WINDOW)).toBe(false)
+    expect(isDraftWindow(MODEL_WINDOW_POSITIONS)).toBe(false)
+    expect(isDraftWindow(2000)).toBe(false)
+    expect(isDraftWindow(-1)).toBe(false)
+    expect(isDraftWindow(Number.NaN)).toBe(false)
+  })
+
+  it('agrees with audioCtxFor: every memo of 14 s or less is a draft, anything longer is not', () => {
+    expect(isDraftWindow(audioCtxFor(5))).toBe(true)
+    expect(isDraftWindow(audioCtxFor(14))).toBe(true)
+    expect(isDraftWindow(audioCtxFor(14.01))).toBe(false)
+    expect(isDraftWindow(audioCtxFor(null))).toBe(false)
+  })
+})
+
+describe('v0_31_10 dropRepeatedSegments, any earlier segment', () => {
+  const seg = (text: string, t0: number) => ({ text, t0, t1: t0 + 100 })
+
+  it('drops the 2026-09-30 echo: a sentence said again after another one', () => {
+    const kept = dropRepeatedSegments([
+      seg(' Short chair test.', 0),
+      seg(' Pick up the dry cleaning on Friday.', 150),
+      seg(' Short chair test.', 420),
+    ])
+    expect(kept.map((s) => s.t0).join(',')).toBe('0,150')
+  })
+
+  it('compares normalised text, so case and punctuation do not hide an echo', () => {
+    const kept = dropRepeatedSegments([seg(' Water the fern.', 0), seg(' Then the bins.', 100), seg(' water, the FERN', 200)])
+    expect(kept.length).toBe(2)
+  })
+
+  it('keeps a one-word line that comes back', () => {
+    const kept = dropRepeatedSegments([seg(' Yes.', 0), seg(' Pick up the dry cleaning.', 100), seg(' Yes.', 200)])
+    expect(kept.length).toBe(3)
+  })
+
+  it('does not drop a segment that only shares words with an earlier one', () => {
+    const kept = dropRepeatedSegments([seg(' Short chair test.', 0), seg(' Other thing.', 100), seg(' Short chair test two.', 200)])
+    expect(kept.length).toBe(3)
   })
 })

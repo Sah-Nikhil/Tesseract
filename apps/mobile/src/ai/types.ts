@@ -31,6 +31,9 @@ export type TranscriptResult = {
   transcript: string
   durationSeconds: number
   detectedLanguage: string
+  /** v0.31.10: the `audioCtx` Whisper ran with (0 = the full window). A shortened one
+   *  makes the transcript a draft (`isDraftWindow`, ADR-0049). */
+  audioCtx: number
 }
 
 // --- Stage 2: extraction ---

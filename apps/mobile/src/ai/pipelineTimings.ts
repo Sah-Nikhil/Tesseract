@@ -51,12 +51,31 @@ type Common = {
   computeMs: number
 }
 
+/** v0.31.10 (ADR-0049): the desktop's full-window transcript replaced this phone's
+ *  short-window draft. Not a step the phone ran, so its load and compute are 0. */
+export type DesktopTranscriptDetail = {
+  /** Words the desktop inserted, deleted or replaced (`lib/transcript-diff.ts`). */
+  wordsChanged: number
+}
+
 export type PipelineTiming =
   | (Common & { step: 'transcribe'; detail: TranscribeDetail })
   | (Common & { step: 'mold'; detail: MoldDetail })
+  | (Common & { step: 'desktopTranscript'; detail: DesktopTranscriptDetail })
 
-/** How many step records to keep. Two per memo, so this is ~20 memos of history. */
-export const MAX_TIMINGS = 40
+/** How many step records to keep. Two per memo, three for a short one whose draft the
+ *  desktop replaced, so this is ~20 memos of history. */
+export const MAX_TIMINGS = 60
+
+/** v0.31.10: the record for a desktop transcript replacing a draft. */
+export function desktopTranscriptTiming(memoId: string, wordsChanged: number, finishedAt: number): PipelineTiming {
+  return { memoId, step: 'desktopTranscript', finishedAt, loadMs: 0, computeMs: 0, detail: { wordsChanged } }
+}
+
+/** Whether a record is a step this phone ran (and timed), not a note about the memo. */
+export function isTimedStep(t: PipelineTiming): boolean {
+  return t.step !== 'desktopTranscript'
+}
 
 export function totalMs(t: PipelineTiming): number {
   return t.loadMs + t.computeMs
@@ -93,6 +112,10 @@ export function realtimeFactor(audioSeconds: number, computeMs: number): number 
 
 /** One line per step, for logcat and for the Settings diagnostics list. */
 export function formatTimingLine(t: PipelineTiming): string {
+  if (t.step === 'desktopTranscript') {
+    const n = t.detail.wordsChanged
+    return `desktop transcript · ${n === 0 ? 'unchanged' : `${n} word${n === 1 ? '' : 's'} changed`}`
+  }
   const head = `${t.step} · load ${formatMs(t.loadMs)} · compute ${formatMs(t.computeMs)} · total ${formatMs(totalMs(t))}`
   if (t.step === 'transcribe') {
     const x = realtimeFactor(t.detail.audioSeconds, t.computeMs)

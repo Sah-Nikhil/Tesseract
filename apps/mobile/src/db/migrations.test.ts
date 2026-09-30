@@ -279,16 +279,39 @@ describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', (
 const m11 = MIGRATIONS.find((m) => m[0] === 11)?.[1];
 
 describe('v0_31_1 MIGRATION_11 (one full re-pull)', () => {
-  it('v0_31_1 is registered at key 11, exactly once, and is now the highest', () => {
+  it('v0_31_1 is registered at key 11, exactly once', () => {
     expect(m11).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys.filter((n) => n === 11)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(11);
+    // "…and is now the highest" moved to the v0_31_10 block below.
   });
 
   it('v0_31_1 clears the pull cursor and nothing else', () => {
     // The key `api/sync.ts` reads as CURSOR_KEY. Any other key, or a wider DELETE,
     // would also wipe the last-sync status or the settings kept in sync_meta.
     expect(m11).toEqual([`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`]);
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m12 = MIGRATIONS.find((m) => m[0] === 12)?.[1];
+
+describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
+  it('v0_31_10 is registered at key 12, exactly once, and is now the highest', () => {
+    expect(m12).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 12)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(12);
+  });
+
+  it('v0_31_10 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
+    // A CHECK would make the reserved 'user' value, or any value a newer desktop
+    // sends, abort a pull; a NOT NULL would be rejected on a table with rows.
+    expect(m12).toEqual(['ALTER TABLE objects ADD COLUMN transcript_by TEXT']);
+  });
+
+  it('v0_31_10 stays out of MIGRATION_7 s pinned column list', () => {
+    expect(OBJECT_COLUMNS).not.toContain('transcript_by');
   });
 });

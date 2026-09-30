@@ -1,4 +1,4 @@
-import { memoBubbleView, type MemoBubbleInput } from './memo-bubble';
+import { isDraftTranscript, memoBubbleView, type MemoBubbleInput } from './memo-bubble';
 
 const base: MemoBubbleInput = {
   stage: null,
@@ -8,6 +8,7 @@ const base: MemoBubbleInput = {
   hasTranscript: false,
   draftTags: null,
   syncedTags: [],
+  transcriptBy: null,
 };
 
 describe('v0_31 memoBubbleView, a shared voice note', () => {
@@ -110,5 +111,27 @@ describe('v0_30_6 memoBubbleView', () => {
 
   test('v0_30_6 a memo nothing has enriched shows no tags, as before', () => {
     expect(memoBubbleView({ ...base, hasTranscript: true, syncedTags: ['hackerhut'] }).tags).toEqual([]);
+  });
+});
+
+describe('v0_31_10 the Draft label', () => {
+  test('v0_31_10 a phone draft transcript is labelled, in the bubble and on the memo screen', () => {
+    const v = memoBubbleView({ ...base, stage: 'mold', hasTranscript: true, transcriptBy: 'mobile_draft' });
+    expect(v.body).toBe('transcript');
+    expect(v.draftTranscript).toBe(true);
+    expect(isDraftTranscript('mobile_draft', true)).toBe(true);
+  });
+
+  test('v0_31_10 the label goes when the desktop transcript arrives', () => {
+    expect(memoBubbleView({ ...base, hasTranscript: true, transcriptBy: 'desktop' }).draftTranscript).toBe(false);
+    expect(isDraftTranscript('desktop', true)).toBe(false);
+  });
+
+  test('v0_31_10 a final or user transcript, or none at all, is not labelled', () => {
+    expect(memoBubbleView({ ...base, hasTranscript: true, transcriptBy: null }).draftTranscript).toBe(false);
+    expect(memoBubbleView({ ...base, hasTranscript: true, transcriptBy: 'user' }).draftTranscript).toBe(false);
+    expect(memoBubbleView({ ...base, hasTranscript: false, transcriptBy: 'mobile_draft' }).draftTranscript).toBe(false);
+    expect(isDraftTranscript('mobile_draft', false)).toBe(false);
+    expect(isDraftTranscript(undefined, true)).toBe(false);
   });
 });

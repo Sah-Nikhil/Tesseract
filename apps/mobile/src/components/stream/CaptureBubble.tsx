@@ -15,6 +15,7 @@ import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
+import { Text as UIText } from '@/components/ui/text';
 
 /** TesseractObject plus the mobile-local bolt-ons `listCaptureStream` selects:
  * v0.12's pipeline state and the two sync-stage flags (queries.ts). */
@@ -166,6 +167,7 @@ function VoiceMemoBubble({
     hasTranscript: transcript.length > 0,
     draftTags: object.draftTags,
     syncedTags: object.syncedTags,
+    transcriptBy: object.transcriptBy ?? null,
   });
 
   return (
@@ -178,6 +180,17 @@ function VoiceMemoBubble({
           the mobile-local pipeline columns on purpose, so a pulled row arrives with
           neither a stage nor a `wav_path`. The desktop is what transcribes it (v0.28).
           While the phone IS transcribing, the status line says so and this is empty. */}
+      {/* v0.31.10 (ADR-0049): a short memo's phone transcript is a draft the desktop
+          replaces with its own; the label says so, and goes when that one arrives. */}
+      {view.draftTranscript && (
+        <UIText
+          variant="overline"
+          className="text-accent-text mt-1.5"
+          accessibilityLabel="Draft transcript. The desktop will replace it."
+        >
+          Draft
+        </UIText>
+      )}
       {view.body !== 'hidden' && (
         <Text className="text-muted-foreground text-xs mt-1">
           {view.body === 'transcript' ? transcript : 'No transcript'}

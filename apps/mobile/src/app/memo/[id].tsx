@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
 import { flattenTiptap } from '@/db/flatten';
 import { getObject } from '@/db/queries';
+import { isDraftTranscript } from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
 import { ScrollView, View } from '@/tw';
 
@@ -54,6 +55,8 @@ export default function MemoViewScreen() {
 
   const transcript = memo ? flattenTiptap(memo.content).trim() : '';
   const title = memo?.title ?? memo?.aiTitle ?? TYPE_META.voice_memo.label;
+  // v0.31.10 (ADR-0049): the phone's short-window draft, until the desktop's arrives.
+  const draft = isDraftTranscript(memo?.transcriptBy, transcript.length > 0);
 
   return (
     <View className="flex-1 bg-background">
@@ -75,9 +78,18 @@ export default function MemoViewScreen() {
           </View>
         </Surface>
 
-        <Text variant="overline" className="mb-2">
-          Transcript
-        </Text>
+        <View className="mb-2 flex-row items-center gap-2">
+          <Text variant="overline">Transcript</Text>
+          {draft && (
+            <Text
+              variant="overline"
+              className="text-accent-text"
+              accessibilityLabel="Draft transcript. The desktop will replace it."
+            >
+              Draft
+            </Text>
+          )}
+        </View>
         {/* Read-only on purpose — see the header comment. Selectable, because the
             transcript is the one thing on this screen worth copying out. */}
         <Text variant="body" className="leading-[23px]" selectable>

@@ -60,6 +60,10 @@ export type IncomingObject = Pick<
   // COALESCE-don't-clobber rule as durationMs — omitting it never clears a comment
   // written on the desktop; clearing is an explicit empty `set_bookmark_comment`.
   comment?: string | null;
+  // v0.31.10 (ADR-0049): sent only for a voice memo whose transcript is the phone's
+  // short-window draft. The desktop then re-transcribes it, and never lets a draft
+  // push overwrite a 'desktop' or 'user' transcript. Omitted means final.
+  transcriptBy?: 'mobile_draft' | null;
 };
 
 // --- PATCH /objects/:id (D8) ---

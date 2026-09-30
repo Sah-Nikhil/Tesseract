@@ -1,5 +1,7 @@
 import {
   appendTiming,
+  desktopTranscriptTiming,
+  isTimedStep,
   formatMs,
   formatTimingLine,
   memoTotalMs,
@@ -161,5 +163,20 @@ describe('v0_21_2 formatTimingLine', () => {
     const line = formatTimingLine(leaked)
     expect(line).toContain('<think> LEAKED')
     expect(line).toContain('hit n_predict limit')
+  })
+})
+
+describe('v0_31_10 desktop transcript line', () => {
+  it('v0_31_10 says how many words the desktop changed, and when it changed none', () => {
+    expect(formatTimingLine(desktopTranscriptTiming('memo-1', 3, 5000))).toBe('desktop transcript · 3 words changed')
+    expect(formatTimingLine(desktopTranscriptTiming('memo-1', 1, 5000))).toBe('desktop transcript · 1 word changed')
+    expect(formatTimingLine(desktopTranscriptTiming('memo-1', 0, 5000))).toBe('desktop transcript · unchanged')
+  })
+
+  it('v0_31_10 adds nothing to the memo s time and is not a timed step', () => {
+    const list = [desktopTranscriptTiming('memo-1', 3, 5000), mold(), transcribe()]
+    expect(memoTotalMs(list, 'memo-1')).toBe(207_000)
+    expect(isTimedStep(list[0] as PipelineTiming)).toBe(false)
+    expect(isTimedStep(mold())).toBe(true)
   })
 })

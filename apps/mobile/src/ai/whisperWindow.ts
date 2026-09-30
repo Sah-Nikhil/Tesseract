@@ -28,6 +28,21 @@ export const WINDOW_STEPS: readonly (readonly [number, number])[] = [
   [14, 768],
 ]
 
+/** The model's own window in audio positions (30 s). An `audioCtx` of this or more,
+ *  or `FULL_WINDOW`, encodes all of it. */
+export const MODEL_WINDOW_POSITIONS = 1500
+
+/**
+ * v0.31.10 (ADR-0049): whether a transcript made with this `audioCtx` is a draft, i.e.
+ * the window was shortened below the model's own. whisper.cpp calls `audio_ctx`
+ * experimental and the model was trained only on the full window; on the test phone a
+ * short window repeated or invented words, so the desktop re-transcribes these memos
+ * on the full window and its transcript replaces the phone's (`transcript_by`).
+ */
+export function isDraftWindow(audioCtx: number): boolean {
+  return Number.isFinite(audioCtx) && audioCtx > FULL_WINDOW && audioCtx < MODEL_WINDOW_POSITIONS
+}
+
 /** The `audioCtx` to transcribe a memo of `durationS` seconds with. Unknown → full. */
 export function audioCtxFor(durationS: number | null): number {
   if (durationS === null || !Number.isFinite(durationS) || durationS <= 0) return FULL_WINDOW
@@ -88,21 +103,32 @@ function normalise(text: string): string {
  * Drop a segment that repeats what came before it: the segment just before, or the whole
  * transcript so far. On TTS clips every repeat was the sentence again; on a real-mic memo it
  * was the entire transcript again as one extra segment, stamped past the end of the audio
- * (timestamps are unreliable with a shortened window, so they aren't used). A line that
- * comes back later, after something else was said, is kept. Empty segments are kept and
- * don't reset the comparison.
+ * (timestamps are unreliable with a shortened window, so they aren't used). Empty segments
+ * are kept and don't reset the comparison.
+ *
+ * v0.31.10: also a segment of two or more words that equals ANY earlier kept segment. On
+ * 2026-09-30 the phone ended "Short chair test. / Pick up the dry cleaning on Friday." with
+ * "Short chair test." again, which neither rule above catches. A one-word line that comes
+ * back later ("Yes." … "Yes.") is kept: people do say that twice, and one word repeated
+ * costs nothing if it was invented. The desktop's full-window transcript replaces a
+ * short-window one anyway (ADR-0049); this is for the draft the user reads first.
  */
 export function dropRepeatedSegments<T extends { text: string }>(segments: readonly T[]): T[] {
   const kept: T[] = []
+  const earlier = new Set<string>()
   let previous = ''
   let soFar = ''
   for (const segment of segments) {
     const text = normalise(segment.text)
-    if (text !== '' && (text === previous || text === soFar)) continue
+    if (text !== '') {
+      if (text === previous || text === soFar) continue
+      if (text.includes(' ') && earlier.has(text)) continue
+    }
     kept.push(segment)
     if (text !== '') {
       previous = text
       soFar = soFar === '' ? text : `${soFar} ${text}`
+      earlier.add(text)
     }
   }
   return kept

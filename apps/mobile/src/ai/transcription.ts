@@ -45,6 +45,9 @@ function wavDuration(wavPath: string): number | null {
  * so a memo of 14 s or less is transcribed with a smaller `audioCtx` (`whisperWindow.ts`;
  * the option exists only through `patches/whisper.rn@0.7.4.patch`), and a segment that
  * repeats the one before it is dropped.
+ *
+ * v0.31.10: returns the `audioCtx` it used, so the caller can mark a short-window
+ * transcript as a draft (`isDraftWindow`, ADR-0049).
  */
 export async function transcribeAudio(
   wavPath: string,
@@ -102,6 +105,7 @@ export async function transcribeAudio(
       transcript,
       durationSeconds,
       detectedLanguage: 'auto',
+      audioCtx,
     }
   } finally {
     await ctx.release()

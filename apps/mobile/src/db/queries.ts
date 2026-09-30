@@ -5,6 +5,7 @@ import type {
   ObjectType,
   Tag,
   TesseractObject,
+  TranscriptBy,
   TypeCount,
 } from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
@@ -24,6 +25,9 @@ import { nowMs } from './index';
 import { ftsMatchQuery, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
 import type { DeletedCapture } from '../lib/stream-entries';
+import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
+import { desktopTranscriptTiming } from '../ai/pipelineTimings';
+import { recordTiming } from '../ai/timingLog';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -33,7 +37,9 @@ const OBJECT_COLS =
   // `pending_pipeline` beside it, and carried on every object read for the same
   // reason that one is — the Stream bubble has to say what went wrong, and a bubble
   // that knows a memo failed but not why is the state this phase exists to end.
-  'pipeline_error';
+  'pipeline_error, ' +
+  // v0.31.10 (ADR-0049): who wrote the transcript. Synced, unlike the column above.
+  'transcript_by';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -77,6 +83,8 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
     contentFormat: (row.content_format as 'tiptap' | 'markdown' | null) ?? 'tiptap',
     // v0.16.1: voice memos only; null everywhere else and on pre-migration rows.
     durationMs: (row.duration_ms as number) ?? null,
+    // v0.31.10 (ADR-0049): NULL on every row from before migration 12, which is final.
+    transcriptBy: (row.transcript_by as TranscriptBy | null) ?? null,
     // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
     // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
     // semantics — "this payload says nothing about the comment", never "there is none".
@@ -349,8 +357,11 @@ export async function upsertFromServer(
   obj: TesseractObject,
   knownTagIds?: ReadonlySet<string>,
 ): Promise<boolean> {
-  const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
-  if (existing.rows[0] && existing.rows[0].needs_push === 1) {
+  const existing = await db.execute('SELECT needs_push, transcript_by, content_text FROM objects WHERE id = ?', [
+    obj.id,
+  ]);
+  const local = existing.rows[0];
+  if (local && local.needs_push === 1) {
     return false;
   }
   const contentText = flattenTiptap(obj.content);
@@ -368,6 +379,16 @@ export async function upsertFromServer(
   await db.transaction(async (tx) => {
     dropped = await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
   });
+
+  // v0.31.10 (ADR-0049): the desktop's full-window transcript has just replaced this
+  // phone's short-window draft. Quietly, but Diagnostics says how many words it
+  // changed, so how often a draft was wrong stays measurable. After the commit, so a
+  // rolled-back write records nothing; best-effort, like every timing record.
+  if (local && desktopFinalisesDraft(local.transcript_by as TranscriptBy | null, obj.transcriptBy)) {
+    recordTiming(
+      desktopTranscriptTiming(obj.id, wordsChanged((local.content_text as string) ?? null, contentText), nowMs()),
+    );
+  }
   return dropped;
 }
 
@@ -412,8 +433,8 @@ async function upsertFromServerInTx(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
-        ai_enriched_by, needs_push, content_text, content_format, duration_ms
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -424,7 +445,11 @@ async function upsertFromServerInTx(
       // COALESCE, not a plain overwrite: the phone is the only writer of
       // `duration_ms`, so a pull that predates the desktop having it (or any row
       // the desktop hasn't been told about) must not blank the local value.
-      'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms)',
+      'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms), ' +
+      // v0.31.10 (ADR-0049): COALESCE for the same reason. An older desktop never
+      // sends `transcriptBy`, and by the contract no desktop replaces a draft with
+      // NULL, so a missing value keeps the local one (a draft stays labelled).
+      'transcript_by=COALESCE(excluded.transcript_by, objects.transcript_by)',
     [
       obj.id,
       obj.type,
@@ -447,6 +472,7 @@ async function upsertFromServerInTx(
       contentText,
       obj.contentFormat,
       obj.durationMs ?? null,
+      obj.transcriptBy ?? null,
     ],
   );
 
@@ -736,18 +762,26 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
 
 /** D3 step 1 (transcribe): write the transcript (already Tiptap-wrapped by the
  * caller, matching v0.11's plain-text capture shim), clear the transient
- * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'. */
-export async function applyTranscript(db: DB, id: string, contentJson: string): Promise<void> {
+ * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'.
+ *
+ * v0.31.10 (ADR-0049): and who wrote it — `'mobile_draft'` for a short-window
+ * transcript the desktop will replace, NULL for a final one (`isDraftWindow`). */
+export async function applyTranscript(
+  db: DB,
+  id: string,
+  contentJson: string,
+  transcriptBy: 'mobile_draft' | null,
+): Promise<void> {
   const contentText = flattenTiptap(contentJson);
   await db.execute(
-    `UPDATE objects SET content = ?, content_text = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
+    `UPDATE objects SET content = ?, content_text = ?, transcript_by = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
       // v0.26 (ADR-0030 Part 2, ADR-0041): success is the ONLY thing that clears
       // the reason. Nothing else in this file writes NULL to `pipeline_error` —
       // not the retry, not the bulk retry — so a memo that finally transcribes is
       // the only way the message goes away.
       'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
       'WHERE id = ?',
-    [contentJson, contentText, id],
+    [contentJson, contentText, transcriptBy, id],
   );
 }
 

@@ -1,6 +1,6 @@
 import { File } from 'expo-file-system';
 import type { DB } from '@op-engineering/op-sqlite';
-import type { IncomingObject, PatchRequest } from '@tesseract/shared';
+import type { IncomingObject, PatchRequest, TesseractObject } from '@tesseract/shared';
 import { SYNC_STATUS_RUNNING } from '@tesseract/shared';
 
 import { api, checkCachedRoute, ConflictError } from './client';
@@ -214,6 +214,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
 
   // 1. Push.
   const pending = await listPendingPush(db);
+  const keptByDesktop: TesseractObject[] = [];
   for (const obj of pending) {
     try {
       const incoming: IncomingObject = {
@@ -242,10 +243,22 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
               draftTags: obj.draftTags ?? [],
             }
           : {}),
+        // v0.31.10 (ADR-0049): a short-window transcript is a draft the desktop
+        // re-transcribes. Only that value is ever sent; a final transcript omits it.
+        ...(obj.type === 'voice_memo' && obj.transcriptBy === 'mobile_draft'
+          ? { transcriptBy: 'mobile_draft' as const }
+          : {}),
       };
-      await api.pushObject(incoming);
+      const stored = await api.pushObject(incoming);
       await clearNeedsPush(db, obj.id);
       pushed += 1;
+      // v0.31.10: the desktop keeps its own transcript over a draft push and answers
+      // with the row it kept. If that transcript was already pulled while this row
+      // waited to push (the pull skips unpushed rows), the cursor is past it and no
+      // later pull brings it back, so the row is taken after step 3 below.
+      if (incoming.transcriptBy === 'mobile_draft' && stored?.transcriptBy != null && stored.transcriptBy !== 'mobile_draft') {
+        keptByDesktop.push(stored);
+      }
     } catch (e) {
       // v0.31.8 (D): no desktop anywhere ends the run. Every later step would fail the
       // same way and add the same sentence to Last error; the unpushed rows keep their
@@ -294,6 +307,13 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   } catch (e) {
     if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
     errors.push(`collections: ${String(e)}`);
+  }
+
+  // 3b. v0.31.10: rows whose draft push the desktop answered with its own transcript
+  // (step 1). After step 3, so their Collection is here; before step 4, so a newer
+  // pulled copy of the same row still lands last.
+  for (const obj of keptByDesktop) {
+    await upsertFromServer(db, obj);
   }
 
   // 4. Pull objects, paginating on nextCursor. `upsertFromServer` reconciles each

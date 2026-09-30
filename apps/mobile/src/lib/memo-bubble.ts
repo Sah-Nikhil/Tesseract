@@ -18,6 +18,8 @@
 
 // Relative, not `@/`: jest resolves this file too, and every other tested module
 // here imports its siblings relatively.
+import type { TranscriptBy } from '@tesseract/shared';
+
 import { needsWhisper, parseStage, type PipelineStep } from '../ai/pipelineStage';
 
 export type AiEnrichedBy = 'mobile_draft' | 'desktop' | null;
@@ -33,6 +35,8 @@ export interface MemoBubbleInput {
   draftTags: string[] | null;
   /** The tags the Vault holds for this Object, as last pulled. */
   syncedTags: string[];
+  /** v0.31.10: who wrote the transcript (`transcript_by`). */
+  transcriptBy: TranscriptBy | null;
 }
 
 export type MemoStatus =
@@ -49,6 +53,17 @@ export interface MemoBubbleView {
   tags: string[];
   /** Whether `tags` are the phone's ungrounded draft (drawn with the draft dot). */
   draftTags: boolean;
+  /** v0.31.10: whether the shown transcript is the phone's draft ("Draft" label). */
+  draftTranscript: boolean;
+}
+
+/**
+ * v0.31.10 (ADR-0049): whether a memo's transcript gets the "Draft" label: it is this
+ * phone's short-window transcript, which the desktop will replace with its own. The
+ * label goes when the desktop's arrives. Nothing to label without a transcript.
+ */
+export function isDraftTranscript(transcriptBy: TranscriptBy | null | undefined, hasTranscript: boolean): boolean {
+  return hasTranscript && transcriptBy === 'mobile_draft';
 }
 
 /** True when the desktop has written this memo's title, which is the only thing the
@@ -84,5 +99,11 @@ export function memoBubbleView(input: MemoBubbleInput): MemoBubbleView {
   const tags =
     aiEnrichedBy === 'desktop' ? input.syncedTags : aiEnrichedBy === 'mobile_draft' ? (input.draftTags ?? []) : [];
 
-  return { status, body, tags, draftTags: aiEnrichedBy === 'mobile_draft' };
+  return {
+    status,
+    body,
+    tags,
+    draftTags: aiEnrichedBy === 'mobile_draft',
+    draftTranscript: body === 'transcript' && isDraftTranscript(input.transcriptBy, input.hasTranscript),
+  };
 }

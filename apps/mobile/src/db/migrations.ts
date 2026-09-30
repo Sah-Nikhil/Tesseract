@@ -414,6 +414,16 @@ const MIGRATION_10: string[] = [
 // deletes nothing the phone still has. No schema change.
 const MIGRATION_11: string[] = [`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`];
 
+// v0.31.10 (ADR-0049): who wrote a voice memo's transcript. 'mobile_draft' is this
+// phone's short-window draft, 'desktop' the desktop's full-window one that replaces
+// it, 'user' reserved for an edited transcript. NULL (every existing row) is final.
+//
+// Unlike MIGRATION_10's columns this one is synced, both ways: the push sends
+// 'mobile_draft' (`api/sync.ts`), the pull stores what the desktop has. Nullable, no
+// CHECK, no backfill, no rebuild — the same cheap shape as 8 and 10, so none of
+// MIGRATION_7's rowid/FTS/trigger landmines apply.
+const MIGRATION_12: string[] = [`ALTER TABLE objects ADD COLUMN transcript_by TEXT`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -426,4 +436,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [9, MIGRATION_9],
   [10, MIGRATION_10],
   [11, MIGRATION_11],
+  [12, MIGRATION_12],
 ];
