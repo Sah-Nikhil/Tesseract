@@ -49,6 +49,11 @@ pub struct TesseractObject {
     /// `None` for every other Object Type (and for memos captured before the
     /// column existed — no backfill, see `0006_duration.sql`).
     pub duration_ms: Option<i64>,
+    /// v0.31.10 (ADR-0049): who made a voice memo's transcript — `'mobile_draft'`
+    /// (the phone's short-window draft, which the desktop replaces), `'desktop'`,
+    /// `'user'` (reserved) or `None` (final). Serialised as `null` when unset, on
+    /// every read path, so the phone can drop its "Draft" label when it pulls.
+    pub transcript_by: Option<String>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
     /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
@@ -212,6 +217,12 @@ pub struct IncomingObject {
     /// never blank a comment written on the desktop.
     #[serde(default)]
     pub comment: Option<String>,
+    /// v0.31.10 (ADR-0049): `'mobile_draft'` on a voice memo the phone transcribed
+    /// with a shortened Whisper window; absent otherwise (and from older phones).
+    /// `upsert_object_core` never lets it, or its `content`, overwrite a stored
+    /// `'desktop'`/`'user'` transcript, whatever `modifiedAt` says.
+    #[serde(default)]
+    pub transcript_by: Option<String>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

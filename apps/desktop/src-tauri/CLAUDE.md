@@ -28,6 +28,12 @@ success while doing nothing. The rules below are the ones that have already caus
   with its twin (v0.28.2). Write such statements as if the index applies to the destination.
 - **Any flag guarding a background pass must clear itself on drop** (`jobs::FlagGuard`).
   Clearing it on the next line means one stuck drain blocks every later one.
+- **A phone draft transcript waits for the desktop's** (v0.31.10, ADR-0049). A push or audio
+  upload for a `transcript_by = 'mobile_draft'` memo goes through `queue_desktop_transcript`,
+  which enqueues `transcribe` once audio exists and says "hold": skip `enqueue_embed` /
+  `enqueue_enrichment`. Only `finish_transcribe_job` releases them, on success **and**
+  failure, so every path that finishes a `transcribe` job (the slot-missing branch too) must
+  use it. The upsert's `KEEP_TRANSCRIPT` guard sits outside the LWW `WHERE` on purpose.
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.

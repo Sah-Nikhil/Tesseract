@@ -90,7 +90,8 @@ CREATE TABLE objects (
   ai_enriched_by        TEXT CHECK (ai_enriched_by IN ('mobile_draft','desktop')),  -- v0.12: 'mobile_draft' = on-device Qwen3-1.7B molding pass; desktop re-runs enrichment for these and overwrites (desktop pass wins, larger model), setting 'desktop'
   content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')), -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
   duration_ms           INTEGER,            -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
-  synced_at             INTEGER NOT NULL DEFAULT 0  -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered
+  synced_at             INTEGER NOT NULL DEFAULT 0, -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered
+  transcript_by         TEXT                -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12)
 );
 
 CREATE INDEX idx_objects_type ON objects(type);
@@ -406,6 +407,7 @@ export interface TesseractObject {
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
   durationMs: number | null;      // v0.16.1: Voice Memo recorded length; also on IncomingObject (the phone is its only writer — the upsert COALESCEs, so an omitted value never clears it)
+  transcriptBy?: 'mobile_draft' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'
   // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
   // not just `undefined`, the key itself is omitted — on every other response:
   // desktop UI IPC, PATCH/POST 409's `current` row). `tags` is the object's full
@@ -577,6 +579,14 @@ POST /objects                          <- IncomingObject (id/type/title/content/
                                             docs/records/KNOWN_ISSUES.md §v0.12 — the original v0.12 plan assumed these fields
                                             already existed on this endpoint; they didn't, and neither did any
                                             mechanism for tags to cross the wire at all.
+                                            v0.31.10 (ADR-0049) amendment: optional `transcriptBy: 'mobile_draft'`
+                                            on a Voice Memo the phone transcribed with a shortened Whisper window
+                                            (omitted otherwise, and by older builds). A stored 'desktop'/'user'
+                                            transcript is never replaced by a draft or a push without the field,
+                                            even when `modifiedAt` is newer: `content` and `transcript_by` keep
+                                            their values while the rest of the push applies. A draft memo whose
+                                            audio is on the desktop gets a `transcribe` job (here or on
+                                            `PUT /attachments/:id`), and its title/summary/embedding wait for it.
 PATCH /objects/:id                     <- PatchRequest { title?, content?, listPinned?, pinned?, deleted?,
                                             modifiedAt } -> TesseractObject | 409 { error } with the current row
                                             Only these five fields are phone-writable this phase (not

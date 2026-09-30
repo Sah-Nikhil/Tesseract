@@ -249,6 +249,9 @@ pub(crate) fn put_with_id_core(
         params![id, object_id, rel, mime, now],
     )
     .map_err(|e| e.to_string())?;
+    // v0.31.10 (ADR-0049): a phone draft memo's audio usually arrives after its push, so
+    // this is where the desktop's full-window `transcribe` job is normally enqueued.
+    crate::jobs::queue_desktop_transcript(conn, object_id).map_err(|e| e.to_string())?;
     Ok(Attachment {
         id: id.to_string(),
         object_id: object_id.to_string(),

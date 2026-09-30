@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
-    box_placed, filed_by_user";
+    box_placed, filed_by_user, transcript_by";
 
 /// v0.20.2 (ADR-0028, migration 0012): **the mobile pull cursor, and it is not
 /// `modified_at`.**
@@ -150,6 +150,9 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         // the membership alone. Read by the card menu and Inspector to distinguish
         // "you filed this" from "you pinned this" — two claims the UI showed as one.
         filed_by_user: row.get::<_, i64>(20)? != 0,
+        // v0.31.10 (ADR-0049): who made a voice memo's transcript. The phone reads it
+        // on the pull to drop its "Draft" label once the desktop's transcript lands.
+        transcript_by: row.get(21)?,
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -646,12 +649,25 @@ pub(crate) fn upsert_object_core(
         }
         None => None,
     };
-    conn.execute(
+    // v0.31.10 (ADR-0049): a desktop (or user) transcript is never replaced by a phone
+    // draft, **whatever `modified_at` says**: the phone's title step can finish, and push
+    // again with a newer clock, after the desktop wrote. So the guard is a CASE on the
+    // stored owner, not part of the LWW `WHERE`. An absent `transcriptBy` counts as a
+    // draft here (an older build, or a push that just didn't carry it); only a `'user'`
+    // push may replace a `'desktop'` transcript, and nothing replaces a `'user'` one.
+    const KEEP_TRANSCRIPT: &str = "((objects.transcript_by = 'desktop' \
+           AND COALESCE(excluded.transcript_by, 'mobile_draft') = 'mobile_draft') \
+         OR (objects.transcript_by = 'user' AND COALESCE(excluded.transcript_by, '') <> 'user'))";
+    let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
-         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+         canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms, \
+         transcript_by) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
          ON CONFLICT(id) DO UPDATE SET \
-         type = excluded.type, title = excluded.title, content = excluded.content, \
+         type = excluded.type, title = excluded.title, \
+         content = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.content ELSE excluded.content END, \
+         transcript_by = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_by \
+                              ELSE COALESCE(excluded.transcript_by, objects.transcript_by) END, \
          source = excluded.source, modified_at = excluded.modified_at, \
          canvas_id = COALESCE(excluded.canvas_id, objects.canvas_id), \
          canvas_x = COALESCE(excluded.canvas_x, objects.canvas_x), \
@@ -663,7 +679,10 @@ pub(crate) fn upsert_object_core(
          ai_enriched_by = CASE WHEN objects.ai_enriched_by = 'desktop' THEN objects.ai_enriched_by \
                                ELSE COALESCE(excluded.ai_enriched_by, objects.ai_enriched_by) END, \
          duration_ms = COALESCE(excluded.duration_ms, objects.duration_ms) \
-         WHERE excluded.modified_at >= objects.modified_at",
+         WHERE excluded.modified_at >= objects.modified_at"
+    );
+    conn.execute(
+        &sql,
         params![
             input.id,
             input.r#type,
@@ -680,12 +699,20 @@ pub(crate) fn upsert_object_core(
             input.ai_enriched_by,
             content_format,
             input.duration_ms,
+            input.transcript_by,
         ],
     )
     .map_err(|e| e.to_string())?;
-    crate::jobs::enqueue_embed(conn, &input.id).map_err(|e| e.to_string())?;
+    // v0.31.10 (ADR-0049): a draft memo's title, tags and embedding wait for the
+    // desktop's own transcript; the `transcribe` job enqueues them when it ends, on
+    // success or failure. Decided on the row as stored, so a draft push the guard above
+    // refused is enriched like any other push.
+    let held = crate::jobs::queue_desktop_transcript(conn, &input.id).map_err(|e| e.to_string())?;
+    if !held {
+        crate::jobs::enqueue_embed(conn, &input.id).map_err(|e| e.to_string())?;
+        crate::jobs::enqueue_enrichment(conn, &input.id).map_err(|e| e.to_string())?;
+    }
     crate::jobs::enqueue_embed_image(conn, &input.id).map_err(|e| e.to_string())?;
-    crate::jobs::enqueue_enrichment(conn, &input.id).map_err(|e| e.to_string())?;
     // v0.11 D8: the phone doesn't know Canvas geometry, the desktop does — a
     // `canvasId`-less push (the common case, Capture Stream) lands on the Inbox.
     // `ensure_inbox` already backfills every `canvas_id IS NULL` row into a grid
@@ -1686,6 +1713,168 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tag_count, 0, "a stale draft-tag push must not re-apply once the object is desktop-refined");
+    }
+
+    // --- v0.31.10 (ADR-0049): the phone drafts a short memo, the desktop finalises it ---
+
+    /// A voice memo push as the phone sends it; `by` is its `transcriptBy`.
+    fn memo_push(id: &str, modified_at: i64, words: &str, by: Option<&str>) -> IncomingObject {
+        IncomingObject {
+            id: id.to_string(),
+            r#type: "voice_memo".to_string(),
+            title: Some("Voice memo (0:05)".to_string()),
+            content: Some(crate::jobs::wrap_plain_text(words)),
+            source: "capture_stream".to_string(),
+            created_at: 100,
+            modified_at,
+            duration_ms: Some(5_000),
+            transcript_by: by.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    fn jobs_of(conn: &Connection, id: &str, job_type: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 AND status = 'pending'",
+            params![id, job_type],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn upload_audio(v: &TestVault, object_id: &str) {
+        crate::commands::attachments::put_with_id_core(
+            &v.conn,
+            v.vault_path(),
+            &uuid::Uuid::now_v7().to_string(),
+            object_id,
+            b"not really aac",
+            "audio/mp4",
+        )
+        .unwrap();
+    }
+
+    /// Exit criterion 6: a draft push arriving after the desktop wrote never brings the
+    /// draft back, even with a later `modifiedAt` (the phone's title step finishing
+    /// late), and a push from an older build that omits `transcriptBy` doesn't either.
+    /// The rest of the push still applies.
+    #[test]
+    fn v0_31_10_a_later_draft_push_never_replaces_the_desktop_transcript() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"))).unwrap();
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", now_ms())
+            .unwrap();
+        let desktop = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(desktop.transcript_by.as_deref(), Some("desktop"));
+
+        let mut late = memo_push(&id, desktop.modified_at + 60_000, "I'm going to go.", Some("mobile_draft"));
+        late.title = Some("Fern reminder".to_string());
+        let after = upsert_object_core(&v.conn, &late).unwrap();
+        assert_eq!(after.content, desktop.content, "the draft must not come back");
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop"));
+        assert_eq!(after.title.as_deref(), Some("Fern reminder"), "the newer push's other fields still apply");
+
+        let old_build = memo_push(&id, after.modified_at + 1, "I'm going to go.", None);
+        let after = upsert_object_core(&v.conn, &old_build).unwrap();
+        assert_eq!(after.content, desktop.content, "an absent transcriptBy is treated as a draft");
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop"));
+
+        // A 'user' transcript is kept the same way, and a plain final push (NULL on a
+        // row that is NULL) still replaces content under ordinary last-write-wins.
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&id]).unwrap();
+        let after = upsert_object_core(&v.conn, &memo_push(&id, after.modified_at + 1, "x", Some("mobile_draft")))
+            .unwrap();
+        assert_eq!(after.content, desktop.content);
+        assert_eq!(after.transcript_by.as_deref(), Some("user"));
+
+        let other = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&other, 100, "first", None)).unwrap();
+        let replaced = upsert_object_core(&v.conn, &memo_push(&other, 200, "second", None)).unwrap();
+        assert_eq!(replaced.content.as_deref(), Some(crate::jobs::wrap_plain_text("second").as_str()));
+        assert_eq!(replaced.transcript_by, None);
+    }
+
+    /// The `transcribe` job is enqueued once the audio is on the desktop, and not
+    /// before; a second upload or re-push doesn't duplicate it; a re-push after the
+    /// audio arrived enqueues it too; a final (full-window) memo gets none.
+    #[test]
+    fn v0_31_10_a_draft_is_transcribed_once_its_audio_arrives() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0, "no audio yet, nothing to transcribe");
+
+        upload_audio(&v, &id);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "the audio upload enqueues it");
+        upload_audio(&v, &id);
+        upsert_object_core(&v.conn, &memo_push(&id, 200, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "enqueued once, not per upload or push");
+
+        // The re-push path: audio already here when the draft push lands.
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+        upsert_object_core(&v.conn, &memo_push(&id, 300, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "a re-push after the audio arrived enqueues it");
+
+        // Exit criterion 3: a memo the phone did on the full window is final.
+        let fin = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&fin, 100, "a long memo", None)).unwrap();
+        upload_audio(&v, &fin);
+        upsert_object_core(&v.conn, &memo_push(&fin, 200, "a long memo", None)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &fin, "transcribe"), 0, "a final transcript is not redone");
+    }
+
+    /// Title, summary and embedding for a draft wait for the desktop's transcript (a
+    /// final memo gets them at once), and a draft whose transcribe job failed for good
+    /// is no longer held: it is enriched from the draft, with no new job beside it.
+    #[test]
+    fn v0_31_10_a_draft_push_holds_its_enrichment() {
+        let v = TestVault::new();
+        let draft = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&draft, 100, "draft words", Some("mobile_draft"))).unwrap();
+        upload_audio(&v, &draft);
+        upsert_object_core(&v.conn, &memo_push(&draft, 200, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(jobs_of(&v.conn, &draft, "title_summary"), 0, "no title from the draft");
+        assert_eq!(jobs_of(&v.conn, &draft, "embed_text"), 0, "no embedding from the draft");
+
+        let fin = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&fin, 100, "a long memo", None)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &fin, "title_summary"), 1);
+        assert_eq!(jobs_of(&v.conn, &fin, "embed_text"), 1);
+
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'failed', last_error = 'no audio slot' \
+                 WHERE object_id = ?1 AND job_type = 'transcribe'",
+                [&draft],
+            )
+            .unwrap();
+        upsert_object_core(&v.conn, &memo_push(&draft, 300, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(jobs_of(&v.conn, &draft, "title_summary"), 1, "titled from the draft after all");
+        assert_eq!(jobs_of(&v.conn, &draft, "transcribe"), 0, "no new job next to the failed one");
+    }
+
+    /// `COLS` → `row_to_object` → JSON carries the field on the Object read paths and
+    /// the phone's pull, as `transcriptBy` (null when unset).
+    #[test]
+    fn v0_31_10_transcript_by_round_trips_through_cols() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "draft words", Some("mobile_draft"))).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("mobile_draft"));
+
+        v.conn.execute("UPDATE objects SET transcript_by = 'desktop' WHERE id = ?1", [&id]).unwrap();
+        let pulled = list_since_core(&v.conn, -1, "", 50).unwrap();
+        let row = pulled.iter().find(|o| o.id == id).unwrap();
+        assert_eq!(row.transcript_by.as_deref(), Some("desktop"));
+        let listed = list_objects_core(&v.conn, Some("voice_memo")).unwrap();
+        assert_eq!(listed[0].transcript_by.as_deref(), Some("desktop"));
+
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json["transcriptBy"], "desktop");
+        let note = make_object(&v.conn, "note", "plain");
+        let json = serde_json::to_value(fetch_one(&v.conn, &note).unwrap()).unwrap();
+        assert!(json.get("transcriptBy").is_some_and(|b| b.is_null()), "sent as null, not omitted");
     }
 
     #[test]

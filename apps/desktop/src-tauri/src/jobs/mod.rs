@@ -500,6 +500,116 @@ pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<u
     Ok(n)
 }
 
+/// v0.31.10 (ADR-0049): the desktop finalises a phone draft transcript.
+///
+/// For a live voice memo whose transcript is the phone's short-window draft
+/// (`transcript_by = 'mobile_draft'`), enqueue `transcribe` **once its audio is on the
+/// desktop**, and return `true`: the caller must not enqueue title, tags or embedding,
+/// because the final text is still to come (`finish_transcribe_job` enqueues them).
+/// Called by the push (`upsert_object_core`, for a re-push after the audio arrived)
+/// and by the audio upload (`put_with_id_core`, the usual order).
+///
+/// A draft whose `transcribe` job already failed for good is not held: the desktop
+/// can't transcribe it, so it is enriched from the draft, and no new job piles up
+/// beside the failed one on every re-push. "Retry failed" brings that job back.
+/// `insert_job`'s partial unique index keeps a second enqueue from duplicating a
+/// pending job.
+pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    let row: Option<(bool, bool)> = conn
+        .query_row(
+            "SELECT \
+               o.type = 'voice_memo' AND o.deleted_at IS NULL AND o.transcript_by IS 'mobile_draft' \
+                 AND NOT EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = o.id \
+                                 AND j.job_type = 'transcribe' AND j.status = 'failed'), \
+               EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
+                       AND COALESCE(a.mime_type,'') LIKE 'audio/%') \
+             FROM objects o WHERE o.id = ?1",
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((draft, has_audio)) = row else {
+        return Ok(false);
+    };
+    if !draft {
+        return Ok(false);
+    }
+    if has_audio {
+        insert_job(conn, object_id, "transcribe")?;
+    }
+    Ok(true)
+}
+
+/// v0.31.10 (ADR-0049): write the desktop's transcript of a memo, the DB half of
+/// `transcribe_one` (which needs whisper-server and so has no unit test).
+///
+/// - A `'user'` transcript is never written (reserved for an edited one): `Ok`, no
+///   change, because there is nothing left for the job to do.
+/// - Otherwise `transcript_by` becomes `'desktop'`, whether or not the words changed,
+///   so the phone drops its "Draft" label.
+/// - Words changed (or there was no transcript: ADR-0043's trigger-1 memos) ⇒ a content
+///   edit, so `modified_at` moves. `MAX(now, modified_at + 1)` rather than `now`: the
+///   phone's pushed `modified_at` is on the phone's clock, and the desktop's transcript
+///   must be newer than it for the phone's own last-write-wins to take it.
+/// - Same words ⇒ not a content edit, but phone-visible, so `synced_at` moves via
+///   `next_watermark` and `modified_at` stays (the memo is not re-dated). "Same" is
+///   compared on the flattened text, so a JSON shape difference is not a change.
+pub(crate) fn write_desktop_transcript(
+    conn: &Connection,
+    obj_id: &str,
+    text: &str,
+    now: i64,
+) -> Result<(), String> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT content, transcript_by FROM objects WHERE id = ?1",
+            [obj_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((stored, by)) = row else {
+        return Err("the memo no longer exists".to_string());
+    };
+    if by.as_deref() == Some("user") {
+        return Ok(());
+    }
+    let unchanged = stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
+    if unchanged {
+        let watermark = crate::commands::objects::next_watermark(conn)?;
+        conn.execute(
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1 \
+             WHERE id = ?2 AND transcript_by IS NOT 'user'",
+            params![watermark, obj_id],
+        )
+    } else {
+        conn.execute(
+            "UPDATE objects SET content = ?1, transcript_by = 'desktop', \
+               modified_at = MAX(?2, modified_at + 1) \
+             WHERE id = ?3 AND transcript_by IS NOT 'user'",
+            params![wrap_plain_text(text), now, obj_id],
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// v0.31.10: finish one `transcribe` job, then enqueue what waited for it.
+///
+/// Title, summary and embedding are enqueued **on failure too**: a draft memo's were
+/// held for this job (`queue_desktop_transcript`), and they run from the draft rather
+/// than leave the memo untitled because the desktop couldn't transcribe it (no audio
+/// slot, no speech found). On a memo with no transcript at all they find no content
+/// and enqueue nothing new. Never `?`: a drain marks and moves on.
+fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
+    mark(conn, job_id, outcome);
+    // v0.28: the transcript is the thing `enqueue_enrichment`'s `has_content` gate
+    // was waiting for. ADR-0041 was explicit that the gate must not be loosened;
+    // giving it real content is the legitimate way past it.
+    let _ = enqueue_enrichment(conn, obj_id);
+    let _ = enqueue_embed(conn, obj_id);
+}
+
 /// First-launch (v0.5) backlog: enqueue enrichment for the whole corpus (§5.7).
 pub fn enqueue_backlog(conn: &Connection) -> rusqlite::Result<()> {
     let ids: Vec<String> = {
@@ -1390,8 +1500,10 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
     if let Err(reason) = crate::models_host::audio_slot_paths(app) {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        for (job_id, _) in claim(conn, "transcribe", 32)? {
-            mark(conn, &job_id, Err(reason.clone()));
+        // v0.31.10: through `finish_transcribe_job`, so a draft memo held for this job
+        // is still titled, from its draft (ADR-0049's no-audio-slot case).
+        for (job_id, obj_id) in claim(conn, "transcribe", 32)? {
+            finish_transcribe_job(conn, &job_id, &obj_id, Err(reason.clone()));
         }
         return Ok(());
     }
@@ -1402,6 +1514,20 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
             *t = crate::ai::make_transcriber(app);
         }
         if t.is_none() {
+            // v0.31.10: not a silent return. A draft memo's title and embedding are
+            // held for this job, so it must end (and release them) like the
+            // slot-missing branch above, with the reason on the row (ADR-0030).
+            drop(t);
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            for (job_id, obj_id) in claim(conn, "transcribe", 32)? {
+                finish_transcribe_job(
+                    conn,
+                    &job_id,
+                    &obj_id,
+                    Err("the transcription engine could not be started".to_string()),
+                );
+            }
             return Ok(());
         }
     }
@@ -1422,16 +1548,7 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
         let outcome = transcribe_one(app, &obj_id).await;
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        let ok = outcome.is_ok();
-        mark(conn, &job_id, outcome);
-        if ok {
-            // The transcript is the thing `enqueue_enrichment`'s `has_content` gate
-            // was waiting for. ADR-0041 was explicit that the gate must not be
-            // loosened — giving it real content is the legitimate way past it, and
-            // it is what finally puts a title on these memos.
-            let _ = enqueue_enrichment(conn, &obj_id);
-            let _ = enqueue_embed(conn, &obj_id);
-        }
+        finish_transcribe_job(conn, &job_id, &obj_id, outcome);
     }
     Ok(())
 }
@@ -1509,14 +1626,11 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
         ));
     }
 
+    // v0.31.10 (ADR-0049): the no-speech returns above leave a draft as it was; this
+    // writes the final transcript and `transcript_by = 'desktop'`, never over `'user'`.
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("no Vault is open")?;
-    conn.execute(
-        "UPDATE objects SET content = ?1, modified_at = ?2 WHERE id = ?3",
-        params![wrap_plain_text(&transcript), now_ms(), obj_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    write_desktop_transcript(conn, obj_id, &transcript, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {
@@ -2765,5 +2879,141 @@ mod tests {
         let tiptap_input = embed_input_for(&v.conn, &tiptap_id).unwrap().unwrap();
         assert!(tiptap_input.contains("plain tiptap body"));
         assert!(!tiptap_input.contains("\"type\""), "tiptap note must go through flatten_tiptap, not raw JSON: {tiptap_input}");
+    }
+
+    // ── v0.31.10 (ADR-0049): the desktop finalises a phone draft transcript ─────────
+
+    /// A draft memo as the phone's push leaves it (content, `mobile_draft`), with its
+    /// clocks pinned so a test can see which one moved.
+    fn draft_memo(conn: &Connection, words: &str) -> String {
+        let id = make_object(conn, "voice_memo", "Voice memo (0:05)");
+        conn.execute(
+            "UPDATE objects SET content = ?1, transcript_by = 'mobile_draft', \
+               ai_title = 'Draft title', ai_enriched_by = 'mobile_draft', \
+               modified_at = 1000, synced_at = 0 WHERE id = ?2",
+            params![wrap_plain_text(words), id],
+        )
+        .unwrap();
+        clear_jobs(conn);
+        id
+    }
+
+    fn clocks(conn: &Connection, id: &str) -> (i64, i64, Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT modified_at, synced_at, content, transcript_by FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    }
+
+    fn pending_of(conn: &Connection, id: &str, job_type: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 AND status = 'pending'",
+            params![id, job_type],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// Different words are a content edit: `modified_at` moves (past the phone's own
+    /// clock, so the phone's last-write-wins takes it) and the owner becomes 'desktop'.
+    #[test]
+    fn v0_31_10_a_changed_transcript_bumps_modified_at() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "I'm going to go.");
+        v.conn.execute("UPDATE objects SET modified_at = 5000 WHERE id = ?1", [&id]).unwrap();
+
+        write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", 2000).unwrap();
+
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Queue growth test. Water the fern.").as_str()));
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(modified, 5001, "newer than the phone's modified_at, even with the desktop clock behind");
+        assert_eq!(synced, 0, "a content edit moves the content clock, not synced_at");
+    }
+
+    /// The same words are not a content edit, but the phone must still see the new
+    /// owner, so `synced_at` moves via `next_watermark` and the memo isn't re-dated.
+    #[test]
+    fn v0_31_10_an_identical_transcript_bumps_synced_at_not_modified_at() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "Water the fern.");
+
+        write_desktop_transcript(&v.conn, &id, "  Water the fern. ", now_ms()).unwrap();
+
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop"), "the owner changes whether or not the text did");
+        assert_eq!(modified, 1000, "same words: not re-dated");
+        assert!(synced > 1000, "but the pull must carry the new owner (synced_at {synced})");
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Water the fern.").as_str()));
+    }
+
+    /// Nothing automatic overwrites a transcript the user edited.
+    #[test]
+    fn v0_31_10_a_user_transcript_is_never_written() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "what I typed");
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&id]).unwrap();
+        let before = clocks(&v.conn, &id);
+
+        write_desktop_transcript(&v.conn, &id, "what whisper heard", now_ms()).unwrap();
+        assert_eq!(clocks(&v.conn, &id), before, "content, owner and both clocks untouched");
+        write_desktop_transcript(&v.conn, &id, "what I typed", now_ms()).unwrap();
+        assert_eq!(clocks(&v.conn, &id), before, "the same-words branch doesn't touch it either");
+    }
+
+    /// ADR-0043's trigger-1 memos (no transcript, the desktop transcribes) are
+    /// 'desktop' too.
+    #[test]
+    fn v0_31_10_a_memo_with_no_transcript_is_marked_desktop() {
+        let v = TestVault::new();
+        let id = make_stranded_memo(&v.conn, "8 Sept", 1000);
+
+        write_desktop_transcript(&v.conn, &id, "Pick up the dry cleaning.", 2000).unwrap();
+
+        let (modified, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Pick up the dry cleaning.").as_str()));
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(modified, 2000);
+    }
+
+    /// The enrichment a draft held is enqueued when its `transcribe` job ends: on
+    /// success (from the desktop's text), and on failure too (from the draft), so no
+    /// memo is left untitled because the desktop couldn't transcribe it.
+    #[test]
+    fn v0_31_10_the_held_enrichment_runs_after_the_job_success_or_failure() {
+        let v = TestVault::new();
+        for failed in [false, true] {
+            let id = draft_memo(&v.conn, "draft words");
+            insert_job(&v.conn, &id, "transcribe").unwrap();
+            let job_id: String = v
+                .conn
+                .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(pending_of(&v.conn, &id, "title_summary"), 0);
+
+            let outcome = if failed {
+                Err("the audio slot is not installed".to_string())
+            } else {
+                write_desktop_transcript(&v.conn, &id, "the final words", now_ms())
+            };
+            finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+
+            assert_eq!(pending_of(&v.conn, &id, "title_summary"), 1, "failed={failed}: title enqueued");
+            assert_eq!(pending_of(&v.conn, &id, "embed_text"), 1, "failed={failed}: embedding enqueued");
+            let (status, error): (String, Option<String>) = v
+                .conn
+                .query_row("SELECT status, last_error FROM sync_jobs WHERE id = ?1", [&job_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            if failed {
+                assert_eq!(error.as_deref(), Some("the audio slot is not installed"), "ADR-0030: says why");
+                assert_eq!(clocks(&v.conn, &id).3.as_deref(), Some("mobile_draft"), "the draft stays");
+            } else {
+                assert_eq!(status, "done");
+            }
+        }
     }
 }
