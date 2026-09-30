@@ -5251,8 +5251,10 @@ fix still took ~150 s and listed four failures).
       isn't there.
 - [x] **E. The desktop coming back starts a sync** (`onDesktopReachableAgain`): usually within
       the command channel's 15 s reconnect, instead of up to 60 s.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.8): offline fails in ~11 s with one
-      error; back online syncs by itself within ~15 s; big transfers still finish.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.8, 2026-09-30 evening): offline fails in
+      ~12 s with one error (was ~150 s and four); ~10 s with the desktop quit; back online it
+      syncs by itself in 16–19 s; a 51 s memo and shared clips still upload. Not run: a large
+      video and a first full pull.
 
 **Tests: 5 new** (jest), each proven red by breaking the helper it covers.
 **Suite: 1173** (521 cargo / 270 bun / 382 jest), all passing (cargo not re-run: no Rust
@@ -5270,8 +5272,10 @@ on a Stream where nothing had played).
 - [x] **Going back to a paused memo resumes it**; at most 3 paused memos keep their place
       (`KEPT_POSITIONS_MAX`), a finished one replays from the start.
 - [x] **Replay from the end awaits the seek** before playing; **a recording pauses playback**.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.9): 0 players before any Play and 1
-      after; resume; one memo at a time; Play no slower; scrolling no jankier.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.9, 2026-09-30 evening): 0 players and 0
+      media sessions before any Play (34 and 33 before), 1 after; resume and the cap of three;
+      one memo at a time, playing on through scrolling and into the memo screen; Play faster
+      (~115–130 ms against ~165 ms); scrolling no jankier (0.86% against 1.19% janky frames).
 
 **Tests: 6 new** (jest), each proven red by breaking the rule it covers.
 **Suite: 1179** (521 cargo / 270 bun / 388 jest), all passing (cargo not re-run: no Rust change).
@@ -5301,8 +5305,11 @@ of 57 short clips and the full window on none, with no phone-only fix that kept 
       `finish_transcribe_job`.
 - [x] **Diagnostics records how many words the desktop changed** ("desktop transcript · 3 words
       changed" / "· unchanged").
-- [ ] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
-      v0.31.10).
+- [x] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.10, 2026-09-30 evening): a draft at +11 s with its label, the desktop's transcript
+      and title by +57 s, "desktop transcript · 2 words changed" in Diagnostics; the echo clip's
+      draft is clean; a 51 s memo is not a draft; desktop off then on. "The draft never comes
+      back" was checked with a scripted phone only.
 
 **Tests: 33 new** (9 cargo, 24 jest), each proven red by breaking the code it covers.
 **Suite: 1212** (530 cargo / 270 bun / 412 jest), all passing.
@@ -5328,8 +5335,11 @@ the user 2026-09-30; amends ADR-0043).
 - [x] **`phone` mode**: the phone's transcript is final, short window included (no draft mark, no
       "Draft" label, no desktop job).
 - [x] **`both`**: v0.31.10, unchanged.
-- [ ] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
-      v0.31.11), including `scripts/api-smoke.ps1`'s four new steps against a running desktop.
+- [x] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.11, 2026-09-30 evening), including `scripts/api-smoke.ps1`'s four new steps against a
+      running desktop: phone → desktop in 0.5 s and into an open Settings pane, desktop → phone in
+      36 s; all three modes with recorded and shared memos; a change made offline; a memo keeping
+      its own decision.
 
 **Tests: 54 new** (12 cargo, 3 bun, 39 jest), each proven red by breaking the code it covers.
 **Suite: 1266** (542 cargo / 273 bun / 451 jest), all passing.

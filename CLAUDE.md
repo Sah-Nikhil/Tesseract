@@ -20,10 +20,11 @@ of truth.
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
 - As of 2026-09-30: newest phase **v0.31.11** (who transcribes a phone memo is a setting: both,
-  phone or desktop, ADR-0050; built, not yet on a phone), after **v0.31.10** (a short memo's phone transcript is a draft the
-  desktop re-transcribes on the full window, ADR-0049; built, not yet on a phone), after **v0.31.9**
-  (one shared memo player) and **v0.31.8** (offline sync fails fast), both built, not yet on a
-  phone. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
+  phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
+  desktop re-transcribes on the full window, ADR-0049), **v0.31.9** (one shared memo player) and
+  **v0.31.8** (offline sync fails fast). All four were checked on a test APK and the test
+  desktop on 2026-09-30 (`mobile_test.md` / `user_test.md` § v0.31.8–11); a fresh pairing and a
+  re-pair are still unchecked. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
   0.7.4 plus a patch) was checked on a test phone 2026-09-30; its 10 s window can loop, which
   v0.31.10 answers. Before those, **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
   on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);

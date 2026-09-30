@@ -89,7 +89,15 @@ The phone is the user's own, in daily use, while ADB is attached.
    black.
 6. Restore anything changed for the run (e.g. `settings put system screen_off_timeout 300000`)
    and leave with HOME only if the test app is in front.
-7. Test files left on the phone (`/sdcard/Pictures/V031Test/`, `/sdcard/Music/V031Test/`,
+7. **Sound is an input too** (2026-09-30). Playing a memo takes audio focus: it paused the
+   user's Spotify, and once ran while they were on a call. Before any playback or TTS check say
+   that sound is coming, and stop at once when the user says they are on a call; don't send a
+   second tap to pause, the clip ends by itself.
+8. **`uiautomator dump` goes stale while anything animates** (a memo's progress bar): it fails
+   with "could not get idle state" and the file pulled is the previous dump. Read playback state
+   from a screenshot or `dumpsys audio`, and tap by coordinates taken from a dump made while the
+   layout was the same and nothing was playing.
+9. Test files left on the phone (`/sdcard/Pictures/V031Test/`, `/sdcard/Music/V031Test/`,
    `/sdcard/Download/`) are deleted only with the user's say-so.
 
 A ready-made gate script from the 2026-09-29 runs (`safe.ps1`) lived in that job's scratch

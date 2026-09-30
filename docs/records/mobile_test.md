@@ -1747,9 +1747,12 @@ correctly said "The queue is empty", and the two reads of the same memo disagree
 
 ### Then, once the desktop side has run
 
-- [ ] **Transcribe a stranded memo on the desktop and sync.** The phone pulls the transcript
+- [x] **Transcribe a stranded memo on the desktop and sync.** The phone pulls the transcript
       through the ordinary path and the bubble shows the text — no new transport, no new
       state on the phone.
+      *2026-09-30 evening (v0.31.11 build): the same path, asked for on purpose: memos captured in
+      Desktop mode had no transcript on the phone, the desktop transcribed them, and the ordinary
+      pull put the text in their bubbles (§ v0.31.11).*
 
 ### What this section cannot tell you
 
@@ -1797,7 +1800,9 @@ These were passing `className` to `Surface` and having it silently dropped. None
 looked broken, so **check they look right rather than expecting a fix**: if any of them now
 has too much inset, the class was written wrong and it is this change that revealed it.
 
-- [ ] **Browse → a folder's member list** sits inside a card inset from both edges.
+- [x] **Browse → a folder's member list** sits inside a card inset from both edges.
+      *2026-09-30 evening (v0.31.11 build, screenshot): Browse → App Ideas: the ten rows sit inside
+      one rounded card inset from both screen edges.*
 - [x] **Notes** — same card, same inset.
       *2026-09-28 run (test phone).*
 - [x] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
@@ -2041,11 +2046,15 @@ a screenshot of the disc's corners rather than trusting a glance.
       *2026-09-29 (test phone, ADB): Typed, cleared and retyped 3 times (11:02): each time a cream disc with a round glow; pixels 50/56/62 px out straight vs diagonal matched within 2 levels (61 vs 63, 54 vs 55, 49 vs 50).*
 - [ ] **The glow's strength looks right.** It is brighter than before (elevation's faint
       alphas are gone). If it's too much, lower the alpha in `InputBar.tsx`, not the blur.
+      *2026-09-30 evening (screenshot): Send is a cream circle with a soft round glow and no square
+      behind it. Whether it is too strong is the user's call.*
 - [x] **Record a memo:** the strip glows warm with round ends while live, has no glow while
       paused, and glows again on resume.
       *2026-09-29 (test phone, ADB): 11:13-11:14: warm glow around the round-ended pill while live, none while paused, back on resume (shots\strips.png).*
 - [ ] **The sync dot** (Stream header): a small round glow in each state (syncing pulses,
       pending, failed, ok), no square around it, and while syncing the glow pulses with it.
+      *2026-09-30 evening (screenshots): the green (ok) and red (failed) dots each have a small
+      round glow and no square. The pulse while syncing was not captured.*
 
 ## v0.31 — Share to Tesseract (mobile)
 
@@ -2234,7 +2243,7 @@ Found by the 2026-09-29 run below and fixed after it; need a new test APK:
 - [x] **The sync dot opens the sync sheet** with the queue dot showing, tapped dead centre.
       *Run 2: tap at the dot's centre (343, 212) with the queue dot showing "2" → the
       "Connected" sheet.*
-- [ ] **Offline, a sync attempt fails in about ten seconds**, not ~90: airplane mode, capture a
+- [x] **Offline, a sync attempt fails in about ten seconds**, not ~90: airplane mode, capture a
       note, watch the dot go blue then red, and the Last error names one failure. *Run 2:
       **fails.** Airplane mode on 11:12:26 (the Tailscale VPN stays up), note sent 11:12:43,
       "Syncing…" until 11:15:13 (~150 s), and Last error lists four failures: the pull, plus
@@ -2243,6 +2252,7 @@ Found by the 2026-09-29 run below and fixed after it; need a new test APK:
       the "running" sync report, reuses the Tailscale address cached while online, has no
       timeout, and hangs until the OS gives up; the walk cache only starts after it. A second
       offline try right after failed within ~40 s. KNOWN_ISSUES § "2026-09-30 phone run".*
+      *Run 3, 2026-09-30 evening, on the v0.31.8 build: ~12 s and one line (§ v0.31.8).*
 - [x] **A retrying row keeps its reason** while the attempt runs ("Transcription… · attempt 2"
       and the reason under it). *Run 2: Retry now on the silent memo: its row read
       "Transcription…" for ~10 s, then "Transcription… · attempt 2", with "no speech found …
@@ -2274,11 +2284,13 @@ Found by the 2026-09-29 run below and fixed after it; need a new test APK:
       ("QA by milk", Whisper's hearing of "Queue A. Buy milk.") has `ai_enriched_by =
       desktop` on the desktop and the same title on the phone; the phone's drafting step
       ended ~13 s in, when the notification moved on to memo B.*
-- [ ] **The Stream holds no audio players until one is played**: `ps -T -p <pid>` counts no
+- [x] **The Stream holds no audio players until one is played**: `ps -T -p <pid>` counts no
       `ExoPlayer:Playb` threads on a Stream full of memos; tapping Play still plays. *Run 2:
       **half.** 32 `ExoPlayer:Playb` threads with nothing played: `useAudioPlayer(null)` still
       builds a native player per bubble. What the fix was for did go: 0 `AudioTrack` threads and
       3 codec threads before Play; Play played a 5 s memo to the end and made one AudioTrack.*
+      *Run 3, 2026-09-30 evening, on the v0.31.9 build: 0 ExoPlayer threads and 0 media sessions
+      before any play (§ v0.31.9).*
 
 ## v0.31.2 — Whisper encodes only what a short memo needs (mobile)
 
@@ -2313,7 +2325,7 @@ lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
 - [x] **A silent memo still fails** with "no speech found", after its three attempts. *Run 1: a
       5 s memo with no speech: three attempts, each "10s window", ~14 s each; the bubble reads
       "no speech found in the recording (Whisper heard only "\*Sounds of a fire\*")".*
-- [ ] **No repeated sentences** in any transcript; if a line says "1 repeat dropped", read the
+- [x] **No repeated sentences** in any transcript; if a line says "1 repeat dropped", read the
       transcript against what was said. *Run 1: **fails.** The shared clip ("Short share test.
       Pick up the dry cleaning on Friday.") came back "Short chair test. Pick up the dry
       cleaning on Friday. Short chair test." Reproduced on the PC with the same model: at
@@ -2325,6 +2337,10 @@ lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
       and "Second queue test. Charge the camera battery." (7 s) gained a trailing "Please."
       (the PC adds a different junk word at 512; full window clean). KNOWN_ISSUES § "2026-09-30
       phone run".*
+      *Run 2, 2026-09-30 evening (the v0.31.10 build, with the any-earlier repeat filter): the same
+      shared clip's draft was "Short chair test. Pick up the dry cleaning on Friday.", no echo, and
+      the desktop then replaced the draft (§ v0.31.10). A draft can still carry a wrong or extra
+      word from the short window; in Both mode the desktop's transcript is what stays.*
 
 ## v0.31.7 — Search says "No matches" only when it means it (mobile)
 
@@ -2352,21 +2368,35 @@ the command channel); each run first checks the cached desktop address with a 3 
 "desktop unreachable" ends the run with one error; the desktop coming back starts a sync. Plan:
 `docs/plans/v0.31.8-offline-sync-fails-fast.md`. Needs a test APK built from this branch.
 
-- [ ] **Offline, a sync fails in about 11 s with one error.** App open on the Stream, paired and
+- [x] **Offline, a sync fails in about 11 s with one error.** App open on the Stream, paired and
       green. Airplane mode on (leave the Tailscale app as it is), capture a note: the dot goes
       blue, then red within ~11 s; the sync sheet's Last error is the single line "Error:
       desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)" and "Waiting to upload"
       counts the note.
-- [ ] **It stays quick while offline.** Wait for the next automatic attempt (≤60 s) or tap Sync
+      *Run 1, 2026-09-30 evening (by Claude, over ADB; test APK built 18:58 from commit 2d03129,
+      paired to the TesseractTest desktop rebuilt from the same commit): airplane mode on, note sent
+      19:34:01, "Syncing…" by 19:34:06, "Sync failed" by 19:34:15 (~12 s; was ~150 s that morning).
+      The sheet: "1 item · 1 note · 0 files" and Last error exactly "Error: desktop unreachable
+      (tried Tailscale, LAN, and mDNS rediscovery)", one line.*
+- [x] **It stays quick while offline.** Wait for the next automatic attempt (≤60 s) or tap Sync
       now: red again within ~11 s, same one line.
-- [ ] **Back online, it syncs by itself.** Airplane mode off, touch nothing: within ~15 s the dot
+      *Run 1: Sync now at 19:34:48 → "Sync failed" again by 19:34:59 (~11 s), the same one line.*
+- [x] **Back online, it syncs by itself.** Airplane mode off, touch nothing: within ~15 s the dot
       goes blue then green and the note is on the desktop.
-- [ ] **Nothing online got a limit it can't meet.** Record a 60 s memo and share a large photo
+      *Run 1: airplane mode off at 19:36:20, nothing touched: "Connected" at +16 s, and the note was
+      on the desktop. A mode change made offline reached the desktop at +12 s (§ v0.31.11).*
+- [x] **Nothing online got a limit it can't meet.** Record a 60 s memo and share a large photo
       (or video) while online: both reach the desktop. A first full pull after clearing the app's
       data (if a re-pair is being done anyway) completes.
-- [ ] **The desktop asleep, the phone's network unchanged.** Quit the test desktop, capture a
+      *Run 1: a 51 s memo (transcribed on the phone in ~95 s) and its audio reached the desktop, as
+      did a shared photo-sized clip and three shared voice notes; the routine pulls of a 180-Object
+      Vault kept working all evening. Not run: a large video, and a first full pull after clearing
+      the app's data.*
+- [x] **The desktop asleep, the phone's network unchanged.** Quit the test desktop, capture a
       note: red within ~11 s. Start the desktop again: green within ~15–30 s without touching
       the phone.
+      *Run 1: the test desktop quit at 19:44:02, note sent 19:44:17: "Sync failed" by 19:44:27 (~10
+      s). Desktop started 19:46:21, phone untouched: "Connected" at +19 s.*
 
 ## v0.31.9 — One memo player for the whole app (mobile)
 
@@ -2375,24 +2405,49 @@ time, loads a memo when a finger lands on its Play, resumes a paused memo where 
 three remember their place) and pauses for a recording. Plan: `docs/plans/v0.31.9-one-memo-player.md`.
 Needs a test APK built from this branch.
 
-- [ ] **No players until one is needed.** Fresh launch, Stream full of memos, nothing played:
+- [x] **No players until one is needed.** Fresh launch, Stream full of memos, nothing played:
       `ps -T -p <pid> | grep -c ExoPlayer` prints 0 and `dumpsys media_session | grep -c
       'package=com.v3sper.tesseract.test'` prints 0. Play one memo: 1 and 1. Scroll the whole
       Stream and back: still 1 and 1 (was 32 and 33 on 2026-09-30).
-- [ ] **Resume.** Memo 1 to about the middle, pause; play memo 2; tap memo 1: it continues from
+      *Run 1, 2026-09-30 evening (same build as § v0.31.8): fresh launch, Stream full of memos: 0
+      ExoPlayer threads and 0 media sessions (the previous build, measured minutes earlier: 34 and
+      33). After the first Play: 4 threads (one player) and 1 session; the same after scrolling the
+      Stream to older memos and back. TOTAL PSS at launch 394 MB against 411 MB.*
+- [x] **Resume.** Memo 1 to about the middle, pause; play memo 2; tap memo 1: it continues from
       the middle, and its bar showed that point while paused. Pause four different memos part
       way: the first of them starts from the beginning again, the last three resume.
-- [ ] **One at a time, and it keeps playing.** Playing memo 2 stops memo 1. Memo 1 keeps playing
+      *Run 1 (screenshots): the 22 s memo paused at 0:07 and its bar stayed there; the 12 s memo
+      played; back to the 22 s memo: it continued from 0:07 (0:09 two seconds later) and the 12 s
+      memo showed 0:04, paused. With four memos paused part way all four resumed (three kept plus
+      the one loaded); after a fifth was paused, the one left longest ago showed its start again and
+      the other three kept their place.*
+- [x] **One at a time, and it keeps playing.** Playing memo 2 stops memo 1. Memo 1 keeps playing
       when its bubble is scrolled off screen. Open the memo screen of the memo playing: its bar
       moves. A memo that played to the end replays from the start on the next tap.
-- [ ] **A finger on Play doesn't interrupt.** With a memo playing, start a scroll on another
+      *Run 1: playing a second memo paused the first. A memo kept playing (`dumpsys audio`: the
+      app's player started) with its bubble scrolled off screen, and through the Timeline tab into
+      its memo screen, which showed the pause icon and "0:20 / 0:22". A memo at "0:22 / 0:22"
+      replayed from the start on the next tap (v0.31.1's suspected dead button).*
+- [x] **A finger on Play doesn't interrupt.** With a memo playing, start a scroll on another
       memo's Play button: the playing memo doesn't stop.
-- [ ] **Play is no slower.** Tap → first sound, first play after launch and a later one, against
+      *Run 1: with a memo playing, a swipe that began on another memo's Play button (700 ms) left it
+      playing.*
+- [x] **Play is no slower.** Tap → first sound, first play after launch and a later one, against
       the previous build (screen recording with audio, or `logcat` around `AudioTrack` start).
-- [ ] **Recording pauses playback.** Play a memo, tap the mic: playback pauses, the new memo has
+      *Run 1: from the `input tap` command to `AudioTrack: start` in logcat, same method on both
+      builds. Previous build: 163, 165, 170 ms (a player already made per bubble). This build: 114,
+      132, 132 ms once the player exists, 312 ms for the first play after launch (it creates the
+      player). `input tap` presses and releases at once, so the finger-down warm-up is not what made
+      it faster here; a real finger gets more.*
+- [x] **Recording pauses playback.** Play a memo, tap the mic: playback pauses, the new memo has
       no playback in it.
-- [ ] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
+      *Run 1: a memo playing (`dumpsys audio`: 1 started), mic tapped: 0 started within 0.7 s; the
+      new memo's transcript held only the spoken phrase.*
+- [x] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
       on the Stream, read "Janky frames", against the previous build.
+      *Run 1: ten 300 ms swipes on the Stream after `gfxinfo reset`. Previous build: 923 frames, 11
+      janky (1.19%), 95th percentile 15 ms, 99th 20 ms. This build: 925 frames, 8 janky (0.86%),
+      95th 10 ms, 99th 14 ms.*
 
 ## v0.31.10 — The desktop finalises a short memo's transcript (mobile)
 
@@ -2403,20 +2458,42 @@ words changed. The phone's repeat filter also drops a sentence that repeats any 
 `docs/plans/v0.31.10-desktop-finalises-short-transcripts.md`, ADR-0049. Needs a test APK and a
 test desktop built from this branch.
 
-- [ ] **A short memo shows a draft, then the desktop's transcript.** Record a 5 s memo with the
+- [x] **A short memo shows a draft, then the desktop's transcript.** Record a 5 s memo with the
       desktop up: the transcript appears within ~20 s with "Draft" beside it (Stream and memo
       screen); within about a minute the label goes, and Diagnostics has a "desktop transcript ·
       … words changed" (or "· unchanged") line for it.
-- [ ] **The title comes from the final text.** The memo's title on the desktop matches the
+      *Run 1, 2026-09-30 evening (same build; mode Both): a 7 s memo showed "Draft check 1. Order 2
+      bags of coffee beans." with "DRAFT" beside it at +11 s; by +57 s the label was gone and the
+      text was the desktop's, "Draft check one. Order two bags of coffee beans.", titled "Coffee
+      bean order confirmation". Diagnostics: "desktop transcript · 2 words changed". Its transcribe
+      line read "11s audio … 10s window" for a 7 s memo: the seconds come from Whisper's last
+      timestamp, which is wrong on a short window (the window itself was chosen from the WAV's real
+      length).*
+- [x] **The title comes from the final text.** The memo's title on the desktop matches the
       desktop's transcript, not a word only the draft had.
-- [ ] **A long memo is not a draft.** A 20 s memo: no "Draft" label, no desktop transcribe job
+      *Run 1: the title above was written after the desktop's transcript; on the desktop the memo's
+      `title_summary` job ran after its `transcribe` job (`user_test.md` § v0.31.10).*
+- [x] **A long memo is not a draft.** A 20 s memo: no "Draft" label, no desktop transcribe job
       for it (Insights → Background work).
-- [ ] **Desktop off, then on.** Quit the test desktop, record a 5 s memo: "Draft" stays. Start the
+      *Run 1: a 51 s memo: no "DRAFT", `transcript_by` NULL on the desktop, and only `embed_text`
+      and `title_summary` jobs for it.*
+- [x] **Desktop off, then on.** Quit the test desktop, record a 5 s memo: "Draft" stays. Start the
       desktop: within ~1–2 minutes the draft is replaced.
-- [ ] **A shared short voice note** (the v0312-short clip from Files): "Draft", then replaced; the
+      *Run 1: with the test desktop quit, a 6 s memo kept "DRAFT" (and "Waiting to sync"); 91 s
+      after the desktop started, untouched, its text was the desktop's and the label was gone. That
+      recording had other sound in the room over the test phrase (no pauses in its audio; the
+      desktop changed 9 words of the draft), so its words are not evidence either way.*
+- [x] **A shared short voice note** (the v0312-short clip from Files): "Draft", then replaced; the
       2026-09-30 echo ("… Short chair test." at the end) is gone from the draft already.
+      *Run 1: the v0312-short clip shared from Files: "DRAFT" and "Short chair test. Pick up the dry
+      cleaning on Friday." at +16 s, with no echo of the first sentence (the morning's build ended
+      it "… Short chair test."); replaced within two minutes by "Short share test. Pick up the dry
+      cleaning on Friday.", titled "Dry cleaning pickup reminder".*
 - [ ] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
       (or trigger any re-push): the desktop's transcript stays on both apps.
+      *Run 1: not done on the phone (it needs a re-push after the replacement, and no memo was
+      renamed). The desktop half was checked with a scripted phone: a newer draft push left the
+      desktop's transcript in place (`user_test.md` § v0.31.10).*
 
 ## v0.31.11 — Who transcribes a phone memo is a setting (mobile)
 
@@ -2426,22 +2503,48 @@ v0.31.10 (draft, then the desktop's). Phone = the phone's transcript is final. D
 transcribes nothing and the memo waits for the desktop. Plan:
 `docs/plans/v0.31.11-transcription-mode.md`, ADR-0050.
 
-- [ ] **The two switches follow each other.** Change it on the desktop: the phone's Settings shows
+- [x] **The two switches follow each other.** Change it on the desktop: the phone's Settings shows
       the new value after its next connection (≤ ~60 s, or on reopening the app). Change it on the
       phone: the desktop's Settings shows it within seconds, without reopening the pane.
-- [ ] **Desktop mode.** Record a 5 s memo: the bubble reads "Waiting for the desktop to
+      *Run 1, 2026-09-30 evening (same build): chosen on the phone → the desktop's `config.json` had
+      it 0.5 s later, and the desktop's open Settings → AI models pane changed its value and hint
+      with no click there (Desktop, Phone, Desktop). Chosen on the desktop → the phone's Settings
+      showed it 36 s later (its next connection).*
+- [x] **Desktop mode.** Record a 5 s memo: the bubble reads "Waiting for the desktop to
       transcribe" (no "Transcribing…", no retry, no "No transcript"); the queue dot doesn't count
       it; Diagnostics gains no transcribe line. After the next sync the desktop's transcript and
       title appear.
-- [ ] **Desktop mode, a shared voice note** (v0312-short from Files): the same.
-- [ ] **Phone mode.** A 5 s memo: transcript in ~20 s, no "Draft" label, and it never changes;
+      *Run 1: a 7 s memo read "Waiting for the desktop to transcribe" at +3 s, the queue dot stayed
+      at "0 waiting", and no transcribe line was added to Diagnostics; at +61 s it had the desktop's
+      transcript and the title "Library book return reminder". That transcript was "desktop mode
+      chat return library books on Tuesday" for "Desktop mode check. Return the library books on
+      Tuesday.": all lower case, no punctuation, one word misheard, from the full window on a
+      recording made through the PC's speakers.*
+- [x] **Desktop mode, a shared voice note** (v0312-short from Files): the same.
+      *Run 1: v0312-mid shared from Files: "Waiting for the desktop to transcribe", then "Middle
+      share test. Call the plumber about the kitchen tap, then book a table for four at the Italian
+      place on Saturday evening." within ~70 s. Its bubble shows no length ("—"): a shared note gets
+      its duration in the phone's decode step, which Desktop mode skips (KNOWN_ISSUES § "2026-09-30
+      evening run").*
+- [x] **Phone mode.** A 5 s memo: transcript in ~20 s, no "Draft" label, and it never changes;
       the desktop runs no transcription job for it.
+      *Run 1: a 6 s memo had its transcript at +25 s with no "DRAFT", and it did not change; on the
+      desktop `transcript_by` is NULL and there is no `transcribe` job for it. The phone heard "Full
+      boat check. Water the plants on the balcony." for "Phone mode check. …", which in this mode
+      stays.*
 - [ ] **Both mode** is v0.31.10's section above.
-- [ ] **Changed on the phone while offline** (airplane mode, switch to Phone): the row says the
+- [x] **Changed on the phone while offline** (airplane mode, switch to Phone): the row says the
       change will be sent to the desktop; a memo recorded now follows the new mode; back online,
       the desktop's Settings shows it and the note goes.
-- [ ] **A memo already captured keeps its own decision**: record in Desktop mode with the desktop
+      *Run 1: airplane mode, Desktop chosen: the row read "This change will be sent to the desktop
+      when it is next reached." while the desktop's config still said both; 12 s after airplane mode
+      went off the desktop's config said desktop. (Choosing the value the phone already has is no
+      change and shows no note.)*
+- [x] **A memo already captured keeps its own decision**: record in Desktop mode with the desktop
       off, switch to Phone: that memo still waits for the desktop.
+      *Run 1: with the desktop quit, one memo recorded in Both ("DRAFT") and one in Desktop mode
+      ("Waiting for the desktop to transcribe"), then the mode switched to Phone: both still read
+      the same; when the desktop came back it finalised both.*
 
 ## Run log, 2026-09-28: older phases on the paired test phone
 
