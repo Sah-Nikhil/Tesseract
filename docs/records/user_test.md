@@ -3172,32 +3172,62 @@ matches a tag only when all of the tag's words are in it. Plan:
 full-window transcript replaces the draft and its title, tags and embedding are made from it.
 ADR-0049.
 
-- [ ] **The job runs after the audio lands**: with the paired test phone, record a 5 s memo;
+> **Run 1, 2026-09-30 (by Claude):** the TesseractTest desktop (release build of this branch,
+> the test Vault, migration 0020 applied), with a script playing the phone over the real HTTP API
+> (paired as "v03111-fake-phone", revoked after): `POST /objects` then `PUT /attachments`, with
+> the 2026-09-30 TTS clips as the audio. The rows were read from the test Vault read-only. The
+> real phone has not done this yet, and the screens (Background work, MemoView) were not looked at.
+
+- [x] **The job runs after the audio lands**: with the paired test phone, record a 5 s memo;
       Insights → Background work shows a transcription job for it, then its enrichment.
-- [ ] **The transcript and title are the desktop's**: MemoView shows the full-window text; the
+      *Run 1 (scripted phone): a draft memo got one `transcribe` job when its audio was
+      uploaded; `title_summary` and `embed_text` appeared only after it was done.*
+- [x] **The transcript and title are the desktop's**: MemoView shows the full-window text; the
       read-only DB check `SELECT transcript_by FROM objects WHERE id = …` says `desktop`.
-- [ ] **Without the audio slot** (rename the test AI folder's `bin\whisper\whisper-server.exe`
+      *Run 1: the draft "Short chair test. Pick up the dry cleaning on Friday. Short chair test."
+      became "Short share test. Pick up the dry cleaning on Friday." 18 s after the upload,
+      `transcript_by = desktop`, then the title "Dry cleaning pickup reminder" (by the desktop).
+      A second draft push for the same memo, with a newer `modifiedAt`, changed nothing and was
+      answered with `transcriptBy: desktop`.*
+- [x] **Without the audio slot** (rename the test AI folder's `bin\whisper\whisper-server.exe`
       hard link, restart the test desktop): the memo is titled from the draft, and the failed
-      transcription job says why (ADR-0030). Rename it back after.
-- [ ] **A memo over 14 s** gets no transcription job.
+      transcription job says why (ADR-0030). Rename it back after. *Run 1: the job failed after 3
+      attempts with "the transcription engine is not installed — download it in Settings → AI
+      models"; the memo stayed `mobile_draft` and was titled from its draft text. Link restored.*
+- [x] **A memo over 14 s** gets no transcription job. *Run 1: a 22 s memo pushed with a
+      transcript and no mark got `title_summary` and `embed_text` only.*
+
 ## v0.31.11 — Who transcribes a phone memo is a setting (desktop)
 
 **What changed:** Settings → AI models → Voice memos → "Phone memos are transcribed by": Both /
 Desktop / Phone (`transcriptionMode` in `config.json`). The phone has the same switch and either
 side changes it. ADR-0050.
 
-- [ ] **The row saves and its hint follows the value**; `config.json` holds the new
-      `transcriptionMode`; restarting keeps it.
+- [x] **The row saves and its hint follows the value**; `config.json` holds the new
+      `transcriptionMode`; restarting keeps it. *2026-09-30, the TesseractTest desktop (release
+      build of this branch, driven over its debug port): Both → Desktop → Both, the hint
+      changing each time ("The phone shows a draft, then this desktop replaces it." / "No
+      transcript until the phone reaches this desktop." / "Fastest. This desktop never corrects
+      it."), `get_settings` and `config.json` agreeing; set to Phone, the app stopped and
+      started: still Phone; set back to Both.*
 - [ ] **A change from the phone shows here without reopening Settings** (the `settings-changed`
       event).
-- [ ] **`scripts/api-smoke.ps1`** passes its four new steps against the running test desktop
+- [x] **`scripts/api-smoke.ps1`** passes its four new steps against the running test desktop
       (health field, 401 without a token, 400 for a bad mode, change then restore).
-- [ ] **Desktop mode**: a phone memo marked `desktop_pending` gets a transcription job when its
-      audio arrives and ends `transcript_by = 'desktop'` with a title.
-- [ ] **Phone mode**: a phone memo gets no transcription job.
+      *2026-09-30: the whole script passed against the test desktop (paired as "api-smoke",
+      approved in the app, self-revoked at the end); the mode went both → desktop → both.*
+- [x] **Desktop mode**: a phone memo marked `desktop_pending` gets a transcription job when its
+      audio arrives and ends `transcript_by = 'desktop'` with a title. *2026-09-30 (the scripted
+      phone of § v0.31.10 Run 1): a 12 s memo pushed with no transcript and `desktop_pending`
+      came back word for word ("Middle share test. Call the plumber about the kitchen tap, then
+      book a table for four at the Italian place on Saturday evening."), `desktop`, titled
+      "Plumber and Italian dinner booking".*
+- [x] **Phone mode**: a phone memo gets no transcription job. *2026-09-30: a memo pushed with a
+      transcript and no mark (what the phone sends in Phone mode) got none.*
 
-*Seen so far (2026-09-30, browser mock only): the row renders, the Select saves, the hint follows,
-and emitting `settings-changed` moves an open pane to a value set elsewhere.*
+*Seen in the browser mock (2026-09-30): emitting `settings-changed` moves an open pane to a value
+set elsewhere. Not yet seen with a real phone making the change.*
+
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
 Run by Claude on the TesseractTest desktop (the v0.31.1 build) with the user's permission to

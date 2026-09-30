@@ -2393,6 +2393,7 @@ Needs a test APK built from this branch.
       no playback in it.
 - [ ] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
       on the Stream, read "Janky frames", against the previous build.
+
 ## v0.31.10 — The desktop finalises a short memo's transcript (mobile)
 
 **What changed:** a transcript the phone made with the 10 s or 15 s window is a *draft*: it shows
@@ -2416,6 +2417,7 @@ test desktop built from this branch.
       2026-09-30 echo ("… Short chair test." at the end) is gone from the draft already.
 - [ ] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
       (or trigger any re-push): the desktop's transcript stays on both apps.
+
 ## v0.31.11 — Who transcribes a phone memo is a setting (mobile)
 
 **What changed:** Settings → Voice memo models has "Transcribed by": Phone / Both / Desktop, the
@@ -2440,6 +2442,7 @@ transcribes nothing and the memo waits for the desktop. Plan:
       the desktop's Settings shows it and the note goes.
 - [ ] **A memo already captured keeps its own decision**: record in Desktop mode with the desktop
       off, switch to Phone: that memo still waits for the desktop.
+
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
