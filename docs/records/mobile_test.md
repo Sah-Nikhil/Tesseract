@@ -2205,39 +2205,80 @@ Needs a test APK built from this branch (the WSL script) on the paired test phon
 
 Found by the 2026-09-29 run below and fixed after it; need a new test APK:
 
-- [ ] **Waiting to upload counts a photo or memo once.** Desktop off, capture two notes and a
+- [x] **Waiting to upload counts a photo or memo once.** Desktop off, capture two notes and a
       gallery photo: the sync sheet reads "3 items" and "2 notes · 1 file" (was "4 items · 3
       notes · 1 file"), and after a sync the desktop's phone popover shows the same 3 before
-      it clears.
-- [ ] **A transcription that never finishes lets go.** Hard to force; the check is that the
+      it clears. *Run 2 (airplane mode instead of the desktop off; the photo shared from Files,
+      not picked from the gallery): two notes and a photo read "3 items" and "2 notes · 1
+      file". A second round (one note, because a scripted Send didn't take and two texts went
+      into one note, plus a photo) read "2 items · 1 note · 1 file", and the desktop's device
+      row (`list_devices`, polled every 300 ms) showed `syncing`, 1 object and 1 attachment
+      pending at 11:21:49, then 0 the same second.*
+> **Run 2, 2026-09-30 (by Claude, over ADB)** on the test APK of § v0.31.2 (built 02:14 from
+> this branch, so it carries every fix below).
+
+- [x] **A transcription that never finishes lets go.** Hard to force; the check is that the
       "Transcribing" notification is never up over an idle queue. After a drain: the queue
       screen says nothing is working, and `adb shell dumpsys power | grep Tesseract:pipeline`
       prints nothing. If a step does hit its limit, its row reads "Transcription didn't
       finish within N minutes, so it was stopped. It will be tried again." and the
-      notification goes.
-- [ ] **A recorder error is a toast.** Revoke the mic permission, tap the mic → a toast, and the
-      composer row keeps its layout (no red line inside it).
-- [ ] **The sync dot opens the sync sheet** with the queue dot showing, tapped dead centre.
+      notification goes. *Run 2: after each of four drains the power dump held no wake locks,
+      and `PipelineForegroundService` was gone from `dumpsys activity services` (the last one:
+      REL `Tesseract:pipeline` 11:11:19, ~35 s after the memo finished). No step hit its
+      limit, so the timeout row was not seen.*
+- [x] **A recorder error is a toast.** Revoke the mic permission, tap the mic → a toast, and the
+      composer row keeps its layout (no red line inside it). *Run 2: mic revoked and fixed as
+      denied (`pm revoke` + `user-fixed`, restored after): the toast "Tesseract needs the
+      microphone to record. Allow it in the phone's Set…" (cut at two lines, so the end of
+      the instruction is lost), and the composer row unchanged once it went.*
+- [x] **The sync dot opens the sync sheet** with the queue dot showing, tapped dead centre.
+      *Run 2: tap at the dot's centre (343, 212) with the queue dot showing "2" → the
+      "Connected" sheet.*
 - [ ] **Offline, a sync attempt fails in about ten seconds**, not ~90: airplane mode, capture a
-      note, watch the dot go blue then red, and the Last error names one failure.
-- [ ] **A retrying row keeps its reason** while the attempt runs ("Transcription… · attempt 2"
-      and the reason under it).
-- [ ] **The notification's "N more queued" grows** when a memo is recorded mid-drain.
-- [ ] **The Timeline reaches past 100**: "This month" on a Vault with more than 100 this month
-      scrolls on into earlier days.
+      note, watch the dot go blue then red, and the Last error names one failure. *Run 2:
+      **fails.** Airplane mode on 11:12:26 (the Tailscale VPN stays up), note sent 11:12:43,
+      "Syncing…" until 11:15:13 (~150 s), and Last error lists four failures: the pull, plus
+      "also: push …; tags: …; collections: …", each "desktop unreachable (tried Tailscale, LAN,
+      and mDNS rediscovery)". From the code (not proven on the phone): the run's first request,
+      the "running" sync report, reuses the Tailscale address cached while online, has no
+      timeout, and hangs until the OS gives up; the walk cache only starts after it. A second
+      offline try right after failed within ~40 s. KNOWN_ISSUES § "2026-09-30 phone run".*
+- [x] **A retrying row keeps its reason** while the attempt runs ("Transcription… · attempt 2"
+      and the reason under it). *Run 2: Retry now on the silent memo: its row read
+      "Transcription…" for ~10 s, then "Transcription… · attempt 2", with "no speech found …
+      (Whisper heard only "\*Sounds of a fire\*")" under it throughout.*
+- [x] **The notification's "N more queued" grows** when a memo is recorded mid-drain. *Run 2:
+      memo A recorded, memo B recorded while A was being worked on → the notification changed
+      to "Drafting a title and tags · 1 more queued". A row waiting out a retry backoff is not
+      counted (by design: it is not workable yet).*
+- [x] **The Timeline reaches past 100**: "This month" on a Vault with more than 100 this month
+      scrolls on into earlier days. *Run 2: 182 Objects this month on the desktop; scrolling
+      "This month" to the end reached the oldest, the "Aetrix" drawing of 2 Sep 00:03.*
 - [ ] **A re-pair shows no stale "Sync failed"**: forget on the phone with the desktop off, pair
-      again → the dot goes blue then green within seconds.
-- [ ] **With notifications denied, nothing stays in "active apps" after a recording**
-      (`dumpsys activity services net.siteed` shows no `AudioRecordingService`).
-- [ ] **Back closes a sheet and stays put**: open the queue row's ⋯ menu, press Back → the menu
+      again → the dot goes blue then green within seconds. *Run 2: not run (needs the user to
+      scan a QR).*
+- [x] **With notifications denied, nothing stays in "active apps" after a recording**
+      (`dumpsys activity services net.siteed` shows no `AudioRecordingService`). *Run 2:
+      POST_NOTIFICATIONS revoked and fixed as denied (restored after); after a 6 s memo the
+      dump for `net.siteed` was empty, and the app's only service was the pipeline's, which
+      went when the drain ended.*
+- [x] **Back closes a sheet and stays put**: open the queue row's ⋯ menu, press Back → the menu
       closes and the queue screen stays; the same from the sync dot's sheet → the Stream stays.
-- [ ] **The Timeline's filter resets when you leave the tab**: set "Today", go to Stream, come
-      back → all dates, no chip.
-- [ ] **A memo the desktop titled first keeps that title**: record a memo with the desktop up and
+      *Run 2: both, and the same for the queue dot's sheet.*
+- [x] **The Timeline's filter resets when you leave the tab**: set "Today", go to Stream, come
+      back → all dates, no chip. *Run 2: with "This month" set: Stream, then Timeline → no
+      chip, "Filter by date" again.*
+- [x] **A memo the desktop titled first keeps that title**: record a memo with the desktop up and
       Qwen3 installed on the phone; once the desktop's title appears, it is still the title after
-      the phone's drafting step would have run (the step ends early instead).
+      the phone's drafting step would have run (the step ends early instead). *Run 2: memo A
+      ("QA by milk", Whisper's hearing of "Queue A. Buy milk.") has `ai_enriched_by =
+      desktop` on the desktop and the same title on the phone; the phone's drafting step
+      ended ~13 s in, when the notification moved on to memo B.*
 - [ ] **The Stream holds no audio players until one is played**: `ps -T -p <pid>` counts no
-      `ExoPlayer:Playb` threads on a Stream full of memos; tapping Play still plays.
+      `ExoPlayer:Playb` threads on a Stream full of memos; tapping Play still plays. *Run 2:
+      **half.** 32 `ExoPlayer:Playb` threads with nothing played: `useAudioPlayer(null)` still
+      builds a native player per bubble. What the fix was for did go: 0 `AudioTrack` threads and
+      3 codec threads before Play; Play played a 5 s memo to the end and made one AudioTrack.*
 
 ## v0.31.2 — Whisper encodes only what a short memo needs (mobile)
 
@@ -2248,15 +2289,42 @@ is dropped. Settings → Pipeline timings says which window ran. Background:
 `docs/research/WHISPER_WINDOW_RESEARCH.md`. Before installing, note two or three transcribe
 lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
 
-- [ ] **A short memo (3–8 s) is transcribed word for word, much faster.** Its timing line
+> **Run 1, 2026-09-30 (by Claude, over ADB):** test APK built 2026-09-30 02:14 from this
+> branch (whisper.rn 0.7.4 + the patch), installed over "Tesseract Test" (data kept), paired to
+> the TesseractTest desktop. Speech was Windows TTS through the PC's speakers into the phone's
+> mic, or TTS clips shared from the Files app. Timings are Settings → Diagnostics → Pipeline
+> timings.
+
+- [x] **A short memo (3–8 s) is transcribed word for word, much faster.** Its timing line
       ends "· 10s window" and its compute is a fraction of the old ~55 s (expected ~13 s).
-- [ ] **A 10–14 s memo keeps its last words.** "· 15s window"; the transcript ends where the
-      speech ended (a window too small cuts the end off silently).
-- [ ] **A memo over 14 s is unchanged**: no window named, timing as before, transcript whole.
-- [ ] **A shared short voice note gets the short window too** (it is decoded to a WAV first).
-- [ ] **A silent memo still fails** with "no speech found", after its three attempts.
+      *Run 1: a 5 s memo, "Buy stamps and envelopes today." word for word: "transcribe · load
+      0.9s · compute 14.9s · … · 5s audio · 31 chars · 10s window". The same sentence in a 15 s
+      memo (full window) took 46.3 s of compute.*
+- [x] **A 10–14 s memo keeps its last words.** "· 15s window"; the transcript ends where the
+      speech ended (a window too small cuts the end off silently). *Run 1: an 11 s memo ended
+      "…at the Italian place on Saturday evening.", as spoken; "compute 21.8s · 11s audio ·
+      126 chars · 15s window".*
+- [x] **A memo over 14 s is unchanged**: no window named, timing as before, transcript whole.
+      *Run 1: a 15 s memo (the sentence then silence): no window named, compute 46.3 s,
+      transcript whole.*
+- [x] **A shared short voice note gets the short window too** (it is decoded to a WAV first).
+      *Run 1: a 6.5 s m4a shared from Files: "compute 14.6s · 7s audio · 71 chars · 10s window ·
+      2 repeats dropped". The transcript is wrong, see the last box.*
+- [x] **A silent memo still fails** with "no speech found", after its three attempts. *Run 1: a
+      5 s memo with no speech: three attempts, each "10s window", ~14 s each; the bubble reads
+      "no speech found in the recording (Whisper heard only "\*Sounds of a fire\*")".*
 - [ ] **No repeated sentences** in any transcript; if a line says "1 repeat dropped", read the
-      transcript against what was said.
+      transcript against what was said. *Run 1: **fails.** The shared clip ("Short share test.
+      Pick up the dry cleaning on Friday.") came back "Short chair test. Pick up the dry
+      cleaning on Friday. Short chair test." Reproduced on the PC with the same model: at
+      `audio_ctx` 512 Whisper loops to 5 segments (A B A A A); the filter drops the two copies
+      next to each other and keeps the A B A. Full window and 768 are clean; 384 also loops,
+      448/576/640 are clean; `logprob_thold` -0.5 fixes it. Eight other 5–6.5 s TTS clips were
+      clean at 512. Two mic memos also came out wrong: "Queue growth test. Water the fern."
+      (6 s) → "I'm going to go." (not reproduced on the PC from the synced m4a at any window),
+      and "Second queue test. Charge the camera battery." (7 s) gained a trailing "Please."
+      (the PC adds a different junk word at 512; full window clean). KNOWN_ISSUES § "2026-09-30
+      phone run".*
 
 ## v0.31.7 — Search says "No matches" only when it means it (mobile)
 
@@ -2264,10 +2332,18 @@ lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
 (`searchEmptyState`); the desktop's keyword half now prefix-matches, so Semantic "meet" finds
 what Keyword "meet" finds. Plan: `docs/plans/v0.31.7-search-small-fixes.md`.
 
-- [ ] **No "No matches" flash**: type a word that has results, in Keyword and in Semantic, with
+> **Run 1, 2026-09-30 (by Claude, over ADB)**, same APK as § v0.31.2. The screen was recorded
+> with `screenrecord` while typing and cut to 10 frames a second.
+
+- [x] **No "No matches" flash**: type a word that has results, in Keyword and in Semantic, with
       screencaps every ~100 ms → never "Nothing in your Vault matches …" before the results.
-- [ ] **A real miss still says so**: "qwxzvbnm" → "No matches" once the search finished.
-- [ ] **Semantic "meet"** → the same two notes as Keyword "meet".
+      *Run 1: Keyword "meet": four blank frames (~0.4 s), then the two results. Semantic "meet":
+      the "Searching on your desktop" spinner for five frames, then the results. No "No
+      matches" frame in either.*
+- [x] **A real miss still says so**: "qwxzvbnm" → "No matches" once the search finished.
+      *Run 1: "No matches / Nothing in your Vault matches "qwxzvbnm"."*
+- [x] **Semantic "meet"** → the same two notes as Keyword "meet". *Run 1: both modes list "Ideas
+      - Solutions" and "Computer vision fundamentals and tracking challenges", "2 matches".*
 
 ## Run log, 2026-09-28: older phases on the paired test phone
 

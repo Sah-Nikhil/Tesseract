@@ -5153,8 +5153,11 @@ file: a bounded fix, decided with the user in the session and recorded here.
       failure shape a short window showed; the transcript is rebuilt only when one was dropped.
 - [x] Settings → Pipeline timings names the window and any dropped repeats ("10s window ·
       1 repeat dropped"), so before/after records can be told apart.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.2): short memos transcribe word for
-      word in about a quarter of the time; long memos unchanged.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.2, 2026-09-30): short memos transcribe word for
+      word in about a quarter of the time; long memos unchanged. *5 s memo: 14.9 s of compute
+      on the 10 s window against 46.3 s on the full one; 11 s memo kept its last words on the
+      15 s window. One box fails: the 10 s window can loop on a short clip and the repeat
+      filter only drops neighbours (KNOWN_ISSUES § "2026-09-30 phone run").*
 - [x] **Long memos: the last, partly empty window on its own — measured, not built.** On the
       user's real memos it saved 1.5% net and made 2 of 5 slower (a head cut mid-speech took two
       windows; words garbled at the cut; a 0.3 s tail invented "thank you").
@@ -5223,7 +5226,9 @@ their plans).
       the PDFs there.
 - [x] **The phone says "No matches" only after the search for the current text finished**
       (`searchEmptyState`); while pending, Semantic shows the desktop spinner and Keyword nothing.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.7).
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.7, 2026-09-30): no "No matches"
+      frame before results in either mode (screen recording at 10 fps), a real miss still says
+      so, Semantic "meet" = Keyword "meet".
 
 Gibberish still finds nothing and "funding to study abroad" still finds the DAAD note (checked).
 

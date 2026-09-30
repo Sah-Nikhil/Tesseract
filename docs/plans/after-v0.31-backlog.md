@@ -11,25 +11,24 @@ source and strike it here.
 | Item | Plan | State |
 |---|---|---|
 | **v0.31.3** A bookmark is tagged from what its page said: wait for the preview, store the page's description, embed and tag with the comment, treat error-page titles as none | [v0.31.3-bookmark-page-details.md](v0.31.3-bookmark-page-details.md) | Built 2026-09-30, checked on the test desktop (`user_test.md` § v0.31.3) |
-| **v0.31.7** Three small search fixes | [v0.31.7-search-small-fixes.md](v0.31.7-search-small-fixes.md) | Built 2026-09-30; desktop checked live, phone pending (`mobile_test.md` § v0.31.7) |
+| **v0.31.7** Three small search fixes | [v0.31.7-search-small-fixes.md](v0.31.7-search-small-fixes.md) | Built 2026-09-30; desktop checked live, phone checked 2026-09-30 (`mobile_test.md` § v0.31.7, all three pass) |
 
-## 2. Built, waiting for a phone
+## 2. Checked on a phone 2026-09-30: what passed and what didn't
 
-A test APK (`build-v0312-test.sh`, run by the user in WSL) carries everything below. The first
-run stopped at the script's own version check (it used `require.resolve` on a package that hides
-its `package.json`); the check was fixed, the patch regenerated and verified to apply. After a
-successful build: commit the regenerated `bun.lock` (whisper.rn 0.6.0 → 0.7.4 plus the patch
-entry), install the APK over the test app, and work through:
+The test APK built 2026-09-30 02:14 (`build-v0312-test.sh`) ran on the paired test phone.
+Results: `mobile_test.md` § v0.31.1 (Run 2), § v0.31.2 and § v0.31.7 (Run 1); the failures are in
+KNOWN_ISSUES § "2026-09-30 phone run". The regenerated `bun.lock` the APK was built with
+(whisper.rn 0.6.0 → 0.7.4, the patch entry, workspace versions, two small Expo bumps) is still to
+be committed.
 
-- **v0.31.2** (`mobile_test.md` § v0.31.2): short memos much faster with "10s window" in
-  Pipeline timings; 10–14 s memos keep their last words; longer memos unchanged; shared short
-  voice notes; silent memo still fails; no repeated sentences.
-- **v0.31.1 second round** (`mobile_test.md` § v0.31.1, the unticked boxes): recorder errors as
-  toasts; the sync dot opens the sync sheet; offline sync fails in ~10 s; a retrying row keeps its
-  reason; "N more queued" grows mid-drain; the Timeline pages past 100; a re-pair shows no stale
-  "Sync failed"; no recording service left after a recording with notifications denied; Back closes
-  a sheet; the Timeline filter resets on leaving the tab; a desktop title survives the phone's
-  draft; no audio players until Play; the queue step deadline; the sync sheet's single count.
+- **v0.31.2**: five of six boxes pass (10 s window: 14.9 s of compute for a 5 s memo against
+  46.3 s on the full window). **Fails:** the 10 s window can loop on a short clip, and the repeat
+  filter only catches neighbours. Fix options measured on the PC: `logprob_thold` -0.5 (a patch
+  line) and/or dropping any 3+-word segment that repeats an earlier one.
+- **v0.31.1 second round**: 12 boxes pass. **Fails:** offline sync still takes ~150 s and lists
+  four failures (a request with no timeout on the cached address; fix proposed). **Half:** the
+  Stream still makes one idle ExoPlayer per bubble (decoders and AudioTracks are gone). **Not
+  run:** a fresh pairing and a re-pair (need the user to scan a QR).
 - Also still open from the phone runs: the six views that glow with `elevation` need a look on
   the phone (KNOWN_ISSUES "Six other views still glow with `elevation`").
 

@@ -20,7 +20,8 @@ of truth.
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
 - As of 2026-09-29: newest phase **v0.31.2** (the phone's Whisper encodes a shorter window for
-  memos up to 14 s; whisper.rn 0.7.4 plus a patch; built, not yet on a phone), after
+  memos up to 14 s; whisper.rn 0.7.4 plus a patch; checked on a test phone 2026-09-30, one box
+  fails: the 10 s window can loop, see KNOWN_ISSUES § "2026-09-30 phone run"), after
   **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
   on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
   newest release **0.14.2** (built locally, not
