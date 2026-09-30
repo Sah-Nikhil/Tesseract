@@ -2489,11 +2489,14 @@ test desktop built from this branch.
       cleaning on Friday." at +16 s, with no echo of the first sentence (the morning's build ended
       it "… Short chair test."); replaced within two minutes by "Short share test. Pick up the dry
       cleaning on Friday.", titled "Dry cleaning pickup reminder".*
-- [ ] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
+- [x] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
       (or trigger any re-push): the desktop's transcript stays on both apps.
       *Run 1: not done on the phone (it needs a re-push after the replacement, and no memo was
       renamed). The desktop half was checked with a scripted phone: a newer draft push left the
       desktop's transcript in place (`user_test.md` § v0.31.10).*
+      *Run 2, 2026-09-30 20:19: the replaced memo renamed on the phone (Browse → Unfiled → long-press →
+      Rename), which re-pushes it: on the desktop the new title arrived and the transcript stayed
+      the desktop's (`transcript_by` desktop, "Draft check one. Order two bags of coffee beans.").*
 
 ## v0.31.11 — Who transcribes a phone memo is a setting (mobile)
 
