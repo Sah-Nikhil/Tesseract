@@ -12,7 +12,7 @@ their paths changed. [`../README.md`](../README.md) is the index of the new tree
 | File | Size | Owns | Read it when |
 |---|---|---|---|
 | `CONTEXT.md` | 251 lines | The domain language, with "avoid" synonyms per term | Before naming anything, or when two words seem interchangeable |
-| `docs/adr/` | 44 files | Settled architectural tradeoffs | Before re-deriving a decision. Three numbers are reserved; next free is 0048 — see [decisions.md](decisions.md) |
+| `docs/adr/` | 46 files | Settled architectural tradeoffs | Before re-deriving a decision. Three numbers are reserved; next free is 0050 — see [decisions.md](decisions.md) |
 | `IMPLEMENTATION_PLAN.md` | 883 lines | The SQLite schema, the HTTP contract, `config.json` | Before any schema or API change — **and amend it in the same session** |
 | `ROADMAP.md` | 4,743 lines | What was built, in order, with exit criteria | Start of a session: read the last two or three sections, not the file |
 | `docs/plans/` | 48 files | One standalone, agent-executable plan per version, plus seven version-agnostic ones (`after-v0.31-backlog.md` collects the open items of the 2026-09-28 → 30 test runs) | Starting a version that already has a plan (v0.17.1, v0.21.5, v0.22, v0.23, v0.29 and v0.31.3–v0.31.7 all do) |

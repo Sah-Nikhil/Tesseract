@@ -90,9 +90,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 45 written, numbered 0001–0048. **0021, 0033 and 0034 are reserved** for unbuilt work
+- ADRs: 46 written, numbered 0001–0049. **0021, 0033 and 0034 are reserved** for unbuilt work
   (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0049.** One-line summaries of every ADR:
+  reuse or renumber them. **Next free number: 0050.** One-line summaries of every ADR:
   `docs/digest/decisions.md`.
 
 ## Rules for working here

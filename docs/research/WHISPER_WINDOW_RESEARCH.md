@@ -158,6 +158,49 @@ not measured. If ~1.5× holds for the 80–148 s memos too, it saves about a thi
 total transcription time; the 1710 s memo alone is two thirds of that total. Not built: a
 proposal, see `ROADMAP.md` § v0.31.2.
 
+## The short window fails on some clips (2026-09-30, after the phone run)
+
+The phone run on 2026-09-30 (`mobile_test.md` § v0.31.2) produced three bad short transcripts:
+the first sentence said again at the end of a 6.5 s shared clip ("Short chair test. Pick up the
+dry cleaning on Friday. Short chair test."), a trailing "Please." on a 7 s memo, and "I'm going to
+go." for a 6 s memo that said "Queue growth test. Water the fern." A research pass measured it on
+the PC (whisper-server 1.9.4, the same `ggml-large-v3-turbo-q5_0` file, CPU, 4 threads, greedy,
+the whisper.rn 0.7.4 defaults; raw results and scripts were in that session's scratch folder, not
+kept).
+
+**Sample.** 70 clips: 62 Windows TTS (8 voices, rates -3 to +3, 0.3–1.2 s lead and 0.3–2.1 s trail
+silence, a fifth with pink noise) and the 6 real clips of the day; 57 of 3–9 s, 13 of 9–15 s.
+Scored by word alignment against the script: a loop or repeated segment, an extra tail word, or a
+truncation counts as bad.
+
+| `audio_ctx` | Bad, 3–9 s | Bad, 9–12.4 s | Bad, 12.4–15 s | PC time, one short clip |
+|---|---|---|---|---|
+| 512 | 7 / 57 | — | — | 5.1 s |
+| 640 | 3 / 57 | 1 / 9 | — | 6.6 s |
+| 768 | 3 / 57 | 3 / 9 | 2 / 4 | 8.4 s |
+| full (1500) | 0 / 57 | 0 / 9 | 0 / 4 | 21.3 s |
+
+- **It is per clip and close to chaotic, not tied to a size or to where speech ends.** The
+  "Short share test" clip, nudged by tiny changes (gain, 10–80 ms shifts, dither), looped in 6 of
+  11 variants at 512 and 0 of 11 at 768; a clip with 7 s of window to spare still looped at 640
+  and 768. whisper.cpp lists `audio_ctx` under "experimental" speed-ups, and its author advises
+  against values below 768 (discussion #297).
+- **The trailing "Please."** stayed at every size up to 1024, trimmed or not; only 1280 and the
+  full window removed it.
+- **"I'm going to go." did not reproduce** from the synced AAC copy at any size (384–1024) or in
+  11 perturbations; the phone transcribed its own raw WAV, with the phone's build of whisper.cpp.
+- **Fixes measured at 512** (bad of 57): today's `dropRepeatedSegments` 7 → 4; also dropping any
+  earlier segment of 2+ words 7 → 1 (the "Please" tail left; 3+ words leaves 2, missing two-word
+  titles); `logprob_thold` -0.5 made it worse (8, and 5 vs 3 at 640/768); beam 5 left 2 after the
+  filter with the tail junk; trimming silence gained nothing; timestamps are wrong even on
+  correct short-window output, so they can't route a retry; retrying at full on a repeat fired
+  on 11% of clips and added nothing once the filter was in.
+
+**What was decided:** no phone-only setting keeps the speed and loses no words, so the short
+window's transcript became a *draft* that the desktop re-transcribes on the full window
+([ADR-0049](../adr/0049-the-phone-drafts-the-desktop-finalises.md), v0.31.10), and the phone got
+the any-earlier filter so the draft reads better meanwhile.
+
 ## Not tried
 
 - **A smaller or different speech model** (e.g. Parakeet, which 0.7 added and which is not
