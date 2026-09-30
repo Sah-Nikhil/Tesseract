@@ -5306,3 +5306,30 @@ of 57 short clips and the full window on none, with no phone-only fix that kept 
 
 **Tests: 33 new** (9 cargo, 24 jest), each proven red by breaking the code it covers.
 **Suite: 1212** (530 cargo / 270 bun / 412 jest), all passing.
+## v0.31.11 — Who transcribes a phone memo is a setting (2026-09-30, desktop + mobile)
+
+**Built; tested; the desktop's setting seen in the browser mock; not yet on a phone or in the
+app.** Plan: `docs/plans/v0.31.11-transcription-mode.md`; decision:
+[ADR-0050](docs/adr/0050-who-transcribes-a-phone-memo-is-a-setting.md) (three setups asked for by
+the user 2026-09-30; amends ADR-0043).
+
+- [x] **`transcriptionMode`** in `config.json` (`both` default, `phone`, `desktop`; unknown reads
+      as `both`), on `GET /health`, and settable by the phone: `PUT /settings/transcription-mode`
+      (204 / 400), which emits `settings-changed` so an open Settings pane follows.
+- [x] **Desktop Settings → AI models → Voice memos**: "Phone memos are transcribed by", a Select
+      with a hint that follows the value.
+- [x] **Phone Settings → Voice memo models**: "Transcribed by" Phone / Both / Desktop; a change
+      made offline applies at once, stays pending and is sent at the next contact, where it wins
+      (`reconcile`); otherwise the phone adopts the desktop's value from `/health`.
+- [x] **`desktop` mode**: the phone runs no transcribe, decode or title step, marks the memo
+      `transcript_by = 'desktop_pending'`, drops the WAV (unless it is the only audio), and the
+      bubble reads "Waiting for the desktop to transcribe"; the desktop transcribes it once its
+      audio arrives (`queue_desktop_transcript`).
+- [x] **`phone` mode**: the phone's transcript is final, short window included (no draft mark, no
+      "Draft" label, no desktop job).
+- [x] **`both`**: v0.31.10, unchanged.
+- [ ] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.11), including `scripts/api-smoke.ps1`'s four new steps against a running desktop.
+
+**Tests: 54 new** (12 cargo, 3 bun, 39 jest), each proven red by breaking the code it covers.
+**Suite: 1266** (542 cargo / 273 bun / 451 jest), all passing.

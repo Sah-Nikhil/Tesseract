@@ -3180,6 +3180,24 @@ ADR-0049.
       hard link, restart the test desktop): the memo is titled from the draft, and the failed
       transcription job says why (ADR-0030). Rename it back after.
 - [ ] **A memo over 14 s** gets no transcription job.
+## v0.31.11 — Who transcribes a phone memo is a setting (desktop)
+
+**What changed:** Settings → AI models → Voice memos → "Phone memos are transcribed by": Both /
+Desktop / Phone (`transcriptionMode` in `config.json`). The phone has the same switch and either
+side changes it. ADR-0050.
+
+- [ ] **The row saves and its hint follows the value**; `config.json` holds the new
+      `transcriptionMode`; restarting keeps it.
+- [ ] **A change from the phone shows here without reopening Settings** (the `settings-changed`
+      event).
+- [ ] **`scripts/api-smoke.ps1`** passes its four new steps against the running test desktop
+      (health field, 401 without a token, 400 for a bad mode, change then restore).
+- [ ] **Desktop mode**: a phone memo marked `desktop_pending` gets a transcription job when its
+      audio arrives and ends `transcript_by = 'desktop'` with a title.
+- [ ] **Phone mode**: a phone memo gets no transcription job.
+
+*Seen so far (2026-09-30, browser mock only): the row renders, the Select saves, the hint follows,
+and emitting `settings-changed` moves an open pane to a value set elsewhere.*
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
 Run by Claude on the TesseractTest desktop (the v0.31.1 build) with the user's permission to

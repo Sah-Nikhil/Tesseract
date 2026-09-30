@@ -2416,6 +2416,30 @@ test desktop built from this branch.
       2026-09-30 echo ("… Short chair test." at the end) is gone from the draft already.
 - [ ] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
       (or trigger any re-push): the desktop's transcript stays on both apps.
+## v0.31.11 — Who transcribes a phone memo is a setting (mobile)
+
+**What changed:** Settings → Voice memo models has "Transcribed by": Phone / Both / Desktop, the
+same setting the desktop has (Settings → AI models → Voice memos); each follows the other. Both =
+v0.31.10 (draft, then the desktop's). Phone = the phone's transcript is final. Desktop = the phone
+transcribes nothing and the memo waits for the desktop. Plan:
+`docs/plans/v0.31.11-transcription-mode.md`, ADR-0050.
+
+- [ ] **The two switches follow each other.** Change it on the desktop: the phone's Settings shows
+      the new value after its next connection (≤ ~60 s, or on reopening the app). Change it on the
+      phone: the desktop's Settings shows it within seconds, without reopening the pane.
+- [ ] **Desktop mode.** Record a 5 s memo: the bubble reads "Waiting for the desktop to
+      transcribe" (no "Transcribing…", no retry, no "No transcript"); the queue dot doesn't count
+      it; Diagnostics gains no transcribe line. After the next sync the desktop's transcript and
+      title appear.
+- [ ] **Desktop mode, a shared voice note** (v0312-short from Files): the same.
+- [ ] **Phone mode.** A 5 s memo: transcript in ~20 s, no "Draft" label, and it never changes;
+      the desktop runs no transcription job for it.
+- [ ] **Both mode** is v0.31.10's section above.
+- [ ] **Changed on the phone while offline** (airplane mode, switch to Phone): the row says the
+      change will be sent to the desktop; a memo recorded now follows the new mode; back online,
+      the desktop's Settings shows it and the note goes.
+- [ ] **A memo already captured keeps its own decision**: record in Desktop mode with the desktop
+      off, switch to Phone: that memo still waits for the desktop.
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
