@@ -58,6 +58,10 @@ pub(crate) struct HealthResponse {
     /// next probe instead of only at pairing time. Authenticated like the rest of
     /// `/health`, so only a paired phone ever sees it.
     desktop_name: Option<String>,
+    /// v0.31.11 (ADR-0050): who transcribes a phone memo, `"both"`, `"phone"` or
+    /// `"desktop"`. The phone reads it on every probe and adopts it unless it holds
+    /// a change of its own still to send (`PUT /settings/transcription-mode`).
+    transcription_mode: crate::vault::TranscriptionMode,
 }
 
 pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthResponse>, ApiError> {
@@ -75,7 +79,31 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         pending_jobs,
         lan_fallback_enabled: cfg.allow_lan_fallback,
         desktop_name: super::desktop_name(),
+        transcription_mode: cfg.transcription_mode,
     }))
+}
+
+// --- PUT /settings/transcription-mode (v0.31.11, ADR-0050) ---
+
+/// The phone changing who transcribes its memos. The desktop stays the source of
+/// truth: this writes `config.json`, and `/health` serves the new value back.
+///
+/// The body is taken as bytes and checked by `vault::transcription_mode_from_body`,
+/// a pure function with a test, so every malformed body is one `400` and nothing is
+/// written. No database lock is taken, and nothing is awaited.
+///
+/// The event is what makes an open Settings screen show the new value; without it
+/// the pane would keep the old one until something else refetched settings.
+pub(crate) async fn set_transcription_mode(
+    State(app): State<AppHandle>,
+    body: axum::body::Bytes,
+) -> Result<StatusCode, ApiError> {
+    let mode = crate::vault::transcription_mode_from_body(&body)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    if crate::vault::set_transcription_mode(&app, mode)? {
+        let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // --- POST /pair (v0.21 D5/D6/D7/D11, ADR-0032) ---
@@ -759,5 +787,31 @@ mod tests {
         assert_eq!(absent.patch.title, None);
         let set: PatchRequest = serde_json::from_str(r#"{ "title": "x", "modifiedAt": 5 }"#).unwrap();
         assert_eq!(set.patch.title, Some(Some("x".to_string())));
+    }
+
+    /// v0.31.11 (ADR-0050): the `/health` body carries the mode under the name and
+    /// with the spellings the phone reads. The handler itself needs a running app;
+    /// this pins what it serialises.
+    #[test]
+    fn v0_31_11_health_carries_the_transcription_mode() {
+        use crate::vault::TranscriptionMode;
+        for (mode, spelled) in [
+            (TranscriptionMode::Both, "both"),
+            (TranscriptionMode::Phone, "phone"),
+            (TranscriptionMode::Desktop, "desktop"),
+        ] {
+            let body = serde_json::to_value(HealthResponse {
+                ok: true,
+                vault_id: "v".to_string(),
+                version: "0.0.0".to_string(),
+                server_time: 1,
+                pending_jobs: 0,
+                lan_fallback_enabled: false,
+                desktop_name: None,
+                transcription_mode: mode,
+            })
+            .unwrap();
+            assert_eq!(body["transcriptionMode"], spelled);
+        }
     }
 }

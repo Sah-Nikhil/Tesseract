@@ -53,6 +53,8 @@ pub struct TesseractObject {
     /// (the phone's short-window draft, which the desktop replaces), `'desktop'`,
     /// `'user'` (reserved) or `None` (final). Serialised as `null` when unset, on
     /// every read path, so the phone can drop its "Draft" label when it pulls.
+    /// v0.31.11 (ADR-0050): also `'desktop_pending'`, a memo the phone captured in
+    /// `desktop` mode and left for the desktop to transcribe.
     pub transcript_by: Option<String>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
@@ -221,6 +223,8 @@ pub struct IncomingObject {
     /// with a shortened Whisper window; absent otherwise (and from older phones).
     /// `upsert_object_core` never lets it, or its `content`, overwrite a stored
     /// `'desktop'`/`'user'` transcript, whatever `modifiedAt` says.
+    /// v0.31.11 (ADR-0050): or `'desktop_pending'` on a memo the phone did not
+    /// transcribe (`desktop` mode); guarded the same way.
     #[serde(default)]
     pub transcript_by: Option<String>,
 }

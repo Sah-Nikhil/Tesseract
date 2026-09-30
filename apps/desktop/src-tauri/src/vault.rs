@@ -271,6 +271,93 @@ pub struct VaultConfig {
     /// `normalize_canvas_readable_zoom`; a canvas never fits in past 1:1 anyway.
     #[serde(default = "default_canvas_readable_zoom")]
     pub canvas_readable_zoom: f64,
+    /// v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The
+    /// desktop is the source of truth: it serves this on `/health`, and either the
+    /// Settings screen (`update_settings`) or the phone
+    /// (`PUT /settings/transcription-mode`) may change it.
+    ///
+    /// Read leniently: a missing, unknown or non-string value is `both`. A strict
+    /// read would fail the whole file, and `read_config` returning `None` sends the
+    /// app to FirstRun.
+    #[serde(default, deserialize_with = "lenient_transcription_mode")]
+    pub transcription_mode: TranscriptionMode,
+}
+
+/// v0.31.11 (ADR-0050): the three values of `VaultConfig::transcription_mode`.
+///
+/// The desktop only stores and serves the setting. What it transcribes is decided
+/// per memo, by the mark the phone put on it at capture (`objects.transcript_by`:
+/// `mobile_draft`, NULL or `desktop_pending`), so a memo captured before a mode
+/// change keeps the treatment it was captured with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptionMode {
+    /// The phone transcribes at once; a short-window transcript is a draft the
+    /// desktop replaces (ADR-0049). The default.
+    #[default]
+    Both,
+    /// The phone's transcript is final, short window included.
+    Phone,
+    /// The phone transcribes nothing; the desktop does, once the audio arrives.
+    Desktop,
+}
+
+impl TranscriptionMode {
+    /// Strict: `None` for anything but the three spellings. Writers (the patch and
+    /// the HTTP route) refuse an unknown value; only reading the file is lenient.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "both" => Some(Self::Both),
+            "phone" => Some(Self::Phone),
+            "desktop" => Some(Self::Desktop),
+            _ => None,
+        }
+    }
+}
+
+/// v0.31.11: `config.json`'s read of `transcriptionMode`. See the field.
+fn lenient_transcription_mode<'de, D>(d: D) -> Result<TranscriptionMode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_str().and_then(TranscriptionMode::parse).unwrap_or_default())
+}
+
+/// v0.31.11: the body of `PUT /settings/transcription-mode`, `{ "mode": "…" }`.
+///
+/// Pure, and over the raw bytes, because the axum layer has no unit tests: every
+/// way the body can be wrong (not JSON, no `mode`, a non-string, an unknown value)
+/// comes back as an `Err` the handler turns into one `400`, where axum's own `Json`
+/// extractor would answer 400, 415 or 422 depending on which.
+pub fn transcription_mode_from_body(body: &[u8]) -> Result<TranscriptionMode, String> {
+    const EXPECTED: &str = "expected { \"mode\": \"both\" | \"phone\" | \"desktop\" }";
+    let json: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| format!("the body is not JSON; {EXPECTED}"))?;
+    let mode = json
+        .get("mode")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| format!("no mode given; {EXPECTED}"))?;
+    TranscriptionMode::parse(mode).ok_or_else(|| format!("unknown mode; {EXPECTED}"))
+}
+
+/// v0.31.11: fired when `config.json` was changed by something other than the
+/// Settings screen (today: the phone's `PUT /settings/transcription-mode`). The
+/// frontend re-reads `get_settings` on it. Mirrored as `SETTINGS_CHANGED_EVENT` in
+/// `apps/desktop/src/lib/api.ts`.
+pub const SETTINGS_CHANGED_EVENT: &str = "settings-changed";
+
+/// v0.31.11: the phone's write of the mode. Returns whether the stored value
+/// changed, so the caller emits `SETTINGS_CHANGED_EVENT` only when it did. Saved
+/// through `write_config`, like every config write (ADR-0046's mirror).
+pub fn set_transcription_mode(app: &AppHandle, mode: TranscriptionMode) -> Result<bool, String> {
+    let mut cfg = read_config(app).ok_or("vault not initialized")?;
+    if cfg.transcription_mode == mode {
+        return Ok(false);
+    }
+    cfg.transcription_mode = mode;
+    write_config(app, &cfg)?;
+    Ok(true)
 }
 
 /// v0.30.7: see `VaultConfig::canvas_open_mode`.
@@ -571,6 +658,20 @@ pub struct SettingsPatch {
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
+    /// v0.31.11 (ADR-0050): `"both"`, `"phone"` or `"desktop"`. A `String`, not the
+    /// enum, so an unknown value is refused by `apply_transcription_mode` with a
+    /// sentence instead of failing the whole patch inside serde.
+    #[serde(default)]
+    pub transcription_mode: Option<String>,
+}
+
+/// v0.31.11: the patch's write of the mode, split out so it has a test without an
+/// `AppHandle`. Refused rather than read as `both`: a write that names a mode the
+/// app doesn't have is a bug in the caller, and storing the default would hide it.
+fn apply_transcription_mode(cfg: &mut VaultConfig, raw: &str) -> Result<(), String> {
+    cfg.transcription_mode =
+        TranscriptionMode::parse(raw).ok_or_else(|| format!("unknown transcription mode: {raw}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -641,6 +742,9 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     }
     if let Some(v) = patch.canvas_readable_zoom {
         cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
+    }
+    if let Some(v) = patch.transcription_mode.as_deref() {
+        apply_transcription_mode(&mut cfg, v)?;
     }
     write_config(&app, &cfg)?;
 
@@ -845,6 +949,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),
         canvas_readable_zoom: default_canvas_readable_zoom(),
+        transcription_mode: TranscriptionMode::default(),
     }
 }
 
@@ -1417,5 +1522,102 @@ mod tests {
         assert_ne!(fresh.vault_id, original.vault_id);
         assert!(fresh.vault_id.is_some());
         fs::remove_dir_all(&root).ok();
+    }
+
+    // --- v0.31.11 (ADR-0050): who transcribes a phone memo is a setting ---
+
+    /// A config written before the field existed, and a fresh Vault, are both
+    /// `both` (ADR-0049's behaviour, unchanged for anyone who never chooses).
+    #[test]
+    fn v0_31_11_transcription_mode_defaults_to_both() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Both);
+        assert_eq!(fresh_config(Path::new("C:/vault"), None).transcription_mode, TranscriptionMode::Both);
+    }
+
+    /// An unknown value must not fail the file: `read_config` would return `None`
+    /// and the app would open FirstRun on a Vault that is fine. It reads as `both`,
+    /// whatever JSON type it is, and the rest of the config still loads.
+    #[test]
+    fn v0_31_11_an_unknown_transcription_mode_reads_as_both() {
+        for bad in [r#""laptop""#, r#""Desktop""#, r#""""#, "7", "null", "true", r#"{"mode":"phone"}"#] {
+            let text = format!(r#"{{"vaultPath":"C:/vault","theme":"dark","transcriptionMode":{bad}}}"#);
+            let cfg: VaultConfig = serde_json::from_str(&text)
+                .unwrap_or_else(|e| panic!("transcriptionMode {bad} failed the whole config: {e}"));
+            assert_eq!(cfg.transcription_mode, TranscriptionMode::Both, "{bad}");
+            assert_eq!(cfg.theme, "dark", "the other fields still load");
+        }
+    }
+
+    /// The three values survive a write and a read, spelled as the contract spells
+    /// them (`/health` and the phone read the same strings).
+    #[test]
+    fn v0_31_11_transcription_mode_round_trips_as_the_contract_strings() {
+        for (mode, spelled) in [
+            (TranscriptionMode::Both, "both"),
+            (TranscriptionMode::Phone, "phone"),
+            (TranscriptionMode::Desktop, "desktop"),
+        ] {
+            let mut cfg = fresh_config(Path::new("C:/vault"), None);
+            cfg.transcription_mode = mode;
+            let json = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(json["transcriptionMode"], spelled);
+            let back: VaultConfig = serde_json::from_value(json).unwrap();
+            assert_eq!(back.transcription_mode, mode);
+            assert_eq!(TranscriptionMode::parse(spelled), Some(mode), "what is written can be read back");
+        }
+    }
+
+    /// `PUT /settings/transcription-mode`'s validation. The handler maps every
+    /// `Err` here to a 400 and writes nothing.
+    #[test]
+    fn v0_31_11_the_route_accepts_only_the_three_modes() {
+        assert_eq!(transcription_mode_from_body(br#"{"mode":"both"}"#), Ok(TranscriptionMode::Both));
+        assert_eq!(transcription_mode_from_body(br#"{"mode":"phone"}"#), Ok(TranscriptionMode::Phone));
+        assert_eq!(
+            transcription_mode_from_body(br#"{ "mode": "desktop", "extra": 1 }"#),
+            Ok(TranscriptionMode::Desktop),
+            "an extra key from a newer phone is ignored"
+        );
+
+        for bad in [
+            &br#"{"mode":"laptop"}"#[..],
+            br#"{"mode":"Desktop"}"#,
+            br#"{"mode":" phone"}"#,
+            br#"{"mode":""}"#,
+            br#"{"mode":null}"#,
+            br#"{"mode":1}"#,
+            br#"{"mode":["phone"]}"#,
+            br#"{"Mode":"phone"}"#,
+            br#"{}"#,
+            br#""phone""#,
+            b"phone",
+            b"",
+        ] {
+            assert!(
+                transcription_mode_from_body(bad).is_err(),
+                "{:?} must be refused",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    /// The Settings patch writes a known mode and refuses an unknown one, leaving
+    /// the stored value alone (it must not fall back to `both` on a write).
+    #[test]
+    fn v0_31_11_the_settings_patch_refuses_an_unknown_mode() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{"transcriptionMode":"desktop"}"#).unwrap();
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        apply_transcription_mode(&mut cfg, patch.transcription_mode.as_deref().unwrap()).unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Desktop);
+
+        let bad: SettingsPatch = serde_json::from_str(r#"{"transcriptionMode":"laptop"}"#).unwrap();
+        let err = apply_transcription_mode(&mut cfg, bad.transcription_mode.as_deref().unwrap()).unwrap_err();
+        assert!(err.contains("laptop"), "{err}");
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Desktop, "a refused write changes nothing");
+
+        let absent: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(absent.transcription_mode.is_none(), "a patch for another field leaves the mode alone");
     }
 }

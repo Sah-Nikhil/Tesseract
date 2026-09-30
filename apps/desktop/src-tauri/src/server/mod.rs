@@ -334,6 +334,13 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/devices/me/commands", get(handlers::device_commands))
         // v0.30.3: the phone's Disconnect. Acts on the caller only, like the two above.
         .route("/devices/me", axum::routing::delete(handlers::revoke_self))
+        // v0.31.11 (ADR-0050): the phone changes who transcribes its memos. A body of
+        // a few bytes, so it carries the small limit `sync-report` does.
+        .route(
+            "/settings/transcription-mode",
+            axum::routing::put(handlers::set_transcription_mode)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(210 * 1024 * 1024)) // ~200MB cap + headroom
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }

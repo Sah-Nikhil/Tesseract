@@ -24,6 +24,7 @@ import type {
   TagCount,
   TesseractObject,
 } from "@tesseract/shared";
+import type { TranscriptionMode } from "./transcriptionMode";
 
 export const vaultStatus = () => invoke<boolean>("vault_status");
 
@@ -514,10 +515,17 @@ export interface VaultConfig {
   // plain fit. Default "readable" at 0.75.
   canvasOpenMode: CanvasOpenMode;
   canvasReadableZoom: number;
+  // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default
+  // "both". The phone can change it too (`PUT /settings/transcription-mode`), which
+  // arrives here as `SETTINGS_CHANGED_EVENT`.
+  transcriptionMode: TranscriptionMode;
 }
 
 /** v0.30.7: see `VaultConfig.canvasOpenMode`. */
 export type CanvasOpenMode = "readable" | "all";
+
+/** v0.31.11: see `VaultConfig.transcriptionMode`. */
+export type { TranscriptionMode };
 
 export interface SettingsPatch {
   serverEnabled?: boolean;
@@ -539,9 +547,14 @@ export interface SettingsPatch {
   notifyJobFailures?: boolean; // v0.20.5
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
+  transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
+
+/** v0.31.11: `config.json` was changed by something other than this screen (today:
+ *  the phone setting the transcription mode). Re-read `getSettings` on it. */
+export const SETTINGS_CHANGED_EVENT = "settings-changed";
 
 /** v0.30.2: whether the phone-sync listener is actually bound — `serverEnabled` is
  *  what was asked for, this is what happened. `error` is set while it keeps failing

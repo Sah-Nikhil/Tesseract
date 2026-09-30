@@ -686,6 +686,7 @@ export const SETTINGS: VaultConfig = {
   allowLanFallback: false,
   canvasOpenMode: "readable",
   canvasReadableZoom: 0.75,
+  transcriptionMode: "both",
 };
 
 // --- The job queue, and what has gone wrong in it --------------------------

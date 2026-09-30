@@ -514,11 +514,20 @@ pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<u
 /// beside the failed one on every re-push. "Retry failed" brings that job back.
 /// `insert_job`'s partial unique index keeps a second enqueue from duplicating a
 /// pending job.
+///
+/// v0.31.11 (ADR-0050): the same for `transcript_by = 'desktop_pending'`, a memo the
+/// phone captured in `desktop` mode and did not transcribe. It has no transcript to
+/// enrich from, so holding costs nothing; `write_desktop_transcript` makes it
+/// `'desktop'`, and a failed job leaves it `'desktop_pending'` with the reason on the
+/// job. The mark on the memo decides, never the current `transcriptionMode`: a memo
+/// captured before a mode change keeps the treatment it was captured with.
 pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
     let row: Option<(bool, bool)> = conn
         .query_row(
+            // COALESCE, not a bare `IN`: `NULL IN (…)` is NULL, which is not a bool.
             "SELECT \
-               o.type = 'voice_memo' AND o.deleted_at IS NULL AND o.transcript_by IS 'mobile_draft' \
+               o.type = 'voice_memo' AND o.deleted_at IS NULL \
+                 AND COALESCE(o.transcript_by, '') IN ('mobile_draft', 'desktop_pending') \
                  AND NOT EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = o.id \
                                  AND j.job_type = 'transcribe' AND j.status = 'failed'), \
                EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
@@ -3015,5 +3024,104 @@ mod tests {
                 assert_eq!(status, "done");
             }
         }
+    }
+
+    // ── v0.31.11 (ADR-0050): a memo the phone left for the desktop ──────────────────
+
+    /// A memo as the phone's push leaves it in `desktop` mode: audio on the desktop,
+    /// no transcript, no title, marked `desktop_pending`.
+    fn pending_memo(conn: &Connection) -> String {
+        let id = make_stranded_memo(conn, "Voice memo (0:05)", 1000);
+        conn.execute("UPDATE objects SET transcript_by = 'desktop_pending' WHERE id = ?1", [&id])
+            .unwrap();
+        clear_jobs(conn);
+        id
+    }
+
+    /// `queue_desktop_transcript` enqueues exactly one `transcribe` job for a
+    /// `desktop_pending` memo whose audio is here and holds its enrichment, and none
+    /// while the audio is missing. A final memo (NULL) and a transcribed one
+    /// (`'desktop'`) get nothing, which is what keeps `phone` mode off this machine.
+    #[test]
+    fn v0_31_11_a_desktop_pending_memo_gets_one_transcribe_job_once_audio_exists() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        assert!(queue_desktop_transcript(&v.conn, &id).unwrap(), "held for the desktop's transcript");
+        assert!(queue_desktop_transcript(&v.conn, &id).unwrap());
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 1, "one job, however often it is asked");
+
+        let no_audio = make_object(&v.conn, "voice_memo", "Voice memo (0:03)");
+        v.conn
+            .execute("UPDATE objects SET transcript_by = 'desktop_pending' WHERE id = ?1", [&no_audio])
+            .unwrap();
+        clear_jobs(&v.conn);
+        assert!(queue_desktop_transcript(&v.conn, &no_audio).unwrap(), "still waiting");
+        assert_eq!(pending_of(&v.conn, &no_audio, "transcribe"), 0, "but nothing to transcribe yet");
+
+        for owner in [None, Some("desktop"), Some("user")] {
+            let other = make_stranded_memo(&v.conn, "8 Sept", 1000);
+            v.conn
+                .execute("UPDATE objects SET transcript_by = ?1 WHERE id = ?2", params![owner, other])
+                .unwrap();
+            clear_jobs(&v.conn);
+            assert!(!queue_desktop_transcript(&v.conn, &other).unwrap(), "{owner:?} is not held");
+            assert_eq!(pending_of(&v.conn, &other, "transcribe"), 0, "{owner:?} is not transcribed here");
+        }
+    }
+
+    /// The job's success: the desktop's words, `transcript_by = 'desktop'`, a
+    /// `modified_at` past the phone's, and the title the phone never drafted is
+    /// enqueued now that there is text to title.
+    #[test]
+    fn v0_31_11_the_desktops_transcript_ends_the_wait_and_titles_the_memo() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn.execute("UPDATE objects SET modified_at = 5000 WHERE id = ?1", [&id]).unwrap();
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pending_of(&v.conn, &id, "title_summary"), 0);
+
+        let outcome = write_desktop_transcript(&v.conn, &id, "Water the fern.", 2000);
+        finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+
+        let (modified, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Water the fern.").as_str()));
+        assert_eq!(modified, 5001, "newer than the phone's modified_at, even with the desktop clock behind");
+        assert_eq!(pending_of(&v.conn, &id, "title_summary"), 1, "titled from the desktop's transcript");
+        assert_eq!(pending_of(&v.conn, &id, "embed_text"), 1);
+        assert!(!queue_desktop_transcript(&v.conn, &id).unwrap(), "no longer held");
+    }
+
+    /// The job's failure (no audio slot, no speech): the memo stays `desktop_pending`
+    /// with the reason on the job (ADR-0030), and once the job has failed for good a
+    /// re-push neither holds the memo nor piles a new job beside the failed one.
+    #[test]
+    fn v0_31_11_a_failed_job_leaves_the_memo_pending_with_its_reason() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+
+        finish_transcribe_job(&v.conn, &job_id, &id, Err("the audio slot is not installed".to_string()));
+
+        let (_, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop_pending"), "still waiting, not silently final");
+        assert_eq!(content, None);
+        let error: Option<String> = v
+            .conn
+            .query_row("SELECT last_error FROM sync_jobs WHERE id = ?1", [&job_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(error.as_deref(), Some("the audio slot is not installed"));
+
+        v.conn.execute("UPDATE sync_jobs SET status = 'failed' WHERE id = ?1", [&job_id]).unwrap();
+        assert!(!queue_desktop_transcript(&v.conn, &id).unwrap(), "a job failed for good stops the hold");
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "no new job next to the failed one");
     }
 }

@@ -176,6 +176,15 @@ export default function App() {
     return () => void un.then((f) => f());
   }, [qc]);
 
+  // v0.31.11 (ADR-0050): the phone changed a setting (the transcription mode). Every
+  // pane reads `["settings"]`, so an open Settings screen shows the new value at once.
+  useEffect(() => {
+    const un = listen(api.SETTINGS_CHANGED_EVENT, () => {
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
   // v0.20.5: a drain left new permanently-failed jobs behind. Same contract as the
   // tray listener above and for the same reason — Rust notifies only when the window
   // is hidden and reports that in `notified`, so the outcome is delivered exactly

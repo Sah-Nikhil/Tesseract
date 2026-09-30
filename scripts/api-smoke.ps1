@@ -361,6 +361,62 @@ Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll
   Write-Host "  parked for $([math]::Round($sw.Elapsed.TotalSeconds,1))s, then returned empty"
 }
 
+# --- v0.31.11 the transcription mode (ADR-0050) ------------------------------------
+# The desktop holds the setting and serves it on /health; the phone may change it. The
+# Rust suite covers the body validation as a pure function; these steps are the only
+# exercise of the route itself. Watch Settings > AI models > Voice memos while this
+# runs: the Select should follow each change without a reload, then end where it began.
+
+Step "GET /health reports transcriptionMode (v0.31.11)" {
+  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  if ($r.transcriptionMode -notin @("both", "phone", "desktop")) {
+    throw "health.transcriptionMode was '$($r.transcriptionMode)', expected both|phone|desktop"
+  }
+  $script:transcriptionMode = $r.transcriptionMode
+  Write-Host "  transcriptionMode=$($script:transcriptionMode)"
+}
+
+Step "PUT /settings/transcription-mode (no token) -> 401" {
+  try {
+    Invoke-RestMethod "$base/settings/transcription-mode" -Method Put -ContentType "application/json" -Body '{"mode":"phone"}' -ErrorAction Stop | Out-Null
+    throw "expected 401, request succeeded — a new route must inherit the auth middleware"
+  } catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  }
+}
+
+Step "PUT /settings/transcription-mode with anything but the three modes -> 400, nothing written" {
+  foreach ($bad in @('{"mode":"laptop"}', '{"mode":"Desktop"}', '{"mode":1}', '{}', 'not json')) {
+    try {
+      Invoke-RestMethod "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body $bad -ErrorAction Stop | Out-Null
+      throw "expected 400 for body $bad, request succeeded"
+    } catch {
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 400) { throw "expected 400 for body $bad, got $status" }
+    }
+  }
+  $r = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  if ($r.transcriptionMode -ne $script:transcriptionMode) {
+    throw "a refused body changed the mode to '$($r.transcriptionMode)'"
+  }
+}
+
+Step "PUT /settings/transcription-mode -> 204, /health serves it back, then restored" {
+  $other = if ($script:transcriptionMode -eq "desktop") { "phone" } else { "desktop" }
+  try {
+    $r = Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $other } | ConvertTo-Json) -TimeoutSec 10
+    if ($r.StatusCode -ne 204) { throw "expected 204, got $($r.StatusCode)" }
+    $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+    if ($h.transcriptionMode -ne $other) { throw "health still says '$($h.transcriptionMode)' after setting '$other'" }
+  } finally {
+    # Put the user's own setting back even when a check above threw.
+    Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $script:transcriptionMode } | ConvertTo-Json) -TimeoutSec 10 | Out-Null
+  }
+  $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
+  if ($h.transcriptionMode -ne $script:transcriptionMode) { throw "the mode was not restored to '$($script:transcriptionMode)'" }
+  Write-Host "  $($script:transcriptionMode) -> $other -> $($script:transcriptionMode)"
+}
+
 Step "DELETE /devices/me (no token) -> 401 (v0.30.3)" {
   try {
     Invoke-RestMethod "$base/devices/me" -Method Delete -ErrorAction Stop | Out-Null

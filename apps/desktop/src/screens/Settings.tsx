@@ -60,6 +60,11 @@ import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from
 import { draftChanged } from "../lib/settingsDraft";
 import { isAlreadyRunning, retagRun, useRetagRunning } from "../lib/retagRun";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
+import {
+  TRANSCRIPTION_MODE_OPTIONS,
+  asTranscriptionMode,
+  transcriptionModeHint,
+} from "../lib/transcriptionMode";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -79,8 +84,9 @@ const SLOT_LABEL: Record<string, string> = {
   generative: "Titles & tags",
   captioning: "Image captions",
   image: "Similar images",
-  // v0.28 (ADR-0043): this slot only ever picks up the memos the phone can no longer
-  // transcribe itself; the Transcription engine row says so where it is downloaded.
+  // v0.28 (ADR-0043): this slot picks up the memos the phone can no longer transcribe
+  // itself, and since v0.31.10/v0.31.11 (ADR-0049, ADR-0050) the phone's drafts and the
+  // memos it left for the desktop. Which of those exist is the Voice memos row's setting.
   audio: "Transcription",
 };
 
@@ -573,6 +579,19 @@ function ModelsSection() {
 
   const folderBusy = anyDownloading || setAiDataDir.isPending;
 
+  // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The phone has
+  // the same control and can change this too; that change arrives as
+  // `settings-changed` (App.tsx), which refetches the `["settings"]` query read here.
+  const transcriptionMode = asTranscriptionMode(settings.data?.transcriptionMode);
+  const setTranscriptionMode = async (v: string) => {
+    try {
+      await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
+    } catch (e) {
+      toast.error(`Couldn't save that: ${String(e)}`);
+    }
+  };
+
   // v0.19.6: recovery for the tag pass corrected in that release — an Object left
   // holding two bad suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD).
   const doRetagVault = async () => {
@@ -671,7 +690,7 @@ function ModelsSection() {
         {whisperMissing && (
           <SettingRow
             label="Transcription engine"
-            hint="Only for memos your phone couldn't transcribe. 8–670 MB depending on GPU, plus a 574 MB model."
+            hint="Transcribes phone memos on this desktop. 8–670 MB depending on GPU, plus a 574 MB model."
             control={
               whisperDownloading ? (
                 <Button
@@ -701,6 +720,34 @@ function ModelsSection() {
             )}
           </SettingRow>
         )}
+      </SettingsGroup>
+
+      {/* v0.31.11 (ADR-0050): one setting, three values, mirrored on the phone. It
+          decides what the phone does at capture; the desktop acts on the mark each
+          memo carries, so a change applies to memos recorded from then on. */}
+      <SettingsGroup title="Voice memos">
+        <SettingRow
+          label="Phone memos are transcribed by"
+          hint={transcriptionModeHint(transcriptionMode)}
+          control={
+            <Select
+              value={transcriptionMode}
+              onValueChange={(v) => void setTranscriptionMode(v)}
+              disabled={!settings.data}
+            >
+              <SelectTrigger size="sm" aria-label="Phone memos are transcribed by" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TRANSCRIPTION_MODE_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
       </SettingsGroup>
 
       {slots.data?.map((s) => (

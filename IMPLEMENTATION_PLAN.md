@@ -91,7 +91,7 @@ CREATE TABLE objects (
   content_format        TEXT NOT NULL DEFAULT 'tiptap' CHECK (content_format IN ('tiptap','markdown')), -- v0.13, ADR-0016: 'tiptap' | 'markdown', fixed at creation
   duration_ms           INTEGER,            -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
   synced_at             INTEGER NOT NULL DEFAULT 0, -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered
-  transcript_by         TEXT                -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12)
+  transcript_by         TEXT                -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12). **v0.31.11 (ADR-0050) adds a value, no migration:** 'desktop_pending' = the phone captured the memo in `desktop` mode and did not transcribe it; the desktop treats it like a draft (one `transcribe` job once the audio has arrived, held enrichment, and a 'desktop_pending' push never replaces a stored 'desktop'/'user' transcript), `write_desktop_transcript` makes it 'desktop', and a failed job leaves it 'desktop_pending' with the reason on the job
 );
 
 CREATE INDEX idx_objects_type ON objects(type);
@@ -407,7 +407,7 @@ export interface TesseractObject {
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
   durationMs: number | null;      // v0.16.1: Voice Memo recorded length; also on IncomingObject (the phone is its only writer — the upsert COALESCEs, so an omitted value never clears it)
-  transcriptBy?: 'mobile_draft' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'. v0.31.11 (ADR-0050): 'desktop_pending' = not transcribed by the phone, waiting for the desktop
   // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
   // not just `undefined`, the key itself is omitted — on every other response:
   // desktop UI IPC, PATCH/POST 409's `current` row). `tags` is the object's full
@@ -587,6 +587,11 @@ POST /objects                          <- IncomingObject (id/type/title/content/
                                             their values while the rest of the push applies. A draft memo whose
                                             audio is on the desktop gets a `transcribe` job (here or on
                                             `PUT /attachments/:id`), and its title/summary/embedding wait for it.
+                                            v0.31.11 (ADR-0050) amendment: `transcriptBy: 'desktop_pending'` on a
+                                            Voice Memo the phone did not transcribe (`desktop` mode; `content`
+                                            is absent). Handled like a draft in every respect above: never
+                                            replaces a stored 'desktop'/'user' transcript, and gets its
+                                            `transcribe` job here or on the audio upload.
 PATCH /objects/:id                     <- PatchRequest { title?, content?, listPinned?, pinned?, deleted?,
                                             modifiedAt } -> TesseractObject | 409 { error } with the current row
                                             Only these five fields are phone-writable this phase (not
@@ -608,8 +613,12 @@ PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Atta
                                             (capped ~200MB via DefaultBodyLimit), not streamed to disk — flagged
                                             as a revisit if real usage ever pushes near that cap.
 POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
-GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName? }
+GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode }
                                             (`desktopName` added v0.30.3 — see that amendment below)
+                                            v0.31.11 (ADR-0050) amendment: `transcriptionMode` is config.json's
+                                            value, "both" | "phone" | "desktop". The phone adopts it on every
+                                            probe unless it holds a change of its own still to send. Optional in
+                                            the TS type; a MISSING value (an older desktop) is read as "both".
                                             `pendingJobs` lets the mobile client show sync-queue depth; deciding
                                             Tailscale-vs-LAN transport by calling this over each address in turn
                                             is the mobile client's job (v0.11) — v0.10 only exposes both
@@ -694,6 +703,15 @@ GET  /devices/me/commands              -> DeviceCommandsResponse { commands: ('s
 DELETE /devices/me                     -> 204
                                             v0.30.3. The calling device revokes itself — the phone's Disconnect.
                                             See the v0.30.3 amendment below.
+
+PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop" }
+                                       -> 204
+                                            v0.31.11 (ADR-0050). The phone changing who transcribes its memos.
+                                            Writes config.json's `transcriptionMode` (through `write_config`)
+                                            and, when the value changed, emits the Tauri event
+                                            `settings-changed` so an open desktop Settings screen refetches.
+                                            400 for any other body (not JSON, no `mode`, a non-string, an
+                                            unknown value); nothing is written. Its own 4KB body limit.
 ```
 
 Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/health` included — no authenticated route is exempt, since an open health probe would leak Vault existence. Tailscale encrypts/gates its transport, but the LAN fallback is reachable by anything on the home WiFi, so the API itself must authenticate.
@@ -747,6 +765,7 @@ interface VaultConfig {
   notifyJobFailures: boolean;   // v0.20.5 (ADR-0030): OS notification when a background job fails for good. Default true
   canvasOpenMode: "readable" | "all"; // v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening. "readable" fits everything but never zooms out past canvasReadableZoom, centred on the content; "all" is v0.19.8's plain fit. Default "readable". Any other value is refused by update_settings
   canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)
+  transcriptionMode: "both" | "phone" | "desktop"; // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
 }
 ```
 
@@ -759,6 +778,8 @@ interface VaultConfig {
 **v0.30.3 amendment — Disconnect.** New authenticated route **`DELETE /devices/me` → 204**: the calling device revokes itself (keyed by `CallerDevice`, no id in the path), its channel is cut, and `device-presence` is emitted. A 401 there means the device was already revoked. New Tauri command **`revoke_all_devices` → number**: revokes every live device in one `UPDATE … RETURNING id`, cuts each channel, and leaves already-revoked rows' `revoked_at` untouched. `pairing::cut_channel` is the one place a revoke drops presence and notifies the UI. `PairResponse` and `HealthResponse` gain an optional **`desktopName`** (the OS machine name via `sysinfo`, trimmed, `null` when blank), which the phone stores in its pairing as `desktopName` and shows in Settings instead of an address. No schema change.
 
 **v0.30.4 amendment — one Tauri command.** **`tailscale_addr` → `string | null`**: the machine's Tailscale address, detected on demand (`spawn_blocking`). Before it, Settings read the address off the pairing response, so a connected machine said "Not detected" until a pairing code was shown. It is its own command rather than a field on `server_status` because the Inbox pill polls `server_status` for the life of the app. No route, no schema change.
+
+**v0.31.11 amendment (ADR-0050) — the transcription mode.** One `config.json` field (`transcriptionMode`), one field on `/health`, one authenticated route (`PUT /settings/transcription-mode`), one new `transcript_by` value (`'desktop_pending'`), and one Tauri event, **`settings-changed`** (no payload; `vault::SETTINGS_CHANGED_EVENT`, mirrored in `apps/desktop/src/lib/api.ts`): fired when `config.json` was changed by something other than the Settings screen, which today is only that route. `App.tsx` listens once and refetches the `["settings"]` query every pane reads. No migration on either app.
 
 `shortcuts` is deliberately an **overrides-only** map rather than a full serialized keymap (v0.16 D1): the Rust core never interprets it, the action set and every default binding live in the UI layer (`apps/desktop/src/lib/shortcuts.ts`), and storing only the rows the user actually rebound means a later release can ship a better default without every existing `config.json` having pinned the old one. `resolveKeymap(overrides)` layers the stored rows over the defaults on read; `toOverrides(keymap)` strips defaults back out on write, so "Reset all to defaults" persists as `{}`. Unknown action ids (a shortcut removed in a later release) are ignored on read rather than throwing. One action, `paste.inbox`, is marked `fixed` and ignores any stored override — clipboard contents only reach the page through the browser's native `paste` event, so it is bound to the system paste gesture rather than to a combo of our choosing.
 

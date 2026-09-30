@@ -34,6 +34,10 @@ success while doing nothing. The rules below are the ones that have already caus
   `enqueue_enrichment`. Only `finish_transcribe_job` releases them, on success **and**
   failure, so every path that finishes a `transcribe` job (the slot-missing branch too) must
   use it. The upsert's `KEEP_TRANSCRIPT` guard sits outside the LWW `WHERE` on purpose.
+- **`'desktop_pending'` is handled exactly like a draft** (v0.31.11, ADR-0050): same
+  function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
+  on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
+  `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.

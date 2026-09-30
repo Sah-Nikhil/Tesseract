@@ -655,8 +655,11 @@ pub(crate) fn upsert_object_core(
     // stored owner, not part of the LWW `WHERE`. An absent `transcriptBy` counts as a
     // draft here (an older build, or a push that just didn't carry it); only a `'user'`
     // push may replace a `'desktop'` transcript, and nothing replaces a `'user'` one.
+    // v0.31.11 (ADR-0050): `'desktop_pending'` counts as a draft too. That push carries
+    // no transcript at all, so letting it through would blank the desktop's and put the
+    // memo back to "waiting" after the desktop had already transcribed it.
     const KEEP_TRANSCRIPT: &str = "((objects.transcript_by = 'desktop' \
-           AND COALESCE(excluded.transcript_by, 'mobile_draft') = 'mobile_draft') \
+           AND COALESCE(excluded.transcript_by, 'mobile_draft') IN ('mobile_draft', 'desktop_pending')) \
          OR (objects.transcript_by = 'user' AND COALESCE(excluded.transcript_by, '') <> 'user'))";
     let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
@@ -1875,6 +1878,99 @@ mod tests {
         let note = make_object(&v.conn, "note", "plain");
         let json = serde_json::to_value(fetch_one(&v.conn, &note).unwrap()).unwrap();
         assert!(json.get("transcriptBy").is_some_and(|b| b.is_null()), "sent as null, not omitted");
+    }
+
+    // --- v0.31.11 (ADR-0050): a memo the phone left for the desktop to transcribe ---
+
+    /// A voice memo push as the phone sends it in `desktop` mode: no transcript, and
+    /// marked `desktop_pending`.
+    fn pending_push(id: &str, modified_at: i64) -> IncomingObject {
+        IncomingObject { content: None, ..memo_push(id, modified_at, "", Some("desktop_pending")) }
+    }
+
+    /// The upload path, which is the usual order (the push lands first, the audio
+    /// after): no job while there is nothing to transcribe, one job when the audio
+    /// arrives, and still one after a second upload and a re-push. The desktop's
+    /// transcript then ends the wait.
+    #[test]
+    fn v0_31_11_a_desktop_pending_memo_is_transcribed_when_its_audio_is_uploaded() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        let pushed = upsert_object_core(&v.conn, &pending_push(&id, 100)).unwrap();
+        assert_eq!(pushed.transcript_by.as_deref(), Some("desktop_pending"));
+        assert_eq!(pushed.content, None);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0, "no audio yet, nothing to transcribe");
+
+        upload_audio(&v, &id);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "the audio upload enqueues it");
+        upload_audio(&v, &id);
+        upsert_object_core(&v.conn, &pending_push(&id, 200)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "enqueued once, not per upload or push");
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 0, "nothing to title until the desktop transcribes");
+
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+        let done = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(done.transcript_by.as_deref(), Some("desktop"), "the wait is over");
+        assert_eq!(done.content.as_deref(), Some(crate::jobs::wrap_plain_text("Water the fern.").as_str()));
+        assert!(done.modified_at > 200, "newer than the phone's push, so the phone's pull takes it");
+    }
+
+    /// The push path: the audio is already on the desktop when the `desktop_pending`
+    /// push lands (a re-push, or the upload won the race), so the push enqueues it.
+    /// Once the desktop has transcribed the memo, neither path enqueues it again.
+    #[test]
+    fn v0_31_11_a_desktop_pending_push_is_transcribed_when_its_audio_is_already_here() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &pending_push(&id, 100)).unwrap();
+        upload_audio(&v, &id);
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+
+        upsert_object_core(&v.conn, &pending_push(&id, 200)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1, "the push enqueues it");
+
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by.as_deref(), Some("desktop"));
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+        upload_audio(&v, &id);
+        upsert_object_core(&v.conn, &pending_push(&id, now_ms() + 60_000)).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0, "a transcribed memo is not redone");
+    }
+
+    /// A `desktop_pending` push carries no transcript. Arriving after the desktop
+    /// wrote (the phone pushes again before it has pulled), it must not blank the
+    /// transcript or put the memo back to waiting, even with a newer `modifiedAt`.
+    /// The rest of the push still applies, and a `'user'` transcript is kept too.
+    #[test]
+    fn v0_31_11_a_desktop_pending_push_never_replaces_a_desktop_or_user_transcript() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &pending_push(&id, 100)).unwrap();
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+        let desktop = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(desktop.transcript_by.as_deref(), Some("desktop"));
+        assert!(desktop.content.is_some());
+
+        let mut late = pending_push(&id, desktop.modified_at + 60_000);
+        late.title = Some("Fern reminder".to_string());
+        let after = upsert_object_core(&v.conn, &late).unwrap();
+        assert_eq!(after.content, desktop.content, "the desktop's transcript must not be blanked");
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop"), "and the memo is not waiting again");
+        assert_eq!(after.title.as_deref(), Some("Fern reminder"), "the newer push's other fields still apply");
+
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&id]).unwrap();
+        let after = upsert_object_core(&v.conn, &pending_push(&id, after.modified_at + 1)).unwrap();
+        assert_eq!(after.content, desktop.content);
+        assert_eq!(after.transcript_by.as_deref(), Some("user"));
+
+        // Not a blanket refusal: on a memo still waiting, a newer pending push applies.
+        let other = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &pending_push(&other, 100)).unwrap();
+        let mut renamed = pending_push(&other, 200);
+        renamed.title = Some("Voice memo (0:07)".to_string());
+        let after = upsert_object_core(&v.conn, &renamed).unwrap();
+        assert_eq!(after.title.as_deref(), Some("Voice memo (0:07)"));
+        assert_eq!(after.transcript_by.as_deref(), Some("desktop_pending"));
     }
 
     #[test]
