@@ -5377,7 +5377,7 @@ evening run of v0.31.8–11 found five things; the user asked for the Rename she
 **Suite: 1302** (544 cargo / 273 bun / 485 jest), all passing.
 ## v0.31.13 — Attach files from the composer (2026-09-30, mobile)
 
-**Built; jest-tested; the Kotlin not yet compiled (WSL build) or run on a phone.** Plan:
+**Built; checked on a test phone 2026-10-01** (the Kotlin compiled in the WSL build). Plan:
 `docs/plans/v0.31.13-attach-files.md` (decided with the user the same evening).
 
 - [x] **The gallery button is "Attach"** (a paperclip): Android's file picker for images, PDFs,
@@ -5386,7 +5386,8 @@ evening run of v0.31.8–11 found five things; the user asked for the Rename she
       at once, so each file becomes the Object a share makes; audio is decoded and transcribed.
 - [x] **Skipped files are named in a toast** (over 200 MB, unsupported, failed); cancel does
       nothing.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.13).
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.13): all five boxes; the "unsupported"
+      refusal can't be reached from DocumentsUI, which greys such files out.
 
 **Tests: 16 new** (jest), each proven red by breaking the code it covers.
 **Suite: 1318** (544 cargo / 273 bun / 501 jest), all passing.

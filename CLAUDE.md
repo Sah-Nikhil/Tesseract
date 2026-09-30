@@ -19,7 +19,7 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-30: newest phase **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; built, not yet on a phone), after **v0.31.12** (five fixes from that evening's phone run, among
+- As of 2026-09-30: newest phase **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
   them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
   phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
   phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the

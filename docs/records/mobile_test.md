@@ -2571,6 +2571,8 @@ shorter; attachments are uploaded and downloaded from disk instead of through me
       the Timeline's date filter open and close as before.
       *Run 1: the sync sheet opened and closed with Back as before. The queue sheet, the ⋯ menu and
       the date filter were not reopened on this build.*
+      *Run 2 (v0.31.13 APK): the queue sheet sat at the bottom as before and closed with Back. The ⋯
+      menu and the date filter: not reopened (stopped when the user came back to the phone).*
 - [x] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
       audio").
       *Run 1: a 7.5 s memo: "transcribe · … · 7s audio (0.50× realtime) · 40 chars · 10s window".*
@@ -2609,25 +2611,50 @@ shorter; attachments are uploaded and downloaded from disk instead of through me
       reopen from the launcher: the toast "An earlier recording was still running. It's saved.",
       a new ~10 s memo that transcribes, the recording notification gone, and the next tap
       records. Then `settings put global always_finish_activities 0`. (Seen on the real app,
-      release 0.14.2: "Recording is already in progress" and a mic that never records again.)- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
+      release 0.14.2: "Recording is already in progress" and a mic that never records again.)
+      *Run 2 (2026-10-01, test APK built 23:52 from 40ef8fc): not run. It needs a developer
+      setting changed on the phone and a spoken memo, both left to the user.*
+- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
       forever).
       *Run 1: not run (needs a re-pair by QR afterwards).*
+
 ## v0.31.13 — Attach files from the composer (mobile)
 
 **What changed:** the composer's gallery button is now "Attach" (a paperclip): Android's file
 picker for images, PDFs, videos and audio, several at once; each file becomes what a share of it
 would. Plan: `docs/plans/v0.31.13-attach-files.md`. Needs a test APK built from this branch.
 
-- [ ] **It opens and cancels cleanly.** Tap Attach: the system picker; back out: nothing happens,
+- [x] **It opens and cancels cleanly.** Tap Attach: the system picker; back out: nothing happens,
       no toast. A double tap opens one picker.
-- [ ] **Several at once.** Pick two images and a PDF: three bubbles, in the order picked.
-- [ ] **Each kind is right.** An image (no title), a PDF and a video (titled from the file name),
+      *Run 1, 2026-10-01 00:00 (by Claude, over ADB; test APK built 2026-09-30 23:52 from 40ef8fc,
+      so the Kotlin compiled; the test desktop on the v0.31.12 build, mode Both): Attach opened
+      Google's DocumentsUI picker; Back returned to the Stream with no toast (`attach: picker
+      cancelled`). Two taps in one `adb shell` call: one PickActivity in the task.*
+- [x] **Several at once.** Pick two images and a PDF: three bubbles, in the order picked.
+      *Run 1: v031-photo-2, v031-photo-1, v031-test.pdf picked in that order: `attach: 3 picked, 3
+      spooled`, `drain: 3 saved`, three bubbles in that order.*
+- [x] **Each kind is right.** An image (no title), a PDF and a video (titled from the file name),
       an audio file (a voice memo that decodes, then transcribes per the mode): each syncs to the
       desktop with its file.
-- [ ] **Refusals say why.** A file over 200 MB: a toast naming the limit, the rest still added.
+      *Run 1: on the desktop, byte-exact: two PNGs (262,948 and 407,991; no title, captioned
+      there), the PDF (449, titled "v031-test"), v031-video.mp4 (57,003, "v031-video"), a photo
+      (167,725) and v0312-short.m4a (34,795; a voice memo, 6.5 s). The memo showed "Draft" with
+      the phone's "Short chair test…", then the desktop's "Short share test…" with no label
+      (`transcript_by` desktop). The picker reports this m4a as `audio/mpeg`, as a share of it
+      does, so the desktop's file ends in `.mpeg`; it plays and transcribes.*
+- [x] **Refusals say why.** A file over 200 MB: a toast naming the limit, the rest still added.
       An unsupported file (via the picker's own Browse, which ignores the filter): refused.
-- [ ] **Nothing else moved.** The camera button still takes a photo; a normal share from another
+      *Run 1: v031-big.mp4 (220 MB) with v031-video: `2 picked, 1 spooled`, the video added. Alone:
+      `1 picked, 0 spooled` and the toast "That file is over the 200 MB limit." (seen in a
+      screen recording; `screencap` missed both toasts). A .txt file in the same folder is
+      greyed out in DocumentsUI and can't be selected, so the "unsupported" refusal can't be
+      reached from this picker; it stays covered only by jest.*
+- [x] **Nothing else moved.** The camera button still takes a photo; a normal share from another
       app still copies and saves; `adb logcat -s TesseractShare` shows `attach:` lines.
+      *Run 1: the camera button opened the camera and Back returned to the Stream (no photo
+      taken, since it would picture the room). v031-rotated.jpg shared from Files → Tesseract
+      Test → Save: `share: saved 1 item(s)`, the headless drain, `sync pushed 1, attachments 1`,
+      40,587 bytes on the desktop. `attach:` lines as quoted above.*
 ## Run log, 2026-09-28: older phases on the paired test phone
 
 Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
