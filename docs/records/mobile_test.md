@@ -2722,3 +2722,27 @@ through the system Files app. **PASS** means the step behaved as written; bugs a
   "empty" chip: PASS for the look. **v0.20.2 FAIL**: the counts disagree with the desktop's
   (App Ideas 0 vs 6, HackerHut 5 vs 13, Tesseract 7 vs 16, Unfiled 46 vs 34; only folders
   made that day match), after several desktop Syncs.
+
+## v0.31.14 — An offline sync can't hold the sync slot (mobile)
+
+**What changed:** a sync run that marks no step for 90 s (outside a file transfer) is abandoned
+with "sync stopped: no progress for 90 s (at <step>)"; Disconnect's Sync first waits at most
+30 s; every sync step, walk and failed request is written to logcat (`sync:` lines under
+`adb logcat -s TesseractShare`); requests that arrive during a walk join it; one `Zeroconf` for
+the app; `CHANGE_WIFI_MULTICAST_STATE` declared so mDNS can scan. Plan:
+`docs/plans/v0.31.14-sync-cannot-hang.md`. Needs a test APK built from this branch.
+
+- [ ] **Offline fails fast, with one walk at a time.** Quit the test desktop, capture a note:
+      "Sync failed" within ~15 s; the trace shows `walk start` / `walk failed` about once per
+      10 s, not a burst per photo or memo on screen.
+- [ ] **The 2026-10-01 hang can't last.** Re-pair, quit the desktop, capture a note at once.
+      If "Syncing…" lasts: it ends within ~95 s with "sync stopped: … (at <step>)" in Last
+      error, and the trace names the step (record it: that is the bug). If it fails fast,
+      record that too.
+- [ ] **Sync first comes back.** Desktop off, a note waiting, Settings → Disconnect → Sync first:
+      back on the sheet within 30 s, still naming the unsent change.
+- [ ] **mDNS works.** During an offline walk logcat has no "MulticastLock under-locked". With
+      the desktop on the same Wi-Fi and its local-network fallback on, a phone whose stored LAN
+      address is wrong finds it again (optional: needs the fallback on).
+- [ ] **Transfers are untouched.** Share the 150 MB test video: it reaches the desktop whole
+      (byte count), with no "sync stopped" while it uploads.

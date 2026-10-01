@@ -19,14 +19,14 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-09-30: newest phase **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
+- As of 2026-10-01: newest phase **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; built, not yet on a phone; the 4-minute offline hang it answers is not yet explained), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
   them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
   phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
   phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
   desktop re-transcribes on the full window, ADR-0049), **v0.31.9** (one shared memo player) and
   **v0.31.8** (offline sync fails fast). All four were checked on a test APK and the test
   desktop on 2026-09-30 (`mobile_test.md` / `user_test.md` § v0.31.8–11); a fresh pairing and a
-  re-pair are still unchecked. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
+  re-pair were checked by QR on 2026-10-01. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
   0.7.4 plus a patch) was checked on a test phone 2026-09-30; its 10 s window can loop, which
   v0.31.10 answers. Before those, **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
   on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
@@ -161,7 +161,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-09-30: **1318 tests** (544 Rust, 273 bun, 501 jest), all passing. One known
+- Size on 2026-10-01: **1328 tests** (544 Rust, 276 bun, 508 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

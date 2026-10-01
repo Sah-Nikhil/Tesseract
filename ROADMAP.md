@@ -5391,3 +5391,23 @@ evening run of v0.31.8–11 found five things; the user asked for the Rename she
 
 **Tests: 16 new** (jest), each proven red by breaking the code it covers.
 **Suite: 1318** (544 cargo / 273 bun / 501 jest), all passing.
+
+## v0.31.14 — An offline sync can't hold the sync slot (2026-10-01, mobile)
+
+**Built; phone check pending** (needs a test APK). Plan: `docs/plans/v0.31.14-sync-cannot-hang.md`
+(asked for by the user after the 2026-10-01 run: "find out the issue and fix please (any adjacent
+bugs too)"). The 4-minute hang's cause is still unknown; this ends any such run and logs where.
+
+- [x] **A run with no progress for 90 s is abandoned** (outside file transfers): Last error says
+      "sync stopped: … (at <step>)", the slot frees, and the abandoned run writes neither the
+      cursor nor Last error (`lib/sync-watchdog.ts`, `api/sync.ts`).
+- [x] **Disconnect's Sync first waits at most 30 s.**
+- [x] **Every sync step, walk and failed request is logged to logcat** (`api/sync-trace.ts`,
+      `sync:` lines under `adb logcat -s TesseractShare`).
+- [x] **One walk at a time**: requests that arrive during a walk join it (`createSharedWalk`).
+- [x] **One `Zeroconf` for the app**, its scan guarded and its listener removed after each scan.
+- [x] **mDNS can scan**: `CHANGE_WIFI_MULTICAST_STATE` in the manifest and `app.config.ts`.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.14).
+
+**Tests: 10 new** (7 jest, 3 bun), each proven red by breaking the code it covers.
+**Suite: 1328** (544 cargo / 276 bun / 508 jest), all passing.
