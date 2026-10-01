@@ -17,6 +17,8 @@ import {
   type DisconnectOutcome,
 } from '@/lib/pairing-route';
 
+const SYNC_FIRST_WAIT_MS = 30_000;
+
 type Step =
   | { kind: 'closed' }
   // `pending` is null until the count arrives: the sheet opens on the tap, not after
@@ -56,8 +58,13 @@ export function DesktopSection() {
   const syncFirst = async () => {
     setStep({ kind: 'syncing' });
     // A failed sync is reported by the header dot as always; here only the count
-    // that follows it matters.
-    await runSync().catch(() => undefined);
+    // that follows it matters. v0.31.14: waited on for at most 30 s. On 2026-10-01 it
+    // joined a run that sat on "Syncing…" for 4+ minutes, and the sheet had no way
+    // out; whatever is still unsent after 30 s is counted below like any other.
+    await Promise.race([
+      runSync().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, SYNC_FIRST_WAIT_MS)),
+    ]);
     setStep({ kind: 'confirm', pending: await pendingNow() });
   };
 

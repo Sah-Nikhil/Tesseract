@@ -219,6 +219,18 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   has no raw-body option. The decisions are the pure `lib/attachment-transfer.ts`.
 - **A run checks the cached address first** (`checkCachedRoute`, 3 s) and **ends at the first
   `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
+- **A sync step marks its progress** (`mark(gen, step)` in `api/sync.ts`, v0.31.14). A run with
+  no mark for 90 s outside a file transfer is abandoned (`lib/sync-watchdog.ts`), because every
+  trigger joins the run in flight and one that never ends blocks sync for good (2026-10-01,
+  cause unknown). A new step that can wait gets its own `mark`; a transfer marks with
+  `transferring: true`. The abandoned run must not write the cursor or Last error
+  (`isCurrentRun`).
+- **Sync logs to logcat**: `syncTrace` (`api/sync-trace.ts`) goes through the share module's
+  native log, the only channel a release build keeps. `adb logcat -s TesseractShare`, lines
+  starting `sync:`. Read it before guessing at a sync bug.
+- **One walk at a time** (`createSharedWalk`): a request arriving during a walk joins it, and
+  there is one `Zeroconf` for the app. mDNS needs `CHANGE_WIFI_MULTICAST_STATE` (manifest and
+  `app.config.ts`, `scripts/lib/zeroconf-permission.test.ts`); without it the scan never ran.
 - **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
   on both sides of a 7 dp gap put one dot's target over the other's centre.
 - **A list of media never prepares players up front**, and since v0.31.9 **never owns one**:

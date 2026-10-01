@@ -1,5 +1,5 @@
 import { File, UploadType, type UploadResult } from 'expo-file-system';
-import Zeroconf from 'react-native-zeroconf';
+import Zeroconf, { type ZeroconfService } from 'react-native-zeroconf';
 import type {
   AddTagRequest,
   Attachment,
@@ -39,6 +39,7 @@ import {
 } from '@/lib/pairing-store';
 import {
   createRecoveryEdge,
+  createSharedWalk,
   DesktopUnreachableError,
   pairingKey,
   PAGE_TIMEOUT_MS,
@@ -54,6 +55,8 @@ import {
   type ProbeResult,
 } from '@/lib/pairing-payload';
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
+
+import { msSince, syncTrace } from './sync-trace';
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
@@ -239,28 +242,55 @@ export async function pushTranscriptionMode(): Promise<void> {
   }
 }
 
-/** D5: mDNS rediscovery by `vaultId` — the LAN-IP-changed fallback. 5s scan window. */
+/**
+ * v0.31.14: one `Zeroconf` for the app. Its native side is one object anyway, and every
+ * `new Zeroconf()` adds 7 `DeviceEventEmitter` listeners that `removeAllListeners`
+ * never removes (that only clears the instance's own events): one walk per request,
+ * all day, piled them up. The `error` listener keeps a native error event from
+ * becoming an unhandled `'error'` emit.
+ */
+let zeroconf: Zeroconf | null = null;
+function getZeroconf(): Zeroconf {
+  if (!zeroconf) {
+    zeroconf = new Zeroconf();
+    zeroconf.on('error', () => {});
+  }
+  return zeroconf;
+}
+
+/** D5: mDNS rediscovery by `vaultId` — the LAN-IP-changed fallback. 5s scan window.
+ *  Only ever one at a time: it runs inside the walk, and walks are shared (v0.31.14). */
 function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const z = new Zeroconf();
+    const z = getZeroconf();
     let done = false;
-    const finish = (addr: string | null) => {
-      if (done) return;
-      done = true;
-      z.stop();
-      z.removeAllListeners();
-      resolve(addr);
+    const onResolved = (service: ZeroconfService) => {
+      if (service.txt?.vaultId === vaultId && service.addresses.length > 0) {
+        finish(service.addresses[0] ?? null);
+      }
     };
     const timer = setTimeout(() => finish(null), 5000);
-    z.on('resolved', (service) => {
-      if (service.txt?.vaultId === vaultId && service.addresses.length > 0) {
-        clearTimeout(timer);
-        finish(service.addresses[0]);
+    function finish(addr: string | null) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      z.removeListener('resolved', onResolved);
+      // Never let the native side keep this promise from settling.
+      try {
+        z.stop();
+      } catch {
+        // the scan is over either way
       }
-    });
-    // Desktop advertises `_tesseract._tcp.local.` (pairing::start_mdns) — the
-    // library's `scan` takes the bare type, no leading underscore (README convention).
-    z.scan('tesseract', 'tcp', 'local.');
+      resolve(addr);
+    }
+    z.on('resolved', onResolved);
+    try {
+      // Desktop advertises `_tesseract._tcp.local.` (pairing::start_mdns) — the
+      // library's `scan` takes the bare type, no leading underscore (README convention).
+      z.scan('tesseract', 'tcp', 'local.');
+    } catch {
+      finish(null);
+    }
   });
 }
 
@@ -271,8 +301,13 @@ function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
  * connection, so D6's refusal costs no extra round trip. It is re-read whenever the
  * cache is dropped, which is every transport change — so flipping the switch on the
  * desktop takes effect on the phone's next resolution rather than on a restart. */
-let cached: { base: string; token: string; vaultId: string; lanFallbackEnabled: boolean } | null =
-  null;
+interface Route {
+  base: string;
+  token: string;
+  vaultId: string;
+  lanFallbackEnabled: boolean;
+}
+let cached: Route | null = null;
 
 async function resolveBaseUrl(): Promise<{
   base: string;
@@ -287,7 +322,28 @@ async function resolveBaseUrl(): Promise<{
   // or every request in an offline sync run walks again: ~90 s of "Syncing…" per run.
   const key = pairingKey(pairing);
   if (stillUnreachable(unreachable, key, Date.now())) throw new DesktopUnreachableError();
+  // v0.31.14: a request arriving during a walk waits for it instead of starting its own.
+  return sharedWalk(key, () => walkTransports(pairing, key));
+}
 
+type StoredPairing = NonNullable<Awaited<ReturnType<typeof loadPairing>>>;
+
+const sharedWalk = createSharedWalk<Route>();
+
+async function walkTransports(pairing: StoredPairing, key: string): Promise<Route> {
+  const started = Date.now();
+  syncTrace('walk start');
+  try {
+    const route = await walkOnce(pairing, key);
+    syncTrace(`walk found ${route.base} after ${msSince(started)}`);
+    return route;
+  } catch (e) {
+    syncTrace(`walk failed after ${msSince(started)}: ${String(e)}`);
+    throw e;
+  }
+}
+
+async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
   // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
   // desktop was found; it rejected us. Continuing to the next address would spend
   // three timeouts to reach the same answer and then report the wrong one.
@@ -343,7 +399,7 @@ export function onDesktopReachableAgain(listener: () => void): () => void {
   };
 }
 
-function found(route: NonNullable<typeof cached>): NonNullable<typeof cached> {
+function found(route: Route): Route {
   unreachable = null;
   cached = route;
   if (recovery.found()) {
@@ -369,6 +425,7 @@ export async function checkCachedRoute(): Promise<void> {
   const route = cached;
   if (!route) return;
   const probe = await probeHealth(route.base, route.token, route.vaultId, ROUTE_CHECK_TIMEOUT_MS);
+  if (probe.result !== 'ok') syncTrace(`cached route ${route.base} ${probe.result}, dropped`);
   if (probe.result !== 'ok' && cached === route) cached = null;
 }
 
@@ -417,6 +474,7 @@ async function request<T>(
   const controller = timeoutMs === null ? null : new AbortController();
   const timer = controller === null ? null : setTimeout(() => controller.abort(), timeoutMs ?? 0);
   let res: Response;
+  const sentAt = Date.now();
   try {
     res = await fetch(`${base}${path}`, {
       method: init?.method ?? 'GET',
@@ -427,6 +485,10 @@ async function request<T>(
       signal: init?.signal ?? controller?.signal,
     });
   } catch (e) {
+    // v0.31.14: the command channel's own cancel is routine; everything else is traced.
+    if (!init?.signal?.aborted) {
+      syncTrace(`${init?.method ?? 'GET'} ${path.split('?')[0]} no answer after ${msSince(sentAt)}: ${String(e)}`);
+    }
     // v0.27: an abort we asked for is not evidence of anything. The command channel
     // cancels its parked request on every background transition, and treating that as
     // a transport change would drop the resolved base URL — and so buy a fresh
@@ -492,6 +554,8 @@ async function uploadAttachment(
   objectId: string,
   localPath: string,
   mimeType: string | null,
+  /** v0.31.14: called once the route is found, as the bytes start to go. */
+  onTransferStart?: () => void,
 ): Promise<Attachment> {
   const { base, token, vaultId } = await resolveBaseUrl();
   const file = new File(localPath);
@@ -500,15 +564,20 @@ async function uploadAttachment(
   if (!file.exists) throw new Error('the file is no longer on this phone');
   const { url, headers } = attachmentUploadRequest(base, token, { id, objectId, mimeType });
   let answer: UploadResult;
+  const sentAt = Date.now();
+  syncTrace(`upload ${id} start (${file.size ?? '?'} bytes)`);
+  onTransferStart?.();
   try {
     answer = await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
   } catch (e) {
+    syncTrace(`upload ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     // No answer, or the connection broke part-way. A desktop that refuses the token
     // can also end here: it answers 401 and closes while the file is still being
     // written. The walk this forces asks `/health` and unpairs then.
     cached = null;
     throw e;
   }
+  syncTrace(`upload ${id} answered ${answer.status} after ${msSince(sentAt)}`);
   const outcome = uploadOutcome(answer, vaultId);
   switch (outcome.kind) {
     case 'ok':
@@ -536,9 +605,11 @@ async function uploadAttachment(
 async function downloadAttachment(id: string, dest: File): Promise<void> {
   const { base, token } = await resolveBaseUrl();
   const { url, headers } = attachmentDownloadRequest(base, token, id);
+  const sentAt = Date.now();
   try {
     await File.downloadFileAsync(url, dest, { headers, idempotent: true });
   } catch (e) {
+    syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     const failure = downloadFailure(e);
     if (failure.kind === 'error') throw new ApiError(failure.status, 'the desktop did not send the file');
     cached = null;

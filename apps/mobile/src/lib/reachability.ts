@@ -75,6 +75,28 @@ export function requestTimeoutMs(init?: {
 }
 
 /**
+ * v0.31.14: one walk of the transports at a time. Before, every request that arrived
+ * while a walk was running started its own (the Stream's 4 s media query asks once
+ * per photo or memo, all at once), each with its own probe and its own mDNS scan, and
+ * the scans share one native module, so one walk's `stop()` ended another's scan.
+ * A caller that arrives during a walk for the same pairing now waits for that walk's
+ * answer. A walk for another pairing (a re-pair mid-walk) starts fresh.
+ */
+export function createSharedWalk<T>(): (key: string, start: () => Promise<T>) => Promise<T> {
+  let current: { key: string; walk: Promise<T> } | null = null;
+  return (key, start) => {
+    if (current && current.key === key) return current.walk;
+    const entry = { key, walk: start() };
+    current = entry;
+    const clear = () => {
+      if (current === entry) current = null;
+    };
+    entry.walk.then(clear, clear);
+    return entry.walk;
+  };
+}
+
+/**
  * v0.31.8: "the desktop is back" as an edge, so a sync can start the moment any request
  * (usually the command channel's 15 s reconnect) finds it, instead of up to 60 s later on
  * the interval. `failed()` after a walk found nothing; `found()` after one succeeded

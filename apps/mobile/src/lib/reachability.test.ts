@@ -1,5 +1,6 @@
 import {
   createRecoveryEdge,
+  createSharedWalk,
   DesktopUnreachableError,
   isDesktopUnreachable,
   PAGE_TIMEOUT_MS,
@@ -79,5 +80,57 @@ describe('v0_31_8 the desktop coming back starts a sync', () => {
     edge.failed();
     expect(edge.found()).toBe(true);
     expect(edge.found()).toBe(false); // every later request is not "back again"
+  });
+});
+
+describe('v0_31_14 one walk at a time', () => {
+  it('v0_31_14 callers during a walk share it, and the next one starts fresh', async () => {
+    // The Stream's 4 s media query asked once per photo or memo, all at once, and each
+    // started its own probe and its own mDNS scan on the one native module.
+    const shared = createSharedWalk<string>();
+    let started = 0;
+    let finish: (v: string) => void = () => {};
+    const start = () => {
+      started += 1;
+      return new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    };
+    const a = shared(key, start);
+    const b = shared(key, start);
+    expect(started).toBe(1);
+    finish('route');
+    await expect(a).resolves.toBe('route');
+    await expect(b).resolves.toBe('route');
+    void shared(key, start);
+    expect(started).toBe(2);
+  });
+
+  it('v0_31_14 a failed walk is shared too, and is not kept', async () => {
+    const shared = createSharedWalk<string>();
+    let started = 0;
+    const start = () => {
+      started += 1;
+      return Promise.reject(new DesktopUnreachableError());
+    };
+    const a = shared(key, start);
+    const b = shared(key, start);
+    await expect(a).rejects.toBeInstanceOf(DesktopUnreachableError);
+    await expect(b).rejects.toBeInstanceOf(DesktopUnreachableError);
+    expect(started).toBe(1);
+    await shared(key, start).catch(() => {});
+    expect(started).toBe(2);
+  });
+
+  it('v0_31_14 a walk for another pairing never answers this one', () => {
+    const shared = createSharedWalk<string>();
+    let started = 0;
+    const start = () => {
+      started += 1;
+      return new Promise<string>(() => {});
+    };
+    void shared(key, start);
+    void shared(pairingKey({ ...pairing, vaultId: 'v2' }), start);
+    expect(started).toBe(2);
   });
 });

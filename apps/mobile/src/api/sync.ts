@@ -19,8 +19,15 @@ import {
 import { laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { desktopKeptItsTranscript, pushedTranscriptBy } from '../lib/transcription-mode';
 import { isDesktopUnreachable } from '../lib/reachability';
+import {
+  SYNC_WATCH_INTERVAL_MS,
+  SyncStalledError,
+  syncStalled,
+  type SyncProgress,
+} from '../lib/sync-watchdog';
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
+import { msSince, syncTrace } from './sync-trace';
 
 const CURSOR_KEY = 'tesseract.syncCursor';
 const LAST_SYNC_AT_KEY = 'tesseract.lastSyncAt';
@@ -125,19 +132,94 @@ function emitSyncActivity(): void {
   });
 }
 
+// v0.31.14: which run is current, and how far it got. A run the watch gave up on keeps
+// going in the background (nothing can cancel an await from outside), so everything it
+// would write about itself checks it is still current first: the cursor, Last error.
+let runGeneration = 0;
+let progress: SyncProgress = { at: 0, step: 'idle', transferring: false };
+
+function isCurrentRun(gen: number): boolean {
+  return gen === runGeneration;
+}
+
+/** Marks a step of run `gen`: the watch's evidence that the run is moving, and a trace
+ *  line. `transferring` exempts a file transfer from the watch. */
+function mark(gen: number, step: string, transferring = false): void {
+  if (!isCurrentRun(gen)) return;
+  progress = { at: Date.now(), step, transferring };
+  syncTrace(`run ${gen}: ${step}`);
+}
+
 export function runSync(): Promise<SyncResult> {
   if (inFlight) return inFlight;
-  inFlight = runSyncRecorded().finally(() => {
-    inFlight = null;
+  const gen = ++runGeneration;
+  const startedAt = Date.now();
+  mark(gen, 'start');
+  const run = watchForStall(gen, runSyncRecorded(gen)).then(
+    (result) => {
+      syncTrace(`run ${gen} done after ${msSince(startedAt)}: ${result.errors[0] ?? 'ok'}`);
+      return result;
+    },
+    (e: unknown) => {
+      syncTrace(`run ${gen} failed after ${msSince(startedAt)}: ${String(e)}`);
+      throw e;
+    },
+  );
+  const current = run.finally(() => {
+    if (inFlight === current) inFlight = null;
     emitSyncActivity();
   });
+  inFlight = current;
   emitSyncActivity();
-  return inFlight;
+  return current;
+}
+
+/**
+ * v0.31.14: the run, or a `SyncStalledError` once it has marked no step for
+ * `SYNC_STALL_MS` outside a file transfer. Either way the slot frees, so the next
+ * trigger starts a fresh run instead of joining one that may never end (2026-10-01:
+ * 4+ minutes of "Syncing…", and Disconnect's "Sync first" waited on it the whole time).
+ */
+function watchForStall(gen: number, run: Promise<SyncResult>): Promise<SyncResult> {
+  return new Promise<SyncResult>((resolve, reject) => {
+    const watch = setInterval(() => {
+      if (!syncStalled(progress, Date.now())) return;
+      clearInterval(watch);
+      const stalled = new SyncStalledError(progress.step);
+      syncTrace(`run ${gen}: ${stalled.message}`);
+      // The abandoned run may still finish; nothing it writes about itself counts now.
+      runGeneration += 1;
+      void recordAbandoned(String(stalled));
+      reject(stalled);
+    }, SYNC_WATCH_INTERVAL_MS);
+    run.then(
+      (result) => {
+        clearInterval(watch);
+        resolve(result);
+      },
+      (e: unknown) => {
+        clearInterval(watch);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Last error for a run the watch gave up on: the header must not keep reading the run
+ *  before it. Best effort, like every other status write. */
+async function recordAbandoned(status: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
+    await setMeta(db, LAST_SYNC_STATUS_KEY, status);
+  } catch {
+    // the trace line above still says it
+  }
 }
 
 /** Record every attempt's outcome — a thrown transport error (desktop
  * unreachable) is an outcome too, not just a rejection to swallow. */
-async function runSyncRecorded(): Promise<SyncResult> {
+async function runSyncRecorded(gen: number): Promise<SyncResult> {
   const db = await getDb();
   // 2026-07-31: the errors array is owned here, not inside `runSyncInner`, so a
   // throw further down still reports what was already caught-and-continued above
@@ -151,24 +233,30 @@ async function runSyncRecorded(): Promise<SyncResult> {
   // v0.31.8 (B): before anything leans on the cached address, make sure it still
   // answers. Without this the report below went to an address that died with airplane
   // mode and waited on it.
+  mark(gen, 'check cached route');
   await checkCachedRoute();
   // v0.27: say that a run has begun. This is the only way the desktop can ever show
   // "syncing right now" — it is not on this wire until the phone puts it there, and a
   // report sent only at the end could never tell an in-flight run from a finished one.
   // Deliberately NOT written to `sync_meta`: the phone has `isSyncing` for its own dot
   // and must not persist a status that a crash would leave behind.
+  mark(gen, 'report running');
   await reportSyncOutcome(SYNC_STATUS_RUNNING);
   try {
-    const result = await runSyncInner(errors);
+    const result = await runSyncInner(gen, errors);
     const status = result.errors[0] ?? 'ok';
+    // v0.31.14: a run the watch gave up on says nothing about itself any more.
+    if (!isCurrentRun(gen)) return result;
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     await setMeta(db, LAST_SYNC_STATUS_KEY, status);
     // v0.27 (ADR-0042): the same sentence the phone's own dot reads, sent on to the
     // desktop so its Inbox pill can stop guessing. After the local write, never
     // before — the phone's account of itself must survive a desktop that is gone.
+    mark(gen, 'report outcome');
     await reportSyncOutcome(status);
     return result;
   } catch (e) {
+    if (!isCurrentRun(gen)) throw e;
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
     const status = `${String(e)}${swallowed}`;
@@ -177,7 +265,10 @@ async function runSyncRecorded(): Promise<SyncResult> {
     // conflict, a bad row, a full disk — where the desktop is right there and has no
     // other way to learn what went wrong. v0.31.8: not when the run ended because no
     // desktop could be found; that report could only fail, and could walk again to do it.
-    if (!isDesktopUnreachable(e)) await reportSyncOutcome(status);
+    if (!isDesktopUnreachable(e)) {
+      mark(gen, 'report failure');
+      await reportSyncOutcome(status);
+    }
     throw e;
   }
 }
@@ -208,14 +299,17 @@ async function runSyncRecorded(): Promise<SyncResult> {
  *     server-side rule).
  * A failed push retries next cycle (its `needs_push` flag is simply still set).
  */
-async function runSyncInner(errors: string[]): Promise<SyncResult> {
+async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> {
   const db = await getDb();
   let pushed = 0;
 
   // 1. Push.
   const pending = await listPendingPush(db);
   const keptByDesktop: TesseractObject[] = [];
+  let pushNo = 0;
   for (const obj of pending) {
+    pushNo += 1;
+    mark(gen, `push ${pushNo}/${pending.length}`);
     try {
       const incoming: IncomingObject = {
         id: obj.id,
@@ -281,12 +375,18 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   // server-side (the attachment's `objectId` must already be there).
   let attachmentsPushed = 0;
   const pendingAttachments = await listPendingAttachmentPush(db);
+  let uploadNo = 0;
   for (const att of pendingAttachments) {
+    uploadNo += 1;
     if (!att.localPath) continue;
+    // The route is found before the transfer starts; only the transfer is exempt.
+    mark(gen, `upload ${uploadNo}/${pendingAttachments.length}`);
     try {
       // v0.31.12: by path, never by bytes. Reading the file to send it put a 150 MB
       // video in the app's 256 MB heap and every run ended in OutOfMemoryError.
-      const uploaded = await api.putAttachment(att.id, att.objectId, att.localPath, att.mimeType);
+      const uploaded = await api.putAttachment(att.id, att.objectId, att.localPath, att.mimeType, () =>
+        mark(gen, `uploading ${uploadNo}/${pendingAttachments.length}`, true),
+      );
       await clearAttachmentNeedsPush(db, att.id, uploaded.filePath);
       attachmentsPushed += 1;
     } catch (e) {
@@ -297,6 +397,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
 
   // 3. Tag vocabulary + Collections — MUST run before step 4's object pull (see
   // the doc comment above; this ordering is the FK-crash fix, docs/records/KNOWN_ISSUES.md §v0.15).
+  mark(gen, 'tags');
   try {
     const tags = await api.listTags();
     await replaceTags(db, tags);
@@ -304,6 +405,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
     if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D)
     errors.push(`tags: ${String(e)}`);
   }
+  mark(gen, 'collections');
   try {
     const collections = await api.listCollections();
     await replaceCollections(db, collections);
@@ -341,7 +443,8 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   let sinceId = '';
   let pulled = 0;
   let serverTime = cursor;
-  for (;;) {
+  for (let pageNo = 1; ; pageNo++) {
+    mark(gen, `pull page ${pageNo}`);
     const pageSince = since;
     const page = await api.listObjectsSince(since, sinceId);
     for (const obj of page.objects) {
@@ -361,6 +464,7 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
   // once `hardDeleteObject` has run (desktop's tombstone carries only the id and the
   // purge time). It writes nothing for an Object this phone never held or that never
   // came from the Stream, so no branch is needed here.
+  mark(gen, 'tombstones');
   const tombstones = await api.listTombstonesSince(cursor);
   for (const t of tombstones) {
     await recordStreamTombstone(db, t.objectId, t.purgedAt);
@@ -368,7 +472,9 @@ async function runSyncInner(errors: string[]): Promise<SyncResult> {
     await hardDeleteObject(db, t.objectId);
   }
 
-  // 6. Commit the cursor last, after everything above succeeded.
+  // 6. Commit the cursor last, after everything above succeeded. v0.31.14: not by a run
+  // the watch gave up on; a newer run may already have moved it further.
+  if (!isCurrentRun(gen)) return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };
   await setCursor(db, serverTime);
   await setRepullFrom(db, repullFrom);
 

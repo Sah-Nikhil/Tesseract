@@ -15,6 +15,7 @@ declare module 'react-native-zeroconf' {
   export default class Zeroconf {
     on(event: 'start' | 'stop' | 'error' | 'found' | 'resolved' | 'remove' | 'update', cb: (arg?: unknown) => void): void;
     on(event: 'resolved', cb: (service: ZeroconfService) => void): void;
+    removeListener(event: 'resolved', cb: (service: ZeroconfService) => void): void;
     removeAllListeners(event?: string): void;
     scan(type?: string, protocol?: string, domain?: string): void;
     stop(): void;
