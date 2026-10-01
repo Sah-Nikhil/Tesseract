@@ -2746,3 +2746,27 @@ the app; `CHANGE_WIFI_MULTICAST_STATE` declared so mDNS can scan. Plan:
       address is wrong finds it again (optional: needs the fallback on).
 - [ ] **Transfers are untouched.** Share the 150 MB test video: it reaches the desktop whole
       (byte count), with no "sync stopped" while it uploads.
+
+## v0.31.15 — Disconnect warns; another Vault asks first (mobile)
+
+**What changed:** Settings → Disconnect lists what is running (a sync, a transcription, a file
+coming down) and says "Disconnect anyway"; pairing with a Vault the phone's notes didn't come
+from asks first (ADR-0051). Plan: `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`.
+Needs a test APK built from this branch.
+
+- [ ] **A sync in progress is named.** Share the 150 MB test video, then Settings → Disconnect at
+      once: the warning box says "Syncing with your desktop"; Cancel keeps the pairing; Disconnect
+      anyway disconnects, and the video is still on the phone.
+- [ ] **A transcription is named.** Record a ~20 s memo, then Disconnect while its queue row says
+      transcribing: "Transcribing a voice memo"; after Disconnect anyway the memo still gets its
+      transcript on the phone.
+- [ ] **Nothing running, nothing changed.** The sheet reads as before, with "Disconnect".
+- [ ] **The same Vault never asks.** Disconnect, re-pair the test desktop: no question, every
+      note still there.
+- [ ] **Another Vault asks before the code is claimed.** With notes on the phone (one of them
+      unsent: capture with the desktop off), scan a code from a different Vault: "A different
+      Vault", the counts, "Bring the 1 unsent" / "Start fresh" / Cancel. Cancel: back to scanning,
+      and the same code still pairs.
+- [ ] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
+      of its history; the unsent note reached the new desktop (and its file, if it had one).
+- [ ] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.

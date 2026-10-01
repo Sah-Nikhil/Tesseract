@@ -5411,3 +5411,22 @@ bugs too)"). The 4-minute hang's cause is still unknown; this ends any such run 
 
 **Tests: 10 new** (7 jest, 3 bun), each proven red by breaking the code it covers.
 **Suite: 1328** (544 cargo / 276 bun / 508 jest), all passing.
+
+## v0.31.15 — Disconnect warns about work in progress; another Vault asks first (2026-10-01, both apps)
+
+**Built; phone and desktop checks pending.** Plan: `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`;
+ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
+
+- [x] **The phone's Disconnect warns** while a sync, a transcription or a file download runs, and
+      its button reads "Disconnect anyway" (`lib/disconnect-guard.ts`).
+- [x] **The desktop's Disconnect warns** when the phone's last report says it is syncing (under
+      2 minutes old) or has items waiting (`lib/disconnect-warning.ts`); Wait / Disconnect anyway.
+- [x] **The phone records its notes' Vault** (`sync_meta` `tesseract.dataVaultId`) and adopts it
+      on the next sync if it never had one.
+- [x] **Pairing with another Vault asks first**, before the code is claimed: bring the unsent
+      captures, or start fresh, or cancel (`lib/vault-switch.ts`, `db/vaultSwitchSql.ts`).
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.15) and the desktop (`user_test.md`
+      § v0.31.15).
+
+**Tests: 22 new** (7 jest, 15 bun) plus 2 Playwright specs, each proven red.
+**Suite: 1350** (544 cargo / 291 bun / 515 jest), all passing.

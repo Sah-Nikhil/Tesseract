@@ -64,6 +64,15 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   goes through the store's `publish`.
 - **When testing that a screen has gone away, check what should be there instead.** A blank
   screen passes "gone".
+- **The phone's notes know their Vault** (v0.31.15, ADR-0051): `sync_meta`
+  `tesseract.dataVaultId`, in the database because the pairing is forgotten on Disconnect.
+  A code for another Vault, with notes on the phone, is asked about on the pairing screen
+  *before* `POST /pair`; the phone is emptied only *after* the desktop approved and *before*
+  `savePairing` (which starts a sync). The statements are `db/vaultSwitchSql.ts`, run against
+  the real schema in `scripts/lib/vault-switch-sql.test.ts`; change them there first.
+- **Disconnect warns while the phone works** (v0.31.15): the sheet reads `isSyncing`,
+  `isPipelineRunning` and `downloadsInFlight` when it opens (`lib/disconnect-guard.ts`). A new
+  kind of background work that Disconnect would cut off belongs in that list.
 - **A pull must always be able to move its cursor forward.** `INSERT OR IGNORE` does *not*
   ignore foreign-key errors, so one bad tag once wedged sync forever. Anything the pull
   writes must cope with tags or Collections it doesn't have yet.

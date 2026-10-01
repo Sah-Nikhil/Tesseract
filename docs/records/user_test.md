@@ -3392,3 +3392,19 @@ bug found is in `KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
   appears twice in Recent searches. § v0.8.5's "back-date, relaunch → purged" no longer holds
   (the purge is a daily job). Not run: seeded-topic Sync quality (v0.4/v0.5/v0.7), the API
   smoke test, backup, moving the AI folder, the theme passes.
+
+## v0.31.15 — Disconnect on a phone that is working warns first (desktop)
+
+**What changed:** Settings → Phone sync → Disconnect on a device row reads the phone's last report:
+syncing (under 2 minutes old) gives "This phone is syncing right now…" with Wait / Disconnect
+anyway; items waiting gives "This phone still has N items waiting to upload…" with Cancel /
+Disconnect anyway; otherwise the old confirm. Plan:
+`docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`.
+
+- [ ] **Mid-sync.** While the paired phone uploads the 150 MB test video, press Disconnect: the
+      syncing text, Wait focused; Wait keeps the phone paired.
+- [ ] **Items waiting.** Phone offline with a capture waiting, its last report counting it: the
+      count, Cancel / Disconnect anyway.
+- [ ] **Neither.** An idle phone: "Disconnect “name”?" with Cancel / Disconnect, as before.
+- [ ] **A stale "syncing".** Swipe the phone's app away mid-sync: after 2 minutes the dialog no
+      longer says it is syncing (it may still count items waiting).
