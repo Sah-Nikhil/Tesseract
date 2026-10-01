@@ -27,6 +27,8 @@ import {
 } from '../lib/sync-watchdog';
 import { deleteCachedAttachmentFiles } from './attachments';
 import { reportSyncOutcome } from './sync-report';
+import { adoptDataVaultIfUnset } from '../db/vault-switch';
+import { loadPairing } from '../lib/pairing-store';
 import { msSince, syncTrace } from './sync-trace';
 
 const CURSOR_KEY = 'tesseract.syncCursor';
@@ -224,6 +226,10 @@ async function recordAbandoned(status: string): Promise<void> {
  * unreachable) is an outcome too, not just a rejection to swallow. */
 async function runSyncRecorded(gen: number): Promise<SyncResult> {
   const db = await getDb();
+  // v0.31.15 (ADR-0051): a phone paired before the notes' Vault was recorded learns it
+  // here, so a later pairing with another Vault knows to ask.
+  const pairing = await loadPairing();
+  if (pairing) await adoptDataVaultIfUnset(pairing.vaultId, db).catch(() => {});
   // 2026-07-31: the errors array is owned here, not inside `runSyncInner`, so a
   // throw further down still reports what was already caught-and-continued above
   // it. Steps 1-3 swallow their failures by design (a failed push retries next

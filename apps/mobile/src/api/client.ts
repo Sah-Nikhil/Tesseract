@@ -55,6 +55,7 @@ import {
   type ProbeResult,
 } from '@/lib/pairing-payload';
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
+import { followVaultIdChange } from '@/db/vault-switch';
 
 import { msSince, syncTrace } from './sync-trace';
 
@@ -132,7 +133,11 @@ async function probeHealth(
     // its id was re-minted since. Adopt the new id, so a later genuine revocation is
     // not mistaken for "another Vault answered".
     const vaultId = body?.vaultId || pairedVaultId;
-    if (vaultId !== pairedVaultId) await updateVaultId(vaultId);
+    if (vaultId !== pairedVaultId) {
+      await updateVaultId(vaultId);
+      // v0.31.15: the phone's notes belong to the same Vault under its new id.
+      await followVaultIdChange(pairedVaultId, vaultId).catch(() => {});
+    }
     // v0.30.3: a phone paired before the desktop sent its name learns it here.
     if (body?.desktopName) await updateDesktopName(body.desktopName);
     // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
