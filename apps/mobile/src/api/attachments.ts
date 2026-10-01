@@ -3,11 +3,13 @@ import type { DB } from '@op-engineering/op-sqlite';
 
 import { api } from './client';
 import { listAttachmentsForObject } from '../db/queries';
+import { createLimiter } from '../lib/limiter';
 
 const ATTACHMENTS_DIR = new Directory(Paths.document, 'attachments');
 
 /** Attachment id to its download in flight (v0.31.12, see `ensureAttachmentDownloaded`). */
 const downloads = new Map<string, Promise<string | null>>();
+const downloadTurn = createLimiter(2);
 
 /** v0.31.15: how many files are coming down from the desktop right now, for
  *  Disconnect's warning. */
@@ -62,7 +64,9 @@ export async function ensureAttachmentDownloaded(db: DB, objectId: string): Prom
   // first, and a failure of either would delete what the other is still writing.
   const running = downloads.get(primary.id);
   if (running) return running;
-  const download = downloadToDisk(db, primary.id, primary.mimeType).finally(() => {
+  // v0.31.15: two at a time (`lib/limiter.ts`). A fresh pull asks for every photo and
+  // memo on screen at once, and on a slow link none of them finished.
+  const download = downloadTurn(() => downloadToDisk(db, primary.id, primary.mimeType)).finally(() => {
     downloads.delete(primary.id);
   });
   downloads.set(primary.id, download);

@@ -612,7 +612,15 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
   const { url, headers } = attachmentDownloadRequest(base, token, id);
   const sentAt = Date.now();
   try {
-    await File.downloadFileAsync(url, dest, { headers, idempotent: true });
+    // v0.31.15: the `signal` is here for where the bytes are copied, not to cancel. With
+    // no signal (and no progress callback) expo-file-system 56 copies the response body
+    // on `expo.modules.AsyncFunctionQueue`, the ONE thread every Expo async call shares
+    // (`FileSystemDownload.kt`: `input.copyTo(output)` outside `Dispatchers.IO`). A slow
+    // download then held SecureStore, file moves and the rest of the app's native calls:
+    // a sync sat 42 s on `loadPairing` behind photo downloads on 2026-10-01. With a
+    // signal the copy runs on `Dispatchers.IO` (`streamWithProgress`).
+    await File.downloadFileAsync(url, dest, { headers, idempotent: true, signal: new AbortController().signal });
+    syncTrace(`download ${id} done after ${msSince(sentAt)}`);
   } catch (e) {
     syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     const failure = downloadFailure(e);

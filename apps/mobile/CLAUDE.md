@@ -226,6 +226,12 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   takes a path and `api.downloadAttachment` a destination (`File.upload` /
   `File.downloadFileAsync`, which copy between disk and socket in native code); `request`
   has no raw-body option. The decisions are the pure `lib/attachment-transfer.ts`.
+- **Expo async calls share one native thread** (`expo.modules.AsyncFunctionQueue`). Anything
+  that blocks on it blocks SecureStore, file moves and every other Expo call. expo-file-system
+  56's `File.downloadFileAsync` copies the body *on that thread* unless it is given a `signal`
+  or `onProgress`; `api.downloadAttachment` passes a `signal` for that reason (v0.31.15: a
+  sync waited 42 s on `loadPairing` behind photo downloads). Downloads run two at a time
+  (`lib/limiter.ts`).
 - **A run checks the cached address first** (`checkCachedRoute`, 3 s) and **ends at the first
   `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
 - **A sync step marks its progress** (`mark(gen, step)` in `api/sync.ts`, v0.31.14). A run with

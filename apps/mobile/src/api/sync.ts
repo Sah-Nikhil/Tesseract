@@ -228,6 +228,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
   const db = await getDb();
   // v0.31.15 (ADR-0051): a phone paired before the notes' Vault was recorded learns it
   // here, so a later pairing with another Vault knows to ask.
+  mark(gen, 'load pairing');
   const pairing = await loadPairing();
   if (pairing) await adoptDataVaultIfUnset(pairing.vaultId, db).catch(() => {});
   // 2026-07-31: the errors array is owned here, not inside `runSyncInner`, so a
