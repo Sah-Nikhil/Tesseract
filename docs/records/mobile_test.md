@@ -2732,20 +2732,31 @@ with "sync stopped: no progress for 90 s (at <step>)"; Disconnect's Sync first w
 the app; `CHANGE_WIFI_MULTICAST_STATE` declared so mDNS can scan. Plan:
 `docs/plans/v0.31.14-sync-cannot-hang.md`. Needs a test APK built from this branch.
 
-- [ ] **Offline fails fast, with one walk at a time.** Quit the test desktop, capture a note:
+- [x] **Offline fails fast, with one walk at a time.** Quit the test desktop, capture a note:
       "Sync failed" within ~15 s; the trace shows `walk start` / `walk failed` about once per
       10 s, not a burst per photo or memo on screen.
+      *Run 1, 2026-10-01 18:43 (by Claude over ADB; test APK built 18:40 from 2388b4b, carrying
+      v0.31.14 and v0.31.15): desktop quit 18:43:39, note sent 18:43:56, "Sync failed" by 18:44:05.
+      Trace: `run 2 failed after 90 ms: Error: desktop unreachable …` (held by the walk before
+      it), then one `walk start` / `walk failed after 8016 ms` about every 20 s, never two at once.*
 - [ ] **The 2026-10-01 hang can't last.** Re-pair, quit the desktop, capture a note at once.
       If "Syncing…" lasts: it ends within ~95 s with "sync stopped: … (at <step>)" in Last
       error, and the trace names the step (record it: that is the bug). If it fails fast,
       record that too.
 - [ ] **Sync first comes back.** Desktop off, a note waiting, Settings → Disconnect → Sync first:
       back on the sheet within 30 s, still naming the unsent change.
-- [ ] **mDNS works.** During an offline walk logcat has no "MulticastLock under-locked". With
+      *Run 1, 19:25: back on the sheet within 11 s ("1 change hasn't reached the desktop yet…");
+      the trace shows that run waited on one 8 s walk and failed.*
+- [x] **mDNS works.** During an offline walk logcat has no "MulticastLock under-locked". With
       the desktop on the same Wi-Fi and its local-network fallback on, a phone whose stored LAN
       address is wrong finds it again (optional: needs the fallback on).
+      *Run 1: none in the whole log across several offline walks (`CHANGE_WIFI_MULTICAST_STATE:
+      granted=true`). The optional LAN-address half was not run.*
 - [ ] **Transfers are untouched.** Share the 150 MB test video: it reaches the desktop whole
       (byte count), with no "sync stopped" while it uploads.
+      *Run 1, 19:28 (the 190 MB video, attached): `uploading 1/1` at 19:28:05, `answered 200 after
+      182869 ms` (a slow link that evening; 16 s on 2026-09-30), `run 8 done after 184261 ms: ok`.
+      Three minutes with no mark and no "sync stopped": the watch left the transfer alone.*
 
 ## v0.31.15 — Disconnect warns; another Vault asks first (mobile)
 
@@ -2757,6 +2768,9 @@ Needs a test APK built from this branch.
 - [ ] **A sync in progress is named.** Share the 150 MB test video, then Settings → Disconnect at
       once: the warning box says "Syncing with your desktop"; Cancel keeps the pairing; Disconnect
       anyway disconnects, and the video is still on the phone.
+      *Run 1, 19:28 (the 190 MB video): the sheet showed the box "Syncing with your desktop" with the
+      stop-and-keep sentence, "1 change hasn't reached the desktop yet…" and "Disconnect anyway"
+      (screenshot); Cancel kept the pairing and the upload finished. Disconnect anyway: not run.*
 - [ ] **A transcription is named.** Record a ~20 s memo, then Disconnect while its queue row says
       transcribing: "Transcribing a voice memo"; after Disconnect anyway the memo still gets its
       transcript on the phone.

@@ -5425,8 +5425,11 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
       on the next sync if it never had one.
 - [x] **Pairing with another Vault asks first**, before the code is claimed: bring the unsent
       captures, or start fresh, or cancel (`lib/vault-switch.ts`, `db/vaultSwitchSql.ts`).
+- [x] **Badges read 99+ past 99** (the user saw "508" on Insights): `formatBadgeCount` in
+      `packages/shared`, on the desktop's rail badge (the exact count is its tooltip) and the
+      phone's queue dot.
 - [ ] **Checked on the phone** (`mobile_test.md` § v0.31.15) and the desktop (`user_test.md`
       § v0.31.15).
 
-**Tests: 22 new** (7 jest, 15 bun) plus 2 Playwright specs, each proven red.
-**Suite: 1350** (544 cargo / 291 bun / 515 jest), all passing.
+**Tests: 25 new** (7 jest, 18 bun) plus 3 Playwright specs, each proven red.
+**Suite: 1353** (544 cargo / 294 bun / 515 jest), all passing.

@@ -3401,10 +3401,16 @@ anyway; items waiting gives "This phone still has N items waiting to upload…" 
 Disconnect anyway; otherwise the old confirm. Plan:
 `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`.
 
-- [ ] **Mid-sync.** While the paired phone uploads the 150 MB test video, press Disconnect: the
+- [x] **Mid-sync.** While the paired phone uploads the 150 MB test video, press Disconnect: the
       syncing text, Wait focused; Wait keeps the phone paired.
+      *Run 1, 2026-10-01 19:28 (by Claude over the test desktop's debug port, a build from
+      2388b4b): during the phone's 190 MB upload, "This phone is syncing right now. Disconnecting
+      stops it; anything it hasn't sent stays on the phone until it pairs again." with Wait
+      (focused) and Disconnect anyway; Wait closed it and the phone stayed paired.*
 - [ ] **Items waiting.** Phone offline with a capture waiting, its last report counting it: the
       count, Cancel / Disconnect anyway.
-- [ ] **Neither.** An idle phone: "Disconnect “name”?" with Cancel / Disconnect, as before.
+- [x] **Neither.** An idle phone: "Disconnect “name”?" with Cancel / Disconnect, as before.
+      *Run 1, 18:25: the older row of the same phone (left by Forget on this phone only): the
+      ordinary "It stops syncing…" confirm with Cancel focused and Disconnect.*
 - [ ] **A stale "syncing".** Swipe the phone's app away mid-sync: after 2 minutes the dialog no
       longer says it is syncing (it may still count items waiting).
