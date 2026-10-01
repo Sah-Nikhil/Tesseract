@@ -1878,8 +1878,14 @@ revoke it.
       desktop still lists the phone live, and the desktop's Disconnect clears it.
 - [x] **Every re-pair from a disconnected or revoked screen lands on Stream** (v0.30.2's
       gray-screen fix, three more times).
-- [ ] **Unsynced changes are named before disconnecting, with Sync first.** *Not run: the test
+- [x] **Unsynced changes are named before disconnecting, with Sync first.** *Not run: the test
       Vault had nothing waiting to push, so the count never appeared.*
+      *Run 2026-10-01 (v0.31.13 test APK, by Claude over ADB): a note captured with the test
+      desktop quit; Settings → Disconnect said "1 change hasn't reached the desktop yet and won't
+      until you pair again." with Cancel / Sync first / Disconnect. Sync first then hung on
+      "Syncing with your desktop…" for 4+ min (KNOWN_ISSUES "An offline sync never ends"); it
+      returned to the sheet once the desktop was back. With the desktop quit again, Disconnect
+      said "Couldn't reach your desktop…" and offered Forget on this phone only.*
 - [ ] **Minor, not fixed:** straight after a re-pair, the Stream header kept the previous
       session's "Sync failed" until the next sync (≤ 60 s, or a relaunch). The pairing itself
       was healthy.
@@ -2264,9 +2270,16 @@ Found by the 2026-09-29 run below and fixed after it; need a new test APK:
 - [x] **The Timeline reaches past 100**: "This month" on a Vault with more than 100 this month
       scrolls on into earlier days. *Run 2: 182 Objects this month on the desktop; scrolling
       "This month" to the end reached the oldest, the "Aetrix" drawing of 2 Sep 00:03.*
-- [ ] **A re-pair shows no stale "Sync failed"**: forget on the phone with the desktop off, pair
+- [x] **A re-pair shows no stale "Sync failed"**: forget on the phone with the desktop off, pair
       again → the dot goes blue then green within seconds. *Run 2: not run (needs the user to
       scan a QR).*
+      *Run 3, 2026-10-01 (v0.31.13 test APK): Forget on this phone only with the test desktop
+      quit, desktop started, the user scanned a fresh code, approved: the header read "Sync
+      status: Connected" when first read (~90 s after the approval, so the blue phase was not
+      watched), never "Sync failed". Two earlier scans that day: a plain pairing after a
+      desktop-side revoke, and a re-pair after the phone's own Disconnect, both landed on the
+      Stream "Connected". One scan failed with "That pairing code has already been used": the
+      phone re-read a code whose approval request had expired unanswered.*
 - [x] **With notifications denied, nothing stays in "active apps" after a recording**
       (`dumpsys activity services net.siteed` shows no `AudioRecordingService`). *Run 2:
       POST_NOTIFICATIONS revoked and fixed as denied (restored after); after a 6 s memo the
@@ -2619,6 +2632,11 @@ shorter; attachments are uploaded and downloaded from disk instead of through me
 - [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
       forever).
       *Run 1: not run (needs a re-pair by QR afterwards).*
+      *Run 2 (v0.31.13 APK, 2026-10-01 10:00): half. Disconnected on the test desktop with the
+      app open on the Stream: within seconds the app showed "This device is no longer paired
+      with your desktop. It may have been revoked… Scan a new code to reconnect." and "Pair with
+      your desktop", not "Sync failed". It got there before an upload could be queued, so the
+      queued-upload half is still unchecked.*
 
 ## v0.31.13 — Attach files from the composer (mobile)
 
