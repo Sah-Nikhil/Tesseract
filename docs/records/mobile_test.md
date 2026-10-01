@@ -2567,12 +2567,14 @@ shorter; attachments are uploaded and downloaded from disk instead of through me
       test desktop rebuilt from the same commit): Unfiled → long-press → Rename, field tapped: the
       field, Cancel and Save sat just above the keyboard (screenshot). Back hid the keyboard and the
       sheet dropped back into place, still open; a second Back closed it, the list still there.*
-- [ ] **The other sheets didn't move**: the sync sheet, the queue sheet, a queue row's ⋯ menu and
+- [x] **The other sheets didn't move**: the sync sheet, the queue sheet, a queue row's ⋯ menu and
       the Timeline's date filter open and close as before.
       *Run 1: the sync sheet opened and closed with Back as before. The queue sheet, the ⋯ menu and
       the date filter were not reopened on this build.*
-      *Run 2 (v0.31.13 APK): the queue sheet sat at the bottom as before and closed with Back. The ⋯
-      menu and the date filter: not reopened (stopped when the user came back to the phone).*
+      *Run 2 (v0.31.13 APK, 2026-10-01 00:11 and 09:56): the queue sheet, a queue row's ⋯ menu
+      (Move to top / Move to bottom / Retry now) and the Timeline's date filter (presets, the
+      October calendar, Apply) each sat at the bottom of the screen as before and closed with
+      one Back.*
 - [x] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
       audio").
       *Run 1: a 7.5 s memo: "transcribe · … · 7s audio (0.50× realtime) · 40 chars · 10s window".*
