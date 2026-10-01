@@ -72,6 +72,7 @@ import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirm";
+import { disconnectWarning } from "../lib/disconnect-warning";
 import { fmtSnapshot } from "../lib/backup";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -914,12 +915,18 @@ function DeviceRow({
 
   // v0.30.3: the UI verb is Disconnect; underneath it is still a revoke (CONTEXT.md
   // **Device**). It unpairs; it is not the opposite of the "· connected" beside it.
+  // v0.31.15: while the phone is mid-run, or its last report left items unsent, the
+  // confirm says so instead (`lib/disconnect-warning.ts`). Otherwise it is unchanged.
   const disconnect = async () => {
+    const warning = disconnectWarning(device, Date.now());
     if (
       !(await confirmAction({
         title: `Disconnect “${device.name}”?`,
-        description: "It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.",
-        okLabel: "Disconnect",
+        description:
+          warning?.description ??
+          "It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.",
+        okLabel: warning?.okLabel ?? "Disconnect",
+        cancelLabel: warning?.cancelLabel,
         danger: true,
       }))
     )

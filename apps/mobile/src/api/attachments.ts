@@ -9,6 +9,12 @@ const ATTACHMENTS_DIR = new Directory(Paths.document, 'attachments');
 /** Attachment id to its download in flight (v0.31.12, see `ensureAttachmentDownloaded`). */
 const downloads = new Map<string, Promise<string | null>>();
 
+/** v0.31.15: how many files are coming down from the desktop right now, for
+ *  Disconnect's warning. */
+export function downloadsInFlight(): number {
+  return downloads.size;
+}
+
 function extFromMime(mime: string | null): string {
   if (!mime) return 'bin';
   const sub = mime.split('/')[1] ?? 'bin';

@@ -1,4 +1,4 @@
-import { expect, open, rail, test, type Page } from "./fixtures";
+import { FIXED_NOW, expect, open, rail, test, type Page } from "./fixtures";
 
 /**
  * v0.30.8: "are you sure?" is drawn by the app (`components/ConfirmDialog.tsx`), not by
@@ -138,4 +138,82 @@ test("v0_30_8 a confirm opened from a Radix menu leaves the page clickable", asy
   expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).not.toBe("none");
   await rail(page, "Trash");
   await page.getByTitle("Delete permanently now").first().waitFor();
+});
+
+/**
+ * v0.31.15: Disconnect on a phone that is mid-run warns first (`lib/disconnect-warning.ts`).
+ * The fixture Pixel 8 reported a clean run 4 minutes ago, so this replaces `list_devices`
+ * with one whose last report, 20 seconds old, says it is syncing.
+ */
+async function syncingPixel(page: Page) {
+  await page.addInitScript((now) => {
+    const w = window as unknown as {
+      __tesseract_mock?: { setCommand: (c: string, h: () => unknown) => void };
+    };
+    const install = window.setInterval(() => {
+      if (!w.__tesseract_mock) return;
+      window.clearInterval(install);
+      w.__tesseract_mock.setCommand("list_devices", () => [
+        {
+          id: "dev-pixel",
+          name: "Pixel 8",
+          platform: "android",
+          tokenPrefix: "tsr_9f2c",
+          createdAt: now - 41 * 86_400_000,
+          lastSeenAt: now - 20_000,
+          revokedAt: null,
+          lastSyncAt: now - 20_000,
+          lastSyncStatus: "syncing",
+          pendingObjects: 2,
+          pendingAttachments: 1,
+          connected: true,
+        },
+      ]);
+    }, 0);
+  }, FIXED_NOW.getTime());
+}
+
+async function phoneSync(page: Page) {
+  await open(page);
+  await rail(page, "Settings");
+  await page.getByRole("button", { name: "Phone sync", exact: true }).click();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).first().waitFor();
+}
+
+test("v0_31_15 Disconnect on a syncing phone warns, and only Disconnect anyway cuts it off", async ({ page }) => {
+  await countCalls(page, ["revoke_device"]);
+  await syncingPixel(page);
+  await phoneSync(page);
+
+  const disconnect = page.getByRole("button", { name: "Disconnect", exact: true }).first();
+  await disconnect.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Disconnect “Pixel 8”?");
+  await expect(dialog).toContainText("This phone is syncing right now.");
+  // Wait holds the focus, so a stray Enter waits.
+  await expect(dialog.getByRole("button", { name: "Wait" })).toBeFocused();
+  await page.waitForTimeout(300);
+  await expect(page).toHaveScreenshot("confirm-disconnect-syncing.png");
+
+  await dialog.getByRole("button", { name: "Wait" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await calls(page, "revoke_device")).toBe(0);
+
+  await disconnect.click();
+  await dialog.getByRole("button", { name: "Disconnect anyway" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await calls(page, "revoke_device")).toBe(1);
+});
+
+test("v0_31_15 Disconnect on a phone with nothing in flight keeps the ordinary confirm", async ({ page }) => {
+  await countCalls(page, ["revoke_device"]);
+  await phoneSync(page);
+
+  await page.getByRole("button", { name: "Disconnect", exact: true }).first().click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("It stops syncing and needs a new pairing code to come back.");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await calls(page, "revoke_device")).toBe(0);
 });

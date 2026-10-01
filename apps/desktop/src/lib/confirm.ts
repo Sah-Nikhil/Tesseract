@@ -28,6 +28,9 @@ export type ConfirmRequest = {
   description?: string;
   /** Names the action: "Move to Trash", never "OK". */
   okLabel: string;
+  /** v0.31.15: the button that answers "no". Defaults to "Cancel"; "Wait" when the
+   *  honest alternative is to let something finish first. */
+  cancelLabel?: string;
   /**
    * Can't be taken back (permanent delete, disconnecting a phone). The button turns
    * red and Cancel holds the focus, so a stray Enter can't do it.
