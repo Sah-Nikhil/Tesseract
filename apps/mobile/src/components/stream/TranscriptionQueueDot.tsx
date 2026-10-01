@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
+import { formatBadgeCount } from '@tesseract/shared';
 
 import { View, Pressable } from '@/tw';
 import { Button } from '@/components/ui/button';
@@ -62,7 +63,7 @@ export function TranscriptionQueueDot() {
         className="flex-row items-center gap-1.5 px-1 py-1"
       >
         <View className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} />
-        <Text variant="caption">{total}</Text>
+        <Text variant="caption">{formatBadgeCount(total)}</Text>
       </Pressable>
 
       {/* Mounted only while open — the sheet's own header spells out why (a

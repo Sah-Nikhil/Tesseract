@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { TesseractObject } from "@tesseract/shared";
+import { formatBadgeCount } from "@tesseract/shared";
 import {
   useVaultStatus,
   usePendingInsightsCount,
@@ -541,6 +542,8 @@ export default function App() {
               seven that describes nothing, and the two counts must never add. */}
           {!!(failedJobs.data || pendingInsights.data) && (
             <span
+              // v0.31.15: past 99 the badge reads "99+"; the exact count is the tooltip.
+              title={String(failedJobs.data || pendingInsights.data)}
               style={{
                 position: "absolute",
                 top: 2,
@@ -556,7 +559,7 @@ export default function App() {
                 textAlign: "center",
               }}
             >
-              {failedJobs.data || pendingInsights.data}
+              {formatBadgeCount(failedJobs.data || pendingInsights.data || 0)}
             </span>
           )}
         </button>
