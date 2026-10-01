@@ -9,6 +9,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: config.name ?? 'Tesseract',
   slug: config.slug ?? 'tesseract-mobile',
+  android: {
+    ...config.android,
+    // v0.31.14 — mDNS rediscovery (v0.11 D5) needs a multicast lock, and acquiring one
+    // without this permission throws. react-native-zeroconf declares nothing, so its
+    // scan never started on Android and every later stop threw "MulticastLock
+    // under-locked". The committed manifest carries it too; a test keeps them equal.
+    permissions: [...(config.android?.permissions ?? []), 'android.permission.CHANGE_WIFI_MULTICAST_STATE'],
+  },
   plugins: [
     ...(config.plugins ?? []),
     // v0.24.4 — the splash. This entry does NOT configure the build we ship:
