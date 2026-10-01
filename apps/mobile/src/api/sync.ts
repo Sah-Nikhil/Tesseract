@@ -135,6 +135,9 @@ function emitSyncActivity(): void {
 // v0.31.14: which run is current, and how far it got. A run the watch gave up on keeps
 // going in the background (nothing can cancel an await from outside), so everything it
 // would write about itself checks it is still current first: the cursor, Last error.
+/** A long page or tombstone list marks progress every this many rows. */
+const MARK_EVERY_ROWS = 50;
+
 let runGeneration = 0;
 let progress: SyncProgress = { at: 0, step: 'idle', transferring: false };
 
@@ -450,6 +453,8 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
     for (const obj of page.objects) {
       if (await upsertFromServer(db, obj, knownTagIds)) repullFrom = laterRepullFrom(repullFrom, pageSince);
       pulled += 1;
+      // v0.31.14: a 500-row page on a slow phone is still progress, row by row.
+      if (pulled % MARK_EVERY_ROWS === 0) mark(gen, `pull page ${pageNo}, ${pulled} stored`);
     }
     serverTime = page.serverTime;
     if (page.nextCursor == null) break;
@@ -466,10 +471,13 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   // came from the Stream, so no branch is needed here.
   mark(gen, 'tombstones');
   const tombstones = await api.listTombstonesSince(cursor);
+  let deleted = 0;
   for (const t of tombstones) {
     await recordStreamTombstone(db, t.objectId, t.purgedAt);
     await deleteCachedAttachmentFiles(db, t.objectId);
     await hardDeleteObject(db, t.objectId);
+    deleted += 1;
+    if (deleted % MARK_EVERY_ROWS === 0) mark(gen, `tombstones, ${deleted}/${tombstones.length}`);
   }
 
   // 6. Commit the cursor last, after everything above succeeded. v0.31.14: not by a run
