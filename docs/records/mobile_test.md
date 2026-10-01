@@ -2743,6 +2743,11 @@ the app; `CHANGE_WIFI_MULTICAST_STATE` declared so mDNS can scan. Plan:
       If "Syncing…" lasts: it ends within ~95 s with "sync stopped: … (at <step>)" in Last
       error, and the trace names the step (record it: that is the bug). If it fails fast,
       record that too.
+      *Run 1, 19:50 (five minutes after a re-pair, photos still downloading): desktop quit,
+      note captured, "Sync failed" within 15 s and through 19:52; no hang. Earlier the same
+      evening a run's `start` → `check cached route` took 42 s while those downloads crawled,
+      which is how v0.31.15's download fix was found (KNOWN_ISSUES "a slow download froze every
+      Expo native call"). Not ticked: the hang itself never came back to be timed.*
 - [ ] **Sync first comes back.** Desktop off, a note waiting, Settings → Disconnect → Sync first:
       back on the sheet within 30 s, still naming the unsent change.
       *Run 1, 19:25: back on the sheet within 11 s ("1 change hasn't reached the desktop yet…");
@@ -2781,6 +2786,22 @@ Needs a test APK built from this branch.
       unsent: capture with the desktop off), scan a code from a different Vault: "A different
       Vault", the counts, "Bring the 1 unsent" / "Start fresh" / Cancel. Cancel: back to scanning,
       and the same code still pairs.
-- [ ] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
+      *Run 1, 19:36–19:44: a second test Vault (an empty folder, `testvault-b`, opened by the
+      test desktop's own `choose_vault`, new id `01a0f7c9…`). The phone, still holding the first
+      Vault's token, saw it as "another Vault" and treated it as unreachable; a note captured then
+      stayed unsent; Disconnect → "Couldn't reach your desktop" → Forget on this phone only. The
+      user scanned the second Vault's code and was asked (they chose to bring the unsent note).
+      Cancel was not tried.*
+- [x] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
       of its history; the unsent note reached the new desktop (and its file, if it had one).
-- [ ] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
+      *Run 1, 19:40: the second Vault's database then held exactly one Object, the note
+      "v03115 unsent for vault B"; the phone's Browse read "Unfiled, 1 object"; the ~250 Objects
+      from the first Vault were gone from the phone. A file-bearing capture was not tried.*
+- [x] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
+      *Run 1, 19:44: the test desktop switched back to the first Vault (its own id and settings,
+      read back from the Vault's mirror); two dead rows for this phone disconnected there to free
+      the 2-device limit; the user scanned and chose Continue (the one choice with nothing
+      unsent). The second Vault's note left the phone, and the first pull brought the first Vault
+      back in 2.4 s (trace: `pull page 1, 50 stored` … `250 stored`, `run 24 done after 2395 ms:
+      ok`). Its photo downloads then stalled; see KNOWN_ISSUES "a fresh pull's downloads never
+      finished on a slow link".*

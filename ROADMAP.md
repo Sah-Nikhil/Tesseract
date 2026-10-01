@@ -5428,8 +5428,11 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
 - [x] **Badges read 99+ past 99** (the user saw "508" on Insights): `formatBadgeCount` in
       `packages/shared`, on the desktop's rail badge (the exact count is its tooltip) and the
       phone's queue dot.
+- [x] **The Vault question's buttons sit side by side, centred** (the user's ask).
+- [x] **A download no longer blocks every Expo call** (a `signal` moves its copy off the shared
+      native thread; the likely cause of the 4-minute hang) and downloads run two at a time.
 - [ ] **Checked on the phone** (`mobile_test.md` § v0.31.15) and the desktop (`user_test.md`
       § v0.31.15).
 
-**Tests: 25 new** (7 jest, 18 bun) plus 3 Playwright specs, each proven red.
-**Suite: 1353** (544 cargo / 294 bun / 515 jest), all passing.
+**Tests: 27 new** (9 jest, 18 bun) plus 3 Playwright specs, each proven red.
+**Suite: 1355** (544 cargo / 294 bun / 517 jest), all passing.
