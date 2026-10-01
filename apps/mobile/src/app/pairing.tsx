@@ -323,8 +323,11 @@ function VaultQuestion({
       <Text variant="caption" className="text-center">
         {body}
       </Text>
-      <View className="mt-4 gap-2">
-        {choices.map(({ choice, label }) => (
+      {/* Side by side, centred, Cancel first and the safest choice last (the user's ask:
+          the stacked buttons sat unevenly); they wrap only when the labels don't fit. */}
+      <View className="mt-4 flex-row flex-wrap items-center justify-center gap-2">
+        <Button label="Cancel" variant="ghost" onPress={onCancel} />
+        {[...choices].reverse().map(({ choice, label }) => (
           <Button
             key={choice}
             label={label}
@@ -334,7 +337,6 @@ function VaultQuestion({
             onPress={() => onChoose(choice)}
           />
         ))}
-        <Button label="Cancel" variant="ghost" onPress={onCancel} />
       </View>
     </>
   );
