@@ -42,6 +42,9 @@ type ScanState =
   // v0.31.15 (ADR-0051): the scanned code is for another Vault; the user decides what
   // happens to the notes on the phone before it is claimed.
   | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number }
+  // v0.31.15: after Cancel on that question. The camera stays on but reads nothing until
+  // "Scan again".
+  | { kind: 'paused' }
   | { kind: 'error'; message: string };
 
 /**
@@ -262,8 +265,21 @@ export default function PairingScreen() {
                 objects={state.objects}
                 unsent={state.unsent}
                 onChoose={(choice) => void pairNow(state.payload, choice)}
-                onCancel={retry}
+                // v0.31.15: pause, not back to scanning. The QR is usually still in front
+                // of the camera, and scanning again re-asked the same question at once, so
+                // Cancel looked as if it did nothing (the user's choice, 2026-10-02).
+                onCancel={() => setState({ kind: 'paused' })}
               />
+            ) : state.kind === 'paused' ? (
+              <>
+                <Text variant="heading" className="mb-1 text-center">
+                  Scanning paused
+                </Text>
+                <Text variant="caption" className="text-center">
+                  Nothing changed on this phone. Scan again when the code you want is in view.
+                </Text>
+                <Button label="Scan again" icon="scan-outline" onPress={retry} className="mt-3 self-center" />
+              </>
             ) : (
               <>
                 <Text variant="heading" className="mb-1 text-center">
