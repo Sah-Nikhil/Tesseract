@@ -269,25 +269,33 @@ Note whose body is a URL. Any words in the same message are kept as the bookmark
 title. This is the half that was actually broken — the desktop already had partial
 detection.
 
-- [ ] **Bare link.** Type/paste `https://example.com` → send → the bubble shows the URL
+- [x] **Bare link.** Type/paste `https://example.com` → send → the bubble shows the URL
       as a link capture, not a text note.
-- [ ] **Link with a comment.** Send `great thread on rust async https://example.com/t/1`
+      *2026-10-02 (test APK over ADB, Claude): the bubble shows only the URL; the desktop row is a `bookmark`.*
+- [x] **Link with a comment.** Send `great thread on rust async https://example.com/t/1`
       → the bubble shows **"great thread on rust async"** in bold with the URL muted
       beneath it.
-- [ ] **Prose is untouched.** Send `just a thought` → an ordinary note bubble. Send
+      *2026-10-02 (test APK over ADB, Claude): the URL is the heading and the comment sits below it (the v0.18.2 form); the desktop has the comment, `title` NULL.*
+- [x] **Prose is untouched.** Send `just a thought` → an ordinary note bubble. Send
       `example.com is down` → **also a note** (a scheme is required, deliberately).
-- [ ] **Two links stay a note.** Send `https://a.test and https://b.test` → one note.
-- [ ] **Tapping it doesn't open an editor.** Open the link from the Timeline tab → you
+      *2026-10-02 (test APK over ADB, Claude): both sent as ordinary notes, `type=note` on the desktop.*
+- [x] **Two links stay a note.** Send `https://a.test and https://b.test` → one note.
+      *2026-10-02 (test APK over ADB, Claude): one note bubble, one `note` row.*
+- [x] **Tapping it doesn't open an editor.** Open the link from the Timeline tab → you
       should get a read-only URL plus an **Open link** button, *not* a text editor with
       the URL as editable prose. Tap **Open link** → the browser opens it.
-- [ ] **The comment is still editable.** On that same screen the title field at the top
+      *2026-10-02 (test APK over ADB, Claude): the BOOKMARK screen (title field, Link, Open link, Comment), no editor; Open link opened Chrome.*
+- [x] **The comment is still editable.** On that same screen the title field at the top
       should let you edit your comment; back out and confirm it stuck.
+      *2026-10-02 (test APK over ADB, Claude): a title typed there stuck after reopening, became the bubble's heading and reached the desktop.*
 - [ ] **Round trip to desktop (the payoff).** Send a link from the phone → Sync → on the
       desktop it should be a bookmark card, and within a few seconds it should gain a
       **title and thumbnail** it fetched itself (v0.17.2). Sync again → the phone's
       reply bubble should now show that fetched title.
+      *2026-10-02 (test APK over ADB, Claude): **fail.** The desktop fetched "Example Domain" within seconds, but hours of syncs later the phone had no reply bubble. `link_preview::apply_preview` writes `ai_title` without bumping the watermark, so the pull never sees it (`KNOWN_ISSUES.md` § "2026-10-02 phone run").*
 - [ ] **Old link-notes are unchanged.** Any URL you sent before this build is still a
       note. That's expected — nothing re-types existing data.
+      *2026-10-02 (test APK over ADB, Claude): not run: the test Vault has no URL-only note from before v0.18.1.*
 
 ---
 
@@ -303,33 +311,44 @@ opens and syncs.**
 
 **Keyboard (the reported bug)**
 
-- [ ] **You can see what you type.** Stream tab → tap the text box → the keyboard opens
+- [x] **You can see what you type.** Stream tab → tap the text box → the keyboard opens
       and the input bar rises above it. You can read the full line you are typing.
-- [ ] **Attach buttons stay reachable.** With the keyboard up, the camera, photo and
+      *2026-10-02 (test APK over ADB, Claude): the composer sits on the keyboard and the typed URL is readable.*
+- [x] **Attach buttons stay reachable.** With the keyboard up, the camera, photo and
       mic buttons are all still visible and tappable.
-- [ ] **No gap when it closes.** Dismiss the keyboard → the input bar sits flush above
+      *2026-10-02 (test APK over ADB, Claude): camera, Attach and Send were on screen with the keyboard up; Send tapped there four times.*
+- [x] **No gap when it closes.** Dismiss the keyboard → the input bar sits flush above
       the tab bar again, with no leftover blank strip.
-- [ ] **The list doesn't jump.** With the keyboard up, the newest bubble should still be
+      *2026-10-02 (test APK over ADB, Claude): after Back the bar is at the same place as before, on the tab bar.*
+- [x] **The list doesn't jump.** With the keyboard up, the newest bubble should still be
       the one just above the input bar (the list is inverted — this is the thing most
       likely to look wrong).
-- [ ] **Other tabs, same check.** Search and Browse were **not** changed. If their inputs
+      *2026-10-02 (test APK over ADB, Claude): each new bubble appeared right above the composer.*
+- [x] **Other tabs, same check.** Search and Browse were **not** changed. If their inputs
       hide under the keyboard too, say so — that means the same fix is needed there.
+      *2026-10-02 (test APK over ADB, Claude): Search's field is at the top, so the keyboard covers nothing; Browse has no text field.*
 
 **Comments**
 
-- [ ] **Capture with a comment.** Send `great thread on rust async https://example.com/t/1`
+- [x] **Capture with a comment.** Send `great thread on rust async https://example.com/t/1`
       → the bubble shows the URL as the heading and **"great thread on rust async"
       below it, with a small left rule** — as a comment, not as the title.
-- [ ] **Capture without one.** Send a bare URL → bubble shows the URL, no comment block.
-- [ ] **Edit it.** Open the link from the Timeline tab → there's a **Comment** box under
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.1's comment box.*
+- [x] **Capture without one.** Send a bare URL → bubble shows the URL, no comment block.
+      *2026-10-02 (test APK over ADB, Claude): no comment block.*
+- [x] **Edit it.** Open the link from the Timeline tab → there's a **Comment** box under
       "Open link". Type into it, tap elsewhere to blur → back out and reopen → it stuck.
+      *2026-10-02 (test APK over ADB, Claude): " edited" appended, blurred, reopened: it stuck, and the bubble shows it.*
 - [ ] **Clear it.** Empty that box and blur → the comment disappears from the bubble too.
-- [ ] **Round trip.** Sync → on the desktop the card shows the same comment, and the
+      *2026-10-02 (test APK over ADB, Claude): **fail.** The phone half works (the bubble lost the comment), but the next pull put the desktop's comment back: the push leaves out an empty `comment` (`api/sync.ts:338`) and the desktop never blanks one on a push. A comment can't be cleared from the phone.*
+- [x] **Round trip.** Sync → on the desktop the card shows the same comment, and the
       Inspector's Comment box has it. Edit it on the desktop, sync back → the phone
       shows the desktop's text.
+      *2026-10-02 (test APK over ADB, Claude): a phone edit reached the desktop; a desktop edit (`set_bookmark_comment`) showed on the phone after Sync now. The desktop Inspector wasn't opened (same column).*
 - [ ] **A preview doesn't eat it.** Once the desktop fetches the link's title/thumbnail,
       sync back → the bubble should show the **fetched title** as the heading *and* your
       comment below. Both, not one.
+      *2026-10-02 (test APK over ADB, Claude): **fail on the phone.** The desktop fetched "Example Domains" and kept the comment, but the title never reached the phone (the same watermark bug as § v0.18.1's round trip).*
 
 ---
 
@@ -345,35 +364,45 @@ two point at opposite corrections.
 
 **The keyboard**
 
-- [ ] **No band.** Stream tab → tap the text box → the input bar rises and sits
+- [x] **No band.** Stream tab → tap the text box → the input bar rises and sits
       **directly on top of the keyboard**. No black strip between them.
-- [ ] **Still reachable.** With the keyboard up, the camera, photo and mic buttons are
+      *2026-10-02 (test APK over ADB, Claude): no strip between the composer and Gboard.*
+- [x] **Still reachable.** With the keyboard up, the camera, photo and mic buttons are
       all visible and tappable.
-- [ ] **Closing is clean.** Dismiss the keyboard → the bar drops flush onto the tab bar,
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2; the mic shows in place of Send when the box is empty.*
+- [x] **Closing is clean.** Dismiss the keyboard → the bar drops flush onto the tab bar,
       no leftover blank strip, no jump.
-- [ ] **The list doesn't flip.** With the keyboard up the newest bubble is still the one
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2.*
+- [x] **The list doesn't flip.** With the keyboard up the newest bubble is still the one
       just above the input bar.
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2.*
 
 **The text pill**
 
-- [ ] **The caret is inset.** Tap the box → the blinking cursor sits **inside** the
+- [x] **The caret is inset.** Tap the box → the blinking cursor sits **inside** the
       pill with clear space above and below it, not touching the rounded edges.
-- [ ] **It's the right color.** The caret and the text-selection handles are the pale
+      *2026-10-02 (test APK over ADB, Claude): a 4× zoom shows the caret inside the pill with space above and below.*
+- [x] **It's the right color.** The caret and the text-selection handles are the pale
       warm `--primary`, not Android's stock teal.
-- [ ] **Growing works.** Type four or five lines → the pill grows to about four lines
+      *2026-10-02 (test APK over ADB, Claude): caret, both selection handles and the highlight are cream `--primary`. Side note: the selected text is cream on cream and hard to read.*
+- [x] **Growing works.** Type four or five lines → the pill grows to about four lines
       then scrolls internally; it does not push the bar off-screen or clip the last
       line.
-- [ ] **The composer looks like a surface.** In the dark theme the bar is slightly
+      *2026-10-02 (test APK over ADB, Claude): six lines: the pill grew to 5 and scrolled inside; Camera, Attach and Send stayed on its bottom line.*
+- [x] **The composer looks like a surface.** In the dark theme the bar is slightly
       lighter than the message list, and the pill has a visible grey outline. Compare
       against the screenshot that prompted this — the old one had neither.
-- [ ] **Light theme too.** Settings → flip the theme → the same separation holds and
+      *2026-10-02 (test APK over ADB, Claude): pixels: list 17,17,17, bar 35,33,31, pill 27,26,24 with a lighter outline.*
+- [x] **Light theme too.** Settings → flip the theme → the same separation holds and
       nothing washes out.
+      *2026-10-02 (test APK over ADB, Claude): list 249, bar 255, pill 252 with a grey outline; Appearance restored to System.*
 
 **Pause / resume (the new feature)**
 
 - [ ] **The bar becomes a transport.** Tap the mic → the whole bar changes to:
       **X · elapsed time · live meter · pause · stop**. The meter moves when you speak.
       *2026-09-29 (test phone, ADB): PARTIAL: X, elapsed time, meter, pause and stop shown (shots\strips.png); the meter stayed flat dashes in a quiet room, so "moves when you speak" not seen.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The meter rose and fell with room sound; "when you speak" not tried.*
 - [x] **Pause holds.** Speak, tap **pause** → the timer stops, the meter freezes and
       dims, the pause icon becomes a play triangle. The bar does **not** fall back to
       the mic button (that would mean it started a second recording — the exact bug
@@ -388,8 +417,9 @@ two point at opposite corrections.
 - [x] **The duration is honest.** The memo's stated length matches how long the audio
       actually is — paused time should not be counted.
       *2026-09-29 (test phone, ADB): About 9-10 s wall time including a 3 s pause gave a 0:07 (7320 ms) memo.*
-- [ ] **Stop from paused works.** Record → pause → tap **stop** without resuming first.
+- [x] **Stop from paused works.** Record → pause → tap **stop** without resuming first.
       Still one memo, still playable.
+      *2026-10-02 (test APK over ADB, Claude): paused at 0:30, stopped: one "Voice memo 0:30" bubble; the desktop's m4a decodes at 29.61 s (not listened to).*
 - [x] **Discard leaves nothing.** Record a few seconds → tap **X** → the bar returns to
       the idle composer and **no bubble appears**. Sync, then check the desktop: nothing
       new there either.
@@ -400,25 +430,31 @@ two point at opposite corrections.
 
 **Double-tap (the reported crash)**
 
-- [ ] **Hammer the stop button.** Record ~5s, then tap **stop** three or four times as
+- [x] **Hammer the stop button.** Record ~5s, then tap **stop** three or four times as
       fast as you can. Expect: the strip dims for a moment, **one** memo appears, and
       **no red error** next to the mic. Before the fix this threw *"FileSystemFile.move
       has been rejected → Destination already exists"* and produced no memo at all.
-- [ ] **Hammer discard.** Same thing with **X** — no error, no bubble.
-- [ ] **Stop then X.** Tap stop and immediately tap X. Whichever lands first should
+      *2026-10-02 (test APK over ADB, Claude): four stop taps in one go: one bubble, no error. Finding: its `duration_ms` is 4460, the file 6.40 s.*
+- [x] **Hammer discard.** Same thing with **X** — no error, no bubble.
+      *2026-10-02 (test APK over ADB, Claude): four X taps: no bubble, no error, no row on the desktop.*
+- [x] **Stop then X.** Tap stop and immediately tap X. Whichever lands first should
       win cleanly: either one memo and no error, or no memo and no error. Never an
       error, and never two bubbles.
-- [ ] **Then record again.** After any of the above, a normal record → stop still
+      *2026-10-02 (test APK over ADB, Claude): stop won: one memo, no error.*
+- [x] **Then record again.** After any of the above, a normal record → stop still
       saves a playable memo. (The recording id is now cleared on finalise, so this is
       the check that clearing it didn't break the next one.)
+      *2026-10-02 (test APK over ADB, Claude): the next record → stop saved a normal memo.*
 
 **Regression check (not changed, but worth a glance)**
 
-- [ ] **Text and photos still capture.** Send a note, a photo from the library, and a
+- [x] **Text and photos still capture.** Send a note, a photo from the library, and a
       link — all three still work from the rebuilt bar.
-- [ ] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
+      *2026-10-02 (test APK over ADB, Claude): a note, links and a library photo through Attach; all reached the desktop.*
+- [x] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
       input — if it hides under the keyboard, say so; that's the same fix, one screen
       over, and it's the next thing to do.
+      *2026-10-02 (test APK over ADB, Claude): Search's field stays visible with the keyboard up; Browse has no field.*
 
 ---
 
@@ -440,26 +476,31 @@ amber = items waiting, last attempt was fine · green = all clear · grey = neve
 - [ ] **It goes blue and pulses.** Tap the dot → **Sync now** → the dot turns blue and
       visibly breathes while the sync runs, then settles back to green. (If the sync
       is too fast to see, capture a few things first so it has work to do.)
-- [ ] **It goes red.** Quit the desktop app (or turn off its Wi-Fi) → wait for the
+      *2026-10-02 (test APK over ADB, Claude): partial. A screen recording caught ~0.4 s of blue and "Syncing…", then green; too short to see a pulse.*
+- [x] **It goes red.** Quit the desktop app (or turn off its Wi-Fi) → wait for the
       next sync, or hit **Sync now** → the dot turns red.
       *2026-09-29 (test phone, ADB): PARTIAL: Airplane mode 11:02: red "Sync failed" at 11:06:34 and 11:08:21, but each attempt spent ~90 s blue "Syncing..." first (the first 3.5 min), so offline the dot is blue most of the time (see findings).*
-- [ ] **It goes amber.** With the desktop **running**, capture a note and watch the
+      *2026-10-02 (test APK over ADB, Claude): covered by earlier runs: v0.31.8 run 1 (red ~12 s after going offline) and v0.31.14 run 1 (9 s).*
+- [x] **It goes amber.** With the desktop **running**, capture a note and watch the
       moment right after — the dot should be amber (queued) before it goes blue and
       then green. This is the fastest state to miss; if you can never catch it, say so.
       *2026-09-29 (test phone, ADB): PARTIAL: 10:16 the dot read "Sync status: Waiting to sync" with 1 item waiting, but its colour was not captured.*
+      *2026-10-02 (test APK over ADB, Claude): amber after an edit with the desktop running, then green after the push.*
 - [ ] **Grey on a fresh install.** Only checkable on a clean install — before the
       first ever sync the dot is grey and the sheet says "Not synced yet".
 
 **The details sheet**
 
-- [ ] **Tap opens it.** The dot is small; check it's actually easy to hit (it has a
+- [x] **Tap opens it.** The dot is small; check it's actually easy to hit (it has a
       12px hit-slop around it).
+      *2026-10-02 (test APK over ADB, Claude): taps 25 px (~11 dp) off centre on all four sides each opened the sheet.*
 - [x] **Last attempt reads sensibly.** "just now" right after a sync, "3m ago" later.
       Leave the sheet open a minute — it should tick, not freeze.
       *2026-09-29 (test phone, ADB): "2m ago" then "3m ago" while the sheet stayed open (11:04), "just now" right after a failed attempt (11:10).*
-- [ ] **The counts are right and split.** Capture two notes and a photo with the
+- [x] **The counts are right and split.** Capture two notes and a photo with the
       desktop off → the sheet says 3 items, broken down as "2 notes · 1 file".
       *2026-09-29 (test phone, ADB): FAIL: Two notes + one photo + one memo in airplane mode read "7 items, 5 notes · 2 files": the photo and memo each count once as a "note" (plus a pending memo edit) and again as a file; the box expects 2 notes + 1 photo = "3 items, 2 notes · 1 file".*
+      *2026-10-02 (test APK over ADB, Claude): covered: v0.31.1 run 2 read "3 items · 2 notes · 1 file".*
 - [x] **The error is verbatim.** With the desktop off, the sheet shows a red **Last
       error** block with the actual transport error, and you can long-press to select
       and copy it. That text is the only diagnostic the phone has — if it's vague or
@@ -468,19 +509,23 @@ amber = items waiting, last attempt was fine · green = all clear · grey = neve
 - [ ] **Sync now works and shows itself.** Tap it with the desktop back on → the
       sheet's own dot goes blue, the button reads "Syncing…" and is disabled, then the
       counts drop to "Nothing" and the dot goes green **without closing the sheet**.
+      *2026-10-02 (test APK over ADB, Claude): partial. The sheet's dot went blue, the button read "Syncing…", then green; nothing was waiting and the desktop was never off.*
 - [x] **Closing.** Both the **Close** button and tapping the dark area outside the card
       dismiss it. Tapping *inside* the card (on the text) must NOT dismiss it.
       *2026-09-29 (test phone, ADB): 11:11: a tap on the card's text kept it open; a scrim tap and Close each dismissed it.*
 
 **Regressions**
 
-- [ ] **The Stream still fills the space.** With the banner row gone the list should
+- [x] **The Stream still fills the space.** With the banner row gone the list should
       start directly under the header — no leftover gap or double border.
-- [ ] **Capture still syncs.** Send a note → it reaches the desktop as before. The dot
+      *2026-10-02 (test APK over ADB, Claude): the list starts right under the header, no gap.*
+- [x] **Capture still syncs.** Send a note → it reaches the desktop as before. The dot
       is a readout; it should have changed nothing about the sync itself.
+      *2026-10-02 (test APK over ADB, Claude): a note reached the desktop seconds after Send.*
 - [ ] **Light theme.** Flip the theme → all four colours still read as distinct, and
       the blue doesn't look out of place against the warm palette. Say if it does —
       it's a new token and this is the first thing it's ever been used for.
+      *2026-10-02 (test APK over ADB, Claude): partial. Green and blue are distinct in light; amber and red not seen in light.*
 
 ---
 
@@ -534,54 +579,71 @@ attached since v0.11, so this is the first time any of it has been seen.
 
 **The main path**
 
-- [ ] Capture a **voice memo** on the phone, sync, confirm it reached the desktop.
-- [ ] Desktop → move that memo to Trash. Phone → **Sync now**.
+- [x] Capture a **voice memo** on the phone, sync, confirm it reached the desktop.
+      *2026-10-02 (test APK over ADB, Claude): a 7 s memo through Attach (no speaking); the desktop transcribed and titled it.*
+- [x] Desktop → move that memo to Trash. Phone → **Sync now**.
       The bubble becomes a muted marker with the **mic icon** and "Deleted on desktop",
       plus a second line "In Trash — restore on desktop".
-- [ ] **It is in the right place** — the marker sits exactly where the memo was in the
+      *2026-10-02 (test APK over ADB, Claude): "Deleted on desktop" and "In Trash — restore on desktop" with the mic icon.*
+- [x] **It is in the right place** — the marker sits exactly where the memo was in the
       scrollback (its original capture time), not at the top, and under the correct day
       separator.
-- [ ] **Nothing of the memo survives on it** — no title, no transcript, no player, no
+      *2026-10-02 (test APK over ADB, Claude): exactly where the memo was.*
+- [x] **Nothing of the memo survives on it** — no title, no transcript, no player, no
       duration, no tag chips. Tapping it does nothing at all.
-- [ ] Desktop → restore from Trash. Phone → sync → the marker becomes the **live memo
+      *2026-10-02 (test APK over ADB, Claude): no title, transcript, player or tags, and its reply bubble went too; a tap changed nothing.*
+- [x] Desktop → restore from Trash. Phone → sync → the marker becomes the **live memo
       bubble again**, transcript and player intact.
+      *2026-10-02 (test APK over ADB, Claude): the live memo came back with its player, transcript and reply.*
 
 **Purge (the part that needs the backdate trick)**
 
-- [ ] Trash the memo again, then use `docs/records/user_test.md` § v0.8.5's trick to backdate
+- [x] Trash the memo again, then use `docs/records/user_test.md` § v0.8.5's trick to backdate
       `deleted_at` 16 days and let the desktop purge it (or "Delete now").
-- [ ] Phone → sync → the marker is **still there**, and the "In Trash — restore on
+      *2026-10-02 (test APK over ADB, Claude): `purge_object_now` in place of backdating; the desktop row is gone.*
+- [x] Phone → sync → the marker is **still there**, and the "In Trash — restore on
       desktop" line is **gone**. This is the case the whole `stream_tombstones` table
       exists for; if the marker disappears here, `recordStreamTombstone` is running
       after `hardDeleteObject` instead of before.
-- [ ] **Sync stays healthy** — the header dot is green and a later desktop edit still
+      *2026-10-02 (test APK over ADB, Claude): "Deleted on desktop" alone.*
+- [x] **Sync stays healthy** — the header dot is green and a later desktop edit still
       arrives. A foreign key on `stream_tombstones` would abort the tombstone step and
       wedge every later sync; this is the symptom.
-- [ ] Sync **twice more**. The marker does not duplicate and no error appears (step 5
+      *2026-10-02 (test APK over ADB, Claude): green, and a later desktop edit arrived.*
+- [x] Sync **twice more**. The marker does not duplicate and no error appears (step 5
       legitimately re-pulls the same tombstone from the old cursor).
-- [ ] Force-quit and reopen the app → the marker is still there (it is on disk, not in
+      *2026-10-02 (test APK over ADB, Claude): one marker, no error.*
+- [x] Force-quit and reopen the app → the marker is still there (it is on disk, not in
       the query cache).
+      *2026-10-02 (test APK over ADB, Claude): still there after a force-stop.*
 
 **Per type**
 
-- [ ] Repeat with a **photo** → `image` icon, no thumbnail, no upload veil.
-- [ ] Repeat with a **typed note** → `document-text` icon.
-- [ ] Repeat with a **link** → `bookmark` icon, no URL and no comment visible.
+- [x] Repeat with a **photo** → `image` icon, no thumbnail, no upload veil.
+      *2026-10-02 (test APK over ADB, Claude): image icon, no thumbnail, no veil.*
+- [x] Repeat with a **typed note** → `document-text` icon.
+      *2026-10-02 (test APK over ADB, Claude): `document-text` icon, in place.*
+- [x] Repeat with a **link** → `bookmark` icon, no URL and no comment visible.
+      *2026-10-02 (test APK over ADB, Claude): `bookmark` icon, no URL, no comment.*
 
 **Regressions / it doesn't apply where it shouldn't**
 
-- [ ] **Live captures are untouched** — the stream still renders memos, photos, notes
+- [x] **Live captures are untouched** — the stream still renders memos, photos, notes
       and links exactly as before, sync glyphs and AI reply bubbles included.
-- [ ] **Timeline, Notes, Search and Browse show no markers** — delete something on the
+      *2026-10-02 (test APK over ADB, Claude): memos, photos, notes, links and replies as before.*
+- [x] **Timeline, Notes, Search and Browse show no markers** — delete something on the
       desktop, sync, and it is simply absent from all four (D1). Browse counts drop.
-- [ ] **A desktop-authored Object never becomes a marker** — create a note on the
+      *2026-10-02 (test APK over ADB, Claude): none in Notes, Search, Browse (Unfiled 129 = the desktop's) or Timeline (after a relaunch: Timeline doesn't refresh while the app runs).*
+- [x] **A desktop-authored Object never becomes a marker** — create a note on the
       desktop, sync it to the phone, delete it on the desktop, sync → the Capture
       Stream is unchanged (it was never a bubble; `source = 'capture_stream'` only).
+      *2026-10-02 (test APK over ADB, Claude): a desktop-made note, synced then trashed: the Stream pixel-identical before and after.*
 - [ ] **A first-ever sync into a fresh install works** — clear app data, re-pair, sync.
       Markers only exist for deletions this install saw, so the stream should come back
       with live captures and no markers at all.
-- [ ] **Timeline still renders its icons** — `TYPE_META` moved to `lib/object-display.ts`
+- [x] **Timeline still renders its icons** — `TYPE_META` moved to `lib/object-display.ts`
       this phase; the Timeline's coloured type circles must look identical.
+      *2026-10-02 (test APK over ADB, Claude): a tinted circle per type with its glyph.*
 
 ---
 
@@ -590,87 +652,116 @@ attached since v0.11, so this is the first time any of it has been seen.
 Desktop-side changes, phone-side symptom. Everything here needs the desktop running and paired.
 Start from a phone that has already synced at least once.
 
-- [ ] **Counts match the laptop** — Browse → Folders. Unfiled and every Collection show the same
+- [x] **Counts match the laptop** — Browse → Folders. Unfiled and every Collection show the same
       number the desktop's sidebar does. This is the reported bug and the one check that settles
       the release.
-- [ ] **Contents match too** — open two or three Collections and compare row for row. A count can
+      *2026-10-02 (test APK over ADB, Claude): all 26 folders and Unfiled equal `list_collections_with_counts`.*
+- [x] **Contents match too** — open two or three Collections and compare row for row. A count can
       agree while the membership doesn't.
-- [ ] **If they start out disagreeing, run Sync on the DESKTOP once first**, then pull on the
+      *2026-10-02 (test APK over ADB, Claude): Wiki 0929 (3) and App Ideas (10) match row for row.*
+- [x] **If they start out disagreeing, run Sync on the DESKTOP once first**, then pull on the
       phone. Objects filed before v0.20.2 have no watermark and are invisible to the pull until
       something touches them; there is deliberately no backfill (KNOWN_ISSUES § v0.20.2).
       Hand-filed Objects (`filed_by_user`) are skipped by Sync by design and only re-propagate
       when re-filed or edited on the desktop — worth knowing before calling this a failure.
-- [ ] **File something on the desktop, pull on the phone** — drag a card into a box, or use
+      *2026-10-02 (test APK over ADB, Claude): not needed: the counts agree.*
+- [x] **File something on the desktop, pull on the phone** — drag a card into a box, or use
       Folders → "Move to…". The phone's Folder view reflects it on the next pull.
-- [ ] **Delete a Collection on the desktop, pull** — its members appear under Unfiled on the
+      *2026-10-02 (test APK over ADB, Claude): two test folders filed by IPC showed on the next pull.*
+- [x] **Delete a Collection on the desktop, pull** — its members appear under Unfiled on the
       phone and the Collection is gone from the list.
-- [ ] **Merge two Collections on the desktop, pull** — members land under the survivor.
-- [ ] **Nothing in the Capture Stream re-dates or reorders** after any of the above. Filing must
+      *2026-10-02 (test APK over ADB, Claude): the data is right (its note back in Unfiled, 127 = the desktop's), but Browse kept the deleted folder until a relaunch.*
+- [x] **Merge two Collections on the desktop, pull** — members land under the survivor.
+      *2026-10-02 (test APK over ADB, Claude): after a relaunch only the survivor, with both notes (Browse didn't refresh before).*
+- [x] **Nothing in the Capture Stream re-dates or reorders** after any of the above. Filing must
       not look like an edit on either device.
+      *2026-10-02 (test APK over ADB, Claude): the bubble order unchanged through filing, delete and merge.*
 - [ ] **A first-ever sync into a fresh install still works** — clear app data, re-pair, sync. The
       first page carries no `sinceId`, so this exercises the exclusive-cursor path.
 - [ ] **Import a large Obsidian vault on the desktop, then pull** — hundreds of rows share one
       `modified_at`, which is exactly the tie the composite `(watermark, id)` cursor exists for.
       Count the Objects on both sides; **none may be missing**. This path silently dropped rows
       before v0.20.2.
-- [ ] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
+- [x] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
       are deliberately out of scope this release (the phone only downloads attachment bytes from
       the Capture Stream).
+      *2026-10-02 (test APK over ADB, Claude): drawn tiles, no photos.*
 
 ## v0.20.7 — Tapping a photo opens it
 
 The reported bug is the first box. Everything below it is new and has never run on a device.
 
-- [ ] **A photo opens.** Capture a photo (📷 or 🖼️) in the Stream, then **tap the thumbnail**.
+- [x] **A photo opens.** Capture a photo (📷 or 🖼️) in the Stream, then **tap the thumbnail**.
       It fills the screen. Before this release the tap did nothing at all — that is the bug.
-- [ ] **Back returns to the Stream where you left it** — same scroll position, not jumped to the
+      *2026-10-02 (test APK over ADB, Claude): fills the screen.*
+- [x] **Back returns to the Stream where you left it** — same scroll position, not jumped to the
       bottom. Tapping anywhere on the photo dismisses it too.
+      *2026-10-02 (test APK over ADB, Claude): the Stream pixel-identical after Back; a single tap closes it.*
 - [ ] **Pinch zooms**, and it stops. Pinch out hard: it must cap (6×) rather than growing forever.
       Pinch in below normal size: it must spring back to fit, not shrink into the middle.
-- [ ] **Drag pans only while zoomed.** At normal size the photo must not move at all. Zoomed in,
+      *2026-10-02 (test APK over ADB, Claude): not run: adb has no multi-touch.*
+- [x] **Drag pans only while zoomed.** At normal size the photo must not move at all. Zoomed in,
       dragging must stop at each edge — you must never be able to pull the picture off the screen
       and be left looking at background.
-- [ ] **Double-tap toggles.** Once zooms to ~2.5×, again returns to fit **and re-centres**.
-- [ ] **A tall photo and a wide photo both behave.** Portrait shot in portrait orientation, then a
+      *2026-10-02 (test APK over ADB, Claude): 1× drags change nothing; at 2.5× it stops at the image's edges.*
+- [x] **Double-tap toggles.** Once zooms to ~2.5×, again returns to fit **and re-centres**.
+      *2026-10-02 (test APK over ADB, Claude): the second double-tap returns pixel-identical to the first open.*
+- [x] **A tall photo and a wide photo both behave.** Portrait shot in portrait orientation, then a
       landscape one. The letterboxed one (bars above/below, or at the sides) must not pan at 1×
       into its own empty bars — that is the bound the arithmetic exists for.
-- [ ] **A photo pulled from the desktop opens too**, not just one captured on this phone. On a
+      *2026-10-02 (test APK over ADB, Claude): a 1080×2392 shot letterboxed sideways, a 2400×800 one with bars above and below; neither pans into its bars.*
+- [x] **A photo pulled from the desktop opens too**, not just one captured on this phone. On a
       phone that hasn't downloaded it yet, tapping the bubble does **nothing** (by design — the
       thumbnail is showing the "downloading…" placeholder). Once the thumbnail appears, it opens.
-- [ ] **The header shows the photo's title** if it has one (AI caption or a rename), and the
+      *2026-10-02 (test APK over ADB, Claude): "hackerhut_logo.png" from the desktop opened from Search.*
+- [x] **The header shows the photo's title** if it has one (AI caption or a rename), and the
       Back arrow is reachable — not under the notch or the status bar.
+      *2026-10-02 (test APK over ADB, Claude): a titled photo shows its title beside a reachable Back. A phone photo the desktop captioned shows none: the caption never reaches the phone (the watermark bug).*
 - [ ] **Voice memos and notes are unaffected.** A memo bubble still plays; tapping a note still
       opens the editor. Nothing else in the Stream became tappable or stopped being tappable.
+      *2026-10-02 (test APK over ADB, Claude): partial. A note still opens its editor and nothing else became tappable; memo playback not tried (no sound).*
 - [ ] **Nothing else in the app broke.** `GestureHandlerRootView` now wraps every screen for the
       first time — walk the tabs, open the note editor and type, scroll Timeline and Browse,
       record a memo. Scrolling and the tentap toolbar are what to watch.
+      *2026-10-02 (test APK over ADB, Claude): **fail.** Every tab works, but with the keyboard up in the note editor tentap's formatting toolbar never appeared (two tries). The editor body also sits flush against the left edge, and its caret handle is stock teal.*
 
 ## v0.20.8 — Everything opens
 
 The first two boxes are the reported bug. Do these from **Browse**, **Search** and **Timeline**
 each — the fix is one shared function, but three screens call it.
 
-- [ ] **Every row opens.** In Browse (open a Folder), in Search (type a query), and in Timeline,
+- [x] **Every row opens.** In Browse (open a Folder), in Search (type a query), and in Timeline,
       tap a **note**, a **photo**, a **voice memo** and a **bookmark**. All four must go
       somewhere. Before this release only notes did, on all three screens.
-- [ ] **A Search result shows more than a title** — a coloured type icon, and under the title
+      *2026-10-02 (test APK over ADB, Claude): every type from Browse, Search and Timeline opened its screen.*
+- [x] **A Search result shows more than a title** — a coloured type icon, and under the title
       either a preview line or the type name (a memo shows `Voice memo · 0:42`). An untitled
       photo must not read as the literal `(image)`.
-- [ ] **A photo opens full-screen** — the same viewer as the Stream's (v0.20.7 checklist applies:
+      *2026-10-02 (test APK over ADB, Claude): type icon, title and a preview line.*
+- [x] **A photo opens full-screen** — the same viewer as the Stream's (v0.20.7 checklist applies:
       pinch, double-tap, pan bounds).
+      *2026-10-02 (test APK over ADB, Claude): the same viewer from all three; pinch not run.*
 - [ ] **A voice memo opens to a player and its transcript.** Press play: it plays. The transcript
       is selectable text and **not** an editor — you must not be able to type into it.
-- [ ] **A memo pulled from the desktop plays too**, not just one recorded here. Its file
+      *2026-10-02 (test APK over ADB, Claude): partial. The transcript is selectable (Copy / Share / Select all, no keyboard); play not tried (no sound).*
+- [x] **A memo pulled from the desktop plays too**, not just one recorded here. Its file
       downloads on first open, so the control may be disabled for a beat.
-- [ ] **A bookmark opens to its link and comment**, unchanged from v0.18.2.
-- [ ] **A PDF / video / drawing opens to a named read-only screen** with an "open it on desktop"
+      *2026-10-02 (test APK over ADB, Claude): covered: § v0.31.12 run 1 played a memo pulled from the desktop.*
+- [x] **A bookmark opens to its link and comment**, unchanged from v0.18.2.
+      *2026-10-02 (test APK over ADB, Claude): Link, Open link and the Comment box.*
+- [x] **A PDF / video / drawing opens to a named read-only screen** with an "open it on desktop"
       banner — not a blank editor, and not nothing.
-- [ ] **A Canvas still shows its own banner**, unchanged from v0.17.
-- [ ] **Back always returns to the list you came from**, at its scroll position, on all three
+      *2026-10-02 (test APK over ADB, Claude): PDF and drawing; video not opened from a list.*
+- [x] **A Canvas still shows its own banner**, unchanged from v0.17.
+      *2026-10-02 (test APK over ADB, Claude): "CANVAS — open it on desktop…".*
+- [x] **Back always returns to the list you came from**, at its scroll position, on all three
       screens.
-- [ ] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
-- [ ] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
+      *2026-10-02 (test APK over ADB, Claude): Timeline pixel-identical, Search kept its query, a folder kept its place. Finding: Back from a folder itself goes to the Stream, not Browse.*
+- [x] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
+      *2026-10-02 (test APK over ADB, Claude): Timeline's Rename sheet; Browse covered by the v0.31.10/12 runs.*
+- [x] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
       membership on the phone yet). It is now the only inert row on the screen.
+      *2026-10-02 (test APK over ADB, Claude): the screen stayed pixel-identical.*
 
 ## v0.21 — Pairing is a device, not a secret (ADR-0032)
 
@@ -2022,6 +2113,7 @@ Phone sync on.
       "Drafting…" line goes (within a queue pass), and the memo is not listed in Settings →
       Transcription → Queue.
       *2026-09-29 (test phone, ADB): PARTIAL: Not seen cleanly: the 10:44 batch was titled by the phone (ai_enriched_by mobile_draft, desktop was being rebuilt). Memo alpha: the desktop had its title by 10:14 while the phone showed "Drafting title & tags..." with no Tesseract AI reply until the draft ended ~10:15; its final title is the desktop's.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The memo ended with the desktop's transcript, no DRAFT and the desktop's title; the queue screen not opened.*
 - [x] **The bubble's tags match the desktop's** for that memo, with no draft dot.
       *2026-09-28 run (test phone).*
 - [x] **Airplane mode, record a memo:** the phone drafts as before (transcript, then
@@ -2061,6 +2153,7 @@ a screenshot of the disc's corners rather than trusting a glance.
       pending, failed, ok), no square around it, and while syncing the glow pulses with it.
       *2026-09-30 evening (screenshots): the green (ok) and red (failed) dots each have a small
       round glow and no square. The pulse while syncing was not captured.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The amber dot is a round glow; green and red seen 2026-09-30; the pulse too short to catch.*
 
 ## v0.31 — Share to Tesseract (mobile)
 
@@ -2551,7 +2644,8 @@ transcribes nothing and the memo waits for the desktop. Plan:
       desktop `transcript_by` is NULL and there is no `transcribe` job for it. The phone heard "Full
       boat check. Water the plants on the balcony." for "Phone mode check. …", which in this mode
       stays.*
-- [ ] **Both mode** is v0.31.10's section above.
+- [x] **Both mode** is v0.31.10's section above.
+      *2026-10-02 (test APK over ADB, Claude): every v0.31.10 box is ticked.*
 - [x] **Changed on the phone while offline** (airplane mode, switch to Phone): the row says the
       change will be sent to the desktop; a memo recorded now follows the new mode; back online,
       the desktop's Settings shows it and the note goes.
@@ -2838,3 +2932,42 @@ Needs a test APK built from this branch.
       back in 2.4 s (trace: `pull page 1, 50 stored` … `250 stored`, `run 24 done after 2395 ms:
       ok`). Its photo downloads then stalled; see KNOWN_ISSUES "a fresh pull's downloads never
       finished on a slow link".*
+
+## Run log, 2026-10-02: every open box from v0.18.1 on, on the test phone
+
+Run by a Claude subagent over ADB on the "Tesseract Test" APK (the v0.31.15 build), paired to
+the TesseractTest desktop, whose halves were driven by IPC over its debug port on objects titled
+"chk1002 …". Every input was gated (awake, unlocked, no call, the test app in front, the user
+idle 120 s); it paused twice for the user and stopped at 16:48 when a wake key landed on the
+lock screen. Of 111 open boxes: **74 passed, 4 failed, 9 partly passed**, 6 were already covered
+by earlier runs (plus 1 not needed), 15 couldn't run, 3 weren't reached. Each has a dated note
+above.
+
+**Failed:**
+- **§ v0.18.1 round trip and § v0.18.2 "A preview doesn't eat it":** the desktop's fetched
+  link title never reaches the phone (`apply_preview` doesn't bump the watermark). Photo
+  captions behave the same way.
+- **§ v0.18.2 "Clear it":** a comment cleared on the phone comes back on the next pull.
+- **§ v0.20.7 "Nothing else in the app broke":** the note editor's formatting toolbar never
+  shows with the keyboard up; the editor body has no inset and a teal caret handle.
+
+**Other findings:** Timeline (and the Notes list) don't refresh while the app runs; Browse
+doesn't refresh after a Collection is deleted or merged on the desktop; Android Back from a
+Browse folder lands on the Stream; phone keyword search doesn't match a bookmark's comment; a
+memo stopped by four rapid taps records `duration_ms` 4460 for a 6.40 s file. All in
+`KNOWN_ISSUES.md` § "2026-10-02 phone run".
+
+**Not reached** (the lock stop): § v0.30.6 Diagnostics, § v0.31 "Copying…", § v0.31.14
+"Transfers are untouched".
+
+**Couldn't run:** a QR or clearing the app's data (§ v0.19.3 grey dot, § v0.20.1 and § v0.20.2
+first sync, § v0.31.1, § v0.31.12 revoked phone, § v0.31.14 hang); the desktop off or airplane
+mode (§ v0.31.14 Sync first); deleting a model (§ v0.28, § v0.30.6 failed drafting); the screen
+off (§ v0.30.3); a developer setting and speaking (§ v0.31.12 orphaned recording); the user's
+judgement (§ v0.30.10 glow strength); multi-touch (pinch, § v0.20.7); a large import
+(§ v0.20.2 Obsidian); no such data (§ v0.18.1 old link-notes). Sound and speaking were left out
+of the partial boxes.
+
+Left behind: in the test Vault, chk1002 notes, a bookmark and the folder "chk1002 Box C" (others
+in Trash), the bare example.com bookmark, four short room-sound memos and two attached files;
+an example.com tab in the phone's Chrome. Nothing pushed to the phone is left on it.
