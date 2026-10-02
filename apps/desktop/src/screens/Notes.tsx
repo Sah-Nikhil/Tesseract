@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -155,9 +155,13 @@ function NoteRow({
 export default function Notes({
   openNoteId,
   onOpenInsights,
+  onBack,
 }: {
   openNoteId?: string | null;
   onOpenInsights?: (id: string) => void;
+  /** v0.31.16: set when this screen was opened from somewhere (a canvas, Folders,
+   *  Search…) rather than from the rail, so Back returns there. */
+  onBack?: () => void;
 }) {
   const notes = useObjects("note");
   const inbox = useInbox();
@@ -248,6 +252,12 @@ export default function Notes({
 
   const togglePin = (n: TesseractObject) =>
     updateObject.mutate({ id: n.id, patch: { listPinned: !n.listPinned } });
+
+  const backButton = onBack && (
+    <Button variant="outline" size="sm" onClick={onBack} title="Back">
+      <ArrowLeft /> Back
+    </Button>
+  );
 
   const section = (label: string, rows: TesseractObject[]) =>
     rows.length > 0 && (
@@ -345,9 +355,12 @@ export default function Notes({
                 color: "var(--muted-foreground)",
               }}
             >
-              <span>
-                Created {fmtDate(selected.createdAt)} · Modified{" "}
-                {fmtDate(selected.modifiedAt)}
+              <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {backButton}
+                <span>
+                  Created {fmtDate(selected.createdAt)} · Modified{" "}
+                  {fmtDate(selected.modifiedAt)}
+                </span>
               </span>
               <span style={{ display: "flex", gap: 2 }}>
                 <Button
@@ -387,9 +400,12 @@ export default function Notes({
             </div>
           </>
         ) : (
-          <div style={{ margin: "auto", color: "var(--muted-foreground)" }}>
-            Select or create a note.
-          </div>
+          <>
+            {backButton && <div style={{ padding: "8px 16px" }}>{backButton}</div>}
+            <div style={{ margin: "auto", color: "var(--muted-foreground)" }}>
+              Select or create a note.
+            </div>
+          </>
         )}
       </main>
 

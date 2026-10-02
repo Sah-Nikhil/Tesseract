@@ -665,7 +665,13 @@ export default function App() {
             onOpenMemo={openMemo}
           />
         ) : (
-          <Notes openNoteId={route.noteId} onOpenInsights={openInsightsFor} />
+          // v0.31.16: Back only when something was opened onto the stack; from the
+          // rail, Notes is a top-level screen with nowhere to go back to.
+          <Notes
+            openNoteId={route.noteId}
+            onOpenInsights={openInsightsFor}
+            onBack={stack.length > 1 ? pop : undefined}
+          />
         )}
         </ErrorBoundary>
       </div>
