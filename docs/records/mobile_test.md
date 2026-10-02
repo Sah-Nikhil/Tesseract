@@ -2809,8 +2809,12 @@ Needs a test APK built from this branch.
       poll (08:15:44, then 08:15:55, never seen gone): the camera, back to scanning, read the
       same code still on the screen at once. That same code then paired at 08:16:07, so Cancel
       claimed nothing. It looks as if Cancel did nothing while the QR stays in view.*
-- [ ] **Cancel pauses the scanner.** On the Vault question, Cancel: "Scanning paused" with Scan
+- [x] **Cancel pauses the scanner.** On the Vault question, Cancel: "Scanning paused" with Scan
       again, and the QR still in view is not read again until Scan again is tapped.
+      *Run 3, 2026-10-02 09:06 (test APK built 08:36 from c6df8d3): the second Vault's code,
+      the question at 09:06:12, the user tapped Cancel: "Scanning paused / Nothing changed on
+      this phone. Scan again when the code you want is in view." with Scan again (screenshot),
+      still paused 4 s later with the code in view.*
 - [x] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
       of its history; the unsent note reached the new desktop (and its file, if it had one).
       *Run 1, 19:40: the second Vault's database then held exactly one Object, the note
