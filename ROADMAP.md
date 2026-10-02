@@ -5437,3 +5437,16 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
 
 **Tests: 27 new** (9 jest, 18 bun) plus 3 Playwright specs, each proven red.
 **Suite: 1355** (544 cargo / 294 bun / 517 jest), all passing.
+
+## v0.31.16 — A note opened from somewhere has a Back (2026-10-02, desktop)
+
+**Built; checked in the browser mock, test desktop pending a rebuild.** Plan:
+`docs/plans/v0.31.16-back-from-a-note.md`. The v0.17 Back-nav box failed on the test desktop on
+2026-09-29 and 2026-10-02; the user asked for the fix.
+
+- [x] **Notes has a Back when something opened it** (a canvas, Folders, Search, the Timeline):
+      it pops the navigation stack. From the rail it has none.
+- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.16).
+
+**Tests: 2 Playwright specs** (`tests/visual/back.spec.ts`), the first proven red.
+**Suite: 1355** (544 cargo / 294 bun / 517 jest), unchanged.

@@ -82,8 +82,10 @@ Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust sni
 - [x] **⟳ Sync** → summary toast (`N embedded · M filed · K new · … · P pinned untouched`); ~3 new "Cluster N" boxes appear with topically-correct cards.
       *2026-09-29 (test desktop): Sync made 3 new named clusters: "Wiki 0929" (the three wiki test notes), "Drawing" (three drawings) and "Failed Transcripts" (three phone screenshots, a loose name). No seeded topics.*
       *2026-10-02 (test desktop, over CDP): 24 seeded notes (F1, recipes, Rust); toast "0 embedded · 132 filed · 5 new · 47 loose · 55 pinned untouched · 5 named · 35 tagged"; new boxes "F1 Analysis" (8 of 8), "Rust Concepts" (7 of 8), "v0315chk Recipes" (6 of 8).*
-- [ ] The 3 "Keep" objects and their box didn't move (`pinned=1` in DB).
+- [x] The 3 "Keep" objects and their box didn't move (`pinned=1` in DB).
       *2026-10-02 (test desktop, over CDP): partial. The 3 hand-filed notes kept their box and the box's origin stayed put, but Sync filed 2 recipes into the same user box, which grew and re-flowed its cards.*
+      *Passes as meant: the user, 2026-10-02, "yes of course it should" (Sync may file into a box
+      the user made), and ADR-0024 gives a hand-filed card's position to the box.*
 - [x] Off-topic strays stay loose, not force-filed.
       *2026-10-02 (test desktop, over CDP): three off-topic notes stayed loose through three Syncs.*
 - [x] Re-sync with no changes → ~0 moved (stability).
@@ -597,6 +599,7 @@ you want to know that before anything new is layered on top of it.
       and pressing Back returns to that canvas, not to the Inbox.
       *2026-09-29 (test desktop): the breadcrumb goes depth 2 → 1 → Inbox and a drawing's back button returns to its canvas (though it says "Inbox"); a note opened from a canvas has no Back.*
       *2026-10-02 (test desktop, over CDP): fail, as on 09-29: the breadcrumb works, but a note opened from a canvas has no Back, and Alt+Left and Escape do nothing.*
+      *Fixed in v0.31.16 (a Back on Notes); checked in the browser mock, test desktop pending.*
 - [x] **Rename** the canvas → both the card title and the breadcrumb update.
       *2026-09-29 (test desktop): from the breadcrumb; the card title and the breadcrumb both changed.*
 - [x] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
@@ -3477,3 +3480,16 @@ Disconnect anyway; otherwise the old confirm. Plan:
       later it said "This phone still has 3 items waiting to upload…" with Cancel. The row read
       "3 waiting" both times (it also needs the phone connected to say "syncing"). The scripted
       phone was disconnected afterwards.*
+
+## v0.31.16 — A note opened from somewhere has a Back (desktop)
+
+**What changed:** Notes shows a Back button when a note was opened from another screen (a
+Custom Canvas, Folders, Search, the Timeline); Back returns there. From the rail, no Back.
+Plan: `docs/plans/v0.31.16-back-from-a-note.md`.
+
+- [ ] **From a canvas.** Inbox → a Custom Canvas → right-click a note → Open in editor: a Back
+      button sits left of "Created …"; Back returns to that canvas, breadcrumb and all.
+      *2026-10-02, browser mock (Playwright `back.spec.ts`): pass. Not yet on the test desktop.*
+- [ ] **From the rail.** The rail's Notes, any note: no Back.
+      *2026-10-02, browser mock: pass.*
+- [ ] **From Folders and Search.** Open a note from each; Back returns to that screen.
