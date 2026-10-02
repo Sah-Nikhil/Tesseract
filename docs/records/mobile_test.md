@@ -2810,6 +2810,16 @@ Needs a test APK built from this branch.
       *Run 1, 19:40: the second Vault's database then held exactly one Object, the note
       "v03115 unsent for vault B"; the phone's Browse read "Unfiled, 1 object"; the ~250 Objects
       from the first Vault were gone from the phone. A file-bearing capture was not tried.*
+      *Run 2, 2026-10-02 08:13–08:16 (test APK from d8feae1): a photo attached while the desktop
+      served the second Vault (unsent, file waiting), Forget on this phone only, then the user
+      scanned: "A different Vault … the 278 items on this phone … 1 of them never reached a
+      desktop" with Cancel, Start fresh (red) and Bring the unsent one in one centred row
+      (screenshot). Bring: the second Vault got the image row and its file, 167,725 bytes
+      (exact), `upload … answered 200 after 48 ms`.*
+      *Back to the first Vault, 08:18 (Continue): the full pull took 1.8 s, and 87 photo and memo
+      downloads followed, 0 failed, 22 ms to 1.5 s each, while the next sync's `load pairing`
+      → `check cached route` took 36 ms. The link was fast this time, so the slow-link stall of
+      2026-10-01 was not reproduced, only its absence.*
 - [x] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
       *Run 1, 19:44: the test desktop switched back to the first Vault (its own id and settings,
       read back from the Vault's mirror); two dead rows for this phone disconnected there to free
