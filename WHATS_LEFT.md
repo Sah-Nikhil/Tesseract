@@ -2,7 +2,7 @@
 
 Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
 2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`); line
+Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`), the v0.31 rows on 2026-10-02 (phase v0.31.15); line
 references not re-checked then. Newest release **0.14.2**, built locally, not tagged or
 published. 0.14.1 is tagged but not published: GitHub has refused every Actions job since
 2026-09-25 12:15 UTC over billing, CI included. Newest published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
@@ -17,7 +17,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
-| **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
+| **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
 ## First: check what's already built
 
@@ -206,8 +206,16 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
 | **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In the local 0.14.2. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
 | **v0.31** share to Tesseract from other apps (Android) | 23 jest and 11 bun tests, proven failing. On the phone (unpaired test build, ADB): share targets, the sheet for a link, text and a real photo, the keyboard, Save, Cancel, the headless task cold and warm (the spike: it works), the drain, "Open in Tesseract", a normal launch after a background run, and the fix for the task never ending (found on that run, then checked on a rebuild). | Everything that needs pairing or Whisper (reaching the desktop, "Next open", the Stream, a voice note's decode); multi-item, PDF, video, 200 MB, light mode, Recents (`mobile_test.md` § v0.31). |
+| **v0.31.1** fixes from the 2026-09-28 run | Desktop half on the test desktop; phone half on test APKs (`mobile_test.md` § v0.31.1); a fresh pairing, a re-pair, and a re-pair after "Forget on this phone only" by QR on 2026-10-01. | A fresh install's first pairing (clear the test app's data: the models download again). |
+| **v0.31.2** shorter Whisper window for short memos | On a test phone 2026-09-30. | Its 10 s window can loop; v0.31.10 makes such transcripts drafts. |
+| **v0.31.3** bookmark page details; **v0.31.7** search fixes | Desktop live; v0.31.7 also on the phone. | Fetching descriptions for older bookmarks (needs the user's OK). |
+| **v0.31.8–v0.31.11** offline sync fails fast, one memo player, draft transcripts, the transcription mode | On a test APK and the test desktop 2026-09-30. | — |
+| **v0.31.12** evening-run fixes | On a test phone 2026-09-30 and 2026-10-01. | The orphaned-recording recovery (needs "Don't keep activities" and a spoken memo); a revoked phone with an upload in flight (half: the phone left before an upload started). |
+| **v0.31.13** Attach button | All five boxes on a test phone 2026-10-01. | The "unsupported file" refusal can't be reached from DocumentsUI (jest only). |
+| **v0.31.14** a stalled sync is abandoned; sync traced to logcat; one walk at a time; mDNS permission | On a test phone 2026-10-01. | The 4-minute hang itself never came back to be timed; its likely cause is fixed in v0.31.15. |
+| **v0.31.15** Disconnect warns on both apps; another Vault asks first (ADR-0051); badges 99+; downloads off the shared native thread, two at a time; Cancel pauses the scanner | On a test phone and the test desktop 2026-10-01/02, with a second test Vault and a scripted phone. | The download fix on a slow link (only a fast one was available); the LAN-address half of mDNS. |
 
 ## ADR numbers
 
-45 written (0001–0048). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0049.**
+48 written (0001–0051). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
+never reuse them. **Next free: 0052.**

@@ -6,6 +6,17 @@ stay where they are: bugs in `docs/records/KNOWN_ISSUES.md`, unbuilt work in `WH
 progress in `ROADMAP.md`. This page points into them; when an item is done or decided, update the
 source and strike it here.
 
+## 0. Update, 2026-10-02
+
+Since this note: v0.31.8 to v0.31.15 were built and checked on a test phone and the test
+desktop (`WHATS_LEFT.md` § "Built recently"; `ROADMAP.md` per version). That answers §2's
+offline-sync failure (v0.31.8), the idle ExoPlayers (v0.31.9) and the looping 10 s window
+(v0.31.10 drafts), and adds the Attach button (v0.31.13), the stalled-sync watch (v0.31.14),
+Disconnect warnings and the other-Vault question (v0.31.15, ADR-0051). Still open from these
+runs: the orphaned-recording recovery and a revoked phone with an upload in flight (both
+v0.31.12), a fresh install's first pairing, and the download fix on a slow link. Everything in
+§3–§6 below is unchanged; §8 gained the items marked 2026-10-02.
+
 ## 1. In progress, and built since this note was written
 
 | Item | Plan | State |
@@ -100,6 +111,9 @@ Nothing here has been deleted; each needs a yes.
 | An empty folder | `D:\TesseractTest-ai\bin\whisper.hidden-0929` | From a failure-path test |
 | A startup-approval flag | `HKCU\…\Explorer\StartupApproved\Run\TesseractTest` | Left by the autostart plugin after switching off; harmless |
 | Test files on the phone | `/sdcard/Pictures/V031Test/`, `/sdcard/Music/V031Test/`, `/sdcard/Download/` | And the "Tesseract Test" app itself |
+| A second test Vault (2026-10-02) | the job's `tmp\testvault-b\` | Two test captures; made for the v0.31.15 checks |
+| Scripted phone rows (2026-10-02) | the TesseractTest desktop's device list | `v03115-fake-phone` and older ones, all disconnected; harmless |
+| More phone test files (2026-10-02) | `/sdcard/Music/V0312Test/`, `/sdcard/Pictures/V031Test/` (incl. `v0318-150mb.mp4`, `v0318-190mb.mp4`, `v03113-note.txt`), `/sdcard/Download/v0317-*.mp4`, `/sdcard/tt_ui.xml` | Test media pushed or made over ADB |
 | A patch nothing uses | `patches/@siteed%2Faudio-studio@3.2.0.patch` (tracked) | Its `patchedDependencies` entry was removed on 2026-09-24; 3.2.1 ships the fix |
 
 ## 9. Process lessons (written into `docs/ops/paired-test-runs.md`)
