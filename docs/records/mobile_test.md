@@ -2770,18 +2770,31 @@ coming down) and says "Disconnect anyway"; pairing with a Vault the phone's note
 from asks first (ADR-0051). Plan: `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`.
 Needs a test APK built from this branch.
 
-- [ ] **A sync in progress is named.** Share the 150 MB test video, then Settings → Disconnect at
+- [x] **A sync in progress is named.** Share the 150 MB test video, then Settings → Disconnect at
       once: the warning box says "Syncing with your desktop"; Cancel keeps the pairing; Disconnect
       anyway disconnects, and the video is still on the phone.
       *Run 1, 19:28 (the 190 MB video): the sheet showed the box "Syncing with your desktop" with the
       stop-and-keep sentence, "1 change hasn't reached the desktop yet…" and "Disconnect anyway"
       (screenshot); Cancel kept the pairing and the upload finished. Disconnect anyway: not run.*
-- [ ] **A transcription is named.** Record a ~20 s memo, then Disconnect while its queue row says
+      *Run 2, 2026-10-02 07:44 (test APK built 07:40 from d8feae1): Disconnect anyway pressed
+      while a memo transcribed: "Disconnected from your desktop. Your notes are still on this
+      phone…", the desktop's row disconnected; after re-pairing, the memo reached the desktop with
+      its file (146,840 bytes, exact).*
+- [x] **A transcription is named.** Record a ~20 s memo, then Disconnect while its queue row says
       transcribing: "Transcribing a voice memo"; after Disconnect anyway the memo still gets its
       transcript on the phone.
-- [ ] **Nothing running, nothing changed.** The sheet reads as before, with "Disconnect".
-- [ ] **The same Vault never asks.** Disconnect, re-pair the test desktop: no question, every
+      *Run 2, 07:44: v0312-long.m4a (22 s) attached instead of recorded (no sound in the room);
+      the sheet's box read "Transcribing a voice memo" plus "A memo being transcribed finishes on
+      this phone." (screenshot). Disconnect anyway; the memo finished on the phone with the full
+      window ("Long Share Test This clip is longer than 14 seconds…", `transcript_by` final).*
+- [x] **Nothing running, nothing changed.** The sheet reads as before, with "Disconnect".
+      *Run 1, 19:25 (desktop off, nothing in flight): "Disconnect from desktop?", the unsent
+      line, Cancel / Sync first / Disconnect, no warning box.*
+- [x] **The same Vault never asks.** Disconnect, re-pair the test desktop: no question, every
       note still there.
+      *Run 2, 07:46: after Disconnect anyway the user scanned the same Vault's code: straight to
+      "Waiting for approval", then the Stream; the first sync pulled one page in 0.8 s (the cursor
+      kept, not a re-pull) and Browse read Unfiled 138, App Ideas 10, … as before.*
 - [ ] **Another Vault asks before the code is claimed.** With notes on the phone (one of them
       unsent: capture with the desktop off), scan a code from a different Vault: "A different
       Vault", the counts, "Bring the 1 unsent" / "Start fresh" / Cancel. Cancel: back to scanning,

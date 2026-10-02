@@ -3407,10 +3407,19 @@ Disconnect anyway; otherwise the old confirm. Plan:
       2388b4b): during the phone's 190 MB upload, "This phone is syncing right now. Disconnecting
       stops it; anything it hasn't sent stays on the phone until it pairs again." with Wait
       (focused) and Disconnect anyway; Wait closed it and the phone stayed paired.*
-- [ ] **Items waiting.** Phone offline with a capture waiting, its last report counting it: the
+- [x] **Items waiting.** Phone offline with a capture waiting, its last report counting it: the
       count, Cancel / Disconnect anyway.
+      *Run 2, 2026-10-02 07:47: a scripted phone (`v03115-fake-phone`, paired through the real
+      `/pair` and approved) reported `ok` with 2 Objects and 1 file waiting; the row read "3
+      waiting" and Disconnect asked "This phone still has 3 items waiting to upload. They stay on
+      the phone until it pairs again." with Cancel (focused) / Disconnect anyway.*
 - [x] **Neither.** An idle phone: "Disconnect “name”?" with Cancel / Disconnect, as before.
       *Run 1, 18:25: the older row of the same phone (left by Forget on this phone only): the
       ordinary "It stops syncing…" confirm with Cancel focused and Disconnect.*
-- [ ] **A stale "syncing".** Swipe the phone's app away mid-sync: after 2 minutes the dialog no
+- [x] **A stale "syncing".** Swipe the phone's app away mid-sync: after 2 minutes the dialog no
       longer says it is syncing (it may still count items waiting).
+      *Run 2, 07:47–07:50: the scripted phone reported `syncing` (3 waiting) and never ended the
+      run. 58 s later the dialog said "This phone is syncing right now…" with Wait; 2 min 18 s
+      later it said "This phone still has 3 items waiting to upload…" with Cancel. The row read
+      "3 waiting" both times (it also needs the phone connected to say "syncing"). The scripted
+      phone was disconnected afterwards.*
