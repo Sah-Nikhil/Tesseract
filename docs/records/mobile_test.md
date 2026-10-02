@@ -2795,7 +2795,7 @@ Needs a test APK built from this branch.
       *Run 2, 07:46: after Disconnect anyway the user scanned the same Vault's code: straight to
       "Waiting for approval", then the Stream; the first sync pulled one page in 0.8 s (the cursor
       kept, not a re-pull) and Browse read Unfiled 138, App Ideas 10, … as before.*
-- [ ] **Another Vault asks before the code is claimed.** With notes on the phone (one of them
+- [x] **Another Vault asks before the code is claimed.** With notes on the phone (one of them
       unsent: capture with the desktop off), scan a code from a different Vault: "A different
       Vault", the counts, "Bring the 1 unsent" / "Start fresh" / Cancel. Cancel: back to scanning,
       and the same code still pairs.
@@ -2805,6 +2805,10 @@ Needs a test APK built from this branch.
       stayed unsent; Disconnect → "Couldn't reach your desktop" → Forget on this phone only. The
       user scanned the second Vault's code and was asked (they chose to bring the unsent note).
       Cancel was not tried.*
+      *Run 2, 2026-10-02 08:15: the user tapped Cancel. The question was back within the 2 s
+      poll (08:15:44, then 08:15:55, never seen gone): the camera, back to scanning, read the
+      same code still on the screen at once. That same code then paired at 08:16:07, so Cancel
+      claimed nothing. It looks as if Cancel did nothing while the QR stays in view.*
 - [x] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
       of its history; the unsent note reached the new desktop (and its file, if it had one).
       *Run 1, 19:40: the second Vault's database then held exactly one Object, the note
