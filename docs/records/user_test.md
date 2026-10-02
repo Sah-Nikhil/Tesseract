@@ -53,6 +53,7 @@ The app opens on the **Inbox**: a custom pan/zoom DOM board (not Excalidraw — 
       *2026-09-29 (test desktop): a PDF through Tauri's drop event (not a real Explorer drag) and a pasted URL each got the right card.*
 - [ ] **Open a card**: double-click or right-click menu → note→editor, image→lightbox, PDF→OS viewer, bookmark→browser, drawing→drawing editor.
       *2026-09-29 (test desktop): note → editor, image → lightbox, drawing → drawing editor: pass. PDF and bookmark not opened (they launch outside apps).*
+      *2026-10-02 (test desktop, over CDP): partial. A bookmark opened in the default browser by double-click and by Open; the PDF's hand-off to the OS viewer was not confirmed.*
 - [x] **Boxes + pinning**: ▢ Box → name it → drag a card's center into it → toast "Moved · pinned", DB `primary_collection_id` set + `pinned=1`. Drag back out → `primary_collection_id=NULL`, `pinned` **still 1**. Moving a box never re-files its cards.
       *2026-09-29 (test desktop): a card dragged into a box is filed ("Moved · filed here"); since v0.19.4 filing no longer pins.*
 - [x] **Drawings** (＋ Drawing, the only place Excalidraw runs): full editor, sketch → back to Inbox → live thumbnail, reopens editable, autosaves.
@@ -78,16 +79,21 @@ Seed ~24 objects across 3 obvious topics (e.g. 8 F1 notes, 8 recipes, 8 Rust sni
 
 - [x] New note → within ~20s a background drain embeds it; GPU process spins up briefly, idles after 60s.
       *2026-09-29 (test desktop): embedded after 21 s; the embedder and Qwen3 started for it; Qwen3 exited at +39 s, the embedder about 60 s after its last use (+81 s).*
-- [ ] **⟳ Sync** → summary toast (`N embedded · M filed · K new · … · P pinned untouched`); ~3 new "Cluster N" boxes appear with topically-correct cards.
+- [x] **⟳ Sync** → summary toast (`N embedded · M filed · K new · … · P pinned untouched`); ~3 new "Cluster N" boxes appear with topically-correct cards.
       *2026-09-29 (test desktop): Sync made 3 new named clusters: "Wiki 0929" (the three wiki test notes), "Drawing" (three drawings) and "Failed Transcripts" (three phone screenshots, a loose name). No seeded topics.*
+      *2026-10-02 (test desktop, over CDP): 24 seeded notes (F1, recipes, Rust); toast "0 embedded · 132 filed · 5 new · 47 loose · 55 pinned untouched · 5 named · 35 tagged"; new boxes "F1 Analysis" (8 of 8), "Rust Concepts" (7 of 8), "v0315chk Recipes" (6 of 8).*
 - [ ] The 3 "Keep" objects and their box didn't move (`pinned=1` in DB).
-- [ ] Off-topic strays stay loose, not force-filed.
+      *2026-10-02 (test desktop, over CDP): partial. The 3 hand-filed notes kept their box and the box's origin stayed put, but Sync filed 2 recipes into the same user box, which grew and re-flowed its cards.*
+- [x] Off-topic strays stay loose, not force-filed.
+      *2026-10-02 (test desktop, over CDP): three off-topic notes stayed loose through three Syncs.*
 - [x] Re-sync with no changes → ~0 moved (stability).
       *2026-09-29 (test desktop): no new clusters; 9 of 203 Objects changed Collection, 8 of them from my own File as Collection landing mid-run, so about one from Sync.*
-- [ ] Edit a note to a new topic → Sync re-files it (unpinned = Sync-owned). Drag a card into a different box → now `pinned=1`; further edits don't move it. Right-click **Un-pin** → Sync re-files it again.
+- [x] Edit a note to a new topic → Sync re-files it (unpinned = Sync-owned). Drag a card into a different box → now `pinned=1`; further edits don't move it. Right-click **Un-pin** → Sync re-files it again.
+      *2026-10-02 (test desktop, over CDP): read under ADR-0024 (`filed_by_user`, not `pinned`). An edited note moved boxes on Sync; a dragged note stayed through an edit; dragged out, Sync filed it again. The first drag-out didn't un-file the card (no toast); a retry did.*
 - [x] Quit the app → no `llama-server.exe` left in Task Manager.
       *2026-09-29: failed (a loaded `llama-server` outlived Quit); fixed in v0.31.1, after which nothing was left.*
-- [ ] Delete an object → its `object_embeddings_text` rows are gone.
+- [x] Delete an object → its `object_embeddings_text` rows are gone.
+      *2026-10-02 (test desktop, over CDP): trashing kept the row (Sync filters `deleted_at`); purging removed it.*
 
 Placeholder names ("Cluster 1"…) only appear without the generative model (v0.5) installed.
 
@@ -109,9 +115,11 @@ Placeholder names ("Cluster 1"…) only appear without the generative model (v0.
       *2026-09-29 (test desktop): five study PDFs (copied from the user's folder with permission) and one printed from the app: text extracted (6.5–15k characters) and titled from their content ("Binary Search Tree operations and properties", "Stack ADT and Expression Parsing…"), not the file name, within 2 minutes.*
 - [ ] **Sync tail**: toast ends "… · N named · M tagged" — real cluster names, ≤5 sensible tags per object, an F1-ish note reuses `f1` rather than inventing `formula-one`, pinned objects' tags untouched.
       *2026-09-29 (test desktop): the toast ends "· 0 named · 36 tagged"; no Object has more than 5 AI tags. Cluster names and tag reuse need the seeded topics.*
+      *2026-10-02 (test desktop, over CDP): partial. "5 named · 35 tagged", real names, at most 5 tags per Object, `f1` reused, a pinned Object's tags kept. Many tags unrelated (a piano note got guitar-practice, a chess link openai).*
 - [ ] **Graceful degradation**: delete the generative model → Sync still clusters, toast says "AI naming/tags skipped (model not installed)".
       *2026-09-29 (test desktop): with Qwen3's file renamed under the running app, Sync still clustered (61 filed) but the toast said only "0 named · 0 tagged", no "skipped" line: the skip is decided by the loaded model handle, which already existed. The in-app Delete path (which would delete the file) not tried.*
-- [ ] **Idle check**: with the app idle, `ai_title`/`ai_summary`/captions may change — `object_tags`/`collections`/`primary_collection_id` never do outside a user action or Sync (mutation boundary).
+- [x] **Idle check**: with the app idle, `ai_title`/`ai_summary`/captions may change — `object_tags`/`collections`/`primary_collection_id` never do outside a user action or Sync (mutation boundary).
+      *2026-10-02 (test desktop, over CDP): two snapshots 7 min apart: only AI fields changed; tags, Collections and every `primary_collection_id` unchanged outside explicit actions.*
 
 **Unverified beyond the standing disclaimer:** JSON-constrained output and the captioning endpoint are the two riskiest untested pieces here.
 
@@ -158,7 +166,8 @@ Seed first: a verbatim-duplicated note, two ~80%-overlapping notes, ~6 notes sha
       *2026-09-29 (test desktop): the rail carries one badge (here the amber failed-job count, which takes precedence since v0.30); no popup.*
 - [x] **Feed contents**: verbatim pair (~99%), near-pair, a relationship suggestion **with evidence chips**, both tag-duplicate pairs, and (if SigLIP2 installed) the screenshot pair.
       *2026-09-29 (test desktop): 103 cards: 25 possible duplicates, 42 related-note suggestions with a type picker, 36 duplicate-tag pairs, and tag-from-Collection cards. Evidence chips and image pairs not looked at.*
-- [ ] **Nothing mutates on its own** — before touching any card, `relationships`/`object_tags`/`tags`/`objects` match exactly what you seeded.
+- [x] **Nothing mutates on its own** — before touching any card, `relationships`/`object_tags`/`tags`/`objects` match exactly what you seeded.
+      *2026-10-02 (test desktop, over CDP): Insights Refresh plus a background scan: relationships, tags and Collections unchanged.*
 - [x] **Dismiss is durable**: dismiss the near-pair → gone, doesn't reappear after re-Sync/relaunch.
       *2026-09-29 (test desktop): a dismissed duplicate-tag pair did not return after Refresh.*
 - [x] **Duplicate → Link**: verbatim pair → "Link as duplicates" → `duplicateOf` relationship in both Inspectors.
@@ -171,7 +180,8 @@ Seed first: a verbatim-duplicated note, two ~80%-overlapping notes, ~6 notes sha
       *2026-09-29 (test desktop): cue-test-2 / test-2 → Merge tags; test-2 is gone.*
 - [x] **Re-scan doesn't re-suggest**: after approving/merging everything, Sync again → none of it reappears.
       *2026-09-29 (test desktop): after Refresh none of the dismissed, merged or linked suggestions came back (34 / 41 / 23 cards before and after).*
-- [ ] **Cross-surface touchpoint**: an object still in a pending insight shows a "💡 Suggestions available" button in its Inspector → jumps to the filtered feed.
+- [x] **Cross-surface touchpoint**: an object still in a pending insight shows a "💡 Suggestions available" button in its Inspector → jumps to the filtered feed.
+      *2026-10-02 (test desktop, over CDP): shown for an Object with a pending suggestion, absent for one without; it opens Insights filtered to that card.*
 
 **Unverified beyond the standing disclaimer:** threshold feel (`insights/config.rs`'s D4-D6 constants are starting points); if the screenshot pair never surfaces despite SigLIP2 being installed, the ONNX export's output-tensor name is a guess (`pooler_output`, falls back to the model's last output) — report whether embeddings wrote at all vs. wrote with wrong similarity.
 
@@ -194,7 +204,8 @@ No migration, no model. 📁 Folders is a second rendering of the same Collectio
       *2026-09-29 (test desktop): renaming onto an existing name merged ("Merged into existing tag…"); Delete said "Removes it from 2 object(s)". Multi-select Merge… not tried.*
 - [x] **Collection rename/merge/delete**: rename via prompt; merge unites members + deletes loser's box, pins untouched; delete offers "let Sync re-file members" (checked = unpins too).
       *2026-09-29 (test desktop): rename; merge moved the member and removed the loser; delete left its 3 members Unfiled and offered "Let Sync re-file the members".*
-- [ ] **Empty-cluster cleanup**: a Sync-created box hitting zero members gets swept ("N empty collection cleaned up" in the toast) — a **user**-created empty box never auto-deletes.
+- [x] **Empty-cluster cleanup**: a Sync-created box hitting zero members gets swept ("N empty collection cleaned up" in the toast) — a **user**-created empty box never auto-deletes.
+      *2026-10-02 (test desktop, over CDP): emptying Sync's "Rust Concepts" by hand: "1 empty collection cleaned up"; two empty user boxes survived.*
 
 **Unverified beyond the standing disclaimer:** native HTML5 drag-and-drop (not the Board's custom pointer-drag) and the merge/delete dialogs specifically.
 
@@ -216,7 +227,8 @@ No migration, no model. Every "Delete" in the app now soft-deletes.
       *2026-09-29 (test desktop): back-dated 16 days and the `purge_trash` job cleared as written; after a relaunch the row was gone and a tombstone written.*
 - [x] **Merge-loser → Trash, not oblivion**: approving a v0.7 duplicate merge leaves the loser restorable in Trash.
       *2026-09-29 (test desktop): the Insights merge loser sits in Trash with `deleted_at` set.*
-- [ ] **Sync/Insights ignore trashed items** entirely.
+- [x] **Sync/Insights ignore trashed items** entirely.
+      *2026-10-02 (test desktop, over CDP): of two identical notes, the trashed one stayed loose, untagged and in no insight; the live one was filed, tagged and paired as a duplicate.*
 
 **Unverified beyond the standing disclaimer:** the Trash screen itself has never been clicked through, though the two riskiest pieces of *logic* underneath it (FTS index maintenance, purge job's transaction/tombstone-writing) are covered by real `cargo test` runs, not just compile checks.
 
@@ -247,13 +259,15 @@ No migration, no model. Every "Delete" in the app now soft-deletes.
       *2026-09-28: failed (a repeated query was listed twice); fixed and re-checked in v0.31.1.*
 - [x] **Semantic check** (embedding model installed): a topically-related but non-literal phrase still surfaces, ranked below exact keyword hits.
       *2026-09-29 (test desktop): see Enter above; the DAAD note came back with no keyword in common.*
-- [ ] **Timeline** (🕒 rail icon): Today/Yesterday/This Week/month/year buckets in **local time** — something created a minute after midnight lands in Today.
+- [x] **Timeline** (🕒 rail icon): Today/Yesterday/This Week/month/year buckets in **local time** — something created a minute after midnight lands in Today.
       *2026-09-29 (test desktop, `timeline.mjs`): PARTIAL: the first 180 rows fall under TODAY and
       YESTERDAY, as their dates say; the minute-after-midnight case needs a capture at that hour.*
+      *2026-10-02 (test desktop, over CDP): every Object from local Oct 1, including one at 00:01:07 IST (Sept 30 UTC), sits under Yesterday.*
 - [x] Same filters narrow Timeline; **Load more** paginates (not true infinite scroll).
       *2026-09-29 (test desktop, `timeline.mjs`): 120 rows with a Load more button, 180 after
       one click; Type = Note narrowed it to 60 notes, Load more still offered.*
-- [ ] **Exit criterion check**: Timeline (Type=Note + date≥2024) and Search ("F1" + same filters) surface the same underlying notes, just ranked vs. bucketed.
+- [x] **Exit criterion check**: Timeline (Type=Note + date≥2024) and Search ("F1" + same filters) surface the same underlying notes, just ranked vs. bucketed.
+      *2026-10-02 (test desktop, over CDP): through the screens' commands: Search "F1" found 9 notes, all inside the Timeline's 140 with the same filters.*
 
 **Known deviations:**
 - No `saved_search` canvas/`query_json` — "saving" files results into a real Collection instead (ADR-0006 "Revision"), simpler and reuses v0.8 code.
@@ -308,7 +322,8 @@ Needs a paired phone that's recorded at least one voice memo (`docs/records/mobi
 - [x] **State flips to `'desktop'`** only after that Sync pass — `SELECT ai_enriched_by FROM objects WHERE id='<id>'` reads `mobile_draft` right after the push, `desktop` only after Sync.
       *2026-09-29 (test desktop, 8 memos recorded on the test phone): all 8 read `mobile_draft` before the Sync and `desktop` after it.*
 - [ ] **A stale re-push can't undo it**: if the phone re-sends the same memo later, its already-`desktop`-refined fields/tags are unaffected.
-- [ ] **Manual tag edit still pins normally**: edit tags on the memo before the next Sync pass → pins (ADR-0002), Sync's replacement step leaves it alone from then on.
+- [x] **Manual tag edit still pins normally**: edit tags on the memo before the next Sync pass → pins (ADR-0002), Sync's replacement step leaves it alone from then on.
+      *2026-10-02 (test desktop, over CDP): read under ADR-0024: a hand tag on a draft memo survived Sync, the draft tags were replaced, `ai_enriched_by` became desktop.*
 
 **Unverified beyond the standing disclaimer:** the entire phone→desktop round trip above — no Android device was attached while building v0.11/v0.12 (see `docs/records/KNOWN_ISSUES.md` §v0.11/§v0.12).
 
@@ -581,6 +596,7 @@ you want to know that before anything new is layered on top of it.
 - [ ] **Back-nav.** Back from depth 3 → depth 2 → Inbox. Opening a note from a Custom Canvas
       and pressing Back returns to that canvas, not to the Inbox.
       *2026-09-29 (test desktop): the breadcrumb goes depth 2 → 1 → Inbox and a drawing's back button returns to its canvas (though it says "Inbox"); a note opened from a canvas has no Back.*
+      *2026-10-02 (test desktop, over CDP): fail, as on 09-29: the breadcrumb works, but a note opened from a canvas has no Back, and Alt+Left and Escape do nothing.*
 - [x] **Rename** the canvas → both the card title and the breadcrumb update.
       *2026-09-29 (test desktop): from the breadcrumb; the card title and the breadcrumb both changed.*
 - [x] **Delete.** Right-click the canvas card → Move to Trash → the dialog **names the child
@@ -2645,6 +2661,7 @@ render at the bottom of AI models. Those are **layout** claims. Everything below
       Run Sync too: that path can finish with the window hidden, and the pill is then the
       only thing that ever says so.
       *2026-09-29 (test desktop): the pill changed to "1 in progress · 18 failed" in the same instant as the toast (+205.7 s). The tray's Run Sync not watched.*
+      *2026-10-02 (test desktop, over CDP): partial. In the window the pill changed within 30–60 ms of each of three Syncs' toasts; the tray's Run Sync can't be driven over CDP.*
 - [x] **The pill and the Sync toast agree.** If the toast ends "· N still waiting to be
       embedded", the pill must not be showing nothing. Those two numbers disagreeing is the
       exact failure this phase exists to remove, one surface over.
@@ -2825,6 +2842,7 @@ sentence.*
       pairing code is shown.** *Run 1, mock (the mock answers `tailscale_addr`).*
 - [ ] **The same on the real machine**, and "Not detected" with a **Set up** button when
       Tailscale is stopped (`tailscale down`), with its two links opening in the browser.
+      *2026-10-02 (test desktop, over CDP): partial. Connected with its address; "Not detected" needs `tailscale down`, not run.*
 - [x] **Device rows read "Android · synced 4m ago" and "Android · disconnected Jul 15".**
       *Run 1, mock.*
 - [x] **Show pairing code:** QR, "Expires in 2:00" counting down, and the code and addresses
@@ -2874,6 +2892,7 @@ sentence.*
       *2026-09-28: failed (it opened on the gap between the boxes and the phone captures); fixed and re-checked in v0.31.1 on a copy of the real Vault.*
 - [ ] **Full screen**, the Inbox still fits everything if it can at 75% or more.
       *2026-09-29 (test desktop): maximised (1707×1044) the Inbox opened at the readable floor (0.6) with 61 of 135 cards in view; this Vault can't fit at 75%, so not settled.*
+      *2026-10-02 (test desktop, over CDP): not settled. At an emulated full-screen size the Inbox opens at the 60% floor; it would need 4.6% to fit, so "if it can" never applies to this Vault.*
 - [x] **A Custom Canvas** opens the same way.
       *2026-09-28 run (test desktop).*
 - [x] **Change "Readable zoom" to 50%** and reopen the Inbox: more fits, smaller.
@@ -2963,6 +2982,7 @@ sentence.*
 - [ ] **Plug in the USB SSD, open Settings → Backup: the Drive row shows a picker naming
       "Extreme SSD (E:\)"** and a "Back up now" button, not "No external drive connected."
 - [ ] **The internal `D:` drive is not in the picker.**
+      *2026-10-02 (test desktop, over CDP): partial. With D: mounted and no USB drive the list is empty; the picker itself needs a USB drive.*
 - [ ] **Back up now: a toast says "Backed up to E:\."** and `E:\TesseractBackups\` holds a
       new folder named like `2026-09-28T09-30-45` (UTC) with `tesseract.db`, `attachments\`,
       `config.json` and `RESTORE.md`.
@@ -3122,6 +3142,7 @@ searched and tagged by; a page that answers with an error-page title fails its p
       Second Sync: the local "Spaced repetition for students" page got `spaced-repetition` plus
       four unrelated tags (`tempo-run`, `running-pacing`, `pacing-notes`, `tesseract test
       reminders`); the YouTube bookmark got none. The mechanics hold; the picking is v0.31.4's.*
+      *2026-10-02 (test desktop, over CDP): not reproducible: Sync fetched the slow preview itself before tagging, so the wait was never exercised.*
 - [x] **The description is kept**: both bookmarks have a `page_description`, and searching a
       phrase from it (not in the title) finds the bookmark.
       *2026-09-30: YouTube's ("The official video for "Never Gonna Give You Up" … Autobiography …")
@@ -3139,10 +3160,12 @@ searched and tagged by; a page that answers with an error-page title fails its p
       *2026-09-30: saving the comment ran a second `embed_text`; the comment is in its search text
       (Search "guitar practice" finds it) and it became a tag candidate. The next Sync's model gave
       it no tags.*
-- [ ] **Previews off**: with Settings → General → link previews off, a renamed bookmark is still
+- [x] **Previews off**: with Settings → General → link previews off, a renamed bookmark is still
       tagged on Sync.
+      *2026-10-02 (test desktop, over CDP): previews off, a pasted link renamed by hand got AI tags on Sync; the setting was restored.*
 - [ ] **Nothing else moved**: a bookmark's comment still shows on its card and in the Inspector,
       and the phone still receives it.
+      *2026-10-02 (test desktop, over CDP): partial. The comment shows on the card and in the Inspector; the phone side not checked.*
 
 ## v0.31.7 — Three small search fixes (desktop)
 
@@ -3227,6 +3250,37 @@ side changes it. ADR-0050.
 
 *Seen in the browser mock (2026-09-30): emitting `settings-changed` moves an open pane to a value
 set elsewhere. Not yet seen with a real phone making the change.*
+
+## Run log, 2026-10-02: every open box, on the TesseractTest desktop
+
+Run by a Claude subagent over the test desktop's debug port (v0.31.15 build, Vault A), the
+database read read-only. Of the 53 open boxes, 23 ran: 13 passed (ticked above), 9 partly
+passed, 1 failed (v0.17 Back from a note opened on a canvas). Each ran box has a dated note above.
+Objects it made are titled "v0315chk …" and were left in the test Vault. `fetchLinkPreviews` was
+off for 8 minutes and restored.
+
+Not run, by reason:
+- **A fresh profile, a Vault switch, a restart or the installer:** v0.1 (2), v0.30.2 (2),
+  v0.30.11's Vault on the SSD.
+- **Pairing, revoking, the port or `transcriptionMode`** (the test phone was paired and in use):
+  v0.10 re-pair and port change, v0.12 stale re-push, v0.30.4 pairing from the QR, v0.31.11.
+- **No USB drive, or hands needed:** v0.10 backup detection, v0.30.11 (5 of 8).
+- **A backup would copy the private Vault to another disk:** v0.10 back up and retention,
+  v0.30.4 and v0.30.11 back up now.
+- **It would delete or replace files in the AI folder:** v0.5 graceful degradation, v0.28
+  runtime and model downloads (the cuBLAS 12.4 runtime and the 574,041,195-byte model are on
+  disk from 09-29), v0.30.8's move of the AI folder.
+- **Already done in this copy:** v0.28's four stranded memos and the 28:30 one were transcribed
+  by the real app on 09-22, before the copy was made.
+- **Needs the phone:** v0.28 transcript reaches the phone.
+- **Native only:** v0.30 OS notification, the tray's Run Sync.
+- **This Vault can't reach it:** v0.30's empty feed (508 pending suggestions, 27 failed jobs).
+- v0.30.8's Delete-key box is struck out.
+
+Side effects: the bookmark check opened a test page in the user's real browser and probably a
+study PDF in the OS viewer (the agent's block on the opener didn't take). The three Syncs
+re-filed about 130 Objects each and refined every `mobile_draft` memo, including one the phone
+run had just made.
 
 ## Run log, 2026-09-29: steps that needed the real mouse, a second device or the tray
 
