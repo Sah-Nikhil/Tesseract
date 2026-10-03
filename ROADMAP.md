@@ -5487,12 +5487,16 @@ the real Vault later by hand.
       and schema say 3.
 - [x] **A Collection's hint is the tags people chose**, and none under 3 members.
 - [x] **One tag however it's spelled** ("app ideas" finds `app-ideas`).
-- [ ] **Checked on the test desktop**: Rebuild AI tags on the TesseractTest copy, 40 Objects read
-      by hand against the 2026-09-29 labels (`user_test.md` § v0.31.18).
+- [x] **Rebuild AI tags re-tags the whole Vault** (`TagScope::Vault`); it re-tagged only 40
+      Objects and a second press stripped those again. Found by the test below.
+- [ ] **Checked on the test desktop**: tried 2026-10-03, criterion not met. Unrelated AI tags 38%
+      → 17% on 20 real-Vault Objects (target under 10%), 65% of related kept (target 80%); three
+      new issues (`KNOWN_ISSUES.md` § "2026-10-03 tag test").
 - [ ] Later: tag from what was written (with v0.31.5), a minimum input (only if short notes stay
       noisy), Rebuild AI tags on the real Vault (the user).
 
-**Tests: 4 new** (cargo), each proven red. **Suite: 1416** (548 cargo / 316 bun / 552 jest).
+**Tests: 5 new** (cargo), each proven red. **Suite after merging PR 33: 1458** (557 cargo / 331
+bun / 570 jest).
 
 ## v0.31.19 — Five fixes from the v0.31 branch review (2026-10-01, both apps)
 

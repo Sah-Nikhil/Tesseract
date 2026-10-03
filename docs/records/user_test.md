@@ -3516,10 +3516,22 @@ one tag however it's spelled. Plan: `docs/plans/v0.31.4-tags-that-fit.md`.
 - [ ] **On the TesseractTest copy:** Settings → AI models → Rebuild AI tags, then read 40 tagged
       Objects. Unrelated tags well under 10% of rows (32% on 2026-09-29), at least 80% of the
       related ones kept, judged as before.
-- [ ] **No Object has more than 3 AI tags**; one with 4 hand tags gets at most 1.
+      *2026-10-03 (TesseractTest desktop built from this branch, Rebuild AI tags over CDP): **not met.** The first press stripped 996 AI rows and
+      re-tagged only 28 Objects (fixed: the rebuild now covers the whole Vault). The second, whole-Vault
+      press took 19 min: 224 of 315 Objects tagged, 466 AI rows (was 996). Judged by hand on 20
+      Objects from the 2026-09-29 real-Vault set: unrelated 18/47 rows (38%) before, **6/36 (17%)**
+      after; related 17 → 20; 11 of the 17 related kept (65%). The 20 test notes of 2026-10-02 came
+      out 42/59 unrelated, almost all `v0315chk keep` / `v0315chk-manual` / `v0315chk rust by hand`
+      (hand tags whose word is in every one of their titles), and the nine recipes got no food tag at
+      all. Details: `KNOWN_ISSUES.md` § "2026-10-03 tag test".*
+- [x] **No Object has more than 3 AI tags**; one with 4 hand tags gets at most 1.
+      *2026-10-03 (TesseractTest desktop built from this branch, Rebuild AI tags over CDP): 0 tags on 91 Objects, 1 on 80, 2 on 46, 3 on 98, none above (the
+      5-tag drawing is in the Trash, which the rebuild leaves alone). The 4-hand-tags case is the
+      unit test only.*
 - [ ] **A box's hint**: a new note in a box whose members carry a wrong AI tag doesn't get it.
 - [ ] **One spelling**: no Object ends up with both `app ideas` and `app-ideas`.
-- [ ] **Your tags are untouched** by the rebuild (opt-outs survive, user and import rows stay).
+- [x] **Your tags are untouched** by the rebuild (opt-outs survive, user and import rows stay).
+      *2026-10-03 (TesseractTest desktop built from this branch, Rebuild AI tags over CDP): 105 user rows and 69 opt-outs before and after.*
 
 ## v0.31.19 — Two config writers, an atomic config, and the cleartext-search gate (desktop)
 
