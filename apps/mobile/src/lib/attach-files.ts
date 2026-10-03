@@ -22,7 +22,7 @@ export const ATTACH_MIME_TYPES: readonly string[] = [
 /** `ShareItem.MAX_BYTES` in Kotlin: the same per-file limit as a share. */
 export const ATTACH_MAX_BYTES = 200_000_000;
 
-/** v0.31.16: one pick is capped like one share, and the numbers are Kotlin's
+/** v0.31.19: one pick is capped like one share, and the numbers are Kotlin's
  *  (`ShareItem.MAX_ITEMS`, `MAX_TOTAL_BYTES`). `scripts/lib/share-batch-caps.test.ts`
  *  keeps the two copies equal; the picker allows multiple selection, so without a cap the
  *  Attach button was the uncapped way into the spool. */
@@ -107,7 +107,7 @@ export function attachToast(result: PickResult): string | null {
   const tooLarge = n('too_large');
   const unsupported = n('unsupported');
   const failed = n('failed');
-  // v0.31.16: refused because of the batch, not because of the file itself.
+  // v0.31.19: refused because of the batch, not because of the file itself.
   const batchFull = n('batch_full');
   const skipped = tooLarge + unsupported + failed + batchFull;
   if (skipped === 0) return null;

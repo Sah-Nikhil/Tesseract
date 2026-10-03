@@ -142,13 +142,13 @@ class ShareActivity : Activity() {
 
   // v0.31.13: the byte copy itself is `SpoolCopy`, shared with the Attach button's
   // picker (`FilePick`); what a stopped copy means for the sheet stays here.
-  /** v0.31.16: bytes this sheet has already spooled, i.e. the items it has kept. */
+  /** v0.31.19: bytes this sheet has already spooled, i.e. the items it has kept. */
   private fun spooledBytes(): Long = items.filter { it.state == ShareItem.State.READY }.sumOf { it.copied }
 
   private fun copy(item: ShareItem) {
     if (cancelled) return
     try {
-      // v0.31.16: what is left of the batch, re-read per chunk. `capBatch` could only
+      // v0.31.19: what is left of the batch, re-read per chunk. `capBatch` could only
       // count the sizes the sending app declared, and it may declare none.
       val budget = { ShareItem.MAX_TOTAL_BYTES - spooledBytes() }
       when (SpoolCopy.copy(this, item, { cancelled }, budget) { onUi { render(item) } }) {

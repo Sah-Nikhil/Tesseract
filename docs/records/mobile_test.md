@@ -2771,12 +2771,12 @@ Needs a test APK built from this branch.
       of its history; the unsent note reached the new desktop (and its file, if it had one).
 - [ ] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
 
-## v0.31.16 — A stale run can't swallow an edit; a share of many files is capped (phone)
+## v0.31.19 — A stale run can't swallow an edit; a share of many files is capped (phone)
 
 **What changed:** clearing `needs_push` names the version that was pushed, the pull writes its
 repair point before its cursor, the route check refreshes the desktop's privacy flag, and a
 multi-file share is capped at 20 files and 500 MB. Plan:
-`docs/plans/v0.31.16-review-fixes.md`.
+`docs/plans/v0.31.19-review-fixes.md`.
 
 - [ ] **An edit during a push is not lost.** Capture a note offline, go online so a sync starts,
       and edit that note while the header says "Syncing…". When the run ends the note still shows
@@ -2801,11 +2801,11 @@ multi-file share is capped at 20 files and 500 MB. Plan:
       check above: with the phone connected, the fallback turned on at the desktop, and no re-pair
       or restart, Search → Semantic must refuse and say why.
 
-## v0.31.19 — The newer transcription-mode change wins (phone)
+## v0.31.22 — The newer transcription-mode change wins (phone)
 
 **What changed:** the phone stamps a mode change with the time it was made, sends it, and adopts
 the desktop's value when the desktop's is newer — instead of its pending change always winning.
-Plan: `docs/plans/v0.31.19-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
+Plan: `docs/plans/v0.31.22-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
 
 - [ ] **Losing is visible and final.** Airplane mode, change the mode on the phone (the control
       shows the "will be sent" note), change it differently on the desktop, then rejoin the
@@ -2813,20 +2813,20 @@ Plan: `docs/plans/v0.31.19-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment
       that way through a second sync and an app restart.
 - [ ] **Winning still works.** Change it on the desktop, then on the phone while offline, then
       reconnect: the phone's choice is what both devices show.
-- [ ] **A capture in between is marked by the mode in force when it was recorded** (v0.31.17's
+- [ ] **A capture in between is marked by the mode in force when it was recorded** (v0.31.20's
       rule). Record a memo under the mode that later loses, and check the bubble behaves as the
       mode at capture said, not as the winner says.
 - [ ] **No pointless re-sends.** With nothing pending, the sync trace (`adb logcat -s
       TesseractShare`, `sync:` lines) shows no transcription-mode PUT on each probe.
-- [ ] **An older desktop.** Against a desktop build from before v0.31.19 (no time on `/health`),
+- [ ] **An older desktop.** Against a desktop build from before v0.31.22 (no time on `/health`),
       the phone still adopts its mode and still sends a pending change.
 
-## v0.31.17 — A memo keeps the transcription mode it was captured under (phone)
+## v0.31.20 — A memo keeps the transcription mode it was captured under (phone)
 
 **What changed:** the mode in force when you hit record is written on the memo
-(`transcription_mode_at_capture`, `MIGRATION_13`) and the transcribe step decides from that, not
+(`transcription_mode_at_capture`, `MIGRATION_14`) and the transcribe step decides from that, not
 from the setting as it stands when the queue reaches the memo. Plan:
-`docs/plans/v0.31.17-mode-at-capture.md`.
+`docs/plans/v0.31.20-mode-at-capture.md`.
 
 To make the window wide enough to work by hand: airplane mode, or let several memos queue, or
 swipe the app away so the queue drains later.
@@ -2834,7 +2834,7 @@ swipe the app away so the queue drains later.
 - [ ] **Captured under Both, switched to Phone.** Record a short memo (under 9 s), switch the
       setting to Phone before the transcript appears, then let it run. The bubble shows the draft
       label, and once the desktop is reachable the desktop's transcript replaces it. Before
-      v0.31.17 it became final phone text and the desktop never touched it.
+      v0.31.20 it became final phone text and the desktop never touched it.
 - [ ] **Captured under Phone, switched to Both.** The reverse: the transcript stays final, no
       draft label, and the desktop leaves it alone.
 - [ ] **Captured under Desktop, switched later.** The memo reads "Waiting for the desktop" and no

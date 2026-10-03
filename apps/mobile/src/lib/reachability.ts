@@ -118,7 +118,7 @@ export function createRecoveryEdge(): { failed(): void; found(): boolean } {
   };
 }
 
-// v0.31.16: a route check refreshes what the route knows, not just whether it answers.
+// v0.31.19: a route check refreshes what the route knows, not just whether it answers.
 
 /** What a cached route knows about the Vault beyond its address. */
 export interface RouteFacts {
@@ -133,7 +133,7 @@ export interface RouteFacts {
  * it, the same object when the answer says nothing new, or a copy carrying the probe's
  * facts.
  *
- * v0.31.16: the facts are the whole point of re-probing. `checkCachedRoute` read
+ * v0.31.19: the facts are the whole point of re-probing. `checkCachedRoute` read
  * `probe.result` and threw `lanFallbackEnabled` and `vaultId` away, so a route that
  * keeps working keeps whatever privacy state it was cached with. `Route`'s own promise
  * — that flipping the switch on the desktop "takes effect on the phone's next

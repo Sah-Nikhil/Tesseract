@@ -424,7 +424,7 @@ const MIGRATION_11: string[] = [`DELETE FROM sync_meta WHERE key = 'tesseract.sy
 // MIGRATION_7's rowid/FTS/trigger landmines apply.
 const MIGRATION_12: string[] = [`ALTER TABLE objects ADD COLUMN transcript_by TEXT`];
 
-// v0.31.17 (ADR-0050): the transcription mode in force when this memo was captured.
+// v0.31.20 (ADR-0050): the transcription mode in force when this memo was captured.
 //
 // The mode used to be read twice — at capture for `desktop`, and again when the transcribe
 // step wrote its result for `both` vs `phone`. So switching to `phone` while memos sat in
@@ -438,7 +438,7 @@ const MIGRATION_12: string[] = [`ALTER TABLE objects ADD COLUMN transcript_by TE
 // (`parseTranscriptionMode`), the safe direction: an unnecessary desktop re-transcribe
 // costs the laptop some work, where reading it as `phone` would permanently accept
 // degraded text.
-const MIGRATION_13: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
+const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
 
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
@@ -453,5 +453,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [10, MIGRATION_10],
   [11, MIGRATION_11],
   [12, MIGRATION_12],
-  [13, MIGRATION_13],
+  [14, MIGRATION_14],
 ];

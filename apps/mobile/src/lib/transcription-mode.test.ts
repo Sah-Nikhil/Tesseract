@@ -38,7 +38,7 @@ describe('v0_31_11 the mode as stored and as read', () => {
   test('v0_31_11 a stored state survives a round trip, pending change included', () => {
     for (const mode of MODES) {
       for (const pending of [true, false]) {
-        // v0.31.19: the stamp travels too — it is what decides a conflict with the desktop.
+        // v0.31.22: the stamp travels too — it is what decides a conflict with the desktop.
         for (const changedAt of [0, 1_700_000_000_000]) {
           expect(parseStoredModeState(serialiseModeState({ mode, pending, changedAt }))).toEqual({
             mode,
@@ -67,7 +67,7 @@ describe('v0_31_11 reconcile', () => {
 
   test('v0_31_11 a pending change wins over the desktop and is to be sent', () => {
     const local: ModeState = { mode: 'phone', pending: true, changedAt: 2000 };
-    // v0.31.19: and it is the newer of the two. An older desktop sends no time at all,
+    // v0.31.22: and it is the newer of the two. An older desktop sends no time at all,
     // which reads as 0, so this is also the no-timestamp case.
     expect(reconcile(local, 'desktop', 1000)).toEqual({ state: local, send: 'phone' });
     expect(reconcile(local, 'desktop')).toEqual({ state: local, send: 'phone' });
@@ -75,7 +75,7 @@ describe('v0_31_11 reconcile', () => {
     expect(reconcile(local, 'phone', 1000)).toEqual({ state: local, send: 'phone' });
   });
 
-  test('v0_31_19 a pending change made before a newer desktop change loses', () => {
+  test('v0_31_22 a pending change made before a newer desktop change loses', () => {
     // The case ADR-0050 got wrong: chosen on the phone at 1000 with the desktop
     // unreachable, chosen on the desktop at 2000, phone reconnects now.
     const local: ModeState = { mode: 'phone', pending: true, changedAt: 1000 };
@@ -85,12 +85,12 @@ describe('v0_31_11 reconcile', () => {
     });
   });
 
-  test('v0_31_19 a tie goes to the phone, so its change is never stuck pending', () => {
+  test('v0_31_22 a tie goes to the phone, so its change is never stuck pending', () => {
     const local: ModeState = { mode: 'phone', pending: true, changedAt: 2000 };
     expect(reconcile(local, 'desktop', 2000)).toEqual({ state: local, send: 'phone' });
   });
 
-  test('v0_31_19 adopting the desktop takes its time too, so the next conflict can be ordered', () => {
+  test('v0_31_22 adopting the desktop takes its time too, so the next conflict can be ordered', () => {
     const local: ModeState = { mode: 'both', pending: false, changedAt: 0 };
     expect(reconcile(local, 'phone', 5000).state).toEqual({ mode: 'phone', pending: false, changedAt: 5000 });
     // Same mode, but now the phone knows when it was chosen.
@@ -102,7 +102,7 @@ describe('v0_31_11 reconcile', () => {
     const local: ModeState = { mode: 'desktop', pending: false, changedAt: 0 };
     expect(reconcile(local, undefined)).toEqual({ state: local, send: null });
     expect(reconcile(local, null)).toEqual({ state: local, send: null });
-    // v0.31.19: a pending change still has to go out to such a desktop.
+    // v0.31.22: a pending change still has to go out to such a desktop.
     const waiting: ModeState = { mode: 'desktop', pending: true, changedAt: 7 };
     expect(reconcile(waiting, undefined)).toEqual({ state: waiting, send: 'desktop' });
   });
@@ -118,7 +118,7 @@ describe('v0_31_11 reconcile', () => {
   test('v0_31_11 the same mode again keeps the same state object', () => {
     const local: ModeState = { mode: 'phone', pending: false, changedAt: 3000 };
     expect(reconcile(local, 'phone').state).toBe(local);
-    // v0.31.19: and with a time that says nothing new either.
+    // v0.31.22: and with a time that says nothing new either.
     expect(reconcile(local, 'phone', 3000).state).toBe(local);
     expect(reconcile(local, 'phone', 1000).state).toBe(local);
   });
@@ -137,7 +137,7 @@ describe('v0_31_11 reconcile', () => {
     expect(afterSend(local, 'phone', { ok: true })).toBe(local);
   });
 
-  test('v0_31_19 a change the desktop refused is replaced by the winner, not re-sent', () => {
+  test('v0_31_22 a change the desktop refused is replaced by the winner, not re-sent', () => {
     const local: ModeState = { mode: 'desktop', pending: true, changedAt: 1000 };
     // The desktop had a newer change of its own and answers with the value it kept.
     expect(afterSend(local, 'desktop', { ok: true, stored: { mode: 'phone', changedAt: 2000 } })).toEqual({
@@ -173,7 +173,7 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
   });
 
   test('v0_31_11 phone: the same pipeline, and its transcript is final even on a short window', () => {
-    // v0.31.17: identical but for the mode written on the memo, which is the whole point —
+    // v0.31.20: identical but for the mode written on the memo, which is the whole point —
     // it is what the transcribe step reads instead of the setting.
     expect(captureTranscription('phone', 'recorded')).toEqual({
       ...captureTranscription('both', 'recorded'),
@@ -187,7 +187,7 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
     expect(transcriptByAfterPhone('phone', FULL_WINDOW)).toBeNull();
   });
 
-  test('v0_31_17 the memo keeps the treatment it was captured with, whatever the setting says now', () => {
+  test('v0_31_20 the memo keeps the treatment it was captured with, whatever the setting says now', () => {
     // Captured under `both`, switched to `phone` before the queue reached it: the mark is
     // decided from the memo's own mode, so the desktop still corrects the short window.
     const captured = captureTranscription('both', 'recorded');
@@ -200,7 +200,7 @@ describe('v0_31_11 what a mode makes the phone do at capture', () => {
     expect(transcriptByAfterPhone(final.modeAtCapture, FULL_WINDOW)).toBeNull();
   });
 
-  test('v0_31_17 a row from before the column reads as both, so the desktop still corrects it', () => {
+  test('v0_31_20 a row from before the column reads as both, so the desktop still corrects it', () => {
     // The migration backfills nothing; `parseTranscriptionMode` turns the NULL into `both`.
     expect(parseTranscriptionMode(null)).toBe('both');
     expect(transcriptByAfterPhone(parseTranscriptionMode(null), SHORT_WINDOW)).toBe('mobile_draft');
@@ -286,7 +286,7 @@ function fakeStorage(initial: string | null = null): ModeStorage & { value: stri
 
 const FIXED_NOW = 1_700_000_000_000;
 
-/** v0.31.19: the store stamps a local choice with its clock; fix it so the stamp is
+/** v0.31.22: the store stamps a local choice with its clock; fix it so the stamp is
  *  something a test can name. */
 const makeStore = (storage: ModeStorage) => createTranscriptionModeStore(storage, () => FIXED_NOW);
 
@@ -337,7 +337,7 @@ describe('v0_31_11 the mode store', () => {
     });
   });
 
-  test('v0_31_19 a pending change loses to a newer desktop value, and stops being sent', async () => {
+  test('v0_31_22 a pending change loses to a newer desktop value, and stops being sent', async () => {
     const storage = fakeStorage();
     const store = makeStore(storage);
     await store.ready();
@@ -354,7 +354,7 @@ describe('v0_31_11 the mode store', () => {
     });
   });
 
-  test('v0_31_19 a pending change made after the desktop one still wins', async () => {
+  test('v0_31_22 a pending change made after the desktop one still wins', async () => {
     const store = makeStore(fakeStorage());
     await store.ready();
     store.choose('desktop');

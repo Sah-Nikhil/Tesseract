@@ -29,7 +29,7 @@ export function parseTranscriptionMode(raw: unknown): TranscriptionMode {
 export interface ModeState {
   mode: TranscriptionMode;
   pending: boolean;
-  /** v0.31.19: when this value was chosen, epoch ms — by the user on this phone, or by
+  /** v0.31.22: when this value was chosen, epoch ms — by the user on this phone, or by
    *  the desktop if this phone adopted it. 0 means "not known", which loses to any
    *  stamped change. */
   changedAt: number;
@@ -68,7 +68,7 @@ export function serialiseModeState(state: ModeState): string {
 /** The user picked a mode on this phone. Picking the one already in force changes
  *  nothing, so tapping the selected segment does not invent a change to send.
  *
- *  v0.31.19: `now` is when they picked it, and it is what decides a conflict with the
+ *  v0.31.22: `now` is when they picked it, and it is what decides a conflict with the
  *  desktop. Passed in rather than read here, so this stays pure and so the React Compiler
  *  never sees a `Date.now()` on a render path. */
 export function chooseMode(state: ModeState, mode: TranscriptionMode, now: number): ModeState {
@@ -78,7 +78,7 @@ export function chooseMode(state: ModeState, mode: TranscriptionMode, now: numbe
 /**
  * What to do with the mode a `/health` answer carried.
  *
- * v0.31.19: **the newer change wins**, and `desktopChangedAt` is what makes that
+ * v0.31.22: **the newer change wins**, and `desktopChangedAt` is what makes that
  * decidable. Until this phase any pending change won on reconnect, on the stated grounds
  * that it was "the latest thing the user did" (ADR-0050) — which is false for exactly the
  * case the ordering exists for: a mode chosen on the phone while the desktop was
@@ -89,7 +89,7 @@ export function chooseMode(state: ModeState, mode: TranscriptionMode, now: numbe
  *   change pending and re-sent on every probe for ever.
  * - Otherwise the phone adopts the desktop's value, pending change and all.
  * - A desktop older than v0.31.11 sends no mode (`undefined`): nothing to adopt. One older
- *   than v0.31.19 sends no time, which reads as 0, so any stamped local change wins — and
+ *   than v0.31.22 sends no time, which reads as 0, so any stamped local change wins — and
  *   an unstamped one ties and still wins, which is v0.31.11's behaviour unchanged.
  *
  * Two clocks are being compared, so a phone whose clock is behind can lose a change it
@@ -115,7 +115,7 @@ export function reconcile(
 }
 
 /** What the desktop answered a `PUT` with: the mode as stored once it had judged the
- *  write (v0.31.19). `ok: false` is any failure to get an answer. */
+ *  write (v0.31.22). `ok: false` is any failure to get an answer. */
 export interface SendOutcome {
   ok: boolean;
   stored?: { mode: TranscriptionMode; changedAt: number };
@@ -125,7 +125,7 @@ export interface SendOutcome {
  * After a `PUT` of `sent`. A failure stays pending. So does a success for a mode the user
  * has since changed away from: the newer choice still has to be sent.
  *
- * v0.31.19: the answer carries the value that won. If this phone's change lost to a newer
+ * v0.31.22: the answer carries the value that won. If this phone's change lost to a newer
  * desktop one, the phone adopts the winner here — staying pending would re-send a change
  * the desktop has already refused, on every probe, for ever.
  */
@@ -151,7 +151,7 @@ export interface CaptureTranscription {
   transcriptBy: 'desktop_pending' | null;
   /** Whether the recorder's raw WAV is kept (it is only ever Whisper's input). */
   keepWav: boolean;
-  /** v0.31.17: the mode this plan was made from, written on the memo
+  /** v0.31.20: the mode this plan was made from, written on the memo
    *  (`transcription_mode_at_capture`) so the transcribe step decides from it rather than
    *  from whatever the setting says by the time it runs. */
   modeAtCapture: TranscriptionMode;
@@ -164,7 +164,7 @@ export interface CaptureTranscription {
  * `desktop`: no transcribe, decode or title stage at all (there is no transcript to
  * title from), the memo is marked for the desktop, and the WAV is not kept. `both` and
  * `phone` queue the phone's pipeline as before; they differ only in what the transcribe
- * step writes afterwards (`transcriptByAfterPhone`), which v0.31.17 decides from
+ * step writes afterwards (`transcriptByAfterPhone`), which v0.31.20 decides from
  * `modeAtCapture` rather than from the live setting.
  */
 export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind): CaptureTranscription {
@@ -185,10 +185,10 @@ export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind)
  * `phone`: always final (NULL), short window included, so the desktop leaves it alone.
  * `both`: a short-window transcript is a draft the desktop replaces (ADR-0049).
  * `desktop` is answered like `both`: a memo captured in `desktop` mode queues no
- * transcribe step at all, so reaching here with it means the row predates v0.31.17's
+ * transcribe step at all, so reaching here with it means the row predates v0.31.20's
  * column and `both` is this file's reading of an unknown value.
  *
- * v0.31.17: `mode` is the memo's `transcription_mode_at_capture`, **never** the live
+ * v0.31.20: `mode` is the memo's `transcription_mode_at_capture`, **never** the live
  * setting. Read from the setting, a switch to `phone` while memos waited in the queue made
  * every one of them final phone text with no desktop correction, which ADR-0050's "a mode
  * change never rewrites memos already captured" forbids.
@@ -272,15 +272,15 @@ export interface TranscriptionModeStore {
   /** Resolves once the stored state has been read, or after `READY_TIMEOUT_MS`. Never
    *  rejects and never hangs: a capture waits on it. */
   ready(): Promise<void>;
-  /** The user picked a mode on this phone. Stamped with `Date.now()` (v0.31.19). */
+  /** The user picked a mode on this phone. Stamped with `Date.now()` (v0.31.22). */
   choose(mode: TranscriptionMode): void;
   /** Changes whenever a local choice is made or confirmed. A `/health` answer requested
    *  under an older epoch describes the desktop before that, so `learn` ignores it. */
   epoch(): number;
-  /** A `/health` answer's mode, and when the desktop says it was chosen (v0.31.19).
+  /** A `/health` answer's mode, and when the desktop says it was chosen (v0.31.22).
    *  Resolves to the mode to `PUT`, or null. */
   learn(fromDesktop: unknown, requestedAtEpoch: number, desktopChangedAt?: number): Promise<TranscriptionMode | null>;
-  /** The outcome of a `PUT`, including the value the desktop kept (v0.31.19). */
+  /** The outcome of a `PUT`, including the value the desktop kept (v0.31.22). */
   sent(mode: TranscriptionMode, outcome: SendOutcome): void;
 }
 
@@ -299,7 +299,7 @@ export const READY_TIMEOUT_MS = 1000;
  */
 export function createTranscriptionModeStore(
   storage: ModeStorage,
-  /** v0.31.19: when a local choice happened. Injected so a test can fix it; production
+  /** v0.31.22: when a local choice happened. Injected so a test can fix it; production
    *  passes nothing and gets the wall clock. */
   now: () => number = () => Date.now(),
 ): TranscriptionModeStore {

@@ -184,7 +184,7 @@ async function readHealthBody(res: Response): Promise<HealthResponse | null> {
  */
 function syncTranscriptionMode(base: string, token: string, body: HealthResponse, epoch: number): void {
   void transcriptionModeStore
-    // v0.31.19: the desktop's mode and when it was chosen, so `reconcile` can order it
+    // v0.31.22: the desktop's mode and when it was chosen, so `reconcile` can order it
     // against a change this phone is holding.
     .learn(body.transcriptionMode, epoch, body.transcriptionModeChangedAt)
     .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token)))
@@ -222,9 +222,9 @@ function sendPendingTranscriptionMode(base: string, token: string): Promise<void
  * Send the mode, and report what the desktop kept. Never throws. The default request
  * limit (10 s).
  *
- * v0.31.19: the request carries when the user chose it here and the answer carries the
+ * v0.31.22: the request carries when the user chose it here and the answer carries the
  * value that won, so a change this phone made before a newer desktop one is replaced
- * rather than re-sent on every probe. A desktop older than v0.31.19 answers 204 with no
+ * rather than re-sent on every probe. A desktop older than v0.31.22 answers 204 with no
  * body, which reads as "took it" exactly as before.
  */
 async function putTranscriptionMode(
@@ -252,7 +252,7 @@ async function putTranscriptionMode(
 }
 
 /** The answer's `{ mode, changedAt }`, or undefined for a 204 (a desktop older than
- *  v0.31.19) or a body that does not parse. Undefined means "took what we sent". */
+ *  v0.31.22) or a body that does not parse. Undefined means "took what we sent". */
 async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; changedAt: number } | undefined> {
   try {
     const body = (await res.json()) as TranscriptionModeResponse;
@@ -457,7 +457,7 @@ function found(route: Route): Route {
  * Never throws. A 401 only drops the route: the walk that follows sees it too and
  * unpairs through the one path that already does that correctly.
  *
- * v0.31.16: an `ok` answer is also the only refresh the route's own facts ever get, so
+ * v0.31.19: an `ok` answer is also the only refresh the route's own facts ever get, so
  * it replaces them (`afterRouteCheck`). Reading just `probe.result` left D6's privacy
  * gate judging a search against the `lanFallbackEnabled` this route was cached with,
  * for as long as the route kept working.

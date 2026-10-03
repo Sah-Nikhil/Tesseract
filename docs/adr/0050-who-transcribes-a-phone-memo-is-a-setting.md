@@ -70,7 +70,7 @@ assumption, not a fact — and it is false in the one case the rule exists for:
 2. before the phone reconnects, the user picks `desktop` in the laptop's Settings;
 3. the phone reconnects and its older `phone` overwrites the newer `desktop`, silently.
 
-A review of the v0.31 branch found it (`docs/plans/v0.31.16-review-fixes.md`, finding 6). With
+A review of the v0.31 branch found it (`docs/plans/v0.31.19-review-fixes.md`, finding 6). With
 several phones on one Vault the same rule degraded further: last-delivered, not latest-chosen.
 
 **What it is now.** `transcriptionMode` carries the time it was chosen, and the newer choice wins.
@@ -95,5 +95,5 @@ decision from the one asked for ("newest wins"). Phone clocks are set by the net
 and the setting costs one tap to re-pick, so the skew is accepted rather than engineered around.
 
 **What did not change.** The memo still carries the decision, not the setting (the rule above, and
-`v0.31.17-mode-at-capture.md`, which makes the code match it for `both` and `phone` as well as
-`desktop`). The desktop is still the source of truth. Built as v0.31.19.
+`v0.31.20-mode-at-capture.md`, which makes the code match it for `both` and `phone` as well as
+`desktop`). The desktop is still the source of truth. Built as v0.31.22.

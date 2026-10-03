@@ -15,7 +15,7 @@ import java.io.IOException
  * big the file is. It never changes [ShareItem.state] and never removes the folder: the
  * caller decides what a stopped copy means. Failures throw; the caller catches.
  *
- * v0.31.16: it also stops at whatever [budgetLeft] has left of the batch's allowance, for
+ * v0.31.19: it also stops at whatever [budgetLeft] has left of the batch's allowance, for
  * the same reason — a provider that declares no size would otherwise leave a whole batch
  * bounded only by `MAX_ITEMS × MAX_BYTES`, which is gigabytes of spool.
  */
@@ -25,7 +25,7 @@ internal object SpoolCopy {
     TOO_LARGE,
     CANCELLED,
 
-    /** v0.31.16: the batch's remaining bytes ran out part-way through this file. The
+    /** v0.31.19: the batch's remaining bytes ran out part-way through this file. The
      *  caller removes the folder and tells the user the batch was capped, not the file. */
     BATCH_FULL,
   }

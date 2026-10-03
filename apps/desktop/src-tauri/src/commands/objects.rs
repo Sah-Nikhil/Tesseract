@@ -1746,7 +1746,7 @@ mod tests {
     }
 
     fn upload_audio(v: &TestVault, object_id: &str) {
-        // v0.31.18: the two halves the streaming upload uses, in its order.
+        // v0.31.21: the two halves the streaming upload uses, in its order.
         let id = uuid::Uuid::now_v7().to_string();
         let (rel, abs) =
             crate::commands::attachments::attachment_dest(v.vault_path(), &id, "audio/mp4").unwrap();

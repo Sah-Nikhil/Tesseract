@@ -322,7 +322,7 @@ export async function runPipelineQueue(): Promise<void> {
           // (memos over 14 s) is final, as before.
           // v0.31.11 (ADR-0050): unless the mode is `phone`, where every transcript
           // this phone makes is final.
-          // v0.31.17: from the memo, not from the setting. The setting may have changed
+          // v0.31.20: from the memo, not from the setting. The setting may have changed
           // while this memo sat in the queue, and ADR-0050 says a mode change never
           // rewrites memos already captured.
           const transcriptBy = transcriptByAfterPhone(row.modeAtCapture, audioCtx)

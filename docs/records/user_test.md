@@ -3409,12 +3409,12 @@ Disconnect anyway; otherwise the old confirm. Plan:
 - [ ] **A stale "syncing".** Swipe the phone's app away mid-sync: after 2 minutes the dialog no
       longer says it is syncing (it may still count items waiting).
 
-## v0.31.16 — Two config writers, an atomic config, and the cleartext-search gate (desktop)
+## v0.31.19 — Two config writers, an atomic config, and the cleartext-search gate (desktop)
 
 **What changed:** every config read-modify-write holds one lock (`mutate_config`), `config.json`
 and the Vault pointer are written through a temp file and a rename, and the phone's route check
 adopts the desktop's current `allowLanFallback` instead of the one it cached at connect. Plan:
-`docs/plans/v0.31.16-review-fixes.md`.
+`docs/plans/v0.31.19-review-fixes.md`.
 
 - [ ] **Two writers at once.** With a paired phone that has a pending transcription-mode change
       (change it on the phone while the desktop is unreachable, then bring the desktop back),
@@ -3431,16 +3431,16 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
       fallback **off**: a semantic search works. Turn Settings → Phone sync → local-network
       fallback **on**, leave the phone connected, wait for its next sync (up to 60 s), then search
       on the phone: it must refuse with the cleartext sentence and fall back to keyword, without
-      the query reaching the desktop. Before v0.31.16 the phone kept searching for the rest of
+      the query reaching the desktop. Before v0.31.19 the phone kept searching for the rest of
       its session. Turning the switch back off must restore semantic search the same way.
 - [ ] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
       second device) all still work — they share the new lock.
 
-## v0.31.18 — An attachment upload streams to disk (desktop)
+## v0.31.21 — An attachment upload streams to disk (desktop)
 
 **What changed:** `PUT /attachments/:id` no longer holds the file in memory. The body goes to a
 `.part` file beside its destination and is renamed over it once whole; the ~210 MB cap is counted
-while reading. Plan: `docs/plans/v0.31.18-streamed-attachment-upload.md`.
+while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
 
 - [ ] **A big file arrives.** Attach a 150–200 MB video on the phone and let it sync. It appears,
       it opens, and the desktop's memory does not jump by the file's size while it uploads (Task
@@ -3456,11 +3456,11 @@ while reading. Plan: `docs/plans/v0.31.18-streamed-attachment-upload.md`.
 - [ ] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
       attachment steps pass (a real file up and back, a traversal id refused).
 
-## v0.31.19 — The newer transcription-mode change wins (desktop)
+## v0.31.22 — The newer transcription-mode change wins (desktop)
 
 **What changed:** `config.json` records when the mode was chosen, `/health` serves it, and the
 phone's `PUT` is only taken when it is at least as new. Plan:
-`docs/plans/v0.31.19-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
+`docs/plans/v0.31.22-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
 
 - [ ] **The desktop's newer change stands.** Phone in airplane mode; change the mode on the phone;
       then change it differently in Settings → AI models; then let the phone back on the network.
@@ -3471,5 +3471,5 @@ phone's `PUT` is only taken when it is at least as new. Plan:
       then on the phone (offline), then reconnect. The phone's choice stands on both.
 - [ ] **A redundant write does nothing.** Choose the mode that is already in force on the phone:
       Settings does not flicker and `config.json`'s modified time does not change.
-- [ ] **An older phone still works.** A phone build from before v0.31.19 (no `changedAt`): its
+- [ ] **An older phone still works.** A phone build from before v0.31.22 (no `changedAt`): its
       change still takes effect, exactly as before.

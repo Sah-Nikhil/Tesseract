@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 /// couple of cases that aren't a plain 500 (404/409); everything else `From<String>`
 /// defaults to 500, since the `core` fns' `String` errors are almost all "vault not
 /// initialized" or a SQL failure — neither is the client's fault.
-/// `Debug` so a test can `unwrap()` a handler helper's `Result` (v0.31.18).
+/// `Debug` so a test can `unwrap()` a handler helper's `Result` (v0.31.21).
 #[derive(Debug)]
 pub(crate) struct ApiError(StatusCode, String);
 
@@ -67,7 +67,7 @@ pub(crate) struct HealthResponse {
     /// `"desktop"`. The phone reads it on every probe and adopts it unless it holds
     /// a change of its own still to send (`PUT /settings/transcription-mode`).
     transcription_mode: crate::vault::TranscriptionMode,
-    /// v0.31.19: when that mode was chosen, epoch ms. The phone compares it with the time
+    /// v0.31.22: when that mode was chosen, epoch ms. The phone compares it with the time
     /// of its own pending change and the newer one wins, instead of the phone's winning
     /// just because it arrives last.
     transcription_mode_changed_at: u64,
@@ -110,7 +110,7 @@ pub(crate) async fn set_transcription_mode(
 ) -> Result<Json<StoredModeResponse>, ApiError> {
     let (mode, changed_at) = crate::vault::transcription_mode_from_body(&body)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
-    // v0.31.19: a phone older than this phase sends no `changedAt`. Stamping its arrival
+    // v0.31.22: a phone older than this phase sends no `changedAt`. Stamping its arrival
     // keeps that phone's behaviour as it was — its change wins unless the desktop is
     // changed after the request lands.
     let changed_at = changed_at.unwrap_or_else(|| crate::commands::objects::now_ms() as u64);
@@ -118,12 +118,12 @@ pub(crate) async fn set_transcription_mode(
     if stored.changed {
         let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
     }
-    // v0.31.19: 200 with the value that won, not 204. A phone whose change lost adopts the
+    // v0.31.22: 200 with the value that won, not 204. A phone whose change lost adopts the
     // answer; before this it had no way to learn that and kept the change pending.
     Ok(Json(StoredModeResponse { mode: stored.mode, changed_at: stored.changed_at }))
 }
 
-/// v0.31.19: the answer to `PUT /settings/transcription-mode` — the mode as stored after
+/// v0.31.22: the answer to `PUT /settings/transcription-mode` — the mode as stored after
 /// the write was judged, and when it was chosen.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -580,7 +580,7 @@ pub(crate) async fn get_attachment(
     Ok(([(header::CONTENT_TYPE, mime)], body).into_response())
 }
 
-/// v0.31.18: streamed to disk, never held in memory.
+/// v0.31.21: streamed to disk, never held in memory.
 ///
 /// This was the v0.10 §7 risk item — a buffered upload, capped only by the router's
 /// `DefaultBodyLimit`, "flagged as a revisit if real usage ever pushes near the cap".
@@ -641,7 +641,7 @@ pub(crate) async fn put_attachment(
     Ok(Json(attachment))
 }
 
-/// v0.31.18: the request body to `path`, a chunk at a time, refusing past `max`.
+/// v0.31.21: the request body to `path`, a chunk at a time, refusing past `max`.
 ///
 /// `max` is enforced here rather than by a body-limit layer: this handler takes the raw
 /// `Body` so it can stream, and nothing else counts the bytes. No `sync_all` — the rename
@@ -902,15 +902,15 @@ mod tests {
             })
             .unwrap();
             assert_eq!(body["transcriptionMode"], spelled);
-            // v0.31.19: the phone compares this with its own pending change.
+            // v0.31.22: the phone compares this with its own pending change.
             assert_eq!(body["transcriptionModeChangedAt"], 4242);
         }
     }
-    /// v0.31.18: the upload goes to disk a chunk at a time, and the cap is counted across
+    /// v0.31.21: the upload goes to disk a chunk at a time, and the cap is counted across
     /// the whole body. A per-chunk check would pass this and still let a 200 MB body
     /// through in 64 KB pieces, which is the bug the streaming rewrite could have shipped.
     #[tokio::test]
-    async fn v0_31_18_a_streamed_body_lands_on_disk() {
+    async fn v0_31_21_a_streamed_body_lands_on_disk() {
         let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("payload.bin");
@@ -922,7 +922,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v0_31_18_a_body_over_the_cap_is_refused_while_it_reads() {
+    async fn v0_31_21_a_body_over_the_cap_is_refused_while_it_reads() {
         let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("payload.bin");
@@ -933,7 +933,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v0_31_18_the_cap_counts_every_chunk_together() {
+    async fn v0_31_21_the_cap_counts_every_chunk_together() {
         let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("payload.bin");

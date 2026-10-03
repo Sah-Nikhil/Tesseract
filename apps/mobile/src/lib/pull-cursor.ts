@@ -37,7 +37,7 @@ export interface PullPointWriter {
 }
 
 /**
- * v0.31.16: the repair point is written **before** the cursor, and the order is
+ * v0.31.19: the repair point is written **before** the cursor, and the order is
  * load-bearing.
  *
  * They are two statements, so the phone can die between them — Android kills a headless

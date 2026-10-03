@@ -37,7 +37,7 @@ internal class ShareItem private constructor(
     FAILED,
     UNSUPPORTED,
 
-    /** v0.31.16: refused because of the batch, not because of this file — the share
+    /** v0.31.19: refused because of the batch, not because of this file — the share
      *  held more files than [MAX_ITEMS], or more bytes than [MAX_TOTAL_BYTES]. */
     SKIPPED,
   }
@@ -82,12 +82,12 @@ internal class ShareItem private constructor(
      *  it would fail its push on every sync forever, so the sheet refuses it first. */
     const val MAX_BYTES = 200_000_000L
 
-    /** v0.31.16: how many files one share may spool. A gallery multi-select of 60 videos
+    /** v0.31.19: how many files one share may spool. A gallery multi-select of 60 videos
      *  is a normal thing to tap, and the sheet copies every file it accepts before
      *  anything is saved. */
     const val MAX_ITEMS = 20
 
-    /** v0.31.16: how much one share may spool in total. `MAX_BYTES` is per file and
+    /** v0.31.19: how much one share may spool in total. `MAX_BYTES` is per file and
      *  never saw the batch, so 20 files could each pass it and still fill the phone. */
     const val MAX_TOTAL_BYTES = 500_000_000L
 
@@ -123,7 +123,7 @@ internal class ShareItem private constructor(
     }
 
     /**
-     * v0.31.16: bound a multi-file share, by count and by declared size.
+     * v0.31.19: bound a multi-file share, by count and by declared size.
      *
      * `ACTION_SEND_MULTIPLE` carries whatever the sending app put in it, and every
      * accepted file is copied into the spool before the user saves anything — a per-file

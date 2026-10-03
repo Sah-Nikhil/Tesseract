@@ -268,7 +268,7 @@ export async function createCapture(
     // pipeline stage for it and the push tells the desktop to transcribe it
     // (`captureTranscription` in `lib/transcription-mode.ts` decides).
     transcriptBy?: 'desktop_pending';
-    // v0.31.17 (ADR-0050): the transcription mode in force when this memo was captured, so
+    // v0.31.20 (ADR-0050): the transcription mode in force when this memo was captured, so
     // the transcribe step decides from it and not from the setting as it stands by then.
     // Mobile-local: never pushed.
     transcriptionModeAtCapture?: TranscriptionMode;
@@ -632,7 +632,7 @@ export async function listPendingPipeline(
     wavPath: (row.wav_path as string) ?? null,
     // v0.31.1: sizes the step's deadline (`stepDeadlineMs`).
     durationMs: (row.duration_ms as number) ?? null,
-    // v0.31.17 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
+    // v0.31.20 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
     // (a row from before the column) reads as `both`, the safe direction.
     modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
   }));
@@ -879,7 +879,7 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 }
 
 /** After a successful `POST`/`PATCH`, clear the push flag for that row. */
-/** v0.31.16: `modifiedAt` is the version that was pushed, not the row's version now. An
+/** v0.31.19: `modifiedAt` is the version that was pushed, not the row's version now. An
  *  edit made while the push was out leaves the flag set, so the next run sends it
  *  (`db/pushSql.ts`). */
 export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
@@ -1019,7 +1019,7 @@ export async function listPendingAttachmentPush(db: DB) {
   return r.rows.map(rowToAttachment);
 }
 
-/** v0.31.16: `pathAsRead` is the `file_path` the run saw before it uploaded. A Vault
+/** v0.31.19: `pathAsRead` is the `file_path` the run saw before it uploaded. A Vault
  *  switch in the meantime has sent it back to `local_path`, so this clear misses and the
  *  file goes to the new Vault instead (`db/pushSql.ts`). */
 export async function clearAttachmentNeedsPush(

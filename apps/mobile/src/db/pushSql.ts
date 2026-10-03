@@ -1,4 +1,4 @@
-// v0.31.16: clearing `needs_push` names the version it is clearing.
+// v0.31.19: clearing `needs_push` names the version it is clearing.
 //
 // A run reads every row waiting to upload (`listPendingPush`), then pushes them one at a
 // time. The clear afterwards said only `WHERE id = ?`, so an edit the user made to a row

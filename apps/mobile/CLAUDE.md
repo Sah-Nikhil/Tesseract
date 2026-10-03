@@ -79,11 +79,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - The pull cursor is `(watermark, id)`. Only `serverTime` is saved; `sinceId` resets each
   run.
 - **The pull's repair point is written before its cursor** (`commitPullPoint`,
-  `lib/pull-cursor.ts`, v0.31.16). They are two statements and Android kills a headless drain at
+  `lib/pull-cursor.ts`, v0.31.19). They are two statements and Android kills a headless drain at
   any line; the other order can leave an advanced cursor with no record that a page dropped a
   Collection or tag link, and nothing ever asks for those rows again. Any new durable watermark
   joins that function, in the order that is safe to die inside.
-- **Clearing `needs_push` names the version that was pushed** (`db/pushSql.ts`, v0.31.16):
+- **Clearing `needs_push` names the version that was pushed** (`db/pushSql.ts`, v0.31.19):
   `WHERE id = ? AND modified_at = ?`. The row the run read is not necessarily the row on disk by
   the time its own clear lands — the awaits in a run interleave with the UI, and v0.31.14's
   watchdog lets an abandoned run keep going for minutes — and an unconditional clear marked that
@@ -110,7 +110,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Refuse before sending** while the desktop's local-Wi-Fi fallback is on (it's unencrypted).
   A missing `lanFallbackEnabled` counts as on.
 - **The cached route's copy of that flag is refreshed on every route check**
-  (`afterRouteCheck`, `lib/reachability.ts`, v0.31.16). Nothing drops a route that keeps
+  (`afterRouteCheck`, `lib/reachability.ts`, v0.31.19). Nothing drops a route that keeps
   answering, so reading only "did it answer" left the gate judging every search against the flag
   recorded when the route was first cached: flip the switch on the desktop mid-session and the
   query went out over cleartext, with the desktop's 403 arriving after the wire crossing. Any new
@@ -215,7 +215,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Who transcribes is a setting** (v0.31.11, ADR-0050): `both` / `phone` / `desktop`, the
   desktop's value mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
   AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision, in a
-  column** (v0.31.17): `captureTranscription(mode, kind)` decides at capture and reports the
+  column** (v0.31.20): `captureTranscription(mode, kind)` decides at capture and reports the
   mode it used, which `createCapture` writes to `transcription_mode_at_capture`, and
   `transcriptByAfterPhone` is handed **that** value by the pipeline — never
   `currentTranscriptionMode()`. Read from the live setting, a switch to `phone` while memos
@@ -228,7 +228,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   the m4a, and not the WAV when it is the only audio). Read the mode with
   `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
   runs with no screen mounted, so nothing else has loaded the stored value.
-- **The newer change wins** (v0.31.19, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
+- **The newer change wins** (v0.31.22, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
   is when this phone's value was chosen (or when the desktop chose the value it adopted), it is
   persisted, and `reconcile` compares it with `/health`'s `transcriptionModeChangedAt`. A pending
   change wins only while it is at least as new; a tie goes to the phone. The `PUT` carries
@@ -293,7 +293,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   (`ShareItem.picked`, `SpoolCopy`, `ShareSpool.fileJson`); the Stream then drains
   (`drainNewShareEntries`). Never give picks a capture path of their own. The picker's
   MIME list, answer and toast are the pure `lib/attach-files.ts`.
-- **A multi-file share is capped** (v0.31.16): `ShareItem.MAX_ITEMS` (20) and `MAX_TOTAL_BYTES`
+- **A multi-file share is capped** (v0.31.19): `ShareItem.MAX_ITEMS` (20) and `MAX_TOTAL_BYTES`
   (500 MB), applied by `capBatch` in `parse`. `MAX_BYTES` is per file and never saw the batch, so
   a gallery multi-select of 60 photos spooled all of them before anything was saved. The overflow
   stays in the list as `State.SKIPPED` so the sheet says what it is not taking; `capBatch` can

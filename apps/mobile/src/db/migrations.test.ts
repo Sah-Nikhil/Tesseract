@@ -316,25 +316,25 @@ describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
 });
 
 // Same no-destructuring/no-spread rule as above — see the header note.
-const m13 = MIGRATIONS.find((m) => m[0] === 13)?.[1];
+const m14 = MIGRATIONS.find((m) => m[0] === 14)?.[1];
 
-describe('v0_31_17 MIGRATION_13 (the mode a memo was captured under)', () => {
-  it('v0_31_17 is registered at key 13, exactly once, and is now the highest', () => {
-    expect(m13).toBeDefined();
+describe('v0_31_20 MIGRATION_14 (the mode a memo was captured under)', () => {
+  it('v0_31_20 is registered at key 14, exactly once, and is now the highest', () => {
+    expect(m14).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
-    expect(keys.filter((n) => n === 13)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(13);
+    expect(keys.filter((n) => n === 14)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(14);
   });
 
-  it('v0_31_17 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
+  it('v0_31_20 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
     // A CHECK would abort on a value a newer build writes; a NOT NULL would be rejected
     // on a table with rows; a backfill would have to invent a mode for memos already
     // captured, and NULL already reads as `both` where it is used.
-    expect(m13).toEqual(['ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT']);
+    expect(m14).toEqual(['ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT']);
   });
 
-  it('v0_31_17 stays out of MIGRATION_7 s pinned column list', () => {
+  it('v0_31_20 stays out of MIGRATION_7 s pinned column list', () => {
     // MIGRATION_7 rebuilds `objects` and names its columns; a column added after it must
     // not appear there, or a fresh database and an upgraded one disagree.
     const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';

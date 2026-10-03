@@ -5431,11 +5431,11 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
 **Tests: 22 new** (7 jest, 15 bun) plus 2 Playwright specs, each proven red.
 **Suite: 1350** (544 cargo / 291 bun / 515 jest), all passing.
 
-## v0.31.16 — Five fixes from the v0.31 branch review (2026-10-01, both apps)
+## v0.31.19 — Five fixes from the v0.31 branch review (2026-10-01, both apps)
 
-**Built; no phone or desktop check yet.** Plan: `docs/plans/v0.31.16-review-fixes.md`. A review of
+**Built; no phone or desktop check yet.** Plan: `docs/plans/v0.31.19-review-fixes.md`. A review of
 the branch returned four P1 and two P2 findings plus three smaller ones; five are fixed here, two
-are the user's decisions (one is v0.31.17, one is open), and two were argued down in the plan.
+are the user's decisions (one is v0.31.20, one is open), and two were argued down in the plan.
 No schema or API change.
 
 - [x] **A stale run can't mark an unsent edit as synced**: the clear names the version that was
@@ -5460,14 +5460,14 @@ No schema or API change.
 - [x] **A file's push clear names the path it read** (`CLEAR_ATTACHMENT_PUSH_SQL`), and a Vault
       switch sends `file_path` back to `local_path`: an upload in flight across the switch can no
       longer clear the flag the switch set and leave the file on the old Vault only.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.16) and the desktop (`user_test.md`
-      § v0.31.16).
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.19) and the desktop (`user_test.md`
+      § v0.31.19).
 
 **Tests: 22 new** (4 cargo, 11 bun, 7 jest), each proven red by breaking the code it covers.
 
-## v0.31.18 — The desktop streams an attachment upload to disk (2026-10-03, desktop)
+## v0.31.21 — The desktop streams an attachment upload to disk (2026-10-03, desktop)
 
-**Built; no check yet.** Plan: `docs/plans/v0.31.18-streamed-attachment-upload.md`. Closes the
+**Built; no check yet.** Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`. Closes the
 v0.10 §7 revisit item, which v0.31.13's Attach button made due. API behaviour change recorded in
 `IMPLEMENTATION_PLAN.md`; no schema change.
 
@@ -5482,14 +5482,14 @@ v0.10 §7 revisit item, which v0.31.13's Attach button made due. API behaviour c
       route uses in its order.
 - [x] **`api-smoke.ps1` covers the route**: a real file up and back, and a traversal id refused.
       It was listed as "not covered here" since v0.10.
-- [ ] **Checked on the desktop** (`user_test.md` § v0.31.18).
+- [ ] **Checked on the desktop** (`user_test.md` § v0.31.21).
 
 **Tests: 3 new** (cargo), including one that fails if the cap is counted per chunk instead of
 across the body.
 
-## v0.31.19 — The newer transcription-mode change wins (2026-10-03, both apps)
+## v0.31.22 — The newer transcription-mode change wins (2026-10-03, both apps)
 
-**Built; no check yet.** Plan: `docs/plans/v0.31.19-newest-mode-wins.md`. **Amends ADR-0050**
+**Built; no check yet.** Plan: `docs/plans/v0.31.22-newest-mode-wins.md`. **Amends ADR-0050**
 (dated 2026-10-03), whose conflict rule assumed a pending phone change was the latest thing the
 user did. Decided by the user from the branch review; schema and API change in
 `IMPLEMENTATION_PLAN.md`, no migration on either app.
@@ -5503,17 +5503,17 @@ user did. Decided by the user from the branch review; schema and API change in
       (`vault::mode_change_wins`, `lib/transcription-mode.ts`'s `reconcile` and `afterSend`).
 - [x] **Older builds still work**: a phone that sends no `changedAt` gets the arrival time
       stamped for it; a desktop that sends no time reads as 0 and loses to any stamped change.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.19) and the desktop (`user_test.md`
-      § v0.31.19).
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.22) and the desktop (`user_test.md`
+      § v0.31.22).
 
 **Tests: 7 new** (1 cargo, 6 jest), each proven red by breaking the comparison it rests on.
 **Suite: 1382** (552 cargo / 302 bun / 528 jest), all passing.
 
-## v0.31.17 — A memo's transcription mode is fixed when it is captured (2026-10-03, mobile)
+## v0.31.20 — A memo's transcription mode is fixed when it is captured (2026-10-03, mobile)
 
-**Built; no phone check yet.** Plan: `docs/plans/v0.31.17-mode-at-capture.md`. The user's decision
+**Built; no phone check yet.** Plan: `docs/plans/v0.31.20-mode-at-capture.md`. The user's decision
 from the branch review: make the code match [ADR-0050](docs/adr/0050-who-transcribes-a-phone-memo-is-a-setting.md)
-line 31 rather than amend it. Mobile-local schema change (`MIGRATION_13`) recorded in
+line 31 rather than amend it. Mobile-local schema change (`MIGRATION_14`) recorded in
 `IMPLEMENTATION_PLAN.md`; no desktop or API change.
 
 - [x] **`transcription_mode_at_capture`**, written by both capture paths (the recorder and the
@@ -5526,7 +5526,7 @@ line 31 rather than amend it. Mobile-local schema change (`MIGRATION_13`) record
 - [x] **Never pushed**: the column stays out of `api/sync.ts`'s allowlist, and a source scan
       (`scripts/lib/mode-at-capture.test.ts`) keeps all of the above honest, because
       `ai/pipeline.ts` has native imports jest cannot load.
-- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.17).
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.20).
 
 **Tests: 9 new** (4 bun, 5 jest), each proven red by breaking the code it covers.
 **Suite: 1391** (552 cargo / 306 bun / 533 jest), all passing.

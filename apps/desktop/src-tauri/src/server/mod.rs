@@ -345,7 +345,7 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
 
-/// v0.31.18: the biggest attachment the server accepts, ~200 MB plus header headroom.
+/// v0.31.21: the biggest attachment the server accepts, ~200 MB plus header headroom.
 ///
 /// Both halves read it: the `DefaultBodyLimit` layer bounds every buffered extractor on
 /// the authenticated router, and `handlers::put_attachment` counts against it while it

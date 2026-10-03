@@ -8,7 +8,7 @@ import {
   ATTACH_MAX_TOTAL_BYTES,
 } from "../../apps/mobile/src/lib/attach-files";
 
-// v0.31.16 — a share, or an Attach pick, of many files is bounded by count and by bytes.
+// v0.31.19 — a share, or an Attach pick, of many files is bounded by count and by bytes.
 //
 // `ACTION_SEND_MULTIPLE` carries whatever the sending app put in it, and the sheet copies
 // every accepted file into the spool before the user saves anything. The per-file
@@ -43,19 +43,19 @@ function kotlinConst(name: string): number {
   return Number(m[1].replace(/_/g, ""));
 }
 
-describe("v0_31_16 a batch of files is capped", () => {
-  test("v0_31_16 both caps are declared beside the per-file one", () => {
+describe("v0_31_19 a batch of files is capped", () => {
+  test("v0_31_19 both caps are declared beside the per-file one", () => {
     expect(item).toMatch(/const val MAX_ITEMS = [0-9]+/);
     expect(item).toMatch(/const val MAX_TOTAL_BYTES = [0-9_]+L/);
   });
 
-  test("v0_31_16 parse runs every multi-file share through capBatch", () => {
+  test("v0_31_19 parse runs every multi-file share through capBatch", () => {
     // The list of file items must not reach the sheet uncapped.
     expect(has(item, "return capBatch(uris.distinct().map")).toBe(true);
     expect(has(item, "if (taken >= MAX_ITEMS || bytes + size > MAX_TOTAL_BYTES)")).toBe(true);
   });
 
-  test("v0_31_16 a copy stops when the batch's remaining bytes run out", () => {
+  test("v0_31_19 a copy stops when the batch's remaining bytes run out", () => {
     // `capBatch` can only count the sizes the sending app declared, and a provider may
     // declare none — without this the batch is bounded only by MAX_ITEMS × MAX_BYTES.
     expect(has(spoolCopy, "BATCH_FULL")).toBe(true);
@@ -63,14 +63,14 @@ describe("v0_31_16 a batch of files is capped", () => {
     expect(has(activity, "ShareItem.MAX_TOTAL_BYTES - spooledBytes()")).toBe(true);
   });
 
-  test("v0_31_16 the Attach button is capped the same way", () => {
+  test("v0_31_19 the Attach button is capped the same way", () => {
     // An uncapped FilePick would simply be the way round every cap on the share sheet.
     expect(has(filePick, "committed >= ShareItem.MAX_ITEMS")).toBe(true);
     expect(has(filePick, "ShareItem.MAX_TOTAL_BYTES - spooled")).toBe(true);
     expect(has(filePick, '"batch_full"')).toBe(true);
   });
 
-  test("v0_31_16 a capped item says so instead of disappearing", () => {
+  test("v0_31_19 a capped item says so instead of disappearing", () => {
     expect(has(item, "SKIPPED")).toBe(true);
     // The row's detail text is an exhaustive `when` over State, so a new state with no
     // branch fails the Kotlin build — this pins that the branch explains the batch cap.
@@ -78,7 +78,7 @@ describe("v0_31_16 a batch of files is capped", () => {
     expect(has(activity, "ShareItem.MAX_ITEMS")).toBe(true);
   });
 
-  test("v0_31_16 the TypeScript copy of the caps matches Kotlin's", () => {
+  test("v0_31_19 the TypeScript copy of the caps matches Kotlin's", () => {
     // Two copies of a number drift. `attach-files.ts` only shows them in a toast, but a
     // toast naming the wrong limit is how a user learns the wrong rule.
     expect(ATTACH_MAX_FILES).toBe(kotlinConst("MAX_ITEMS"));

@@ -115,13 +115,13 @@ Nothing here has been deleted; each needs a yes.
 ## 10. From the v0.31 branch review (2026-10-01)
 
 A code review of the branch (head `bdf4b71`) returned four P1 and two P2 findings plus three
-smaller ones. Five are built as **v0.31.16** (`v0.31.16-review-fixes.md`). What is left:
+smaller ones. Five are built as **v0.31.19** (`v0.31.19-review-fixes.md`). What is left:
 
 | Item | State |
 |---|---|
-| ~~**A memo's transcription mode fixed at capture**~~ | **Done** as **v0.31.17** (`v0.31.17-mode-at-capture.md`): `MIGRATION_13` adds `transcription_mode_at_capture`, the pipeline reads it, NULL reads as `both`. Not checked on a phone — and the phone run still has to cover v0.31.14 through v0.31.19 as well |
-| ~~**A pending phone mode beats a newer desktop change**~~ | **Done** as **v0.31.19** (`v0.31.19-newest-mode-wins.md`): the user chose tracked ordering, ADR-0050 carries a dated amendment, and the cost (a `config.json` field, a `/health` field, the route answering with the winner) was paid. Not checked on hardware |
-| ~~**The desktop buffers an attachment upload into memory**~~ | **Done** as **v0.31.18** (`v0.31.18-streamed-attachment-upload.md`). Not checked on hardware; the 413 is still unchecked end to end, because checking it means sending 210 MB |
-| ~~**An aggregate byte cap during the copy**~~ | **Done** in v0.31.16: `SpoolCopy` takes a `budgetLeft` and stops mid-file, and `FilePick` (the Attach button) is capped the same way — it was otherwise the uncapped way into the spool. Not checked on a phone |
-| ~~**Attachment push clears overwrite `file_path` unconditionally**~~ | **Traced and done** in v0.31.16. The one reachable harm is v0.31.15's Vault switch: it re-marks every kept attachment, and an upload in flight across it cleared that flag and stored the old Vault's path, so the file never reached the new Vault. The switch now sends `file_path` back to `local_path` and the clear names the path it read |
+| ~~**A memo's transcription mode fixed at capture**~~ | **Done** as **v0.31.20** (`v0.31.20-mode-at-capture.md`): `MIGRATION_14` adds `transcription_mode_at_capture`, the pipeline reads it, NULL reads as `both`. Not checked on a phone — and the phone run still has to cover v0.31.14 through v0.31.22 as well |
+| ~~**A pending phone mode beats a newer desktop change**~~ | **Done** as **v0.31.22** (`v0.31.22-newest-mode-wins.md`): the user chose tracked ordering, ADR-0050 carries a dated amendment, and the cost (a `config.json` field, a `/health` field, the route answering with the winner) was paid. Not checked on hardware |
+| ~~**The desktop buffers an attachment upload into memory**~~ | **Done** as **v0.31.21** (`v0.31.21-streamed-attachment-upload.md`). Not checked on hardware; the 413 is still unchecked end to end, because checking it means sending 210 MB |
+| ~~**An aggregate byte cap during the copy**~~ | **Done** in v0.31.19: `SpoolCopy` takes a `budgetLeft` and stops mid-file, and `FilePick` (the Attach button) is capped the same way — it was otherwise the uncapped way into the spool. Not checked on a phone |
+| ~~**Attachment push clears overwrite `file_path` unconditionally**~~ | **Traced and done** in v0.31.19. The one reachable harm is v0.31.15's Vault switch: it re-marks every kept attachment, and an upload in flight across it cleared that flag and stored the old Vault's path, so the file never reached the new Vault. The switch now sends `file_path` back to `local_path` and the clear names the path it read |
 | **A PR body with a section per phase** | The review's "split the PR" finding, answered as documentation rather than a re-cut of 47 interleaved commits. Still to write: per phase, the plan, the `user_test.md` / `mobile_test.md` section, and what is explicitly unchecked |

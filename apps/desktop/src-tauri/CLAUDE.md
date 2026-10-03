@@ -225,10 +225,10 @@ success while doing nothing. The rules below are the ones that have already caus
   real model.
 - The HTTP handlers have no unit tests (they need a running app). Use
   `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
-  checks the request blocks for at least 20 s, and since v0.31.18 it covers attachment
+  checks the request blocks for at least 20 s, and since v0.31.21 it covers attachment
   PUT/GET with a real file.
 
-## Uploads and the attachment route (v0.31.18)
+## Uploads and the attachment route (v0.31.21)
 
 - **`PUT /attachments/:id` takes a raw `Body` and streams it to disk.** Never change it back to
   `Bytes`: a 200 MB file is then 200 MB of heap, and two overlapping uploads are 400 (v0.31.14
@@ -242,7 +242,7 @@ success while doing nothing. The rules below are the ones that have already caus
   `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
   are the whole write — there is no buffered `put_with_id_core` any more.
 
-## The transcription mode's conflict rule (v0.31.19, ADR-0050 amended)
+## The transcription mode's conflict rule (v0.31.22, ADR-0050 amended)
 
 - **The newer change wins, and `config.json` records when** (`transcriptionModeChangedAt`). The
   rule is the pure `vault::mode_change_wins`; a tie goes to the phone, and a write of the value

@@ -147,7 +147,7 @@ describe('v0_31_13 the Attach toast', () => {
     expect(attachToast({ status: 'error', reason: 'unavailable' })).toBe(ATTACH_TOASTS.noPicker);
   });
 
-  test('v0_31_16 says when the batch cap stopped the rest, not the files themselves', () => {
+  test('v0_31_19 says when the batch cap stopped the rest, not the files themselves', () => {
     // 20 files and 500 MB per attach, the same caps the share sheet applies
     // (`ShareItem.MAX_ITEMS`, `MAX_TOTAL_BYTES`).
     expect(attachToast(picked('spooled', 'batch_full', 'batch_full'))).toBe(

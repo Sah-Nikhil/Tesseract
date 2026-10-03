@@ -212,7 +212,7 @@ pub(crate) fn get_by_id_core(conn: &Connection, vault: &Path, id: &str) -> Resul
 /// v0.10 D-attachments: `PUT /attachments/:id` — the phone pushes a captured photo/
 /// audio file with a client-generated UUIDv7 id (mirrors `POST /objects`'s upsert-by-id
 /// idempotency: a retried identical PUT overwrites the same file/row, not a duplicate).
-/// v0.31.18: where an upload is going, decided before a single byte is read.
+/// v0.31.21: where an upload is going, decided before a single byte is read.
 ///
 /// v0.18 stress test: `id` is a raw URL path segment and `mime` a raw `Content-Type`
 /// header, and both land in a filesystem path. Neither was checked.
@@ -240,7 +240,7 @@ pub(crate) fn attachment_dest(vault: &Path, id: &str, mime: &str) -> Result<(Str
     Ok((rel, abs))
 }
 
-/// v0.31.18: the row and the follow-up job for a file that is already on disk at `abs`.
+/// v0.31.21: the row and the follow-up job for a file that is already on disk at `abs`.
 /// The bytes may have arrived as one buffer (`put_with_id_core`, the desktop's own
 /// writers) or been streamed there by the HTTP upload; from here on they are the same.
 pub(crate) fn record_attachment(
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(ext_for_mime("image/tiff"), "tiff", "unknown mimes fall back to the subtype");
     }
 
-    /// v0.31.18: what `handlers::put_attachment` does, minus the streaming — the path
+    /// v0.31.21: what `handlers::put_attachment` does, minus the streaming — the path
     /// check, the bytes on disk, the row. The handler itself needs a running app, so it
     /// has no unit test (`scripts/api-smoke.ps1` covers the route).
     fn write_attachment(

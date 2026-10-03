@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
  * `spooled`, `too_large`, `unsupported`, `failed` or `batch_full`. It never rejects, so a
  * picker that misbehaves costs a toast, not a red screen.
  *
- * v0.31.16: one pick is capped like one share — [ShareItem.MAX_ITEMS] files and
+ * v0.31.19: one pick is capped like one share — [ShareItem.MAX_ITEMS] files and
  * [ShareItem.MAX_TOTAL_BYTES] in total. The picker allows multiple selection, so without
  * it the Attach button was simply the uncapped way in.
  */
@@ -102,7 +102,7 @@ internal class FilePick {
     val results = JSONArray()
     val now = System.currentTimeMillis()
     var committed = 0
-    /** v0.31.16: bytes this pick has already spooled, for the batch budget. */
+    /** v0.31.19: bytes this pick has already spooled, for the batch budget. */
     var spooled = 0L
     for (uri in uris) {
       val item = try {

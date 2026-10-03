@@ -136,13 +136,13 @@ describe('v0_31_14 one walk at a time', () => {
   });
 });
 
-describe('v0_31_16 a route check refreshes what the route knows', () => {
+describe('v0_31_19 a route check refreshes what the route knows', () => {
   // The desktop's privacy switch, as the probe that established this route saw it.
   const route = { base: 'http://100.102.140.112:7415', token: 'tok', vaultId: 'v1', lanFallbackEnabled: false };
 
-  it('v0_31_16 a fallback switched on while the phone stays connected is adopted', () => {
+  it('v0_31_19 a fallback switched on while the phone stays connected is adopted', () => {
     // Nothing drops a route that keeps answering, so this check is the only chance to
-    // notice. Before v0.31.16 the fresh value was discarded and `remoteSearch` went on
+    // notice. Before v0.31.19 the fresh value was discarded and `remoteSearch` went on
     // sending queries over the cleartext LAN for the rest of the session.
     const next = afterRouteCheck(route, { result: 'ok', lanFallbackEnabled: true, vaultId: 'v1' });
     expect(next?.lanFallbackEnabled).toBe(true);
@@ -151,20 +151,20 @@ describe('v0_31_16 a route check refreshes what the route knows', () => {
     expect(next?.token).toBe('tok');
   });
 
-  it('v0_31_16 an answer that says nothing new keeps the very same object', () => {
+  it('v0_31_19 an answer that says nothing new keeps the very same object', () => {
     // `checkCachedRoute` guards its write with `cached === route`; a fresh copy every
     // minute would still be correct, but identity is what that guard reads.
     expect(afterRouteCheck(route, { result: 'ok', lanFallbackEnabled: false, vaultId: 'v1' })).toBe(route);
   });
 
-  it('v0_31_16 a re-minted vaultId is adopted too', () => {
+  it('v0_31_19 a re-minted vaultId is adopted too', () => {
     // v0.30.2: our token was accepted, so this is our Vault under a new id. Keeping the
     // old one would make the next genuine 401 look like another Vault answering.
     const next = afterRouteCheck(route, { result: 'ok', lanFallbackEnabled: false, vaultId: 'v2' });
     expect(next?.vaultId).toBe('v2');
   });
 
-  it('v0_31_16 anything other than ok drops the route', () => {
+  it('v0_31_19 anything other than ok drops the route', () => {
     expect(afterRouteCheck(route, { result: 'unreachable', lanFallbackEnabled: true, vaultId: 'v1' })).toBeNull();
     expect(afterRouteCheck(route, { result: 'unauthorized', lanFallbackEnabled: true, vaultId: 'v1' })).toBeNull();
   });

@@ -347,7 +347,7 @@ Step "POST /devices/me/sync-report rejects a body past its own 4KB limit -> 413"
 }
 
 Step "PUT /attachments/:id streams a file to the Vault, and GET brings it back" {
-  # v0.31.18: the route streams the body to a `.part` file and renames it into place, so
+  # v0.31.21: the route streams the body to a `.part` file and renames it into place, so
   # this checks the whole path — bytes in, row written, bytes out — with a real file, which
   # is why it was listed as not covered here until now. Needs an Object to hang off.
   $objId = (New-Guid).ToString()
@@ -369,7 +369,7 @@ Step "PUT /attachments/:id streams a file to the Vault, and GET brings it back" 
 
 Step "PUT /attachments with a traversal in the id -> 400, before anything is written" {
   # v0.18's stress test, now checked on the route: `attachment_dest` refuses the id
-  # before a single byte is read (v0.31.18), so a hostile id costs no disk at all.
+  # before a single byte is read (v0.31.21), so a hostile id costs no disk at all.
   $objId = (New-Guid).ToString()
   try {
     Invoke-RestMethod "$base/attachments/..%5C..%5Cevil`?objectId=$objId" -Method Put -Headers $authHeaders -ContentType "application/octet-stream" -Body ([byte[]](1, 2, 3)) -ErrorAction Stop | Out-Null
@@ -479,7 +479,7 @@ if (-not $KeepDevice) {
 }
 
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
-Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, and mDNS discovery. Attachment PUT/GET is covered since v0.31.18; the 210MB refusal is not (it would mean sending 210MB)."
+Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, and mDNS discovery. Attachment PUT/GET is covered since v0.31.21; the 210MB refusal is not (it would mean sending 210MB)."
 if ($KeepDevice) {
   Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you disconnect it. That is the check: read the pill, then disconnect." -ForegroundColor Yellow
 } else {

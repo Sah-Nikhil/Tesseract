@@ -36,7 +36,7 @@ export function droppedFilesSql(keepUnsent: boolean): string {
  *  - they lose what only made sense in the old Vault (Collection, Canvas place, pins,
  *    tags) and are marked to push again, file and all, as new to the new Vault;
  *  - a kept Object's attachment that was never on this phone can't be sent, so it goes;
- *  - a kept attachment's `file_path` goes back to its `local_path` (v0.31.16): the path it
+ *  - a kept attachment's `file_path` goes back to its `local_path` (v0.31.19): the path it
  *    held names a file in the Vault the phone is leaving, and an upload still in flight
  *    across this switch must not be able to clear the flag this sets
  *    (`db/pushSql.ts`). Every row that survives the delete above has a `local_path`;

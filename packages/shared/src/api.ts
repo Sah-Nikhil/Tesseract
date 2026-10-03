@@ -124,9 +124,9 @@ export interface HealthResponse {
   /** v0.31.11 (ADR-0050): who transcribes a phone memo. The phone adopts it unless it
    *  holds a change of its own still to send. Absent from older desktops. */
   transcriptionMode?: TranscriptionMode;
-  /** v0.31.19: when that mode was chosen, epoch ms, by whichever device chose it. The
+  /** v0.31.22: when that mode was chosen, epoch ms, by whichever device chose it. The
    *  phone compares it with the time of its own pending change and the newer one wins.
-   *  Absent from a desktop older than v0.31.19, which reads as 0. */
+   *  Absent from a desktop older than v0.31.22, which reads as 0. */
   transcriptionModeChangedAt?: number;
 }
 
@@ -137,13 +137,13 @@ export const TRANSCRIPTION_MODE_PATH = '/settings/transcription-mode';
 /** The phone's change of the setting. `204` on success, `400` for any other value. */
 export interface TranscriptionModeRequest {
   mode: TranscriptionMode;
-  /** v0.31.19: when the user chose it on this phone, epoch ms. A desktop older than
-   *  v0.31.19 ignores it; a phone older than v0.31.19 sends none, and the desktop then
+  /** v0.31.22: when the user chose it on this phone, epoch ms. A desktop older than
+   *  v0.31.22 ignores it; a phone older than v0.31.22 sends none, and the desktop then
    *  stamps the arrival time, which keeps that phone's behaviour as it was. */
   changedAt: number;
 }
 
-/** v0.31.19: what the desktop answers — the mode as stored once the write was judged.
+/** v0.31.22: what the desktop answers — the mode as stored once the write was judged.
  *  A phone whose change lost adopts this instead of re-sending it on every probe. */
 export interface TranscriptionModeResponse {
   mode: TranscriptionMode;
@@ -250,7 +250,7 @@ export interface AddTagRequest {
 //   POST /pair                             <- PairRequest      -> PairResponse (v0.21, UNAUTHENTICATED)
 //   POST /devices/me/sync-report           <- SyncReportRequest -> 200         (v0.27, ADR-0042)
 //   GET  /devices/me/commands              -> DeviceCommandsResponse           (v0.27, ADR-0042 — blocks up to 25s)
-//   PUT  /settings/transcription-mode      <- TranscriptionModeRequest -> TranscriptionModeResponse  (v0.31.11, ADR-0050; 204 before v0.31.19)
+//   PUT  /settings/transcription-mode      <- TranscriptionModeRequest -> TranscriptionModeResponse  (v0.31.11, ADR-0050; 204 before v0.31.22)
 
 // --- v0.27 (ADR-0042): the phone reports itself, and parks a channel ---
 

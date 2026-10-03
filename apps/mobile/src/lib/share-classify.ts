@@ -110,7 +110,7 @@ export interface SharePlan {
   pendingPipeline: 'decode' | null;
   /** v0.31.11 (ADR-0050): `'desktop_pending'` on a voice note shared in `desktop` mode. */
   transcriptBy: 'desktop_pending' | null;
-  /** v0.31.17 (ADR-0050): the mode when the share was drained, written on a voice note so
+  /** v0.31.20 (ADR-0050): the mode when the share was drained, written on a voice note so
    *  its transcribe step decides from it. Null for every other type. */
   modeAtCapture: TranscriptionMode | null;
 }
