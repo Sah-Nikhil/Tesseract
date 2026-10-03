@@ -110,6 +110,9 @@ export interface SharePlan {
   pendingPipeline: 'decode' | null;
   /** v0.31.11 (ADR-0050): `'desktop_pending'` on a voice note shared in `desktop` mode. */
   transcriptBy: 'desktop_pending' | null;
+  /** v0.31.17 (ADR-0050): the mode when the share was drained, written on a voice note so
+   *  its transcribe step decides from it. Null for every other type. */
+  modeAtCapture: TranscriptionMode | null;
 }
 
 const NOTE_TITLE_MAX = 80;
@@ -120,7 +123,13 @@ const NOTE_TITLE_MAX = 80;
  *  v0.31.11: `mode` is the transcription mode at the time of the drain. It only
  *  matters to a shared voice note, which follows the same rule as a recorded memo. */
 export function planShare(entry: SpoolEntry, mode: TranscriptionMode = DEFAULT_TRANSCRIPTION_MODE): SharePlan | null {
-  const common = { id: entry.id, createdAt: entry.sharedAt, pendingPipeline: null, transcriptBy: null };
+  const common = {
+    id: entry.id,
+    createdAt: entry.sharedAt,
+    pendingPipeline: null,
+    transcriptBy: null,
+    modeAtCapture: null,
+  };
 
   if (entry.kind === 'text') {
     const text = (entry.text ?? '').trim();
@@ -165,6 +174,7 @@ export function planShare(entry: SpoolEntry, mode: TranscriptionMode = DEFAULT_T
     attachment: { uri: joinUri(entry.dir, file.path), mime: file.mime, name: file.name },
     pendingPipeline: transcription?.pendingPipeline === 'decode' ? 'decode' : null,
     transcriptBy: transcription?.transcriptBy ?? null,
+    modeAtCapture: transcription?.modeAtCapture ?? null,
   };
 }
 

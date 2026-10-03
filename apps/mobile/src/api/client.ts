@@ -21,6 +21,7 @@ import type {
   Tombstone,
   TranscriptionMode,
   TranscriptionModeRequest,
+  TranscriptionModeResponse,
 } from '@tesseract/shared';
 import { SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
 
@@ -38,6 +39,7 @@ import {
   updateVaultId,
 } from '@/lib/pairing-store';
 import {
+  afterRouteCheck,
   createRecoveryEdge,
   createSharedWalk,
   DesktopUnreachableError,
@@ -54,6 +56,7 @@ import {
   refusedByAnotherVault,
   type ProbeResult,
 } from '@/lib/pairing-payload';
+import { parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mode';
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
 import { followVaultIdChange } from '@/db/vault-switch';
 
@@ -143,7 +146,7 @@ async function probeHealth(
     // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
     // Not awaited: the probe's caller is a request someone is waiting on. A body that
     // did not parse says nothing about the mode, so nothing is adopted from it.
-    if (body) syncTranscriptionMode(base, token, body.transcriptionMode, modeEpoch);
+    if (body) syncTranscriptionMode(base, token, body, modeEpoch);
     return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId };
   } catch {
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
@@ -179,9 +182,11 @@ async function readHealthBody(res: Response): Promise<HealthResponse | null> {
  * pending change to it. The rules are `lib/transcription-mode.ts`. Never throws and is
  * never awaited by a probe.
  */
-function syncTranscriptionMode(base: string, token: string, fromDesktop: unknown, epoch: number): void {
+function syncTranscriptionMode(base: string, token: string, body: HealthResponse, epoch: number): void {
   void transcriptionModeStore
-    .learn(fromDesktop, epoch)
+    // v0.31.19: the desktop's mode and when it was chosen, so `reconcile` can order it
+    // against a change this phone is holding.
+    .learn(body.transcriptionMode, epoch, body.transcriptionModeChangedAt)
     .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token)))
     .catch(() => {});
 }
@@ -203,9 +208,9 @@ function sendPendingTranscriptionMode(base: string, token: string): Promise<void
     for (;;) {
       const { mode, pending } = transcriptionModeStore.get();
       if (!pending) return;
-      const ok = await putTranscriptionMode(base, token, mode);
-      transcriptionModeStore.sent(mode, ok);
-      if (!ok) return;
+      const outcome = await putTranscriptionMode(base, token, mode, transcriptionModeStore.get().changedAt);
+      transcriptionModeStore.sent(mode, outcome);
+      if (!outcome.ok) return;
     }
   })().finally(() => {
     modeSendInFlight = null;
@@ -213,22 +218,48 @@ function sendPendingTranscriptionMode(base: string, token: string): Promise<void
   return modeSendInFlight;
 }
 
-/** Whether the desktop took the mode. Never throws. The default request limit (10 s). */
-async function putTranscriptionMode(base: string, token: string, mode: TranscriptionMode): Promise<boolean> {
+/**
+ * Send the mode, and report what the desktop kept. Never throws. The default request
+ * limit (10 s).
+ *
+ * v0.31.19: the request carries when the user chose it here and the answer carries the
+ * value that won, so a change this phone made before a newer desktop one is replaced
+ * rather than re-sent on every probe. A desktop older than v0.31.19 answers 204 with no
+ * body, which reads as "took it" exactly as before.
+ */
+async function putTranscriptionMode(
+  base: string,
+  token: string,
+  mode: TranscriptionMode,
+  changedAt: number,
+): Promise<SendOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
   try {
     const res = await fetch(`${base}${TRANSCRIPTION_MODE_PATH}`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode } satisfies TranscriptionModeRequest),
+      body: JSON.stringify({ mode, changedAt } satisfies TranscriptionModeRequest),
       signal: controller.signal,
     });
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    return { ok: true, stored: await storedMode(res) };
   } catch {
-    return false;
+    return { ok: false };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The answer's `{ mode, changedAt }`, or undefined for a 204 (a desktop older than
+ *  v0.31.19) or a body that does not parse. Undefined means "took what we sent". */
+async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; changedAt: number } | undefined> {
+  try {
+    const body = (await res.json()) as TranscriptionModeResponse;
+    if (typeof body?.changedAt !== 'number') return undefined;
+    return { mode: parseTranscriptionMode(body.mode), changedAt: body.changedAt };
+  } catch {
+    return undefined;
   }
 }
 
@@ -425,13 +456,25 @@ function found(route: Route): Route {
  *
  * Never throws. A 401 only drops the route: the walk that follows sees it too and
  * unpairs through the one path that already does that correctly.
+ *
+ * v0.31.16: an `ok` answer is also the only refresh the route's own facts ever get, so
+ * it replaces them (`afterRouteCheck`). Reading just `probe.result` left D6's privacy
+ * gate judging a search against the `lanFallbackEnabled` this route was cached with,
+ * for as long as the route kept working.
  */
 export async function checkCachedRoute(): Promise<void> {
   const route = cached;
   if (!route) return;
   const probe = await probeHealth(route.base, route.token, route.vaultId, ROUTE_CHECK_TIMEOUT_MS);
   if (probe.result !== 'ok') syncTrace(`cached route ${route.base} ${probe.result}, dropped`);
-  if (probe.result !== 'ok' && cached === route) cached = null;
+  // A walk may have cached a newer route while this probe was out; the answer in hand
+  // describes the route it replaced, so it says nothing about the one now cached.
+  if (cached !== route) return;
+  const next = afterRouteCheck(route, probe);
+  if (next && next.lanFallbackEnabled !== route.lanFallbackEnabled) {
+    syncTrace(`cached route ${route.base} lanFallback now ${next.lanFallbackEnabled}`);
+  }
+  cached = next;
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
   Tag,
   TesseractObject,
   TranscriptBy,
+  TranscriptionMode,
   TypeCount,
 } from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
@@ -20,6 +21,8 @@ import {
   parseSyncedTagNames,
 } from './pipelineSql';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
+import { CLEAR_ATTACHMENT_PUSH_SQL, CLEAR_OBJECT_PUSH_SQL } from './pushSql';
+import { parseTranscriptionMode } from '../lib/transcription-mode';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, orderByIds } from './searchQuery';
@@ -265,13 +268,17 @@ export async function createCapture(
     // pipeline stage for it and the push tells the desktop to transcribe it
     // (`captureTranscription` in `lib/transcription-mode.ts` decides).
     transcriptBy?: 'desktop_pending';
+    // v0.31.17 (ADR-0050): the transcription mode in force when this memo was captured, so
+    // the transcribe step decides from it and not from the setting as it stands by then.
+    // Mobile-local: never pushed.
+    transcriptionModeAtCapture?: TranscriptionMode;
   },
 ): Promise<void> {
   const now = nowMs();
   const contentText = flattenTiptap(input.content);
   await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)',
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
     [
       input.id,
       input.type,
@@ -285,6 +292,7 @@ export async function createCapture(
       input.pendingPipeline ?? null,
       input.durationMs ?? null,
       input.transcriptBy ?? null,
+      input.transcriptionModeAtCapture ?? null,
     ],
   );
   if (input.comment) {
@@ -601,9 +609,17 @@ const PIPELINE_ORDER = 'ORDER BY COALESCE(pipeline_priority, created_at) ASC, cr
 export async function listPendingPipeline(
   db: DB,
   now: number = nowMs(),
-): Promise<Array<{ id: string; stage: string; wavPath: string | null; durationMs: number | null }>> {
+): Promise<
+  {
+    id: string;
+    stage: string;
+    wavPath: string | null;
+    durationMs: number | null;
+    modeAtCapture: TranscriptionMode;
+  }[]
+> {
   const r = await db.execute(
-    `SELECT id, pending_pipeline, wav_path, duration_ms FROM objects WHERE pending_pipeline IS NOT NULL ` +
+    `SELECT id, pending_pipeline, wav_path, duration_ms, transcription_mode_at_capture FROM objects WHERE pending_pipeline IS NOT NULL ` +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
       // v0.30.6: a draft the desktop has already titled is not work.
       `AND NOT ${DRAFT_SUPERSEDED} ` +
@@ -616,6 +632,9 @@ export async function listPendingPipeline(
     wavPath: (row.wav_path as string) ?? null,
     // v0.31.1: sizes the step's deadline (`stepDeadlineMs`).
     durationMs: (row.duration_ms as number) ?? null,
+    // v0.31.17 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
+    // (a row from before the column) reads as `both`, the safe direction.
+    modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
   }));
 }
 
@@ -860,8 +879,11 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 }
 
 /** After a successful `POST`/`PATCH`, clear the push flag for that row. */
-export async function clearNeedsPush(db: DB, id: string): Promise<void> {
-  await db.execute('UPDATE objects SET needs_push = 0 WHERE id = ?', [id]);
+/** v0.31.16: `modifiedAt` is the version that was pushed, not the row's version now. An
+ *  edit made while the push was out leaves the flag set, so the next run sends it
+ *  (`db/pushSql.ts`). */
+export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
+  await db.execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
 }
 
 /** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
@@ -997,8 +1019,16 @@ export async function listPendingAttachmentPush(db: DB) {
   return r.rows.map(rowToAttachment);
 }
 
-export async function clearAttachmentNeedsPush(db: DB, id: string, serverPath: string): Promise<void> {
-  await db.execute('UPDATE attachments SET needs_push = 0, file_path = ? WHERE id = ?', [serverPath, id]);
+/** v0.31.16: `pathAsRead` is the `file_path` the run saw before it uploaded. A Vault
+ *  switch in the meantime has sent it back to `local_path`, so this clear misses and the
+ *  file goes to the new Vault instead (`db/pushSql.ts`). */
+export async function clearAttachmentNeedsPush(
+  db: DB,
+  id: string,
+  serverPath: string,
+  pathAsRead: string,
+): Promise<void> {
+  await db.execute(CLEAR_ATTACHMENT_PUSH_SQL, [serverPath, id, pathAsRead]);
 }
 
 export async function listAttachmentsForObject(db: DB, objectId: string) {

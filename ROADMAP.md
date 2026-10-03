@@ -5430,3 +5430,103 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
 
 **Tests: 22 new** (7 jest, 15 bun) plus 2 Playwright specs, each proven red.
 **Suite: 1350** (544 cargo / 291 bun / 515 jest), all passing.
+
+## v0.31.16 — Five fixes from the v0.31 branch review (2026-10-01, both apps)
+
+**Built; no phone or desktop check yet.** Plan: `docs/plans/v0.31.16-review-fixes.md`. A review of
+the branch returned four P1 and two P2 findings plus three smaller ones; five are fixed here, two
+are the user's decisions (one is v0.31.17, one is open), and two were argued down in the plan.
+No schema or API change.
+
+- [x] **A stale run can't mark an unsent edit as synced**: the clear names the version that was
+      pushed (`db/pushSql.ts`, `WHERE id = ? AND modified_at = ?`), so an edit made while the push
+      was out keeps its flag and goes out next run.
+- [x] **The pull writes its repair point before its cursor** (`commitPullPoint` in
+      `lib/pull-cursor.ts`), so a death between the two statements re-pulls a superset instead of
+      losing a page's dropped Collection and tag links for good.
+- [x] **One lock for every config read-modify-write** (`mutate_config` in `vault.rs`): the
+      Settings screen and the phone's `PUT /settings/transcription-mode` can no longer revert each
+      other's fields. The patch's application is the testable `apply_settings_patch`.
+- [x] **`config.json` and the Vault pointer are written atomically** (temp file, flush, rename):
+      a torn config reads as "no vault", which means FirstRun and a new `vaultId`.
+- [x] **A route check refreshes the route's facts** (`afterRouteCheck` in `lib/reachability.ts`):
+      the desktop's cleartext-fallback switch now reaches the phone mid-session, so D6 can refuse
+      a semantic search before the query leaves instead of trusting a flag from session start.
+- [x] **A multi-file share is capped** by count and by bytes (`ShareItem.MAX_ITEMS`,
+      `MAX_TOTAL_BYTES`, `capBatch`), with the overflow explained in the sheet rather than dropped.
+- [x] **The batch cap is enforced in bytes actually read** (`SpoolCopy`'s `budgetLeft`), because
+      a provider may declare no size, **and the Attach button is capped the same way** — an
+      uncapped `FilePick` was the way round every cap on the sheet.
+- [x] **A file's push clear names the path it read** (`CLEAR_ATTACHMENT_PUSH_SQL`), and a Vault
+      switch sends `file_path` back to `local_path`: an upload in flight across the switch can no
+      longer clear the flag the switch set and leave the file on the old Vault only.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.16) and the desktop (`user_test.md`
+      § v0.31.16).
+
+**Tests: 22 new** (4 cargo, 11 bun, 7 jest), each proven red by breaking the code it covers.
+
+## v0.31.18 — The desktop streams an attachment upload to disk (2026-10-03, desktop)
+
+**Built; no check yet.** Plan: `docs/plans/v0.31.18-streamed-attachment-upload.md`. Closes the
+v0.10 §7 revisit item, which v0.31.13's Attach button made due. API behaviour change recorded in
+`IMPLEMENTATION_PLAN.md`; no schema change.
+
+- [x] **`PUT /attachments/:id` streams the body to disk**, into a uniquely named `.part` file
+      beside its destination, renamed over it once whole — constant memory, and no truncated file
+      that the `attachments` row calls complete.
+- [x] **The ~210 MB cap is counted while reading** (`server::MAX_ATTACHMENT_BYTES`), because
+      `DefaultBodyLimit` does not see a raw `Body`; past it, 413.
+- [x] **A bad id or Content-Type is 400 before a byte is read** (`attachment_dest`, where v0.18's
+      traversal check now lives).
+- [x] **`put_with_id_core` retired**: `attachment_dest` + `record_attachment`, the two halves the
+      route uses in its order.
+- [x] **`api-smoke.ps1` covers the route**: a real file up and back, and a traversal id refused.
+      It was listed as "not covered here" since v0.10.
+- [ ] **Checked on the desktop** (`user_test.md` § v0.31.18).
+
+**Tests: 3 new** (cargo), including one that fails if the cap is counted per chunk instead of
+across the body.
+
+## v0.31.19 — The newer transcription-mode change wins (2026-10-03, both apps)
+
+**Built; no check yet.** Plan: `docs/plans/v0.31.19-newest-mode-wins.md`. **Amends ADR-0050**
+(dated 2026-10-03), whose conflict rule assumed a pending phone change was the latest thing the
+user did. Decided by the user from the branch review; schema and API change in
+`IMPLEMENTATION_PLAN.md`, no migration on either app.
+
+- [x] **`config.json` records when the mode was chosen** (`transcriptionModeChangedAt`), stamped
+      by whichever side chose it, and `/health` serves it.
+- [x] **`PUT /settings/transcription-mode` carries `changedAt` and answers with the value that
+      won** (200 `{mode, changedAt}`, was 204), so a phone whose change lost adopts it instead of
+      re-sending it on every probe.
+- [x] **Newer wins, a tie goes to the phone, and the value already stored is never a write**
+      (`vault::mode_change_wins`, `lib/transcription-mode.ts`'s `reconcile` and `afterSend`).
+- [x] **Older builds still work**: a phone that sends no `changedAt` gets the arrival time
+      stamped for it; a desktop that sends no time reads as 0 and loses to any stamped change.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.19) and the desktop (`user_test.md`
+      § v0.31.19).
+
+**Tests: 7 new** (1 cargo, 6 jest), each proven red by breaking the comparison it rests on.
+**Suite: 1382** (552 cargo / 302 bun / 528 jest), all passing.
+
+## v0.31.17 — A memo's transcription mode is fixed when it is captured (2026-10-03, mobile)
+
+**Built; no phone check yet.** Plan: `docs/plans/v0.31.17-mode-at-capture.md`. The user's decision
+from the branch review: make the code match [ADR-0050](docs/adr/0050-who-transcribes-a-phone-memo-is-a-setting.md)
+line 31 rather than amend it. Mobile-local schema change (`MIGRATION_13`) recorded in
+`IMPLEMENTATION_PLAN.md`; no desktop or API change.
+
+- [x] **`transcription_mode_at_capture`**, written by both capture paths (the recorder and the
+      share drain) from the mode in force at the time.
+- [x] **The transcribe step decides from the memo, not the setting**: `transcriptByAfterPhone`
+      takes `row.modeAtCapture`, so a switch to `phone` while memos wait in the queue no longer
+      turns all of them into final phone text the desktop will never correct.
+- [x] **A row from before the column reads as `both`** — an unnecessary desktop re-transcribe
+      rather than permanently accepting degraded text.
+- [x] **Never pushed**: the column stays out of `api/sync.ts`'s allowlist, and a source scan
+      (`scripts/lib/mode-at-capture.test.ts`) keeps all of the above honest, because
+      `ai/pipeline.ts` has native imports jest cannot load.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.17).
+
+**Tests: 9 new** (4 bun, 5 jest), each proven red by breaking the code it covers.
+**Suite: 1391** (552 cargo / 306 bun / 533 jest), all passing.

@@ -88,7 +88,12 @@ describe("v0_31_15 pairing with another Vault", () => {
       { id: "unsent-remote-file", c: null, pinned: 0, np: 1 },
     ]);
     // A file that was never on the phone can't be sent, so its row goes.
-    expect(db.query("SELECT id, needs_push AS np FROM attachments ORDER BY id").all()).toEqual([{ id: "a-photo", np: 1 }]);
+    // v0.31.16: `file_path` goes back to the local file. The path it held names a file in
+    // the Vault the phone is leaving, and an upload in flight across the switch must not
+    // be able to clear the flag this sets (`db/pushSql.ts`).
+    expect(db.query("SELECT id, needs_push AS np, file_path AS fp FROM attachments ORDER BY id").all()).toEqual([
+      { id: "a-photo", np: 1, fp: "file:///attachments/photo.jpg" },
+    ]);
   });
 
   test("v0_31_15 starting fresh removes everything from the old Vault", () => {

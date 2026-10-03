@@ -321,8 +321,11 @@ export async function runPipelineQueue(): Promise<void> {
           // desktop re-transcribes on the full window and replaces. The full window
           // (memos over 14 s) is final, as before.
           // v0.31.11 (ADR-0050): unless the mode is `phone`, where every transcript
-          // this phone makes is final. Read here, when the mark is written.
-          const transcriptBy = transcriptByAfterPhone(await currentTranscriptionMode(), audioCtx)
+          // this phone makes is final.
+          // v0.31.17: from the memo, not from the setting. The setting may have changed
+          // while this memo sat in the queue, and ADR-0050 says a mode change never
+          // rewrites memos already captured.
+          const transcriptBy = transcriptByAfterPhone(row.modeAtCapture, audioCtx)
           await applyTranscript(db, row.id, wrapPlainText(transcript), transcriptBy)
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.

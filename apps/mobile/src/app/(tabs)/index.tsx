@@ -224,6 +224,9 @@ export default function StreamScreen() {
         ...(transcription.keepWav ? { wavPath } : {}),
         ...(transcription.pendingPipeline ? { pendingPipeline: transcription.pendingPipeline } : {}),
         ...(transcription.transcriptBy ? { transcriptBy: transcription.transcriptBy } : {}),
+        // v0.31.17 (ADR-0050): the mode as it is now, written on the memo, so a switch
+        // while this memo waits in the queue does not change what happens to it.
+        transcriptionModeAtCapture: transcription.modeAtCapture,
         // v0.16.1: the recorded length, shown next to the memo on both apps and
         // pushed with the row (the duration the old placeholder title carried,
         // now a real field instead of a string baked into `title`).

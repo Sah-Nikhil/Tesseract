@@ -250,3 +250,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   shown.
 - **Always save config through `write_config`** — it also writes the Vault's backup copies
   (ADR-0046).
+- **Change a field through `mutate_config`, never read-then-`write_config`** (v0.31.16). It holds
+  one lock across the read, the change, the write and the mirror, because the Settings screen and
+  the phone's `PUT /settings/transcription-mode` both write the whole file from different threads
+  and each was reverting the other's fields, silently. Return `Mutation::Keep` when nothing
+  changed. The closure must not `.await` (it is a `std::sync::Mutex`), so anything that awaits —
+  the server lifecycle, a model move — happens after the call. `write_config_to` is atomic now
+  (temp file, flush, rename): a half-written `config.json` reads as "no vault", i.e. FirstRun and
+  a new `vaultId`.

@@ -147,6 +147,17 @@ describe('v0_31_13 the Attach toast', () => {
     expect(attachToast({ status: 'error', reason: 'unavailable' })).toBe(ATTACH_TOASTS.noPicker);
   });
 
+  test('v0_31_16 says when the batch cap stopped the rest, not the files themselves', () => {
+    // 20 files and 500 MB per attach, the same caps the share sheet applies
+    // (`ShareItem.MAX_ITEMS`, `MAX_TOTAL_BYTES`).
+    expect(attachToast(picked('spooled', 'batch_full', 'batch_full'))).toBe(
+      '1 file attached. One attach takes 20 files and 500 MB at most.',
+    );
+    // One file can only hit this if it alone exhausted the batch, which MAX_BYTES
+    // normally catches first — it still must not read as "couldn't be read".
+    expect(attachToast(picked('batch_full'))).toBe('One attach takes 20 files and 500 MB at most.');
+  });
+
   test('v0_31_13 counts what was attached and why the rest was not', () => {
     expect(attachToast(picked('spooled', 'spooled', 'too_large'))).toBe('2 files attached. 1 was over the 200 MB limit.');
     expect(attachToast(picked('spooled', 'unsupported', 'unsupported'))).toBe(

@@ -341,9 +341,18 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
             axum::routing::put(handlers::set_transcription_mode)
                 .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
         )
-        .layer(axum::extract::DefaultBodyLimit::max(210 * 1024 * 1024)) // ~200MB cap + headroom
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES as usize))
         .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
+
+/// v0.31.18: the biggest attachment the server accepts, ~200 MB plus header headroom.
+///
+/// Both halves read it: the `DefaultBodyLimit` layer bounds every buffered extractor on
+/// the authenticated router, and `handlers::put_attachment` counts against it while it
+/// streams, because a raw `Body` is not what that layer sees. The phone refuses a file
+/// over 200 MB before sending (`ShareItem.MAX_BYTES`), so a request that trips this is a
+/// bug or something that is not the phone.
+pub(crate) const MAX_ATTACHMENT_BYTES: u64 = 210 * 1024 * 1024;
 
 /// Which interface the server listens on (v0.21 D14).
 #[derive(Debug, Clone, PartialEq, Eq)]

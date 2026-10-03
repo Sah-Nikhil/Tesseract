@@ -297,12 +297,11 @@ describe('v0_31_1 MIGRATION_11 (one full re-pull)', () => {
 const m12 = MIGRATIONS.find((m) => m[0] === 12)?.[1];
 
 describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
-  it('v0_31_10 is registered at key 12, exactly once, and is now the highest', () => {
+  it('v0_31_10 is registered at key 12, exactly once', () => {
     expect(m12).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 12)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(12);
   });
 
   it('v0_31_10 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
@@ -313,5 +312,32 @@ describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
 
   it('v0_31_10 stays out of MIGRATION_7 s pinned column list', () => {
     expect(OBJECT_COLUMNS).not.toContain('transcript_by');
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m13 = MIGRATIONS.find((m) => m[0] === 13)?.[1];
+
+describe('v0_31_17 MIGRATION_13 (the mode a memo was captured under)', () => {
+  it('v0_31_17 is registered at key 13, exactly once, and is now the highest', () => {
+    expect(m13).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 13)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(13);
+  });
+
+  it('v0_31_17 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
+    // A CHECK would abort on a value a newer build writes; a NOT NULL would be rejected
+    // on a table with rows; a backfill would have to invent a mode for memos already
+    // captured, and NULL already reads as `both` where it is used.
+    expect(m13).toEqual(['ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT']);
+  });
+
+  it('v0_31_17 stays out of MIGRATION_7 s pinned column list', () => {
+    // MIGRATION_7 rebuilds `objects` and names its columns; a column added after it must
+    // not appear there, or a fresh database and an upgraded one disagree.
+    const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
+    expect(m7).not.toContain('transcription_mode_at_capture');
   });
 });

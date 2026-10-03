@@ -2770,3 +2770,79 @@ Needs a test APK built from this branch.
 - [ ] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
       of its history; the unsent note reached the new desktop (and its file, if it had one).
 - [ ] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
+
+## v0.31.16 — A stale run can't swallow an edit; a share of many files is capped (phone)
+
+**What changed:** clearing `needs_push` names the version that was pushed, the pull writes its
+repair point before its cursor, the route check refreshes the desktop's privacy flag, and a
+multi-file share is capped at 20 files and 500 MB. Plan:
+`docs/plans/v0.31.16-review-fixes.md`.
+
+- [ ] **An edit during a push is not lost.** Capture a note offline, go online so a sync starts,
+      and edit that note while the header says "Syncing…". When the run ends the note still shows
+      as waiting (or syncs again immediately); the desktop ends up with the edited text, not the
+      text as it was when the run began. Check the desktop, not just the phone.
+- [ ] **The same after an abandoned run.** Force the 90 s watchdog (v0.31.14) while a push is out,
+      edit the note during it, and confirm the edit still reaches the desktop.
+- [ ] **A pull that dropped a link still repairs.** Nothing new to do by hand: confirm a fresh
+      pairing still ends with folders and tags complete (v0.31.1's check), since the two
+      watermark writes swapped order.
+- [ ] **A share of many files.** Select 25 photos in the gallery and share to Tesseract: the first
+      20 copy, the rest read "Not saved: one share takes 20 files and 500 MB at most.", Save works
+      and saves 20. The skipped rows must leave nothing behind in `share-inbox/`.
+- [ ] **A share over the byte cap.** Several large videos totalling more than 500 MB: the ones
+      past the cap are refused the same way, and the phone does not fill up.
+- [ ] **A provider that declares no size.** Share from an app whose files show "Copying… <bytes>"
+      rather than a percentage, enough of them to pass 500 MB: the copy that crosses the total is
+      refused when it finishes and its spool folder is removed.
+- [ ] **One file is unaffected.** A single share and a single Attach pick still behave exactly as
+      in v0.31.13.
+- [ ] **Semantic search refuses after the desktop's switch flips.** The phone half of the desktop
+      check above: with the phone connected, the fallback turned on at the desktop, and no re-pair
+      or restart, Search → Semantic must refuse and say why.
+
+## v0.31.19 — The newer transcription-mode change wins (phone)
+
+**What changed:** the phone stamps a mode change with the time it was made, sends it, and adopts
+the desktop's value when the desktop's is newer — instead of its pending change always winning.
+Plan: `docs/plans/v0.31.19-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
+
+- [ ] **Losing is visible and final.** Airplane mode, change the mode on the phone (the control
+      shows the "will be sent" note), change it differently on the desktop, then rejoin the
+      network. The phone's control changes to the desktop's value, the note goes, and it stays
+      that way through a second sync and an app restart.
+- [ ] **Winning still works.** Change it on the desktop, then on the phone while offline, then
+      reconnect: the phone's choice is what both devices show.
+- [ ] **A capture in between is marked by the mode in force when it was recorded** (v0.31.17's
+      rule). Record a memo under the mode that later loses, and check the bubble behaves as the
+      mode at capture said, not as the winner says.
+- [ ] **No pointless re-sends.** With nothing pending, the sync trace (`adb logcat -s
+      TesseractShare`, `sync:` lines) shows no transcription-mode PUT on each probe.
+- [ ] **An older desktop.** Against a desktop build from before v0.31.19 (no time on `/health`),
+      the phone still adopts its mode and still sends a pending change.
+
+## v0.31.17 — A memo keeps the transcription mode it was captured under (phone)
+
+**What changed:** the mode in force when you hit record is written on the memo
+(`transcription_mode_at_capture`, `MIGRATION_13`) and the transcribe step decides from that, not
+from the setting as it stands when the queue reaches the memo. Plan:
+`docs/plans/v0.31.17-mode-at-capture.md`.
+
+To make the window wide enough to work by hand: airplane mode, or let several memos queue, or
+swipe the app away so the queue drains later.
+
+- [ ] **Captured under Both, switched to Phone.** Record a short memo (under 9 s), switch the
+      setting to Phone before the transcript appears, then let it run. The bubble shows the draft
+      label, and once the desktop is reachable the desktop's transcript replaces it. Before
+      v0.31.17 it became final phone text and the desktop never touched it.
+- [ ] **Captured under Phone, switched to Both.** The reverse: the transcript stays final, no
+      draft label, and the desktop leaves it alone.
+- [ ] **Captured under Desktop, switched later.** The memo reads "Waiting for the desktop" and no
+      phone transcription happens for it, whatever the setting is changed to.
+- [ ] **A long memo is unaffected.** Over 14 s under Both: final, as ADR-0049 has it.
+- [ ] **A shared voice note follows the same rule** (share an audio file, switch the mode before
+      its decode and transcribe steps run).
+- [ ] **Memos captured by the previous build still work.** Upgrade over an install that has queued
+      memos (or sideload this build onto the test phone with work pending): they still transcribe,
+      and a short one still gets the desktop's correction — the column is NULL for them, which
+      reads as Both.

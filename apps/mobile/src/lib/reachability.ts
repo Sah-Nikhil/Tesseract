@@ -1,3 +1,5 @@
+import type { ProbeResult } from './pairing-payload';
+
 // v0.31.1: how long "the desktop is unreachable" is believed before the next request
 // walks the transports again. Pure, for jest; `api/client.ts` holds the state.
 //
@@ -114,4 +116,41 @@ export function createRecoveryEdge(): { failed(): void; found(): boolean } {
       return was;
     },
   };
+}
+
+// v0.31.16: a route check refreshes what the route knows, not just whether it answers.
+
+/** What a cached route knows about the Vault beyond its address. */
+export interface RouteFacts {
+  /** v0.25 D6: is the desktop reachable over the cleartext local-network fallback?
+   *  `remoteSearch` refuses to compose a query at all while this is true. */
+  lanFallbackEnabled: boolean;
+  vaultId: string;
+}
+
+/**
+ * The route cache after a `/health` check of the route it already holds: `null` to drop
+ * it, the same object when the answer says nothing new, or a copy carrying the probe's
+ * facts.
+ *
+ * v0.31.16: the facts are the whole point of re-probing. `checkCachedRoute` read
+ * `probe.result` and threw `lanFallbackEnabled` and `vaultId` away, so a route that
+ * keeps working keeps whatever privacy state it was cached with. `Route`'s own promise
+ * — that flipping the switch on the desktop "takes effect on the phone's next
+ * resolution rather than on a restart" — only holds for a route that got dropped, and a
+ * working one never is. Turn the fallback on while the phone is connected and D6's gate
+ * went on refusing nothing for the rest of the session: the query left the phone over
+ * cleartext and the desktop's 403 arrived after the wire crossing, which is the one
+ * thing that gate exists to prevent.
+ *
+ * Returns `route` itself when both agree, so the caller's `cached === route` identity
+ * check still means what it says.
+ */
+export function afterRouteCheck<R extends RouteFacts>(
+  route: R,
+  probe: { result: ProbeResult } & RouteFacts,
+): R | null {
+  if (probe.result !== 'ok') return null;
+  if (route.lanFallbackEnabled === probe.lanFallbackEnabled && route.vaultId === probe.vaultId) return route;
+  return { ...route, lanFallbackEnabled: probe.lanFallbackEnabled, vaultId: probe.vaultId };
 }
