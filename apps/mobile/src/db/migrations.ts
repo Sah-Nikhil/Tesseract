@@ -424,6 +424,44 @@ const MIGRATION_11: string[] = [`DELETE FROM sync_meta WHERE key = 'tesseract.sy
 // MIGRATION_7's rowid/FTS/trigger landmines apply.
 const MIGRATION_12: string[] = [`ALTER TABLE objects ADD COLUMN transcript_by TEXT`];
 
+// v0.31.17: a Bookmark's comment is keyword-searchable, as on the desktop. The desktop
+// puts the comment into its `content_text` (`jobs::embed_input_for`, v0.31.3), so
+// `fts_objects` finds it; here `content_text` is the phone's own flatten of `content`,
+// and the comment lives only in `object_ext_bookmark`, so "chk1002" found the notes and
+// not the bookmark whose comment held it (2026-10-02 phone run).
+//
+// A second external-content FTS5 index, over `object_ext_bookmark`, with the same
+// "delete old, insert new" triggers as MIGRATION_2. Its own table rather than a column
+// in `fts_objects`: an external-content index reads its columns from one table, and
+// folding the comment into `objects.content_text` would need every writer of a comment
+// (the capture, the edit, the pull, the 409 row) to recompute it. The triggers follow
+// every writer, the `ON DELETE CASCADE` from `objects` included. The search reads both
+// indexes (`keywordSearchSql`, `db/searchQuery.ts`). Keyed on `object_ext_bookmark`'s
+// rowid, which every upsert here keeps (`ON CONFLICT DO UPDATE`); nothing on the phone
+// VACUUMs. A NULL comment (v0.31.17's unsent-clear row) indexes nothing.
+//
+// Creates and fills an index; no rebuild of a real table, so MIGRATION_7's landmines
+// don't apply. Mobile-local, like `content_text`: no desktop twin, no API change.
+const MIGRATION_13: string[] = [
+  `CREATE VIRTUAL TABLE fts_bookmark_comments USING fts5(
+    comment,
+    content='object_ext_bookmark', content_rowid='rowid',
+    tokenize='unicode61 remove_diacritics 2'
+  )`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_insert AFTER INSERT ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(rowid, comment) VALUES (new.rowid, new.comment);
+  END`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_delete AFTER DELETE ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(fts_bookmark_comments, rowid, comment) VALUES ('delete', old.rowid, old.comment);
+  END`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_update AFTER UPDATE ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(fts_bookmark_comments, rowid, comment) VALUES ('delete', old.rowid, old.comment);
+    INSERT INTO fts_bookmark_comments(rowid, comment) VALUES (new.rowid, new.comment);
+  END`,
+  // The comments already on the phone.
+  `INSERT INTO fts_bookmark_comments(fts_bookmark_comments) VALUES('rebuild')`,
+];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -437,4 +475,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [10, MIGRATION_10],
   [11, MIGRATION_11],
   [12, MIGRATION_12],
+  [13, MIGRATION_13],
 ];

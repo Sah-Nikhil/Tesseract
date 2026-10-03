@@ -20,9 +20,10 @@ import {
   parseSyncedTagNames,
 } from './pipelineSql';
 import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
+import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
-import { ftsMatchQuery, orderByIds } from './searchQuery';
+import { ftsMatchQuery, keywordSearchSql, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
 import type { DeletedCapture } from '../lib/stream-entries';
 import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
@@ -226,11 +227,13 @@ export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): 
  * includes `draftTags` — the push loop (api/sync.ts) reads it for a mobile_draft row. */
 export async function listPendingPush(
   db: DB,
-): Promise<Array<TesseractObject & { draftTags: string[] | null }>> {
+): Promise<Array<TesseractObject & { draftTags: string[] | null; commentCleared: boolean }>> {
+  // v0.31.17: `comment_cleared` is the marker `setBookmarkComment` leaves when the user
+  // empties a link's comment, so the push can send an explicit clear.
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE needs_push = 1`,
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${COMMENT_CLEARED_COL} FROM objects WHERE needs_push = 1`,
   );
-  return r.rows.map(rowToObject);
+  return r.rows.map((row) => ({ ...rowToObject(row), commentCleared: row.comment_cleared === 1 }));
 }
 
 /**
@@ -308,13 +311,12 @@ export async function setBookmarkComment(
 ): Promise<void> {
   const trimmed = comment?.trim();
   if (trimmed) {
-    await db.execute(
-      'INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?) ' +
-        'ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment',
-      [id, trimmed],
-    );
+    await db.execute(SET_COMMENT_SQL, [id, trimmed]);
   } else {
-    await db.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [id]);
+    // v0.31.17: a NULL row, not no row, until the clear is pushed: it is how the push
+    // tells "the user emptied this" (send `comment: ''`) from "never had one" (send
+    // nothing). `clearNeedsPush` drops it once sent; reads see NULL either way.
+    await db.execute(CLEAR_COMMENT_SQL, [id]);
   }
   await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [nowMs(), id]);
 }
@@ -862,6 +864,8 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 /** After a successful `POST`/`PATCH`, clear the push flag for that row. */
 export async function clearNeedsPush(db: DB, id: string): Promise<void> {
   await db.execute('UPDATE objects SET needs_push = 0 WHERE id = ?', [id]);
+  // v0.31.17: a sent comment clear needs no marker any more (`setBookmarkComment`).
+  await db.execute(DROP_SENT_CLEAR_SQL, [id]);
 }
 
 /** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
@@ -1246,11 +1250,8 @@ export async function searchObjects(db: DB, query: string, limit = 100): Promise
   // desktop's FTS, which refuses prefixes on body text.
   const sanitized = ftsMatchQuery(query);
   if (!sanitized) return [];
-  const r = await db.execute(
-    `SELECT ${OBJECT_COLS_QUALIFIED} FROM fts_objects f JOIN objects o ON o.rowid = f.rowid ` +
-      'WHERE fts_objects MATCH ? AND o.deleted_at IS NULL ORDER BY bm25(fts_objects) LIMIT ?',
-    [sanitized, limit],
-  );
+  // v0.31.17: and a Bookmark's comment (`keywordSearchSql`, migration 13).
+  const r = await db.execute(keywordSearchSql(OBJECT_COLS_QUALIFIED), [sanitized, sanitized, limit]);
   return r.rows.map(rowToObject);
 }
 

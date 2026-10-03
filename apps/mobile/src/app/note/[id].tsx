@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform } from 'react-native';
+import { KeyboardAvoidingView, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CoreBridge, RichText, TenTapStartKit, Toolbar, useEditorBridge } from '@10play/tentap-editor';
-import type { Palette } from '@tesseract/shared';
 import { UNTITLED_LABEL } from '@tesseract/shared';
 
 import { View, Pressable, ScrollView, TextInput } from '@/tw';
@@ -17,36 +15,11 @@ import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
+import { editorCss } from '@/lib/editor-css';
+import { textSelectionColors } from '@/lib/text-selection';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
-
-// The editor body is a WebView, so it is NOT reachable by Tailwind classes or the
-// app's CSS tokens — tentap styles it with injected CSS, and its stock
-// `darkEditorTheme` hardcodes #1C1C1E, which is not our palette. Inject the shared
-// tokens instead so the editor matches the app (and desktop) in both themes.
-function editorCss(t: Palette): string {
-  return `
-  * {
-    background-color: ${t.background};
-    color: ${t.foreground};
-  }
-  blockquote {
-    border-left: 3px solid ${t.border};
-    padding-left: 1rem;
-  }
-  code {
-    background-color: ${t['code-bg']};
-    color: ${t['code-text']};
-  }
-  a {
-    color: ${t['accent-text']};
-  }
-  .highlight-background {
-    background-color: ${t['accent-subtle']};
-  }
-`;
-}
 
 function ReadOnlyNote({
   content,
@@ -137,6 +110,7 @@ function BookmarkDetail({
         onBlur={() => void onCommentBlur()}
         placeholder="Your notes on this link…"
         placeholderTextColor={tokens['muted-foreground']}
+        {...textSelectionColors(tokens.primary)}
         multiline
         textAlignVertical="top"
         className="text-foreground bg-muted rounded-xl px-3 py-2 min-h-24"
@@ -148,7 +122,6 @@ function BookmarkDetail({
 function EditableNote({ id, content }: { id: string; content: string | null }) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tokens = useTokens();
-  const insets = useSafeAreaInsets();
 
   const editor = useEditorBridge({
     // A configured CoreBridge appended after the kit overrides the kit's own —
@@ -192,10 +165,16 @@ function EditableNote({ id, content }: { id: string; content: string | null }) {
       <RichText editor={editor} />
       {/* tentap's Toolbar hides itself unless the keyboard is up AND the editor is
           focused, so it costs nothing when reading. It must sit outside RichText
-          (which is a WebView) and ride the keyboard. */}
+          (which is a WebView) and ride the keyboard.
+          v0.31.17: `padding` on Android too, with offset 0, as the Stream does
+          ((tabs)/index.tsx has the arithmetic). Under edge-to-edge the window no longer
+          resizes for the keyboard, so `behavior: undefined` left this box at the
+          screen's bottom edge, under the keyboard: the Toolbar was showing, behind it.
+          This box's bottom is the window's, so the padding is the keyboard's height
+          and any offset is a gap. */}
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={insets.bottom}
+        behavior="padding"
+        keyboardVerticalOffset={0}
         style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
       >
         <Toolbar editor={editor} />
@@ -292,8 +271,7 @@ export default function NoteDetailScreen() {
             onBlur={() => void onTitleBlur()}
             placeholder="Untitled"
             placeholderTextColor={tokens['muted-foreground']}
-            cursorColor={tokens.primary}
-            selectionColor={tokens.primary}
+            {...textSelectionColors(tokens.primary)}
             className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
             style={{ includeFontPadding: false }}
           />

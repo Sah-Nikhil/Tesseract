@@ -12,6 +12,7 @@ import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
+import { textSelectionColors } from '@/lib/text-selection';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
@@ -106,6 +107,8 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
   const dangerColor = useCSSVariable('--destructive');
+  // From the hex token, not `primaryColor`: `withAlpha` needs a hex string.
+  const selection = textSelectionColors(tokens.primary);
 
   // `isRecording` goes FALSE while paused (audio-studio's reducer sets
   // `{isPaused: true, isRecording: false}`) — so neither boolean alone answers "is
@@ -316,9 +319,11 @@ export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRe
           multiline
           // Android draws the caret and selection handles in a system accent
           // (a stock teal) unless told otherwise — the one bit of chrome in this
-          // bar that was off-palette.
-          cursorColor={primaryColor}
-          selectionColor={primaryColor}
+          // bar that was off-palette. v0.31.17: the highlight is a translucent cream,
+          // not the solid one that hid selected text (`lib/text-selection.ts`).
+          cursorColor={selection.cursorColor}
+          selectionHandleColor={selection.selectionHandleColor}
+          selectionColor={selection.selectionColor}
         />
       </View>
       {/* THE one cream fill in the app's chrome, and the clearest illustration of

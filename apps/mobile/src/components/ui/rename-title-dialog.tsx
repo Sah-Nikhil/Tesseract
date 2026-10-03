@@ -9,6 +9,7 @@ import { Sheet } from './sheet'
 import { RADIUS } from './surface'
 import { Text } from './text'
 import { useTokens } from '@/hooks/use-tokens'
+import { textSelectionColors } from '@/lib/text-selection'
 import { getDb } from '@/db'
 import { patchLocalObject } from '@/db/queries'
 import { runSync } from '@/api/sync'
@@ -95,8 +96,7 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
         placeholderTextColor={tokens['muted-foreground']}
         // Android draws the caret and selection in a stock teal unless told
         // otherwise — off-palette, same correction as the Stream's composer.
-        cursorColor={tokens.primary}
-        selectionColor={tokens.primary}
+        {...textSelectionColors(tokens.primary)}
         style={{
           color: tokens.foreground,
           backgroundColor: tokens['surface-raised'],

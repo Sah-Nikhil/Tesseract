@@ -297,12 +297,12 @@ describe('v0_31_1 MIGRATION_11 (one full re-pull)', () => {
 const m12 = MIGRATIONS.find((m) => m[0] === 12)?.[1];
 
 describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
-  it('v0_31_10 is registered at key 12, exactly once, and is now the highest', () => {
+  it('v0_31_10 is registered at key 12, exactly once', () => {
     expect(m12).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 12)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(12);
+    // "…and is now the highest" moved to the v0_31_17 block below.
   });
 
   it('v0_31_10 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
@@ -313,5 +313,27 @@ describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
 
   it('v0_31_10 stays out of MIGRATION_7 s pinned column list', () => {
     expect(OBJECT_COLUMNS).not.toContain('transcript_by');
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note. What the index
+// finds is run against real SQLite in `scripts/lib/keyword-search-sql.test.ts`.
+const m13 = MIGRATIONS.find((m) => m[0] === 13)?.[1];
+const sql13 = (m13 ?? []).join('\n');
+
+describe('v0_31_17 MIGRATION_13 (a bookmark comment is searchable)', () => {
+  it('v0_31_17 is registered at key 13, exactly once, and is now the highest', () => {
+    expect(m13).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 13)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(13);
+  });
+
+  it('v0_31_17 only adds an index and its triggers: objects is not touched', () => {
+    expect(sql13).not.toMatch(/ALTER TABLE|DROP TABLE|CREATE TABLE/);
+    expect(sql13).not.toMatch(/ON objects/);
+    expect(sql13).toMatch(/AFTER INSERT ON object_ext_bookmark/);
+    expect(sql13).toMatch(/AFTER UPDATE ON object_ext_bookmark/);
+    expect(sql13).toMatch(/AFTER DELETE ON object_ext_bookmark/);
   });
 });

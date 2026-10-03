@@ -19,6 +19,7 @@ import { objectsByIds, searchObjects } from '@/db/queries';
 import { searchEmptyState } from '@/db/searchQuery';
 import { remoteSearch } from '@/api/client';
 import { openRouteFor } from '@/lib/object-display';
+import { textSelectionColors } from '@/lib/text-selection';
 import type { TesseractObject } from '@tesseract/shared';
 
 // v0.11 D10: local FTS5, keyword-only (no vector half — no embeddings on mobile,
@@ -184,8 +185,7 @@ export default function SearchScreen() {
             // Android's default caret and selection are a stock teal that is off
             // this palette entirely — the same correction v0.19.2 applied to the
             // Stream's composer.
-            cursorColor={tokens.primary}
-            selectionColor={tokens.primary}
+            {...textSelectionColors(tokens.primary)}
             className="flex-1 p-0 text-[15px] text-foreground"
           />
           {typed ? (

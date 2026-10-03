@@ -1,6 +1,8 @@
 import { Tabs } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { TabPlate, TAB_BAR_HEIGHT } from '@/components/ui/tab-plate';
+import { refreshLocalLists, useRefreshAfterSync } from '@/hooks/use-refresh-local-lists';
 
 // The bar itself is `components/ui/tab-plate.tsx` (v0.24, ADR-0036) — a
 // full-width opaque plate carrying an inset pill with a spring indicator. Read
@@ -25,9 +27,15 @@ export { TAB_BAR_HEIGHT };
 //
 // `tabBarHideOnKeyboard` is deliberately NOT set — see tab-plate.tsx's header.
 export default function TabLayout() {
+  const qc = useQueryClient();
+  // v0.31.17: the tab screens stay mounted and read the database once, so a sync run
+  // ending and a tab coming into focus are what read it again (`lib/local-refresh.ts`).
+  // Here, not per screen, because the navigator outlives every screen pushed over it.
+  useRefreshAfterSync();
   return (
     <Tabs
       screenOptions={{ headerShown: false }}
+      screenListeners={{ focus: () => refreshLocalLists(qc) }}
       tabBar={(props) => <TabPlate {...props} />}
     >
       <Tabs.Screen name="index" options={{ title: 'Stream' }} />

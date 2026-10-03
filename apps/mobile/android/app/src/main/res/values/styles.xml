@@ -2,6 +2,12 @@
   <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
     <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     <item name="colorPrimary">@color/colorPrimary</item>
+    <!-- v0.31.17: the accent Android tints text handles and default controls with. Unset,
+         it was AppCompat's teal, so the note editor's WebView (whose handles CSS can't
+         reach) showed a teal handle. `tesseract_primary` is generated from tokens.ts
+         (light and night) by `bun run tokens`, for the share module; this reuses it.
+         scripts/lib/android-theme-accent.test.ts keeps it here. -->
+    <item name="colorAccent">@color/tesseract_primary</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
   </style>

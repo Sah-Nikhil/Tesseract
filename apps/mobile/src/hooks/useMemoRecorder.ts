@@ -4,6 +4,7 @@ import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from '
 import { Directory, File, Paths } from 'expo-file-system'
 
 import { pauseMemoPlayback } from '@/components/ui/memo-player'
+import { memoDurationMs, mp4DurationMs } from '@/lib/memo-duration'
 import { notificationAccess } from '@/lib/notifications'
 import {
   afterOrphan,
@@ -66,13 +67,37 @@ async function moveOnce(src: File, dest: File): Promise<void> {
   await src.move(dest)
 }
 
+/** The m4a's own length in ms, from its `mvhd` box (`lib/memo-duration.ts`); null if
+ *  it can't be read. A few small synchronous reads of box headers, never the audio. */
+function m4aDurationMs(file: File): number | null {
+  try {
+    const size = file.size ?? 0
+    if (size <= 0) return null
+    const handle = file.open()
+    try {
+      return mp4DurationMs((offset, length) => {
+        handle.offset = offset
+        return handle.readBytes(Math.max(0, Math.min(length, size - offset)))
+      }, size)
+    } finally {
+      handle.close()
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Move a stopped recording's files into `memos/` under `clientId` and describe the
- *  memo. The one path both a normal stop and a recovered orphan (v0.31.12) take. */
+ *  memo. The one path both a normal stop and a recovered orphan (v0.31.12) take.
+ *
+ *  v0.31.17: `recorderDurationMs` is audio-studio's figure, counted from the WAV; the
+ *  memo is saved with the m4a's own length when it has one, because the m4a can run
+ *  ~2 s past the WAV (`lib/memo-duration.ts` has why). */
 async function saveToMemos(
   clientId: string,
   wavUri: string,
   compressedUri: string | null,
-  durationMs: number,
+  recorderDurationMs: number,
 ): Promise<CapturedMemo> {
   MEMOS_DIR.create({ idempotent: true, intermediates: true })
   // Move the raw WAV into permanent storage (audio-studio writes to its own
@@ -82,14 +107,19 @@ async function saveToMemos(
 
   // Move the compressed copy too (kept + listenable).
   let localAudioPath = wavDest.uri
+  // The WAV is the kept audio only when there is no compressed copy, and the
+  // recorder's figure is the WAV's length, so it needs no second reading.
+  let fileDurationMs: number | null = null
   if (compressedUri) {
     const src = new File(compressedUri)
     const ext = src.extension || '.m4a'
     const compressedDest = new File(MEMOS_DIR, `${clientId}${ext}`)
     await moveOnce(src, compressedDest)
     localAudioPath = compressedDest.uri
+    fileDurationMs = m4aDurationMs(compressedDest)
   }
 
+  const durationMs = memoDurationMs(fileDurationMs, recorderDurationMs)
   return { clientId, localAudioPath, wavPath: wavDest.uri, durationMs, recordedAt: Date.now() }
 }
 
