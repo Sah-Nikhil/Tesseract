@@ -65,14 +65,14 @@ correct and preferred over forcing a weak one. Prefer the provided existing tags
 over inventing new ones. Only invent a new tag when nothing existing fits AND the \
 topic clearly recurs — at most 1 new tag. When the note belongs to a collection, \
 strongly prefer the tags already common in that collection. New tags are \
-lowercase-kebab-case single concepts. At most 5 tags total. When the note lists tags \
+lowercase-kebab-case single concepts. At most 3 tags. When the note lists tags \
 it already has, never repeat one of them — they are applied already; suggest only what \
 is genuinely missing, and returning nothing is the right answer when nothing is.";
 
 pub const SUGGEST_TAGS_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
-    "existing": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+    "existing": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
     "new": { "type": "array", "items": { "type": "string" }, "maxItems": 1 }
   },
   "required": ["existing", "new"]

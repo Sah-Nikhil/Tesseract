@@ -745,6 +745,9 @@ struct TagCandidate {
     all_tags: Vec<String>,
     /// The `source = 'user'` subset — the rows nothing in this pass may delete.
     user_tags: Vec<String>,
+    /// v0.31.18: how many `source = 'ai'` tags it carries, for the AI cap
+    /// (`MAX_AI_TAGS_PER_OBJECT`). A phone draft's are replaced, so they count as none.
+    ai_tags: usize,
 }
 
 impl TagCandidate {
@@ -761,6 +764,42 @@ impl TagCandidate {
             &self.all_tags
         }
     }
+}
+
+/// v0.31.18: how many more tags this pass may add to one Object. Two ceilings, the
+/// tighter wins: every provenance together stays under `MAX_TAGS_PER_OBJECT`, and the
+/// AI's own under `MAX_AI_TAGS_PER_OBJECT` (Objects with 4–5 AI tags were 45% unrelated
+/// against 16% with 2, measured 2026-09-29).
+fn tag_budget(total_tags: usize, ai_tags: usize) -> usize {
+    config::MAX_TAGS_PER_OBJECT
+        .saturating_sub(total_tags)
+        .min(config::MAX_AI_TAGS_PER_OBJECT.saturating_sub(ai_tags))
+}
+
+/// v0.31.18: which of the model's `existing` picks may be applied, as the vocabulary
+/// spells them. A pick must name a tag in `scored` (matched with `normalize_tag`, so
+/// "App Ideas" finds `app-ideas`) and fit this Object clearly better than tags in
+/// general: its similarity minus the Object's mean similarity over the whole vocabulary
+/// must reach `TAG_OBJECT_MARGIN`. The model's picks were checked by name only, so a
+/// tag from the Collection hint or outside the shortlist landed however unrelated
+/// (2026-09-29: 32% of AI tags unrelated; at 0.08 this keeps 74/89 related and drops
+/// 43/57 unrelated). The raw `TAG_MIN_SIM` floor ranked worse (AUC 0.76 vs 0.85).
+pub(crate) fn gate_existing_picks(scored: &[(&str, f32)], picks: &[String]) -> Vec<String> {
+    if scored.is_empty() {
+        return Vec::new();
+    }
+    let mean = scored.iter().map(|(_, s)| *s).sum::<f32>() / scored.len() as f32;
+    let mut out: Vec<String> = Vec::new();
+    for pick in picks {
+        let want = normalize_tag(pick);
+        let Some((name, sim)) = scored.iter().find(|(n, _)| normalize_tag(n) == want) else {
+            continue;
+        };
+        if sim - mean >= config::TAG_OBJECT_MARGIN && !out.iter().any(|o| o == name) {
+            out.push((*name).to_string());
+        }
+    }
+    out
 }
 
 /// v0.21.4: which Collection an Object's own tags name, or `None` if none of them do.
@@ -894,15 +933,31 @@ pub(crate) fn tag_shortlist_len(vocab_size: usize) -> usize {
 
 /// v0.14 D8: `(collection name, top-5 dominant tags)` for one Collection, computed
 /// once per pass and cached — every candidate in the same Collection reuses it.
-fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(String, Vec<String>)> {
+///
+/// v0.31.18: the top 5 count only tags a person chose (`source <> 'ai'`; a Collection
+/// Tag is `'user'`, ADR-0031), and none are offered until the Collection has
+/// `COLLECTION_HINT_MIN_MEMBERS` members. Counting AI tags fed one wrong tag back to
+/// every new member of the box (ADR-0031's reasoning: Sync must not read its own labels
+/// as evidence). The name is still given.
+pub(crate) fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(String, Vec<String>)> {
     let name: String = conn
         .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
         .ok()?;
+    let members: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL",
+            [collection_id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    if members < config::COLLECTION_HINT_MIN_MEMBERS {
+        return Some((name, Vec::new()));
+    }
     let mut stmt = conn
         .prepare(
             "SELECT t.name FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
              JOIN tags t ON t.id = ot.tag_id \
-             WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+             WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL AND ot.source <> 'ai' \
              GROUP BY t.id ORDER BY COUNT(*) DESC, t.name LIMIT 5",
         )
         .ok()?;
@@ -951,7 +1006,8 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
               JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id), \
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
-              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user') \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user'), \
+             (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id AND ot.source = 'ai') \
              {TAG_CANDIDATE_FROM_WHERE}"
         );
         // 2026-08-10: the sparse count is `source = 'ai'` only, not every row.
@@ -1008,6 +1064,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 let collection_id: Option<String> = r.get(5)?;
                 let all_tags: Option<String> = r.get(6)?;
                 let user_tags: Option<String> = r.get(7)?;
+                let ai_tags: i64 = r.get(8)?;
                 Ok((
                     id,
                     format!("{title}\n{body}"),
@@ -1016,12 +1073,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                     collection_id,
                     all_tags,
                     user_tags,
+                    ai_tags,
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
             .filter_map(
-                |(id, text, vj, ai_enriched_by, collection_id, all_tags, user_tags)| {
+                |(id, text, vj, ai_enriched_by, collection_id, all_tags, user_tags, ai_tags)| {
                     let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
                     normalize(&mut v);
                     let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
@@ -1033,6 +1091,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                         collection_id,
                         all_tags: split_tag_list(all_tags.as_deref()),
                         user_tags: split_tag_list(user_tags.as_deref()),
+                        ai_tags: if mobile_draft { 0 } else { usize::try_from(ai_tags).unwrap_or(0) },
                     })
                 },
             )
@@ -1199,10 +1258,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         // which would have quietly become untrue. A budget of zero is a legitimate
         // outcome: the Object is full, and full is not the same as frozen — it becomes
         // a candidate again the moment a tag is removed.
-        let budget = config::MAX_TAGS_PER_OBJECT.saturating_sub(cand.surviving_tags().len());
-        for name in existing_out.iter().take(budget) {
-            // Verified against the tags table (case-insensitive), D7 second defense.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
+        let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
+        // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
+        let gated = gate_existing_picks(&scored, &existing_out);
+        for name in gated.iter().take(budget) {
+            // Verified against the tags table, D7 second defense; v0.31.18 compares
+            // `normalize_tag` forms, so a differently spelled twin can't be minted.
+            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == normalize_tag(name)) {
                 // v0.14 D7: AI-sourced provenance.
                 if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
                     applied += 1;
@@ -1220,8 +1282,11 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             if name.is_empty() {
                 continue;
             }
-            // Near-duplicate guard: exact/case-insensitive match ⇒ reuse existing.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
+            // Near-duplicate guard: the same tag however it's spelled ⇒ reuse it.
+            // v0.31.18: `normalize_tag` on both sides (was case only), so "app ideas"
+            // can't land beside an existing `app-ideas`. A new tag has no embedding yet,
+            // so the margin gate can't judge it; it is at most one, and gated next pass.
+            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == name) {
                 if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
                     applied += 1;
                 }
@@ -2762,6 +2827,7 @@ mod tests {
             collection_id: None,
             all_tags: vec!["mine".into(), "draft-tag".into()],
             user_tags: vec!["mine".into()],
+            ai_tags: 0,
         };
         assert_eq!(draft.surviving_tags(), ["mine".to_string()]);
 
@@ -2779,6 +2845,75 @@ mod tests {
         // Full, not frozen: deleting a tag makes room again on the next pass.
         assert_eq!(budget(5), 0);
         assert_eq!(budget(9), 0, "must not underflow when an Object somehow exceeds the cap");
+    }
+
+    /// v0.31.18: the AI's own tags are capped at `MAX_AI_TAGS_PER_OBJECT` (3), under the
+    /// old every-provenance ceiling of 5, whichever is tighter.
+    #[test]
+    fn v0_31_18_the_ai_adds_at_most_three_tags() {
+        assert_eq!(tag_budget(0, 0), 3, "a bare Object gets three, not five");
+        assert_eq!(tag_budget(1, 1), 2);
+        assert_eq!(tag_budget(3, 3), 0, "three AI tags is full");
+        assert_eq!(tag_budget(4, 0), 1, "four hand tags leave room for one under the total of 5");
+        assert_eq!(tag_budget(2, 0), 3, "two hand tags still leave the AI its three");
+        assert_eq!(tag_budget(9, 9), 0, "no underflow");
+    }
+
+    /// v0.31.18: a pick must fit this Object clearly better than its average tag. The
+    /// mean over the vocabulary below is 0.50, so the margin of 0.08 needs 0.58.
+    #[test]
+    fn v0_31_18_a_picked_tag_must_fit_better_than_the_objects_average() {
+        let scored: Vec<(&str, f32)> =
+            vec![("formula-1", 0.70), ("app-ideas", 0.59), ("hub-tag", 0.55), ("piano", 0.30), ("cooking", 0.36)];
+        let picks: Vec<String> = ["formula-1", "hub-tag", "app-ideas", "piano", "not-a-tag"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            gate_existing_picks(&scored, &picks),
+            vec!["formula-1".to_string(), "app-ideas".to_string()],
+            "0.55 is above the raw floor but only 0.05 over the mean; an unknown name never lands",
+        );
+    }
+
+    /// v0.31.18: a pick spelled differently still finds its tag, as the vocabulary spells
+    /// it, and only once.
+    #[test]
+    fn v0_31_18_a_pick_matches_its_tag_however_it_is_spelled() {
+        let scored: Vec<(&str, f32)> = vec![("app-ideas", 0.80), ("cooking", 0.30), ("piano", 0.30)];
+        let spelled = |p: &str| gate_existing_picks(&scored, &[p.to_string()]);
+        assert_eq!(spelled("App Ideas"), vec!["app-ideas".to_string()], "a space for the hyphen");
+        assert_eq!(spelled("app_ideas"), vec!["app-ideas".to_string()], "an underscore for the hyphen");
+        let picks: Vec<String> = vec!["App Ideas".into(), "app-ideas".into()];
+        assert_eq!(gate_existing_picks(&scored, &picks), vec!["app-ideas".to_string()], "applied once");
+        assert!(gate_existing_picks(&[], &picks).is_empty(), "no embedded vocabulary, nothing to judge by");
+    }
+
+    /// v0.31.18: a Collection's hint is the tags people chose, never the AI's own, and
+    /// none until the box has a few members, so one wrong AI tag can't spread to every
+    /// new member.
+    #[test]
+    fn v0_31_18_a_collection_hint_counts_only_tags_a_person_chose() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Recipes");
+        let mut members = Vec::new();
+        for i in 0..2 {
+            let obj = make_object(&v.conn, "note", &format!("Recipe{i}"));
+            v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
+            add_tag_with_source(&v.conn, &obj, "openai", "ai");
+            add_tag_with_source(&v.conn, &obj, "baking", "user");
+            members.push(obj);
+        }
+        let (name, hint) = collection_tag_context(&v.conn, &coll).unwrap();
+        assert_eq!(name, "Recipes");
+        assert!(hint.is_empty(), "two members are too few to offer any tags: {hint:?}");
+
+        let third = make_object(&v.conn, "note", "Recipe2");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, third]).unwrap();
+        add_tag_with_source(&v.conn, &third, "openai", "ai");
+        add_tag_with_source(&v.conn, &third, "imported-tag", "import");
+        let (_, hint) = collection_tag_context(&v.conn, &coll).unwrap();
+        assert_eq!(hint, vec!["baking".to_string(), "imported-tag".to_string()], "the AI's openai is never offered");
     }
 
     // --- v0.21.4: a tag you wrote files the Object ------------------------------

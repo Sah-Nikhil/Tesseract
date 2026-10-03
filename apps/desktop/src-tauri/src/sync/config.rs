@@ -253,6 +253,21 @@ pub const TAG_SPARSE_THRESHOLD: i64 = 2;
 /// applied. A full Object is not a frozen one — deleting a tag makes room again.
 pub const MAX_TAGS_PER_OBJECT: usize = 5;
 
+/// v0.31.18: ceiling on the AI's own tags on one Object (the user's choice, 2026-10-03,
+/// from the 2026-09-29 measurement: Objects with 4–5 AI tags were 45% unrelated, with 2
+/// 16%). `MAX_TAGS_PER_OBJECT` still bounds every provenance together.
+pub const MAX_AI_TAGS_PER_OBJECT: usize = 3;
+
+/// v0.31.18: how much better than the Object's average tag a picked tag must fit
+/// (`gate_existing_picks`): raw similarity minus the mean over the whole vocabulary.
+/// 0.08 kept 74/89 related and dropped 43/57 unrelated on the real-Vault sample; 0.09
+/// kept 68 and dropped 48 (the user chose 0.08, 2026-10-03). Tuned on 180 rows by one
+/// judge: re-sweep while reading titles if the vocabulary grows a lot.
+pub const TAG_OBJECT_MARGIN: f32 = 0.08;
+
+/// v0.31.18: a Collection's tags are offered as a hint only from this many members.
+pub const COLLECTION_HINT_MIN_MEMBERS: i64 = 3;
+
 /// Cap on tag-suggestion calls per Sync (bounds Sync duration; §7 risk note).
 pub const MAX_TAG_OBJECTS_PER_SYNC: usize = 40;
 
