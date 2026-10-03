@@ -1566,6 +1566,16 @@ mod tests {
             "a push that omits the comment must not blank it",
         );
 
+        // v0.31.17: but an empty one is the phone's explicit clear, and it does.
+        let cleared = IncomingObject { modified_at: 250, comment: Some(String::new()), ..without };
+        upsert_object_core(&v.conn, &cleared).unwrap();
+        assert_eq!(
+            fetch_one(&v.conn, &id).unwrap().ext_bookmark.and_then(|b| b.comment),
+            None,
+            "a comment cleared on the phone must clear on the desktop",
+        );
+        set_bookmark_comment_core(&v.conn, &id, Some("the pit-stop maths in §3 is the interesting bit")).unwrap();
+
         // Clearing is explicit, and stores no empty-string row.
         set_bookmark_comment_core(&v.conn, &id, Some("   ")).unwrap();
         assert_eq!(fetch_one(&v.conn, &id).unwrap().ext_bookmark.and_then(|b| b.comment), None);

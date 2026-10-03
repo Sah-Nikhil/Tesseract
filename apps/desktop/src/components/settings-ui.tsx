@@ -14,6 +14,10 @@ import { Button } from "./ui/button";
  * `lib/settingsDraft.ts`): a disabled Apply at half opacity beside every untouched field
  * read as a greyed-out, broken setting. It keeps its space while hidden so the field
  * doesn't jump when it appears.
+ *
+ * v0.31.17: it goes **before** the field, so a field with nothing to apply sits flush
+ * with the row's right edge like every other control, instead of beside an empty gap
+ * the user saw as the field being out of line.
  */
 export function ApplyButton({ changed, busy, onApply }: { changed: boolean; busy?: boolean; onApply: () => void }) {
   return (

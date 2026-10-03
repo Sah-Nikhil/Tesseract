@@ -435,10 +435,14 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
 /// overwritten by the phone's draft. A `mobile_draft` row keeps its mark: Sync's tag pass
 /// flips it once the draft tags are replaced, and flipping here would make that pass
 /// merge them instead.
+///
+/// v0.31.17: every type's `synced_at` is bumped, not only a memo's. A photo's title comes
+/// from its caption through here, and a phone note's reply bubble shows this title; with
+/// only memos bumped, neither reached the phone until filing or tagging happened to touch
+/// the row (2026-10-02 phone run: 3 of 20 phone photos and 6 of 32 notes never got one).
 fn apply_title_summary(conn: &Connection, obj_id: &str, title: &str, summary: &str) -> Result<(), String> {
     conn.execute(
-        "UPDATE objects SET ai_title = ?1, ai_summary = ?2, \
-           synced_at = CASE WHEN type = 'voice_memo' THEN ?4 ELSE synced_at END, \
+        "UPDATE objects SET ai_title = ?1, ai_summary = ?2, synced_at = ?4, \
            ai_enriched_by = CASE WHEN type = 'voice_memo' AND ai_enriched_by IS NULL \
                                  THEN 'desktop' ELSE ai_enriched_by END \
          WHERE id = ?3",
@@ -2350,7 +2354,10 @@ mod tests {
         assert_eq!(by.as_deref(), Some("desktop"), "the phone's draft must now yield to it");
         assert!(synced > memo_before, "and the phone must pull it");
         assert_eq!(read(&drafted).0.as_deref(), Some("mobile_draft"), "Sync's tag pass flips a draft, not this");
-        assert_eq!(read(&note), (None, note_before), "other types are unchanged");
+        let (note_by, note_synced) = read(&note);
+        assert_eq!(note_by, None, "only a memo is marked 'desktop'");
+        // v0.31.17: but every type is pulled again, or its title never reaches the phone.
+        assert!(note_synced > note_before, "a note's desktop title must reach the phone too");
 
         // The phone's draft then arrives through the ordinary push: it must not win.
         let later = crate::commands::objects::now_ms() + 60_000;

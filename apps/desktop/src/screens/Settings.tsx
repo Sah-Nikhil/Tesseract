@@ -1266,6 +1266,11 @@ function PhoneSyncSection() {
               htmlFor="settings-max-devices"
               control={
                 <>
+                  <ApplyButton
+                    changed={draftChanged(devicesDraft, String(cfg.maxDevices))}
+                    busy={busy}
+                    onApply={() => void applyMaxDevices()}
+                  />
                   <Input
                     id="settings-max-devices"
                     type="number"
@@ -1274,11 +1279,6 @@ function PhoneSyncSection() {
                     value={devicesDraft ?? String(cfg.maxDevices)}
                     onChange={(e) => setDevicesDraft(e.target.value)}
                     className="h-8 w-20"
-                  />
-                  <ApplyButton
-                    changed={draftChanged(devicesDraft, String(cfg.maxDevices))}
-                    busy={busy}
-                    onApply={() => void applyMaxDevices()}
                   />
                 </>
               }
@@ -1380,6 +1380,11 @@ function PhoneSyncSection() {
               htmlFor="settings-port"
               control={
                 <>
+                  <ApplyButton
+                    changed={draftChanged(portDraft, String(cfg.serverPort))}
+                    busy={busy}
+                    onApply={() => void applyPort()}
+                  />
                   <Input
                     id="settings-port"
                     type="number"
@@ -1387,11 +1392,6 @@ function PhoneSyncSection() {
                     value={portDraft ?? String(cfg.serverPort)}
                     onChange={(e) => setPortDraft(e.target.value)}
                     className="h-8 w-24"
-                  />
-                  <ApplyButton
-                    changed={draftChanged(portDraft, String(cfg.serverPort))}
-                    busy={busy}
-                    onApply={() => void applyPort()}
                   />
                 </>
               }
@@ -1517,6 +1517,10 @@ function BackupSection() {
           htmlFor="settings-retention"
           control={
             <>
+              <ApplyButton
+                changed={draftChanged(retentionDraft, String(settings.data?.backupRetention ?? 3))}
+                onApply={() => void applyRetention()}
+              />
               <Input
                 id="settings-retention"
                 type="number"
@@ -1524,10 +1528,6 @@ function BackupSection() {
                 value={retentionDraft ?? String(settings.data?.backupRetention ?? 3)}
                 onChange={(e) => setRetentionDraft(e.target.value)}
                 className="h-8 w-16"
-              />
-              <ApplyButton
-                changed={draftChanged(retentionDraft, String(settings.data?.backupRetention ?? 3))}
-                onApply={() => void applyRetention()}
               />
             </>
           }
@@ -1632,6 +1632,11 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
           htmlFor="settings-import-tag-keys"
           control={
             <>
+              <ApplyButton
+                changed={draftChanged(tagKeysDraft, (settings.data?.importTagKeys ?? []).join(", "), { allowEmpty: true })}
+                busy={tagKeysBusy}
+                onApply={() => void applyTagKeys()}
+              />
               <Input
                 id="settings-import-tag-keys"
                 type="text"
@@ -1639,11 +1644,6 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
                 value={tagKeysDraft ?? (settings.data?.importTagKeys ?? []).join(", ")}
                 onChange={(e) => setTagKeysDraft(e.target.value)}
                 className="h-8 w-64"
-              />
-              <ApplyButton
-                changed={draftChanged(tagKeysDraft, (settings.data?.importTagKeys ?? []).join(", "), { allowEmpty: true })}
-                busy={tagKeysBusy}
-                onApply={() => void applyTagKeys()}
               />
             </>
           }

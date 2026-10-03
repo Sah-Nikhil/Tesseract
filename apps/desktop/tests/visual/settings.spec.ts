@@ -68,3 +68,28 @@ test("Settings — the pairing QR", async ({ page }) => {
   await expect(page).toHaveScreenshot("settings-pairing-qr.png");
   expect(await unhandledCommands(page)).toEqual([]);
 });
+
+/**
+ * v0.31.17: a saved number sits flush with its row's right edge. Apply is hidden but
+ * keeps its space; placed after the field it left a gap the user read as the field
+ * being out of line ("the position of the counter is offset"). It now goes first, so
+ * the field lines up with every other control and Apply appears to its left.
+ */
+test("v0_31_17 a field with nothing to apply sits flush right", async ({ page }) => {
+  await open(page);
+  await rail(page, "Settings");
+  await page.getByRole("button", { name: "Phone sync", exact: true }).click();
+  const field = page.locator("#settings-max-devices");
+  await field.waitFor();
+  const controls = field.locator("xpath=..");
+  const [f, c] = await Promise.all([field.boundingBox(), controls.boundingBox()]);
+  expect(f && c && Math.abs(f.x + f.width - (c.x + c.width))).toBeLessThan(1);
+
+  await field.fill("5");
+  const apply = controls.getByRole("button", { name: "Apply" });
+  await expect(apply).toBeVisible();
+  const [a, f2] = await Promise.all([apply.boundingBox(), field.boundingBox()]);
+  expect(a && f2 && a.x < f2.x).toBe(true);
+  expect(f2?.x).toBe(f?.x); // the field didn't move when Apply showed
+  await controls.locator("xpath=../..").screenshot({ path: "../../screenshots/desktop/settings-max-devices.png" });
+});

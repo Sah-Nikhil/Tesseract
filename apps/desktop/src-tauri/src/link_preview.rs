@@ -556,6 +556,11 @@ pub async fn fetch_preview(url: &str, allow_private: bool) -> Result<Fetched, St
 /// (v0.16.1's whole lesson: a machine-written `title` permanently masks everything
 /// below it in the display chain). So a bookmark you renamed keeps your name, and a
 /// refresh updates the thumbnail without arguing with you about the title.
+///
+/// v0.31.17: the row's `synced_at` is bumped too. The phone pulls by
+/// `MAX(modified_at, synced_at)` and had already pulled past the capture, so a fetched
+/// title written without the bump never reached it (2026-10-02 phone run: no reply
+/// bubble hours later), the bug `apply_title_summary` fixed for memos in v0.31.1.
 pub fn apply_preview(
     conn: &Connection,
     vault: &Path,
@@ -563,8 +568,11 @@ pub fn apply_preview(
     fetched: &Fetched,
 ) -> Result<(), String> {
     if let Some(t) = fetched.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        conn.execute("UPDATE objects SET ai_title = ?1 WHERE id = ?2", params![t, object_id])
-            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE objects SET ai_title = ?1, synced_at = ?3 WHERE id = ?2",
+            params![t, object_id, crate::commands::objects::next_watermark(conn)?],
+        )
+        .map_err(|e| e.to_string())?;
     }
     set_page_description(conn, object_id, fetched.description.as_deref())?;
     if let Some((bytes, mime)) = &fetched.image {
@@ -784,7 +792,13 @@ mod tests {
             image: Some((b"first-thumb".to_vec(), "image/png".into())),
             description: None,
         };
+        let synced = |v: &TestVault| -> i64 {
+            v.conn.query_row("SELECT synced_at FROM objects WHERE id = ?1", [&id], |r| r.get(0)).unwrap()
+        };
+        let synced_before = synced(&v);
         apply_preview(&v.conn, v.vault_path(), &id, &first).unwrap();
+        // v0.31.17: the phone must pull the fetched title, so the watermark moves.
+        assert!(synced(&v) > synced_before, "a fetched title must bump synced_at");
 
         let (title, ai_title): (Option<String>, Option<String>) = v
             .conn
