@@ -3520,3 +3520,68 @@ one tag however it's spelled. Plan: `docs/plans/v0.31.4-tags-that-fit.md`.
 - [ ] **A box's hint**: a new note in a box whose members carry a wrong AI tag doesn't get it.
 - [ ] **One spelling**: no Object ends up with both `app ideas` and `app-ideas`.
 - [ ] **Your tags are untouched** by the rebuild (opt-outs survive, user and import rows stay).
+
+## v0.31.19 — Two config writers, an atomic config, and the cleartext-search gate (desktop)
+
+**What changed:** every config read-modify-write holds one lock (`mutate_config`), `config.json`
+and the Vault pointer are written through a temp file and a rename, and the phone's route check
+adopts the desktop's current `allowLanFallback` instead of the one it cached at connect. Plan:
+`docs/plans/v0.31.19-review-fixes.md`.
+
+- [ ] **Two writers at once.** With a paired phone that has a pending transcription-mode change
+      (change it on the phone while the desktop is unreachable, then bring the desktop back),
+      save an unrelated Settings change at the same moment the phone reconnects. Both survive:
+      Settings shows the phone's mode, and the field you changed keeps its new value. Re-open
+      Settings to confirm it came from `config.json`, not from the screen's own state.
+- [ ] **The mode still reaches the screen.** The phone's change arrives while Settings is open:
+      the Transcription row updates on the `settings-changed` event, no reload needed.
+- [ ] **No temp files left.** After a few Settings saves, the app config directory and the Vault
+      hold no `config.tmp` or `tesseract.config.tmp`.
+- [ ] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
+      the change still saves (the mirror is best effort, ADR-0046) and no error dialog appears.
+- [ ] **The search gate follows the switch.** Phone paired and connected over the LAN with the
+      fallback **off**: a semantic search works. Turn Settings → Phone sync → local-network
+      fallback **on**, leave the phone connected, wait for its next sync (up to 60 s), then search
+      on the phone: it must refuse with the cleartext sentence and fall back to keyword, without
+      the query reaching the desktop. Before v0.31.19 the phone kept searching for the rest of
+      its session. Turning the switch back off must restore semantic search the same way.
+- [ ] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
+      second device) all still work — they share the new lock.
+
+## v0.31.21 — An attachment upload streams to disk (desktop)
+
+**What changed:** `PUT /attachments/:id` no longer holds the file in memory. The body goes to a
+`.part` file beside its destination and is renamed over it once whole; the ~210 MB cap is counted
+while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
+
+- [ ] **A big file arrives.** Attach a 150–200 MB video on the phone and let it sync. It appears,
+      it opens, and the desktop's memory does not jump by the file's size while it uploads (Task
+      Manager, the `desktop.exe` working set).
+- [ ] **Nothing is left behind.** After that upload the Vault's `attachments/` holds the file and
+      no `*.part` file.
+- [ ] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
+      half way: no `.part` file survives in `attachments/`, the Object has no broken attachment,
+      and the next sync uploads it properly.
+- [ ] **Photos and memos are unchanged.** A photo, a voice memo and a PDF all still arrive, and a
+      phone memo still gets its desktop transcript (the `transcribe` job is queued by
+      `record_attachment` now).
+- [ ] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
+      attachment steps pass (a real file up and back, a traversal id refused).
+
+## v0.31.22 — The newer transcription-mode change wins (desktop)
+
+**What changed:** `config.json` records when the mode was chosen, `/health` serves it, and the
+phone's `PUT` is only taken when it is at least as new. Plan:
+`docs/plans/v0.31.22-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
+
+- [ ] **The desktop's newer change stands.** Phone in airplane mode; change the mode on the phone;
+      then change it differently in Settings → AI models; then let the phone back on the network.
+      Settings still shows the desktop's choice, and it does not flip back when the phone syncs.
+- [ ] **The phone stops trying.** After the above, the phone's control shows the desktop's value
+      with no "will be sent" note, and nothing changes on later syncs.
+- [ ] **The phone's newer change still wins.** The other order: change it on the desktop first,
+      then on the phone (offline), then reconnect. The phone's choice stands on both.
+- [ ] **A redundant write does nothing.** Choose the mode that is already in force on the phone:
+      Settings does not flicker and `config.json`'s modified time does not change.
+- [ ] **An older phone still works.** A phone build from before v0.31.22 (no `changedAt`): its
+      change still takes effect, exactly as before.

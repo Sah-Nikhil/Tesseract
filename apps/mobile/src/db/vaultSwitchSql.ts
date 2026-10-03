@@ -36,6 +36,10 @@ export function droppedFilesSql(keepUnsent: boolean): string {
  *  - they lose what only made sense in the old Vault (Collection, Canvas place, pins,
  *    tags) and are marked to push again, file and all, as new to the new Vault;
  *  - a kept Object's attachment that was never on this phone can't be sent, so it goes;
+ *  - a kept attachment's `file_path` goes back to its `local_path` (v0.31.19): the path it
+ *    held names a file in the Vault the phone is leaving, and an upload still in flight
+ *    across this switch must not be able to clear the flag this sets
+ *    (`db/pushSql.ts`). Every row that survives the delete above has a `local_path`;
  *  - everything else, and the old Vault's tags, Collections, relationships and Deletion
  *    Markers, is removed; the sync state is cleared so the next pull starts from zero.
  * Foreign keys are on: deleting an Object cascades to its ext rows, attachments and tag
@@ -47,7 +51,7 @@ export function vaultSwitchStatements(keepUnsent: boolean): string[] {
         `UPDATE objects SET primary_collection_id = NULL, canvas_id = NULL, canvas_x = NULL, canvas_y = NULL, pinned = 0, list_pinned = 0, needs_push = 1 WHERE ${UNSENT_OBJECT}`,
         `DELETE FROM objects WHERE needs_push = 0`,
         `DELETE FROM attachments WHERE local_path IS NULL`,
-        `UPDATE attachments SET needs_push = 1`,
+        `UPDATE attachments SET needs_push = 1, file_path = local_path`,
       ]
     : [`DELETE FROM objects`];
   return [

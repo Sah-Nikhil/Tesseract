@@ -142,14 +142,24 @@ class ShareActivity : Activity() {
 
   // v0.31.13: the byte copy itself is `SpoolCopy`, shared with the Attach button's
   // picker (`FilePick`); what a stopped copy means for the sheet stays here.
+  /** v0.31.19: bytes this sheet has already spooled, i.e. the items it has kept. */
+  private fun spooledBytes(): Long = items.filter { it.state == ShareItem.State.READY }.sumOf { it.copied }
+
   private fun copy(item: ShareItem) {
     if (cancelled) return
     try {
-      when (SpoolCopy.copy(this, item, { cancelled }) { onUi { render(item) } }) {
+      // v0.31.19: what is left of the batch, re-read per chunk. `capBatch` could only
+      // count the sizes the sending app declared, and it may declare none.
+      val budget = { ShareItem.MAX_TOTAL_BYTES - spooledBytes() }
+      when (SpoolCopy.copy(this, item, { cancelled }, budget) { onUi { render(item) } }) {
         SpoolCopy.Outcome.CANCELLED -> return
         // A sending app that did not say how big the file is finds out here.
         SpoolCopy.Outcome.TOO_LARGE -> {
           item.state = ShareItem.State.TOO_LARGE
+          ShareSpool.remove(this, item.id)
+        }
+        SpoolCopy.Outcome.BATCH_FULL -> {
+          item.state = ShareItem.State.SKIPPED
           ShareSpool.remove(this, item.id)
         }
         SpoolCopy.Outcome.DONE -> {
@@ -487,6 +497,10 @@ class ShareActivity : Activity() {
           ShareItem.State.UNSUPPORTED -> {
             error = true
             "Tesseract can't store this kind of file."
+          }
+          ShareItem.State.SKIPPED -> {
+            error = true
+            "Not saved: one share takes ${ShareItem.MAX_ITEMS} files and ${bytes(ShareItem.MAX_TOTAL_BYTES)} at most."
           }
         }
       }

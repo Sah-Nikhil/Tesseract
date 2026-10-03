@@ -462,6 +462,22 @@ const MIGRATION_13: string[] = [
   `INSERT INTO fts_bookmark_comments(fts_bookmark_comments) VALUES('rebuild')`,
 ];
 
+// v0.31.20 (ADR-0050): the transcription mode in force when this memo was captured.
+//
+// The mode used to be read twice — at capture for `desktop`, and again when the transcribe
+// step wrote its result for `both` vs `phone`. So switching to `phone` while memos sat in
+// the queue made all of them final phone text, and the desktop never corrected them: the
+// WAV is deleted after the step and the mark says final. ADR-0050 says the memo carries the
+// decision, and this is what it carries it in.
+//
+// Mobile-local, like `wav_path` and `pending_pipeline`: never added to `api/sync.ts`'s push
+// allowlist, so the desktop neither sees nor needs it. Nullable, no CHECK, no backfill, no
+// rebuild — the same cheap shape as 8, 10 and 12. NULL reads as `both`
+// (`parseTranscriptionMode`), the safe direction: an unnecessary desktop re-transcribe
+// costs the laptop some work, where reading it as `phone` would permanently accept
+// degraded text.
+const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -476,4 +492,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [11, MIGRATION_11],
   [12, MIGRATION_12],
   [13, MIGRATION_13],
+  [14, MIGRATION_14],
 ];

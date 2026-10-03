@@ -102,6 +102,9 @@ async function applyPlan(db: DB, plan: SharePlan): Promise<void> {
       content: plan.content,
       comment: plan.comment,
       createdAt: plan.createdAt,
+      // v0.31.20 (ADR-0050): the mode when this share was drained, on the memo, so its
+      // transcribe step decides from it rather than from the setting as it stands then.
+      ...(plan.modeAtCapture ? { transcriptionModeAtCapture: plan.modeAtCapture } : {}),
       // v0.31.11: a voice note shared in `desktop` mode is marked for the desktop here
       // and is never queued below (its plan carries no stage).
       ...(plan.transcriptBy ? { transcriptBy: plan.transcriptBy } : {}),

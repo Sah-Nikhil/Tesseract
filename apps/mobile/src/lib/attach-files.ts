@@ -22,7 +22,14 @@ export const ATTACH_MIME_TYPES: readonly string[] = [
 /** `ShareItem.MAX_BYTES` in Kotlin: the same per-file limit as a share. */
 export const ATTACH_MAX_BYTES = 200_000_000;
 
-export type PickOutcome = 'spooled' | 'too_large' | 'unsupported' | 'failed';
+/** v0.31.19: one pick is capped like one share, and the numbers are Kotlin's
+ *  (`ShareItem.MAX_ITEMS`, `MAX_TOTAL_BYTES`). `scripts/lib/share-batch-caps.test.ts`
+ *  keeps the two copies equal; the picker allows multiple selection, so without a cap the
+ *  Attach button was the uncapped way into the spool. */
+export const ATTACH_MAX_FILES = 20;
+export const ATTACH_MAX_TOTAL_BYTES = 500_000_000;
+
+export type PickOutcome = 'spooled' | 'too_large' | 'unsupported' | 'failed' | 'batch_full';
 
 export interface PickedFile {
   /** The spool id, which becomes the Object id. Absent when the file was never read. */
@@ -37,7 +44,7 @@ export type PickResult =
   | { status: 'error'; reason: string }
   | { status: 'picked'; files: PickedFile[] };
 
-const OUTCOMES: readonly PickOutcome[] = ['spooled', 'too_large', 'unsupported', 'failed'];
+const OUTCOMES: readonly PickOutcome[] = ['spooled', 'too_large', 'unsupported', 'failed', 'batch_full'];
 
 /** Reads `pickFilesIntoSpool`'s JSON. Anything malformed is an `error`, never a throw;
  *  an item with an outcome this build does not know counts as `failed`. A pick with no
@@ -82,6 +89,7 @@ export function pickNeedsPipeline(result: PickResult): boolean {
 }
 
 const LIMIT = `${ATTACH_MAX_BYTES / 1_000_000} MB`;
+const BATCH_LIMIT = `${ATTACH_MAX_FILES} files and ${ATTACH_MAX_TOTAL_BYTES / 1_000_000} MB`;
 
 function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -99,13 +107,16 @@ export function attachToast(result: PickResult): string | null {
   const tooLarge = n('too_large');
   const unsupported = n('unsupported');
   const failed = n('failed');
-  const skipped = tooLarge + unsupported + failed;
+  // v0.31.19: refused because of the batch, not because of the file itself.
+  const batchFull = n('batch_full');
+  const skipped = tooLarge + unsupported + failed + batchFull;
   if (skipped === 0) return null;
 
   // One file, and it did not make it: say why, about "that file".
   if (attached === 0 && skipped === 1) {
     if (tooLarge === 1) return `That file is over the ${LIMIT} limit.`;
     if (unsupported === 1) return ATTACH_TOASTS.unsupported;
+    if (batchFull === 1) return `One attach takes ${BATCH_LIMIT} at most.`;
     return ATTACH_TOASTS.unreadable;
   }
 
@@ -118,6 +129,7 @@ export function attachToast(result: PickResult): string | null {
         : `${unsupported} aren't photos, PDFs, videos or audio.`
       : null,
     failed > 0 ? `${failed} couldn't be read.` : null,
+    batchFull > 0 ? `One attach takes ${BATCH_LIMIT} at most.` : null,
   ].filter((r): r is string => r !== null);
   const full = [head, ...reasons].join(' ');
   if (full.length <= TOAST_MAX_CHARS) return full;

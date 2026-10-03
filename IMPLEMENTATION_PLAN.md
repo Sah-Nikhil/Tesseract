@@ -609,12 +609,23 @@ GET  /objects/:id/attachments          -> Attachment[]             (metadata onl
 GET  /attachments/:id                  -> binary stream            (mobile downloads lazily, on view — attachments can be large; genuinely streamed server-side, not buffered)
 PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Attachment
                                             id is client-generated UUIDv7; objectId as a query param (not a JSON
-                                            body, since the body is the raw file). Upload is buffered server-side
-                                            (capped ~200MB via DefaultBodyLimit), not streamed to disk — flagged
-                                            as a revisit if real usage ever pushes near that cap.
+                                            body, since the body is the raw file).
+                                            v0.31.21: **streamed to disk**, not buffered. The body goes to a
+                                            uniquely named `.part` file beside its destination and is renamed over
+                                            it once whole, so a dead connection cannot leave a truncated file that
+                                            the `attachments` row calls complete. The cap
+                                            (`server::MAX_ATTACHMENT_BYTES`, ~210MB) is counted while reading,
+                                            because `DefaultBodyLimit` bounds the extractors that buffer and does
+                                            not see a raw `Body`; past it, 413. A bad id or Content-Type is 400
+                                            before a byte is read. The revisit this replaces was flagged in v0.10
+                                            and came due with v0.31.13's Attach button.
 POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
-GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode }
+GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode, transcriptionModeChangedAt }
                                             (`desktopName` added v0.30.3 — see that amendment below)
+                                            v0.31.22 (ADR-0050 amendment): `transcriptionModeChangedAt` is epoch ms,
+                                            when that mode was chosen by whichever side chose it. The phone orders
+                                            it against its own pending change and the newer one wins. 0, or absent
+                                            from a desktop older than v0.31.22, loses to any stamped change.
                                             v0.31.11 (ADR-0050) amendment: `transcriptionMode` is config.json's
                                             value, "both" | "phone" | "desktop". The phone adopts it on every
                                             probe unless it holds a change of its own still to send. Optional in
@@ -704,12 +715,19 @@ DELETE /devices/me                     -> 204
                                             v0.30.3. The calling device revokes itself — the phone's Disconnect.
                                             See the v0.30.3 amendment below.
 
-PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop" }
-                                       -> 204
+PUT  /settings/transcription-mode      <- { mode: "both" | "phone" | "desktop", changedAt?: ms }
+                                       -> { mode, changedAt }      (204 before v0.31.22)
                                             v0.31.11 (ADR-0050). The phone changing who transcribes its memos.
-                                            Writes config.json's `transcriptionMode` (through `write_config`)
-                                            and, when the value changed, emits the Tauri event
+                                            Writes config.json's `transcriptionMode` (through `mutate_config`,
+                                            v0.31.19) and, when the value changed, emits the Tauri event
                                             `settings-changed` so an open desktop Settings screen refetches.
+                                            v0.31.22 (ADR-0050 amendment): `changedAt` is when the user chose it on
+                                            the phone, and the write is taken only when it is at least as new as
+                                            the stored `transcriptionModeChangedAt` (a tie goes to the phone). The
+                                            answer is the value that WON, so a phone whose change lost adopts it
+                                            instead of re-sending for ever. A phone older than v0.31.22 sends no
+                                            `changedAt` and the desktop stamps the arrival time, which is that
+                                            phone's old behaviour.
                                             400 for any other body (not JSON, no `mode`, a non-string, an
                                             unknown value); nothing is written. Its own 4KB body limit.
 ```
@@ -765,6 +783,7 @@ interface VaultConfig {
   notifyJobFailures: boolean;   // v0.20.5 (ADR-0030): OS notification when a background job fails for good. Default true
   canvasOpenMode: "readable" | "all"; // v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening. "readable" fits everything but never zooms out past canvasReadableZoom, centred on the content; "all" is v0.19.8's plain fit. Default "readable". Any other value is refused by update_settings
   canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)
+  transcriptionModeChangedAt: number;              // v0.31.22 (ADR-0050 amendment): epoch ms, when `transcriptionMode` was last chosen, by whichever side chose it. Stamped by the desktop's clock for a Settings change and by the phone's for a phone change, and the newer of the two wins a conflict — the phone can hold a change made while the desktop was unreachable, and before this it won even when the desktop had been changed more recently. 0 on a config written before v0.31.22, so the first stamped change wins. Two clocks are compared, knowingly; see the ADR's amendment
   transcriptionMode: "both" | "phone" | "desktop"; // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default "both" (ADR-0049: the phone drafts, the desktop finalises). A missing or unknown value READS as "both" (a strict read would fail the whole file and open FirstRun); a WRITE of an unknown value is refused, by update_settings and by PUT /settings/transcription-mode alike. Served on /health. It decides what the phone writes at capture; the desktop acts on each memo's `transcript_by`, never on this field, so a change applies to memos captured from then on
 }
 ```
@@ -778,6 +797,8 @@ interface VaultConfig {
 **v0.30.3 amendment — Disconnect.** New authenticated route **`DELETE /devices/me` → 204**: the calling device revokes itself (keyed by `CallerDevice`, no id in the path), its channel is cut, and `device-presence` is emitted. A 401 there means the device was already revoked. New Tauri command **`revoke_all_devices` → number**: revokes every live device in one `UPDATE … RETURNING id`, cuts each channel, and leaves already-revoked rows' `revoked_at` untouched. `pairing::cut_channel` is the one place a revoke drops presence and notifies the UI. `PairResponse` and `HealthResponse` gain an optional **`desktopName`** (the OS machine name via `sysinfo`, trimmed, `null` when blank), which the phone stores in its pairing as `desktopName` and shows in Settings instead of an address. No schema change.
 
 **v0.30.4 amendment — one Tauri command.** **`tailscale_addr` → `string | null`**: the machine's Tailscale address, detected on demand (`spawn_blocking`). Before it, Settings read the address off the pairing response, so a connected machine said "Not detected" until a pairing code was shown. It is its own command rather than a field on `server_status` because the Inbox pill polls `server_status` for the life of the app. No route, no schema change.
+
+**v0.31.22 amendment (ADR-0050's own amendment) — the mode carries when it was chosen.** One more `config.json` field (`transcriptionModeChangedAt`), one more field on `/health`, and `PUT /settings/transcription-mode` gains an optional `changedAt` in its body and answers `{mode, changedAt}` instead of 204. The newer change wins; a tie goes to the phone. No migration on either app: the field defaults to 0 and the phone's stored state defaults the same way. Plan: `docs/plans/v0.31.22-newest-mode-wins.md`.
 
 **v0.31.11 amendment (ADR-0050) — the transcription mode.** One `config.json` field (`transcriptionMode`), one field on `/health`, one authenticated route (`PUT /settings/transcription-mode`), one new `transcript_by` value (`'desktop_pending'`), and one Tauri event, **`settings-changed`** (no payload; `vault::SETTINGS_CHANGED_EVENT`, mirrored in `apps/desktop/src/lib/api.ts`): fired when `config.json` was changed by something other than the Settings screen, which today is only that route. `App.tsx` listens once and refetches the `["settings"]` query every pane reads. No migration on either app.
 
@@ -888,7 +909,7 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Recording via `@siteed/audio-studio` (already proven in Diktafone).
 - On stop, run `whisper.rn` transcription locally, create an `objects` row (`type = 'voice_memo'`, `source = 'capture_stream'`, `content = transcript`).
 - Immediately run a local `llama.rn` (Qwen3-1.7B) pass for a draft title/summary/tags so the Capture Stream bubble shows *something* right away; mark it for re-processing by the bigger desktop Qwen3 on next sync (overwrite draft fields if the desktop pass produces a better result — desktop pass wins on conflict, since it runs a larger model).
-- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see docs/records/KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`). **v0.16.1's `objects.duration_ms` (`MIGRATION_6`) is the opposite case and worth the contrast:** it lives beside them in the same table but IS in the allowlist, because it's a real cross-platform field the desktop renders — a column being mobile-authored doesn't make it mobile-local.
+- Mobile-local schema (`apps/mobile/src/db/migrations.ts`'s `MIGRATION_3`, TS statement arrays per v0.11 D3's convention — not a `.sql` file): `objects.pending_pipeline` (the transcribe→mold stage machine, `src/ai/pipelineStage.ts`), `objects.wav_path` (transient transcription input, cleared post-transcribe), `objects.draft_tags` (JSON array, denormalized rather than local `object_tags` rows — see docs/records/KNOWN_ISSUES.md §v0.12 for why: mobile's local `tags`/`object_tags` are wholesale-replaced every sync, v0.11 D11, which would cascade-delete any locally-inserted draft tag). All three are local-only, never in the `POST /objects` push payload's allowlist literal (`api/sync.ts`). **v0.31.20 (ADR-0050) adds a fourth, `objects.transcription_mode_at_capture`** (`MIGRATION_14`, nullable TEXT, no backfill): the transcription mode in force when a voice memo was captured, so the transcribe step decides its `transcript_by` from the memo rather than from the setting as it stands when the queue reaches it. NULL reads as `both` (`parseTranscriptionMode`), the safe direction — an unnecessary desktop re-transcribe costs the laptop work, where reading it as `phone` would permanently accept degraded text. The desktop has no twin and needs none: it acts on `transcript_by`. **v0.16.1's `objects.duration_ms` (`MIGRATION_6`) is the opposite case and worth the contrast:** it lives beside them in the same table but IS in the allowlist, because it's a real cross-platform field the desktop renders — a column being mobile-authored doesn't make it mobile-local.
 - **v0.26 (ADR-0041) adds four more local-only columns to the same table, in `MIGRATION_10`:** `objects.pipeline_error` (TEXT — why the last attempt failed, ADR-0030's rule applied to the phone; cleared by success and only by success), `objects.pipeline_next_at` (the backoff window `listPendingPipeline` skips a row inside), `objects.pipeline_started_at` (stamped at the top of a stage, cleared when it ends) and `objects.pipeline_priority` (a pinned position in the worked order). All nullable, no backfill, no index. **They join the three above outside the allowlist and there is no desktop twin** — they describe the phone's own CPU, not the Object, so under ADR-0028's test they move neither clock. The queue's ordering expression is `ORDER BY COALESCE(pipeline_priority, created_at) ASC, created_at ASC`, which is byte-for-byte the old `created_at ASC` until something is dragged; `apps/mobile/src/lib/queue-reorder.ts`'s `sortQueue` is the JS half of that same rule and the two must stay equal.
 - **v0.31.1: the pull re-sends what it stored without a link.** A pulled row whose Collection or tag the phone doesn't have yet is still stored without that link (the foreign key would abort the sync), but `upsertFromServer` now reports it, and the pull saves the start of that page in `sync_meta` under `tesseract.repullFrom`; the next run's object pull starts at `min(cursor, repullFrom)` (`apps/mobile/src/lib/pull-cursor.ts`). The cursor itself still advances every run, and tombstones still read from it. `MIGRATION_11` deletes `tesseract.syncCursor` once, so a phone that lost links before this re-pulls the Vault one time. No schema change and no API change.
 - **v0.31.15 (ADR-0051): the phone records which Vault its notes belong to.** `sync_meta` key `tesseract.dataVaultId`, kept across a Disconnect or a revoke (the pairing lives in SecureStore and is forgotten; this does not). Written at every pairing; adopted from the current pairing on the next sync when absent; follows a re-minted Vault id (v0.30.2). Pairing with another Vault, with notes on the phone, asks first and then runs `vaultSwitchStatements` (`apps/mobile/src/db/vaultSwitchSql.ts`) in one transaction: keep the unsent Objects (`needs_push = 1` or a file waiting) stripped of Collection, Canvas place, pins and tags and marked to push again with their on-phone files, or keep nothing; delete the rest, every tag, Collection, relationship and Deletion Marker, and the sync keys (`tesseract.syncCursor`, `tesseract.repullFrom`, `tesseract.lastSyncAt`, `tesseract.lastSyncStatus`). No new column and no API change: the QR already carries `vaultId`.

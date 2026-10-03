@@ -346,6 +346,42 @@ Step "POST /devices/me/sync-report rejects a body past its own 4KB limit -> 413"
   }
 }
 
+Step "PUT /attachments/:id streams a file to the Vault, and GET brings it back" {
+  # v0.31.21: the route streams the body to a `.part` file and renames it into place, so
+  # this checks the whole path — bytes in, row written, bytes out — with a real file, which
+  # is why it was listed as not covered here until now. Needs an Object to hang off.
+  $objId = (New-Guid).ToString()
+  $objBody = @{ id = $objId; type = "note"; title = "api-smoke attachment host"; content = "x"; source = "mobile"; createdAt = 1; modifiedAt = 1 } | ConvertTo-Json
+  Invoke-RestMethod "$base/objects" -Method Post -Headers $authHeaders -ContentType "application/json" -Body $objBody | Out-Null
+
+  $attId = (New-Guid).ToString()
+  $bytes = [byte[]](1..2048 | ForEach-Object { $_ % 251 })
+  $put = Invoke-RestMethod "$base/attachments/$attId`?objectId=$objId" -Method Put -Headers $authHeaders -ContentType "application/octet-stream" -Body $bytes
+  if (-not $put.filePath) { throw "no filePath in the answer" }
+
+  $tmp = Join-Path $env:TEMP "api-smoke-$attId.bin"
+  Invoke-WebRequest "$base/attachments/$attId" -Headers $authHeaders -OutFile $tmp | Out-Null
+  $back = [System.IO.File]::ReadAllBytes($tmp)
+  Remove-Item $tmp -Force
+  if ($back.Length -ne $bytes.Length) { throw "got $($back.Length) bytes back, sent $($bytes.Length)" }
+  if (Compare-Object $back $bytes) { throw "the bytes that came back are not the bytes that went up" }
+}
+
+Step "PUT /attachments with a traversal in the id -> 400, before anything is written" {
+  # v0.18's stress test, now checked on the route: `attachment_dest` refuses the id
+  # before a single byte is read (v0.31.21), so a hostile id costs no disk at all.
+  $objId = (New-Guid).ToString()
+  try {
+    Invoke-RestMethod "$base/attachments/..%5C..%5Cevil`?objectId=$objId" -Method Put -Headers $authHeaders -ContentType "application/octet-stream" -Body ([byte[]](1, 2, 3)) -ErrorAction Stop | Out-Null
+    throw "expected 400 — the id was accepted"
+  } catch {
+    $status = $_.Exception.Response.StatusCode.value__
+    # 400 from the handler; a router that normalises the path first answers 404, which is
+    # also a refusal and also fine. Anything 2xx is the bug.
+    if ($status -ne 400 -and $status -ne 404) { throw "expected 400 or 404, got $status" }
+  }
+}
+
 Step "GET /devices/me/commands BLOCKS, then returns an empty list (the long-poll parks)" {
   # The whole point of the route. A fast empty answer means it is not parking, which
   # would turn the desktop's presence signal into a lie and make "Sync now" useless.
@@ -443,7 +479,7 @@ if (-not $KeepDevice) {
 }
 
 Write-Host "`nAll scripted checks passed." -ForegroundColor Green
-Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, mDNS discovery, and attachment PUT/GET (needs a real file — see docs/plans/v0.10-desktop-backend.md §8 items 6/8)."
+Write-Host "Not covered here (need a second device): Tailscale/LAN reachability, the Windows Firewall prompt, and mDNS discovery. Attachment PUT/GET is covered since v0.31.21; the 210MB refusal is not (it would mean sending 210MB)."
 if ($KeepDevice) {
   Write-Host "This run left a sync report on the 'api-smoke' device, so the Inbox pill and Settings > Phone sync will describe it as failing until you disconnect it. That is the check: read the pill, then disconnect." -ForegroundColor Yellow
 } else {

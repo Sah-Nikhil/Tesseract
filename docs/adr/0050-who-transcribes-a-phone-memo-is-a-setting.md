@@ -1,6 +1,7 @@
 # 0050 — Who transcribes a phone memo is a setting with three values
 
-**Status:** accepted (2026-09-30). Builds on [ADR-0049](0049-the-phone-drafts-the-desktop-finalises.md)
+**Status:** accepted (2026-09-30); **amended 2026-10-03** (see the end of this file: the
+conflict rule was wrong). Builds on [ADR-0049](0049-the-phone-drafts-the-desktop-finalises.md)
 (which becomes the default value) and **amends [ADR-0043](0043-the-phone-transcribes-what-it-hears.md)**
 again: the user may choose that the phone transcribes nothing. Does not change
 [ADR-0009](0009-laptop-only-backend-for-v1.md)'s guarantee that a capture is never lost.
@@ -36,8 +37,10 @@ the phone.**
 - **The desktop is the source of truth; either side can change it.** The desktop serves the value
   on `/health`, which the phone already reads on every connection. A change made on the phone is
   sent to the desktop (`PUT /settings/transcription-mode`); made offline, it is kept as pending,
-  applies on the phone at once, and is sent at the next contact, where it wins (it is the latest
-  thing the user did). With nothing pending, the phone adopts the desktop's value.
+  applies on the phone at once, and is sent at the next contact. With nothing pending, the phone
+  adopts the desktop's value. **Which one wins a conflict is the 2026-10-03 amendment below** —
+  as first written this said the phone's pending change wins because "it is the latest thing the
+  user did", which is not true of a change made before a newer one on the desktop.
 - **`desktop` mode never loses a memo.** The recording and its upload are unchanged; only the
   transcript waits. The bubble says what it is waiting for instead of showing nothing, which is
   ADR-0043's rule about labels that promise work nobody is doing.
@@ -56,3 +59,41 @@ the phone.**
 - **In `desktop` mode the phone needs no Whisper model** and drafts no title (there is no
   transcript to title from); the desktop titles after it transcribes.
 - **`phone` mode makes ADR-0049's guarantee opt-out**, knowingly: the short window's errors stay.
+
+## Amended 2026-10-03 — the newer change wins, and it is tracked
+
+**What was wrong.** The decision said a pending phone change wins at the next contact *because*
+it is the latest thing the user did. Nothing recorded when either side was chosen, so that was an
+assumption, not a fact — and it is false in the one case the rule exists for:
+
+1. the laptop is off; on the phone the user picks `phone`, which is held as pending;
+2. before the phone reconnects, the user picks `desktop` in the laptop's Settings;
+3. the phone reconnects and its older `phone` overwrites the newer `desktop`, silently.
+
+A review of the v0.31 branch found it (`docs/plans/v0.31.19-review-fixes.md`, finding 6). With
+several phones on one Vault the same rule degraded further: last-delivered, not latest-chosen.
+
+**What it is now.** `transcriptionMode` carries the time it was chosen, and the newer choice wins.
+
+- `config.json` gains `transcriptionModeChangedAt` (epoch ms), stamped by whichever side changed
+  the mode, and `/health` serves it beside the mode.
+- `PUT /settings/transcription-mode` carries the phone's `changedAt` and **answers with the value
+  that won** (200 with `{mode, changedAt}`, where it used to answer 204). A phone whose change
+  lost adopts the answer instead of re-sending it on every probe for ever.
+- A tie goes to the phone: two choices with the same stamp cannot be ordered, and calling it a
+  loss would leave the change pending for good.
+- A change to the value already stored is not a write at all, so it neither re-stamps the time nor
+  rewrites ADR-0046's mirror.
+- Compatibility: a phone older than this sends no `changedAt`, and the desktop stamps the moment
+  the request arrives, which is that phone's old behaviour exactly. A desktop older than this
+  sends no time, which the phone reads as 0, so any stamped change still wins.
+
+**What this costs, knowingly.** Two independent clocks are compared, so a phone whose clock is
+behind can lose a change it really did make later. A revision counter would order causally
+without clocks, but it resolves every conflict in the desktop's favour, which is a different
+decision from the one asked for ("newest wins"). Phone clocks are set by the network in practice,
+and the setting costs one tap to re-pick, so the skew is accepted rather than engineered around.
+
+**What did not change.** The memo still carries the decision, not the setting (the rule above, and
+`v0.31.20-mode-at-capture.md`, which makes the code match it for `both` and `phone` as well as
+`desktop`). The desktop is still the source of truth. Built as v0.31.22.

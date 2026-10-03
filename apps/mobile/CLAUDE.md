@@ -85,6 +85,16 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **A link's comment cleared here is a NULL `object_ext_bookmark` row until pushed**
   (v0.31.17, `db/bookmarkCommentSql.ts`): the push sends `comment: ''` for it and nothing for
   a comment never touched. "Has a comment" is `comment IS NOT NULL`, never "the row exists".
+- **The pull's repair point is written before its cursor** (`commitPullPoint`,
+  `lib/pull-cursor.ts`, v0.31.19). They are two statements and Android kills a headless drain at
+  any line; the other order can leave an advanced cursor with no record that a page dropped a
+  Collection or tag link, and nothing ever asks for those rows again. Any new durable watermark
+  joins that function, in the order that is safe to die inside.
+- **Clearing `needs_push` names the version that was pushed** (`db/pushSql.ts`, v0.31.19):
+  `WHERE id = ? AND modified_at = ?`. The row the run read is not necessarily the row on disk by
+  the time its own clear lands — the awaits in a run interleave with the UI, and v0.31.14's
+  watchdog lets an abandoned run keep going for minutes — and an unconditional clear marked that
+  edit synced without ever sending it.
 - **The sync dot** (`components/stream/SyncStatusDot.tsx`) gets its colour from the pure
   `deriveSyncHealth` (`lib/sync-state.ts`), and "syncing right now" from a subscription, not a
   poll.
@@ -106,6 +116,12 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   deliberate: loading the model on a cold desktop takes several seconds.
 - **Refuse before sending** while the desktop's local-Wi-Fi fallback is on (it's unencrypted).
   A missing `lanFallbackEnabled` counts as on.
+- **The cached route's copy of that flag is refreshed on every route check**
+  (`afterRouteCheck`, `lib/reachability.ts`, v0.31.19). Nothing drops a route that keeps
+  answering, so reading only "did it answer" left the gate judging every search against the flag
+  recorded when the route was first cached: flip the switch on the desktop mid-session and the
+  query went out over cleartext, with the desktop's 403 arriving after the wire crossing. Any new
+  fact carried on a `Route` has to be replaced there too.
 - **"No matches" only after a search for the current text finished** (`searchEmptyState`,
   v0.31.7): while the text is still inside the debounce or a fetch runs, Semantic shows the
   desktop spinner and Keyword shows nothing.
@@ -215,13 +231,27 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `lib/memo-bubble.ts`.
 - **Who transcribes is a setting** (v0.31.11, ADR-0050): `both` / `phone` / `desktop`, the
   desktop's value mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
-  AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision:**
-  `captureTranscription(mode, kind)` decides at capture (recorded memo and shared voice
-  note alike), `transcriptByAfterPhone(mode, audioCtx)` at the transcribe step. `desktop`
+  AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision, in a
+  column** (v0.31.20): `captureTranscription(mode, kind)` decides at capture and reports the
+  mode it used, which `createCapture` writes to `transcription_mode_at_capture`, and
+  `transcriptByAfterPhone` is handed **that** value by the pipeline — never
+  `currentTranscriptionMode()`. Read from the live setting, a switch to `phone` while memos
+  waited in the queue made every one of them final phone text with no desktop correction,
+  and the WAV is deleted after the step so nothing could undo it. NULL (a row from before
+  the column) reads as `both`. The column is mobile-local and must never enter
+  `api/sync.ts`'s push allowlist; `scripts/lib/mode-at-capture.test.ts` scans for all of
+  that, because `ai/pipeline.ts` has native imports jest cannot load. `desktop`
   queues no stage, writes `transcript_by = 'desktop_pending'` and deletes the WAV (never
   the m4a, and not the WAV when it is the only audio). Read the mode with
   `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
   runs with no screen mounted, so nothing else has loaded the stored value.
+- **The newer change wins** (v0.31.22, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
+  is when this phone's value was chosen (or when the desktop chose the value it adopted), it is
+  persisted, and `reconcile` compares it with `/health`'s `transcriptionModeChangedAt`. A pending
+  change wins only while it is at least as new; a tie goes to the phone. The `PUT` carries
+  `changedAt` and its answer carries the winner, which `afterSend` adopts — without that a losing
+  change is re-sent on every probe for ever. The store takes an injected clock for the same reason
+  its storage is injected.
 - **The mode is learned on every `/health` probe and sent with a plain `fetch`**
   (`api/client.ts`), not `request`: the probe runs before the route is cached, and
   `request` would start another walk. A change made here stays pending until the desktop
@@ -286,6 +316,14 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   (`ShareItem.picked`, `SpoolCopy`, `ShareSpool.fileJson`); the Stream then drains
   (`drainNewShareEntries`). Never give picks a capture path of their own. The picker's
   MIME list, answer and toast are the pure `lib/attach-files.ts`.
+- **A multi-file share is capped** (v0.31.19): `ShareItem.MAX_ITEMS` (20) and `MAX_TOTAL_BYTES`
+  (500 MB), applied by `capBatch` in `parse`. `MAX_BYTES` is per file and never saw the batch, so
+  a gallery multi-select of 60 photos spooled all of them before anything was saved. The overflow
+  stays in the list as `State.SKIPPED` so the sheet says what it is not taking; `capBatch` can
+  only count declared sizes, so `ShareActivity.copy` re-checks the running total in bytes
+  actually read. A new `State` must be given a branch in the row's detail text, which the Kotlin
+  build enforces, and `scripts/lib/share-batch-caps.test.ts` scans for the wiring because there
+  is no Kotlin test runner here.
 - **The drain must stay idempotent.** The spool id is the Object id; every step checks
   whether it already happened; an entry leaves the spool only after its capture is complete.
   Android can kill the headless task at any line.

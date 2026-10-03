@@ -20,8 +20,12 @@ import java.util.concurrent.Executors
  * The promise always resolves, with a JSON string `lib/attach-files.ts` parses:
  * `{"status":"cancelled"}`, `{"status":"error","reason":…}`, or
  * `{"status":"picked","items":[{id,name,mime,bytes,outcome}]}`, where `outcome` is
- * `spooled`, `too_large`, `unsupported` or `failed`. It never rejects, so a picker that
- * misbehaves costs a toast, not a red screen.
+ * `spooled`, `too_large`, `unsupported`, `failed` or `batch_full`. It never rejects, so a
+ * picker that misbehaves costs a toast, not a red screen.
+ *
+ * v0.31.19: one pick is capped like one share — [ShareItem.MAX_ITEMS] files and
+ * [ShareItem.MAX_TOTAL_BYTES] in total. The picker allows multiple selection, so without
+ * it the Attach button was simply the uncapped way in.
  */
 internal class FilePick {
   private val copier = Executors.newSingleThreadExecutor()
@@ -98,6 +102,8 @@ internal class FilePick {
     val results = JSONArray()
     val now = System.currentTimeMillis()
     var committed = 0
+    /** v0.31.19: bytes this pick has already spooled, for the batch budget. */
+    var spooled = 0L
     for (uri in uris) {
       val item = try {
         ShareItem.picked(context, uri)
@@ -109,15 +115,23 @@ internal class FilePick {
         results.put(JSONObject().put("name", uri.lastPathSegment ?: "file").put("mime", "").put("bytes", 0).put("outcome", "failed"))
         continue
       }
-      if (item.state == ShareItem.State.COPYING) {
+      if (item.state == ShareItem.State.COPYING && committed >= ShareItem.MAX_ITEMS) {
+        // The count cap. Nothing is copied, so there is no folder to remove.
+        item.state = ShareItem.State.SKIPPED
+      } else if (item.state == ShareItem.State.COPYING) {
         try {
-          when (SpoolCopy.copy(context, item, { closed })) {
+          when (SpoolCopy.copy(context, item, { closed }, { ShareItem.MAX_TOTAL_BYTES - spooled })) {
             SpoolCopy.Outcome.DONE -> {
               // One millisecond apart, like a multi-item share, so the Stream shows the
               // files in the order they were picked.
               ShareSpool.commit(context, item.id, entryFor(item, now + committed))
               committed++
+              spooled += item.copied
               item.state = ShareItem.State.READY
+            }
+            SpoolCopy.Outcome.BATCH_FULL -> {
+              item.state = ShareItem.State.SKIPPED
+              ShareSpool.remove(context, item.id)
             }
             SpoolCopy.Outcome.TOO_LARGE -> {
               item.state = ShareItem.State.TOO_LARGE
@@ -181,6 +195,7 @@ internal class FilePick {
       ShareItem.State.READY -> "spooled"
       ShareItem.State.TOO_LARGE -> "too_large"
       ShareItem.State.UNSUPPORTED -> "unsupported"
+      ShareItem.State.SKIPPED -> "batch_full"
       ShareItem.State.COPYING, ShareItem.State.FAILED -> "failed"
     }
 

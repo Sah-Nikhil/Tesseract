@@ -11,13 +11,18 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use futures_util::StreamExt;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::io::AsyncWriteExt;
 
 /// Uniform error → HTTP mapping. Handlers construct `ApiError` directly for the
 /// couple of cases that aren't a plain 500 (404/409); everything else `From<String>`
 /// defaults to 500, since the `core` fns' `String` errors are almost all "vault not
 /// initialized" or a SQL failure — neither is the client's fault.
+/// `Debug` so a test can `unwrap()` a handler helper's `Result` (v0.31.21).
+#[derive(Debug)]
 pub(crate) struct ApiError(StatusCode, String);
 
 impl From<String> for ApiError {
@@ -62,6 +67,10 @@ pub(crate) struct HealthResponse {
     /// `"desktop"`. The phone reads it on every probe and adopts it unless it holds
     /// a change of its own still to send (`PUT /settings/transcription-mode`).
     transcription_mode: crate::vault::TranscriptionMode,
+    /// v0.31.22: when that mode was chosen, epoch ms. The phone compares it with the time
+    /// of its own pending change and the newer one wins, instead of the phone's winning
+    /// just because it arrives last.
+    transcription_mode_changed_at: u64,
 }
 
 pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthResponse>, ApiError> {
@@ -80,6 +89,7 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
         lan_fallback_enabled: cfg.allow_lan_fallback,
         desktop_name: super::desktop_name(),
         transcription_mode: cfg.transcription_mode,
+        transcription_mode_changed_at: cfg.transcription_mode_changed_at,
     }))
 }
 
@@ -97,13 +107,29 @@ pub(crate) async fn health(State(app): State<AppHandle>) -> Result<Json<HealthRe
 pub(crate) async fn set_transcription_mode(
     State(app): State<AppHandle>,
     body: axum::body::Bytes,
-) -> Result<StatusCode, ApiError> {
-    let mode = crate::vault::transcription_mode_from_body(&body)
+) -> Result<Json<StoredModeResponse>, ApiError> {
+    let (mode, changed_at) = crate::vault::transcription_mode_from_body(&body)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
-    if crate::vault::set_transcription_mode(&app, mode)? {
+    // v0.31.22: a phone older than this phase sends no `changedAt`. Stamping its arrival
+    // keeps that phone's behaviour as it was — its change wins unless the desktop is
+    // changed after the request lands.
+    let changed_at = changed_at.unwrap_or_else(|| crate::commands::objects::now_ms() as u64);
+    let stored = crate::vault::set_transcription_mode(&app, mode, changed_at)?;
+    if stored.changed {
         let _ = app.emit(crate::vault::SETTINGS_CHANGED_EVENT, ());
     }
-    Ok(StatusCode::NO_CONTENT)
+    // v0.31.22: 200 with the value that won, not 204. A phone whose change lost adopts the
+    // answer; before this it had no way to learn that and kept the change pending.
+    Ok(Json(StoredModeResponse { mode: stored.mode, changed_at: stored.changed_at }))
+}
+
+/// v0.31.22: the answer to `PUT /settings/transcription-mode` — the mode as stored after
+/// the write was judged, and when it was chosen.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StoredModeResponse {
+    mode: crate::vault::TranscriptionMode,
+    changed_at: u64,
 }
 
 // --- POST /pair (v0.21 D5/D6/D7/D11, ADR-0032) ---
@@ -554,17 +580,27 @@ pub(crate) async fn get_attachment(
     Ok(([(header::CONTENT_TYPE, mime)], body).into_response())
 }
 
-/// v0.10 §7 risk item: buffered (not streamed) upload, capped by the router's
-/// `DefaultBodyLimit` (~200MB). Genuine streamed-to-disk upload would keep constant
-/// memory on very large files; buffering first is simpler and fine at this device's
-/// 16GB RAM budget for the phone-photo/voice-memo sizes this endpoint actually sees
-/// — flagged as a revisit if real usage ever pushes near the cap.
+/// v0.31.21: streamed to disk, never held in memory.
+///
+/// This was the v0.10 §7 risk item — a buffered upload, capped only by the router's
+/// `DefaultBodyLimit`, "flagged as a revisit if real usage ever pushes near the cap".
+/// v0.31.13 made that true: the phone's Attach button sends a file the user picked from
+/// disk, up to the 200 MB per-file cap, where before this route only ever saw a photo or a
+/// voice memo. A 200 MB `Bytes` is 200 MB of the desktop's heap, and a retry overlapping a
+/// stalled upload (v0.31.14 frees the sync slot while the abandoned run keeps going) is
+/// two of them.
+///
+/// The body goes to a uniquely named `.part` file beside its destination and is renamed
+/// over it once it is whole, so a connection that dies half way can never leave a
+/// truncated file that the `attachments` row says is complete. The size is checked while
+/// reading, because `DefaultBodyLimit` bounds the extractors that buffer and does not see
+/// a raw `Body`.
 pub(crate) async fn put_attachment(
     State(app): State<AppHandle>,
     Path(id): Path<String>,
     headers: axum::http::HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-    body: axum::body::Bytes,
+    body: Body,
 ) -> Result<Json<Attachment>, ApiError> {
     let object_id = q
         .get("objectId")
@@ -577,11 +613,64 @@ pub(crate) async fn put_attachment(
         .to_string();
     let state = app.state::<AppState>();
     let vault = state.vault.lock().unwrap().clone().ok_or("vault not initialized".to_string())?;
-    let guard = state.db.lock().unwrap();
-    let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
-    Ok(Json(crate::commands::attachments::put_with_id_core(
-        conn, &vault, &id, &object_id, &body, &mime,
-    )?))
+    // Refused before anything is read: a bad id or content type must not cost 200 MB of
+    // disk first.
+    let (rel, abs) = crate::commands::attachments::attachment_dest(&vault, &id, &mime)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+
+    // Unique per request, not `<id>.part`: two uploads of the same attachment can overlap
+    // (a retry while an abandoned run's upload is still going), and sharing one temp file
+    // would interleave their bytes into a file that then renames over the real one.
+    let temp = abs.with_extension(format!("{}.part", uuid::Uuid::now_v7()));
+    if let Err(e) = stream_to_file(body, &temp, crate::server::MAX_ATTACHMENT_BYTES).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(e);
+    }
+    if let Err(e) = tokio::fs::rename(&temp, &abs).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+
+    // The guard must not be held across an await, so the row is written after every
+    // await above has finished.
+    let attachment = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized".to_string())?;
+        crate::commands::attachments::record_attachment(conn, &id, &object_id, &rel, &abs, &mime)?
+    };
+    Ok(Json(attachment))
+}
+
+/// v0.31.21: the request body to `path`, a chunk at a time, refusing past `max`.
+///
+/// `max` is enforced here rather than by a body-limit layer: this handler takes the raw
+/// `Body` so it can stream, and nothing else counts the bytes. No `sync_all` — the rename
+/// that follows makes a half-written file invisible, and an fsync of 200 MB on the sync
+/// path costs more than the only thing it would add (surviving a power cut mid-upload,
+/// which the phone retries anyway).
+async fn stream_to_file(body: Body, path: &PathBuf, max: u64) -> Result<u64, ApiError> {
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut stream = body.into_data_stream();
+    let mut total: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        total += chunk.len() as u64;
+        if total > max {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("attachment is over the {max}-byte limit"),
+            ));
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(total)
 }
 
 // --- POST /sync/run ---
@@ -809,9 +898,58 @@ mod tests {
                 lan_fallback_enabled: false,
                 desktop_name: None,
                 transcription_mode: mode,
+                transcription_mode_changed_at: 4242,
             })
             .unwrap();
             assert_eq!(body["transcriptionMode"], spelled);
+            // v0.31.22: the phone compares this with its own pending change.
+            assert_eq!(body["transcriptionModeChangedAt"], 4242);
         }
+    }
+    /// v0.31.21: the upload goes to disk a chunk at a time, and the cap is counted across
+    /// the whole body. A per-chunk check would pass this and still let a 200 MB body
+    /// through in 64 KB pieces, which is the bug the streaming rewrite could have shipped.
+    #[tokio::test]
+    async fn v0_31_21_a_streamed_body_lands_on_disk() {
+        let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+
+        let total = stream_to_file(Body::from(b"hello phone".to_vec()), &path, 1024).await.unwrap();
+        assert_eq!(total, 11);
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello phone");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn v0_31_21_a_body_over_the_cap_is_refused_while_it_reads() {
+        let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+
+        let err = stream_to_file(Body::from(vec![7u8; 200]), &path, 100).await.err().unwrap();
+        assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn v0_31_21_the_cap_counts_every_chunk_together() {
+        let dir = std::env::temp_dir().join(format!("tsr-upload-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("payload.bin");
+
+        // Three chunks, each well under the cap, 150 bytes in all.
+        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            (0..3).map(|_| Ok(axum::body::Bytes::from(vec![1u8; 50]))).collect();
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+        let err = stream_to_file(body, &path, 100).await.err().unwrap();
+        assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE, "the cap must be the body's total, not a chunk's");
+
+        // 150 bytes fits when the cap allows it, so the refusal above is the cap talking.
+        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> =
+            (0..3).map(|_| Ok(axum::body::Bytes::from(vec![1u8; 50]))).collect();
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+        assert_eq!(stream_to_file(body, &path, 1000).await.unwrap(), 150);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

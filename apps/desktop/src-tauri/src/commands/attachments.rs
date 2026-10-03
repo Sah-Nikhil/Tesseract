@@ -3,7 +3,7 @@ use crate::models::Attachment;
 use crate::vault::AppState;
 use rusqlite::{params, Connection};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use uuid::Uuid;
@@ -212,35 +212,45 @@ pub(crate) fn get_by_id_core(conn: &Connection, vault: &Path, id: &str) -> Resul
 /// v0.10 D-attachments: `PUT /attachments/:id` — the phone pushes a captured photo/
 /// audio file with a client-generated UUIDv7 id (mirrors `POST /objects`'s upsert-by-id
 /// idempotency: a retried identical PUT overwrites the same file/row, not a duplicate).
-pub(crate) fn put_with_id_core(
-    conn: &Connection,
-    vault: &Path,
-    id: &str,
-    object_id: &str,
-    bytes: &[u8],
-    mime: &str,
-) -> Result<Attachment, String> {
-    // v0.18 stress test: `id` is a raw URL path segment and `mime` a raw
-    // `Content-Type` header, and both land in a filesystem path. Neither was
-    // checked. `PUT /attachments/..%5C..%5Cevil` (or a `Content-Type: audio/..\..\x`)
-    // gave `vault.join("attachments/../../evil.bin")` — an arbitrary file write
-    // outside the Vault, for anyone holding the API token on the LAN the server
-    // binds to. The two sibling writers can't hit this (they mint their own UUID),
-    // which is exactly why the gap was easy to miss.
+/// v0.31.21: where an upload is going, decided before a single byte is read.
+///
+/// v0.18 stress test: `id` is a raw URL path segment and `mime` a raw `Content-Type`
+/// header, and both land in a filesystem path. Neither was checked.
+/// `PUT /attachments/..%5C..%5Cevil` (or a `Content-Type: audio/..\..\x`) gave
+/// `vault.join("attachments/../../evil.bin")` — an arbitrary file write outside the Vault,
+/// for anyone holding the API token on the LAN the server binds to. The two sibling
+/// writers can't hit this (they mint their own UUID), which is exactly why the gap was
+/// easy to miss. Split out of `put_with_id_core` so the streaming upload refuses a bad id
+/// or content type without spooling 200 MB first.
+///
+/// The two sibling writers `create_dir_all` first; this one didn't. `open_vault`
+/// self-heals `attachments/` on every open so it is normally there, but a first push into
+/// a Vault whose folder was deleted underneath the running app would fail with a bare OS
+/// error instead of just working.
+pub(crate) fn attachment_dest(vault: &Path, id: &str, mime: &str) -> Result<(String, PathBuf), String> {
     let ext = ext_for_mime(mime);
     if !is_safe_component(id) || !is_safe_component(ext) {
         return Err("invalid attachment id or content type".to_string());
     }
     let rel = format!("attachments/{id}.{ext}");
     let abs = vault.join(&rel);
-    // The two sibling writers `create_dir_all` first; this one didn't. `open_vault`
-    // self-heals `attachments/` on every open so it is normally there, but a first
-    // push into a Vault whose folder was deleted underneath the running app would
-    // fail with a bare OS error instead of just working.
     if let Some(parent) = abs.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(&abs, bytes).map_err(|e| e.to_string())?;
+    Ok((rel, abs))
+}
+
+/// v0.31.21: the row and the follow-up job for a file that is already on disk at `abs`.
+/// The bytes may have arrived as one buffer (`put_with_id_core`, the desktop's own
+/// writers) or been streamed there by the HTTP upload; from here on they are the same.
+pub(crate) fn record_attachment(
+    conn: &Connection,
+    id: &str,
+    object_id: &str,
+    rel: &str,
+    abs: &Path,
+    mime: &str,
+) -> Result<Attachment, String> {
     let now = now_ms();
     conn.execute(
         "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at) \
@@ -359,6 +369,22 @@ mod tests {
         assert_eq!(ext_for_mime("image/tiff"), "tiff", "unknown mimes fall back to the subtype");
     }
 
+    /// v0.31.21: what `handlers::put_attachment` does, minus the streaming — the path
+    /// check, the bytes on disk, the row. The handler itself needs a running app, so it
+    /// has no unit test (`scripts/api-smoke.ps1` covers the route).
+    fn write_attachment(
+        conn: &Connection,
+        vault: &Path,
+        id: &str,
+        object_id: &str,
+        bytes: &[u8],
+        mime: &str,
+    ) -> Attachment {
+        let (rel, abs) = attachment_dest(vault, id, mime).unwrap();
+        fs::write(&abs, bytes).unwrap();
+        record_attachment(conn, id, object_id, &rel, &abs, mime).unwrap()
+    }
+
     #[test]
     fn v0_18_put_attachment_rejects_traversal_in_id_and_mime() {
         let v = TestVault::new();
@@ -367,19 +393,18 @@ mod tests {
         // `id` is a raw URL path segment. A backslash needs no percent-encoding to
         // survive routing, and on Windows it is a separator.
         for bad in ["../../evil", r"..\..\evil", "a/b", "..", ""] {
-            let r = put_with_id_core(&v.conn, v.vault_path(), bad, &object_id, b"x", "audio/m4a");
+            let r = attachment_dest(v.vault_path(), bad, "audio/m4a");
             assert!(r.is_err(), "id {bad:?} must be rejected, not written to disk");
         }
 
         // `mime` is a raw Content-Type header, and `ext_for_mime` falls through to
         // the subtype for anything unknown — so it lands in the path too.
-        let r = put_with_id_core(&v.conn, v.vault_path(), "ok-id", &object_id, b"x", r"audio/..\..\evil");
+        let r = attachment_dest(v.vault_path(), "ok-id", r"audio/..\..\evil");
         assert!(r.is_err(), "a Content-Type whose subtype is a traversal must be rejected");
 
         // Nothing escaped the Vault, and the ordinary case still works.
         assert!(!v.vault_path().join("../evil.m4a").exists());
-        let att =
-            put_with_id_core(&v.conn, v.vault_path(), "0198-abc_def", &object_id, b"x", "audio/m4a").unwrap();
+        let att = write_attachment(&v.conn, v.vault_path(), "0198-abc_def", &object_id, b"x", "audio/m4a");
         assert!(att.file_path.ends_with("0198-abc_def.m4a"));
     }
 

@@ -30,7 +30,17 @@ internal class ShareItem private constructor(
   val declaredBytes: Long,
   initial: State,
 ) {
-  enum class State { READY, COPYING, TOO_LARGE, FAILED, UNSUPPORTED }
+  enum class State {
+    READY,
+    COPYING,
+    TOO_LARGE,
+    FAILED,
+    UNSUPPORTED,
+
+    /** v0.31.19: refused because of the batch, not because of this file — the share
+     *  held more files than [MAX_ITEMS], or more bytes than [MAX_TOTAL_BYTES]. */
+    SKIPPED,
+  }
 
   @Volatile var state: State = initial
 
@@ -72,6 +82,15 @@ internal class ShareItem private constructor(
      *  it would fail its push on every sync forever, so the sheet refuses it first. */
     const val MAX_BYTES = 200_000_000L
 
+    /** v0.31.19: how many files one share may spool. A gallery multi-select of 60 videos
+     *  is a normal thing to tap, and the sheet copies every file it accepts before
+     *  anything is saved. */
+    const val MAX_ITEMS = 20
+
+    /** v0.31.19: how much one share may spool in total. `MAX_BYTES` is per file and
+     *  never saw the batch, so 20 files could each pass it and still fill the phone. */
+    const val MAX_TOTAL_BYTES = 500_000_000L
+
     private val LINK_RE = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
 
     fun text(text: String, subject: String?) =
@@ -97,10 +116,42 @@ internal class ShareItem private constructor(
       }
       val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
       val uris = streams.ifEmpty { if (text.isNullOrEmpty()) clipUris(intent.clipData) else emptyList() }
-      if (uris.isNotEmpty()) return uris.distinct().map { fileItem(activity, it, intent.type) }
+      if (uris.isNotEmpty()) return capBatch(uris.distinct().map { fileItem(activity, it, intent.type) })
 
       if (text.isNullOrEmpty()) return emptyList()
       return listOf(text(text, intent.getStringExtra(Intent.EXTRA_SUBJECT)))
+    }
+
+    /**
+     * v0.31.19: bound a multi-file share, by count and by declared size.
+     *
+     * `ACTION_SEND_MULTIPLE` carries whatever the sending app put in it, and every
+     * accepted file is copied into the spool before the user saves anything — a per-file
+     * cap alone lets 60 photos through one at a time.
+     *
+     * Items over a cap stay in the list as [State.SKIPPED] rather than being dropped, so
+     * the sheet says what it is not taking instead of quietly showing fewer rows than the
+     * user picked. An item already refused for its own reason (unsupported, too large)
+     * keeps that reason and costs nothing against the caps.
+     *
+     * Only declared sizes can be counted here, and a provider may declare none; the
+     * running total of bytes actually read is checked again as each copy finishes
+     * (`ShareActivity.copy`).
+     */
+    private fun capBatch(items: List<ShareItem>): List<ShareItem> {
+      var taken = 0
+      var bytes = 0L
+      for (item in items) {
+        if (item.state != State.COPYING) continue
+        val size = item.declaredBytes.coerceAtLeast(0)
+        if (taken >= MAX_ITEMS || bytes + size > MAX_TOTAL_BYTES) {
+          item.state = State.SKIPPED
+          continue
+        }
+        taken += 1
+        bytes += size
+      }
+      return items
     }
 
     /** v0.31.13: a file picked with the Stream composer's Attach button. The same

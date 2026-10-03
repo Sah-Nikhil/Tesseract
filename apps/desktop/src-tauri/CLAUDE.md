@@ -236,4 +236,29 @@ success while doing nothing. The rules below are the ones that have already caus
   real model.
 - The HTTP handlers have no unit tests (they need a running app). Use
   `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
-  checks the request blocks for at least 20 s.
+  checks the request blocks for at least 20 s, and since v0.31.21 it covers attachment
+  PUT/GET with a real file.
+
+## Uploads and the attachment route (v0.31.21)
+
+- **`PUT /attachments/:id` takes a raw `Body` and streams it to disk.** Never change it back to
+  `Bytes`: a 200 MB file is then 200 MB of heap, and two overlapping uploads are 400 (v0.31.14
+  frees the sync slot while an abandoned run keeps going).
+- **A raw `Body` is not bounded by `DefaultBodyLimit`** — that layer bounds the extractors that
+  buffer. The cap is counted in the read loop against `server::MAX_ATTACHMENT_BYTES`, as a running
+  total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
+- **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
+  can overlap and would interleave their bytes into one file, which then renames into place.
+- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
+  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
+  are the whole write — there is no buffered `put_with_id_core` any more.
+
+## The transcription mode's conflict rule (v0.31.22, ADR-0050 amended)
+
+- **The newer change wins, and `config.json` records when** (`transcriptionModeChangedAt`). The
+  rule is the pure `vault::mode_change_wins`; a tie goes to the phone, and a write of the value
+  already stored is not a write at all.
+- **`PUT /settings/transcription-mode` answers with the value that won** (200, was 204). A phone
+  whose change lost needs that answer to stop re-sending it on every probe.
+- A phone that sends no `changedAt` gets the arrival time stamped for it, which is its old
+  behaviour. Two clocks are compared, knowingly — the reasoning is in the ADR's amendment.

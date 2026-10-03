@@ -1756,15 +1756,13 @@ mod tests {
     }
 
     fn upload_audio(v: &TestVault, object_id: &str) {
-        crate::commands::attachments::put_with_id_core(
-            &v.conn,
-            v.vault_path(),
-            &uuid::Uuid::now_v7().to_string(),
-            object_id,
-            b"not really aac",
-            "audio/mp4",
-        )
-        .unwrap();
+        // v0.31.21: the two halves the streaming upload uses, in its order.
+        let id = uuid::Uuid::now_v7().to_string();
+        let (rel, abs) =
+            crate::commands::attachments::attachment_dest(v.vault_path(), &id, "audio/mp4").unwrap();
+        std::fs::write(&abs, b"not really aac").unwrap();
+        crate::commands::attachments::record_attachment(&v.conn, &id, object_id, &rel, &abs, "audio/mp4")
+            .unwrap();
     }
 
     /// Exit criterion 6: a draft push arriving after the desktop wrote never brings the

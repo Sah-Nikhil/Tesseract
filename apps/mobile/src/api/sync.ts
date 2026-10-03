@@ -16,7 +16,7 @@ import {
   replaceTags,
   upsertFromServer,
 } from '../db/queries';
-import { laterRepullFrom, pullStart } from '../lib/pull-cursor';
+import { commitPullPoint, laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { commentPushField } from '../lib/bookmark-comment';
 import { desktopKeptItsTranscript, pushedTranscriptBy } from '../lib/transcription-mode';
 import { isDesktopUnreachable } from '../lib/reachability';
@@ -356,7 +356,9 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
         ...pushedTranscriptBy(obj.type, obj.transcriptBy),
       };
       const stored = await api.pushObject(incoming);
-      await clearNeedsPush(db, obj.id);
+      // v0.31.19: the version that went up, not the row's version now. An edit the user
+      // made while this push was out keeps its flag and goes next run (`db/pushSql.ts`).
+      await clearNeedsPush(db, obj.id, obj.modifiedAt);
       pushed += 1;
       // v0.31.10: the desktop keeps its own transcript over a draft push and answers
       // with the row it kept. If that transcript was already pulled while this row
@@ -399,7 +401,10 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
       const uploaded = await api.putAttachment(att.id, att.objectId, att.localPath, att.mimeType, () =>
         mark(gen, `uploading ${uploadNo}/${pendingAttachments.length}`, true),
       );
-      await clearAttachmentNeedsPush(db, att.id, uploaded.filePath);
+      // v0.31.19: `att.filePath` is the path this run read. A Vault switch during the
+      // upload has reset it, and the clear then misses, so the file goes to the new
+      // Vault rather than being marked as sent to the old one (`db/pushSql.ts`).
+      await clearAttachmentNeedsPush(db, att.id, uploaded.filePath, att.filePath);
       attachmentsPushed += 1;
     } catch (e) {
       if (isDesktopUnreachable(e)) throw e; // v0.31.8 (D), see the push loop
@@ -492,8 +497,13 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
   // 6. Commit the cursor last, after everything above succeeded. v0.31.14: not by a run
   // the watch gave up on; a newer run may already have moved it further.
   if (!isCurrentRun(gen)) return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };
-  await setCursor(db, serverTime);
-  await setRepullFrom(db, repullFrom);
+  // v0.31.19: repair point first, cursor second, and the order is the whole point —
+  // `lib/pull-cursor.ts` says why a death between the two statements must not be able to
+  // leave an advanced cursor behind an unrecorded repair point.
+  await commitPullPoint(
+    { cursor: serverTime, repullFrom },
+    { repullFrom: (v) => setRepullFrom(db, v), cursor: (v) => setCursor(db, v) },
+  );
 
   return { pulled, pushed, attachmentsPushed, tombstonesApplied: tombstones.length, errors };
 }
