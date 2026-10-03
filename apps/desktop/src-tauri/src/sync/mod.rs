@@ -619,7 +619,7 @@ async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usi
     // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
     // MAX_TAG_OBJECTS_PER_SYNC) — `suggest_tags_pass_scoped`'s `scope` param exists for
     // `retag_collection` below, which narrows to one Collection and drops the cap.
-    let tagged = suggest_tags_pass_scoped(app, None).await.unwrap_or(0);
+    let tagged = suggest_tags_pass_scoped(app, TagScope::Sync).await.unwrap_or(0);
     (named, tagged, false)
 }
 
@@ -907,6 +907,29 @@ const TAG_CANDIDATE_BODY: &str = "COALESCE(o.ai_summary, substr(COALESCE(o.conte
 const TAG_CANDIDATE_ORDER_LIMIT: &str =
     " ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC LIMIT ?";
 
+/// v0.31.18: which Objects one tag pass may look at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TagScope<'a> {
+    /// An ordinary Sync: at most `MAX_TAG_OBJECTS_PER_SYNC`, drafts first, then newest.
+    Sync,
+    /// "Re-tag this Collection": every candidate in it.
+    Collection(&'a str),
+    /// "Rebuild AI tags": every candidate in the Vault. Until v0.31.18 this ran as `Sync`,
+    /// so after stripping every AI tag it re-tagged only 40 Objects, and a second press
+    /// stripped those again (2026-10-03, the test Vault: 996 rows stripped, 28 re-tagged).
+    Vault,
+}
+
+/// v0.31.18: the SQL after `TAG_CANDIDATE_FROM_WHERE` for `scope`, and the one value it
+/// binds, if any.
+pub(crate) fn tag_candidate_tail(scope: TagScope<'_>) -> (&'static str, Option<Box<dyn rusqlite::ToSql>>) {
+    match scope {
+        TagScope::Sync => (TAG_CANDIDATE_ORDER_LIMIT, Some(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64))),
+        TagScope::Collection(cid) => (" AND o.primary_collection_id = ?", Some(Box::new(cid.to_string()))),
+        TagScope::Vault => (" ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC", None),
+    }
+}
+
 /// Split a `group_concat(..., char(31))` column into names. Unit Separator rather than
 /// a comma because a `source='user'` tag is whatever the user typed — `add_tag_core`
 /// does not force it through `normalize_tag`, so a comma inside a tag name is possible
@@ -973,7 +996,7 @@ pub(crate) fn collection_tag_context(conn: &Connection, collection_id: &str) -> 
 /// Collection and drops the `MAX_TAG_OBJECTS_PER_SYNC` cap (a deliberate, bounded,
 /// user-triggered whole-folder action); `None` is the original Sync-pass behavior
 /// (`generative_tail` passes `None`; `retag_collection` passes `Some(collection_id)`).
-async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Result<usize, String> {
+async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Result<usize, String> {
     let state = app.state::<AppState>();
 
     // v0.19.4 (ADR-0024): the global half of the "stop suggesting tags for things I
@@ -1042,16 +1065,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             Box::new(i64::from(suggest_for_filed)),
             Box::new(i64::from(previews_on)),
         ];
-        match scope {
-            Some(cid) => {
-                sql.push_str(" AND o.primary_collection_id = ?");
-                bind.push(Box::new(cid.to_string()));
-            }
-            None => {
-                sql.push_str(TAG_CANDIDATE_ORDER_LIMIT);
-                bind.push(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64));
-            }
-        }
+        let (tail, value) = tag_candidate_tail(scope);
+        sql.push_str(tail);
+        bind.extend(value);
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let bind_refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
         let candidates: Vec<TagCandidate> = stmt
@@ -1447,11 +1463,14 @@ async fn do_retag_collection(app: &AppHandle, collection_id: Option<&str>) -> Re
     }
     crate::jobs::make_room_for(app, "generative").await;
 
-    // v0.19.6: `None` here means "the whole Vault", which is exactly what
-    // `suggest_tags_pass_scoped`'s `scope` parameter already meant — but note it also
-    // re-applies MAX_TAG_OBJECTS_PER_SYNC in that branch, so a vault-wide re-tag is
-    // capped per run and may need a second press on a large Vault.
-    let tagged = suggest_tags_pass_scoped(app, collection_id).await.unwrap_or(0);
+    // v0.31.18: the whole Vault is `TagScope::Vault`, uncapped. It used to run as an
+    // ordinary Sync's capped pass, so a rebuild left all but 40 Objects with no AI tags,
+    // and pressing it again only stripped those 40 again.
+    let scope = match collection_id {
+        Some(cid) => TagScope::Collection(cid),
+        None => TagScope::Vault,
+    };
+    let tagged = suggest_tags_pass_scoped(app, scope).await.unwrap_or(0);
 
     Ok(RetagSummary { stripped, tags_removed, tagged })
 }
@@ -2845,6 +2864,29 @@ mod tests {
         // Full, not frozen: deleting a tag makes room again on the next pass.
         assert_eq!(budget(5), 0);
         assert_eq!(budget(9), 0, "must not underflow when an Object somehow exceeds the cap");
+    }
+
+    /// v0.31.18: "Rebuild AI tags" reaches every candidate; an ordinary Sync, 40.
+    #[test]
+    fn v0_31_18_rebuild_ai_tags_reaches_the_whole_vault() {
+        let v = TestVault::new();
+        let total = config::MAX_TAG_OBJECTS_PER_SYNC + 5;
+        for i in 0..total {
+            tagged_object(&v, &format!("Note {i}"), &[]);
+        }
+        let ids = |scope: TagScope<'_>| -> usize {
+            let (tail, value) = tag_candidate_tail(scope);
+            let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{tail}");
+            let mut bind: Vec<Box<dyn rusqlite::ToSql>> =
+                vec![Box::new(config::TAG_SPARSE_THRESHOLD), Box::new(1i64), Box::new(1i64)];
+            bind.extend(value);
+            let refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
+            let mut stmt = v.conn.prepare(&sql).unwrap();
+            let n = stmt.query_map(refs.as_slice(), |r| r.get::<_, String>(0)).unwrap().count();
+            n
+        };
+        assert_eq!(ids(TagScope::Sync), config::MAX_TAG_OBJECTS_PER_SYNC, "a Sync stays capped");
+        assert_eq!(ids(TagScope::Vault), total, "a rebuild re-tags everything it stripped");
     }
 
     /// v0.31.18: the AI's own tags are capped at `MAX_AI_TAGS_PER_OBJECT` (3), under the
