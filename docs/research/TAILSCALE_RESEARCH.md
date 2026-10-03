@@ -1,5 +1,9 @@
 # Tailscale and Tesseract: research notes
 
+Follow-up 2026-10-02: [embedded connectivity feasibility and migration research](EMBEDDED_CONNECTIVITY_RESEARCH.md)
+updates the embedding recommendation, Windows library constraints, tailscale-rs status,
+Android build requirements, relay choices, and ADR numbering. This file retains its dated findings.
+
 Written 2026-09-25. Four questions: what Tesseract uses Tailscale for, why it needs a separate
 Tailscale app on both the phone and the PC, whether Tailscale is open source, and which parts
 of it Tesseract actually needs. I checked the Tesseract half against the code and the ADRs, not
