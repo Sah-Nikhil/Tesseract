@@ -5473,3 +5473,23 @@ found to be fixed; Claude and three subagents.
 
 **Tests: 57 new** (35 jest, 22 bun) plus 1 Playwright spec, each fix's test proven red.
 **Suite: 1412** (544 cargo / 316 bun / 552 jest), all passing.
+
+## v0.31.18 — AI tags that fit the Object (2026-10-03, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.4-tags-that-fit.md` (written as
+v0.31.4, a provisional number). On a copy of the real Vault a third of AI tags were unrelated.
+The user chose changes 1–4, a margin of 0.08, at most 3 AI tags, and to run Rebuild AI tags on
+the real Vault later by hand.
+
+- [x] **A picked tag must fit the Object** clearly better than its average tag
+      (`gate_existing_picks`, margin 0.08), wherever the model got the name.
+- [x] **At most 3 AI tags per Object** (`MAX_AI_TAGS_PER_OBJECT`), under the total of 5; prompt
+      and schema say 3.
+- [x] **A Collection's hint is the tags people chose**, and none under 3 members.
+- [x] **One tag however it's spelled** ("app ideas" finds `app-ideas`).
+- [ ] **Checked on the test desktop**: Rebuild AI tags on the TesseractTest copy, 40 Objects read
+      by hand against the 2026-09-29 labels (`user_test.md` § v0.31.18).
+- [ ] Later: tag from what was written (with v0.31.5), a minimum input (only if short notes stay
+      noisy), Rebuild AI tags on the real Vault (the user).
+
+**Tests: 4 new** (cargo), each proven red. **Suite: 1416** (548 cargo / 316 bun / 552 jest).

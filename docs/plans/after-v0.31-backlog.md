@@ -47,7 +47,7 @@ be committed.
 
 | Plan | What | Headline numbers |
 |---|---|---|
-| [v0.31.4-tags-that-fit.md](v0.31.4-tags-that-fit.md) | Gate AI tags on a per-Object similarity margin, cap 3, Collection hint from non-AI tags, one name per tag, then Rebuild AI tags | Real Vault: 32% of AI tags unrelated; the margin at 0.08 keeps 74/89 good, drops 43/57 bad |
+| [v0.31.4-tags-that-fit.md](v0.31.4-tags-that-fit.md) | **Changes 1–4 built as v0.31.18 (2026-10-03).** Left: tag from the body (with v0.31.5), a minimum input (only if short notes stay noisy), then Rebuild AI tags | Real Vault: 32% of AI tags unrelated; the margin at 0.08 keeps 74/89 good, drops 43/57 bad |
 | [v0.31.5-summaries-from-what-was-written.md](v0.31.5-summaries-from-what-was-written.md) | No summary for ≤12 words; a grounded prompt; discard summaries that invent; tag from the text | 5 of 55 summaries longer than their note; all 3 short desktop notes got invented summaries |
 | [v0.31.6-whisper-in-pieces.md](v0.31.6-whisper-in-pieces.md) | Cut long memos at real pauses into ≤29.5 s pieces | ~1.5× on 4 of 5 real memos; about a third of total transcription time if it holds |
 | (no plan yet) **The Attach menu** | The user's second option for v0.31.13's Attach button, deferred by them on 2026-09-30: "Attach" opens two choices, "Photo or video" (the system photo picker, nicer for pictures) and "File" (the document picker v0.31.13 built). Also open from the same conversation: attaching any other file type, which needs a new "File" Object type and an ADR | — |
@@ -76,7 +76,7 @@ be committed.
 | Tapping a Tag in the phone's Browse does nothing | KNOWN_ISSUES "Tapping a Tag in Browse still does nothing" | Needs tag membership on the phone; decide if it matters |
 | A new card placed from the Inbox toolbar can land inside a box and be filed into it (seen 2026-09-29: two test bookmarks filed into "Takyon") | `apps/desktop/CLAUDE.md` § Canvases (the TypeScript spiral ignores boxes) | Make `useSpawnPoint` avoid box frames, as `freeBoxSpot` and the Rust spiral do |
 | Fetch descriptions for bookmarks saved before v0.31.3 | v0.31.3 plan § Out | Only with the user's OK: it re-sends every saved URL to the network |
-| Run "Rebuild AI tags" on the real Vault after v0.31.4 | v0.31.4 plan | The user does it by hand, after reading the test Vault's result |
+| Run "Rebuild AI tags" on the real Vault after v0.31.18 (plan v0.31.4) | v0.31.4 plan | The user does it by hand, after reading the test Vault's result |
 
 ## 6. Watch items (not bugs yet)
 

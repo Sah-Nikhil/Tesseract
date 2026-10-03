@@ -3506,3 +3506,17 @@ desktop-written titles bump `synced_at` so the phone pulls them. Plan:
       *2026-10-03, browser mock (Playwright `settings.spec.ts`): pass. Not yet on the test desktop.*
 - [ ] **Titles go to the phone.** A link pasted on the desktop, after its preview: the phone's
       next sync pulls it with the page title.
+
+## v0.31.18 — AI tags that fit the Object (desktop)
+
+**What changed:** Sync applies an AI tag only if it fits the Object clearly better than its
+average tag, at most 3 AI tags per Object, a Collection's hint from the tags people chose, and
+one tag however it's spelled. Plan: `docs/plans/v0.31.4-tags-that-fit.md`.
+
+- [ ] **On the TesseractTest copy:** Settings → AI models → Rebuild AI tags, then read 40 tagged
+      Objects. Unrelated tags well under 10% of rows (32% on 2026-09-29), at least 80% of the
+      related ones kept, judged as before.
+- [ ] **No Object has more than 3 AI tags**; one with 4 hand tags gets at most 1.
+- [ ] **A box's hint**: a new note in a box whose members carry a wrong AI tag doesn't get it.
+- [ ] **One spelling**: no Object ends up with both `app ideas` and `app-ideas`.
+- [ ] **Your tags are untouched** by the rebuild (opt-outs survive, user and import rows stay).

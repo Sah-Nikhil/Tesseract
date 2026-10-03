@@ -115,7 +115,14 @@ success while doing nothing. The rules below are the ones that have already caus
 - **Sync subtracts the average vector before comparing** (`sync::mean_center`, once per pass).
   `ASSIGN_THRESHOLD` and `DBSCAN_EPS` were tuned in that space; changing `mean_center` means
   re-tuning both. New comparisons in `algorithmic_pass` must use the centred vectors.
-- **Comparing a document with a tag name stays uncentred** (`TAG_MIN_SIM`), on purpose.
+- **Comparing a document with a tag name is never corpus-centred** (`TAG_MIN_SIM`, the
+  shortlist floor), on purpose: the documents' mean doesn't describe tag names. **The pick
+  gate is centred on the Object instead** (v0.31.18, `gate_existing_picks`): a tag applies only
+  if its similarity minus the Object's mean over the whole vocabulary reaches
+  `TAG_OBJECT_MARGIN` (0.08), which separated related from unrelated far better (AUC 0.85 vs
+  0.76). Every `existing` pick goes through it, wherever the model got the name, and names
+  are compared with `normalize_tag`. At most `MAX_AI_TAGS_PER_OBJECT` (3) AI tags; a
+  Collection's hint counts only non-AI tags (`collection_tag_context`).
 - The tag shortlist is capped at a third of the tag list (`tag_shortlist_len`) and may be
   empty.
 - Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags"
