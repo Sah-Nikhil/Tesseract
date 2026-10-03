@@ -69,6 +69,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - **A field that saves on a button uses `ApplyButton`** (v0.31.1): the field holds the saved
   value (draft `null` until typed into), and Apply stays hidden until `draftChanged` says the
   value differs. A disabled Apply beside an untouched field reads as a broken setting.
+  **Apply goes before the field** (v0.31.17): it keeps its space while hidden, and after
+  the field that space pushed the field off the row's right edge.
 - **A control reads its saved value from the `["settings"]` query, never from a copy in
   `useState`.** The phone can change a setting too (`transcriptionMode`, v0.31.11);
   `App.tsx` refetches that query on the `settings-changed` event, and a copy would keep

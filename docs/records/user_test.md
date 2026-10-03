@@ -3493,3 +3493,16 @@ Plan: `docs/plans/v0.31.16-back-from-a-note.md`.
 - [ ] **From the rail.** The rail's Notes, any note: no Back.
       *2026-10-02, browser mock: pass.*
 - [ ] **From Folders and Search.** Open a note from each; Back returns to that screen.
+
+## v0.31.17 — Fixes from the 2026-10-02 run (desktop)
+
+**What changed:** a saved number in Settings sits flush right (Apply goes before the field);
+desktop-written titles bump `synced_at` so the phone pulls them. Plan:
+`docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`.
+
+- [ ] **Flush right.** Settings → Phone sync → Maximum devices (and Port, Backup → Snapshots to
+      keep, Import's tag fields): the field lines up with the row's right edge; typing a new value
+      shows Apply to its left without moving the field.
+      *2026-10-03, browser mock (Playwright `settings.spec.ts`): pass. Not yet on the test desktop.*
+- [ ] **Titles go to the phone.** A link pasted on the desktop, after its preview: the phone's
+      next sync pulls it with the page title.

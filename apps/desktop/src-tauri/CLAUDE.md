@@ -139,9 +139,13 @@ success while doing nothing. The rules below are the ones that have already caus
   `commands::objects::SYNC_WATERMARK`, or the index isn't used.
 - **A new write picks its clock:** content edits bump `modified_at`; other phone-visible
   changes bump `synced_at` (via `next_watermark`); anything else, neither. Bumping
-  `modified_at` for a filing would re-date the Object on four screens. Today four functions
-  set `synced_at`: `assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
-  `delete_collection_core`.
+  `modified_at` for a filing would re-date the Object on four screens. Filing sets
+  `synced_at` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
+  `delete_collection_core`), and so does **every machine-written field the phone shows**:
+  a title and summary (`jobs::apply_title_summary`, every type since v0.31.17, so a photo's
+  caption-made title and a note's reply reach the phone), a fetched link title
+  (`link_preview::apply_preview`, v0.31.17), a decoded length. A new one that forgets the
+  bump compiles, passes and never reaches the phone (2026-10-02: no reply bubble for hours).
 - **A memo with no `duration_ms` gets the length the desktop decoded** (v0.31.12,
   `jobs::fill_missing_duration`, called by `transcribe_one`): only ever over a NULL, and on
   `synced_at`, because a length is phone-visible but not a content edit.

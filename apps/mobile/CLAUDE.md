@@ -78,6 +78,13 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   writes must cope with tags or Collections it doesn't have yet.
 - The pull cursor is `(watermark, id)`. Only `serverTime` is saved; `sinceId` resets each
   run.
+- **Tab screens stay mounted and read the database once**, and React Query's focus refetch
+  never fires in React Native. Every local list is read again when a sync run ends and when
+  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx`, v0.31.17). A new
+  list on a tab puts its query key in `LOCAL_LIST_QUERY_KEYS`; a test scans the tab screens.
+- **A link's comment cleared here is a NULL `object_ext_bookmark` row until pushed**
+  (v0.31.17, `db/bookmarkCommentSql.ts`): the push sends `comment: ''` for it and nothing for
+  a comment never touched. "Has a comment" is `comment IS NOT NULL`, never "the row exists".
 - **The sync dot** (`components/stream/SyncStatusDot.tsx`) gets its colour from the pure
   `deriveSyncHealth` (`lib/sync-state.ts`), and "syncing right now" from a subscription, not a
   poll.
@@ -130,6 +137,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 
 - **A paused recorder reports `isRecording: false`.** "Is a recording open?" is
   `isRecording || isPaused`.
+- **A memo's length is its m4a's** (`lib/memo-duration.ts`, v0.31.17), read from the file's
+  `mvhd` box; audio-studio's `durationMs` counts the WAV, which can stop ~2 s before the m4a.
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
@@ -145,10 +154,18 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   it's denied, and on the Whisper download. audio-studio's `showNotification` is set only when
   permission is granted, or recording fails.
 - A multi-line `TextInput` must not have its own vertical padding (the cursor gets cut off).
-  Pad a wrapper `View`; set `includeFontPadding: false`, a `lineHeight`, `cursorColor` and
-  `selectionColor`.
-- **Only the Stream handles the keyboard** (`keyboardVerticalOffset={0}`, reasoning at the call
-  site). Search and Browse have none.
+  Pad a wrapper `View`; set `includeFontPadding: false` and a `lineHeight`.
+- **A text field's colours are `{...textSelectionColors(tokens.primary)}`** (v0.31.17,
+  `lib/text-selection.ts`): caret and handles `primary`, the highlight `primary` at 30%.
+  `selectionColor={tokens.primary}` alone draws a solid cream block behind cream text.
+- **Android's theme accent is `@color/tesseract_primary`** (`styles.xml`, v0.31.17), so a
+  WebView's handles and any control left on its default colour aren't AppCompat teal. A
+  test keeps it (`scripts/lib/android-theme-accent.test.ts`).
+- **Every `KeyboardAvoidingView` uses `behavior="padding"` on both platforms**, offset 0
+  (v0.31.17): edge-to-edge never shrinks the window, so `undefined` on Android does nothing
+  and the note editor's toolbar sat under the keyboard. A scan test
+  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The Stream, Search
+  and the note editor have one; Browse has none.
 - **A `Sheet` with a text field takes `keyboardAware`** (v0.31.12) and uses gorhom's
   `BottomSheetTextInput`. Without it gorhom waits for a window resize that edge-to-edge never
   does, and the keyboard covers the whole sheet (`lib/sheet-keyboard.ts`).

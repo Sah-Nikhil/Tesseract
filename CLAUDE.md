@@ -19,7 +19,7 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-10-02: newest phase **v0.31.16** (a note opened from a Custom Canvas, Folders or Search has a Back; browser mock checked, test desktop pending), after **v0.31.15** (Disconnect warns on both apps while a phone is working; pairing with another Vault asks first what happens to the phone's notes, ADR-0051; checked on a test phone and the test desktop 2026-10-01/02), after **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; checked on a test phone 2026-10-01; the 4-minute offline hang's likely cause, a download blocking every Expo call, was fixed in v0.31.15), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
+- As of 2026-10-03: newest phase **v0.31.17** (fixes from the 2026-10-02 run of every open checklist box: desktop titles reach the phone, a cleared link comment stays cleared, the note editor toolbar, list refresh, Back in Browse, comment search, memo length, readable selection, a Settings field flush right; tests only, phone and test desktop checks pending), after **v0.31.16** (a note opened from a Custom Canvas, Folders or Search has a Back; browser mock checked, test desktop pending), after **v0.31.15** (Disconnect warns on both apps while a phone is working; pairing with another Vault asks first what happens to the phone's notes, ADR-0051; checked on a test phone and the test desktop 2026-10-01/02), after **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; checked on a test phone 2026-10-01; the 4-minute offline hang's likely cause, a download blocking every Expo call, was fixed in v0.31.15), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
   them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
   phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
   phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
@@ -161,7 +161,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-10-01: **1355 tests** (544 Rust, 294 bun, 517 jest), all passing. One known
+- Size on 2026-10-03: **1412 tests** (544 Rust, 316 bun, 552 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

@@ -132,7 +132,7 @@ CREATE TABLE object_ext_canvas (
 -- and the phone's pull see exactly what they saw before 0019.
 CREATE TABLE object_ext_bookmark (
   object_id         TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
-  comment           TEXT,   -- the user's remark about the link. User-owned: no AI or fetch pass writes it. Pushed and pulled with the Object (IncomingObject.comment, extBookmark.comment)
+  comment           TEXT,   -- the user's remark about the link. User-owned: no AI or fetch pass writes it. Pushed and pulled with the Object (IncomingObject.comment, extBookmark.comment); an empty IncomingObject.comment clears it (v0.31.17)
   page_description  TEXT    -- v0.31.3: the page's og:description / twitter:description / meta description, from the link preview (`link_preview::apply_preview`), capped at 600 chars. Website-owned: a refresh overwrites it, a refresh that finds none keeps it. Desktop-only (not in the pull). Part of the bookmark's embedding input and of the tag model's text
 );
 
@@ -943,6 +943,14 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - **The link preview** (`link_preview.rs`) also reads the page's description (`og:description`, then `twitter:description`, then `<meta name="description">`), and a page that answers 200 with an error or bot-check title ("404 Not Found", "Just a moment…"; `error_page_title`) is a failed fetch naming the title, not a name.
 - **A bookmark's embedding input** (`jobs::embed_input_for`) is `"{name} {url}"` as before, then its page description and comment on their own lines when present. Saving or clearing a comment re-embeds (`set_bookmark_comment_core` → `enqueue_embed`), which also refreshes `content_text`, so the comment and description are keyword-searchable.
 - **Tag candidates** (`sync::TAG_CANDIDATE_FROM_WHERE`, a third bound flag): a bookmark whose `fetch_link_preview` job is pending or running is not a candidate while link previews are on; a description counts as something to tag from. `TAG_CANDIDATE_BODY` adds the description, then the comment.
+
+### v0.31.17 — Fixes from the 2026-10-02 run (both apps)
+- **`IncomingObject.comment` has three states.** Absent: the push says nothing about the comment, and the desktop keeps its own (v0.18.2's rule). A non-empty string: set it. **An empty string: the user cleared it on the phone**; `set_bookmark_comment_core` stores NULL. The phone sends `''` only while its `object_ext_bookmark` row holds a NULL comment, the "cleared, not yet sent" marker `setBookmarkComment` leaves (`apps/mobile/src/db/bookmarkCommentSql.ts`); `clearNeedsPush` drops it after the push. Mobile schema unchanged: a NULL comment row was already allowed.
+- **Desktop writes that bump `synced_at`** now include `jobs::apply_title_summary` for every type (it was voice memos only) and `link_preview::apply_preview`'s `ai_title`, so a fetched link title, a photo's caption-made title and a note's title reach the phone.
+
+#### The phone's keyword search reads a bookmark's comment (mobile)
+- **Schema, mobile only:** `MIGRATION_13` (`apps/mobile/src/db/migrations.ts`, `user_version` 13) adds `fts_bookmark_comments`, an external-content FTS5 index over `object_ext_bookmark(comment)` keyed on that table's rowid (`content='object_ext_bookmark', content_rowid='rowid'`, the same `unicode61 remove_diacritics 2` tokenizer as `fts_objects`), three AFTER INSERT/UPDATE/DELETE triggers on `object_ext_bookmark` in MIGRATION_2's "delete old, insert new" shape, and a `'rebuild'` that indexes the comments already on the phone. A NULL comment indexes nothing. Mobile-local like `content_text`: no desktop twin (the desktop gets the same result by putting the comment into its `content_text`, v0.31.3), no API change, nothing new is pushed or pulled.
+- **The search** is `keywordSearchSql` (`apps/mobile/src/db/searchQuery.ts`): the matches of `fts_objects` and of `fts_bookmark_comments` (joined back to `objects` by `object_id`), one row per Object at its best bm25 score, trashed rows excluded. Run against the real migrations in `scripts/lib/keyword-search-sql.test.ts`.
 
 ### v1.0 — Polish
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.

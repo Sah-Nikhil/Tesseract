@@ -2971,3 +2971,31 @@ of the partial boxes.
 Left behind: in the test Vault, chk1002 notes, a bookmark and the folder "chk1002 Box C" (others
 in Trash), the bare example.com bookmark, four short room-sound memos and two attached files;
 an example.com tab in the phone's Chrome. Nothing pushed to the phone is left on it.
+
+## v0.31.17 — Fixes from the 2026-10-02 run (mobile)
+
+**What changed:** see `docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`. Needs a test APK
+built from this commit (the theme accent is native; an OTA update won't carry it).
+
+- [ ] **A link's title arrives.** Send a link; after the desktop fetches it and the next sync,
+      the "Tesseract AI" reply carries the page title.
+- [ ] **A photo's title arrives.** Attach a photo; after the desktop captions it, the viewer's
+      header shows the title.
+- [ ] **A cleared comment stays cleared.** Clear a link's comment, sync, sync again: no comment
+      on the phone or the desktop card.
+- [ ] **The editor toolbar.** In a note with the keyboard up, the formatting toolbar sits on the
+      keyboard and Bold works; the text lines up with the title; caret and handles are cream
+      (dark) or brown (light), not teal.
+- [ ] **Readable selection.** Long-press a word in the composer, Search and a note title, both
+      themes: the text reads on the highlight; caret and handles unchanged.
+- [ ] **Memo length.** Record ~5 s, tap stop four times: the bubble's length equals ffprobe's
+      on the desktop's m4a. Two ordinary stops still match. (`adb logcat | grep "Stop recording
+      took"` near 2000 ms would confirm the cause.)
+- [ ] **Lists refresh.** Capture on the Stream, open Timeline and Notes: it is there with no
+      relaunch. A desktop-made note appears in Notes after a sync. A Collection deleted or merged
+      on the desktop leaves Browse after a sync, with the right Unfiled count. No jank on
+      Timeline when it refreshes.
+- [ ] **Back in Browse.** Back inside a folder returns to the grid; Back on the grid goes to the
+      Stream; Back with the rename sheet open closes only the sheet.
+- [ ] **Search finds a comment.** On an upgraded phone (migration 13), keyword search for a word
+      only in a bookmark's comment finds the bookmark; search speed unchanged.

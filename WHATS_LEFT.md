@@ -2,7 +2,7 @@
 
 Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
 2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`), the v0.31 rows on 2026-10-02 (phase v0.31.16); line
+Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`), the v0.31 rows on 2026-10-03 (phase v0.31.17); line
 references not re-checked then. Newest release **0.14.2**, built locally, not tagged or
 published. 0.14.1 is tagged but not published: GitHub has refused every Actions job since
 2026-09-25 12:15 UTC over billing, CI included. Newest published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
@@ -215,6 +215,7 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.14** a stalled sync is abandoned; sync traced to logcat; one walk at a time; mDNS permission | On a test phone 2026-10-01. | The 4-minute hang itself never came back to be timed; its likely cause is fixed in v0.31.15. |
 | **v0.31.15** Disconnect warns on both apps; another Vault asks first (ADR-0051); badges 99+; downloads off the shared native thread, two at a time; Cancel pauses the scanner | On a test phone and the test desktop 2026-10-01/02, with a second test Vault and a scripted phone. | The download fix on a slow link (only a fast one was available); the LAN-address half of mDNS. |
 | **v0.31.16** a note opened from a canvas has a Back | 2 Playwright specs in the browser mock, the first proven red. | On the test desktop (`user_test.md` § v0.31.16), after a rebuild. |
+| **v0.31.17** fixes from the 2026-10-02 run (titles to the phone, comment clear, editor toolbar, list refresh, Back in Browse, comment search, memo length, selection colour, a Settings field) | 57 tests plus 1 Playwright spec, each fix's test proven red. | Everything on a test APK (`mobile_test.md` § v0.31.17) and the test desktop (`user_test.md` § v0.31.17). |
 
 ## ADR numbers
 

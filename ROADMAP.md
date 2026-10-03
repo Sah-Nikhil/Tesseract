@@ -5450,3 +5450,26 @@ ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
 
 **Tests: 2 Playwright specs** (`tests/visual/back.spec.ts`), the first proven red.
 **Suite: 1355** (544 cargo / 294 bun / 517 jest), unchanged.
+
+## v0.31.17 — Fixes from the 2026-10-02 check run (2026-10-03, both apps)
+
+**Built; phone and test desktop checks pending.** Plan:
+`docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`. The user asked for every issue the run
+found to be fixed; Claude and three subagents.
+
+- [x] **Desktop-written titles reach the phone**: a fetched link title, a photo's caption title
+      and a note's title bump `synced_at`.
+- [x] **A comment cleared on the phone stays cleared** (an empty `comment` on the push).
+- [x] **The note editor's toolbar sits above the keyboard**; the editor text is inset; caret and
+      handles follow `primary` (Android theme accent).
+- [x] **Selected text is readable** in every text field (`textSelectionColors`).
+- [x] **A memo's length is its m4a's** (`mvhd`), not the recorder's WAV count.
+- [x] **Timeline, Notes and Browse refresh** after each sync run and on tab focus.
+- [x] **Android Back in a Browse folder** returns to the grid.
+- [x] **Phone keyword search finds a bookmark's comment** (mobile migration 13).
+- [x] **A saved number sits flush right in Settings** (the user's report).
+- [ ] **Checked on a test phone** (`mobile_test.md` § v0.31.17) and the test desktop
+      (`user_test.md` § v0.31.17).
+
+**Tests: 57 new** (35 jest, 22 bun) plus 1 Playwright spec, each fix's test proven red.
+**Suite: 1412** (544 cargo / 316 bun / 552 jest), all passing.
