@@ -271,6 +271,30 @@ pub const COLLECTION_HINT_MIN_MEMBERS: i64 = 3;
 /// Cap on tag-suggestion calls per Sync (bounds Sync duration; §7 risk note).
 pub const MAX_TAG_OBJECTS_PER_SYNC: usize = 40;
 
+/// v0.31.23: the estimate a re-tag run shows before it starts, in seconds per Object,
+/// until a run has timed itself (`VaultConfig::retag_seconds_per_object`). Measured
+/// 2026-10-03 on the TesseractTest copy: 315 Objects in 19 minutes.
+pub const RETAG_SECONDS_PER_OBJECT: f64 = 3.6;
+
+/// v0.31.23: how long one drain spends on re-tag jobs before it hands the background
+/// loop back (new captures' embeddings, titles, the idle unloads). The loop comes back
+/// after `RETAG_LOOP_PAUSE_SECS` rather than its usual 20 s while a run is going. Well
+/// under `DRAIN_TIMEOUT_MS`; a drain cut short by that timeout loses nothing, because a
+/// re-tag writes its tags in one step after the model answers.
+pub const RETAG_PHASE_BUDGET_MS: u64 = 120_000;
+
+/// v0.31.23: the background loop's pause between drains while re-tag jobs are waiting.
+pub const RETAG_LOOP_PAUSE_SECS: u64 = 2;
+
+/// v0.31.23: a drain's timing is stored for the next estimate only from this many
+/// Objects; one card's re-tag includes the model's start-up and would read as 10 s each.
+pub const RETAG_TIMING_MIN_SAMPLE: u32 = 5;
+
+/// v0.31.23: how long a Sync waits for the background drain to finish the re-tag job
+/// it is on (it stops at the next one once `sync_running` is set), so the Sync's own
+/// embedding drain still runs. Only while a re-tag run is going.
+pub const RETAG_SYNC_WAIT_MS: u64 = 15_000;
+
 /// Upper bound on how many nearest existing tags ground the suggestion prompt (D7).
 ///
 /// v0.19.6: an *upper* bound now, not a fixed count — see `tag_shortlist_len`. A flat

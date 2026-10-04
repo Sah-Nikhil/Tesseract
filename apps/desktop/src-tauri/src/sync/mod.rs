@@ -4,6 +4,7 @@
 //! (ADR-0002). No generative naming — clusters get placeholder names (v0.5 renames).
 
 pub mod config;
+pub mod retag;
 
 use crate::commands::canvas::ensure_inbox;
 use crate::commands::objects::now_ms;
@@ -14,19 +15,6 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
-
-/// v0.14 D10: `retag_collection`'s result — camelCase over IPC, exact field names the
-/// frontend contract expects (`stripped`, `tagsRemoved`, `tagged`).
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetagSummary {
-    /// `object_tags` rows (source='ai') removed from this Collection's members.
-    pub stripped: usize,
-    /// Vocabulary `tags` rows deleted because the strip left them at zero memberships.
-    pub tags_removed: usize,
-    /// Objects the subsequent grounded re-tag pass applied at least one tag to.
-    pub tagged: usize,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,6 +214,10 @@ pub async fn run_sync(app: AppHandle, allow_unreviewed_imports: Option<bool>) ->
 
 async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
     // 1. Drain pending jobs first (embeddings + enrichment; graceful if no models).
+    // v0.31.23: a re-tag run keeps the background drain busy, and a busy drain makes
+    // this one return at once with nothing embedded. It stops at its next job now that
+    // `sync_running` is set, so wait for that; this drain then skips the re-tag phase.
+    crate::jobs::wait_for_retag_to_yield(app).await;
     let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
 
     // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
@@ -617,9 +609,9 @@ async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usi
 
     let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
     // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
-    // MAX_TAG_OBJECTS_PER_SYNC) — `suggest_tags_pass_scoped`'s `scope` param exists for
-    // `retag_collection` below, which narrows to one Collection and drops the cap.
-    let tagged = suggest_tags_pass_scoped(app, TagScope::Sync).await.unwrap_or(0);
+    // MAX_TAG_OBJECTS_PER_SYNC). v0.31.23: it skips an Object with a re-tag job waiting
+    // (`TagScope::Sync`); the job (`retag::retag_one`) tags that one.
+    let tagged = suggest_tags_pass_scoped(app, TagScope::Sync).await.map(|p| p.tagged).unwrap_or(0);
     (named, tagged, false)
 }
 
@@ -745,9 +737,17 @@ struct TagCandidate {
     all_tags: Vec<String>,
     /// The `source = 'user'` subset — the rows nothing in this pass may delete.
     user_tags: Vec<String>,
+    /// v0.31.23: the `source <> 'ai'` subset (yours, imported, Collection Tags) — what a
+    /// re-tag keeps.
+    kept_tags: Vec<String>,
     /// v0.31.18: how many `source = 'ai'` tags it carries, for the AI cap
     /// (`MAX_AI_TAGS_PER_OBJECT`). A phone draft's are replaced, so they count as none.
+    /// So do a re-tag's.
     ai_tags: usize,
+    /// v0.31.23: a re-tag job's Object (`TagScope::Objects`). Its `source = 'ai'` tags are
+    /// replaced by this pass's picks, in the same step that writes them
+    /// (`apply_tag_picks`), so a model that fails leaves the old ones in place.
+    retag: bool,
 }
 
 impl TagCandidate {
@@ -756,15 +756,29 @@ impl TagCandidate {
     /// Not the same as `all_tags` for a mobile draft: that branch deletes every
     /// `source <> 'user'` row *before* applying, so its AI-written drafts are about to
     /// stop existing and must not be shown to the model as established vocabulary or
-    /// counted against the Object's tag budget.
+    /// counted against the Object's tag budget. A re-tag drops its `'ai'` rows the same
+    /// way (v0.31.23).
     fn surviving_tags(&self) -> &[String] {
         if self.mobile_draft {
             &self.user_tags
+        } else if self.retag {
+            &self.kept_tags
         } else {
             &self.all_tags
         }
     }
 }
+
+/// v0.31.23: what one tag pass did. `considered` is how many candidates it read, so a
+/// re-tag job can tell "the model ran" from "this Object is not taggable any more".
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct TagPass {
+    pub considered: usize,
+    pub tagged: usize,
+}
+
+/// One row of the tag vocabulary: id, name, and its normalised embedding if it has one.
+type TagRow = (String, String, Option<Vec<f32>>);
 
 /// v0.31.18: how many more tags this pass may add to one Object. Two ceilings, the
 /// tighter wins: every provenance together stays under `MAX_TAGS_PER_OBJECT`, and the
@@ -907,26 +921,49 @@ const TAG_CANDIDATE_BODY: &str = "COALESCE(o.ai_summary, substr(COALESCE(o.conte
 const TAG_CANDIDATE_ORDER_LIMIT: &str =
     " ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC LIMIT ?";
 
+/// v0.31.23: Sync's tag pass leaves an Object alone while a re-tag job for it is
+/// waiting or running, so the two never tag the same Object at once; the job tags it.
+/// In the SQL, not after the query, so a skipped Object doesn't take a capped slot.
+const TAG_SKIP_QUEUED_RETAG: &str = " AND NOT EXISTS (SELECT 1 FROM sync_jobs rj \
+     WHERE rj.object_id = o.id AND rj.job_type = 'suggest_tags' \
+     AND rj.status IN ('pending', 'running'))";
+
 /// v0.31.18: which Objects one tag pass may look at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TagScope<'a> {
-    /// An ordinary Sync: at most `MAX_TAG_OBJECTS_PER_SYNC`, drafts first, then newest.
+    /// An ordinary Sync: at most `MAX_TAG_OBJECTS_PER_SYNC`, drafts first, then newest,
+    /// minus any Object with a re-tag job waiting (v0.31.23).
     Sync,
-    /// "Re-tag this Collection": every candidate in it.
-    Collection(&'a str),
-    /// "Rebuild AI tags": every candidate in the Vault. Until v0.31.18 this ran as `Sync`,
-    /// so after stripping every AI tag it re-tagged only 40 Objects, and a second press
-    /// stripped those again (2026-10-03, the test Vault: 996 rows stripped, 28 re-tagged).
-    Vault,
+    /// v0.31.23: re-tag jobs (`sync::retag`). Exactly these Objects, if they are still
+    /// candidates; their AI tags don't count against them (the sparse count is bound to
+    /// `i64::MAX`), because the pass replaces those. Until v0.31.23 "Rebuild AI tags"
+    /// and "Re-tag this Collection" were two more scopes, run in one go under
+    /// `sync_running` after stripping every AI tag first.
+    Objects(&'a [String]),
+}
+
+impl TagScope<'_> {
+    /// What `TAG_CANDIDATE_FROM_WHERE`'s first value is bound to for this scope.
+    fn sparse_threshold(self) -> i64 {
+        match self {
+            TagScope::Sync => config::TAG_SPARSE_THRESHOLD,
+            TagScope::Objects(_) => i64::MAX,
+        }
+    }
 }
 
 /// v0.31.18: the SQL after `TAG_CANDIDATE_FROM_WHERE` for `scope`, and the one value it
 /// binds, if any.
-pub(crate) fn tag_candidate_tail(scope: TagScope<'_>) -> (&'static str, Option<Box<dyn rusqlite::ToSql>>) {
+pub(crate) fn tag_candidate_tail(scope: TagScope<'_>) -> (String, Option<Box<dyn rusqlite::ToSql>>) {
     match scope {
-        TagScope::Sync => (TAG_CANDIDATE_ORDER_LIMIT, Some(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64))),
-        TagScope::Collection(cid) => (" AND o.primary_collection_id = ?", Some(Box::new(cid.to_string()))),
-        TagScope::Vault => (" ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC", None),
+        TagScope::Sync => (
+            format!("{TAG_SKIP_QUEUED_RETAG}{TAG_CANDIDATE_ORDER_LIMIT}"),
+            Some(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64)),
+        ),
+        TagScope::Objects(ids) => (
+            " AND o.id IN (SELECT value FROM json_each(?))".to_string(),
+            Some(Box::new(serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string()))),
+        ),
     }
 }
 
@@ -992,12 +1029,13 @@ pub(crate) fn collection_tag_context(conn: &Connection, collection_id: &str) -> 
     Some((name, top5))
 }
 
-/// v0.14 D10: `suggest_tags_pass`'s successor — `scope` narrows candidates to one
-/// Collection and drops the `MAX_TAG_OBJECTS_PER_SYNC` cap (a deliberate, bounded,
-/// user-triggered whole-folder action); `None` is the original Sync-pass behavior
-/// (`generative_tail` passes `None`; `retag_collection` passes `Some(collection_id)`).
-async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Result<usize, String> {
+/// v0.14 D10: `suggest_tags_pass`'s successor. `TagScope::Sync` is the ordinary capped
+/// pass (`generative_tail`); `TagScope::Objects` is one re-tag job (v0.31.23,
+/// `retag::retag_one`), which replaces the Objects' AI tags and fails on a model error
+/// instead of skipping it, so the job keeps the reason (ADR-0030).
+async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Result<TagPass, String> {
     let state = app.state::<AppState>();
+    let retag = matches!(scope, TagScope::Objects(_));
 
     // v0.19.4 (ADR-0024): the global half of the "stop suggesting tags for things I
     // filed myself" switch. Read here rather than at Sync entry so flipping it takes
@@ -1030,7 +1068,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
               JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id), \
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
               JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user'), \
-             (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id AND ot.source = 'ai') \
+             (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id AND ot.source = 'ai'), \
+             (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source <> 'ai') \
              {TAG_CANDIDATE_FROM_WHERE}"
         );
         // 2026-08-10: the sparse count is `source = 'ai'` only, not every row.
@@ -1042,7 +1082,8 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
         // already had a go at this?". A hand-applied tag is evidence an Object matters,
         // not evidence it is finished, and it was silently buying the opposite.
         //
-        // Counting `'ai'` alone also makes this agree with `strip_ai_tags_core`, which
+        // Counting `'ai'` alone also makes this agree with the strip "Rebuild AI tags"
+        // did (`strip_ai_tags_core`; a re-tag job's replace since v0.31.23), which
         // has always scoped its deletes the same way — the two halves of one idea that
         // disagreed about which rows the AI owns. `'user'` and `'import'` rows are now
         // uncountable and untouchable, which is the whole rule in one sentence.
@@ -1061,12 +1102,12 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
         // `primary_collection_id` — treat an unknown Collection as permissive rather
         // than silently dropping the Object from tagging forever.
         let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
-            Box::new(config::TAG_SPARSE_THRESHOLD),
+            Box::new(scope.sparse_threshold()),
             Box::new(i64::from(suggest_for_filed)),
             Box::new(i64::from(previews_on)),
         ];
         let (tail, value) = tag_candidate_tail(scope);
-        sql.push_str(tail);
+        sql.push_str(&tail);
         bind.extend(value);
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let bind_refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
@@ -1081,21 +1122,16 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
                 let all_tags: Option<String> = r.get(6)?;
                 let user_tags: Option<String> = r.get(7)?;
                 let ai_tags: i64 = r.get(8)?;
+                let kept_tags: Option<String> = r.get(9)?;
                 Ok((
-                    id,
-                    format!("{title}\n{body}"),
-                    vec_json,
-                    ai_enriched_by,
-                    collection_id,
-                    all_tags,
-                    user_tags,
-                    ai_tags,
+                    (id, format!("{title}\n{body}"), vec_json, ai_enriched_by, collection_id),
+                    (all_tags, user_tags, ai_tags, kept_tags),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
             .filter_map(
-                |(id, text, vj, ai_enriched_by, collection_id, all_tags, user_tags, ai_tags)| {
+                |((id, text, vj, ai_enriched_by, collection_id), (all_tags, user_tags, ai_tags, kept_tags))| {
                     let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
                     normalize(&mut v);
                     let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
@@ -1107,7 +1143,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
                         collection_id,
                         all_tags: split_tag_list(all_tags.as_deref()),
                         user_tags: split_tag_list(user_tags.as_deref()),
-                        ai_tags: if mobile_draft { 0 } else { usize::try_from(ai_tags).unwrap_or(0) },
+                        kept_tags: split_tag_list(kept_tags.as_deref()),
+                        ai_tags: if mobile_draft || retag { 0 } else { usize::try_from(ai_tags).unwrap_or(0) },
+                        retag,
                     })
                 },
             )
@@ -1152,8 +1190,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
         (candidates, tags, collection_ctx)
     };
     if candidates.is_empty() {
-        return Ok(0);
+        return Ok(TagPass::default());
     }
+    let considered = candidates.len();
 
     // Embed any tags missing embeddings (D7 grounding needs the whole vocabulary).
     embed_missing_tags(app, &mut tags).await;
@@ -1207,7 +1246,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             let g = state.generative.lock().await;
             let chat = match g.as_ref() {
                 Some(c) => c,
-                None => return Ok(tagged),
+                // v0.31.23: a re-tag job must not read "the model went away" as done.
+                None if retag => return Err("the generative model is not loaded".to_string()),
+                None => return Ok(TagPass { considered, tagged }),
             };
             chat.complete_json(
                 crate::ai::prompts::SUGGEST_TAGS_SYSTEM,
@@ -1216,42 +1257,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             )
             .await
         };
-        let Ok(v) = result else { continue };
-
-        // v0.12 D5: replace, not merge — the on-device draft tags are ungrounded by
-        // design (D4, no tag-vocabulary embeddings on mobile), so keeping them
-        // alongside the desktop's retrieval-grounded picks would preserve exactly the
-        // near-duplicate vocabulary grounding exists to prevent.
-        if cand.mobile_draft {
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            // v0.15 Part C: capture which tags this draft referenced *before* the
-            // delete, so they can be swept if that was their last membership — the
-            // draft's ungrounded tags otherwise linger as dead, never-cleaned
-            // vocabulary the tag-suggestion prompt could keep surfacing.
-            //
-            // v0.19.4 (ADR-0024): scoped to `source <> 'user'`. This delete was safe
-            // only because `add_tag_core` used to set `pinned = 1`, which kept any
-            // user-tagged Object out of the candidate query entirely. Now that tagging
-            // doesn't pin, an unscoped wipe here would destroy tags the user typed by
-            // hand onto a mobile-drafted memo. The draft's own tags are `'ai'`
-            // provenance (see `update_object`), so replacing only those keeps D5's
-            // intent — ungrounded drafts are replaced, humans are not overruled.
-            let affected_tag_ids: Vec<String> = conn
-                .prepare("SELECT tag_id FROM object_tags WHERE object_id = ?1 AND source <> 'user'")
-                .ok()
-                .and_then(|mut stmt| {
-                    stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))
-                        .ok()
-                        .map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<String>>())
-                })
-                .unwrap_or_default();
-            let _ = conn.execute(
-                "DELETE FROM object_tags WHERE object_id = ?1 AND source <> 'user'",
-                params![cand.id],
-            );
-            let _ = sweep_orphaned_tags(conn, &affected_tag_ids);
-        }
+        let v = match result {
+            Ok(v) => v,
+            // v0.31.23: a re-tag job fails with the reason (ADR-0030) and its Object keeps
+            // the tags it had; Sync's pass skips the Object, as it always has.
+            Err(e) if retag => return Err(format!("the generative model failed: {e}")),
+            Err(_) => continue,
+        };
 
         let existing_out: Vec<String> = v
             .get("existing")
@@ -1263,87 +1275,148 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             .and_then(|a| a.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
+        // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
+        let gated = gate_existing_picks(&scored, &existing_out);
 
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        let mut applied = 0usize;
-        // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
-        // applications. Now that user tags no longer exclude an Object, counting only
-        // what this pass adds would let someone who tagged a note four times by hand be
-        // handed five more — and `SUGGEST_TAGS_SYSTEM` says "at most 5 tags total",
-        // which would have quietly become untrue. A budget of zero is a legitimate
-        // outcome: the Object is full, and full is not the same as frozen — it becomes
-        // a candidate again the moment a tag is removed.
-        let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
-        // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
-        let gated = gate_existing_picks(&scored, &existing_out);
-        for name in gated.iter().take(budget) {
-            // Verified against the tags table, D7 second defense; v0.31.18 compares
-            // `normalize_tag` forms, so a differently spelled twin can't be minted.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == normalize_tag(name)) {
-                // v0.14 D7: AI-sourced provenance.
-                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                    applied += 1;
-                }
-            }
-        }
-        // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
-        // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
-        // in case a model ignores the schema constraint.
-        for raw in new_out.iter().take(1) {
-            if applied >= budget {
-                break;
-            }
-            let name = normalize_tag(raw);
-            if name.is_empty() {
-                continue;
-            }
-            // Near-duplicate guard: the same tag however it's spelled ⇒ reuse it.
-            // v0.31.18: `normalize_tag` on both sides (was case only), so "app ideas"
-            // can't land beside an existing `app-ideas`. A new tag has no embedding yet,
-            // so the margin gate can't judge it; it is at most one, and gated next pass.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == name) {
-                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                    applied += 1;
-                }
-                continue;
-            }
-            let tid = Uuid::now_v7().to_string();
-            if conn
-                .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
-                .is_ok()
-            {
-                if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
-                    applied += 1;
-                }
-                tags.push((tid, name, None)); // embedded on the next pass
-            }
-        }
-        if applied > 0 {
+        if apply_tag_picks(conn, cand, &gated, &new_out, &mut tags) > 0 {
             tagged += 1;
-        }
-        // v0.12 D5: this pass has now given the object grounded tags (or, if the LLM
-        // returned none, deliberately left it tag-less rather than reusing the ungrounded
-        // draft) — either way the two-pass refinement is complete.
-        if cand.mobile_draft {
-            let _ = conn.execute(
-                "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
-                params![cand.id],
-            );
         }
     }
 
     // Embed the tags created this pass so the next Sync grounds against them.
     embed_missing_tags(app, &mut tags).await;
 
-    Ok(tagged)
+    Ok(TagPass { considered, tagged })
+}
+
+/// Write one candidate's tags from the model's answer: `gated` are its `existing` picks
+/// that passed `gate_existing_picks`, `new_out` its invented ones. Returns how many tags
+/// were applied. Pure over the connection, so the replace rules have tests.
+///
+/// v0.12 D5: a phone draft's tags are **replaced**, not merged: its every
+/// `source <> 'user'` row goes first. v0.31.23: a re-tag job's (`cand.retag`) `'ai'` rows
+/// go the same way. Both deletes happen here, in the step that writes the new tags, so a
+/// model that failed (or a drain cut short) never leaves an Object stripped and
+/// untagged. Tags the deletes leave with no Object are swept *after* the picks are
+/// written, so a tag the model picked again survives.
+fn apply_tag_picks(
+    conn: &Connection,
+    cand: &TagCandidate,
+    gated: &[String],
+    new_out: &[String],
+    tags: &mut Vec<TagRow>,
+) -> usize {
+    // v0.19.4 (ADR-0024): a draft's delete is scoped to `source <> 'user'`. It was safe
+    // unscoped only while `add_tag_core` set `pinned = 1`, which kept user-tagged Objects
+    // out of the pass; now that tagging doesn't pin, an unscoped wipe would destroy tags
+    // typed by hand onto a mobile-drafted memo. A re-tag keeps imported tags and
+    // Collection Tags too (`'import'`, and `'user'` per ADR-0031): only `'ai'` goes.
+    let replaced = if cand.mobile_draft {
+        Some("source <> 'user'")
+    } else if cand.retag {
+        Some("source = 'ai'")
+    } else {
+        None
+    };
+    // v0.15 Part C: capture which tags are being unlinked *before* the delete, so they
+    // can be swept if that was their last membership — otherwise they linger as dead
+    // vocabulary the tag prompt keeps surfacing.
+    let mut unlinked: Vec<String> = Vec::new();
+    if let Some(which) = replaced {
+        unlinked = conn
+            .prepare(&format!("SELECT tag_id FROM object_tags WHERE object_id = ?1 AND {which}"))
+            .and_then(|mut stmt| {
+                stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .unwrap_or_default();
+        let _ = conn.execute(
+            &format!("DELETE FROM object_tags WHERE object_id = ?1 AND {which}"),
+            params![cand.id],
+        );
+    }
+
+    let mut applied = 0usize;
+    // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
+    // applications. Now that user tags no longer exclude an Object, counting only
+    // what this pass adds would let someone who tagged a note four times by hand be
+    // handed five more — and `SUGGEST_TAGS_SYSTEM` says "at most 5 tags total",
+    // which would have quietly become untrue. A budget of zero is a legitimate
+    // outcome: the Object is full, and full is not the same as frozen — it becomes
+    // a candidate again the moment a tag is removed.
+    let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
+    for name in gated.iter().take(budget) {
+        // Verified against the tags table, D7 second defense; v0.31.18 compares
+        // `normalize_tag` forms, so a differently spelled twin can't be minted.
+        if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == normalize_tag(name)) {
+            // v0.14 D7: AI-sourced provenance.
+            if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                applied += 1;
+            }
+        }
+    }
+    // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
+    // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
+    // in case a model ignores the schema constraint.
+    for raw in new_out.iter().take(1) {
+        if applied >= budget {
+            break;
+        }
+        let name = normalize_tag(raw);
+        if name.is_empty() {
+            continue;
+        }
+        // Near-duplicate guard: the same tag however it's spelled ⇒ reuse it.
+        // v0.31.18: `normalize_tag` on both sides (was case only), so "app ideas"
+        // can't land beside an existing `app-ideas`. A new tag has no embedding yet,
+        // so the margin gate can't judge it; it is at most one, and gated next pass.
+        if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == name) {
+            if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                applied += 1;
+            }
+            continue;
+        }
+        let tid = Uuid::now_v7().to_string();
+        if conn
+            .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
+            .is_ok()
+        {
+            if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
+                applied += 1;
+            }
+            tags.push((tid, name, None)); // embedded on the next pass
+        }
+    }
+
+    if !unlinked.is_empty() {
+        let _ = sweep_orphaned_tags(conn, &unlinked);
+        // A swept tag must not be offered to the next candidate, or embedded again.
+        tags.retain(|(id, _, _)| {
+            !unlinked.contains(id)
+                || conn
+                    .query_row("SELECT 1 FROM tags WHERE id = ?1", [id], |_| Ok(()))
+                    .is_ok()
+        });
+    }
+    // v0.12 D5: this pass has now given the object grounded tags (or, if the LLM
+    // returned none, deliberately left it tag-less rather than reusing the ungrounded
+    // draft) — either way the two-pass refinement is complete.
+    if cand.mobile_draft {
+        let _ = conn.execute(
+            "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
+            params![cand.id],
+        );
+    }
+    applied
 }
 
 /// v0.14 D10 / v0.15 Part C: delete `tags`/`tag_embeddings` rows for any of the
 /// given ids that no longer have any `object_tags` membership anywhere in the
-/// vault. Shared by `strip_ai_tags_core`'s Collection-wide strip (below) and the
-/// mobile-draft tag replacement in `suggest_tags_pass_scoped` — both delete
-/// `object_tags` rows and need the same "did that just orphan a tag?" cleanup so
+/// vault. Shared by the two replacing paths in `apply_tag_picks` (a phone draft's tags,
+/// and since v0.31.23 a re-tag job's AI tags) and `remove_collection_tag` — each deletes
+/// `object_tags` rows and needs the same "did that just orphan a tag?" cleanup so
 /// stripped/replaced tags don't linger forever as dead grounding vocabulary.
 pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Result<usize, String> {
     let mut removed = 0usize;
@@ -1358,121 +1431,6 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
         }
     }
     Ok(removed)
-}
-
-/// v0.14 D10: step 1 of the re-tag action — delete every `source='ai'` `object_tags`
-/// row for this Collection's members (pinned included — this is an explicit user
-/// action, unlike Sync's own passes which always respect `pinned`), then sweep any
-/// tag now at zero memberships vault-wide (+ its `tag_embeddings`) so the strip
-/// actually de-pollutes the grounding vocabulary rather than leaving orphaned tags
-/// behind. Pure/testable — no `AppHandle` needed.
-/// v0.19.6: `scope = None` widens this to the whole Vault — every `source='ai'` row on
-/// every live Object. Needed because a bad tag pass pollutes across Collections and
-/// beyond them (loose Objects have no Collection to scope to), and because
-/// `TAG_SPARSE_THRESHOLD = 2` means an Object left carrying two wrong tags is excluded
-/// from re-tagging **forever** — fixing the pass forward does not repair it.
-/// `source='user'` and `source='import'` rows are never touched at either scope.
-pub(crate) fn strip_ai_tags_core(
-    conn: &Connection,
-    scope: Option<&str>,
-) -> Result<(usize, usize), String> {
-    let owned = scope.map(|c| c.to_string());
-    let (where_sql, bind): (&str, Vec<&dyn rusqlite::ToSql>) = match &owned {
-        Some(cid) => ("o.primary_collection_id = ?1", vec![cid]),
-        None => ("1 = 1", vec![]),
-    };
-
-    let affected_tag_ids: Vec<String> = {
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT DISTINCT ot.tag_id FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
-                 WHERE ot.source = 'ai' AND {where_sql} AND o.deleted_at IS NULL",
-            ))
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(bind.as_slice(), |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
-    };
-
-    let stripped = conn
-        .execute(
-            &format!(
-                "DELETE FROM object_tags WHERE source = 'ai' AND object_id IN \
-                 (SELECT o.id FROM objects o WHERE {where_sql} AND o.deleted_at IS NULL)",
-            ),
-            bind.as_slice(),
-        )
-        .map_err(|e| e.to_string())?;
-
-    let tags_removed = sweep_orphaned_tags(conn, &affected_tag_ids)?;
-    Ok((stripped, tags_removed))
-}
-
-/// v0.14 D10: per-Collection re-tag action — strip this Collection's AI-applied tags
-/// (keeping user/import ones, D7), then re-run the grounded tag pass scoped to just
-/// this Collection (no `MAX_TAG_OBJECTS_PER_SYNC` cap — the whole folder, explicit
-/// user action). Guarded by the same `sync_running` swap as `run_sync` (mutually
-/// exclusive with an ordinary Sync — surfaced to the user as "sync already running").
-#[tauri::command]
-pub async fn retag_collection(app: AppHandle, collection_id: String) -> Result<RetagSummary, String> {
-    let state = app.state::<AppState>();
-    if state.sync_running.swap(true, Ordering::SeqCst) {
-        return Err("sync already running".into());
-    }
-    let result = do_retag_collection(&app, Some(collection_id.as_str())).await;
-    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
-    result
-}
-
-/// v0.19.6: the same action over the whole Vault. Exists because v0.19.6 corrects a
-/// tag pass that had been grounding itself in 75% of the vocabulary — the wrong tags
-/// it wrote are spread across Collections and loose Objects alike, and
-/// `TAG_SPARSE_THRESHOLD` means an Object carrying two of them will never be
-/// reconsidered. Destructive to `source='ai'` rows only, and explicitly user-triggered.
-#[tauri::command]
-pub async fn retag_vault(app: AppHandle) -> Result<RetagSummary, String> {
-    let state = app.state::<AppState>();
-    if state.sync_running.swap(true, Ordering::SeqCst) {
-        return Err("sync already running".into());
-    }
-    let result = do_retag_collection(&app, None).await;
-    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
-    result
-}
-
-async fn do_retag_collection(app: &AppHandle, collection_id: Option<&str>) -> Result<RetagSummary, String> {
-    let (stripped, tags_removed) = {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        strip_ai_tags_core(conn, collection_id)?
-    };
-
-    // D10: unlike `generative_tail`'s silent skip, a missing generative model here is
-    // a hard error — the user explicitly asked for a re-tag, not a strip-only no-op.
-    let state = app.state::<AppState>();
-    {
-        let mut g = state.generative.lock().await;
-        if g.is_none() {
-            *g = crate::ai::make_generative(app);
-        }
-        if g.is_none() {
-            return Err("generative model not installed".to_string());
-        }
-    }
-    crate::jobs::make_room_for(app, "generative").await;
-
-    // v0.31.18: the whole Vault is `TagScope::Vault`, uncapped. It used to run as an
-    // ordinary Sync's capped pass, so a rebuild left all but 40 Objects with no AI tags,
-    // and pressing it again only stripped those 40 again.
-    let scope = match collection_id {
-        Some(cid) => TagScope::Collection(cid),
-        None => TagScope::Vault,
-    };
-    let tagged = suggest_tags_pass_scoped(app, scope).await.unwrap_or(0);
-
-    Ok(RetagSummary { stripped, tags_removed, tagged })
 }
 
 /// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
@@ -1752,47 +1710,6 @@ mod tests {
                 "shortlist can never exceed the vocabulary itself"
             );
         }
-    }
-
-    #[test]
-    fn v0_19_6_strip_ai_tags_can_target_the_whole_vault() {
-        // Loose Objects have no Collection to scope to, so the per-Collection strip
-        // could never reach them — and TAG_SPARSE_THRESHOLD means an Object left with
-        // two wrong tags is excluded from re-tagging forever. Hence the None scope.
-        let v = TestVault::new();
-        let coll = "c-1";
-        v.conn
-            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES (?1,'C','sync',0)", [coll])
-            .unwrap();
-        let filed = make_object(&v.conn, "note", "filed");
-        let loose = make_object(&v.conn, "note", "loose");
-        v.conn
-            .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, filed])
-            .unwrap();
-        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-ai','junk')", []).unwrap();
-        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-user','mine')", []).unwrap();
-        for obj in [&filed, &loose] {
-            v.conn
-                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-ai','ai')", [obj])
-                .unwrap();
-            v.conn
-                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-user','user')", [obj])
-                .unwrap();
-        }
-
-        // Collection scope reaches only the filed one — the old behaviour, unchanged.
-        let (scoped, _) = strip_ai_tags_core(&v.conn, Some(coll)).unwrap();
-        assert_eq!(scoped, 1, "collection scope must not touch loose Objects");
-
-        // Vault scope reaches the rest.
-        let (all, _) = strip_ai_tags_core(&v.conn, None).unwrap();
-        assert_eq!(all, 1, "vault scope picks up the loose Object's ai tag");
-
-        let user_rows: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM object_tags WHERE source = 'user'", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(user_rows, 2, "a user's own tags are never stripped at either scope");
     }
 
     #[test]
@@ -2362,7 +2279,7 @@ mod tests {
         assert!(check_unreviewed_imports(&v.conn, None).is_ok(), "gate must clear once the insight is reviewed");
     }
 
-    // --- v0.14 D10: strip_ai_tags_core + D8: collection_tag_context ---
+    // --- v0.14 D8: collection_tag_context (strip_ai_tags_core went in v0.31.23) ---
 
     fn make_collection(conn: &Connection, name: &str) -> String {
         let id = Uuid::now_v7().to_string();
@@ -2388,90 +2305,6 @@ mod tests {
         )
         .unwrap();
         tag_id
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_removes_only_source_ai() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
-
-        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
-        add_tag_with_source(&v.conn, &obj, "user-tag", "user");
-        add_tag_with_source(&v.conn, &obj, "import-tag", "import");
-
-        let (stripped, _tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(stripped, 1, "only the source='ai' row should be removed");
-
-        let remaining: Vec<String> = {
-            let mut stmt = v
-                .conn
-                .prepare("SELECT t.name FROM object_tags ot JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = ?1 ORDER BY t.name")
-                .unwrap();
-            stmt.query_map([&obj], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
-        };
-        assert_eq!(remaining, vec!["import-tag".to_string(), "user-tag".to_string()]);
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_includes_pinned_members() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn
-            .execute("UPDATE objects SET primary_collection_id = ?1, pinned = 1 WHERE id = ?2", params![coll, obj])
-            .unwrap();
-        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
-
-        let (stripped, _) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(stripped, 1, "D10: pinned members are still stripped — this is an explicit user action");
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_sweeps_orphaned_tags_and_embeddings() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
-        let tag_id = add_tag_with_source(&v.conn, &obj, "orphan-tag", "ai");
-        v.conn
-            .execute(
-                "INSERT INTO tag_embeddings (tag_id, embedding) VALUES (?1, ?2)",
-                params![tag_id, serde_json::to_string(&vec![0.0f32; 768]).unwrap()],
-            )
-            .unwrap();
-
-        let (_, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(tags_removed, 1);
-
-        let tag_gone: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(tag_gone, 0);
-        let emb_gone: i64 =
-            v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(emb_gone, 0);
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_keeps_tag_used_outside_the_collection() {
-        let v = TestVault::new();
-        let coll_a = make_collection(&v.conn, "Projects/A");
-        let coll_b = make_collection(&v.conn, "Projects/B");
-        let obj_a = make_object(&v.conn, "note", "A");
-        let obj_b = make_object(&v.conn, "note", "B");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_a, obj_a]).unwrap();
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_b, obj_b]).unwrap();
-
-        let tag_id = add_tag_with_source(&v.conn, &obj_a, "shared-tag", "ai");
-        add_tag_with_source(&v.conn, &obj_b, "shared-tag", "ai"); // same tag, different Collection
-
-        let (stripped, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll_a)).unwrap();
-        assert_eq!(stripped, 1, "only coll_a's membership row is stripped");
-        assert_eq!(tags_removed, 0, "the tag survives — still used by coll_b's member");
-
-        let tag_still_exists: i64 =
-            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(tag_still_exists, 1);
     }
 
     #[test]
@@ -2846,7 +2679,9 @@ mod tests {
             collection_id: None,
             all_tags: vec!["mine".into(), "draft-tag".into()],
             user_tags: vec!["mine".into()],
+            kept_tags: vec!["mine".into()],
             ai_tags: 0,
+            retag: false,
         };
         assert_eq!(draft.surviving_tags(), ["mine".to_string()]);
 
@@ -2886,7 +2721,9 @@ mod tests {
             n
         };
         assert_eq!(ids(TagScope::Sync), config::MAX_TAG_OBJECTS_PER_SYNC, "a Sync stays capped");
-        assert_eq!(ids(TagScope::Vault), total, "a rebuild re-tags everything it stripped");
+        // v0.31.23: "Everything" picks the Objects for re-tag jobs instead of a scope.
+        let everything = retag::retag_scope_ids(&v.conn, &retag::RetagScope::Everything, true, true, 0).unwrap();
+        assert_eq!(everything.len(), total, "a rebuild re-tags the whole Vault");
     }
 
     /// v0.31.18: the AI's own tags are capped at `MAX_AI_TAGS_PER_OBJECT` (3), under the

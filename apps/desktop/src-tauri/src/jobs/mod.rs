@@ -1377,7 +1377,111 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // same treatment as the insight scan above.
     let _ = crate::trash::drain_pending_purge(app).await;
 
+    // Phase 6 — suggest_tags: re-tag runs the user started (v0.31.23). Last, so a new
+    // capture's own work comes first on every pass, and time-boxed, so a long run hands
+    // the loop back every `RETAG_PHASE_BUDGET_MS`. Best-effort like the two above.
+    let _ = drain_retags(app).await;
+
     Ok(total)
+}
+
+/// v0.31.23: run re-tag jobs, one Object at a time, until none are left, a Sync wants
+/// to run, or `RETAG_PHASE_BUDGET_MS` is spent.
+///
+/// **Never while `sync_running` is set**: a Sync's own drain skips this phase, and a
+/// background drain stops at the next job once a Sync starts (it waits for that,
+/// `wait_for_retag_to_yield`). So the jobs never hold Sync up, and Sync's tag pass
+/// skips any Object they have queued (`TAG_SKIP_QUEUED_RETAG`), so the two never tag
+/// one Object at once. Each job is finished by `mark`, with the reason on a failure.
+async fn drain_retags(app: &AppHandle) -> Result<(), String> {
+    use crate::sync::retag;
+    let state = app.state::<AppState>();
+    if state.sync_running.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    // Nothing waiting ⇒ no model to load.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if retag::claim_retags(conn, 1)?.is_empty() {
+            return Ok(());
+        }
+    }
+    let has_model = {
+        let mut g = state.generative.lock().await;
+        if g.is_none() {
+            *g = crate::ai::make_generative(app);
+        }
+        g.is_some()
+    };
+    if !has_model {
+        // `start_retag` refuses without the model, so this is a model deleted mid-run.
+        // Say so on each job (ADR-0030) rather than leave the bar stuck with no reason.
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        for (job_id, _) in retag::claim_retags(conn, usize::MAX >> 1)? {
+            mark(conn, &job_id, Err("the generative model is not installed".to_string()));
+        }
+        return Ok(());
+    }
+    make_room_for(app, "generative").await;
+
+    let started = std::time::Instant::now();
+    let budget = Duration::from_millis(config::RETAG_PHASE_BUDGET_MS);
+    // As in phase 1: a job that fails stays `pending` until it burns MAX_ATTEMPTS, so
+    // `seen` keeps this pass from taking it again straight away.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut ran, mut ran_for) = (0u32, Duration::ZERO);
+    'jobs: loop {
+        let batch = {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            retag::claim_retags(conn, seen.len() + 16)?
+        };
+        let fresh: Vec<(String, String)> = batch.into_iter().filter(|(j, _)| !seen.contains(j)).collect();
+        if fresh.is_empty() {
+            break;
+        }
+        for (job_id, obj_id) in fresh {
+            if state.sync_running.load(Ordering::SeqCst) || started.elapsed() >= budget {
+                break 'jobs;
+            }
+            seen.insert(job_id.clone());
+            let t = std::time::Instant::now();
+            let outcome = retag::retag_one(app, &obj_id).await;
+            if matches!(outcome, Ok(true)) {
+                ran += 1;
+                ran_for += t.elapsed();
+            }
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            mark(conn, &job_id, outcome.map(|_| ()));
+        }
+    }
+    if ran >= config::RETAG_TIMING_MIN_SAMPLE {
+        retag::record_timing(app, ran_for.as_secs_f64() / f64::from(ran));
+    }
+    Ok(())
+}
+
+/// v0.31.23: before a Sync's own drain, give a background drain that is re-tagging the
+/// moment to finish its current job (it stops at the next one once `sync_running` is
+/// set), up to `RETAG_SYNC_WAIT_MS`. Without it the Sync's drain found the flag taken
+/// and returned at once, and a capture made during a long run was clustered unembedded.
+/// Only while a re-tag run is waiting; otherwise a Sync starts exactly as before.
+pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let waiting = {
+        let guard = state.db.lock().unwrap();
+        guard.as_ref().is_some_and(crate::sync::retag::run_waiting)
+    };
+    if !waiting {
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(config::RETAG_SYNC_WAIT_MS);
+    while state.draining.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 /// v0.7.5 (v0.4 D2/D3): drain `embed_image` jobs via the in-process SigLIP2 session.
@@ -1687,6 +1791,16 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // v0.31.23: nothing to caption ⇒ don't make room. `make_room_for("captioning")`
+    // shuts the generative model down, and a re-tag run (phase 6) would then reload it
+    // on every drain.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if claim(conn, "caption", 1)?.is_empty() {
+            return Ok(());
+        }
+    }
     {
         let mut c = state.captioner.lock().await;
         if c.is_none() {

@@ -169,8 +169,10 @@ pub fn run() {
                 // the self-heal, so a restored entry is also a current one.
                 tray::restore_autostart_after_reinstall(&bg);
                 tray::self_heal_autostart(&bg);
+                let mut pause = Duration::from_secs(20);
                 loop {
-                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    tokio::time::sleep(pause).await;
+                    pause = Duration::from_secs(20);
                     {
                         let st = bg.state::<AppState>();
                         let ready = st.db.lock().unwrap().is_some();
@@ -179,6 +181,15 @@ pub fn run() {
                         }
                     }
                     let _ = jobs::drain_embeddings(&bg).await;
+                    // v0.31.23: a drain hands back after `RETAG_PHASE_BUDGET_MS` of
+                    // re-tagging; while a run has jobs left, come back for them soon.
+                    {
+                        let st = bg.state::<AppState>();
+                        let guard = st.db.lock().unwrap();
+                        if guard.as_ref().is_some_and(sync::retag::run_waiting) {
+                            pause = Duration::from_secs(sync::config::RETAG_LOOP_PAUSE_SECS);
+                        }
+                    }
                     {
                         let st = bg.state::<AppState>();
                         let g = st.embedder.lock().await;
@@ -276,8 +287,10 @@ pub fn run() {
             commands::objects::set_bookmark_comment,
             commands::system::model_status,
             sync::run_sync,
-            sync::retag_collection,
-            sync::retag_vault,
+            sync::retag::retag_preview,
+            sync::retag::start_retag,
+            sync::retag::retag_progress,
+            sync::retag::cancel_retag,
             commands::system::list_slots,
             ai::download::download_model,
             ai::download::download_llama_server,

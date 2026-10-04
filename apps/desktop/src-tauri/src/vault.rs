@@ -296,6 +296,12 @@ pub struct VaultConfig {
     /// `0` on a config written before this phase, so the first stamped change wins.
     #[serde(default)]
     pub transcription_mode_changed_at: u64,
+    /// v0.31.23: how long the last re-tag run took per Object, in seconds, for the
+    /// estimate Rebuild AI tags shows before it starts. Written by the drain
+    /// (`jobs::drain_retags`) from `RETAG_TIMING_MIN_SAMPLE` Objects or more; `None`
+    /// until then, when `sync::config::RETAG_SECONDS_PER_OBJECT` is used. Not a setting.
+    #[serde(default)]
+    pub retag_seconds_per_object: Option<f64>,
 }
 
 /// v0.31.11 (ADR-0050): the three values of `VaultConfig::transcription_mode`.
@@ -1143,6 +1149,7 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         canvas_readable_zoom: default_canvas_readable_zoom(),
         transcription_mode: TranscriptionMode::default(),
         transcription_mode_changed_at: 0,
+        retag_seconds_per_object: None,
     }
 }
 
