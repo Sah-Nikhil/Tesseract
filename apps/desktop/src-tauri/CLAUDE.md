@@ -38,6 +38,12 @@ success while doing nothing. The rules below are the ones that have already caus
   function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
   on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
   `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
+- **A re-tag job (`suggest_tags`, v0.31.23, `sync/retag.rs`) replaces an Object's AI tags in the
+  step that writes the new ones** (`apply_tag_picks`), never strip-first: a strip before the model
+  answers leaves the Object bare when the model fails or the drain is cut short. The phase never
+  runs under `sync_running`, and Sync's tag pass keeps `TAG_SKIP_QUEUED_RETAG` so the two never
+  tag one Object at once. A run is its jobs' shared `created_at` (the progress bar counts it), so
+  queue them only through `retag::enqueue_retag`, never `insert_job`.
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.
@@ -125,8 +131,8 @@ success while doing nothing. The rules below are the ones that have already caus
   Collection's hint counts only non-AI tags (`collection_tag_context`).
 - The tag shortlist is capped at a third of the tag list (`tag_shortlist_len`) and may be
   empty.
-- Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags"
-  (`strip_ai_tags_core` + `retag_vault`) does, and only ever deletes `source='ai'` rows.
+- Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags" does (v0.31.23:
+  re-tag jobs, below), and only ever replaces `source='ai'` rows.
 - **Who gets tagged is one SQL string, `TAG_CANDIDATE_FROM_WHERE`**, and what the model reads is
   `TAG_CANDIDATE_BODY`; both have tests that run them. A bookmark that is only its URL (no
   title, page title, page description or comment) is not a candidate (v0.31.1, v0.31.3), nor

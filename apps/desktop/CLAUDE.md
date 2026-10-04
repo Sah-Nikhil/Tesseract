@@ -195,6 +195,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - "Sync now" is disabled, with the reason shown, when the phone isn't connected — the desktop
   can't wake a closed app.
 - The work pill hides when the queue is idle.
+- **The re-tag bar is not on the Inbox** (v0.31.23): `components/RetagProgress.tsx` draws it in
+  Settings → AI models and Insights → Background work only; the pill just counts the jobs. A
+  run's state is `useRetagProgress` (the Rust jobs), never a flag in a component, or it is lost
+  on leaving the screen. Progress bars are `components/ui/progress.tsx`, on the download bar's
+  tokens.
 - **The Insights rail icon has one badge:** amber with the failure count if any job failed,
   otherwise the pending-suggestion count. Never add the two together.
 

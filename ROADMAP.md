@@ -5597,3 +5597,37 @@ line 31 rather than amend it. Mobile-local schema change (`MIGRATION_14`) record
 
 **Tests: 9 new** (4 bun, 5 jest), each proven red by breaking the code it covers.
 **Suite: 1391** (552 cargo / 306 bun / 533 jest), all passing.
+
+## v0.31.23 — Re-tag what you choose, in the background (2026-10-04, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.23-retag-what-you-choose.md`,
+decided by the user 2026-10-04. Rebuild AI tags stripped every AI tag, then held Sync's lock for
+the whole Vault (about an hour for 1,000 Objects at 3.6 s each) with nothing on screen and no way
+to stop. No migration: `suggest_tags` has been a legal job type since migration 0007. New Tauri
+commands and the meaning of a `suggest_tags` row are in `IMPLEMENTATION_PLAN.md` § v0.31.23.
+
+- [x] **One background job per Object** (`sync/retag.rs`, `jobs::drain_retags`). A job replaces
+      that Object's AI tags in the step that writes the new ones, so stopping part-way, or a model
+      error, leaves every Object not yet re-tagged as it was. A failure keeps its reason.
+- [x] **Sync stays usable**: the jobs never run under `sync_running`, a Sync waits for the job in
+      hand (up to 15 s), and Sync's tag pass skips an Object with a re-tag job waiting.
+- [x] **A filling, percentage bar** with Cancel ("Re-tagging · 40%", `components/ui/progress.tsx`,
+      shadcn-style on the download bar's tokens), in Settings → AI models → Rebuild AI tags and
+      Insights → Background work. Counted from the run's jobs, so it survives a restart. Cancel
+      doesn't ask. At the end it shows 100%, goes, and a toast says how many were re-tagged. The
+      Inbox pill only counts the jobs.
+- [x] **Choosing what**: Rebuild AI tags opens a dialog (Everything, Created in the last N days,
+      The last N changed, One Collection) with the count and estimate ("212 Objects · about 13
+      min", refined from the last run's timing). Search and Timeline get "Re-tag these" over their
+      ticked rows (Timeline gains a checkbox per row) and say how many first; a card's menu gets
+      "Re-tag", with no dialog. Folders' per-Collection "Re-tag with AI" is the same job.
+- [x] **Never touched**: pinned Objects, Objects in a Collection that takes no tag suggestions,
+      tags you added or imported, Collection Tags, opt-outs. They get no job.
+- [x] Also: `drain_captions` no longer unloads the generative model when nothing waits to be
+      captioned (it reloaded on every drain of a run).
+- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.23).
+
+**Tests: 14 new** (10 cargo, 4 bun) plus 7 Playwright specs (`tests/visual/retag.spec.ts`), each
+proven red by breaking the code it covers. 5 cargo and 2 bun tests of the removed code went with it
+(`strip_ai_tags_core`, the old rebuild flag). **Suite: 1465** (562 cargo / 333 bun / 570 jest), all
+passing.
