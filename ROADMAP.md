@@ -5650,7 +5650,8 @@ passing.
       finder (`freeSpot`) now steps out of every Collection box, as the Rust one always did, so
       "+ Note" and Ctrl+V stop filing cards into the box under the view's centre. Checked on the
       test desktop: three pastes, none inside any of 30 boxes.
-- [ ] **Checked** on the test desktop and a test APK (`user_test.md` § v0.31.24).
+- [ ] **Checked** on the test desktop and a test APK (`user_test.md` § v0.31.24). Desktop: all six
+      boxes pass, 2026-10-04. The phone's resend after a restart refusal: pending.
 
 **Tests: 11 new** (5 cargo, 4 bun, 2 jest) plus 2 Playwright specs, each proven red.
 **Suite: 1468** (561 cargo / 335 bun / 572 jest), all passing.

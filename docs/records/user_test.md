@@ -3704,17 +3704,36 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
 
 **What changed:** see ROADMAP § v0.31.24.
 
-- [ ] **Back to the Collection.** Folders → a Collection → open a note → Back: that Collection, not
+- [x] **Back to the Collection.** Folders → a Collection → open a note → Back: that Collection, not
       the Folders start page. The rail's Folders still opens on the start page.
       *2026-10-04, browser mock (Playwright `back.spec.ts`): pass.*
-- [ ] **A stalled upload leaves nothing.** Start a big upload from a client that then stops
+      *2026-10-04 (TesseractTest desktop, over CDP): Folders → "Rust Exploration" → double-click
+      the note "example-v031.com is down" → Notes with a Back → Back: the Collection's list again
+      (the note and its siblings), not Notes. Inbox → Folders opens on the start page (Quick
+      Open, Recent). Clicking the rail's Folders while a Collection is open leaves that
+      Collection open (as before v0.31.24; noted in `KNOWN_ISSUES.md`).*
+- [x] **A stalled upload leaves nothing.** Start a big upload from a client that then stops
       sending without closing: within about a minute the `.part` is gone and the Object has no
       attachment row; the next sync uploads it.
-- [ ] **Leftovers are swept.** A `.part` file older than 2 minutes in the Vault's `attachments/`
+      *2026-10-04 (TesseractTest desktop, a fake phone `v0325chk-phone` over HTTP): 40 MB of the
+      180.8 MB video sent, then silence with the socket open: at 60.0 s the client got `408
+      {"error":"the upload stalled: nothing arrived for 60 s"}` and the `.part` was gone at
+      60.2 s; no attachment row. The retry uploaded all 180.8 MB, read back byte-identical.*
+- [x] **Leftovers are swept.** A `.part` file older than 2 minutes in the Vault's `attachments/`
       is gone after phone sync starts (or the app restarts); a finished attachment is untouched.
-- [ ] **After the local-Wi-Fi switch,** a request on an old connection is answered "phone sync
+      *2026-10-04: a 4 KB `v0325chk-sweep.….part` dated 5 minutes back; Phone sync off then on in
+      Settings: the file was gone, and all 141 finished files kept their name, size and date.*
+- [x] **After the local-Wi-Fi switch,** a request on an old connection is answered "phone sync
       restarted …" with `x-tesseract-restarted: 1`, and the phone's sync still succeeds.
-- [ ] **The smoke script passes** end to end (`scripts/api-smoke.ps1`).
+      *2026-10-04, desktop half: a keep-alive connection opened before the switch, used after
+      it, got `503 phone sync restarted on this desktop; try again` with
+      `x-tesseract-restarted: 1`, both turning local Wi-Fi on and turning it off again; a fresh
+      connection got 200 each time. The phone's resend needs a test APK (`mobile_test.md`
+      § v0.31.24).*
+- [x] **The smoke script passes** end to end (`scripts/api-smoke.ps1`).
+      *2026-10-04: every step passed ("All scripted checks passed"), including v0.31.22's
+      mode PUT; pairing approved in the app over CDP, the device revoked itself, the mode
+      restored to Both by the script.*
 - [x] **A paste lands outside every box.** On a busy Inbox, Ctrl+V three times and "+ Note": no
       new card is inside a box or filed into one.
       *2026-10-04 (test desktop rebuilt with the fix, synthetic paste events over CDP): before,
