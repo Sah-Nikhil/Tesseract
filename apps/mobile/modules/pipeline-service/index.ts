@@ -25,6 +25,9 @@ declare class PipelineServiceNativeModule extends NativeModule<PipelineServiceEv
   /** Re-labels the notification for the memo now being worked. */
   update(text: string): boolean;
   stop(): boolean;
+  /** v0.31.1: stop audio-studio's recording service, which its own stop leaves running
+   *  when the recording had no notification. `false` if it wasn't running. */
+  stopRecordingService(): boolean;
 }
 
 const native =
@@ -47,6 +50,10 @@ export function updatePipelineService(text: string): boolean {
 
 export function stopPipelineService(): boolean {
   return native?.stop() ?? false;
+}
+
+export function stopRecordingService(): boolean {
+  return native?.stopRecordingService() ?? false;
 }
 
 /** Returns an unsubscribe function, so callers need no opinion about whether the

@@ -76,3 +76,24 @@ export function parseSyncedTagNames(raw: unknown): string[] {
     .filter((n) => n.length > 0)
     .sort();
 }
+
+/**
+ * v0.31: queues a shared voice note for the pipeline, once its audio is in place.
+ *
+ * The drain creates the capture unqueued and runs this only after the attachment row
+ * exists. Created already queued, the capture sat in the queue for the length of the
+ * file move with no attachment, and a pipeline pass running then (the app launched by
+ * "Open in Tesseract" starts one while the drain is still going) failed it for good as
+ * "no longer on this device" (phone, 2026-09-28: one of two voice notes shared at once).
+ * A transaction would not close that gap: op-sqlite has one connection, and the
+ * pipeline's reads on it see uncommitted rows.
+ *
+ * Idempotent for a drain killed at any line: it only queues a memo nothing has queued
+ * or transcribed yet, so a re-run after the pipeline has started (or finished, or
+ * failed) changes nothing.
+ *
+ * Parameters: stage, id.
+ */
+export const QUEUE_SHARED_CAPTURE_SQL =
+  'UPDATE objects SET pending_pipeline = ? ' +
+  'WHERE id = ? AND pending_pipeline IS NULL AND content IS NULL AND deleted_at IS NULL';

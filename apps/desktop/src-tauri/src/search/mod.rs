@@ -12,7 +12,7 @@ use crate::models::TesseractObject;
 use crate::vault::AppState;
 use filter::FilterSpec;
 use rusqlite::types::Value;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
@@ -113,6 +113,68 @@ const HISTORY_LIMIT: i64 = 20;
 /// here degrades semantic recall; it cannot make a literal search return nothing.
 const VECTOR_MAX_DISTANCE: f32 = 0.55;
 
+/// v0.31.1: **a query that means nothing gets no semantic results.**
+///
+/// `VECTOR_MAX_DISTANCE` is per result, and on its own it let gibberish through:
+/// "qwxzvbnm" returned 21 results on the 2026-09-28 test Vault. A few near-empty
+/// Objects (a bookmark that is only a title, "Goal Setting and Discipline", "BBC -
+/// Home") sit close to *every* query, so a contentless query's nearest neighbours land
+/// at 0.41–0.55, inside the ceiling and closer than some genuine matches (0.49).
+///
+/// No distance ceiling separates those two, so this compares against a contentless
+/// query instead: the query prefix alone, embedded beside every search. A document
+/// that is just as close to the empty query is close because it is generic, not
+/// because it matches. The vector half is kept only when its best result is at least
+/// this much nearer the query than the empty query is to that same result.
+///
+/// Swept 2026-09-29 (`docs/records/KNOWN_ISSUES.md` § v0.31.1 search row) on the
+/// TesseractTest Vault (192 embedded Objects) and a copy of the author's own (63),
+/// 15 queries with a known answer and 9 gibberish or off-topic ones:
+///
+/// ```text
+/// best result's margin over the empty query
+///   queries with a real match   0.105 … 0.364   (except "kids superhero tv show", 0.035)
+///   loose paraphrases           0.070 … 0.119   ("Funding to study abroad" → DAAD 0.079,
+///                                                 "plans for the tech meetup" 0.087)
+///   gibberish / off-topic       ≤ 0.058          ("qwxzvbnm" 0.058, "zxqv plorp" 0.050)
+/// ```
+///
+/// **0.065, and the gap is narrow.** The first cut, 0.08, was set before the paraphrases
+/// were measured and lost "Funding to study abroad" (the phone run found it empty the
+/// same afternoon). Between 0.058 and 0.070 there is nothing else to aim at. If either
+/// side moves, a second signal was seen in the same sweep: gibberish's top five margins
+/// are flat (0.058 → 0.026) where a real match stands out (0.079 → −0.099), but a query
+/// matching a whole cluster is flat too (the tech meetup, 0.087 → 0.060), so it is not
+/// a rule on its own. The one real query lost at 0.065 matched only "Power Rangers
+/// Jungle Fury" at 0.536. Keyword and tag matches are untouched, as with the ceiling.
+const NULL_QUERY_MARGIN: f32 = 0.065;
+
+/// Whether any retrieved Object is nearer the query than the empty query by at least
+/// `margin`. Pure, beside `apply_distance_ceiling`, for the same reason: a policy
+/// that can reject everything must be testable without a model.
+fn query_has_signal(scored: &[(String, f32)], null_dist: &HashMap<String, f32>, margin: f32) -> bool {
+    scored
+        .iter()
+        .any(|(id, d)| null_dist.get(id).is_some_and(|d0| d - d0 <= -margin))
+}
+
+/// Every live Object's distance to the empty query, for `query_has_signal`. A full
+/// scan like `vector_search` itself; the pool is filtered in Rust (see there for why
+/// no predicate goes on a vec0 distance).
+fn null_query_distances(conn: &Connection, null_json: &str) -> Result<HashMap<String, f32>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT o.id, vec_distance_cosine(e.embedding, ?1) \
+             FROM object_embeddings_text e JOIN objects o ON o.id = e.object_id \
+             WHERE o.deleted_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![null_json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)? as f32)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<HashMap<_, _>>>().map_err(|e| e.to_string())
+}
+
 /// Dev-only override for `VECTOR_MAX_DISTANCE`, so the value can be swept across a
 /// dozen queries in one session without a recompile per step.
 ///
@@ -140,14 +202,41 @@ pub struct SearchResults {
     pub vector_used: bool,
 }
 
+/// v0.31.7: the shortest word that gets a prefix wildcard in the keyword half.
+const FTS_PREFIX_MIN_CHARS: usize = 3;
+
 /// FTS5 query syntax injection guard (§7 risk item): wrap every whitespace-split
 /// token as its own quoted string literal (doubling embedded quotes). Adjacent
 /// quoted literals default to implicit AND in FTS5 (D3/D6's "F1" + "Ferrari"
 /// behavior), and wrapping neutralizes special characters (`-`, `:`, `NEAR`, `*`)
 /// a raw token could otherwise be interpreted as.
+///
+/// v0.31.7: **and a prefix wildcard after the closing quote** (`"meet"*`), so `meet`
+/// finds `meeting`, as the phone's own keyword search has since v0.25
+/// (`ftsMatchQuery`). Semantic "meet" found nothing while the phone's keyword mode
+/// found two notes (2026-09-29): the vector half had nothing for a lone word, and this
+/// half matched whole words only. The `*` sits outside the quotes, so it is FTS5's
+/// prefix syntax, never anything the user typed. It is added only when the token's
+/// **last** run of letters/digits has `FTS_PREFIX_MIN_CHARS` or more, because the
+/// tokenizer splits a quoted token at punctuation and the wildcard lands on its last
+/// piece: `"c++"*` would be `c*` and `"ferrari's"*` would be `s*`.
 fn sanitize_fts_query(q: &str) -> String {
     q.split_whitespace()
-        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .map(|tok| {
+            let quoted = format!("\"{}\"", tok.replace('"', "\"\""));
+            // Trailing punctuation ("notes,") is dropped by the tokenizer, so it
+            // doesn't move the wildcard; measure the run before it.
+            let last_run = tok
+                .trim_end_matches(|c: char| !c.is_alphanumeric())
+                .split(|c: char| !c.is_alphanumeric())
+                .next_back()
+                .map_or(0, |run| run.chars().count());
+            if last_run >= FTS_PREFIX_MIN_CHARS {
+                format!("{quoted}*")
+            } else {
+                quoted
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -212,13 +301,23 @@ fn escape_like(tok: &str) -> String {
 /// already this codebase's mechanism for "another system also thinks these are
 /// relevant" and costs no schema.
 ///
-/// A token matches a tag name as a **prefix** (`hacker` finds `hackerhut`), which the
-/// FTS half deliberately does not do for body text — a tag vocabulary is small,
-/// hand-made and hyphenated, so a prefix there is a hit rather than noise. Shorter
-/// tag names rank first: they are the closest thing to what was typed.
+/// A one-word query matches a tag name as a **prefix** (`hacker` finds `hackerhut`,
+/// `app` finds `app ideas`): that is Ctrl+K type-ahead, and a tag vocabulary is small,
+/// hand-made and hyphenated, so a prefix there is a hit rather than noise. Shorter tag
+/// names rank first: they are the closest thing to what was typed.
+///
+/// v0.31.7: a query of **several words** is a sentence, and "any word is a prefix of the
+/// tag" turned it into noise: "mobile app tags and folders" ranked study PDFs 3rd–8th
+/// because "and" matched `android-integration` and "app" matched `app ideas`. So with two
+/// or more words a tag matches only when **every word of the tag** starts with one of the
+/// query's words (`machine learning notes` → `machine-learning`), stopwords and one-letter
+/// words don't count, and `app` alone no longer pulls in `app ideas`.
 fn tag_search(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<String>, String> {
     if tokens.is_empty() {
         return Ok(Vec::new());
+    }
+    if tokens.len() > 1 {
+        return tag_search_sentence(conn, tokens, limit);
     }
     let clauses = tokens
         .iter()
@@ -243,6 +342,78 @@ fn tag_search(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<St
         .query_map(params_from_iter(all_params.iter()), |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// v0.31.7: words too common to say which tag was meant. Only consulted for queries of
+/// several words; a one-word query is taken as typed.
+const TAG_STOPWORDS: &[&str] = &[
+    "a", "an", "and", "the", "of", "for", "to", "in", "on", "at", "by", "with", "from", "about",
+    "into", "or", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these",
+    "those", "what", "which", "who", "why", "how", "when", "where", "my", "me", "i", "you",
+    "your", "our", "we", "not", "no", "but", "so", "if", "than", "then", "them", "they", "their",
+    "there", "all", "any", "some", "more", "most", "very", "just", "also", "only", "can", "will",
+    "do", "does", "did", "has", "have", "had", "as", "up", "out", "via", "per",
+];
+
+/// The words of a query or a tag name: lowercased runs of letters and digits.
+fn words_of(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// v0.31.7: `tag_search` for a query of several words. A tag matches when every word of
+/// its name starts with one of the query's meaningful words (see `tag_search`).
+fn tag_search_sentence(conn: &Connection, tokens: &[String], limit: i64) -> Result<Vec<String>, String> {
+    let mut query_words: Vec<String> = tokens
+        .iter()
+        .flat_map(|t| words_of(t))
+        .filter(|w| w.chars().count() >= 2 && !TAG_STOPWORDS.contains(&w.as_str()))
+        .collect();
+    query_words.sort();
+    query_words.dedup();
+    if query_words.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Candidates: tags containing any query word anywhere; coverage is decided below.
+    let clauses = query_words
+        .iter()
+        .map(|_| "t.name LIKE ? ESCAPE '\\'")
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let sql = format!(
+        "SELECT o.id, t.name, o.modified_at FROM objects o \
+         JOIN object_tags ot ON ot.object_id = o.id \
+         JOIN tags t ON t.id = ot.tag_id \
+         WHERE o.deleted_at IS NULL AND ({clauses})"
+    );
+    let bind: Vec<Value> = query_words.iter().map(|w| Value::from(format!("%{}%", escape_like(w)))).collect();
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(bind.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+
+    // Per Object: the shortest covered tag name (closest match), then newest.
+    let mut best: HashMap<String, (usize, i64)> = HashMap::new();
+    for (id, name, modified_at) in rows {
+        let tag_words = words_of(&name);
+        let covered = !tag_words.is_empty()
+            && tag_words.iter().all(|w| query_words.iter().any(|q| w.starts_with(q.as_str())));
+        if !covered {
+            continue;
+        }
+        let len = name.chars().count();
+        let entry = best.entry(id).or_insert((len, modified_at));
+        entry.0 = entry.0.min(len);
+    }
+    let mut ranked: Vec<(String, usize, i64)> = best.into_iter().map(|(id, (len, m))| (id, len, m)).collect();
+    ranked.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
+    Ok(ranked.into_iter().take(limit.max(0) as usize).map(|(id, _, _)| id).collect())
 }
 
 fn keyword_search(conn: &Connection, sanitized: &str, limit: i64) -> Result<Vec<String>, String> {
@@ -311,6 +482,7 @@ fn vector_search(
 /// not relate the query to that document.
 #[cfg(debug_assertions)]
 fn debug_label_distances(conn: &Connection, scored: &[(String, f32)], take: usize) -> Vec<String> {
+    use rusqlite::OptionalExtension;
     scored
         .iter()
         .take(take)
@@ -466,20 +638,27 @@ pub(crate) async fn run_search_core(
         let embedded = {
             let g = state.embedder.lock().await;
             match g.as_ref() {
-                Some(emb) => emb.embed_query(trimmed).await,
+                // v0.31.1: the empty query rides in the same request (`NULL_QUERY_MARGIN`).
+                Some(emb) => emb.embed_query_and_null(trimmed).await,
                 None => Err("embedder gone".to_string()),
             }
         };
-        if let Ok(mut qvec) = embedded {
+        if let Ok((mut qvec, mut nullvec)) = embedded {
             normalize(&mut qvec);
+            normalize(&mut nullvec);
             let json = serde_json::to_string(&qvec).map_err(|e| e.to_string())?;
+            let null_json = serde_json::to_string(&nullvec).map_err(|e| e.to_string())?;
             let max_distance = vector_max_distance();
-            let scored = {
+            let (scored, null_dist) = {
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
-                vector_search(conn, &json, POOL_SIZE)?
+                (vector_search(conn, &json, POOL_SIZE)?, null_query_distances(conn, &null_json)?)
             };
-            vector_ids = apply_distance_ceiling(&scored, max_distance);
+            vector_ids = if query_has_signal(&scored, &null_dist, NULL_QUERY_MARGIN) {
+                apply_distance_ceiling(&scored, max_distance)
+            } else {
+                Vec::new()
+            };
             // Dev-build tuning aid: a sweep needs to see where this vault's real
             // query↔document distances actually fall, and there is no other way to
             // read them — the command returns Objects, not scores. Logged BEFORE the
@@ -491,8 +670,12 @@ pub(crate) async fn run_search_core(
                 // tuning aid must not shape the production path's locking.
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
+                let best_margin = scored
+                    .iter()
+                    .filter_map(|(id, d)| null_dist.get(id).map(|d0| d0 - d))
+                    .fold(f32::MIN, f32::max);
                 eprintln!(
-                    "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance}\n  {}",
+                    "[search] q={trimmed:?} retrieved={} kept={} max_distance={max_distance} best_margin={best_margin:.3} (need {NULL_QUERY_MARGIN})\n  {}",
                     scored.len(),
                     vector_ids.len(),
                     debug_label_distances(conn, &scored, 10).join("\n  ")
@@ -607,22 +790,19 @@ pub fn list_timeline(
 
 // --- Search History (CONTEXT.md) ---
 
-/// Logs a query on explicit submit (Enter → board), not per keystroke. Skips a
-/// back-to-back duplicate of the most recent entry rather than re-inserting it.
+/// Logs a query on explicit submit (Enter → board), not per keystroke.
+///
+/// v0.31.1: a query already in the history moves to the top instead of adding a second
+/// row (compared case-insensitively). Only a back-to-back repeat used to be skipped, so
+/// a Vault's Recent searches read "hackerhut" six times out of twenty rows.
 pub(crate) fn add_search_history_core(conn: &Connection, query: &str) -> Result<(), String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
 
-    let last: Option<String> = conn
-        .query_row("SELECT query FROM search_history ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
-        .optional()
+    conn.execute("DELETE FROM search_history WHERE lower(query) = lower(?1)", [trimmed])
         .map_err(|e| e.to_string())?;
-    if last.as_deref() == Some(trimmed) {
-        return Ok(());
-    }
-
     conn.execute(
         "INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, ?3)",
         params![Uuid::now_v7().to_string(), trimmed, crate::commands::objects::now_ms()],
@@ -649,8 +829,18 @@ pub fn add_search_history(state: State<AppState>, query: String) -> Result<(), S
 pub fn list_search_history(state: State<AppState>) -> Result<Vec<String>, String> {
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
+    list_search_history_core(conn)
+}
+
+/// Newest first, one row per query (v0.31.1): history written before the move-to-top
+/// rule can still hold repeats, and those collapse to their newest use here.
+pub(crate) fn list_search_history_core(conn: &Connection) -> Result<Vec<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT query FROM search_history ORDER BY created_at DESC LIMIT ?1")
+        .prepare(
+            "SELECT query FROM search_history h WHERE created_at = \
+               (SELECT MAX(created_at) FROM search_history d WHERE lower(d.query) = lower(h.query)) \
+             GROUP BY lower(query) ORDER BY created_at DESC LIMIT ?1",
+        )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![HISTORY_LIMIT], |r| r.get::<_, String>(0))
@@ -667,11 +857,57 @@ mod tests {
     fn v0_9_sanitize_neutralizes_fts_syntax() {
         // Injection guard (§7 risk item): special chars land inside a quoted
         // literal, not raw FTS syntax.
-        assert_eq!(sanitize_fts_query("ferrari"), "\"ferrari\"");
-        assert_eq!(sanitize_fts_query("ferrari f1"), "\"ferrari\" \"f1\"");
+        // (v0.31.7 added the prefix `*` after the closing quote of longer words.)
+        assert_eq!(sanitize_fts_query("ferrari"), "\"ferrari\"*");
+        assert_eq!(sanitize_fts_query("ferrari f1"), "\"ferrari\"* \"f1\"");
         assert_eq!(sanitize_fts_query("NEAR(a b)"), "\"NEAR(a\" \"b)\"");
-        assert_eq!(sanitize_fts_query("say \"hi\""), "\"say\" \"\"\"hi\"\"\"");
+        assert_eq!(sanitize_fts_query("say \"hi\""), "\"say\"* \"\"\"hi\"\"\"");
         assert_eq!(sanitize_fts_query(""), "");
+    }
+
+    /// v0.31.7: a word of three or more letters matches as a prefix, as on the phone;
+    /// the wildcard follows the tokenizer, so punctuation inside a token can't turn it
+    /// into a one-letter prefix that matches half the Vault.
+    #[test]
+    fn v0_31_7_keyword_words_match_as_prefixes() {
+        assert_eq!(sanitize_fts_query("meet"), "\"meet\"*");
+        assert_eq!(sanitize_fts_query("notes,"), "\"notes,\"*", "trailing punctuation doesn't move it");
+        assert_eq!(sanitize_fts_query("ai"), "\"ai\"", "too short for a prefix");
+        assert_eq!(sanitize_fts_query("c++"), "\"c++\"", "would be c*");
+        assert_eq!(sanitize_fts_query("ferrari's"), "\"ferrari's\"", "would be s*");
+
+        let v = TestVault::new();
+        let meeting = make_note(&v.conn, "Standup", "the weekly meeting moved to Thursday");
+        let other = make_note(&v.conn, "Groceries", "milk and eggs");
+        for id in [&meeting, &other] {
+            crate::jobs::enqueue_embed(&v.conn, id).unwrap(); // writes content_text for FTS
+        }
+        let hits = keyword_search(&v.conn, &sanitize_fts_query("meet"), 10).unwrap();
+        assert_eq!(hits, vec![meeting], "`meet` finds `meeting`");
+    }
+
+    /// v0.31.7: a sentence no longer pulls in every tag one of its words begins; a tag
+    /// matches when all of its own words are in the query. One word stays type-ahead.
+    #[test]
+    fn v0_31_7_a_sentence_matches_whole_tags_only() {
+        let v = TestVault::new();
+        let mut tagged = HashMap::new();
+        for (tid, name) in [("t1", "app ideas"), ("t2", "android-integration"), ("t3", "mobile"), ("t4", "mobile-app")] {
+            let id = make_object(&v.conn, "note", name);
+            v.conn.execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name]).unwrap();
+            v.conn.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, ?2)", params![id, tid]).unwrap();
+            tagged.insert(name, id);
+        }
+
+        let hits = tag_search(&v.conn, &query_tokens("mobile app tags and folders"), 10).unwrap();
+        assert_eq!(hits, vec![tagged["mobile"].clone(), tagged["mobile-app"].clone()], "shortest covered tag first");
+
+        let hits = tag_search(&v.conn, &query_tokens("ideas for the app"), 10).unwrap();
+        assert_eq!(hits, vec![tagged["app ideas"].clone()], "all of a tag's words, in any order");
+
+        let one = tag_search(&v.conn, &query_tokens("app"), 10).unwrap();
+        assert!(one.contains(&tagged["app ideas"]), "one word is still a prefix search");
+        assert!(tag_search(&v.conn, &query_tokens("and the of"), 10).unwrap().is_empty(), "stopwords alone match nothing");
     }
 
     #[test]
@@ -881,6 +1117,49 @@ mod tests {
         assert_eq!(fused, vec![id], "the keyword half still answers");
     }
 
+    #[test]
+    fn v0_31_1_a_query_no_nearer_than_the_empty_query_has_no_signal() {
+        // "qwxzvbnm" on the 2026-09-28 Vault: its nearest Object (a title-only
+        // bookmark) was 0.410 away, but only 0.042 nearer than to the empty query.
+        let scored = vec![("goal-setting".to_string(), 0.410_f32), ("bbc".to_string(), 0.474)];
+        let null: HashMap<String, f32> =
+            [("goal-setting".to_string(), 0.452_f32), ("bbc".to_string(), 0.49)].into();
+        assert!(!query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // "mobile app tags and folders": 0.288, and 0.297 nearer than the empty query.
+        let scored = vec![("tags-screen".to_string(), 0.288_f32)];
+        let null: HashMap<String, f32> = [("tags-screen".to_string(), 0.585_f32)].into();
+        assert!(query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // "Funding to study abroad": a loose paraphrase of the DAAD note, 0.490 away and
+        // 0.079 nearer than the empty query. The first margin (0.08) lost it.
+        let scored = vec![("daad".to_string(), 0.490_f32)];
+        let null: HashMap<String, f32> = [("daad".to_string(), 0.569_f32)].into();
+        assert!(query_has_signal(&scored, &null, NULL_QUERY_MARGIN));
+
+        // An Object missing from the null map can't vouch for the query.
+        assert!(!query_has_signal(&scored, &HashMap::new(), NULL_QUERY_MARGIN));
+    }
+
+    #[test]
+    fn v0_31_1_null_query_distances_cover_every_live_embedded_object() {
+        let v = TestVault::new();
+        let a = make_note(&v.conn, "A", "a");
+        let b = make_note(&v.conn, "B", "b");
+        let gone = make_note(&v.conn, "Gone", "gone");
+        seed_embedding(&v.conn, &a, &embedding_vec(&[(0, 1.0)]));
+        seed_embedding(&v.conn, &b, &embedding_vec(&[(1, 1.0)]));
+        seed_embedding(&v.conn, &gone, &embedding_vec(&[(0, 1.0)]));
+        v.conn
+            .execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone])
+            .unwrap();
+
+        let d = null_query_distances(&v.conn, &query_json(&[(0, 1.0)])).unwrap();
+        assert_eq!(d.len(), 2, "trashed Objects are not candidates");
+        assert!(d[&a] < 0.01, "same direction is distance 0, got {}", d[&a]);
+        assert!((d[&b] - 1.0).abs() < 0.01, "orthogonal is distance 1, got {}", d[&b]);
+    }
+
     // --- v0.25: the three decisions `GET /search` makes (ADR-0037) ---
 
     /// D6 is a refusal, not a warning, and it is stated one way round only. Getting
@@ -990,5 +1269,34 @@ mod tests {
         }
         let count: i64 = v.conn.query_row("SELECT COUNT(*) FROM search_history", [], |r| r.get(0)).unwrap();
         assert_eq!(count, HISTORY_LIMIT, "search history should be capped at HISTORY_LIMIT");
+    }
+
+    /// v0.31.1: a repeated query moves to the top instead of adding a row, whatever sat
+    /// in between and whatever the case.
+    #[test]
+    fn v0_31_1_a_repeated_search_moves_to_the_top() {
+        let v = TestVault::new();
+        for q in ["hackerhut", "application", "HackerHut", "app"] {
+            add_search_history_core(&v.conn, q).unwrap();
+        }
+        let rows: i64 = v.conn.query_row("SELECT COUNT(*) FROM search_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 3, "the repeat replaced its older row rather than adding one");
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["app", "HackerHut", "application"]);
+    }
+
+    /// v0.31.1: history written before that rule can still hold repeats; the list shows
+    /// each query once, at its newest use.
+    #[test]
+    fn v0_31_1_the_history_list_collapses_old_repeats() {
+        let v = TestVault::new();
+        for (i, q) in ["hackerhut", "tauri", "hackerhut", "hackerhut", "tauri"].iter().enumerate() {
+            v.conn
+                .execute(
+                    "INSERT INTO search_history (id, query, created_at) VALUES (?1, ?2, ?3)",
+                    params![format!("h{i}"), q, 1000 + i as i64],
+                )
+                .unwrap();
+        }
+        assert_eq!(list_search_history_core(&v.conn).unwrap(), vec!["tauri", "hackerhut"]);
     }
 }

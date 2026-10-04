@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import type { TesseractObject } from "@tesseract/shared";
 import { useQuickSearch } from "../lib/queries";
-import { summarize } from "../lib/tiptap";
+import { titleFor } from "../lib/objectTitle";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Command,
@@ -12,12 +12,6 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import TypeIcon from "./TypeIcon";
-
-function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
-  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  return o.title || o.aiTitle || o.type.replace("_", " ");
-}
 
 // D11: Ctrl+K / rail icon entry point. Live dropdown = quick_search (FTS-only,
 // D10) — the "Search for…" item (always first ⇒ Enter) hands off to the

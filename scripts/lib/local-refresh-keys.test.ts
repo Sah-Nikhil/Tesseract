@@ -1,0 +1,39 @@
+// v0.31.17: every list a tab screen reads from the phone's database is refreshed after a
+// sync run and on tab focus (`apps/mobile/src/lib/local-refresh.ts`), unless it polls.
+// Before, nothing refreshed Timeline, Notes or Browse while the app ran (2026-10-02 phone
+// run). This reads the tab screens' query keys, so a new list added without joining
+// `LOCAL_LIST_QUERY_KEYS` fails here instead of on a phone.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
+
+import { LOCAL_LIST_QUERY_KEYS } from "../../apps/mobile/src/lib/local-refresh";
+
+const TABS = join(import.meta.dir, "../../apps/mobile/src/app/(tabs)");
+const SCREENS = ["timeline.tsx", "notes.tsx", "browse.tsx", "search.tsx"];
+
+/** The first element of each query key a screen spells out: `queryKey: ['…'`, or a
+ *  `…_QUERY_KEY = ['…'` constant (Notes). */
+function keyHeads(file: string): string[] {
+  const src = readFileSync(join(TABS, file), "utf8");
+  return [...src.matchAll(/(?:queryKey:|_QUERY_KEY\s*=)\s*\[\s*'([^']+)'/g)].map((m) => m[1]);
+}
+
+describe("v0_31_17 the tab screens' lists refresh", () => {
+  const refreshed = new Set(LOCAL_LIST_QUERY_KEYS.map((k) => k[0]));
+
+  for (const file of SCREENS) {
+    test(`v0_31_17 every list in ${file} is refreshed`, () => {
+      const heads = keyHeads(file);
+      expect(heads.length).toBeGreaterThan(0);
+      expect(heads.filter((h) => !refreshed.has(h))).toEqual([]);
+    });
+  }
+
+  test("v0_31_17 the tab navigator refreshes after a sync run and on focus", () => {
+    const layout = readFileSync(join(TABS, "_layout.tsx"), "utf8");
+    expect(layout).toMatch(/useRefreshAfterSync\(\)/);
+    expect(layout).toMatch(/screenListeners=\{\{\s*focus:\s*\(\)\s*=>\s*refreshLocalLists\(qc\)/);
+  });
+});

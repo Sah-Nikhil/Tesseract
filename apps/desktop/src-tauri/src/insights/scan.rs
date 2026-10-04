@@ -255,6 +255,17 @@ fn detect_collection_tags(ctx: &InsightScanCtx) -> rusqlite::Result<usize> {
         if ctx.insert_insight("collection_tag", &payload, &key)? {
             inserted += 1;
         }
+        // v0.31.1: the card for the current set replaces the Collection's older pending
+        // cards. A Collection that gained a member produced a new key and a second card
+        // beside the first (Rust Exploration showed twice, 4 items and 3), breaking "one
+        // card per Collection". Only when this set's card is pending: a set the user
+        // dismissed or approved inserts nothing, and the older card is then kept.
+        ctx.conn.execute(
+            "DELETE FROM insights WHERE kind = 'collection_tag' AND status = 'pending' \
+             AND dedupe_key != ?1 AND dedupe_key LIKE ?2 \
+             AND EXISTS (SELECT 1 FROM insights WHERE dedupe_key = ?1 AND status = 'pending')",
+            params![key, format!("collection_tag:{cid}:%")],
+        )?;
     }
     Ok(inserted)
 }
@@ -443,6 +454,63 @@ mod tests {
         assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 0);
     }
 
+    /// v0.31.1: when Sync files another Object into a Collection that already has a
+    /// pending card, the new card replaces it — still one card per Collection.
+    #[test]
+    fn v0_31_1_a_grown_collection_keeps_one_pending_card() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Rust Exploration', 'sync', 0)", [])
+            .unwrap();
+        let file = |title: &str| {
+            let id = make_object(&v.conn, "note", title);
+            v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&id]).unwrap();
+            id
+        };
+        file("A");
+        file("B");
+        file("C");
+        assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 1);
+        file("D");
+        assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 1, "a card for the new set");
+
+        let pending: Vec<String> = v
+            .conn
+            .prepare("SELECT payload FROM insights WHERE kind = 'collection_tag' AND status = 'pending'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(pending.len(), 1, "the older card is gone");
+        let payload: serde_json::Value = serde_json::from_str(&pending[0]).unwrap();
+        assert_eq!(payload["objectIds"].as_array().unwrap().len(), 4, "the survivor names all four");
+    }
+
+    /// v0.31.1: a set the user already dismissed inserts nothing, so the Collection's
+    /// other pending card is left alone rather than deleted with nothing in its place.
+    #[test]
+    fn v0_31_1_a_dismissed_set_does_not_delete_the_pending_card() {
+        let v = TestVault::new();
+        v.conn
+            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES ('c1', 'Takyon', 'sync', 0)", [])
+            .unwrap();
+        let id = make_object(&v.conn, "note", "A");
+        v.conn.execute("UPDATE objects SET primary_collection_id = 'c1' WHERE id = ?1", [&id]).unwrap();
+        let key = format!("collection_tag:c1:{}", digest(&[id.clone()]));
+        v.conn
+            .execute(
+                "INSERT INTO insights (id, kind, payload, dedupe_key, status, created_at) VALUES \
+                 ('seen', 'collection_tag', '{}', ?1, 'dismissed', 0), \
+                 ('older', 'collection_tag', '{}', 'collection_tag:c1:older', 'pending', 0)",
+                [&key],
+            )
+            .unwrap();
+        assert_eq!(detect_collection_tags(&InsightScanCtx::new(&v.conn)).unwrap(), 0);
+        let older: i64 = v.conn.query_row("SELECT COUNT(*) FROM insights WHERE id = 'older'", [], |r| r.get(0)).unwrap();
+        assert_eq!(older, 1);
+    }
+
     /// An Object already carrying the tag, or one carrying an opt-out for it, is not a
     /// candidate — otherwise a dismissed card would come straight back.
     #[test]
@@ -490,6 +558,15 @@ mod tests {
             digest(&["ab".to_string(), "c".to_string()]),
             digest(&["a".to_string(), "bc".to_string()])
         );
+    }
+
+    #[test]
+    fn v0_31_1_the_digest_value_never_changes() {
+        // KNOWN_ISSUES § v0.20.6: every dismissed card's `dedupe_key` is this digest.
+        // A different value for the same ids — a reimplementation, a switch to
+        // `DefaultHasher` — would reopen every card the user ever dismissed. The value
+        // is FNV-1a 64 of "one,two,", computed outside Rust (a BigInt script).
+        assert_eq!(digest(&["one".to_string(), "two".to_string()]), "374ad68ed495e483");
     }
 
     #[test]

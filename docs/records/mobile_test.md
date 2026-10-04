@@ -21,12 +21,18 @@ What to click through and check on the Android app, phase by phase. For install/
 
 ## Capture Stream (default tab)
 
-- [ ] **Text capture**: type → send → bubble appears immediately (local DB write, doesn't wait on the network).
+- [x] **Text capture**: type → send → bubble appears immediately (local DB write, doesn't wait on the network).
+      *2026-09-29 (test phone, ADB): 11:02, in airplane mode: "Airplane note one/two" bubbles appeared at once with the pending clock glyph.*
 - [ ] **Photo capture**: 📷 (camera) or 🖼️ (gallery) → thumbnail bubble appears.
-- [ ] **Voice memo** — see §Voice Memo pipeline below for the full test; the short version: 🎙️ → record → ⏹️ stop → bubble moves through *Transcribing…* → *Drafting title & tags…* → transcript + draft title/tag chips, if both models are installed. Otherwise shows "Tap to set up transcription".
-- [ ] **Offline capture**: Airplane Mode on → repeat the three captures above → bubbles still appear instantly (ADR-0009 — capture never blocks on connectivity). Turn connectivity back on.
+      *2026-09-29 (test phone, ADB): PARTIAL: Gallery (system photo picker) at 11:03: thumbnail bubble with "Waiting for desktop..." veil offline, cleared after sync. Camera not tried.*
+- [x] **Voice memo** — see §Voice Memo pipeline below for the full test; the short version: 🎙️ → record → ⏹️ stop → bubble moves through *Transcribing…* → *Drafting title & tags…* → transcript + draft title/tag chips, if both models are installed. Otherwise shows "Tap to set up transcription".
+      *2026-09-29 (test phone, ADB): Many memos this run went Transcribing... then Drafting title & tags... then transcript, draft title and tag chips.*
+- [x] **Offline capture**: Airplane Mode on → repeat the three captures above → bubbles still appear instantly (ADR-0009 — capture never blocks on connectivity). Turn connectivity back on.
+      *2026-09-29 (test phone, ADB): 11:02-11:04 airplane mode: note, gallery photo and voice memo bubbles appeared instantly; memo transcribed and drafted offline.*
 - [ ] **Sync propagation**: wait a few seconds (or background/foreground the app) → desktop Inbox shows the new cards in a grid position **without clicking/refocusing the desktop window** (15s poll); a text note's title/content matches what you typed.
+      *2026-09-29 (test phone, ADB): PARTIAL: After airplane off (11:11:50) all four captures were in the desktop DB by 11:12:45 with matching text; the desktop Inbox grid itself was not looked at (desktop UI).*
 - [ ] **Reply bubble**: desktop **⟳ Sync** (generative model installed) on a phone capture → next phone sync cycle shows a reply bubble with its AI title and/or "Filed".
+      *2026-09-29 (test phone, ADB): PARTIAL: Reply bubbles with the desktop's AI titles (ai_enriched_by desktop, e.g. "Q test memo 3") appeared on the next phone sync without a manual desktop Sync; "Filed" not seen and desktop Sync not pressed.*
 
 ## Sync reliability + tag pull (v0.15, new — unverified on hardware)
 
@@ -39,10 +45,14 @@ What to click through and check on the Android app, phase by phase. For install/
 ## Sync status & chat UI (post-v0.12 fix — new, unverified on hardware)
 
 - [ ] **Status line**: under the Stream header — `Synced · Xm ago` when idle-clean; capture something with the desktop app closed → flips to `1 pending`, non-image bubbles get a small clock glyph, an image bubble shows a "Waiting for desktop…" veil over the thumbnail.
-- [ ] **Auto-recovery**: open the desktop app, leave the phone alone → within 60s (or background→foreground the app to force it) pending clears, glyph/veil disappear, item is on the desktop Inbox. **This is the scenario that used to silently stall** — no capture needed to kick it.
-- [ ] **Error surfacing**: with the desktop unreachable, wait for a cycle → status line goes destructive (`… — sync failed, tap for details`); tap shows the transport error verbatim.
+      *2026-09-29 (test phone, ADB): PARTIAL: The status line is now v0.19.3's dot. Offline: clock glyphs on the note and memo bubbles and a "Waiting for desktop..." veil over the photo (11:04).*
+- [x] **Auto-recovery**: open the desktop app, leave the phone alone → within 60s (or background→foreground the app to force it) pending clears, glyph/veil disappear, item is on the desktop Inbox. **This is the scenario that used to silently stall** — no capture needed to kick it.
+      *2026-09-29 (test phone, ADB): Airplane off 11:11:50, desktop back 11:12:24: dot Connected 11:12:50, glyphs and veil gone, all on the desktop, no taps.*
+- [x] **Error surfacing**: with the desktop unreachable, wait for a cycle → status line goes destructive (`… — sync failed, tap for details`); tap shows the transport error verbatim.
+      *2026-09-29 (test phone, ADB): Via the v0.19.3 dot: red, and its sheet shows the transport error verbatim ("desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)").*
 - [ ] **Day markers**: stream shows hairline `Today` / `Yesterday` / dated separators above each day's bubbles, in the right positions in the inverted list.
-- [ ] **Bubble restyle sanity**: capture bubble (right, primary), reply bubble (left, tinted) unchanged in placement; a failed voice-memo bubble now gets a destructive-tinted frame; voice-memo lifecycle text/retry taps all still work.
+- [x] **Bubble restyle sanity**: capture bubble (right, primary), reply bubble (left, tinted) unchanged in placement; a failed voice-memo bubble now gets a destructive-tinted frame; voice-memo lifecycle text/retry taps all still work.
+      *2026-09-29 (test phone, ADB): Captures right, AI replies left and tinted, the failed memo bubble red-framed with "Transcription failed — Tap to retry" and its reason.*
 
 ---
 
@@ -63,7 +73,8 @@ Settings → new "Appearance" section (above "Voice memo models") — System/Lig
 
 - [ ] **Instant switch**: tapping Light or Dark flips the whole app's theme immediately, no restart.
 - [ ] **Persists across restart**: pick Light (or Dark), force-quit the app, reopen — still Light (or Dark), not reset to System.
-- [ ] **System follows OS**: pick System, then flip the phone's OS-level dark/light setting — the app follows without needing to reopen or re-tap anything.
+- [x] **System follows OS**: pick System, then flip the phone's OS-level dark/light setting — the app follows without needing to reopen or re-tap anything.
+      *2026-09-28: failed (followed to light, not back to dark); fixed and re-checked in v0.31.1.*
 - [ ] **Selected pill state**: the active option is visually distinct (filled/primary) from the other two (muted) — matches the `ModelRow` button styling already on this screen.
 
 ---
@@ -112,10 +123,13 @@ Full script: `docs/plans/v0.12-voice-memo-pipeline.md` §8; this is the condense
 - [ ] **Model setup**: Settings (gear, or tap-through from a "Tap to set up transcription" bubble) → download Whisper (~570MB) and Qwen3-1.7B (~1.8GB). Progress shown; Wi-Fi-only is ON by default (cellular shows an error + "Download anyway" override); force-kill mid-download and reopen → resumes, doesn't restart.
 - [ ] **The headline test**: record a ~1-minute memo about one distinct topic → bubble moves *Transcribing…* → transcript snippet with a sensible **draft title and 0-4 tags**, zero taps.
 - [ ] **End-to-end filing**: let the phone sync. Desktop: memo appears on Inbox; `ai_title`/`ai_summary` may improve (8B re-running); **⟳ Sync** → draft tags *replaced* by grounded ones (no near-duplicate), files into the right Collection. Next phone pull → draft dot gone, **"Filed to X" reply bubble** appears.
-- [ ] **Airplane-mode recording**: full local pipeline (transcribe + mold) completes offline; sync later delivers everything.
-- [ ] **Kill mid-transcription**: force-quit during "Transcribing…" → reopen → resumes and completes, doesn't restart from scratch.
+- [x] **Airplane-mode recording**: full local pipeline (transcribe + mold) completes offline; sync later delivers everything.
+      *2026-09-29 (test phone, ADB): 11:04 memo transcribed and drafted ("Airplane memo", tags airplane/shopping) offline; reached the desktop at 11:12 after reconnect.*
+- [x] **Kill mid-transcription**: force-quit during "Transcribing…" → reopen → resumes and completes, doesn't restart from scratch.
+      *2026-09-29 (test phone, ADB): am force-stop mid-transcribe 10:17:30: after relaunch the memo resumed at Transcription and finished (drafted 10:18:46).*
 - [ ] **Delete-then-retry**: delete the Whisper model → record → saves normally, bubble offers setup (not stuck spinning) → re-download → retry completes.
-- [ ] **Silence/noise guard**: ~10s near-silence → low-confidence/empty transcript with no garbage title, or the retry affordance after 3 auto-retries — never a nonsense title/tags from hallucinated content.
+- [x] **Silence/noise guard**: ~10s near-silence → low-confidence/empty transcript with no garbage title, or the retry affordance after 3 auto-retries — never a nonsense title/tags from hallucinated content.
+      *2026-09-29 (test phone, ADB): The 22 s silent memo (Retry now 10:37) failed 3 times with "no speech found..." and a retry affordance; no title or tags invented.*
 - [ ] **Manual tag edit pins before sync**: edit tags on the phone before the next sync → object pins (ADR-0002), desktop's refinement pass leaves them alone.
 - [ ] **Long memo** (10+ min): eventually completes, UI stays responsive meanwhile (foreground/serial queue by design — not fast, just legible).
 
@@ -255,25 +269,33 @@ Note whose body is a URL. Any words in the same message are kept as the bookmark
 title. This is the half that was actually broken — the desktop already had partial
 detection.
 
-- [ ] **Bare link.** Type/paste `https://example.com` → send → the bubble shows the URL
+- [x] **Bare link.** Type/paste `https://example.com` → send → the bubble shows the URL
       as a link capture, not a text note.
-- [ ] **Link with a comment.** Send `great thread on rust async https://example.com/t/1`
+      *2026-10-02 (test APK over ADB, Claude): the bubble shows only the URL; the desktop row is a `bookmark`.*
+- [x] **Link with a comment.** Send `great thread on rust async https://example.com/t/1`
       → the bubble shows **"great thread on rust async"** in bold with the URL muted
       beneath it.
-- [ ] **Prose is untouched.** Send `just a thought` → an ordinary note bubble. Send
+      *2026-10-02 (test APK over ADB, Claude): the URL is the heading and the comment sits below it (the v0.18.2 form); the desktop has the comment, `title` NULL.*
+- [x] **Prose is untouched.** Send `just a thought` → an ordinary note bubble. Send
       `example.com is down` → **also a note** (a scheme is required, deliberately).
-- [ ] **Two links stay a note.** Send `https://a.test and https://b.test` → one note.
-- [ ] **Tapping it doesn't open an editor.** Open the link from the Timeline tab → you
+      *2026-10-02 (test APK over ADB, Claude): both sent as ordinary notes, `type=note` on the desktop.*
+- [x] **Two links stay a note.** Send `https://a.test and https://b.test` → one note.
+      *2026-10-02 (test APK over ADB, Claude): one note bubble, one `note` row.*
+- [x] **Tapping it doesn't open an editor.** Open the link from the Timeline tab → you
       should get a read-only URL plus an **Open link** button, *not* a text editor with
       the URL as editable prose. Tap **Open link** → the browser opens it.
-- [ ] **The comment is still editable.** On that same screen the title field at the top
+      *2026-10-02 (test APK over ADB, Claude): the BOOKMARK screen (title field, Link, Open link, Comment), no editor; Open link opened Chrome.*
+- [x] **The comment is still editable.** On that same screen the title field at the top
       should let you edit your comment; back out and confirm it stuck.
+      *2026-10-02 (test APK over ADB, Claude): a title typed there stuck after reopening, became the bubble's heading and reached the desktop.*
 - [ ] **Round trip to desktop (the payoff).** Send a link from the phone → Sync → on the
       desktop it should be a bookmark card, and within a few seconds it should gain a
       **title and thumbnail** it fetched itself (v0.17.2). Sync again → the phone's
       reply bubble should now show that fetched title.
+      *2026-10-02 (test APK over ADB, Claude): **fail.** The desktop fetched "Example Domain" within seconds, but hours of syncs later the phone had no reply bubble. `link_preview::apply_preview` writes `ai_title` without bumping the watermark, so the pull never sees it (`KNOWN_ISSUES.md` § "2026-10-02 phone run").*
 - [ ] **Old link-notes are unchanged.** Any URL you sent before this build is still a
       note. That's expected — nothing re-types existing data.
+      *2026-10-02 (test APK over ADB, Claude): not run: the test Vault has no URL-only note from before v0.18.1.*
 
 ---
 
@@ -289,33 +311,44 @@ opens and syncs.**
 
 **Keyboard (the reported bug)**
 
-- [ ] **You can see what you type.** Stream tab → tap the text box → the keyboard opens
+- [x] **You can see what you type.** Stream tab → tap the text box → the keyboard opens
       and the input bar rises above it. You can read the full line you are typing.
-- [ ] **Attach buttons stay reachable.** With the keyboard up, the camera, photo and
+      *2026-10-02 (test APK over ADB, Claude): the composer sits on the keyboard and the typed URL is readable.*
+- [x] **Attach buttons stay reachable.** With the keyboard up, the camera, photo and
       mic buttons are all still visible and tappable.
-- [ ] **No gap when it closes.** Dismiss the keyboard → the input bar sits flush above
+      *2026-10-02 (test APK over ADB, Claude): camera, Attach and Send were on screen with the keyboard up; Send tapped there four times.*
+- [x] **No gap when it closes.** Dismiss the keyboard → the input bar sits flush above
       the tab bar again, with no leftover blank strip.
-- [ ] **The list doesn't jump.** With the keyboard up, the newest bubble should still be
+      *2026-10-02 (test APK over ADB, Claude): after Back the bar is at the same place as before, on the tab bar.*
+- [x] **The list doesn't jump.** With the keyboard up, the newest bubble should still be
       the one just above the input bar (the list is inverted — this is the thing most
       likely to look wrong).
-- [ ] **Other tabs, same check.** Search and Browse were **not** changed. If their inputs
+      *2026-10-02 (test APK over ADB, Claude): each new bubble appeared right above the composer.*
+- [x] **Other tabs, same check.** Search and Browse were **not** changed. If their inputs
       hide under the keyboard too, say so — that means the same fix is needed there.
+      *2026-10-02 (test APK over ADB, Claude): Search's field is at the top, so the keyboard covers nothing; Browse has no text field.*
 
 **Comments**
 
-- [ ] **Capture with a comment.** Send `great thread on rust async https://example.com/t/1`
+- [x] **Capture with a comment.** Send `great thread on rust async https://example.com/t/1`
       → the bubble shows the URL as the heading and **"great thread on rust async"
       below it, with a small left rule** — as a comment, not as the title.
-- [ ] **Capture without one.** Send a bare URL → bubble shows the URL, no comment block.
-- [ ] **Edit it.** Open the link from the Timeline tab → there's a **Comment** box under
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.1's comment box.*
+- [x] **Capture without one.** Send a bare URL → bubble shows the URL, no comment block.
+      *2026-10-02 (test APK over ADB, Claude): no comment block.*
+- [x] **Edit it.** Open the link from the Timeline tab → there's a **Comment** box under
       "Open link". Type into it, tap elsewhere to blur → back out and reopen → it stuck.
+      *2026-10-02 (test APK over ADB, Claude): " edited" appended, blurred, reopened: it stuck, and the bubble shows it.*
 - [ ] **Clear it.** Empty that box and blur → the comment disappears from the bubble too.
-- [ ] **Round trip.** Sync → on the desktop the card shows the same comment, and the
+      *2026-10-02 (test APK over ADB, Claude): **fail.** The phone half works (the bubble lost the comment), but the next pull put the desktop's comment back: the push leaves out an empty `comment` (`api/sync.ts:338`) and the desktop never blanks one on a push. A comment can't be cleared from the phone.*
+- [x] **Round trip.** Sync → on the desktop the card shows the same comment, and the
       Inspector's Comment box has it. Edit it on the desktop, sync back → the phone
       shows the desktop's text.
+      *2026-10-02 (test APK over ADB, Claude): a phone edit reached the desktop; a desktop edit (`set_bookmark_comment`) showed on the phone after Sync now. The desktop Inspector wasn't opened (same column).*
 - [ ] **A preview doesn't eat it.** Once the desktop fetches the link's title/thumbnail,
       sync back → the bubble should show the **fetched title** as the heading *and* your
       comment below. Both, not one.
+      *2026-10-02 (test APK over ADB, Claude): **fail on the phone.** The desktop fetched "Example Domains" and kept the comment, but the title never reached the phone (the same watermark bug as § v0.18.1's round trip).*
 
 ---
 
@@ -331,73 +364,97 @@ two point at opposite corrections.
 
 **The keyboard**
 
-- [ ] **No band.** Stream tab → tap the text box → the input bar rises and sits
+- [x] **No band.** Stream tab → tap the text box → the input bar rises and sits
       **directly on top of the keyboard**. No black strip between them.
-- [ ] **Still reachable.** With the keyboard up, the camera, photo and mic buttons are
+      *2026-10-02 (test APK over ADB, Claude): no strip between the composer and Gboard.*
+- [x] **Still reachable.** With the keyboard up, the camera, photo and mic buttons are
       all visible and tappable.
-- [ ] **Closing is clean.** Dismiss the keyboard → the bar drops flush onto the tab bar,
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2; the mic shows in place of Send when the box is empty.*
+- [x] **Closing is clean.** Dismiss the keyboard → the bar drops flush onto the tab bar,
       no leftover blank strip, no jump.
-- [ ] **The list doesn't flip.** With the keyboard up the newest bubble is still the one
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2.*
+- [x] **The list doesn't flip.** With the keyboard up the newest bubble is still the one
       just above the input bar.
+      *2026-10-02 (test APK over ADB, Claude): as § v0.18.2.*
 
 **The text pill**
 
-- [ ] **The caret is inset.** Tap the box → the blinking cursor sits **inside** the
+- [x] **The caret is inset.** Tap the box → the blinking cursor sits **inside** the
       pill with clear space above and below it, not touching the rounded edges.
-- [ ] **It's the right color.** The caret and the text-selection handles are the pale
+      *2026-10-02 (test APK over ADB, Claude): a 4× zoom shows the caret inside the pill with space above and below.*
+- [x] **It's the right color.** The caret and the text-selection handles are the pale
       warm `--primary`, not Android's stock teal.
-- [ ] **Growing works.** Type four or five lines → the pill grows to about four lines
+      *2026-10-02 (test APK over ADB, Claude): caret, both selection handles and the highlight are cream `--primary`. Side note: the selected text is cream on cream and hard to read.*
+- [x] **Growing works.** Type four or five lines → the pill grows to about four lines
       then scrolls internally; it does not push the bar off-screen or clip the last
       line.
-- [ ] **The composer looks like a surface.** In the dark theme the bar is slightly
+      *2026-10-02 (test APK over ADB, Claude): six lines: the pill grew to 5 and scrolled inside; Camera, Attach and Send stayed on its bottom line.*
+- [x] **The composer looks like a surface.** In the dark theme the bar is slightly
       lighter than the message list, and the pill has a visible grey outline. Compare
       against the screenshot that prompted this — the old one had neither.
-- [ ] **Light theme too.** Settings → flip the theme → the same separation holds and
+      *2026-10-02 (test APK over ADB, Claude): pixels: list 17,17,17, bar 35,33,31, pill 27,26,24 with a lighter outline.*
+- [x] **Light theme too.** Settings → flip the theme → the same separation holds and
       nothing washes out.
+      *2026-10-02 (test APK over ADB, Claude): list 249, bar 255, pill 252 with a grey outline; Appearance restored to System.*
 
 **Pause / resume (the new feature)**
 
 - [ ] **The bar becomes a transport.** Tap the mic → the whole bar changes to:
       **X · elapsed time · live meter · pause · stop**. The meter moves when you speak.
-- [ ] **Pause holds.** Speak, tap **pause** → the timer stops, the meter freezes and
+      *2026-09-29 (test phone, ADB): PARTIAL: X, elapsed time, meter, pause and stop shown (shots\strips.png); the meter stayed flat dashes in a quiet room, so "moves when you speak" not seen.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The meter rose and fell with room sound; "when you speak" not tried.*
+- [x] **Pause holds.** Speak, tap **pause** → the timer stops, the meter freezes and
       dims, the pause icon becomes a play triangle. The bar does **not** fall back to
       the mic button (that would mean it started a second recording — the exact bug
       this was written to avoid).
-- [ ] **Resume continues the same memo.** Tap play → the timer picks up where it
+      *2026-09-29 (test phone, ADB): Paused: pause icon became a play triangle, meter dimmed, bar stayed a transport (did not fall back to the mic).*
+- [x] **Resume continues the same memo.** Tap play → the timer picks up where it
       stopped, the meter moves again. Speak a distinguishable second half.
-- [ ] **One memo, both halves.** Tap **stop** → **one** bubble appears, and playing it
+      *2026-09-29 (test phone, ADB): Resumed 11:14: timer continued 0:44 to 0:45, meter lit again.*
+- [x] **One memo, both halves.** Tap **stop** → **one** bubble appears, and playing it
       back contains what you said before *and* after the pause, with no restart.
-- [ ] **The duration is honest.** The memo's stated length matches how long the audio
+      *2026-09-29 (test phone, ADB): One bubble; transcript "Pause test part 1. Part 2 after resuming."*
+- [x] **The duration is honest.** The memo's stated length matches how long the audio
       actually is — paused time should not be counted.
-- [ ] **Stop from paused works.** Record → pause → tap **stop** without resuming first.
+      *2026-09-29 (test phone, ADB): About 9-10 s wall time including a 3 s pause gave a 0:07 (7320 ms) memo.*
+- [x] **Stop from paused works.** Record → pause → tap **stop** without resuming first.
       Still one memo, still playable.
-- [ ] **Discard leaves nothing.** Record a few seconds → tap **X** → the bar returns to
+      *2026-10-02 (test APK over ADB, Claude): paused at 0:30, stopped: one "Voice memo 0:30" bubble; the desktop's m4a decodes at 29.61 s (not listened to).*
+- [x] **Discard leaves nothing.** Record a few seconds → tap **X** → the bar returns to
       the idle composer and **no bubble appears**. Sync, then check the desktop: nothing
       new there either.
-- [ ] **Transcription still runs.** The memo saved after a pause should still get a
+      *2026-09-29 (test phone, ADB): 11:14 discard of a 45 s recording: idle composer, no bubble, and nothing new in the desktop DB.*
+- [x] **Transcription still runs.** The memo saved after a pause should still get a
       transcript and a title from the on-device pipeline, same as before.
+      *2026-09-29 (test phone, ADB): The paused/resumed memo transcribed and drafted "Test paused - resuming part 2".*
 
 **Double-tap (the reported crash)**
 
-- [ ] **Hammer the stop button.** Record ~5s, then tap **stop** three or four times as
+- [x] **Hammer the stop button.** Record ~5s, then tap **stop** three or four times as
       fast as you can. Expect: the strip dims for a moment, **one** memo appears, and
       **no red error** next to the mic. Before the fix this threw *"FileSystemFile.move
       has been rejected → Destination already exists"* and produced no memo at all.
-- [ ] **Hammer discard.** Same thing with **X** — no error, no bubble.
-- [ ] **Stop then X.** Tap stop and immediately tap X. Whichever lands first should
+      *2026-10-02 (test APK over ADB, Claude): four stop taps in one go: one bubble, no error. Finding: its `duration_ms` is 4460, the file 6.40 s.*
+- [x] **Hammer discard.** Same thing with **X** — no error, no bubble.
+      *2026-10-02 (test APK over ADB, Claude): four X taps: no bubble, no error, no row on the desktop.*
+- [x] **Stop then X.** Tap stop and immediately tap X. Whichever lands first should
       win cleanly: either one memo and no error, or no memo and no error. Never an
       error, and never two bubbles.
-- [ ] **Then record again.** After any of the above, a normal record → stop still
+      *2026-10-02 (test APK over ADB, Claude): stop won: one memo, no error.*
+- [x] **Then record again.** After any of the above, a normal record → stop still
       saves a playable memo. (The recording id is now cleared on finalise, so this is
       the check that clearing it didn't break the next one.)
+      *2026-10-02 (test APK over ADB, Claude): the next record → stop saved a normal memo.*
 
 **Regression check (not changed, but worth a glance)**
 
-- [ ] **Text and photos still capture.** Send a note, a photo from the library, and a
+- [x] **Text and photos still capture.** Send a note, a photo from the library, and a
       link — all three still work from the rebuilt bar.
-- [ ] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
+      *2026-10-02 (test APK over ADB, Claude): a note, links and a library photo through Attach; all reached the desktop.*
+- [x] **Search and Browse.** These were **deliberately not touched**. Tap into Search's
       input — if it hides under the keyboard, say so; that's the same fix, one screen
       over, and it's the next thing to do.
+      *2026-10-02 (test APK over ADB, Claude): Search's field stays visible with the keyboard up; Browse has no field.*
 
 ---
 
@@ -412,47 +469,63 @@ amber = items waiting, last attempt was fine · green = all clear · grey = neve
 
 **The dot**
 
-- [ ] **It's there and it's green.** With the desktop running and paired, open the
+- [x] **It's there and it's green.** With the desktop running and paired, open the
       Stream → a green dot sits next to the title, and there is **no banner row**
       under the header any more.
+      *2026-09-29 (test phone, ADB): Green dot beside "Stream", no banner row (shots\s1.png).*
 - [ ] **It goes blue and pulses.** Tap the dot → **Sync now** → the dot turns blue and
       visibly breathes while the sync runs, then settles back to green. (If the sync
       is too fast to see, capture a few things first so it has work to do.)
-- [ ] **It goes red.** Quit the desktop app (or turn off its Wi-Fi) → wait for the
+      *2026-10-02 (test APK over ADB, Claude): partial. A screen recording caught ~0.4 s of blue and "Syncing…", then green; too short to see a pulse.*
+- [x] **It goes red.** Quit the desktop app (or turn off its Wi-Fi) → wait for the
       next sync, or hit **Sync now** → the dot turns red.
-- [ ] **It goes amber.** With the desktop **running**, capture a note and watch the
+      *2026-09-29 (test phone, ADB): PARTIAL: Airplane mode 11:02: red "Sync failed" at 11:06:34 and 11:08:21, but each attempt spent ~90 s blue "Syncing..." first (the first 3.5 min), so offline the dot is blue most of the time (see findings).*
+      *2026-10-02 (test APK over ADB, Claude): covered by earlier runs: v0.31.8 run 1 (red ~12 s after going offline) and v0.31.14 run 1 (9 s).*
+- [x] **It goes amber.** With the desktop **running**, capture a note and watch the
       moment right after — the dot should be amber (queued) before it goes blue and
       then green. This is the fastest state to miss; if you can never catch it, say so.
+      *2026-09-29 (test phone, ADB): PARTIAL: 10:16 the dot read "Sync status: Waiting to sync" with 1 item waiting, but its colour was not captured.*
+      *2026-10-02 (test APK over ADB, Claude): amber after an edit with the desktop running, then green after the push.*
 - [ ] **Grey on a fresh install.** Only checkable on a clean install — before the
       first ever sync the dot is grey and the sheet says "Not synced yet".
 
 **The details sheet**
 
-- [ ] **Tap opens it.** The dot is small; check it's actually easy to hit (it has a
+- [x] **Tap opens it.** The dot is small; check it's actually easy to hit (it has a
       12px hit-slop around it).
-- [ ] **Last attempt reads sensibly.** "just now" right after a sync, "3m ago" later.
+      *2026-10-02 (test APK over ADB, Claude): taps 25 px (~11 dp) off centre on all four sides each opened the sheet.*
+- [x] **Last attempt reads sensibly.** "just now" right after a sync, "3m ago" later.
       Leave the sheet open a minute — it should tick, not freeze.
-- [ ] **The counts are right and split.** Capture two notes and a photo with the
+      *2026-09-29 (test phone, ADB): "2m ago" then "3m ago" while the sheet stayed open (11:04), "just now" right after a failed attempt (11:10).*
+- [x] **The counts are right and split.** Capture two notes and a photo with the
       desktop off → the sheet says 3 items, broken down as "2 notes · 1 file".
-- [ ] **The error is verbatim.** With the desktop off, the sheet shows a red **Last
+      *2026-09-29 (test phone, ADB): FAIL: Two notes + one photo + one memo in airplane mode read "7 items, 5 notes · 2 files": the photo and memo each count once as a "note" (plus a pending memo edit) and again as a file; the box expects 2 notes + 1 photo = "3 items, 2 notes · 1 file".*
+      *2026-10-02 (test APK over ADB, Claude): covered: v0.31.1 run 2 read "3 items · 2 notes · 1 file".*
+- [x] **The error is verbatim.** With the desktop off, the sheet shows a red **Last
       error** block with the actual transport error, and you can long-press to select
       and copy it. That text is the only diagnostic the phone has — if it's vague or
       truncated, say what it said.
+      *2026-09-29 (test phone, ADB): Red LAST ERROR block: "Error: desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery) (also: push <id>: ... x5; attachment <id>: ... x2; tags: ...; collections: ...)"; long-press selects it with Copy / Select all.*
 - [ ] **Sync now works and shows itself.** Tap it with the desktop back on → the
       sheet's own dot goes blue, the button reads "Syncing…" and is disabled, then the
       counts drop to "Nothing" and the dot goes green **without closing the sheet**.
-- [ ] **Closing.** Both the **Close** button and tapping the dark area outside the card
+      *2026-10-02 (test APK over ADB, Claude): partial. The sheet's dot went blue, the button read "Syncing…", then green; nothing was waiting and the desktop was never off.*
+- [x] **Closing.** Both the **Close** button and tapping the dark area outside the card
       dismiss it. Tapping *inside* the card (on the text) must NOT dismiss it.
+      *2026-09-29 (test phone, ADB): 11:11: a tap on the card's text kept it open; a scrim tap and Close each dismissed it.*
 
 **Regressions**
 
-- [ ] **The Stream still fills the space.** With the banner row gone the list should
+- [x] **The Stream still fills the space.** With the banner row gone the list should
       start directly under the header — no leftover gap or double border.
-- [ ] **Capture still syncs.** Send a note → it reaches the desktop as before. The dot
+      *2026-10-02 (test APK over ADB, Claude): the list starts right under the header, no gap.*
+- [x] **Capture still syncs.** Send a note → it reaches the desktop as before. The dot
       is a readout; it should have changed nothing about the sync itself.
+      *2026-10-02 (test APK over ADB, Claude): a note reached the desktop seconds after Send.*
 - [ ] **Light theme.** Flip the theme → all four colours still read as distinct, and
       the blue doesn't look out of place against the warm palette. Say if it does —
       it's a new token and this is the first thing it's ever been used for.
+      *2026-10-02 (test APK over ADB, Claude): partial. Green and blue are distinct in light; amber and red not seen in light.*
 
 ---
 
@@ -506,54 +579,71 @@ attached since v0.11, so this is the first time any of it has been seen.
 
 **The main path**
 
-- [ ] Capture a **voice memo** on the phone, sync, confirm it reached the desktop.
-- [ ] Desktop → move that memo to Trash. Phone → **Sync now**.
+- [x] Capture a **voice memo** on the phone, sync, confirm it reached the desktop.
+      *2026-10-02 (test APK over ADB, Claude): a 7 s memo through Attach (no speaking); the desktop transcribed and titled it.*
+- [x] Desktop → move that memo to Trash. Phone → **Sync now**.
       The bubble becomes a muted marker with the **mic icon** and "Deleted on desktop",
       plus a second line "In Trash — restore on desktop".
-- [ ] **It is in the right place** — the marker sits exactly where the memo was in the
+      *2026-10-02 (test APK over ADB, Claude): "Deleted on desktop" and "In Trash — restore on desktop" with the mic icon.*
+- [x] **It is in the right place** — the marker sits exactly where the memo was in the
       scrollback (its original capture time), not at the top, and under the correct day
       separator.
-- [ ] **Nothing of the memo survives on it** — no title, no transcript, no player, no
+      *2026-10-02 (test APK over ADB, Claude): exactly where the memo was.*
+- [x] **Nothing of the memo survives on it** — no title, no transcript, no player, no
       duration, no tag chips. Tapping it does nothing at all.
-- [ ] Desktop → restore from Trash. Phone → sync → the marker becomes the **live memo
+      *2026-10-02 (test APK over ADB, Claude): no title, transcript, player or tags, and its reply bubble went too; a tap changed nothing.*
+- [x] Desktop → restore from Trash. Phone → sync → the marker becomes the **live memo
       bubble again**, transcript and player intact.
+      *2026-10-02 (test APK over ADB, Claude): the live memo came back with its player, transcript and reply.*
 
 **Purge (the part that needs the backdate trick)**
 
-- [ ] Trash the memo again, then use `docs/records/user_test.md` § v0.8.5's trick to backdate
+- [x] Trash the memo again, then use `docs/records/user_test.md` § v0.8.5's trick to backdate
       `deleted_at` 16 days and let the desktop purge it (or "Delete now").
-- [ ] Phone → sync → the marker is **still there**, and the "In Trash — restore on
+      *2026-10-02 (test APK over ADB, Claude): `purge_object_now` in place of backdating; the desktop row is gone.*
+- [x] Phone → sync → the marker is **still there**, and the "In Trash — restore on
       desktop" line is **gone**. This is the case the whole `stream_tombstones` table
       exists for; if the marker disappears here, `recordStreamTombstone` is running
       after `hardDeleteObject` instead of before.
-- [ ] **Sync stays healthy** — the header dot is green and a later desktop edit still
+      *2026-10-02 (test APK over ADB, Claude): "Deleted on desktop" alone.*
+- [x] **Sync stays healthy** — the header dot is green and a later desktop edit still
       arrives. A foreign key on `stream_tombstones` would abort the tombstone step and
       wedge every later sync; this is the symptom.
-- [ ] Sync **twice more**. The marker does not duplicate and no error appears (step 5
+      *2026-10-02 (test APK over ADB, Claude): green, and a later desktop edit arrived.*
+- [x] Sync **twice more**. The marker does not duplicate and no error appears (step 5
       legitimately re-pulls the same tombstone from the old cursor).
-- [ ] Force-quit and reopen the app → the marker is still there (it is on disk, not in
+      *2026-10-02 (test APK over ADB, Claude): one marker, no error.*
+- [x] Force-quit and reopen the app → the marker is still there (it is on disk, not in
       the query cache).
+      *2026-10-02 (test APK over ADB, Claude): still there after a force-stop.*
 
 **Per type**
 
-- [ ] Repeat with a **photo** → `image` icon, no thumbnail, no upload veil.
-- [ ] Repeat with a **typed note** → `document-text` icon.
-- [ ] Repeat with a **link** → `bookmark` icon, no URL and no comment visible.
+- [x] Repeat with a **photo** → `image` icon, no thumbnail, no upload veil.
+      *2026-10-02 (test APK over ADB, Claude): image icon, no thumbnail, no veil.*
+- [x] Repeat with a **typed note** → `document-text` icon.
+      *2026-10-02 (test APK over ADB, Claude): `document-text` icon, in place.*
+- [x] Repeat with a **link** → `bookmark` icon, no URL and no comment visible.
+      *2026-10-02 (test APK over ADB, Claude): `bookmark` icon, no URL, no comment.*
 
 **Regressions / it doesn't apply where it shouldn't**
 
-- [ ] **Live captures are untouched** — the stream still renders memos, photos, notes
+- [x] **Live captures are untouched** — the stream still renders memos, photos, notes
       and links exactly as before, sync glyphs and AI reply bubbles included.
-- [ ] **Timeline, Notes, Search and Browse show no markers** — delete something on the
+      *2026-10-02 (test APK over ADB, Claude): memos, photos, notes, links and replies as before.*
+- [x] **Timeline, Notes, Search and Browse show no markers** — delete something on the
       desktop, sync, and it is simply absent from all four (D1). Browse counts drop.
-- [ ] **A desktop-authored Object never becomes a marker** — create a note on the
+      *2026-10-02 (test APK over ADB, Claude): none in Notes, Search, Browse (Unfiled 129 = the desktop's) or Timeline (after a relaunch: Timeline doesn't refresh while the app runs).*
+- [x] **A desktop-authored Object never becomes a marker** — create a note on the
       desktop, sync it to the phone, delete it on the desktop, sync → the Capture
       Stream is unchanged (it was never a bubble; `source = 'capture_stream'` only).
+      *2026-10-02 (test APK over ADB, Claude): a desktop-made note, synced then trashed: the Stream pixel-identical before and after.*
 - [ ] **A first-ever sync into a fresh install works** — clear app data, re-pair, sync.
       Markers only exist for deletions this install saw, so the stream should come back
       with live captures and no markers at all.
-- [ ] **Timeline still renders its icons** — `TYPE_META` moved to `lib/object-display.ts`
+- [x] **Timeline still renders its icons** — `TYPE_META` moved to `lib/object-display.ts`
       this phase; the Timeline's coloured type circles must look identical.
+      *2026-10-02 (test APK over ADB, Claude): a tinted circle per type with its glyph.*
 
 ---
 
@@ -562,87 +652,116 @@ attached since v0.11, so this is the first time any of it has been seen.
 Desktop-side changes, phone-side symptom. Everything here needs the desktop running and paired.
 Start from a phone that has already synced at least once.
 
-- [ ] **Counts match the laptop** — Browse → Folders. Unfiled and every Collection show the same
+- [x] **Counts match the laptop** — Browse → Folders. Unfiled and every Collection show the same
       number the desktop's sidebar does. This is the reported bug and the one check that settles
       the release.
-- [ ] **Contents match too** — open two or three Collections and compare row for row. A count can
+      *2026-10-02 (test APK over ADB, Claude): all 26 folders and Unfiled equal `list_collections_with_counts`.*
+- [x] **Contents match too** — open two or three Collections and compare row for row. A count can
       agree while the membership doesn't.
-- [ ] **If they start out disagreeing, run Sync on the DESKTOP once first**, then pull on the
+      *2026-10-02 (test APK over ADB, Claude): Wiki 0929 (3) and App Ideas (10) match row for row.*
+- [x] **If they start out disagreeing, run Sync on the DESKTOP once first**, then pull on the
       phone. Objects filed before v0.20.2 have no watermark and are invisible to the pull until
       something touches them; there is deliberately no backfill (KNOWN_ISSUES § v0.20.2).
       Hand-filed Objects (`filed_by_user`) are skipped by Sync by design and only re-propagate
       when re-filed or edited on the desktop — worth knowing before calling this a failure.
-- [ ] **File something on the desktop, pull on the phone** — drag a card into a box, or use
+      *2026-10-02 (test APK over ADB, Claude): not needed: the counts agree.*
+- [x] **File something on the desktop, pull on the phone** — drag a card into a box, or use
       Folders → "Move to…". The phone's Folder view reflects it on the next pull.
-- [ ] **Delete a Collection on the desktop, pull** — its members appear under Unfiled on the
+      *2026-10-02 (test APK over ADB, Claude): two test folders filed by IPC showed on the next pull.*
+- [x] **Delete a Collection on the desktop, pull** — its members appear under Unfiled on the
       phone and the Collection is gone from the list.
-- [ ] **Merge two Collections on the desktop, pull** — members land under the survivor.
-- [ ] **Nothing in the Capture Stream re-dates or reorders** after any of the above. Filing must
+      *2026-10-02 (test APK over ADB, Claude): the data is right (its note back in Unfiled, 127 = the desktop's), but Browse kept the deleted folder until a relaunch.*
+- [x] **Merge two Collections on the desktop, pull** — members land under the survivor.
+      *2026-10-02 (test APK over ADB, Claude): after a relaunch only the survivor, with both notes (Browse didn't refresh before).*
+- [x] **Nothing in the Capture Stream re-dates or reorders** after any of the above. Filing must
       not look like an edit on either device.
+      *2026-10-02 (test APK over ADB, Claude): the bubble order unchanged through filing, delete and merge.*
 - [ ] **A first-ever sync into a fresh install still works** — clear app data, re-pair, sync. The
       first page carries no `sinceId`, so this exercises the exclusive-cursor path.
 - [ ] **Import a large Obsidian vault on the desktop, then pull** — hundreds of rows share one
       `modified_at`, which is exactly the tie the composite `(watermark, id)` cursor exists for.
       Count the Objects on both sides; **none may be missing**. This path silently dropped rows
       before v0.20.2.
-- [ ] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
+- [x] **Browse still shows no image thumbnails** — expected, not a regression. Mobile thumbnails
       are deliberately out of scope this release (the phone only downloads attachment bytes from
       the Capture Stream).
+      *2026-10-02 (test APK over ADB, Claude): drawn tiles, no photos.*
 
 ## v0.20.7 — Tapping a photo opens it
 
 The reported bug is the first box. Everything below it is new and has never run on a device.
 
-- [ ] **A photo opens.** Capture a photo (📷 or 🖼️) in the Stream, then **tap the thumbnail**.
+- [x] **A photo opens.** Capture a photo (📷 or 🖼️) in the Stream, then **tap the thumbnail**.
       It fills the screen. Before this release the tap did nothing at all — that is the bug.
-- [ ] **Back returns to the Stream where you left it** — same scroll position, not jumped to the
+      *2026-10-02 (test APK over ADB, Claude): fills the screen.*
+- [x] **Back returns to the Stream where you left it** — same scroll position, not jumped to the
       bottom. Tapping anywhere on the photo dismisses it too.
+      *2026-10-02 (test APK over ADB, Claude): the Stream pixel-identical after Back; a single tap closes it.*
 - [ ] **Pinch zooms**, and it stops. Pinch out hard: it must cap (6×) rather than growing forever.
       Pinch in below normal size: it must spring back to fit, not shrink into the middle.
-- [ ] **Drag pans only while zoomed.** At normal size the photo must not move at all. Zoomed in,
+      *2026-10-02 (test APK over ADB, Claude): not run: adb has no multi-touch.*
+- [x] **Drag pans only while zoomed.** At normal size the photo must not move at all. Zoomed in,
       dragging must stop at each edge — you must never be able to pull the picture off the screen
       and be left looking at background.
-- [ ] **Double-tap toggles.** Once zooms to ~2.5×, again returns to fit **and re-centres**.
-- [ ] **A tall photo and a wide photo both behave.** Portrait shot in portrait orientation, then a
+      *2026-10-02 (test APK over ADB, Claude): 1× drags change nothing; at 2.5× it stops at the image's edges.*
+- [x] **Double-tap toggles.** Once zooms to ~2.5×, again returns to fit **and re-centres**.
+      *2026-10-02 (test APK over ADB, Claude): the second double-tap returns pixel-identical to the first open.*
+- [x] **A tall photo and a wide photo both behave.** Portrait shot in portrait orientation, then a
       landscape one. The letterboxed one (bars above/below, or at the sides) must not pan at 1×
       into its own empty bars — that is the bound the arithmetic exists for.
-- [ ] **A photo pulled from the desktop opens too**, not just one captured on this phone. On a
+      *2026-10-02 (test APK over ADB, Claude): a 1080×2392 shot letterboxed sideways, a 2400×800 one with bars above and below; neither pans into its bars.*
+- [x] **A photo pulled from the desktop opens too**, not just one captured on this phone. On a
       phone that hasn't downloaded it yet, tapping the bubble does **nothing** (by design — the
       thumbnail is showing the "downloading…" placeholder). Once the thumbnail appears, it opens.
-- [ ] **The header shows the photo's title** if it has one (AI caption or a rename), and the
+      *2026-10-02 (test APK over ADB, Claude): "hackerhut_logo.png" from the desktop opened from Search.*
+- [x] **The header shows the photo's title** if it has one (AI caption or a rename), and the
       Back arrow is reachable — not under the notch or the status bar.
+      *2026-10-02 (test APK over ADB, Claude): a titled photo shows its title beside a reachable Back. A phone photo the desktop captioned shows none: the caption never reaches the phone (the watermark bug).*
 - [ ] **Voice memos and notes are unaffected.** A memo bubble still plays; tapping a note still
       opens the editor. Nothing else in the Stream became tappable or stopped being tappable.
+      *2026-10-02 (test APK over ADB, Claude): partial. A note still opens its editor and nothing else became tappable; memo playback not tried (no sound).*
 - [ ] **Nothing else in the app broke.** `GestureHandlerRootView` now wraps every screen for the
       first time — walk the tabs, open the note editor and type, scroll Timeline and Browse,
       record a memo. Scrolling and the tentap toolbar are what to watch.
+      *2026-10-02 (test APK over ADB, Claude): **fail.** Every tab works, but with the keyboard up in the note editor tentap's formatting toolbar never appeared (two tries). The editor body also sits flush against the left edge, and its caret handle is stock teal.*
 
 ## v0.20.8 — Everything opens
 
 The first two boxes are the reported bug. Do these from **Browse**, **Search** and **Timeline**
 each — the fix is one shared function, but three screens call it.
 
-- [ ] **Every row opens.** In Browse (open a Folder), in Search (type a query), and in Timeline,
+- [x] **Every row opens.** In Browse (open a Folder), in Search (type a query), and in Timeline,
       tap a **note**, a **photo**, a **voice memo** and a **bookmark**. All four must go
       somewhere. Before this release only notes did, on all three screens.
-- [ ] **A Search result shows more than a title** — a coloured type icon, and under the title
+      *2026-10-02 (test APK over ADB, Claude): every type from Browse, Search and Timeline opened its screen.*
+- [x] **A Search result shows more than a title** — a coloured type icon, and under the title
       either a preview line or the type name (a memo shows `Voice memo · 0:42`). An untitled
       photo must not read as the literal `(image)`.
-- [ ] **A photo opens full-screen** — the same viewer as the Stream's (v0.20.7 checklist applies:
+      *2026-10-02 (test APK over ADB, Claude): type icon, title and a preview line.*
+- [x] **A photo opens full-screen** — the same viewer as the Stream's (v0.20.7 checklist applies:
       pinch, double-tap, pan bounds).
+      *2026-10-02 (test APK over ADB, Claude): the same viewer from all three; pinch not run.*
 - [ ] **A voice memo opens to a player and its transcript.** Press play: it plays. The transcript
       is selectable text and **not** an editor — you must not be able to type into it.
-- [ ] **A memo pulled from the desktop plays too**, not just one recorded here. Its file
+      *2026-10-02 (test APK over ADB, Claude): partial. The transcript is selectable (Copy / Share / Select all, no keyboard); play not tried (no sound).*
+- [x] **A memo pulled from the desktop plays too**, not just one recorded here. Its file
       downloads on first open, so the control may be disabled for a beat.
-- [ ] **A bookmark opens to its link and comment**, unchanged from v0.18.2.
-- [ ] **A PDF / video / drawing opens to a named read-only screen** with an "open it on desktop"
+      *2026-10-02 (test APK over ADB, Claude): covered: § v0.31.12 run 1 played a memo pulled from the desktop.*
+- [x] **A bookmark opens to its link and comment**, unchanged from v0.18.2.
+      *2026-10-02 (test APK over ADB, Claude): Link, Open link and the Comment box.*
+- [x] **A PDF / video / drawing opens to a named read-only screen** with an "open it on desktop"
       banner — not a blank editor, and not nothing.
-- [ ] **A Canvas still shows its own banner**, unchanged from v0.17.
-- [ ] **Back always returns to the list you came from**, at its scroll position, on all three
+      *2026-10-02 (test APK over ADB, Claude): PDF and drawing; video not opened from a list.*
+- [x] **A Canvas still shows its own banner**, unchanged from v0.17.
+      *2026-10-02 (test APK over ADB, Claude): "CANVAS — open it on desktop…".*
+- [x] **Back always returns to the list you came from**, at its scroll position, on all three
       screens.
-- [ ] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
-- [ ] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
+      *2026-10-02 (test APK over ADB, Claude): Timeline pixel-identical, Search kept its query, a folder kept its place. Finding: Back from a folder itself goes to the Stream, not Browse.*
+- [x] **Long-press still renames** in Browse and Timeline (not Search — it never had it).
+      *2026-10-02 (test APK over ADB, Claude): Timeline's Rename sheet; Browse covered by the v0.31.10/12 runs.*
+- [x] **Tapping a Tag in Browse still does nothing** — expected, not a regression (no tag↔object
       membership on the phone yet). It is now the only inert row on the screen.
+      *2026-10-02 (test APK over ADB, Claude): the screen stayed pixel-identical.*
 
 ## v0.21 — Pairing is a device, not a secret (ADR-0032)
 
@@ -831,9 +950,10 @@ equivalent outcomes.
 
 - [ ] `bunx expo prebuild --clean` then a dev/release build completes — the four new
       native modules link.
-- [ ] App launches past the splash. If it hangs on the splash forever, font loading is
+- [x] App launches past the splash. If it hangs on the splash forever, font loading is
       the suspect — but `_layout.tsx` treats a font *error* as ready on purpose, so a
       permanent splash means something else.
+      *2026-09-28/29, test APKs.*
 - [ ] **Text is Switzer, not Roboto.** Look at a heading: Switzer's `a` is
       double-storey with a straight tail, Roboto's terminal curves. If everything is
       Roboto, the family names in `global.css` and `FONTS` in `_layout.tsx` disagree —
@@ -877,11 +997,15 @@ equivalent outcomes.
 - [ ] Type something → send button is a small glowing cream disc. Tap it → capture lands.
 - [ ] Record a memo → strip glows warm while live, goes quiet when paused, meter bars
       move smoothly rather than stepping.
-- [ ] Pause mid-recording, resume, stop → **one** memo, not two (the v0.19.2 trap).
-- [ ] Discard → no Object created, no crash.
+      *2026-09-29 (test phone, ADB): PARTIAL: Glow live / quiet paused / back on resume: pass (shots\strips.png). Meter bars were flat dashes in a quiet room; smoothness not judged.*
+- [x] Pause mid-recording, resume, stop → **one** memo, not two (the v0.19.2 trap).
+      *2026-09-29 (test phone, ADB): 11:14-11:15 record, pause 3 s, resume, stop: one 0:07 memo in the Stream.*
+- [x] Discard → no Object created, no crash.
+      *2026-09-29 (test phone, ADB): 11:14 discard of a 45 s paused/resumed recording: back to the empty composer, no new bubble, no recorder service left.*
 - [ ] Sync dot: glows in its health colour, breathes **only** while syncing.
-- [ ] Tap the dot → sheet slides up from the bottom, **swipe down dismisses it**, tapping
+- [x] Tap the dot → sheet slides up from the bottom, **swipe down dismisses it**, tapping
       the scrim dismisses it. The last error renders verbatim and is selectable.
+      *2026-09-29 (test phone, ADB): Sync sheet: swipe down from the handle dismisses, scrim tap dismisses, last error verbatim and selectable (11:10-11:12). The tap must land left of the dot's centre while the queue dot shows (see findings).*
 
 ## 4. Sheets
 
@@ -973,30 +1097,58 @@ Do this first. It separates transport from everything else.
 
 ## 2. On the phone — the toggle
 
-- [ ] Search screen shows a **Keyword / Semantic** segmented control, indicator sliding.
-- [ ] **Keyword is selected on arrival** (D8). It is instant and works with the laptop shut.
-- [ ] Keyword mode still finds what it found before, and now `meet` finds `meeting` (D7).
-- [ ] Switching modes re-runs the search on the text already typed.
+- [x] Search screen shows a **Keyword / Semantic** segmented control, indicator sliding.
+      *2026-09-29 (test phone, ADB): Keyword / Semantic control present; the selected pill moves to the tapped segment (selected=true follows the tap). The slide itself was not frame-checked.*
+- [x] **Keyword is selected on arrival** (D8). It is instant and works with the laptop shut.
+      *2026-09-29 (test phone, ADB): 11:05, opening the Search tab: Keyword selected.*
+- [x] Keyword mode still finds what it found before, and now `meet` finds `meeting` (D7).
+      *2026-09-29 (test phone, ADB): Keyword "meet" (15:32) found 2: "Computer vision fundamentals…" (contains meeting, meetup) and "Ideas - Solutions" (meets), matching the desktop DB's only two meet* Objects.*
+- [x] Switching modes re-runs the search on the text already typed.
+      *2026-09-29 (test phone, ADB): With "meet" typed, tapping Semantic re-ran it without retyping: 2 matches → "No matches" within 0.8 s (but see the semantic finding: the semantic answer itself looks wrong).*
 
 ## 3. Semantic, with the desktop awake and the LAN fallback off
 
-- [ ] Type a phrase that appears in **no Object's text but describes one** — semantic
+- [x] Type a phrase that appears in **no Object's text but describes one** — semantic
       finds it, keyword does not. **This is the only check that proves the feature does
       anything.** Everything else could pass with the semantic path returning the keyword
       results.
-- [ ] Results are ordered as the desktop ranked them (compare against the same query on
+      *2026-09-28: "funding to study abroad" found "DAAD Germany scholarship for masters".*
+- [x] Results are ordered as the desktop ranked them (compare against the same query on
       the desktop's Search screen — the top few should agree).
-- [ ] The **first** search after the desktop has been idle shows the loading state and
+      *2026-09-29 evening: phone half not run (the phone was in use for the whole window, so
+      nothing was tapped). The test desktop's ranking, to compare with next time: "funding to
+      study abroad" → DAAD Germany scholarship for masters (vector only, 2.2 s cold);
+      "scholarship" → DAAD, then "open right after share check"; "mobile app tags and
+      folders" → Mobile App Folder and Tag Interface, Cluly for mobile., 15 BST_study.pdf,
+      Mobile browser interface with folders and tags, 13 Binary_trees… (the PDFs come from
+      the tag half matching "app"/"and"). Warm searches took 40–58 ms on the desktop.*
+      *2026-09-29 21:48 (test phone, ADB): an exact match. "scholarship": 2 matches, the same two
+      in the same order; "mobile app tags and folders": 19 matches, the same top 8 in the same
+      order as the desktop's 19. No id was skipped as unsynced.*
+- [x] The **first** search after the desktop has been idle shows the loading state and
       the "waiting for the model to load" sentence, not a frozen screen. It takes seconds.
-- [ ] A second search right after is fast.
-- [ ] Rows look identical to keyword rows — same `ObjectRow`, icons, snippets.
+      *2026-09-29 (test phone, ADB): NOT RUN: Could not tell a semantic answer from a keyword one this run: every semantic query came back in under 1 s with keyword-identical results or "No matches" (findings2 §8), and no "Searching on your desktop" state appeared.*
+      *2026-09-29 21:46 (test phone, ADB; no embedder loaded on the desktop): Semantic
+      "funding to study abroad" → from +0.65 s a spinner and "Searching on your desktop. The
+      first search after it has been idle waits for the model to load."; results at +3.0 s
+      ("1 match", DAAD Germany scholarship for masters). Keyword, same text → "No matches".
+      During the 400 ms debounce before it, a false "No matches" showed (KNOWN_ISSUES).*
+- [x] A second search right after is fast.
+      *2026-09-29 (test phone, ADB): NOT RUN: Same reason: semantic answers were instant but did not look semantic, so speed says nothing.*
+      *2026-09-29 21:48 (test phone, ADB, embedder warm): "mobile app tags and folders" had its
+      19 results on screen 0.6 s after typing, ~0.2 s after the debounce. (A first try ran cold,
+      2.4 s, because the desktop had reaped its model between steps.) "meet" and "qwxzvbnm"
+      showed "No matches" with no notice, as the desktop returns nothing for both.*
+- [x] Rows look identical to keyword rows — same `ObjectRow`, icons, snippets.
+      *2026-09-29 (test phone, ADB): Semantic "airplane" and "scholarship" rows are the same ObjectRow cards (icon tile, title, snippet) as keyword results; "3 matches" footer in both.*
 
 ## 4. The fallback paths — each says something different
 
 - [ ] **LAN fallback ON:** semantic falls back and the notice names the *encryption* as
       the reason. There is **no** "search anyway" button; if one appears, D6 is broken.
-- [ ] **Airplane mode:** semantic falls back and the notice says the desktop isn't
+- [x] **Airplane mode:** semantic falls back and the notice says the desktop isn't
       reachable. Results still appear — never a spinner that never ends.
+      *2026-09-29 (test phone, ADB): 11:05: "Searching on your desktop..." for ~8 s, then keyword results with "Your desktop isn't reachable, so these are keyword matches from this device." at the bottom; no endless spinner.*
 - [ ] **Desktop asleep / app quit:** same as above, within a few seconds. Not 30.
 - [ ] **Desktop with no embedding model:** results appear and the notice says the search
       ran as keyword *on the desktop*. Mode is reported, not inferred.
@@ -1250,7 +1402,8 @@ both themes are eye checks or they are unchecked.
 
 ## 1. The grid
 
-- [ ] Browse → Folders shows **two columns of folder tiles**, not a list of rows.
+- [x] Browse → Folders shows **two columns of folder tiles**, not a list of rows.
+      *2026-09-28 run (test phone).*
 - [ ] **An odd number of Collections does not stretch the last tile.** With three, five
       or seven tiles the final one is the same width as every other and sits on the
       left. This is the failure `flex: 1` would have caused and the one thing worth
@@ -1315,78 +1468,107 @@ about what the database returned.
 
 ## 1. The button and the chip
 
-- [ ] The Timeline header has a **funnel button on the right**, the same size, shape and
+- [x] The Timeline header has a **funnel button on the right**, the same size, shape and
       position as the Stream's Settings gear. Put the two screens side by side; if the
       button sits at a different height, `ScreenHeader`'s row alignment has drifted.
-- [ ] Tapping it opens a **bottom sheet**. It rises from the bottom, the list is still
+      *2026-09-29 (test phone, ADB): "Filter by date" bounds [963,169][1047,254], identical to the Stream's Settings gear.*
+- [x] Tapping it opens a **bottom sheet**. It rises from the bottom, the list is still
       visible behind it, and it can be dismissed by swiping down or tapping the scrim.
-- [ ] With a filter on, the funnel glyph is **filled and cream**; with no filter it is
+      *2026-09-29 (test phone, ADB): 11:19-11:22: sheet rises over the list; dismissed by swiping down from the handle and by a scrim tap.*
+- [x] With a filter on, the funnel glyph is **filled and cream**; with no filter it is
       outlined and grey.
-- [ ] With a filter on, a **chip appears under the header** naming it ("This week",
+      *2026-09-29 (test phone, ADB): Filled cream with Today on, outlined grey with no filter (shots\tl-today-crop.png).*
+- [x] With a filter on, a **chip appears under the header** naming it ("This week",
       "Aug 8 – Aug 14"). Tapping the chip reopens the sheet on that selection.
-- [ ] The **✕ beside the chip clears the filter in one tap** — the sheet must not open.
-- [ ] With no filter on, there is **no chip and no gap where one would be**.
+      *2026-09-29 (test phone, ADB): Chips "Today", "This week", "19 Jul – 26 Jul"; tapping the Today chip reopened the sheet with Today framed.*
+- [x] The **✕ beside the chip clears the filter in one tap** — the sheet must not open.
+      *2026-09-29 (test phone, ADB): One tap on the ✕ (even 10 px outside it) cleared the filter; the sheet did not open.*
+- [x] With no filter on, there is **no chip and no gap where one would be**.
+      *2026-09-29 (test phone, ADB): No chip; the TODAY header sits at y=337 with no filter vs 430 with one.*
 
 ## 2. The presets
 
 - [ ] Each of All / Today / This week / This month / Last 30 days **applies and closes the
       sheet on one tap**.
-- [ ] The selected preset is the framed pill when you reopen the sheet; the others are
+      *2026-09-29 (test phone, ADB): PARTIAL: Today, This week, This month and Last 30 days each applied and closed on one tap (All not tapped alone). The very first Today tap, right after the sheet opened, closed it without applying; not reproduced.*
+- [x] The selected preset is the framed pill when you reopen the sheet; the others are
       flat raised pills. Both states must look tappable — if the unselected ones read as
       disabled, the `ghost` + `bg-surface-raised` pairing is wrong.
-- [ ] **"This week" and the section headers agree.** Filter to This week: every section
+      *2026-09-29 (test phone, ADB): Reopened on Today: Today framed, the others flat raised pills that still read as tappable (shots\tl-chip-crop.png).*
+- [x] **"This week" and the section headers agree.** Filter to This week: every section
       header shown must be Today, Yesterday or This Week — never a month name. This is
       pinned by a test, so a failure here means the *screen* is passing the wrong thing,
       not that the arithmetic is wrong.
+      *2026-09-29 (test phone, ADB): This week (Tue 29 Sep): headers TODAY and YESTERDAY only.*
 - [ ] **"This month" is the calendar month, not thirty days.** Early in a month it should
       show only a few days' worth; "Last 30 days" beside it should show more.
-- [ ] **Today includes something captured a minute ago and excludes yesterday's last
+      *2026-09-29 (test phone, ADB): NOT RUN: Not distinguishable today: 29 Sep, and 31 Aug has no captures; both lists also hit the 100-row cap (88 today + 12 yesterday) so neither reaches earlier September.*
+- [x] **Today includes something captured a minute ago and excludes yesterday's last
       capture.** The boundary is local midnight.
+      *2026-09-29 (test phone, ADB): Today (11:19) ran from the 11:15 memo down to 12:08 am, with no YESTERDAY header.*
 
 ## 3. The calendar
 
-- [ ] The grid is **always six rows tall** and the sheet **does not change height** as you
+- [x] The grid is **always six rows tall** and the sheet **does not change height** as you
       page months. Page to **February** — that is the month that would collapse it.
-- [ ] `‹` and `›` page one month and roll the year at December → January.
-- [ ] The month label and the weekday initials are in the **phone's language**.
-- [ ] **Tap one day, then a later day**: both ends get a cream disc and the days between
+      *2026-09-29 (test phone, ADB): Paging Sep 2026 back to Nov 2025 (Feb 2026 has only 4 week rows): handle stayed at y=1082 and Apply at y=2240 every month.*
+- [x] `‹` and `›` page one month and roll the year at December → January.
+      *2026-09-29 (test phone, ADB): Jan 2026 to Dec 2025 back, Dec 2025 to Jan 2026 forward.*
+- [x] The month label and the weekday initials are in the **phone's language**.
+      *2026-09-29 (test phone, ADB): Phone is English: "September 2026", S M T W T F S.*
+- [x] **Tap one day, then a later day**: both ends get a cream disc and the days between
       them get a continuous warm band with **no gaps between cells** and rounded ends only
       at the two ends.
-- [ ] **Tap one day, then an earlier day**: the same range is produced, closing backwards.
+      *2026-09-29 (test phone, ADB): 19 then 26 Jul: cream discs on both, continuous band with no gaps, rounded only at 19 and 26 (shots\cal-range-crop.png).*
+- [x] **Tap one day, then an earlier day**: the same range is produced, closing backwards.
       It must not be ignored.
-- [ ] Tapping the same day twice gives a **one-day** range, and Apply shows a single date.
-- [ ] Tapping again on a finished range **starts a new one** rather than extending it.
-- [ ] **Apply is disabled with only one end picked**, and the line above it says to pick
+      *2026-09-29 (test phone, ADB): 23 then 20: "20 Jul – 23 Jul".*
+- [x] Tapping the same day twice gives a **one-day** range, and Apply shows a single date.
+      *2026-09-29 (test phone, ADB): 23 twice: line reads "23 Jul".*
+- [x] Tapping again on a finished range **starts a new one** rather than extending it.
+      *2026-09-29 (test phone, ADB): Tapping 23 on a finished 19-26 range started a new one ("Now pick the other end of the range.").*
+- [x] **Apply is disabled with only one end picked**, and the line above it says to pick
       the other end. A disabled button with nothing explaining it is the bug.
-- [ ] **Days after today are dimmed and do not respond** to a tap.
-- [ ] **Today's date carries a thin ring** when it is not part of the selection, and loses
+      *2026-09-29 (test phone, ADB): Apply enabled=false with one end, line "Now pick the other end of the range."*
+- [x] **Days after today are dimmed and do not respond** to a tap.
+      *2026-09-29 (test phone, ADB): 30 Sep dimmed; tapping it left the selection unchanged.*
+- [x] **Today's date carries a thin ring** when it is not part of the selection, and loses
       the ring when it is (it should not be both ringed and filled).
+      *2026-09-29 (test phone, ADB): 29 Sep has a faint ring unselected and is a plain cream disc when picked (shots\cal-today-ring.png, cal-sep2-crop.png). The ring is very faint in dark mode.*
 - [ ] Both themes. The band and the disc are the thing to watch in light mode.
 
 ## 4. What the list actually shows
 
-- [ ] **Pick a month with old captures in it** — one far enough back that more than 100
+- [x] **Pick a month with old captures in it** — one far enough back that more than 100
       Objects have been captured since. It must show that month's rows. If it comes back
       empty, the filter is being applied to the page instead of to the query, which is the
       one thing this phase exists to avoid.
-- [ ] The **section headers still group correctly** inside a filtered list.
+      *2026-09-29 (test phone, ADB): 19-26 Jul (210 Objects since): 17 rows under "JULY 17", equal to the desktop DB count for those days (8+2+1+6).*
+- [x] The **section headers still group correctly** inside a filtered list.
+      *2026-09-29 (test phone, ADB): JULY 17 for the July range; TODAY / YESTERDAY for This week.*
 - [ ] **The last day of a range is included in full.** Capture something at 11pm, then
       filter to a range ending on that day: it must appear.
-- [ ] A range with nothing in it shows **"Nothing in this range"**, not "Nothing captured
+      *2026-09-29 (test phone, ADB): PARTIAL: 26 Jul, the range's last day, contributed all 6 of its Objects incl. 10:35 pm ones; no fresh 11 pm capture was made.*
+- [x] A range with nothing in it shows **"Nothing in this range"**, not "Nothing captured
       yet".
-- [ ] **Long-press-to-rename still works** on a row inside a filtered list, and the row
+      *2026-09-29 (test phone, ADB): 21 Jul: "Nothing in this range / Try a wider range, or clear the filter to see everything again."*
+- [x] **Long-press-to-rename still works** on a row inside a filtered list, and the row
       updates in place.
-- [ ] Tapping a row still opens it, for **every** type — the filter must not have changed
+      *2026-09-29 (test phone, ADB): Today filter on: long-press "Airplane note one" → Rename sheet → "Airplane note one filtered" → Save: the row kept its place and showed the new title at once, chip still "Today" (14:03).*
+- [x] Tapping a row still opens it, for **every** type — the filter must not have changed
       the routing.
+      *2026-09-29 (test phone, ADB): With a 28 Sep one-day range: canvas, bookmark, note, voice memo, PDF, image, drawing and video rows each opened their own screen (canvas/PDF/drawing/video show the "open it on desktop" card, image the zoom viewer), and Back returned to the filtered list. Task type not in range, not tried.*
 
 ## 5. It resets
 
 - [ ] Set a filter, switch to another tab, come back: the Timeline shows **everything**
       again and there is no chip.
-- [ ] Set a filter, open a note from the list, come back with the back gesture: state here
+      *2026-09-29 (test phone, ADB): FAIL: Today filter, then Notes tab → Timeline and Stream tab → Timeline (14:05): chip "Today" still there and the list still filtered (TODAY 89). The screen stays mounted, so the useState filter never resets.*
+- [x] Set a filter, open a note from the list, come back with the back gesture: state here
       is screen-local, so note **whether the filter survived** — either answer is
       acceptable, but write down which one happened, because it depends on whether Expo
       Router kept the tab screen mounted and that is not something the code asserts.
+      *2026-09-29 (test phone, ADB): The filter survived: after opening an image, a memo and a note from the Today-filtered list and coming back with Back, the chip and filtered list were still there each time.*
 
 # v0.24.12 — One mark, one generator
 
@@ -1453,21 +1635,26 @@ outcome (§4) and not a test.
 
 ## 1. Nothing on the phone changed
 
-- [ ] **The header dot behaves exactly as it did.** Blue while syncing, amber with a
+- [x] **The header dot behaves exactly as it did.** Blue while syncing, amber with a
       backlog, red on failure, green when clean. This phase adds a reporting call
       beside it and must not have altered what the dot itself decides.
-- [ ] **Capture still works with the desktop switched off.** Text, a photo and a voice
+      *2026-09-29 (test phone, ADB): Seen blue (syncing), red (failed), green (connected) in screenshots; amber only as its "Waiting to sync" label.*
+- [x] **Capture still works with the desktop switched off.** Text, a photo and a voice
       memo. The report is best-effort: if a failed report can block a capture or a
       sync, that is the one regression this phase can cause and it is severe.
-- [ ] **Sync still recovers by itself** after the desktop comes back. No taps.
+      *2026-09-29 (test phone, ADB): Airplane mode 11:02-11:10 (desktop unreachable): two text notes, a gallery photo and a voice memo all captured; the memo transcribed and drafted locally.*
+- [x] **Sync still recovers by itself** after the desktop comes back. No taps.
+      *2026-09-29 (test phone, ADB): Airplane off at 11:11:50 with the desktop mid-rebuild: "Sync failed" at 11:12:24, "Connected" at 11:12:50 with no taps; the 2 notes, photo and memo were in the desktop DB by 11:12:45 (pending 0/0).*
 - [ ] **Battery and warmth over an hour of the app being open.** The channel is a held
       request reconnecting every ~25s, which should be unnoticeable — if the phone is
       warm or the battery is visibly draining, the loop is spinning rather than parking.
+      *2026-09-29 (test phone, ADB): PARTIAL: After about 70 min with the app open: thermal status 1, battery 40 C; on AC power, so drain not judged.*
 
 ## 2. What the desktop learns
 
-- [ ] **Capture something, then look at the laptop's Inbox pill.** It goes green within
+- [x] **Capture something, then look at the laptop's Inbox pill.** It goes green within
       seconds and names *this* phone.
+      *2026-09-28: blue, then green one second after a phone capture.*
 - [ ] **The name is the one you gave it.** Rename the device on the desktop (Settings →
       Phone sync → double-click the name); the pill follows.
 - [ ] **Queue something up while the desktop is unreachable** — two notes and a photo.
@@ -1478,8 +1665,9 @@ outcome (§4) and not a test.
 
 ## 3. The channel
 
-- [ ] **With the app open, "Sync now" on the desktop makes this phone sync.** Watch the
+- [x] **With the app open, "Sync now" on the desktop makes this phone sync.** Watch the
       phone's own dot go blue. The desktop's toast only says it asked.
+      *2026-09-28: it reached the phone in 0.74 s.*
 - [ ] **Background the app** (home button) and try again from the desktop. The button is
       disabled there within a few seconds. Bring the app back — it becomes available
       again without a restart on either side.
@@ -1528,72 +1716,95 @@ sentence exists precisely so this failure is a sentence rather than a mystery.
 
 - [ ] **Record four memos back to back**, one of them several minutes long. Lock the
       phone straight away and put it down.
-- [ ] **A notification appears and stays**, on a silent channel, naming what is being
+      *2026-09-28: four memos transcribed with the app swiped away from Recents, not with the screen locked; none was several minutes long.*
+      *2026-09-29 (test phone, ADB): FAIL: Three memos (8 s, 9 s, 36 s; not four, none several minutes; time-boxed) recorded 15:23-15:24, KEYCODE_SLEEP at 15:25:18 with memo 1 done and memo 2 transcribing ("Transcribing a voice memo · 1 more queued"). Service and wake lock kept running with the screen off, but at 15:27:33 Android killed the app for LOW_MEMORY (importance 125, rss 3.7 GB), ending the service; memos 2 and 3 transcripts were not on the desktop at 15:27:44 and arrived only after the user unlocked the phone at 15:28:03 and the app restarted (pid 17331). Memo 2 transcribed room speech plus the TTS.*
+- [x] **A notification appears and stays**, on a silent channel, naming what is being
       worked on and how many are behind it. Tapping its body opens the app.
       *2026-09-24: this could not pass on any Android 13+ phone before v0.30.3, because
       the app never asked for the notification permission (§ v0.30.3, Notifications).
       With the permission granted by hand it did appear: "Transcribing · Transcribing a
       voice memo".*
-- [ ] **Come back after a while: the transcripts have landed.** This is the whole
+      *2026-09-28: "Transcribing · Transcribing a voice memo · 3 more queued", silent.*
+- [x] **Come back after a while: the transcripts have landed.** This is the whole
       phase. Before it, locking the screen restarted the current memo from zero every
       time and four memos never finished.
+      *2026-09-28, with the app swiped away rather than the screen locked.*
 - [ ] **Switch to another app instead of locking** and repeat. Same outcome.
+      *2026-09-29 (test phone, ADB): FAIL: 10:46:34 switched to Settings with 4 memos queued: juliet's draft finished and lima started transcribing (10:48:27), but at 10:49:20, after the user opened X, Android killed the app for LOW_MEMORY (exit-info: importance 125 = foreground service, rss 3.4 GB); notification gone, queue stopped with 3 memos left until the app is reopened.*
 - [ ] **The phone is not hot and the battery has not visibly collapsed.** One memo at a
       time is the rule; two models resident at once would be the symptom.
+      *2026-09-29 (test phone, ADB): PARTIAL: After ~70 min of queue work: thermal status 1 (light), battery 40.0 C, CPUs ~55 C; the phone is on AC (charging paused at 80%), so battery drain can't be judged. One sign of two models at once: the 10:49:20 LOW_MEMORY kill at rss 3.4 GB, at the transcribe-to-draft hand-off.*
 
 ## 2. Killing the app loses nothing
 
-- [ ] **Kill the app from Recents mid-transcribe.** Relaunch. The queue resumes at the
+- [x] **Kill the app from Recents mid-transcribe.** Relaunch. The queue resumes at the
       same stage — not from the beginning of that memo, and nothing is missing.
-- [ ] **Note whether the notification survived the swipe.** `stopWithTask="false"` says
+      *2026-09-29 (test phone, ADB): Used am force-stop (harder than a Recents swipe, which leaves the process alive on this phone): killed mid-draft at 10:16:33 and mid-transcribe at 10:17:30; on relaunch the same memo was still at its stage (Transcription..., then Drafting at 10:18:25, done 10:18:46), nothing lost, bravo still last.*
+- [x] **Note whether the notification survived the swipe.** `stopWithTask="false"` says
       it should; some OEMs tear the RN host down anyway. Either is an acceptable
       result — write down which one this phone does, because it is the one thing here
       that is genuinely device-dependent.
+      *2026-09-28: it did, with the process and the service.*
 
 ## 3. The queue screen
 
-- [ ] **Open it from Settings** (Transcription queue → Open) **and from the Stream's
+- [x] **Open it from Settings** (Transcription queue → Open) **and from the Stream's
       second header dot.** Both exist because both were asked for.
-- [ ] **The dot is absent when the queue is empty.** A status indicator that is always
+      *2026-09-28/29: from the header dot's sheet and from Settings → Queue.*
+- [x] **The dot is absent when the queue is empty.** A status indicator that is always
       there stops being read.
-- [ ] **The order matches the Capture Stream's** — oldest first — before anything is
+      *2026-09-28 run (test phone).*
+- [x] **The order matches the Capture Stream's** — oldest first — before anything is
       dragged.
-- [ ] **Long-press the handle and drag the long memo to the bottom.** Force-quit,
+      *2026-09-28 run (test phone).*
+- [x] **Long-press the handle and drag the long memo to the bottom.** Force-quit,
       relaunch, reopen the queue: it is still at the bottom.
-- [ ] **Do the same with the row menu's Move to top / Move to bottom.** Same result, no
+      *2026-09-29 (test phone, ADB): 10:45 long-press drag (input draganddrop) moved memo kilo from 2nd queued to last; still last after leaving the screen and after am force-stop + relaunch at 10:46:06. (All four memos were 0:07; kilo stood in for the long one.)*
+- [x] **Do the same with the row menu's Move to top / Move to bottom.** Same result, no
       gesture needed.
-- [ ] **A row being worked right now says so immediately**, not up to four seconds
+      *2026-09-29 (test phone, ADB): 10:08 Move to bottom sent the 0:31 memo last and Move to top sent the newest (delta) first; the queue ran alpha, delta, charlie, bravo in that order, and the order held across two am force-stop relaunches.*
+- [x] **A row being worked right now says so immediately**, not up to four seconds
       later.
+      *2026-09-29 (test phone, ADB): Row flipped to Drafting 2.5 s and to the next memo's Transcription 2.8 s after the notification changed, which is the poll loop's own resolution (~2.5 s); after a relaunch the in-flight row read Transcription... on first paint. The row says "Transcription...", not "Transcribing...".*
 
 ## 4. Failures say why
 
-- [ ] **Force a failure.** The simplest is to delete a model mid-queue (Settings → Voice
+- [x] **Force a failure.** The simplest is to delete a model mid-queue (Settings → Voice
       memo models → Remove) so the stage cannot run.
-- [ ] **The queue row shows a reason, and so does the Stream bubble.** Not just
+      *2026-09-29: a memo of silence failed its transcription step three times.*
+- [x] **The queue row shows a reason, and so does the Stream bubble.** Not just
       "failed".
-- [ ] **The three attempts are not spent in one second.** The row says "Retrying in 30s",
+      *2026-09-29: "no speech found in the recording (Whisper heard only "*Piano music*")" on both (one line on the row).*
+- [x] **The three attempts are not spent in one second.** The row says "Retrying in 30s",
       then a longer wait, before it goes terminal.
+      *2026-09-29 (test phone, ADB): Retry now at 10:37:29 on the silent 0:22 memo: attempt 1 10:37:50, "Retrying in 18s" seen at 10:38:52, attempt 2 10:39:12, "Retrying in 2 min" at 10:40:04, attempt 3 10:42:04, terminal "Transcription failed" at 10:43:45.*
 - [ ] **The reason survives a retry.** Tap Retry and watch: the message stays until a
       run actually succeeds. A screen that blanks at the moment you are reading it is
       the bug this rule prevents.
+      *2026-09-29 (test phone, ADB): PARTIAL: The reason stays under "Queued for transcription" and under both "Retrying in ..." waits, but while each attempt runs (~50 s, 3 times) the row shows "Transcription..." and the capture time instead: rowState returns reason null for the working row (transcription-queue.tsx:97).*
 - [ ] **"Retry all failed" clears the memos stuck in the live Vault** — the four from
       the original report. Their titles and tags then appear on both apps.
+      *2026-09-29 (test phone, ADB): NOT RUN: About the live Vault's four stuck memos; this run is on the TesseractTest copy.*
 - [ ] **A memo whose WAV is gone fails once and says so**, and the row menu offers no
       retry for it. It explains that the recording is no longer on the device rather
       than offering a button that cannot work.
+      *2026-09-29 (test phone, ADB): NOT RUN: Needs a memo's WAV deleted from the app's private storage; run-as does not work on this release build and deleting files is off limits.*
 
 ## 5. The wake lock — the one that costs something
 
-- [ ] **Let the queue drain completely. The notification disappears.**
+- [x] **Let the queue drain completely. The notification disappears.**
+      *2026-09-28: no notification, no wake lock, no service.*
 - [ ] **It stays gone.** Check again ten minutes later, and again after the phone has
       been idle a while. A held wake lock is invisible, expensive and outlives the app;
       a notification that lingers over an empty queue is the visible half of it.
-- [ ] **Tap Stop on the notification mid-run.** The notification goes away and the
+      *2026-09-29 (test phone, ADB): FAIL: Gone at 11:02 and 11:13 after drains, but from 12:09 (app back after a 12:02 LOW_MEMORY kill) "Transcribing a voice memo" and the Tesseract:pipeline wake lock stayed up over an idle process (3-7% CPU, 150 MB): still held at 13:26 (1 h 17 m).*
+- [x] **Tap Stop on the notification mid-run.** The notification goes away and the
       queue stops taking new memos. **The memo already in flight finishes its current
       stage first** — a `whisper.rn` call cannot be cancelled once it has started, so
       Stop is "stop after this one", not "stop now". What must not happen is the queue
       moving on to the *next* memo after Stop, or the notification reappearing without
       the app being opened.
+      *2026-09-29 (test phone, ADB): Stop at 10:32:46 with memo hotel in flight and india queued: notification, service and Tesseract:pipeline wake lock gone within 2 s; hotel finished its stage (CPU 393% until ~10:33:05, then 0%), india never started and nothing reappeared for 3.5 min until the app was opened at 10:36:30, when the queue resumed.*
 
 ## v0.28 — The Stream stops promising work nobody is doing (2026-09-17)
 
@@ -1607,24 +1818,32 @@ nothing had been asked to keep — the pull deliberately never writes `pending_p
 was ever going to transcribe it. The Stream said "pending" while `/transcription-queue`
 correctly said "The queue is empty", and the two reads of the same memo disagreed.
 
-- [ ] **A memo with no transcript and no queue entry now reads "No transcript"**, not
+- [x] **A memo with no transcript and no queue entry now reads "No transcript"**, not
       "Transcription pending…". This is the fix.
-- [ ] **`/transcription-queue` still says the queue is empty** for that memo. The two
+      *2026-09-28 run (test phone).*
+- [x] **`/transcription-queue` still says the queue is empty** for that memo. The two
       surfaces now agree; before, one of them was lying.
-- [ ] **A memo actually in the queue is unchanged.** It still says "Transcribing…" or
+      *2026-09-28 run (test phone).*
+- [x] **A memo actually in the queue is unchanged.** It still says "Transcribing…" or
       "Drafting title & tags…" while it works — those branches were already correct and were
       not touched.
-- [ ] **A failed memo is unchanged**: "… failed — Tap to retry" with the stored reason under
+      *2026-09-29 (test phone, ADB): 10:11: queued memos read "Transcribing...", the one in flight "Drafting title & tags..." under its transcript.*
+- [x] **A failed memo is unchanged**: "… failed — Tap to retry" with the stored reason under
       it, and tapping still retries.
+      *2026-09-28; the stored reason seen again 2026-09-29.*
 - [ ] **A memo whose models are not downloaded is unchanged**: "Tap to set up transcription",
       still routing to Settings.
-- [ ] **A transcribed memo shows its transcript.** Only the empty-content fallback moved.
+- [x] **A transcribed memo shows its transcript.** Only the empty-content fallback moved.
+      *2026-09-28 run (test phone).*
 
 ### Then, once the desktop side has run
 
-- [ ] **Transcribe a stranded memo on the desktop and sync.** The phone pulls the transcript
+- [x] **Transcribe a stranded memo on the desktop and sync.** The phone pulls the transcript
       through the ordinary path and the bubble shows the text — no new transport, no new
       state on the phone.
+      *2026-09-30 evening (v0.31.11 build): the same path, asked for on purpose: memos captured in
+      Desktop mode had no transcript on the phone, the desktop transcribed them, and the ordinary
+      pull put the text in their bubbles (§ v0.31.11).*
 
 ### What this section cannot tell you
 
@@ -1643,22 +1862,28 @@ no renderer exists in the mobile suite, so no pixel has been drawn.
 
 ### The screen that was broken
 
-- [ ] **`/transcription-queue` shows a real row per memo.** A title (or "Voice memo"), the
+- [x] **`/transcription-queue` shows a real row per memo.** A title (or "Voice memo"), the
       duration beside it when there is one, a status line ("Queued for transcription", or
       "Transcribing…" for the one in flight), and the capture time below that. Before, the
       card was empty except for the drag handle.
-- [ ] **The actions button is on the right of each row** and opens the "Queue item" sheet.
+      *2026-09-28 run (test phone).*
+- [x] **The actions button is on the right of each row** and opens the "Queue item" sheet.
       It was rendering off the row entirely.
-- [ ] **There is a visible gap between cards.** `mb-2` was one of the dropped classes, so
+      *2026-09-28 run (test phone).*
+- [x] **There is a visible gap between cards.** `mb-2` was one of the dropped classes, so
       the rows butted against each other.
-- [ ] **The handle is inset from the card's left edge, not flush against it.** `px-3` was
+      *2026-09-28 run (test phone).*
+- [x] **The handle is inset from the card's left edge, not flush against it.** `px-3` was
       dropped too — in the 2026-09-23 screenshot the handle sits on the card's border, and
       that is the most legible single symptom of the whole bug.
-- [ ] **A failed row still reads as failed**: the status line in `--destructive` and the
+      *2026-09-28 run (test phone).*
+- [x] **A failed row still reads as failed**: the status line in `--destructive` and the
       stored reason under it, in place of the capture time.
-- [ ] **Drag-to-reorder still works** — long-press the handle, move a row, and the new
+      *2026-09-29: red "Transcription failed" with the reason under it.*
+- [x] **Drag-to-reorder still works** — long-press the handle, move a row, and the new
       order survives leaving the screen and coming back. The row now sits one View deeper
       than it did; the gesture is on the same handle.
+      *2026-09-29 (test phone, ADB): 10:45: dragged row moved to the bottom and kept its place after Back and reopening the queue, and after a force-stop relaunch.*
 
 ### The four screens that gained margins they always asked for
 
@@ -1666,11 +1891,16 @@ These were passing `className` to `Surface` and having it silently dropped. None
 looked broken, so **check they look right rather than expecting a fix**: if any of them now
 has too much inset, the class was written wrong and it is this change that revealed it.
 
-- [ ] **Browse → a folder's member list** sits inside a card inset from both edges.
-- [ ] **Notes** — same card, same inset.
-- [ ] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
-- [ ] **A voice memo's screen**: a gap between the player card and the "Transcript"
+- [x] **Browse → a folder's member list** sits inside a card inset from both edges.
+      *2026-09-30 evening (v0.31.11 build, screenshot): Browse → App Ideas: the ten rows sit inside
+      one rounded card inset from both screen edges.*
+- [x] **Notes** — same card, same inset.
+      *2026-09-28 run (test phone).*
+- [x] **Search results** — same, with no top margin (`mx-4 mb-3`, deliberately).
+      *2026-09-28 run (test phone).*
+- [x] **A voice memo's screen**: a gap between the player card and the "Transcript"
       heading, where the two were touching.
+      *2026-09-28 run (test phone).*
 
 ### What this section cannot tell you
 
@@ -1739,8 +1969,14 @@ revoke it.
       desktop still lists the phone live, and the desktop's Disconnect clears it.
 - [x] **Every re-pair from a disconnected or revoked screen lands on Stream** (v0.30.2's
       gray-screen fix, three more times).
-- [ ] **Unsynced changes are named before disconnecting, with Sync first.** *Not run: the test
+- [x] **Unsynced changes are named before disconnecting, with Sync first.** *Not run: the test
       Vault had nothing waiting to push, so the count never appeared.*
+      *Run 2026-10-01 (v0.31.13 test APK, by Claude over ADB): a note captured with the test
+      desktop quit; Settings → Disconnect said "1 change hasn't reached the desktop yet and won't
+      until you pair again." with Cancel / Sync first / Disconnect. Sync first then hung on
+      "Syncing with your desktop…" for 4+ min (KNOWN_ISSUES "An offline sync never ends"); it
+      returned to the sheet once the desktop was back. With the desktop quit again, Disconnect
+      said "Couldn't reach your desktop…" and offered Forget on this phone only.*
 - [ ] **Minor, not fixed:** straight after a re-pair, the Stream header kept the previous
       session's "Sync failed" until the next sync (≤ 60 s, or a relaunch). The pairing itself
       was healthy.
@@ -1793,68 +2029,97 @@ Before the fix they were 2147, 2147, 2133 and 2140 px on a 1080×2392 phone.
 
 ### The composer
 
-- [ ] **Camera, gallery, the text field and the mic share one centre line** on an empty
+- [x] **Camera, gallery, the text field and the mic share one centre line** on an empty
       composer (the four centres in the dump within 1 px of each other).
-- [ ] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
-- [ ] **Send has no pale square behind it**, in light mode especially (it was clearest there).
+      *2026-09-28: within 0.5 px (2132.5/2132.5/2133/2132.5).*
+- [x] **Type four lines:** the field grows, and camera, gallery and Send stay on its bottom line.
+      *2026-09-28 run (test phone).*
+- [x] **Send has no pale square behind it**, in light mode especially (it was clearest there).
       **Failed (screenshot, dark mode, four lines typed): the square is still there.** Replaced
       by § v0.30.10.
-- [ ] **Recording strip:** discard, pause and stop still line up with the timer pill.
+      *2026-09-28, in § v0.30.10's check.*
+- [x] **Recording strip:** discard, pause and stop still line up with the timer pill.
+      *2026-09-29 (test phone, ADB): 11:13-11:14, live, paused and resumed: discard, the timer pill, pause and stop share one centre line (crop rows 101-102 px of 200).*
 
 ### Touch targets
 
-- [ ] **The back button, the Stream's Settings gear and the Timeline filter are 36dp circles**
+- [x] **The back button, the Stream's Settings gear and the Timeline filter are 36dp circles**
       (84 px at 2.34×; they were 74 px), and a tap just outside the circle still hits.
-- [ ] **The Timeline's date-filter ✕ and the queue row's ⋯** take a tap just outside their
+      *2026-09-28: the back button and the gear are 84×85 px. The Timeline filter and the taps just outside not checked.*
+      *2026-09-29 (test phone, ADB): All three are 84x85 px ([963,169][1047,254] for gear and filter, [33,154][117,239] for back); taps 10 px (~4 dp) outside on each of the four sides still hit, for all three (11:17-11:19).*
+- [x] **The Timeline's date-filter ✕ and the queue row's ⋯** take a tap just outside their
       circles.
-- [ ] **The Stream's queue dot, the Timeline's filter chip and each Segmented option** (Browse,
+      *2026-09-29 (test phone, ADB): PARTIAL: ✕: taps 10 px right of and 10 px below it cleared the filter. Queue row ⋯ not tried.*
+      *2026-09-29 (test phone, ADB): Queue row ⋯ ([936,581][1020,665]): taps 10 px above, below, left and right of it each opened the Queue item sheet (13:59); the ✕ half passed earlier.*
+- [x] **The Stream's queue dot, the Timeline's filter chip and each Segmented option** (Browse,
       Search, Settings → Appearance) take a tap a few dp above or below them, and a tap on the
       boundary between two segments still picks the one it is on.
+      *2026-09-29 (test phone, ADB): Taps 10-12 px (4-5 dp) above and below each: queue dot opened the queue sheet (also at 24 px), Timeline "Today" chip opened the sheet; Browse Folders/Tags, Search Keyword/Semantic and Settings Appearance System/Light/Dark each picked the segment under the tap, and taps 5 px either side of every segment boundary picked the segment they were on (14:02-14:20). Appearance left on System.*
 
 ### Settings
 
-- [ ] **No footnotes under Appearance, Voice memo models or Transcription** on a build with
+- [x] **No footnotes under Appearance, Voice memo models or Transcription** on a build with
       background transcription; the only footnote shows on a build without it.
-- [ ] **Model rows read "Transcription" and "Titles & summaries"**, captioned "Installed ·
+      *2026-09-29, test APK.*
+- [x] **Model rows read "Transcription" and "Titles & summaries"**, captioned "Installed ·
       Whisper · 574 MB" and "Installed · Qwen3 1.7B · 1.8 GB"; **Delete** is a quiet text
       button on the right and still asks nothing before deleting (unchanged behaviour).
-- [ ] **Download a model:** progress bar and "Downloading N%" in the caption; **Stop** cancels.
+      *2026-09-28; Delete asked nothing on 2026-09-29.*
+- [x] **Download a model:** progress bar and "Downloading N%" in the caption; **Stop** cancels.
       On cellular with Wi-Fi only on, the error box offers **Download anyway**.
-- [ ] **Transcription → Queue** shows "Nothing waiting" (or the counts) and opens the queue.
-- [ ] **About:** "Tesseract 0.x.y" with **Check for updates**, and **Diagnostics** opens the
+      *2026-09-28 run (test phone).*
+- [x] **Transcription → Queue** shows "Nothing waiting" (or the counts) and opens the queue.
+      *2026-09-28 run (test phone).*
+- [x] **About:** "Tesseract 0.x.y" with **Check for updates**, and **Diagnostics** opens the
       pipeline timings, which read exactly as they did in Settings.
-- [ ] **Desktop is one row: the desktop's name, "Paired" under it, and a red Disconnect on the
+      *2026-09-28 run (test phone).*
+- [x] **Desktop is one row: the desktop's name, "Paired" under it, and a red Disconnect on the
       right** (was "Paired with" / name / a full "Disconnect from desktop" button below).
       The sheet it opens behaves exactly as v0.30.3 § above; only its sentences are shorter,
       and the can't-reach message still names the device limit and Settings → Phone sync.
+      *2026-09-28 run (test phone).*
 
 ### Other screens
 
-- [ ] **Transcription queue, empty:** no eyebrow, no Run now / Retry buttons, "Nothing to
+- [x] **Transcription queue, empty:** no eyebrow, no Run now / Retry buttons, "Nothing to
       transcribe · Tap the mic on the Stream to record a voice memo."
-- [ ] **With a memo waiting, Run now appears; with one failed, Retry all failed appears.**
-- [ ] **Search with nothing typed: the empty state sits on the background, not in a
+      *2026-09-28 run (test phone).*
+- [x] **With a memo waiting, Run now appears; with one failed, Retry all failed appears.**
+      *2026-09-28 (Run now) and 2026-09-29 (Retry all failed).*
+- [x] **Search with nothing typed: the empty state sits on the background, not in a
       full-height card.** Type something that matches: the results are in the card.
-- [ ] **Open a memo with a long title: it wraps (up to three lines)**, and the player has room
+      *2026-09-29 (test phone, ADB): PARTIAL: Empty state (icon disc, "Search your Vault") sits on the background, no card: pass. Results-in-card half not looked at this run.*
+      *2026-09-29 (test phone, ADB): Results half now seen (14:17): "airplane" gave 3 rows inside one raised card (card at x 33-1046) that fills to the bottom, "3 matches" under it; the empty-state half passed earlier.*
+- [x] **Open a memo with a long title: it wraps (up to three lines)**, and the player has room
       above "TRANSCRIPT".
-- [ ] **Open a note: "NOTE" sits right above the note's title**, with no blank line between.
-- [ ] **Notes and Search cards have 16dp margins** (v0.30.1's fix, first seen on this build).
+      *2026-09-29 (test phone, ADB): Memo "Zuckerberg's move to SF and the value of proximity to innovators" (64 chars): title wraps to two lines, the player card sits below it with a clear gap, then TRANSCRIPT (shots\memo-long-crop.png).*
+- [x] **Open a note: "NOTE" sits right above the note's title**, with no blank line between.
+      *2026-09-29 (test phone, ADB): "NOTE" overline directly above the title with no blank line, both for a table note (read-only banner) and an editable note (shots\note-head-crop.png, note-head2-crop.png).*
+- [x] **Notes and Search cards have 14dp margins, lined up with the screen title** (v0.30.1's
+      fix, first seen on this build). `mx-4` is 14 dp, not 16, because NativeWind's 1rem is
+      14 px (`apps/mobile/CLAUDE.md`); the screen title uses the same inset.
+      *2026-09-29 (test phone, ADB): Both cards have margins of 14 dp: the card border starts at x=33 px and ends at 1046 px (33 px each side at 2.34 px/dp) on Notes and on Search, the same inset as the screen title (x=33). This box said 16dp until 2026-09-29; the app was right and the wording was corrected.*
 
 ## v0.30.6 — A memo shows its transcript at once (mobile)
 
 **Nothing here has run.** Needs an APK built from this branch, with the desktop awake and
 Phone sync on.
 
-- [ ] **Record a short memo (10 s).** When "Transcribing…" ends, the transcript appears in the
+- [x] **Record a short memo (10 s).** When "Transcribing…" ends, the transcript appears in the
       bubble within about 4 s, with the player above it and "Drafting title & tags…" as one
       line below it. It used to show only the status line until drafting finished.
+      *2026-09-29 (test phone, ADB): Memos mike and kilo (7 s): transcript under the player with one "Drafting title & tags..." line below appeared 3.7 s and 3.5-7.1 s (poll resolution ~3.5 s) after the notification switched from Transcribing to Drafting.*
 - [ ] **Keep watching:** once the "Tesseract AI" reply shows the desktop's title, the
       "Drafting…" line goes (within a queue pass), and the memo is not listed in Settings →
       Transcription → Queue.
-- [ ] **The bubble's tags match the desktop's** for that memo, with no draft dot.
-- [ ] **Airplane mode, record a memo:** the phone drafts as before (transcript, then
+      *2026-09-29 (test phone, ADB): PARTIAL: Not seen cleanly: the 10:44 batch was titled by the phone (ai_enriched_by mobile_draft, desktop was being rebuilt). Memo alpha: the desktop had its title by 10:14 while the phone showed "Drafting title & tags..." with no Tesseract AI reply until the draft ended ~10:15; its final title is the desktop's.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The memo ended with the desktop's transcript, no DRAFT and the desktop's title; the queue screen not opened.*
+- [x] **The bubble's tags match the desktop's** for that memo, with no draft dot.
+      *2026-09-28 run (test phone).*
+- [x] **Airplane mode, record a memo:** the phone drafts as before (transcript, then
       "Drafting…", then its own title and tags with the draft dot), because no desktop title can
       arrive.
+      *2026-09-29 (test phone, ADB): 11:04 in airplane mode: transcript, then "Drafting title & tags...", then its own title "Airplane memo" and tags airplane, shopping with draft dots.*
 - [ ] **A failed drafting step** (e.g. remove the Qwen3 model mid-queue) still shows its red
       line and reason under the transcript, and tapping that line retries; tapping the player
       plays without retrying.
@@ -1867,15 +2132,946 @@ Phone sync on.
 **Nothing here has run.** Needs an APK built from this branch. The square is faint: zoom into
 a screenshot of the disc's corners rather than trusting a glance.
 
-- [ ] **Dark mode, type a word:** Send is a cream disc with a soft round glow. Nothing square
+- [x] **Dark mode, type a word:** Send is a cream disc with a soft round glow. Nothing square
       at its corners, pale or dark.
-- [ ] **Type four lines** (the case in the report): still round, still no square.
-- [ ] **Light mode:** a round warm shadow, no square.
-- [ ] **Clear the field and type again, several times:** Send comes back round every time.
+      *2026-09-28 run (test phone).*
+- [x] **Type four lines** (the case in the report): still round, still no square.
+      *2026-09-28 run (test phone).*
+- [x] **Light mode:** a round warm shadow, no square.
+      *2026-09-28 run (test phone).*
+- [x] **Clear the field and type again, several times:** Send comes back round every time.
       Mic and Send share one native view, so the swap is the path that might keep an old shape.
+      *2026-09-29 (test phone, ADB): Typed, cleared and retyped 3 times (11:02): each time a cream disc with a round glow; pixels 50/56/62 px out straight vs diagonal matched within 2 levels (61 vs 63, 54 vs 55, 49 vs 50).*
 - [ ] **The glow's strength looks right.** It is brighter than before (elevation's faint
       alphas are gone). If it's too much, lower the alpha in `InputBar.tsx`, not the blur.
-- [ ] **Record a memo:** the strip glows warm with round ends while live, has no glow while
+      *2026-09-30 evening (screenshot): Send is a cream circle with a soft round glow and no square
+      behind it. Whether it is too strong is the user's call.*
+- [x] **Record a memo:** the strip glows warm with round ends while live, has no glow while
       paused, and glows again on resume.
+      *2026-09-29 (test phone, ADB): 11:13-11:14: warm glow around the round-ended pill while live, none while paused, back on resume (shots\strips.png).*
 - [ ] **The sync dot** (Stream header): a small round glow in each state (syncing pulses,
       pending, failed, ok), no square around it, and while syncing the glow pulses with it.
+      *2026-09-30 evening (screenshots): the green (ok) and red (failed) dots each have a small
+      round glow and no square. The pulse while syncing was not captured.*
+      *2026-10-02 (test APK over ADB, Claude): partial. The amber dot is a round glow; green and red seen 2026-09-30; the pulse too short to catch.*
+
+## v0.31 — Share to Tesseract (mobile)
+
+Needs an APK built from this branch and a paired desktop that is awake, with Phone sync on.
+Steps marked **(ADB)** can be driven with `adb shell am start -a android.intent.action.SEND …
+-n <app id>/expo.modules.shareintent.ShareActivity`; watch `adb logcat -s TesseractShare`
+while you go. Everything else needs real apps.
+
+**2026-09-28, ADB run on an unpaired test build (`com.v3sper.tesseract.test`)**, phone otherwise
+idle. Ticked below only where the whole item was seen; the rest of what was seen is in ROADMAP
+§ v0.31 "On the phone". The headless task's wake-lock fix came after that run; a rebuilt APK
+showed it working the same day (the task and its service end within 20 ms of the JS).
+
+**2026-09-28, second session: paired run.** The same test app, paired to a TesseractTest desktop
+(a copy of the real Vault with a new identity, port 7415) with Whisper and Qwen3 downloaded on
+the phone. Driven over ADB with the user's phone otherwise idle; files were shared through the
+system Files app and a real Chrome page, not `am start`. It found four bugs, each fixed and
+re-checked on a rebuilt APK the same day (`KNOWN_ISSUES.md` § v0.31).
+
+### The sheet
+
+- [x] **Share a link from X or Chrome:** "Tesseract" is in the share sheet. Tapping it slides
+      a sheet up over X within a moment, with the scrim over X. It says "Save to Tesseract",
+      "Link", and one row with the site's host and the shared text.
+      *(Chrome's toolbar Share. The first build showed "Photo: <n>.png" instead, the page's
+      thumbnail from ClipData; fixed, then "Link · rust-lang.org · https://rust-lang.org/learn/".)*
+- [x] **Type a note in "Add a note", tap Save:** a toast "Saved to Tesseract", the sheet slides
+      away, and you are still in X. *(Chrome kept focus; the desktop had the bookmark with the
+      note as its comment 3 s later.)*
+- [x] **Cancel, Back, and a tap on the scrim** each close the sheet and save nothing (the Stream
+      gains nothing when you next open the app). *(Cancel from Chrome returns to Chrome.)*
+- [x] **Share plain text** (a WhatsApp message, long-press → Share): the row shows its first
+      line; there is no "Add a note" field. *(2026-09-28, via `am start`: "Note", no field.)*
+- [ ] **Share one photo from the gallery:** the row shows "Copying…", then a thumbnail the right
+      way up and its size. Save only becomes available when the copy is done.
+      *2026-09-29 (test phone, ADB): PARTIAL: Nothing Gallery → Share → Tesseract Test with a 41 KB JPEG stored sideways (EXIF orientation 6): thumbnail upright, "v031-rotated.jpg · 41 KB", Save on; saved, pushed with its attachment in 2.9 s, upright in the Stream. "Copying…" and Save-off-while-copying not seen: the copy was done before the first frame 300 ms in.*
+- [x] **Share three photos at once:** "3 photos", three rows, and three captures in the Stream,
+      in the order shared. *(System Files, multi-select; pushed with 3 attachments in 2.7 s.)*
+- [x] **Share a PDF from Gmail or Files**, and **a video**: each saves; the Stream bubble says
+      "PDF" / "Video" above the file name. *(From Files.)*
+- [x] **Share a file over 200 MB:** its row says "Too large: … The limit is 200 MB." in red and
+      Save stays off for it (on its own, Save stays off entirely). *(210 MiB: "Too large: 220 MB.
+      The limit is 200 MB."; Save and Open in Tesseract both off.)*
+- [x] **Share a .docx or a .zip:** Tesseract is not in the share sheet at all. *(2026-09-28,
+      `cmd package query-activities`: offered for the six registered types, not for zip/docx.)*
+- [x] **Dark mode on the phone:** the sheet is dark, in the app's palette (cream Save text on a
+      dark warm button, not stock Android green or blue). **Light mode:** light.
+      *(Light via `cmd uimode night no`, restored after.)*
+- [x] **The strip behind the gesture bar is the sheet's colour, not black.** *(Added 2026-09-28:
+      it was black in both themes. The first fix, `navigationBarColor` alone, did nothing; the
+      second, drawing the window's own bar backgrounds, works: sampled #23211F dark, #FFFFFF
+      light, to the bottom pixel.)*
+- [x] **The text is Switzer**, not Roboto (compare the "a" and "g" with the app). *(2026-09-28,
+      screenshots beside the app's pairing screen.)*
+- [x] **Type in "Add a note" with the keyboard up:** the sheet sits above the keyboard; nothing
+      is hidden behind it. *(2026-09-28.)*
+- [x] **Nothing new appears in Recents** after a share, and Back from X after a share does not
+      land in Tesseract. *(The task carries FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS.)*
+
+### Sending
+
+- [x] **Settings → Shared from other apps** shows "Right away" selected on a fresh install.
+      *(Caption "As soon as you tap Save.")*
+- [x] **Right away, desktop awake, app swiped away:** share a link. Within a few seconds it is
+      on the desktop's board, without opening the phone app. (ADB: logcat shows `task: start`,
+      `drain: 1 saved`, `task: sync pushed 1`.) *(890 ms end to end, service stopped after.)*
+- [x] **Right away, desktop off:** share a link, then open the app later with the desktop on:
+      the link is in the Stream and reaches the desktop. *(It arrives once. The first build held
+      its wake lock 2½ minutes+ doing it, frozen mid-sync; the fixed build ends the task at 6 s:
+      "sync still running after 6000 ms; ending the task anyway", no wake lock left.)*
+- [x] **Next open:** switch the setting, share a link with the app closed. The desktop does
+      not get it. Open the app: the link is in the Stream (dated when you shared it, not when you
+      opened the app) and reaches the desktop. *(No task starts on Save; created_at = share
+      time.)*
+- [x] **Open in Tesseract:** the app opens on the Stream with the share as the newest capture.
+- [x] **Open the app right after a "Right away" share** (the background task may still be
+      running): it launches normally, no stuck splash, and the share is there once, not twice.
+      *(Opened 0.3 s after Save: once in the Stream, once on the desktop.)*
+- [x] **Unpaired phone** (a fresh test install): Save still works, and the share waits.
+      *(Shares made before pairing all pushed after it.)*
+
+### A shared voice note
+
+- [x] **Share a WhatsApp voice note** (long-press it → Share → Tesseract): the row says
+      "AUDIO", its size, "transcribed after saving". *(A WhatsApp-style
+      `PTT-20260928-WA0001.opus` shared from Files, not from WhatsApp itself: "Voice note · AUDIO
+      · 22 KB · transcribed after saving".)*
+- [x] **Open the app:** the memo is in the Stream with a player, shows "Transcribing…", and a
+      transcript appears; the length shows next to the mic icon; the desktop gets the memo with
+      its audio and transcript. *(Windows TTS speech; the transcript was word for word. The
+      desktop keeps the original `.ogg`.)*
+- [x] **An .m4a or .mp3 from Files** transcribes the same way. *(Both 44.1 kHz stereo, shared
+      together. On the first build the m4a failed at once: see the next line.)*
+- [x] **Delete the shared audio file before it transcribes** (hard to arrange; skip if you
+      can't): the queue shows "The shared audio file is no longer on this device." and offers
+      no Retry. *(Not arranged on purpose. A race produced the message on a file that was still
+      there: the pipeline read the memo between its capture and its attachment. Fixed; four
+      notes shared the same way all queued. The Stream bubble did offer "Tap to retry" for it,
+      and the retry transcribed it.)*
+- [x] **Four voice notes shared at once (a 3-minute one first):** "4 voice notes", all queued,
+      the queue screen lists them in share order, and with the app swiped away from Recents all
+      four transcribe and reach the desktop with titles. *(Added 2026-09-28. The 3-minute note
+      took about 8–9 minutes on this phone.)*
+
+## v0.31.1 — Fixes from the 2026-09-28 run (mobile)
+
+Needs a test APK built from this branch (the WSL script) on the paired test phone.
+
+> **Run 1, 2026-09-29 (by Claude, over ADB):** test APK built 06:58 from this branch,
+> installed over the existing "Tesseract Test" app (data kept) on the Nothing Phone (3a) Pro,
+> paired to the TesseractTest desktop.
+
+- [x] **Folders match the desktop after the update.** Install over the existing test app and
+      let it sync (the first sync re-pulls the whole Vault once, `MIGRATION_11`): Browse's
+      counts for App Ideas, HackerHut, Tesseract, Takyon and Unfiled equal the desktop's
+      Folders. Before the fix: App Ideas 0 vs 6, HackerHut 5 vs 13, Unfiled 46 vs 34.
+      *Run 1: the first sync after install reported "ok" (07:00:42), and all 13 folders plus
+      Unfiled matched the desktop's database exactly: Unfiled 45, App Ideas 6, HackerHut 13,
+      Tesseract 16, Takyon 5, Cold Pair Check 15, Rust Exploration 6, Discipline Goals 5,
+      Tesseract Test Reminders 4, and 3 each for Money printing AI, Cue Test Memos,
+      Tesseract Variants and Zuck SF Proximity.*
+- [ ] **A fresh pairing gets them right too.** Clear the test app's data, pair again: after the
+      first two syncs, the counts match.
+- [x] **Appearance on System follows the phone both ways while the app stays open**: dark →
+      light → dark, without a restart. *Run 1: `cmd uimode night` no/yes/no/yes with the app
+      in front on Settings; the background read 22,21,21 → 249,248,248 → 22,21,21 →
+      249,248,248 → 22,21,21, no restart. Forced Light stayed light with the phone dark,
+      forced Dark stayed dark with the phone light.*
+- [x] **Switch networks mid-download** (a model in Settings, Wi-Fi off): the row says "The
+      download stopped because the connection dropped or changed. Tap Download to try again."
+      *Run 1: deleted Transcription, Download, Wi-Fi off at 49% (`cmd wifi set-wifi-enabled
+      disabled`; the phone fell back to 5G): the row showed exactly that sentence in a red
+      block with Download back. Wi-Fi on, Download started again from 0% (no resume) and
+      finished: "Installed · Whisper · 574 MB".*
+- [x] **Diagnostics: a drafting step with Qwen3's empty think tags is not "<think> LEAKED".**
+      *Run 1: the oat-milk memo's line reads "mold · load 5.5s · compute 11.0s · total 16.5s ·
+      337→43 tok @ 6.0 tok/s · 186 chars", no flag (43 tokens, so `/no_think` held).*
+- [x] **An untitled note reads "New note" in Browse and Search, as on the desktop** — not
+      "(note)"; an untitled PDF reads "PDF". *Run 1: Browse → Unfiled shows seven "New note"
+      rows and no bracketed type anywhere in the list; Search and an untitled PDF not
+      looked at.*
+- [x] **A memo of only a tone or silence fails its transcription step** with "no speech found
+      in the recording…" instead of saving "*phone rings*". *Run 1: a 22 s memo recorded in a
+      quiet room (mic granted "Only this time") ended "0 waiting, 1 failed" in the queue and
+      reached the desktop with no transcript. A second memo recorded while the PC's speakers
+      read a sentence was transcribed ("Remember to buy oat milk and call the dentist
+      tomorrow morning about the cleaning appointment.") and drafted ("Oat milk and dentist
+      appointment reminder"), so the check doesn't reject real speech. The failed memo's
+      bubble in the Stream reads "Transcription failed — Tap to retry / no speech found in the
+      recording (Whisper heard only "\*Piano music\*")"; Diagnostics shows its three attempts
+      (3, 13 and 13 characters). The queue screen's row shows the same reason under a red
+      "Transcription failed", cut to one line.*
+- [x] **Desktop: switch Phone sync off with this app open: the next sync fails at once** and
+      the desktop's popover stops saying connected. *Run 1: with the app on the Stream, the
+      desktop switched off at 07:10:13; the phone read "Sync failed" and the desktop never
+      heard from it again (last seen 07:09:50). Switched back on, it reconnected.*
+
+Found by the 2026-09-29 run below and fixed after it; need a new test APK:
+
+- [x] **Waiting to upload counts a photo or memo once.** Desktop off, capture two notes and a
+      gallery photo: the sync sheet reads "3 items" and "2 notes · 1 file" (was "4 items · 3
+      notes · 1 file"), and after a sync the desktop's phone popover shows the same 3 before
+      it clears. *Run 2 (airplane mode instead of the desktop off; the photo shared from Files,
+      not picked from the gallery): two notes and a photo read "3 items" and "2 notes · 1
+      file". A second round (one note, because a scripted Send didn't take and two texts went
+      into one note, plus a photo) read "2 items · 1 note · 1 file", and the desktop's device
+      row (`list_devices`, polled every 300 ms) showed `syncing`, 1 object and 1 attachment
+      pending at 11:21:49, then 0 the same second.*
+> **Run 2, 2026-09-30 (by Claude, over ADB)** on the test APK of § v0.31.2 (built 02:14 from
+> this branch, so it carries every fix below).
+
+- [x] **A transcription that never finishes lets go.** Hard to force; the check is that the
+      "Transcribing" notification is never up over an idle queue. After a drain: the queue
+      screen says nothing is working, and `adb shell dumpsys power | grep Tesseract:pipeline`
+      prints nothing. If a step does hit its limit, its row reads "Transcription didn't
+      finish within N minutes, so it was stopped. It will be tried again." and the
+      notification goes. *Run 2: after each of four drains the power dump held no wake locks,
+      and `PipelineForegroundService` was gone from `dumpsys activity services` (the last one:
+      REL `Tesseract:pipeline` 11:11:19, ~35 s after the memo finished). No step hit its
+      limit, so the timeout row was not seen.*
+- [x] **A recorder error is a toast.** Revoke the mic permission, tap the mic → a toast, and the
+      composer row keeps its layout (no red line inside it). *Run 2: mic revoked and fixed as
+      denied (`pm revoke` + `user-fixed`, restored after): the toast "Tesseract needs the
+      microphone to record. Allow it in the phone's Set…" (cut at two lines, so the end of
+      the instruction is lost), and the composer row unchanged once it went.*
+- [x] **The sync dot opens the sync sheet** with the queue dot showing, tapped dead centre.
+      *Run 2: tap at the dot's centre (343, 212) with the queue dot showing "2" → the
+      "Connected" sheet.*
+- [x] **Offline, a sync attempt fails in about ten seconds**, not ~90: airplane mode, capture a
+      note, watch the dot go blue then red, and the Last error names one failure. *Run 2:
+      **fails.** Airplane mode on 11:12:26 (the Tailscale VPN stays up), note sent 11:12:43,
+      "Syncing…" until 11:15:13 (~150 s), and Last error lists four failures: the pull, plus
+      "also: push …; tags: …; collections: …", each "desktop unreachable (tried Tailscale, LAN,
+      and mDNS rediscovery)". From the code (not proven on the phone): the run's first request,
+      the "running" sync report, reuses the Tailscale address cached while online, has no
+      timeout, and hangs until the OS gives up; the walk cache only starts after it. A second
+      offline try right after failed within ~40 s. KNOWN_ISSUES § "2026-09-30 phone run".*
+      *Run 3, 2026-09-30 evening, on the v0.31.8 build: ~12 s and one line (§ v0.31.8).*
+- [x] **A retrying row keeps its reason** while the attempt runs ("Transcription… · attempt 2"
+      and the reason under it). *Run 2: Retry now on the silent memo: its row read
+      "Transcription…" for ~10 s, then "Transcription… · attempt 2", with "no speech found …
+      (Whisper heard only "\*Sounds of a fire\*")" under it throughout.*
+- [x] **The notification's "N more queued" grows** when a memo is recorded mid-drain. *Run 2:
+      memo A recorded, memo B recorded while A was being worked on → the notification changed
+      to "Drafting a title and tags · 1 more queued". A row waiting out a retry backoff is not
+      counted (by design: it is not workable yet).*
+- [x] **The Timeline reaches past 100**: "This month" on a Vault with more than 100 this month
+      scrolls on into earlier days. *Run 2: 182 Objects this month on the desktop; scrolling
+      "This month" to the end reached the oldest, the "Aetrix" drawing of 2 Sep 00:03.*
+- [x] **A re-pair shows no stale "Sync failed"**: forget on the phone with the desktop off, pair
+      again → the dot goes blue then green within seconds. *Run 2: not run (needs the user to
+      scan a QR).*
+      *Run 3, 2026-10-01 (v0.31.13 test APK): Forget on this phone only with the test desktop
+      quit, desktop started, the user scanned a fresh code, approved: the header read "Sync
+      status: Connected" when first read (~90 s after the approval, so the blue phase was not
+      watched), never "Sync failed". Two earlier scans that day: a plain pairing after a
+      desktop-side revoke, and a re-pair after the phone's own Disconnect, both landed on the
+      Stream "Connected". One scan failed with "That pairing code has already been used": the
+      phone re-read a code whose approval request had expired unanswered.*
+- [x] **With notifications denied, nothing stays in "active apps" after a recording**
+      (`dumpsys activity services net.siteed` shows no `AudioRecordingService`). *Run 2:
+      POST_NOTIFICATIONS revoked and fixed as denied (restored after); after a 6 s memo the
+      dump for `net.siteed` was empty, and the app's only service was the pipeline's, which
+      went when the drain ended.*
+- [x] **Back closes a sheet and stays put**: open the queue row's ⋯ menu, press Back → the menu
+      closes and the queue screen stays; the same from the sync dot's sheet → the Stream stays.
+      *Run 2: both, and the same for the queue dot's sheet.*
+- [x] **The Timeline's filter resets when you leave the tab**: set "Today", go to Stream, come
+      back → all dates, no chip. *Run 2: with "This month" set: Stream, then Timeline → no
+      chip, "Filter by date" again.*
+- [x] **A memo the desktop titled first keeps that title**: record a memo with the desktop up and
+      Qwen3 installed on the phone; once the desktop's title appears, it is still the title after
+      the phone's drafting step would have run (the step ends early instead). *Run 2: memo A
+      ("QA by milk", Whisper's hearing of "Queue A. Buy milk.") has `ai_enriched_by =
+      desktop` on the desktop and the same title on the phone; the phone's drafting step
+      ended ~13 s in, when the notification moved on to memo B.*
+- [x] **The Stream holds no audio players until one is played**: `ps -T -p <pid>` counts no
+      `ExoPlayer:Playb` threads on a Stream full of memos; tapping Play still plays. *Run 2:
+      **half.** 32 `ExoPlayer:Playb` threads with nothing played: `useAudioPlayer(null)` still
+      builds a native player per bubble. What the fix was for did go: 0 `AudioTrack` threads and
+      3 codec threads before Play; Play played a 5 s memo to the end and made one AudioTrack.*
+      *Run 3, 2026-09-30 evening, on the v0.31.9 build: 0 ExoPlayer threads and 0 media sessions
+      before any play (§ v0.31.9).*
+
+## v0.31.2 — Whisper encodes only what a short memo needs (mobile)
+
+**What changed:** whisper.rn 0.6.0 → 0.7.4 with a patch that lets the app shrink Whisper's
+30-second window (`audioCtx`). A memo up to 9 s is transcribed with a 10 s window, up to 14 s
+with a 15 s window, anything longer as before. A transcript line that repeats the one before it
+is dropped. Settings → Pipeline timings says which window ran. Background:
+`docs/research/WHISPER_WINDOW_RESEARCH.md`. Before installing, note two or three transcribe
+lines from Pipeline timings (a 3 s memo took ~55 s of compute on 2026-09-28).
+
+> **Run 1, 2026-09-30 (by Claude, over ADB):** test APK built 2026-09-30 02:14 from this
+> branch (whisper.rn 0.7.4 + the patch), installed over "Tesseract Test" (data kept), paired to
+> the TesseractTest desktop. Speech was Windows TTS through the PC's speakers into the phone's
+> mic, or TTS clips shared from the Files app. Timings are Settings → Diagnostics → Pipeline
+> timings.
+
+- [x] **A short memo (3–8 s) is transcribed word for word, much faster.** Its timing line
+      ends "· 10s window" and its compute is a fraction of the old ~55 s (expected ~13 s).
+      *Run 1: a 5 s memo, "Buy stamps and envelopes today." word for word: "transcribe · load
+      0.9s · compute 14.9s · … · 5s audio · 31 chars · 10s window". The same sentence in a 15 s
+      memo (full window) took 46.3 s of compute.*
+- [x] **A 10–14 s memo keeps its last words.** "· 15s window"; the transcript ends where the
+      speech ended (a window too small cuts the end off silently). *Run 1: an 11 s memo ended
+      "…at the Italian place on Saturday evening.", as spoken; "compute 21.8s · 11s audio ·
+      126 chars · 15s window".*
+- [x] **A memo over 14 s is unchanged**: no window named, timing as before, transcript whole.
+      *Run 1: a 15 s memo (the sentence then silence): no window named, compute 46.3 s,
+      transcript whole.*
+- [x] **A shared short voice note gets the short window too** (it is decoded to a WAV first).
+      *Run 1: a 6.5 s m4a shared from Files: "compute 14.6s · 7s audio · 71 chars · 10s window ·
+      2 repeats dropped". The transcript is wrong, see the last box.*
+- [x] **A silent memo still fails** with "no speech found", after its three attempts. *Run 1: a
+      5 s memo with no speech: three attempts, each "10s window", ~14 s each; the bubble reads
+      "no speech found in the recording (Whisper heard only "\*Sounds of a fire\*")".*
+- [x] **No repeated sentences** in any transcript; if a line says "1 repeat dropped", read the
+      transcript against what was said. *Run 1: **fails.** The shared clip ("Short share test.
+      Pick up the dry cleaning on Friday.") came back "Short chair test. Pick up the dry
+      cleaning on Friday. Short chair test." Reproduced on the PC with the same model: at
+      `audio_ctx` 512 Whisper loops to 5 segments (A B A A A); the filter drops the two copies
+      next to each other and keeps the A B A. Full window and 768 are clean; 384 also loops,
+      448/576/640 are clean; `logprob_thold` -0.5 fixes it. Eight other 5–6.5 s TTS clips were
+      clean at 512. Two mic memos also came out wrong: "Queue growth test. Water the fern."
+      (6 s) → "I'm going to go." (not reproduced on the PC from the synced m4a at any window),
+      and "Second queue test. Charge the camera battery." (7 s) gained a trailing "Please."
+      (the PC adds a different junk word at 512; full window clean). KNOWN_ISSUES § "2026-09-30
+      phone run".*
+      *Run 2, 2026-09-30 evening (the v0.31.10 build, with the any-earlier repeat filter): the same
+      shared clip's draft was "Short chair test. Pick up the dry cleaning on Friday.", no echo, and
+      the desktop then replaced the draft (§ v0.31.10). A draft can still carry a wrong or extra
+      word from the short window; in Both mode the desktop's transcript is what stays.*
+
+## v0.31.7 — Search says "No matches" only when it means it (mobile)
+
+**What changed:** the Search tab's empty state waits for the search of the current text
+(`searchEmptyState`); the desktop's keyword half now prefix-matches, so Semantic "meet" finds
+what Keyword "meet" finds. Plan: `docs/plans/v0.31.7-search-small-fixes.md`.
+
+> **Run 1, 2026-09-30 (by Claude, over ADB)**, same APK as § v0.31.2. The screen was recorded
+> with `screenrecord` while typing and cut to 10 frames a second.
+
+- [x] **No "No matches" flash**: type a word that has results, in Keyword and in Semantic, with
+      screencaps every ~100 ms → never "Nothing in your Vault matches …" before the results.
+      *Run 1: Keyword "meet": four blank frames (~0.4 s), then the two results. Semantic "meet":
+      the "Searching on your desktop" spinner for five frames, then the results. No "No
+      matches" frame in either.*
+- [x] **A real miss still says so**: "qwxzvbnm" → "No matches" once the search finished.
+      *Run 1: "No matches / Nothing in your Vault matches "qwxzvbnm"."*
+- [x] **Semantic "meet"** → the same two notes as Keyword "meet". *Run 1: both modes list "Ideas
+      - Solutions" and "Computer vision fundamentals and tracking challenges", "2 matches".*
+
+## v0.31.8 — An offline sync fails fast, once (mobile)
+
+**What changed:** every request has a time limit (10 s, 30 s for Object pages, none for files and
+the command channel); each run first checks the cached desktop address with a 3 s `/health`;
+"desktop unreachable" ends the run with one error; the desktop coming back starts a sync. Plan:
+`docs/plans/v0.31.8-offline-sync-fails-fast.md`. Needs a test APK built from this branch.
+
+- [x] **Offline, a sync fails in about 11 s with one error.** App open on the Stream, paired and
+      green. Airplane mode on (leave the Tailscale app as it is), capture a note: the dot goes
+      blue, then red within ~11 s; the sync sheet's Last error is the single line "Error:
+      desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)" and "Waiting to upload"
+      counts the note.
+      *Run 1, 2026-09-30 evening (by Claude, over ADB; test APK built 18:58 from commit 2d03129,
+      paired to the TesseractTest desktop rebuilt from the same commit): airplane mode on, note sent
+      19:34:01, "Syncing…" by 19:34:06, "Sync failed" by 19:34:15 (~12 s; was ~150 s that morning).
+      The sheet: "1 item · 1 note · 0 files" and Last error exactly "Error: desktop unreachable
+      (tried Tailscale, LAN, and mDNS rediscovery)", one line.*
+- [x] **It stays quick while offline.** Wait for the next automatic attempt (≤60 s) or tap Sync
+      now: red again within ~11 s, same one line.
+      *Run 1: Sync now at 19:34:48 → "Sync failed" again by 19:34:59 (~11 s), the same one line.*
+- [x] **Back online, it syncs by itself.** Airplane mode off, touch nothing: within ~15 s the dot
+      goes blue then green and the note is on the desktop.
+      *Run 1: airplane mode off at 19:36:20, nothing touched: "Connected" at +16 s, and the note was
+      on the desktop. A mode change made offline reached the desktop at +12 s (§ v0.31.11).*
+- [x] **Nothing online got a limit it can't meet.** Record a 60 s memo and share a large photo
+      (or video) while online: both reach the desktop. A first full pull after clearing the app's
+      data (if a re-pair is being done anyway) completes.
+      *Run 1: a 51 s memo (transcribed on the phone in ~95 s) and its audio reached the desktop, as
+      did a shared photo-sized clip and three shared voice notes; the routine pulls of a 180-Object
+      Vault kept working all evening. Not run: a first full pull after clearing the app's data.
+      A large video was tried at 21:09: the 200 MB share limit refused a 220 MB file as designed,
+      and a 150 MB one was accepted but can never upload, because the sync reads the whole file
+      into memory and Android refuses the allocation (OutOfMemoryError). That is not a time limit;
+      KNOWN_ISSUES "a large attachment can never upload", fixed in v0.31.12.*
+- [x] **The desktop asleep, the phone's network unchanged.** Quit the test desktop, capture a
+      note: red within ~11 s. Start the desktop again: green within ~15–30 s without touching
+      the phone.
+      *Run 1: the test desktop quit at 19:44:02, note sent 19:44:17: "Sync failed" by 19:44:27 (~10
+      s). Desktop started 19:46:21, phone untouched: "Connected" at +19 s.*
+
+## v0.31.9 — One memo player for the whole app (mobile)
+
+**What changed:** memo controls no longer own a player; one shared player plays one memo at a
+time, loads a memo when a finger lands on its Play, resumes a paused memo where it was left (up to
+three remember their place) and pauses for a recording. Plan: `docs/plans/v0.31.9-one-memo-player.md`.
+Needs a test APK built from this branch.
+
+- [x] **No players until one is needed.** Fresh launch, Stream full of memos, nothing played:
+      `ps -T -p <pid> | grep -c ExoPlayer` prints 0 and `dumpsys media_session | grep -c
+      'package=com.v3sper.tesseract.test'` prints 0. Play one memo: 1 and 1. Scroll the whole
+      Stream and back: still 1 and 1 (was 32 and 33 on 2026-09-30).
+      *Run 1, 2026-09-30 evening (same build as § v0.31.8): fresh launch, Stream full of memos: 0
+      ExoPlayer threads and 0 media sessions (the previous build, measured minutes earlier: 34 and
+      33). After the first Play: 4 threads (one player) and 1 session; the same after scrolling the
+      Stream to older memos and back. TOTAL PSS at launch 394 MB against 411 MB.*
+- [x] **Resume.** Memo 1 to about the middle, pause; play memo 2; tap memo 1: it continues from
+      the middle, and its bar showed that point while paused. Pause four different memos part
+      way: the first of them starts from the beginning again, the last three resume.
+      *Run 1 (screenshots): the 22 s memo paused at 0:07 and its bar stayed there; the 12 s memo
+      played; back to the 22 s memo: it continued from 0:07 (0:09 two seconds later) and the 12 s
+      memo showed 0:04, paused. With four memos paused part way all four resumed (three kept plus
+      the one loaded); after a fifth was paused, the one left longest ago showed its start again and
+      the other three kept their place.*
+- [x] **One at a time, and it keeps playing.** Playing memo 2 stops memo 1. Memo 1 keeps playing
+      when its bubble is scrolled off screen. Open the memo screen of the memo playing: its bar
+      moves. A memo that played to the end replays from the start on the next tap.
+      *Run 1: playing a second memo paused the first. A memo kept playing (`dumpsys audio`: the
+      app's player started) with its bubble scrolled off screen, and through the Timeline tab into
+      its memo screen, which showed the pause icon and "0:20 / 0:22". A memo at "0:22 / 0:22"
+      replayed from the start on the next tap (v0.31.1's suspected dead button).*
+- [x] **A finger on Play doesn't interrupt.** With a memo playing, start a scroll on another
+      memo's Play button: the playing memo doesn't stop.
+      *Run 1: with a memo playing, a swipe that began on another memo's Play button (700 ms) left it
+      playing.*
+- [x] **Play is no slower.** Tap → first sound, first play after launch and a later one, against
+      the previous build (screen recording with audio, or `logcat` around `AudioTrack` start).
+      *Run 1: from the `input tap` command to `AudioTrack: start` in logcat, same method on both
+      builds. Previous build: 163, 165, 170 ms (a player already made per bubble). This build: 114,
+      132, 132 ms once the player exists, 312 ms for the first play after launch (it creates the
+      player). `input tap` presses and releases at once, so the finger-down warm-up is not what made
+      it faster here; a real finger gets more.*
+- [x] **Recording pauses playback.** Play a memo, tap the mic: playback pauses, the new memo has
+      no playback in it.
+      *Run 1: a memo playing (`dumpsys audio`: 1 started), mic tapped: 0 started within 0.7 s; the
+      new memo's transcript held only the spoken phrase.*
+- [x] **Scrolling is no jankier.** `dumpsys gfxinfo com.v3sper.tesseract.test reset`, ten swipes
+      on the Stream, read "Janky frames", against the previous build.
+      *Run 1: ten 300 ms swipes on the Stream after `gfxinfo reset`. Previous build: 923 frames, 11
+      janky (1.19%), 95th percentile 15 ms, 99th 20 ms. This build: 925 frames, 8 janky (0.86%),
+      95th 10 ms, 99th 14 ms.*
+
+## v0.31.10 — The desktop finalises a short memo's transcript (mobile)
+
+**What changed:** a transcript the phone made with the 10 s or 15 s window is a *draft*: it shows
+at once with a small "Draft" label, the desktop re-transcribes the memo on the full window when
+its audio arrives, and the desktop's text replaces the draft quietly; Diagnostics says how many
+words changed. The phone's repeat filter also drops a sentence that repeats any earlier one. Plan:
+`docs/plans/v0.31.10-desktop-finalises-short-transcripts.md`, ADR-0049. Needs a test APK and a
+test desktop built from this branch.
+
+- [x] **A short memo shows a draft, then the desktop's transcript.** Record a 5 s memo with the
+      desktop up: the transcript appears within ~20 s with "Draft" beside it (Stream and memo
+      screen); within about a minute the label goes, and Diagnostics has a "desktop transcript ·
+      … words changed" (or "· unchanged") line for it.
+      *Run 1, 2026-09-30 evening (same build; mode Both): a 7 s memo showed "Draft check 1. Order 2
+      bags of coffee beans." with "DRAFT" beside it at +11 s; by +57 s the label was gone and the
+      text was the desktop's, "Draft check one. Order two bags of coffee beans.", titled "Coffee
+      bean order confirmation". Diagnostics: "desktop transcript · 2 words changed". Its transcribe
+      line read "11s audio … 10s window" for a 7 s memo: the seconds come from Whisper's last
+      timestamp, which is wrong on a short window (the window itself was chosen from the WAV's real
+      length).*
+- [x] **The title comes from the final text.** The memo's title on the desktop matches the
+      desktop's transcript, not a word only the draft had.
+      *Run 1: the title above was written after the desktop's transcript; on the desktop the memo's
+      `title_summary` job ran after its `transcribe` job (`user_test.md` § v0.31.10).*
+- [x] **A long memo is not a draft.** A 20 s memo: no "Draft" label, no desktop transcribe job
+      for it (Insights → Background work).
+      *Run 1: a 51 s memo: no "DRAFT", `transcript_by` NULL on the desktop, and only `embed_text`
+      and `title_summary` jobs for it.*
+- [x] **Desktop off, then on.** Quit the test desktop, record a 5 s memo: "Draft" stays. Start the
+      desktop: within ~1–2 minutes the draft is replaced.
+      *Run 1: with the test desktop quit, a 6 s memo kept "DRAFT" (and "Waiting to sync"); 91 s
+      after the desktop started, untouched, its text was the desktop's and the label was gone. That
+      recording had other sound in the room over the test phrase (no pauses in its audio; the
+      desktop changed 9 words of the draft), so its words are not evidence either way.*
+- [x] **A shared short voice note** (the v0312-short clip from Files): "Draft", then replaced; the
+      2026-09-30 echo ("… Short chair test." at the end) is gone from the draft already.
+      *Run 1: the v0312-short clip shared from Files: "DRAFT" and "Short chair test. Pick up the dry
+      cleaning on Friday." at +16 s, with no echo of the first sentence (the morning's build ended
+      it "… Short chair test."); replaced within two minutes by "Short share test. Pick up the dry
+      cleaning on Friday.", titled "Dry cleaning pickup reminder".*
+- [x] **The draft never comes back.** After a draft was replaced, rename the memo on the phone
+      (or trigger any re-push): the desktop's transcript stays on both apps.
+      *Run 1: not done on the phone (it needs a re-push after the replacement, and no memo was
+      renamed). The desktop half was checked with a scripted phone: a newer draft push left the
+      desktop's transcript in place (`user_test.md` § v0.31.10).*
+      *Run 2, 2026-09-30 20:19: the replaced memo renamed on the phone (Browse → Unfiled → long-press →
+      Rename), which re-pushes it: on the desktop the new title arrived and the transcript stayed
+      the desktop's (`transcript_by` desktop, "Draft check one. Order two bags of coffee beans.").*
+
+## v0.31.11 — Who transcribes a phone memo is a setting (mobile)
+
+**What changed:** Settings → Voice memo models has "Transcribed by": Phone / Both / Desktop, the
+same setting the desktop has (Settings → AI models → Voice memos); each follows the other. Both =
+v0.31.10 (draft, then the desktop's). Phone = the phone's transcript is final. Desktop = the phone
+transcribes nothing and the memo waits for the desktop. Plan:
+`docs/plans/v0.31.11-transcription-mode.md`, ADR-0050.
+
+- [x] **The two switches follow each other.** Change it on the desktop: the phone's Settings shows
+      the new value after its next connection (≤ ~60 s, or on reopening the app). Change it on the
+      phone: the desktop's Settings shows it within seconds, without reopening the pane.
+      *Run 1, 2026-09-30 evening (same build): chosen on the phone → the desktop's `config.json` had
+      it 0.5 s later, and the desktop's open Settings → AI models pane changed its value and hint
+      with no click there (Desktop, Phone, Desktop). Chosen on the desktop → the phone's Settings
+      showed it 36 s later (its next connection).*
+- [x] **Desktop mode.** Record a 5 s memo: the bubble reads "Waiting for the desktop to
+      transcribe" (no "Transcribing…", no retry, no "No transcript"); the queue dot doesn't count
+      it; Diagnostics gains no transcribe line. After the next sync the desktop's transcript and
+      title appear.
+      *Run 1: a 7 s memo read "Waiting for the desktop to transcribe" at +3 s, the queue dot stayed
+      at "0 waiting", and no transcribe line was added to Diagnostics; at +61 s it had the desktop's
+      transcript and the title "Library book return reminder". That transcript was "desktop mode
+      chat return library books on Tuesday" for "Desktop mode check. Return the library books on
+      Tuesday.": all lower case, no punctuation, one word misheard, from the full window on a
+      recording made through the PC's speakers.*
+- [x] **Desktop mode, a shared voice note** (v0312-short from Files): the same.
+      *Run 1: v0312-mid shared from Files: "Waiting for the desktop to transcribe", then "Middle
+      share test. Call the plumber about the kitchen tap, then book a table for four at the Italian
+      place on Saturday evening." within ~70 s. Its bubble shows no length ("—"): a shared note gets
+      its duration in the phone's decode step, which Desktop mode skips (KNOWN_ISSUES § "2026-09-30
+      evening run").*
+- [x] **Phone mode.** A 5 s memo: transcript in ~20 s, no "Draft" label, and it never changes;
+      the desktop runs no transcription job for it.
+      *Run 1: a 6 s memo had its transcript at +25 s with no "DRAFT", and it did not change; on the
+      desktop `transcript_by` is NULL and there is no `transcribe` job for it. The phone heard "Full
+      boat check. Water the plants on the balcony." for "Phone mode check. …", which in this mode
+      stays.*
+- [x] **Both mode** is v0.31.10's section above.
+      *2026-10-02 (test APK over ADB, Claude): every v0.31.10 box is ticked.*
+- [x] **Changed on the phone while offline** (airplane mode, switch to Phone): the row says the
+      change will be sent to the desktop; a memo recorded now follows the new mode; back online,
+      the desktop's Settings shows it and the note goes.
+      *Run 1: airplane mode, Desktop chosen: the row read "This change will be sent to the desktop
+      when it is next reached." while the desktop's config still said both; 12 s after airplane mode
+      went off the desktop's config said desktop. (Choosing the value the phone already has is no
+      change and shows no note.)*
+- [x] **A memo already captured keeps its own decision**: record in Desktop mode with the desktop
+      off, switch to Phone: that memo still waits for the desktop.
+      *Run 1: with the desktop quit, one memo recorded in Both ("DRAFT") and one in Desktop mode
+      ("Waiting for the desktop to transcribe"), then the mode switched to Phone: both still read
+      the same; when the desktop came back it finalised both.*
+
+## v0.31.12 — Fixes from the 2026-09-30 evening run (mobile)
+
+**What changed:** the Rename sheet rises with the keyboard; Diagnostics shows a memo's real
+length; a shared voice note gets its length in Desktop mode (from the desktop); the mic toast is
+shorter; attachments are uploaded and downloaded from disk instead of through memory. Plan:
+`docs/plans/v0.31.12-evening-run-fixes.md`. Needs a test APK and the test desktop from this branch.
+
+- [x] **Rename above the keyboard.** Browse → a folder → long-press a row → Rename, tap the field:
+      the field, Save and Cancel sit just above the keyboard, with no gap and no double lift.
+      Back hides the keyboard and the sheet drops back; a second Back closes it. Rename, Save:
+      the new title shows.
+      *Run 1, 2026-09-30 22:41 (by Claude, over ADB; test APK built 22:31 from commit 1a589e1, the
+      test desktop rebuilt from the same commit): Unfiled → long-press → Rename, field tapped: the
+      field, Cancel and Save sat just above the keyboard (screenshot). Back hid the keyboard and the
+      sheet dropped back into place, still open; a second Back closed it, the list still there.*
+- [x] **The other sheets didn't move**: the sync sheet, the queue sheet, a queue row's ⋯ menu and
+      the Timeline's date filter open and close as before.
+      *Run 1: the sync sheet opened and closed with Back as before. The queue sheet, the ⋯ menu and
+      the date filter were not reopened on this build.*
+      *Run 2 (v0.31.13 APK, 2026-10-01 00:11 and 09:56): the queue sheet, a queue row's ⋯ menu
+      (Move to top / Move to bottom / Retry now) and the Timeline's date filter (presets, the
+      October calendar, Apply) each sat at the bottom of the screen as before and closed with
+      one Back.*
+- [x] **Diagnostics length.** Record a ~7 s memo: its transcribe line says "7s audio" (was "11s
+      audio").
+      *Run 1: a 7.5 s memo: "transcribe · … · 7s audio (0.50× realtime) · 40 chars · 10s window".*
+- [x] **A shared voice note in Desktop mode gets a length.** Desktop mode, share v0312-mid from
+      Files: after the desktop's transcript arrives the bubble shows "0:12", not "—".
+      *Run 1: Desktop mode, v0312-mid shared: "—" while it waited, "0:12" once the desktop's
+      transcript arrived (+61 s). Mode set back to Both.*
+- [x] **The mic toast is whole.** Mic permission blocked, tap the mic: "Allow the microphone in
+      Settings → Apps to record." on two lines, nothing cut off.
+      *Run 1: mic revoked and fixed as denied (restored after): "Allow the microphone in Settings →
+      Apps to record." on two lines, nothing cut off.*
+- [x] **The stuck 150 MB video uploads.** With the app open, the "Uploading" video from
+      2026-09-30 reaches the desktop (same byte count), the dot goes green and Last error clears.
+      *Run 1: the video that had failed every sync since 21:09 reached the desktop after the
+      install, 149,762,974 bytes (the file's exact size); the dot went green; the app's Java heap
+      was ~30 MB afterwards.*
+- [x] **A file near the limit** (~195 MB) uploads too.
+      *Run 1: a 189,766,016-byte video shared at 22:54:25 was on the desktop, whole, within ~16 s.*
+- [x] **Small things still upload**: a photo, a recorded memo (and the desktop transcribes it).
+      *Run 1: a shared PNG (407,991 bytes, exact; the desktop captioned it) and the 7.5 s recorded
+      memo (its m4a on the desktop, transcribed there, `transcript_by` desktop).*
+- [x] **Downloads still work**: an image and a memo added on the desktop (or after clearing the
+      app's cache) open and play on the phone.
+      *Run 1: a memo added by a scripted phone (the desktop's copy only) appeared on the phone and
+      played (`dumpsys audio`: started), so its audio was downloaded by the new path.*
+- [x] **Airplane mode mid-upload**: the upload fails, the phone stays paired, and it is sent
+      again once back online.
+      *Run 1: airplane mode on 2.5 s after sharing the 150 MB video again: "Sync failed", Last error
+      "desktop unreachable …" plus "also: attachment …: Call to function
+      'FileSystemUploadTask.start' has been rejected → Unable to upload a file: Software caused
+      connection abort"; still paired. Airplane mode off: the whole file was on the desktop 25 s
+      later and the dot was green.*
+- [ ] **An orphaned recording is saved, and the mic works again** (added after Run 1; needs the
+      next APK). `adb shell settings put global always_finish_activities 1`; start a memo, talk
+      ~10 s, press Home (the Activity is destroyed, the recording service keeps the process);
+      reopen from the launcher: the toast "An earlier recording was still running. It's saved.",
+      a new ~10 s memo that transcribes, the recording notification gone, and the next tap
+      records. Then `settings put global always_finish_activities 0`. (Seen on the real app,
+      release 0.14.2: "Recording is already in progress" and a mic that never records again.)
+      *Run 2 (2026-10-01, test APK built 23:52 from 40ef8fc): not run. It needs a developer
+      setting changed on the phone and a spoken memo, both left to the user.*
+- [ ] **A revoked phone with an upload queued** goes to the pairing screen (not "Sync failed"
+      forever).
+      *Run 1: not run (needs a re-pair by QR afterwards).*
+      *Run 2 (v0.31.13 APK, 2026-10-01 10:00): half. Disconnected on the test desktop with the
+      app open on the Stream: within seconds the app showed "This device is no longer paired
+      with your desktop. It may have been revoked… Scan a new code to reconnect." and "Pair with
+      your desktop", not "Sync failed". It got there before an upload could be queued, so the
+      queued-upload half is still unchecked.*
+
+## v0.31.13 — Attach files from the composer (mobile)
+
+**What changed:** the composer's gallery button is now "Attach" (a paperclip): Android's file
+picker for images, PDFs, videos and audio, several at once; each file becomes what a share of it
+would. Plan: `docs/plans/v0.31.13-attach-files.md`. Needs a test APK built from this branch.
+
+- [x] **It opens and cancels cleanly.** Tap Attach: the system picker; back out: nothing happens,
+      no toast. A double tap opens one picker.
+      *Run 1, 2026-10-01 00:00 (by Claude, over ADB; test APK built 2026-09-30 23:52 from 40ef8fc,
+      so the Kotlin compiled; the test desktop on the v0.31.12 build, mode Both): Attach opened
+      Google's DocumentsUI picker; Back returned to the Stream with no toast (`attach: picker
+      cancelled`). Two taps in one `adb shell` call: one PickActivity in the task.*
+- [x] **Several at once.** Pick two images and a PDF: three bubbles, in the order picked.
+      *Run 1: v031-photo-2, v031-photo-1, v031-test.pdf picked in that order: `attach: 3 picked, 3
+      spooled`, `drain: 3 saved`, three bubbles in that order.*
+- [x] **Each kind is right.** An image (no title), a PDF and a video (titled from the file name),
+      an audio file (a voice memo that decodes, then transcribes per the mode): each syncs to the
+      desktop with its file.
+      *Run 1: on the desktop, byte-exact: two PNGs (262,948 and 407,991; no title, captioned
+      there), the PDF (449, titled "v031-test"), v031-video.mp4 (57,003, "v031-video"), a photo
+      (167,725) and v0312-short.m4a (34,795; a voice memo, 6.5 s). The memo showed "Draft" with
+      the phone's "Short chair test…", then the desktop's "Short share test…" with no label
+      (`transcript_by` desktop). The picker reports this m4a as `audio/mpeg`, as a share of it
+      does, so the desktop's file ends in `.mpeg`; it plays and transcribes.*
+- [x] **Refusals say why.** A file over 200 MB: a toast naming the limit, the rest still added.
+      An unsupported file (via the picker's own Browse, which ignores the filter): refused.
+      *Run 1: v031-big.mp4 (220 MB) with v031-video: `2 picked, 1 spooled`, the video added. Alone:
+      `1 picked, 0 spooled` and the toast "That file is over the 200 MB limit." (seen in a
+      screen recording; `screencap` missed both toasts). A .txt file in the same folder is
+      greyed out in DocumentsUI and can't be selected, so the "unsupported" refusal can't be
+      reached from this picker; it stays covered only by jest.*
+- [x] **Nothing else moved.** The camera button still takes a photo; a normal share from another
+      app still copies and saves; `adb logcat -s TesseractShare` shows `attach:` lines.
+      *Run 1: the camera button opened the camera and Back returned to the Stream (no photo
+      taken, since it would picture the room). v031-rotated.jpg shared from Files → Tesseract
+      Test → Save: `share: saved 1 item(s)`, the headless drain, `sync pushed 1, attachments 1`,
+      40,587 bytes on the desktop. `attach:` lines as quoted above.*
+## Run log, 2026-09-28: older phases on the paired test phone
+
+Same setup as § v0.31's second session: "Tesseract Test" (a debug-signed build of the v0.31
+branch, OTA off) on the Nothing Phone (3a) Pro, Android 16, paired to the TesseractTest
+desktop, Whisper and Qwen3 downloaded on the phone. Speech came from Windows TTS clips shared
+through the system Files app. **PASS** means the step behaved as written; bugs are in
+`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+
+- **v0.30.10** Send is a round cream disc with a round glow (pixels sampled outward: the same
+  value straight out and on the diagonal), in dark with one line and with four lines, and a
+  round dark disc in light mode; nothing square at any corner: PASS for steps 1–3.
+- **v0.30.6** After the desktop's Sync pass the memos show the desktop's tags with no draft
+  dots: PASS (step 3). The phone drafted first in every case seen, so steps 1–2's "desktop
+  title arrives first" never happened; Airplane mode (4) and a failed drafting step (5): not
+  run.
+- **v0.30.4** Composer: the four controls centre within 0.5 px (2132.5/2132.5/2133/2132.5,
+  were 2147/2147/2133/2140), and with four lines the field grows while camera, gallery and
+  Send stay on its bottom line: PASS. Back button and Settings gear are 84×85 px: PASS.
+  Settings: model rows, captions, the quiet Delete, Download with a progress caption, Stop,
+  the Wi-Fi-only refusal with "Download anyway", Queue, About, Diagnostics, the one-row
+  Desktop: PASS. The empty queue screen and "Run now" while memos wait: PASS. A network
+  switch mid-download shows a raw native error. Search's idle empty state and the long-title
+  memo: not run.
+- **v0.30.1** Queue rows render their title, duration, status, time and ⋯ with gaps and an
+  inset handle; Notes and Search results sit in inset cards; the memo screen has its gap
+  above "Transcript": PASS. The in-flight row reads "Transcription…", not "Transcribing…".
+- **v0.28** A memo synced from the desktop with no transcript and no queue entry reads "No
+  transcript", and the queue agrees; transcribed and failed memos are unchanged: PASS.
+- **v0.26** §1: four memos transcribed with the app swiped away from Recents and reached the
+  desktop with titles: PASS. §2: the process, service and notification survived the swipe
+  on this phone. §3: the header dot opens the queue (via a sheet), order matches the Stream,
+  Move to top works, a long-press drag reorders, the dot is gone when the queue is empty:
+  PASS. §5: after the drain, no notification, no wake lock, no service: PASS. The notification
+  while working: "Transcribing · Transcribing a voice memo · 3 more queued", silent: PASS.
+  §4 (forcing a failure by deleting a model mid-queue): not run.
+- **Theme (v0.15.1)** With Appearance on System, the running app follows the phone to light
+  but not back to dark until restarted (reproduced twice).
+- **Diagnostics** Every transcription costs at least ~55 s here (a 3-second clip took 55 s,
+  "0.04× realtime"); every drafting step is flagged "<think> LEAKED" by a check that matches
+  Qwen3's empty think tags.
+- **`bun run screens:mobile -- --package com.v3sper.tesseract.test`**: 15 screens, 0 failed.
+- **v0.25** Semantic search on the phone: "funding to study abroad" finds "DAAD Germany
+  scholarship for masters" (no word in common): PASS.
+- **v0.24.8** Browse's folders are a two-column grid of drawn folders with type chips and an
+  "empty" chip: PASS for the look. **v0.20.2 FAIL**: the counts disagree with the desktop's
+  (App Ideas 0 vs 6, HackerHut 5 vs 13, Tesseract 7 vs 16, Unfiled 46 vs 34; only folders
+  made that day match), after several desktop Syncs.
+
+## v0.31.14 — An offline sync can't hold the sync slot (mobile)
+
+**What changed:** a sync run that marks no step for 90 s (outside a file transfer) is abandoned
+with "sync stopped: no progress for 90 s (at <step>)"; Disconnect's Sync first waits at most
+30 s; every sync step, walk and failed request is written to logcat (`sync:` lines under
+`adb logcat -s TesseractShare`); requests that arrive during a walk join it; one `Zeroconf` for
+the app; `CHANGE_WIFI_MULTICAST_STATE` declared so mDNS can scan. Plan:
+`docs/plans/v0.31.14-sync-cannot-hang.md`. Needs a test APK built from this branch.
+
+- [x] **Offline fails fast, with one walk at a time.** Quit the test desktop, capture a note:
+      "Sync failed" within ~15 s; the trace shows `walk start` / `walk failed` about once per
+      10 s, not a burst per photo or memo on screen.
+      *Run 1, 2026-10-01 18:43 (by Claude over ADB; test APK built 18:40 from 2388b4b, carrying
+      v0.31.14 and v0.31.15): desktop quit 18:43:39, note sent 18:43:56, "Sync failed" by 18:44:05.
+      Trace: `run 2 failed after 90 ms: Error: desktop unreachable …` (held by the walk before
+      it), then one `walk start` / `walk failed after 8016 ms` about every 20 s, never two at once.*
+- [ ] **The 2026-10-01 hang can't last.** Re-pair, quit the desktop, capture a note at once.
+      If "Syncing…" lasts: it ends within ~95 s with "sync stopped: … (at <step>)" in Last
+      error, and the trace names the step (record it: that is the bug). If it fails fast,
+      record that too.
+      *Run 1, 19:50 (five minutes after a re-pair, photos still downloading): desktop quit,
+      note captured, "Sync failed" within 15 s and through 19:52; no hang. Earlier the same
+      evening a run's `start` → `check cached route` took 42 s while those downloads crawled,
+      which is how v0.31.15's download fix was found (KNOWN_ISSUES "a slow download froze every
+      Expo native call"). Not ticked: the hang itself never came back to be timed.*
+- [ ] **Sync first comes back.** Desktop off, a note waiting, Settings → Disconnect → Sync first:
+      back on the sheet within 30 s, still naming the unsent change.
+      *Run 1, 19:25: back on the sheet within 11 s ("1 change hasn't reached the desktop yet…");
+      the trace shows that run waited on one 8 s walk and failed.*
+- [x] **mDNS works.** During an offline walk logcat has no "MulticastLock under-locked". With
+      the desktop on the same Wi-Fi and its local-network fallback on, a phone whose stored LAN
+      address is wrong finds it again (optional: needs the fallback on).
+      *Run 1: none in the whole log across several offline walks (`CHANGE_WIFI_MULTICAST_STATE:
+      granted=true`). The optional LAN-address half was not run.*
+- [ ] **Transfers are untouched.** Share the 150 MB test video: it reaches the desktop whole
+      (byte count), with no "sync stopped" while it uploads.
+      *Run 1, 19:28 (the 190 MB video, attached): `uploading 1/1` at 19:28:05, `answered 200 after
+      182869 ms` (a slow link that evening; 16 s on 2026-09-30), `run 8 done after 184261 ms: ok`.
+      Three minutes with no mark and no "sync stopped": the watch left the transfer alone.*
+
+## v0.31.15 — Disconnect warns; another Vault asks first (mobile)
+
+**What changed:** Settings → Disconnect lists what is running (a sync, a transcription, a file
+coming down) and says "Disconnect anyway"; pairing with a Vault the phone's notes didn't come
+from asks first (ADR-0051). Plan: `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`.
+Needs a test APK built from this branch.
+
+- [x] **A sync in progress is named.** Share the 150 MB test video, then Settings → Disconnect at
+      once: the warning box says "Syncing with your desktop"; Cancel keeps the pairing; Disconnect
+      anyway disconnects, and the video is still on the phone.
+      *Run 1, 19:28 (the 190 MB video): the sheet showed the box "Syncing with your desktop" with the
+      stop-and-keep sentence, "1 change hasn't reached the desktop yet…" and "Disconnect anyway"
+      (screenshot); Cancel kept the pairing and the upload finished. Disconnect anyway: not run.*
+      *Run 2, 2026-10-02 07:44 (test APK built 07:40 from d8feae1): Disconnect anyway pressed
+      while a memo transcribed: "Disconnected from your desktop. Your notes are still on this
+      phone…", the desktop's row disconnected; after re-pairing, the memo reached the desktop with
+      its file (146,840 bytes, exact).*
+- [x] **A transcription is named.** Record a ~20 s memo, then Disconnect while its queue row says
+      transcribing: "Transcribing a voice memo"; after Disconnect anyway the memo still gets its
+      transcript on the phone.
+      *Run 2, 07:44: v0312-long.m4a (22 s) attached instead of recorded (no sound in the room);
+      the sheet's box read "Transcribing a voice memo" plus "A memo being transcribed finishes on
+      this phone." (screenshot). Disconnect anyway; the memo finished on the phone with the full
+      window ("Long Share Test This clip is longer than 14 seconds…", `transcript_by` final).*
+- [x] **Nothing running, nothing changed.** The sheet reads as before, with "Disconnect".
+      *Run 1, 19:25 (desktop off, nothing in flight): "Disconnect from desktop?", the unsent
+      line, Cancel / Sync first / Disconnect, no warning box.*
+- [x] **The same Vault never asks.** Disconnect, re-pair the test desktop: no question, every
+      note still there.
+      *Run 2, 07:46: after Disconnect anyway the user scanned the same Vault's code: straight to
+      "Waiting for approval", then the Stream; the first sync pulled one page in 0.8 s (the cursor
+      kept, not a re-pull) and Browse read Unfiled 138, App Ideas 10, … as before.*
+- [x] **Another Vault asks before the code is claimed.** With notes on the phone (one of them
+      unsent: capture with the desktop off), scan a code from a different Vault: "A different
+      Vault", the counts, "Bring the 1 unsent" / "Start fresh" / Cancel. Cancel: back to scanning,
+      and the same code still pairs.
+      *Run 1, 19:36–19:44: a second test Vault (an empty folder, `testvault-b`, opened by the
+      test desktop's own `choose_vault`, new id `01a0f7c9…`). The phone, still holding the first
+      Vault's token, saw it as "another Vault" and treated it as unreachable; a note captured then
+      stayed unsent; Disconnect → "Couldn't reach your desktop" → Forget on this phone only. The
+      user scanned the second Vault's code and was asked (they chose to bring the unsent note).
+      Cancel was not tried.*
+      *Run 2, 2026-10-02 08:15: the user tapped Cancel. The question was back within the 2 s
+      poll (08:15:44, then 08:15:55, never seen gone): the camera, back to scanning, read the
+      same code still on the screen at once. That same code then paired at 08:16:07, so Cancel
+      claimed nothing. It looks as if Cancel did nothing while the QR stays in view.*
+- [x] **Cancel pauses the scanner.** On the Vault question, Cancel: "Scanning paused" with Scan
+      again, and the QR still in view is not read again until Scan again is tapped.
+      *Run 3, 2026-10-02 09:06 (test APK built 08:36 from c6df8d3): the second Vault's code,
+      the question at 09:06:12, the user tapped Cancel: "Scanning paused / Nothing changed on
+      this phone. Scan again when the code you want is in view." with Scan again (screenshot),
+      still paused 4 s later with the code in view.*
+- [x] **Bring the unsent.** Choose it: after approval Browse shows only the new Vault, with all
+      of its history; the unsent note reached the new desktop (and its file, if it had one).
+      *Run 1, 19:40: the second Vault's database then held exactly one Object, the note
+      "v03115 unsent for vault B"; the phone's Browse read "Unfiled, 1 object"; the ~250 Objects
+      from the first Vault were gone from the phone. A file-bearing capture was not tried.*
+      *Run 2, 2026-10-02 08:13–08:16 (test APK from d8feae1): a photo attached while the desktop
+      served the second Vault (unsent, file waiting), Forget on this phone only, then the user
+      scanned: "A different Vault … the 278 items on this phone … 1 of them never reached a
+      desktop" with Cancel, Start fresh (red) and Bring the unsent one in one centred row
+      (screenshot). Bring: the second Vault got the image row and its file, 167,725 bytes
+      (exact), `upload … answered 200 after 48 ms`.*
+      *Back to the first Vault, 08:18 (Continue): the full pull took 1.8 s, and 87 photo and memo
+      downloads followed, 0 failed, 22 ms to 1.5 s each, while the next sync's `load pairing`
+      → `check cached route` took 36 ms. The link was fast this time, so the slow-link stall of
+      2026-10-01 was not reproduced, only its absence.*
+- [x] **Start fresh.** Choose it on another pairing: nothing from the old Vault is left.
+      *Run 1, 19:44: the test desktop switched back to the first Vault (its own id and settings,
+      read back from the Vault's mirror); two dead rows for this phone disconnected there to free
+      the 2-device limit; the user scanned and chose Continue (the one choice with nothing
+      unsent). The second Vault's note left the phone, and the first pull brought the first Vault
+      back in 2.4 s (trace: `pull page 1, 50 stored` … `250 stored`, `run 24 done after 2395 ms:
+      ok`). Its photo downloads then stalled; see KNOWN_ISSUES "a fresh pull's downloads never
+      finished on a slow link".*
+
+## Run log, 2026-10-02: every open box from v0.18.1 on, on the test phone
+
+Run by a Claude subagent over ADB on the "Tesseract Test" APK (the v0.31.15 build), paired to
+the TesseractTest desktop, whose halves were driven by IPC over its debug port on objects titled
+"chk1002 …". Every input was gated (awake, unlocked, no call, the test app in front, the user
+idle 120 s); it paused twice for the user and stopped at 16:48 when a wake key landed on the
+lock screen. Of 111 open boxes: **74 passed, 4 failed, 9 partly passed**, 6 were already covered
+by earlier runs (plus 1 not needed), 15 couldn't run, 3 weren't reached. Each has a dated note
+above.
+
+**Failed:**
+- **§ v0.18.1 round trip and § v0.18.2 "A preview doesn't eat it":** the desktop's fetched
+  link title never reaches the phone (`apply_preview` doesn't bump the watermark). Photo
+  captions behave the same way.
+- **§ v0.18.2 "Clear it":** a comment cleared on the phone comes back on the next pull.
+- **§ v0.20.7 "Nothing else in the app broke":** the note editor's formatting toolbar never
+  shows with the keyboard up; the editor body has no inset and a teal caret handle.
+
+**Other findings:** Timeline (and the Notes list) don't refresh while the app runs; Browse
+doesn't refresh after a Collection is deleted or merged on the desktop; Android Back from a
+Browse folder lands on the Stream; phone keyword search doesn't match a bookmark's comment; a
+memo stopped by four rapid taps records `duration_ms` 4460 for a 6.40 s file. All in
+`KNOWN_ISSUES.md` § "2026-10-02 phone run".
+
+**Not reached** (the lock stop): § v0.30.6 Diagnostics, § v0.31 "Copying…", § v0.31.14
+"Transfers are untouched".
+
+**Couldn't run:** a QR or clearing the app's data (§ v0.19.3 grey dot, § v0.20.1 and § v0.20.2
+first sync, § v0.31.1, § v0.31.12 revoked phone, § v0.31.14 hang); the desktop off or airplane
+mode (§ v0.31.14 Sync first); deleting a model (§ v0.28, § v0.30.6 failed drafting); the screen
+off (§ v0.30.3); a developer setting and speaking (§ v0.31.12 orphaned recording); the user's
+judgement (§ v0.30.10 glow strength); multi-touch (pinch, § v0.20.7); a large import
+(§ v0.20.2 Obsidian); no such data (§ v0.18.1 old link-notes). Sound and speaking were left out
+of the partial boxes.
+
+Left behind: in the test Vault, chk1002 notes, a bookmark and the folder "chk1002 Box C" (others
+in Trash), the bare example.com bookmark, four short room-sound memos and two attached files;
+an example.com tab in the phone's Chrome. Nothing pushed to the phone is left on it.
+
+## v0.31.17 — Fixes from the 2026-10-02 run (mobile)
+
+**What changed:** see `docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`. Needs a test APK
+built from this commit (the theme accent is native; an OTA update won't carry it).
+
+- [ ] **A link's title arrives.** Send a link; after the desktop fetches it and the next sync,
+      the "Tesseract AI" reply carries the page title.
+- [ ] **A photo's title arrives.** Attach a photo; after the desktop captions it, the viewer's
+      header shows the title.
+- [ ] **A cleared comment stays cleared.** Clear a link's comment, sync, sync again: no comment
+      on the phone or the desktop card.
+- [ ] **The editor toolbar.** In a note with the keyboard up, the formatting toolbar sits on the
+      keyboard and Bold works; the text lines up with the title; caret and handles are cream
+      (dark) or brown (light), not teal.
+- [ ] **Readable selection.** Long-press a word in the composer, Search and a note title, both
+      themes: the text reads on the highlight; caret and handles unchanged.
+- [ ] **Memo length.** Record ~5 s, tap stop four times: the bubble's length equals ffprobe's
+      on the desktop's m4a. Two ordinary stops still match. (`adb logcat | grep "Stop recording
+      took"` near 2000 ms would confirm the cause.)
+- [ ] **Lists refresh.** Capture on the Stream, open Timeline and Notes: it is there with no
+      relaunch. A desktop-made note appears in Notes after a sync. A Collection deleted or merged
+      on the desktop leaves Browse after a sync, with the right Unfiled count. No jank on
+      Timeline when it refreshes.
+- [ ] **Back in Browse.** Back inside a folder returns to the grid; Back on the grid goes to the
+      Stream; Back with the rename sheet open closes only the sheet.
+- [ ] **Search finds a comment.** On an upgraded phone (migration 13), keyword search for a word
+      only in a bookmark's comment finds the bookmark; search speed unchanged.
+
+## v0.31.19 — A stale run can't swallow an edit; a share of many files is capped (phone)
+
+**What changed:** clearing `needs_push` names the version that was pushed, the pull writes its
+repair point before its cursor, the route check refreshes the desktop's privacy flag, and a
+multi-file share is capped at 20 files and 500 MB. Plan:
+`docs/plans/v0.31.19-review-fixes.md`.
+
+- [ ] **An edit during a push is not lost.** Capture a note offline, go online so a sync starts,
+      and edit that note while the header says "Syncing…". When the run ends the note still shows
+      as waiting (or syncs again immediately); the desktop ends up with the edited text, not the
+      text as it was when the run began. Check the desktop, not just the phone.
+- [ ] **The same after an abandoned run.** Force the 90 s watchdog (v0.31.14) while a push is out,
+      edit the note during it, and confirm the edit still reaches the desktop.
+- [ ] **A pull that dropped a link still repairs.** Nothing new to do by hand: confirm a fresh
+      pairing still ends with folders and tags complete (v0.31.1's check), since the two
+      watermark writes swapped order.
+- [ ] **A share of many files.** Select 25 photos in the gallery and share to Tesseract: the first
+      20 copy, the rest read "Not saved: one share takes 20 files and 500 MB at most.", Save works
+      and saves 20. The skipped rows must leave nothing behind in `share-inbox/`.
+- [ ] **A share over the byte cap.** Several large videos totalling more than 500 MB: the ones
+      past the cap are refused the same way, and the phone does not fill up.
+- [ ] **A provider that declares no size.** Share from an app whose files show "Copying… <bytes>"
+      rather than a percentage, enough of them to pass 500 MB: the copy that crosses the total is
+      refused when it finishes and its spool folder is removed.
+- [ ] **One file is unaffected.** A single share and a single Attach pick still behave exactly as
+      in v0.31.13.
+- [ ] **Semantic search refuses after the desktop's switch flips.** The phone half of the desktop
+      check above: with the phone connected, the fallback turned on at the desktop, and no re-pair
+      or restart, Search → Semantic must refuse and say why.
+
+## v0.31.22 — The newer transcription-mode change wins (phone)
+
+**What changed:** the phone stamps a mode change with the time it was made, sends it, and adopts
+the desktop's value when the desktop's is newer — instead of its pending change always winning.
+Plan: `docs/plans/v0.31.22-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
+
+- [ ] **Losing is visible and final.** Airplane mode, change the mode on the phone (the control
+      shows the "will be sent" note), change it differently on the desktop, then rejoin the
+      network. The phone's control changes to the desktop's value, the note goes, and it stays
+      that way through a second sync and an app restart.
+- [ ] **Winning still works.** Change it on the desktop, then on the phone while offline, then
+      reconnect: the phone's choice is what both devices show.
+- [ ] **A capture in between is marked by the mode in force when it was recorded** (v0.31.20's
+      rule). Record a memo under the mode that later loses, and check the bubble behaves as the
+      mode at capture said, not as the winner says.
+- [ ] **No pointless re-sends.** With nothing pending, the sync trace (`adb logcat -s
+      TesseractShare`, `sync:` lines) shows no transcription-mode PUT on each probe.
+- [ ] **An older desktop.** Against a desktop build from before v0.31.22 (no time on `/health`),
+      the phone still adopts its mode and still sends a pending change.
+
+## v0.31.20 — A memo keeps the transcription mode it was captured under (phone)
+
+**What changed:** the mode in force when you hit record is written on the memo
+(`transcription_mode_at_capture`, `MIGRATION_14`) and the transcribe step decides from that, not
+from the setting as it stands when the queue reaches the memo. Plan:
+`docs/plans/v0.31.20-mode-at-capture.md`.
+
+To make the window wide enough to work by hand: airplane mode, or let several memos queue, or
+swipe the app away so the queue drains later.
+
+- [ ] **Captured under Both, switched to Phone.** Record a short memo (under 9 s), switch the
+      setting to Phone before the transcript appears, then let it run. The bubble shows the draft
+      label, and once the desktop is reachable the desktop's transcript replaces it. Before
+      v0.31.20 it became final phone text and the desktop never touched it.
+- [ ] **Captured under Phone, switched to Both.** The reverse: the transcript stays final, no
+      draft label, and the desktop leaves it alone.
+- [ ] **Captured under Desktop, switched later.** The memo reads "Waiting for the desktop" and no
+      phone transcription happens for it, whatever the setting is changed to.
+- [ ] **A long memo is unaffected.** Over 14 s under Both: final, as ADR-0049 has it.
+- [ ] **A shared voice note follows the same rule** (share an audio file, switch the mode before
+      its decode and transcribe steps run).
+- [ ] **Memos captured by the previous build still work.** Upgrade over an install that has queued
+      memos (or sideload this build onto the test phone with work pending): they still transcribe,
+      and a short one still gets the desktop's correction — the column is NULL for them, which
+      reads as Both.

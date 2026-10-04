@@ -2,7 +2,7 @@
 
 Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
 2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`); line
+Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`), the v0.31 rows on 2026-10-04 (phase v0.31.23); line
 references not re-checked then. Newest release **0.14.2**, built locally, not tagged or
 published. 0.14.1 is tagged but not published: GitHub has refused every Actions job since
 2026-09-25 12:15 UTC over billing, CI included. Newest published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
@@ -13,11 +13,11 @@ so it can be re-checked quickly. Delete a row when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Planned, not started** | 6 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29, v0.31 |
+| **Planned, not started** | 5 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29 |
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
-| **Open bugs** | 3 | installer kills any `desktop.exe` (needs a decision), stale "Sync failed" after re-pairing, recording service left running when notifications are off |
+| **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
 ## First: check what's already built
 
@@ -33,8 +33,32 @@ Nothing in the next sections is worth starting before some of this is done.
 - v0.28 (desktop transcription) ran end to end on a copy of the real Vault.
 - v0.30, v0.30.4, v0.30.7, v0.30.8 and v0.30.9 were checked only in the browser mock —
   layout, not behaviour.
+- **2026-09-28:** a test phone app paired to a TesseractTest desktop (a Vault copy), driven
+  over ADB and the WebView's debug port. v0.31 worked through on the phone (four bugs fixed).
+  Phone: most of v0.26 (a memo transcribed with the app swiped away), v0.28, v0.30.1,
+  v0.30.4, v0.30.6, v0.30.10. Desktop: most script-reachable steps of every section from
+  v0.30.9 back to v0.1, including v0.24.7, v0.24.9, v0.24.11, v0.24.13 and v0.27, and
+  v0.30–v0.30.9 in a real (uninstalled) build. Run logs: the end of `user_test.md` and
+  `mobile_test.md`. ~25 older bugs found: `KNOWN_ISSUES.md` § "2026-09-28 test run: older
+  phases".
+- **2026-09-29:** v0.31.1 fixed most of those. The desktop fixes were re-checked on a rebuilt
+  test desktop (`user_test.md` § v0.31.1), and 6 of the 7 phone lines on a test APK
+  (`mobile_test.md` § v0.31.1; the folder counts now match). The same day, with the real
+  mouse, keyboard and tray: v0.30.9's native tooltips, v0.24.12's tray icon following
+  Windows' theme, v0.19.7's tray menu and close-to-tray, v0.21's pairing dialog (the PC
+  playing a second phone), v0.14.5's AI folder move, v0.10's API smoke test and v0.19.6's
+  tag rebuild (`user_test.md` § "Run log, 2026-09-29"). Two more bugs found and fixed:
+  Quit left `llama-server` running, and Retry failed broke once a job had failed twice.
+  **Still open on the phone:** a fresh pairing (the phone pairs by camera only).
+- **2026-09-29, second phone run** (a subagent over ADB): 85 `mobile_test.md` boxes, 63
+  passed, 16 partial, 3 failed. Two failures fixed in code (queue step deadline, sync sheet
+  double count; unticked in `mobile_test.md` § v0.31.1 until a new test APK). Seven more
+  open in `KNOWN_ISSUES.md` (low-memory kill, dot hit-slop, offline dot, retry reason, stale
+  notification count, Timeline's 100-row presets, an 8-minute draft). Not reached: the lock
+  test, v0.24.4–v0.24.6 splash, v0.24.8, v0.24.12, most of v0.24, v0.25 semantic search,
+  v0.18.x, v0.20.x, Notes, Browse, Trash.
 
-**Never checked:**
+**Never checked** (as of 2026-09-25; the 2026-09-28 run above covers part of this):
 
 - **Phone:** the `mobile_test.md` sections for v0.24, v0.24.4, v0.24.5, v0.24.6, v0.24.8,
   v0.24.10, v0.24.12, v0.25, v0.26, v0.27, v0.28, v0.30.1 and v0.30.4. That is 271 boxes,
@@ -74,7 +98,16 @@ Daily use doesn't count as checking.
 | **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
 | **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
 | **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
-| **v0.31** share to Tesseract from other apps (Android) | `docs/plans/v0.31-share-to-tesseract.md` | 0048 | No `apps/mobile/modules/share-intent/`; `AndroidManifest.xml` has no `android.intent.action.SEND`; no `share-inbox` in `apps/mobile/src`. |
+| **v0.31.4** AI tags that fit (proposed) | `docs/plans/v0.31.4-tags-that-fit.md` | none | Applied tags are checked by name only (`sync/mod.rs` ~1187); cap still 5. |
+| **v0.31.5** summaries say only what was written (proposed) | `docs/plans/v0.31.5-summaries-from-what-was-written.md` | none | `TITLE_SUMMARY_SCHEMA` still requires a summary for any input. |
+| **v0.31.6** long memos transcribed in pieces cut at pauses (proposed) | `docs/plans/v0.31.6-whisper-in-pieces.md` | none | `transcription.ts` makes one `transcribe` call per memo. |
+
+v0.31.3 (bookmark page details) and v0.31.7 (three search fixes) were built on 2026-09-30; see
+`ROADMAP.md`. Their phone checks are pending with the rest of the test APK's list.
+
+Everything else raised in the 2026-09-28 → 30 test runs (decisions waiting on the user, watch
+items, unchecked steps, cleanup waiting for permission) is collected in
+`docs/plans/after-v0.31-backlog.md`.
 
 - **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
 - v0.17.1 also delivers the connector arrows v0.6 postponed.
@@ -172,8 +205,26 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.30.9** tooltips in the app's style | 5 visual specs in the browser mock (dark, light, drawing editor); 7 placement tests, proven failing. | That no Windows tooltip appears in the installed app, anywhere; the theme switch; wheel and Alt+Tab while one is up. |
 | **v0.30.10** Send's glow is round | 3 tests, proven failing; mobile typecheck and lint. | Everything on the phone (`mobile_test.md` § v0.30.10). v0.30.4's version of this fix was ticked and didn't work; six other `elevation` glows are unchanged. |
 | **v0.30.11** backup sees a USB SSD, refuses the Vault's disk, dates its snapshots | 5 cargo, 4 bun and 4 visual tests, each proven failing; on the user's machine `list_removable_drives()` returned the SanDisk `E:\` and the disk numbers told `C:`, `D:`, `E:` apart. In the local 0.14.2. | Everything in the app (`user_test.md` § v0.30.11): the picker, Back up now, the refusal, unplugging, the dates. Thunderbolt NVMe enclosures still don't show. |
+| **v0.31** share to Tesseract from other apps (Android) | 23 jest and 11 bun tests, proven failing. On the phone (unpaired test build, ADB): share targets, the sheet for a link, text and a real photo, the keyboard, Save, Cancel, the headless task cold and warm (the spike: it works), the drain, "Open in Tesseract", a normal launch after a background run, and the fix for the task never ending (found on that run, then checked on a rebuild). | Everything that needs pairing or Whisper (reaching the desktop, "Next open", the Stream, a voice note's decode); multi-item, PDF, video, 200 MB, light mode, Recents (`mobile_test.md` § v0.31). |
+| **v0.31.1** fixes from the 2026-09-28 run | Desktop half on the test desktop; phone half on test APKs (`mobile_test.md` § v0.31.1); a fresh pairing, a re-pair, and a re-pair after "Forget on this phone only" by QR on 2026-10-01. | A fresh install's first pairing (clear the test app's data: the models download again). |
+| **v0.31.2** shorter Whisper window for short memos | On a test phone 2026-09-30. | Its 10 s window can loop; v0.31.10 makes such transcripts drafts. |
+| **v0.31.3** bookmark page details; **v0.31.7** search fixes | Desktop live; v0.31.7 also on the phone. | Fetching descriptions for older bookmarks (needs the user's OK). |
+| **v0.31.8–v0.31.11** offline sync fails fast, one memo player, draft transcripts, the transcription mode | On a test APK and the test desktop 2026-09-30. | — |
+| **v0.31.12** evening-run fixes | On a test phone 2026-09-30 and 2026-10-01. | The orphaned-recording recovery (needs "Don't keep activities" and a spoken memo); a revoked phone with an upload in flight (half: the phone left before an upload started). |
+| **v0.31.13** Attach button | All five boxes on a test phone 2026-10-01. | The "unsupported file" refusal can't be reached from DocumentsUI (jest only). |
+| **v0.31.14** a stalled sync is abandoned; sync traced to logcat; one walk at a time; mDNS permission | On a test phone 2026-10-01. | The 4-minute hang itself never came back to be timed; its likely cause is fixed in v0.31.15. |
+| **v0.31.15** Disconnect warns on both apps; another Vault asks first (ADR-0051); badges 99+; downloads off the shared native thread, two at a time; Cancel pauses the scanner | On a test phone and the test desktop 2026-10-01/02, with a second test Vault and a scripted phone. | The download fix on a slow link (only a fast one was available); the LAN-address half of mDNS. |
+| **v0.31.16** a note opened from a canvas has a Back | 2 Playwright specs in the browser mock, the first proven red. | On the test desktop (`user_test.md` § v0.31.16), after a rebuild. |
+| **v0.31.17** fixes from the 2026-10-02 run (titles to the phone, comment clear, editor toolbar, list refresh, Back in Browse, comment search, memo length, selection colour, a Settings field) | 57 tests plus 1 Playwright spec, each fix's test proven red. | Everything on a test APK (`mobile_test.md` § v0.31.17) and the test desktop (`user_test.md` § v0.31.17). |
+| **v0.31.18** AI tags that fit (plan v0.31.4's changes 1–4), and Rebuild AI tags covers the whole Vault | 5 cargo tests, each proven red. On the TesseractTest copy 2026-10-03: unrelated AI tags 38% → 17% on 20 real-Vault Objects judged by hand. | The plan's target (under 10%, 80% kept) isn't met; three open issues in `KNOWN_ISSUES.md` § "2026-10-03 tag test"; changes 5–6; the real Vault's rebuild (the user). |
+| **v0.31.19–v0.31.22** review fixes from PR 33 (stale push clear, pull repair point, one config lock, the cleartext-search gate, share caps, streamed upload, mode at capture, newest mode wins) | Their tests, merged and passing 2026-10-03. | Everything on a phone and the test desktop (`mobile_test.md` / `user_test.md` § v0.31.19–22). |
+| **v0.31.23** re-tag what you choose, in the background | Built 2026-10-04: one `suggest_tags` job per Object, a range picker with an estimate, "Re-tag these" on Search/Timeline, "Re-tag" on a card, a filling percentage bar with Cancel in Settings and Background work. 10 cargo and 4 bun tests plus 7 Playwright specs, each proven red; screens checked in the browser mock. | Nothing on the desktop: `user_test.md` § v0.31.23 passed 10/10 on the TesseractTest desktop 2026-10-04 (Cancel after v0.31.25). Left: the first estimate runs about 2× long, a relaunched run waits ~80 s (both `KNOWN_ISSUES.md` § "2026-10-04 re-tag run"). |
+| **v0.31.24** Back to the open Collection; a stalled upload gives up; restart refusals say so | 7 tests plus 2 Playwright specs, each proven red; Back checked in the browser mock. | A test APK for the resend (`mobile_test.md` § v0.31.24). The test desktop passed all six boxes 2026-10-04. |
+| **v0.31.25** Cancel stops a re-tag run; its toast counts that run; the Folders rail opens the start page | 4 cargo tests and 1 Playwright spec, each proven red; checked on the test desktop 2026-10-04 (`user_test.md` § v0.31.25). | Nothing. |
+| **v0.31.26** AI tags asked once per version, room for the exact tag, a word isn't proof (ADR-0052) | 11 cargo tests, each proven red. Tag test on the TesseractTest copy 2026-10-04: real notes 23% → 12% unrelated; a second Sync 3.5 s with 0 asked. | The target (under 10%, 80% kept) isn't met: 18% on real notes after the 2026-10-05 re-run, mostly a project's sub-tags on its other notes (`KNOWN_ISSUES.md` § "2026-10-04 tag test"); the real Vault's rebuild (the user). |
+| **v0.31.27** a project's sub-tags stay on the notes they describe (plan only) | Planned 2026-10-05 from the v0.31.26 tag test: 4 of the 6 unrelated tags on real notes are HackerHut sub-tags on other HackerHut notes. | Not decided: three options in `docs/plans/v0.31.27-a-sub-tag-must-beat-its-parent.md`; simulate before building. |
 
 ## ADR numbers
 
-45 written (0001–0048). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0049.**
+48 written (0001–0051). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
+never reuse them. **Next free: 0052.**

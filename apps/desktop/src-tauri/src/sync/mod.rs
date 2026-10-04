@@ -4,6 +4,7 @@
 //! (ADR-0002). No generative naming — clusters get placeholder names (v0.5 renames).
 
 pub mod config;
+pub mod retag;
 
 use crate::commands::canvas::ensure_inbox;
 use crate::commands::objects::now_ms;
@@ -14,19 +15,6 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
-
-/// v0.14 D10: `retag_collection`'s result — camelCase over IPC, exact field names the
-/// frontend contract expects (`stripped`, `tagsRemoved`, `tagged`).
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetagSummary {
-    /// `object_tags` rows (source='ai') removed from this Collection's members.
-    pub stripped: usize,
-    /// Vocabulary `tags` rows deleted because the strip left them at zero memberships.
-    pub tags_removed: usize,
-    /// Objects the subsequent grounded re-tag pass applied at least one tag to.
-    pub tagged: usize,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,6 +214,10 @@ pub async fn run_sync(app: AppHandle, allow_unreviewed_imports: Option<bool>) ->
 
 async fn do_sync(app: &AppHandle) -> Result<SyncSummary, String> {
     // 1. Drain pending jobs first (embeddings + enrichment; graceful if no models).
+    // v0.31.23: a re-tag run keeps the background drain busy, and a busy drain makes
+    // this one return at once with nothing embedded. It stops at its next job now that
+    // `sync_running` is set, so wait for that; this drain then skips the re-tag phase.
+    crate::jobs::wait_for_retag_to_yield(app).await;
     let embedded = crate::jobs::drain_embeddings(app).await.unwrap_or(0);
 
     // 2..8: the algorithmic pass — pure CPU work under the DB lock (no await).
@@ -617,9 +609,9 @@ async fn generative_tail(app: &AppHandle, new_collection_ids: &[String]) -> (usi
 
     let named = name_new_clusters(app, new_collection_ids).await.unwrap_or(0);
     // v0.14 D10: Sync's own pass is un-scoped (whole-vault candidates, capped by
-    // MAX_TAG_OBJECTS_PER_SYNC) — `suggest_tags_pass_scoped`'s `scope` param exists for
-    // `retag_collection` below, which narrows to one Collection and drops the cap.
-    let tagged = suggest_tags_pass_scoped(app, None).await.unwrap_or(0);
+    // MAX_TAG_OBJECTS_PER_SYNC). v0.31.23: it skips an Object with a re-tag job waiting
+    // (`TagScope::Sync`); the job (`retag::retag_one`) tags that one.
+    let tagged = suggest_tags_pass_scoped(app, TagScope::Sync).await.map(|p| p.tagged).unwrap_or(0);
     (named, tagged, false)
 }
 
@@ -745,6 +737,22 @@ struct TagCandidate {
     all_tags: Vec<String>,
     /// The `source = 'user'` subset — the rows nothing in this pass may delete.
     user_tags: Vec<String>,
+    /// v0.31.23: the `source <> 'ai'` subset (yours, imported, Collection Tags) — what a
+    /// re-tag keeps.
+    kept_tags: Vec<String>,
+    /// v0.31.18: how many `source = 'ai'` tags it carries, for the AI cap
+    /// (`MAX_AI_TAGS_PER_OBJECT`). A phone draft's are replaced, so they count as none.
+    /// So do a re-tag's.
+    ai_tags: usize,
+    /// v0.31.23: a re-tag job's Object (`TagScope::Objects`). Its `source = 'ai'` tags are
+    /// replaced by this pass's picks, in the same step that writes them
+    /// (`apply_tag_picks`), so a model that fails leaves the old ones in place.
+    retag: bool,
+    /// v0.31.26: `objects.embedded_hash` as the candidate query read it, written to
+    /// `ai_tags_seen_hash` once the model has answered. Read with the text rather than
+    /// at write time, so an edit embedded while the model ran makes the Object a
+    /// candidate again instead of being marked as asked.
+    embedded_hash: Option<String>,
 }
 
 impl TagCandidate {
@@ -753,14 +761,352 @@ impl TagCandidate {
     /// Not the same as `all_tags` for a mobile draft: that branch deletes every
     /// `source <> 'user'` row *before* applying, so its AI-written drafts are about to
     /// stop existing and must not be shown to the model as established vocabulary or
-    /// counted against the Object's tag budget.
+    /// counted against the Object's tag budget. A re-tag drops its `'ai'` rows the same
+    /// way (v0.31.23).
     fn surviving_tags(&self) -> &[String] {
         if self.mobile_draft {
             &self.user_tags
+        } else if self.retag {
+            &self.kept_tags
         } else {
             &self.all_tags
         }
     }
+}
+
+/// v0.31.23: what one tag pass did. `considered` is how many candidates it read, so a
+/// re-tag job can tell "the model ran" from "this Object is not taggable any more".
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct TagPass {
+    pub considered: usize,
+    pub tagged: usize,
+}
+
+/// One row of the tag vocabulary: id, name, and its normalised embedding if it has one.
+type TagRow = (String, String, Option<Vec<f32>>);
+
+/// v0.31.18: how many more tags this pass may add to one Object. Two ceilings, the
+/// tighter wins: every provenance together stays under `MAX_TAGS_PER_OBJECT`, and the
+/// AI's own under `MAX_AI_TAGS_PER_OBJECT` (Objects with 4–5 AI tags were 45% unrelated
+/// against 16% with 2, measured 2026-09-29).
+fn tag_budget(total_tags: usize, ai_tags: usize) -> usize {
+    config::MAX_TAGS_PER_OBJECT
+        .saturating_sub(total_tags)
+        .min(config::MAX_AI_TAGS_PER_OBJECT.saturating_sub(ai_tags))
+}
+
+/// v0.31.18: which of the model's `existing` picks may be applied, as the vocabulary
+/// spells them. A pick must name a tag in `scored` (matched with `normalize_tag`, so
+/// "App Ideas" finds `app-ideas`) and fit this Object clearly better than tags in
+/// general: its similarity minus the Object's mean similarity over the whole vocabulary
+/// must reach `TAG_OBJECT_MARGIN`. The model's picks were checked by name only, so a
+/// tag from the Collection hint or outside the shortlist landed however unrelated
+/// (2026-09-29: 32% of AI tags unrelated; at 0.08 this keeps 74/89 related and drops
+/// 43/57 unrelated). The raw `TAG_MIN_SIM` floor ranked worse (AUC 0.76 vs 0.85).
+///
+/// v0.31.26 (ADR-0052): `gates` says how each pick is judged, keyed by its
+/// `normalize_tag` form; a pick not in it is judged the v0.31.18 way (`PickGate::Plain`).
+/// A pick whose name is a word in the note is judged without that word
+/// (`word_match_gates`), and the "new" names the vocabulary already has arrive here too
+/// (`split_new_names`).
+pub(crate) fn gate_existing_picks(
+    scored: &[(&str, f32)],
+    picks: &[String],
+    gates: &HashMap<String, PickGate>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for pick in picks {
+        let want = normalize_tag(pick);
+        let Some((name, margin)) = object_margin(scored, &want) else {
+            continue;
+        };
+        let gate = gates.get(&want).copied().unwrap_or(PickGate::Plain);
+        if clears_gate(margin, gate) && !out.iter().any(|o| o == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// v0.31.18: the tag `want` (a `normalize_tag` form) as `scored` spells it, and how much
+/// better than the Object's average tag it fits: its similarity minus the mean over every
+/// tag in `scored`. `None` if `scored` doesn't have it (no embedding, or not a tag).
+fn object_margin<'a>(scored: &[(&'a str, f32)], want: &str) -> Option<(&'a str, f32)> {
+    if scored.is_empty() {
+        return None;
+    }
+    let mean = scored.iter().map(|(_, s)| *s).sum::<f32>() / scored.len() as f32;
+    scored.iter().find(|(n, _)| normalize_tag(n) == want).map(|(n, sim)| (*n, sim - mean))
+}
+
+/// v0.31.26 (ADR-0052): how one existing pick is judged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PickGate {
+    /// Its name is not a word in the note: v0.31.18's margin on the Object's embedding.
+    Plain,
+    /// Its name is a word in a note long enough to mask: the margin measured on the
+    /// note's text embedded with the tag's words taken out (`mask_words`).
+    Masked(f32),
+    /// Its name is a word in a short note (or one whose masked text could not be
+    /// embedded): the ordinary margin plus `TAG_LITERAL_EXTRA_MARGIN`.
+    Literal,
+}
+
+/// v0.31.26 (ADR-0052): whether a pick whose margin on the Object's own embedding is
+/// `margin` may be applied, judged as `gate` says. A masked pick is judged on the masked
+/// margin alone: the unmasked one is the number the tag's name inflated.
+pub(crate) fn clears_gate(margin: f32, gate: PickGate) -> bool {
+    match gate {
+        PickGate::Plain => margin >= config::TAG_OBJECT_MARGIN,
+        PickGate::Masked(masked) => masked >= config::TAG_OBJECT_MARGIN,
+        PickGate::Literal => margin >= config::TAG_OBJECT_MARGIN + config::TAG_LITERAL_EXTRA_MARGIN,
+    }
+}
+
+/// v0.31.26: the words of `text`, as byte ranges: runs of letters and digits, the
+/// characters `normalize_tag` keeps, so a tag's words and a note's words split alike.
+fn word_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                spans.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, text.len()));
+    }
+    spans
+}
+
+/// v0.31.26 (ADR-0052): the words of a tag's name that make it a word match: its
+/// `normalize_tag` form split on `-`, words of 3 or more characters only, so `rust-by-hand`
+/// needs "rust" and "hand" and a short word like "by" or "of" never decides anything. A
+/// name with no such word (`f1`, `ai`) has nothing to match and is never a word match.
+pub(crate) fn tag_match_words(name: &str) -> Vec<String> {
+    normalize_tag(name)
+        .split('-')
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_string)
+        .collect()
+}
+
+/// v0.31.26 (ADR-0052): `text` with every whole-word, any-case occurrence of `words` (lower
+/// case, as `tag_match_words` gives them) taken out, and how many words are left. A word
+/// inside a longer one is not touched: "keep" leaves "keeper" alone.
+pub(crate) fn mask_words(text: &str, words: &[String]) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut left = 0usize;
+    let mut at = 0usize;
+    for (s, e) in word_spans(text) {
+        if words.iter().any(|w| *w == text[s..e].to_lowercase()) {
+            out.push_str(&text[at..s]);
+            at = e;
+        } else {
+            left += 1;
+        }
+    }
+    out.push_str(&text[at..]);
+    (out, left)
+}
+
+/// v0.31.26 (ADR-0052): whether a tag is a word match in the text the model read, and if
+/// so how it will be judged.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WordMatch {
+    /// No word of the name is in the text (or the name has no word to match).
+    No,
+    /// 2026-10-05 (the user's "1S"): some words of the name are in the text, not all. The
+    /// shared word lifts the score (`v0315chk-guacamole` on the butter-chicken note, through
+    /// the test code), so the pick needs `TAG_LITERAL_EXTRA_MARGIN` more. Not masked: on the
+    /// real Vault the shared words are project names (`tesseract`, `hackerhut`), real topics,
+    /// and masking them dropped correct tags (`KNOWN_ISSUES.md` § "2026-10-05 real-Vault
+    /// simulation").
+    Partial,
+    /// A word match, with the text to embed instead: at least `TAG_MASK_MIN_WORDS` words
+    /// are left once the tag's words are out.
+    Masked(String),
+    /// A word match on a note too short to mask.
+    Short,
+}
+
+/// v0.31.26 (ADR-0052): `name` is a word match when every word of it (`tag_match_words`)
+/// appears as a whole word, any case, in `text`. The note's embedding contains those
+/// words, so the tag scored high whatever the note was about (`v0315chk keep` on every
+/// `v0315chk …` note, 2026-10-03 tag test). Since 2026-10-05 a name sharing only some of
+/// its words with the text is `Partial`.
+pub(crate) fn word_match(name: &str, text: &str) -> WordMatch {
+    let words = tag_match_words(name);
+    if words.is_empty() {
+        return WordMatch::No;
+    }
+    let present: std::collections::HashSet<String> =
+        word_spans(text).into_iter().map(|(s, e)| text[s..e].to_lowercase()).collect();
+    let shared = words.iter().filter(|w| present.contains(*w)).count();
+    if shared == 0 {
+        return WordMatch::No;
+    }
+    if shared < words.len() {
+        return WordMatch::Partial;
+    }
+    let (masked, left) = mask_words(text, &words);
+    if left >= config::TAG_MASK_MIN_WORDS {
+        WordMatch::Masked(masked)
+    } else {
+        WordMatch::Short
+    }
+}
+
+/// v0.31.26 (ADR-0052): the word matches among `picks` (those `scored` has), keyed by
+/// `normalize_tag` form, and the masked texts they need embedded, once each, in the order
+/// `word_match_gates` expects their vectors.
+pub(crate) fn word_match_checks(
+    scored: &[(&str, f32)],
+    picks: &[String],
+    text: &str,
+) -> (Vec<(String, WordMatch)>, Vec<String>) {
+    let mut checks: Vec<(String, WordMatch)> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    for pick in picks {
+        let want = normalize_tag(pick);
+        if checks.iter().any(|(w, _)| *w == want) {
+            continue;
+        }
+        let Some((name, _)) = object_margin(scored, &want) else { continue };
+        let m = word_match(name, text);
+        if let WordMatch::Masked(t) = &m {
+            if !texts.contains(t) {
+                texts.push(t.clone());
+            }
+        }
+        if m != WordMatch::No {
+            checks.push((want, m));
+        }
+    }
+    (checks, texts)
+}
+
+/// v0.31.26 (ADR-0052): how each word-match pick is judged, given the vectors of the
+/// masked `texts` (`None` when embedding them failed). A masked pick's margin is its
+/// similarity to the masked vector minus that vector's mean over the whole vocabulary,
+/// the same measure `gate_existing_picks` takes on the Object's own vector. A masked text
+/// with no vector falls back to the short-note rule (`PickGate::Literal`): a failed
+/// embedding never fails the pass.
+pub(crate) fn word_match_gates(
+    checks: &[(String, WordMatch)],
+    texts: &[String],
+    vectors: Option<&[Vec<f32>]>,
+    vocab: &[TagRow],
+) -> HashMap<String, PickGate> {
+    let mut gates = HashMap::new();
+    for (want, m) in checks {
+        let gate = match m {
+            WordMatch::No => continue,
+            WordMatch::Short | WordMatch::Partial => PickGate::Literal,
+            WordMatch::Masked(t) => texts
+                .iter()
+                .position(|x| x == t)
+                .and_then(|i| vectors.and_then(|vs| vs.get(i)))
+                .and_then(|v| {
+                    let masked: Vec<(&str, f32)> = vocab
+                        .iter()
+                        .filter_map(|(_, n, tv)| tv.as_ref().map(|tv| (n.as_str(), dot(v, tv))))
+                        .collect();
+                    object_margin(&masked, want).map(|(_, margin)| PickGate::Masked(margin))
+                })
+                .unwrap_or(PickGate::Literal),
+        };
+        gates.insert(want.clone(), gate);
+    }
+    gates
+}
+
+/// v0.31.26 (ADR-0052): the model's `new` names, sorted in two. A name the vocabulary
+/// already has (an embedded tag, so `scored` holds it) is an **existing pick**, judged by
+/// the same gate: it used to be reused ungated, so the model could bring in any existing
+/// tag by calling it new. The rest, `normalize_tag`-ed, once each, at most `MAX_NEW_TAGS`,
+/// are really new. A name matching a tag minted earlier in this pass (no embedding yet)
+/// stays new and is reused by `apply_tag_picks`, as before: the gate couldn't judge it.
+pub(crate) fn split_new_names(scored: &[(&str, f32)], new_out: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut existing: Vec<String> = Vec::new();
+    let mut new: Vec<String> = Vec::new();
+    for raw in new_out {
+        let name = normalize_tag(raw);
+        if name.is_empty() {
+            continue;
+        }
+        if object_margin(scored, &name).is_some() {
+            existing.push(raw.clone());
+        } else if !new.contains(&name) && new.len() < config::MAX_NEW_TAGS {
+            new.push(name);
+        }
+    }
+    (existing, new)
+}
+
+/// v0.31.26, amended 2026-10-05 (ADR-0052): the existing tag a proposed new name should
+/// reuse, if any: the embedded tag in `vocab` whose name vector is nearest `name_vec`, when
+/// that similarity is at least `TAG_NEW_REUSE_SIM`. Both vectors normalised, so the dot
+/// product is the cosine. `tempo-run-fuel-management` beside `running-fuel-management`
+/// (0.853) reuses it; `cooking-tomato-soup` beside `gardening-tomato-care` (0.764) stays
+/// new. A tag minted earlier in this pass has no vector yet and is never the answer.
+pub(crate) fn nearest_reusable_tag<'a>(name_vec: &[f32], vocab: &'a [TagRow]) -> Option<&'a str> {
+    let mut best: Option<(&str, f32)> = None;
+    for (_, name, v) in vocab {
+        let Some(v) = v else { continue };
+        let sim = dot(name_vec, v);
+        if best.is_none_or(|(_, b)| sim > b) {
+            best = Some((name.as_str(), sim));
+        }
+    }
+    best.filter(|(_, sim)| *sim >= config::TAG_NEW_REUSE_SIM).map(|(name, _)| name)
+}
+
+/// v0.31.26, amended 2026-10-05 (ADR-0052): `new_names` (from `split_new_names`), sorted
+/// again once embedded. A name close to an existing tag (`nearest_reusable_tag`) becomes
+/// that tag, spelled as the vocabulary spells it, for the caller to add to the existing
+/// picks **before** the word-match checks and the gate, so it is judged like any other
+/// existing pick. The rest stay new. `vectors` are the names' vectors in the same order;
+/// `None` (the embedder failed or answered short) keeps every name new, never failing the
+/// pass. A name the vocabulary already has unembedded (minted earlier in this pass) stays
+/// new too: `apply_tag_picks` reuses that very tag. Returns `(reused, still new)`.
+pub(crate) fn reuse_near_names(
+    new_names: &[String],
+    vectors: Option<&[Vec<f32>]>,
+    vocab: &[TagRow],
+) -> (Vec<String>, Vec<String>) {
+    let vectors = vectors.filter(|vs| vs.len() == new_names.len());
+    let mut reused: Vec<String> = Vec::new();
+    let mut new: Vec<String> = Vec::new();
+    for (i, name) in new_names.iter().enumerate() {
+        let minted_here = vocab.iter().any(|(_, n, _)| normalize_tag(n) == normalize_tag(name));
+        let near = if minted_here { None } else { vectors.and_then(|vs| nearest_reusable_tag(&vs[i], vocab)) };
+        match near {
+            Some(tag) => {
+                if !reused.iter().any(|r| r == tag) {
+                    reused.push(tag.to_string());
+                }
+            }
+            None => new.push(name.clone()),
+        }
+    }
+    (reused, new)
+}
+
+/// v0.31.26 (ADR-0052): how this pass's `budget` places are shared between `gated_existing`
+/// existing picks that passed the gate and `usable_new` new names. One place is kept for
+/// the new tag, so weak existing tags can no longer fill every place before the exact new
+/// one lands (nine recipes got no food tag, 2026-10-03); at most `MAX_NEW_TAGS` (1) new,
+/// whatever the existing picks (amended 2026-10-05: briefly 2 when fewer than two existing
+/// picks fit). Returns `(existing taken, new taken)`.
+pub(crate) fn split_tag_budget(gated_existing: usize, usable_new: usize, budget: usize) -> (usize, usize) {
+    let new_take = usable_new.min(config::MAX_NEW_TAGS).min(budget);
+    (gated_existing.min(budget - new_take), new_take)
 }
 
 /// v0.21.4: which Collection an Object's own tags name, or `None` if none of them do.
@@ -804,16 +1150,33 @@ fn tag_filing_target(
 /// Who is eligible for tag suggestion, as one string both the real query and its test
 /// build on — the predicate is the part with the interesting behaviour, and leaving it
 /// inline in an `async fn` that needs an `AppHandle` put it permanently out of reach of
-/// the suite. Binds, in order: `TAG_SPARSE_THRESHOLD`, then `suggest_for_filed`.
+/// the suite. Binds, in order: `TAG_SPARSE_THRESHOLD`, then `suggest_for_filed`, then
+/// (v0.31.3) whether link previews are switched on.
 ///
 /// The clauses, and what each is for:
 /// - `pinned = 0` — an explicit Pin silences suggestions outright (ADR-0024).
 /// - the `'ai'`-scoped sparse count — "has the AI already had a go at this?", **not**
-///   "does this have enough tags?". See the long note at the call site.
+///   "does this have enough tags?". See the long note at the call site. v0.31.26: Sync's
+///   pass also skips an Object the model was already asked about in this version of its
+///   text; that clause is in Sync's tail (`TAG_SKIP_SEEN`), so the binders here stay at
+///   three values.
 /// - `mobile_draft` bypasses that count entirely: its draft tags are about to be
 ///   replaced, so counting them would exclude the very Objects the pass exists for.
 /// - the `suggest_tags` pair — global switch AND the Collection's own opt-out, with an
 ///   unknown Collection treated as permissive rather than silently untaggable forever.
+/// - v0.31.1: a bookmark that is **nothing but its URL** (no name of yours, no page title
+///   from the preview, no comment) is not a candidate. The model was shown a bare URL and
+///   still returned five tags (an empty 404 bookmark, 2026-09-28 run); a URL names a
+///   site, not what the page is about. A rename, a comment or a preview that finds a
+///   title makes it a candidate again on the next Sync. Leaving it out here, not after
+///   the query, also keeps it from taking one of the capped slots every Sync. v0.31.3:
+///   the page's own description counts too.
+/// - v0.31.3: a bookmark whose link preview is still **pending or running** is not a
+///   candidate yet, while previews are switched on. Before, a Sync pressed a few seconds
+///   after pasting a link tagged it from whatever the preview had or hadn't fetched yet,
+///   so the same link got different tags depending on timing. With previews off the job
+///   waits forever by design (`jobs::drain`'s gate), so the flag keeps that from making
+///   every bookmark untaggable.
 const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      JOIN object_embeddings_text e ON e.object_id = o.id \
      WHERE o.deleted_at IS NULL AND o.pinned = 0 \
@@ -823,7 +1186,99 @@ const TAG_CANDIDATE_FROM_WHERE: &str = "FROM objects o \
      AND (o.primary_collection_id IS NULL \
           OR (? = 1 AND COALESCE(( \
                 SELECT c.suggest_tags FROM collections c \
-                WHERE c.id = o.primary_collection_id), 1) = 1))";
+                WHERE c.id = o.primary_collection_id), 1) = 1)) \
+     AND NOT (o.type IN ('bookmark', 'website') \
+          AND TRIM(COALESCE(o.title, '')) = '' \
+          AND TRIM(COALESCE(o.ai_title, '')) = '' \
+          AND NOT EXISTS (SELECT 1 FROM object_ext_bookmark b WHERE b.object_id = o.id \
+                          AND (TRIM(COALESCE(b.comment, '')) <> '' \
+                               OR TRIM(COALESCE(b.page_description, '')) <> ''))) \
+     AND NOT (? = 1 AND o.type IN ('bookmark', 'website') \
+          AND EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = o.id \
+                      AND j.job_type = 'fetch_link_preview' AND j.status IN ('pending', 'running')))";
+
+/// The text the tag model reads under the Object's name: the AI summary, else the first
+/// 800 characters of `content` — plus a bookmark's page description (v0.31.3) and its
+/// comment (v0.31.1). A bookmark has no summary (it gets no `title_summary` job), so
+/// without them the model saw only the URL.
+const TAG_CANDIDATE_BODY: &str = "COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)) \
+     || COALESCE(char(10) || (SELECT b.page_description FROM object_ext_bookmark b \
+                              WHERE b.object_id = o.id AND TRIM(b.page_description) <> ''), '') \
+     || COALESCE(char(10) || (SELECT b.comment FROM object_ext_bookmark b \
+                              WHERE b.object_id = o.id AND TRIM(b.comment) <> ''), '')";
+
+/// v0.31.1: which candidates a Vault-wide pass takes when there are more than
+/// `MAX_TAG_OBJECTS_PER_SYNC`. Phone drafts first (their tags are provisional until this
+/// pass replaces them), then the newest edit first. There was no `ORDER BY`: every Sync
+/// took the same first 40 rows in storage order — mostly Objects the model had already
+/// declined to tag, which stay candidates — so new phone memos at the end of the table
+/// were never reached and stayed `mobile_draft` with their draft tags (2026-09-29 run:
+/// 107 candidates, the 8 drafts at positions 98–106). Binds the cap.
+const TAG_CANDIDATE_ORDER_LIMIT: &str =
+    " ORDER BY (o.ai_enriched_by = 'mobile_draft') DESC, o.modified_at DESC LIMIT ?";
+
+/// v0.31.23: Sync's tag pass leaves an Object alone while a re-tag job for it is
+/// waiting or running, so the two never tag the same Object at once; the job tags it.
+/// In the SQL, not after the query, so a skipped Object doesn't take a capped slot.
+const TAG_SKIP_QUEUED_RETAG: &str = " AND NOT EXISTS (SELECT 1 FROM sync_jobs rj \
+     WHERE rj.object_id = o.id AND rj.job_type = 'suggest_tags' \
+     AND rj.status IN ('pending', 'running'))";
+
+/// v0.31.26 (ADR-0052): Sync asks the model about an Object once per version of its text.
+/// `ai_tags_seen_hash` is the `embedded_hash` the pass last asked about (`apply_tag_picks`
+/// writes it whenever the model answered); an edit re-embeds the Object, which changes
+/// `embedded_hash`, so it is asked again. Before, an Object with fewer than 2 AI tags was
+/// asked on every Sync: the same newest 40, about 5½ minutes, the older ones never
+/// reached, and each re-ask could change a tag a Rebuild had just chosen (2026-10-04: a
+/// Sync re-tagged 14 Objects a re-tag run had just finished).
+///
+/// It belongs to the sparse branch of `TAG_CANDIDATE_FROM_WHERE` (a phone draft always
+/// qualifies), but sits here, in the Sync tail, so re-tag jobs (`TagScope::Objects`) and
+/// `retag::retag_scope_ids` ignore it without a fourth bound value: with the draft
+/// repeated, `(draft OR sparse) AND (draft OR unseen)` is `draft OR (sparse AND unseen)`.
+/// In the SQL, not after the query, so an Object already asked doesn't take a capped slot.
+const TAG_SKIP_SEEN: &str = " AND (o.ai_enriched_by = 'mobile_draft' \
+     OR o.ai_tags_seen_hash IS NULL OR o.ai_tags_seen_hash IS NOT o.embedded_hash)";
+
+/// v0.31.18: which Objects one tag pass may look at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TagScope<'a> {
+    /// An ordinary Sync: at most `MAX_TAG_OBJECTS_PER_SYNC`, drafts first, then newest,
+    /// minus any Object with a re-tag job waiting (v0.31.23) and any the model was already
+    /// asked about in this version of its text (v0.31.26, `TAG_SKIP_SEEN`).
+    Sync,
+    /// v0.31.23: re-tag jobs (`sync::retag`). Exactly these Objects, if they are still
+    /// candidates; their AI tags don't count against them (the sparse count is bound to
+    /// `i64::MAX`), because the pass replaces those. Until v0.31.23 "Rebuild AI tags"
+    /// and "Re-tag this Collection" were two more scopes, run in one go under
+    /// `sync_running` after stripping every AI tag first.
+    Objects(&'a [String]),
+}
+
+impl TagScope<'_> {
+    /// What `TAG_CANDIDATE_FROM_WHERE`'s first value is bound to for this scope.
+    fn sparse_threshold(self) -> i64 {
+        match self {
+            TagScope::Sync => config::TAG_SPARSE_THRESHOLD,
+            TagScope::Objects(_) => i64::MAX,
+        }
+    }
+}
+
+/// v0.31.18: the SQL after `TAG_CANDIDATE_FROM_WHERE` for `scope`, and the one value it
+/// binds, if any.
+pub(crate) fn tag_candidate_tail(scope: TagScope<'_>) -> (String, Option<Box<dyn rusqlite::ToSql>>) {
+    match scope {
+        TagScope::Sync => (
+            format!("{TAG_SKIP_SEEN}{TAG_SKIP_QUEUED_RETAG}{TAG_CANDIDATE_ORDER_LIMIT}"),
+            Some(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64)),
+        ),
+        TagScope::Objects(ids) => (
+            " AND o.id IN (SELECT value FROM json_each(?))".to_string(),
+            Some(Box::new(serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string()))),
+        ),
+    }
+}
 
 /// Split a `group_concat(..., char(31))` column into names. Unit Separator rather than
 /// a comma because a `source='user'` tag is whatever the user typed — `add_tag_core`
@@ -851,15 +1306,31 @@ pub(crate) fn tag_shortlist_len(vocab_size: usize) -> usize {
 
 /// v0.14 D8: `(collection name, top-5 dominant tags)` for one Collection, computed
 /// once per pass and cached — every candidate in the same Collection reuses it.
-fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(String, Vec<String>)> {
+///
+/// v0.31.18: the top 5 count only tags a person chose (`source <> 'ai'`; a Collection
+/// Tag is `'user'`, ADR-0031), and none are offered until the Collection has
+/// `COLLECTION_HINT_MIN_MEMBERS` members. Counting AI tags fed one wrong tag back to
+/// every new member of the box (ADR-0031's reasoning: Sync must not read its own labels
+/// as evidence). The name is still given.
+pub(crate) fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(String, Vec<String>)> {
     let name: String = conn
         .query_row("SELECT name FROM collections WHERE id = ?1", [collection_id], |r| r.get(0))
         .ok()?;
+    let members: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL",
+            [collection_id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    if members < config::COLLECTION_HINT_MIN_MEMBERS {
+        return Some((name, Vec::new()));
+    }
     let mut stmt = conn
         .prepare(
             "SELECT t.name FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
              JOIN tags t ON t.id = ot.tag_id \
-             WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL \
+             WHERE o.primary_collection_id = ?1 AND o.deleted_at IS NULL AND ot.source <> 'ai' \
              GROUP BY t.id ORDER BY COUNT(*) DESC, t.name LIMIT 5",
         )
         .ok()?;
@@ -871,12 +1342,13 @@ fn collection_tag_context(conn: &Connection, collection_id: &str) -> Option<(Str
     Some((name, top5))
 }
 
-/// v0.14 D10: `suggest_tags_pass`'s successor — `scope` narrows candidates to one
-/// Collection and drops the `MAX_TAG_OBJECTS_PER_SYNC` cap (a deliberate, bounded,
-/// user-triggered whole-folder action); `None` is the original Sync-pass behavior
-/// (`generative_tail` passes `None`; `retag_collection` passes `Some(collection_id)`).
-async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Result<usize, String> {
+/// v0.14 D10: `suggest_tags_pass`'s successor. `TagScope::Sync` is the ordinary capped
+/// pass (`generative_tail`); `TagScope::Objects` is one re-tag job (v0.31.23,
+/// `retag::retag_one`), which replaces the Objects' AI tags and fails on a model error
+/// instead of skipping it, so the job keeps the reason (ADR-0030).
+async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Result<TagPass, String> {
     let state = app.state::<AppState>();
+    let retag = matches!(scope, TagScope::Objects(_));
 
     // v0.19.4 (ADR-0024): the global half of the "stop suggesting tags for things I
     // filed myself" switch. Read here rather than at Sync entry so flipping it takes
@@ -884,6 +1356,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
     // not silently disable suggestions, so `unwrap_or(true)`.
     let suggest_for_filed =
         crate::vault::read_config(app).is_none_or(|c| c.suggest_tags_for_filed);
+    // v0.31.3: read the same way the drain reads it (`jobs::drain`'s preview phase), so
+    // "a preview is still coming" means exactly what the drain will do with it.
+    let previews_on = crate::vault::read_config(app).is_some_and(|c| c.fetch_link_previews);
 
     // Load candidates (unpinned, sparse tags, text-embedded) + tag vocabulary + (D8)
     // each candidate's Collection context.
@@ -898,14 +1373,18 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         let mut sql = format!(
             "SELECT o.id, \
              COALESCE(NULLIF(o.title,''), NULLIF(o.ai_title,''), ''), \
-             COALESCE(o.ai_summary, substr(COALESCE(o.content,''),1,800)), \
+             {TAG_CANDIDATE_BODY}, \
              vec_to_json(e.embedding), \
              o.ai_enriched_by, \
              o.primary_collection_id, \
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
               JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id), \
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
-              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user') \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user'), \
+             (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id AND ot.source = 'ai'), \
+             (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source <> 'ai'), \
+             o.embedded_hash \
              {TAG_CANDIDATE_FROM_WHERE}"
         );
         // 2026-08-10: the sparse count is `source = 'ai'` only, not every row.
@@ -917,7 +1396,8 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         // already had a go at this?". A hand-applied tag is evidence an Object matters,
         // not evidence it is finished, and it was silently buying the opposite.
         //
-        // Counting `'ai'` alone also makes this agree with `strip_ai_tags_core`, which
+        // Counting `'ai'` alone also makes this agree with the strip "Rebuild AI tags"
+        // did (`strip_ai_tags_core`; a re-tag job's replace since v0.31.23), which
         // has always scoped its deletes the same way — the two halves of one idea that
         // disagreed about which rows the AI owns. `'user'` and `'import'` rows are now
         // uncountable and untouchable, which is the whole rule in one sentence.
@@ -936,19 +1416,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         // `primary_collection_id` — treat an unknown Collection as permissive rather
         // than silently dropping the Object from tagging forever.
         let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
-            Box::new(config::TAG_SPARSE_THRESHOLD),
+            Box::new(scope.sparse_threshold()),
             Box::new(i64::from(suggest_for_filed)),
+            Box::new(i64::from(previews_on)),
         ];
-        match scope {
-            Some(cid) => {
-                sql.push_str(" AND o.primary_collection_id = ?");
-                bind.push(Box::new(cid.to_string()));
-            }
-            None => {
-                sql.push_str(" LIMIT ?");
-                bind.push(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64));
-            }
-        }
+        let (tail, value) = tag_candidate_tail(scope);
+        sql.push_str(&tail);
+        bind.extend(value);
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let bind_refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
         let candidates: Vec<TagCandidate> = stmt
@@ -961,20 +1435,21 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                 let collection_id: Option<String> = r.get(5)?;
                 let all_tags: Option<String> = r.get(6)?;
                 let user_tags: Option<String> = r.get(7)?;
+                let ai_tags: i64 = r.get(8)?;
+                let kept_tags: Option<String> = r.get(9)?;
+                let embedded_hash: Option<String> = r.get(10)?;
                 Ok((
-                    id,
-                    format!("{title}\n{body}"),
-                    vec_json,
-                    ai_enriched_by,
-                    collection_id,
-                    all_tags,
-                    user_tags,
+                    (id, format!("{title}\n{body}"), vec_json, ai_enriched_by, collection_id),
+                    (all_tags, user_tags, ai_tags, kept_tags, embedded_hash),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
             .filter_map(
-                |(id, text, vj, ai_enriched_by, collection_id, all_tags, user_tags)| {
+                |(
+                    (id, text, vj, ai_enriched_by, collection_id),
+                    (all_tags, user_tags, ai_tags, kept_tags, embedded_hash),
+                )| {
                     let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
                     normalize(&mut v);
                     let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
@@ -986,6 +1461,10 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
                         collection_id,
                         all_tags: split_tag_list(all_tags.as_deref()),
                         user_tags: split_tag_list(user_tags.as_deref()),
+                        kept_tags: split_tag_list(kept_tags.as_deref()),
+                        ai_tags: if mobile_draft || retag { 0 } else { usize::try_from(ai_tags).unwrap_or(0) },
+                        retag,
+                        embedded_hash,
                     })
                 },
             )
@@ -1030,8 +1509,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
         (candidates, tags, collection_ctx)
     };
     if candidates.is_empty() {
-        return Ok(0);
+        return Ok(TagPass::default());
     }
+    let considered = candidates.len();
 
     // Embed any tags missing embeddings (D7 grounding needs the whole vocabulary).
     embed_missing_tags(app, &mut tags).await;
@@ -1085,7 +1565,9 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             let g = state.generative.lock().await;
             let chat = match g.as_ref() {
                 Some(c) => c,
-                None => return Ok(tagged),
+                // v0.31.23: a re-tag job must not read "the model went away" as done.
+                None if retag => return Err("the generative model is not loaded".to_string()),
+                None => return Ok(TagPass { considered, tagged }),
             };
             chat.complete_json(
                 crate::ai::prompts::SUGGEST_TAGS_SYSTEM,
@@ -1094,42 +1576,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             )
             .await
         };
-        let Ok(v) = result else { continue };
-
-        // v0.12 D5: replace, not merge — the on-device draft tags are ungrounded by
-        // design (D4, no tag-vocabulary embeddings on mobile), so keeping them
-        // alongside the desktop's retrieval-grounded picks would preserve exactly the
-        // near-duplicate vocabulary grounding exists to prevent.
-        if cand.mobile_draft {
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            // v0.15 Part C: capture which tags this draft referenced *before* the
-            // delete, so they can be swept if that was their last membership — the
-            // draft's ungrounded tags otherwise linger as dead, never-cleaned
-            // vocabulary the tag-suggestion prompt could keep surfacing.
-            //
-            // v0.19.4 (ADR-0024): scoped to `source <> 'user'`. This delete was safe
-            // only because `add_tag_core` used to set `pinned = 1`, which kept any
-            // user-tagged Object out of the candidate query entirely. Now that tagging
-            // doesn't pin, an unscoped wipe here would destroy tags the user typed by
-            // hand onto a mobile-drafted memo. The draft's own tags are `'ai'`
-            // provenance (see `update_object`), so replacing only those keeps D5's
-            // intent — ungrounded drafts are replaced, humans are not overruled.
-            let affected_tag_ids: Vec<String> = conn
-                .prepare("SELECT tag_id FROM object_tags WHERE object_id = ?1 AND source <> 'user'")
-                .ok()
-                .and_then(|mut stmt| {
-                    stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))
-                        .ok()
-                        .map(|rows| rows.filter_map(|r| r.ok()).collect::<Vec<String>>())
-                })
-                .unwrap_or_default();
-            let _ = conn.execute(
-                "DELETE FROM object_tags WHERE object_id = ?1 AND source <> 'user'",
-                params![cand.id],
-            );
-            let _ = sweep_orphaned_tags(conn, &affected_tag_ids);
-        }
+        let v = match result {
+            Ok(v) => v,
+            // v0.31.23: a re-tag job fails with the reason (ADR-0030) and its Object keeps
+            // the tags it had; Sync's pass skips the Object, as it always has.
+            Err(e) if retag => return Err(format!("the generative model failed: {e}")),
+            Err(_) => continue,
+        };
 
         let existing_out: Vec<String> = v
             .get("existing")
@@ -1141,81 +1594,193 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: Option<&str>) -> Resul
             .and_then(|a| a.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
+        // v0.31.26 (2C): a "new" name the vocabulary already has is an existing pick.
+        let (renamed, new_names) = split_new_names(&scored, &new_out);
+        // Amended 2026-10-05: a new name close to an existing tag is that tag. The name is
+        // embedded as tag names are (`embed_missing_tags`); if that fails it stays new.
+        let name_vecs = embed_documents(app, &new_names).await;
+        let (reused, new_names) = reuse_near_names(&new_names, name_vecs.as_deref(), &tags);
+        let mut picks = existing_out;
+        picks.extend(renamed);
+        picks.extend(reused);
+        // v0.31.26 (3A, 3B): a pick whose name is a word in the note is judged on the note
+        // without that word. Only those picks' masked texts are embedded, in one batch,
+        // with the embedder that sits beside the generative model (`make_room_for` leaves
+        // it loaded). If that fails they fall back to the short-note rule.
+        let (checks, masked_texts) = word_match_checks(&scored, &picks, &cand.text);
+        let masked_vecs = embed_documents(app, &masked_texts).await;
+        let gates = word_match_gates(&checks, &masked_texts, masked_vecs.as_deref(), &tags);
+        // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
+        let gated = gate_existing_picks(&scored, &picks, &gates);
 
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        let mut applied = 0usize;
-        // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
-        // applications. Now that user tags no longer exclude an Object, counting only
-        // what this pass adds would let someone who tagged a note four times by hand be
-        // handed five more — and `SUGGEST_TAGS_SYSTEM` says "at most 5 tags total",
-        // which would have quietly become untrue. A budget of zero is a legitimate
-        // outcome: the Object is full, and full is not the same as frozen — it becomes
-        // a candidate again the moment a tag is removed.
-        let budget = config::MAX_TAGS_PER_OBJECT.saturating_sub(cand.surviving_tags().len());
-        for name in existing_out.iter().take(budget) {
-            // Verified against the tags table (case-insensitive), D7 second defense.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name)) {
-                // v0.14 D7: AI-sourced provenance.
-                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                    applied += 1;
-                }
-            }
-        }
-        // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
-        // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
-        // in case a model ignores the schema constraint.
-        for raw in new_out.iter().take(1) {
-            if applied >= budget {
-                break;
-            }
-            let name = normalize_tag(raw);
-            if name.is_empty() {
-                continue;
-            }
-            // Near-duplicate guard: exact/case-insensitive match ⇒ reuse existing.
-            if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
-                if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                    applied += 1;
-                }
-                continue;
-            }
-            let tid = Uuid::now_v7().to_string();
-            if conn
-                .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
-                .is_ok()
-            {
-                if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
-                    applied += 1;
-                }
-                tags.push((tid, name, None)); // embedded on the next pass
-            }
-        }
-        if applied > 0 {
+        if apply_tag_picks(conn, cand, &gated, &new_names, &mut tags) > 0 {
             tagged += 1;
-        }
-        // v0.12 D5: this pass has now given the object grounded tags (or, if the LLM
-        // returned none, deliberately left it tag-less rather than reusing the ungrounded
-        // draft) — either way the two-pass refinement is complete.
-        if cand.mobile_draft {
-            let _ = conn.execute(
-                "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
-                params![cand.id],
-            );
         }
     }
 
     // Embed the tags created this pass so the next Sync grounds against them.
     embed_missing_tags(app, &mut tags).await;
 
-    Ok(tagged)
+    Ok(TagPass { considered, tagged })
+}
+
+/// Write one candidate's tags from the model's answer: `gated` are its `existing` picks
+/// that passed `gate_existing_picks`, `new_out` its invented ones (v0.31.26: those the
+/// vocabulary didn't already have, `split_new_names`). Returns how many tags were
+/// applied. Pure over the connection, so the replace rules have tests. Called only once
+/// the model has answered, which is what makes it the place that records the answer
+/// (`ai_tags_seen_hash`, v0.31.26).
+///
+/// v0.12 D5: a phone draft's tags are **replaced**, not merged: its every
+/// `source <> 'user'` row goes first. v0.31.23: a re-tag job's (`cand.retag`) `'ai'` rows
+/// go the same way. Both deletes happen here, in the step that writes the new tags, so a
+/// model that failed (or a drain cut short) never leaves an Object stripped and
+/// untagged. Tags the deletes leave with no Object are swept *after* the picks are
+/// written, so a tag the model picked again survives.
+fn apply_tag_picks(
+    conn: &Connection,
+    cand: &TagCandidate,
+    gated: &[String],
+    new_out: &[String],
+    tags: &mut Vec<TagRow>,
+) -> usize {
+    // v0.19.4 (ADR-0024): a draft's delete is scoped to `source <> 'user'`. It was safe
+    // unscoped only while `add_tag_core` set `pinned = 1`, which kept user-tagged Objects
+    // out of the pass; now that tagging doesn't pin, an unscoped wipe would destroy tags
+    // typed by hand onto a mobile-drafted memo. A re-tag keeps imported tags and
+    // Collection Tags too (`'import'`, and `'user'` per ADR-0031): only `'ai'` goes.
+    let replaced = if cand.mobile_draft {
+        Some("source <> 'user'")
+    } else if cand.retag {
+        Some("source = 'ai'")
+    } else {
+        None
+    };
+    // v0.15 Part C: capture which tags are being unlinked *before* the delete, so they
+    // can be swept if that was their last membership — otherwise they linger as dead
+    // vocabulary the tag prompt keeps surfacing.
+    let mut unlinked: Vec<String> = Vec::new();
+    if let Some(which) = replaced {
+        unlinked = conn
+            .prepare(&format!("SELECT tag_id FROM object_tags WHERE object_id = ?1 AND {which}"))
+            .and_then(|mut stmt| {
+                stmt.query_map(params![cand.id], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .unwrap_or_default();
+        let _ = conn.execute(
+            &format!("DELETE FROM object_tags WHERE object_id = ?1 AND {which}"),
+            params![cand.id],
+        );
+    }
+
+    // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
+    // applications. Now that user tags no longer exclude an Object, counting only
+    // what this pass adds would let someone who tagged a note four times by hand be
+    // handed five more — and `SUGGEST_TAGS_SYSTEM` says "at most 5 tags total",
+    // which would have quietly become untrue. A budget of zero is a legitimate
+    // outcome: the Object is full, and full is not the same as frozen — it becomes
+    // a candidate again the moment a tag is removed.
+    let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
+    // v0.15 Part C tightened the invention bar from 2 to 1 (`SUGGEST_TAGS_SCHEMA`'s
+    // `new.maxItems`, mirrored here by `MAX_NEW_TAGS` in case a model ignores the schema);
+    // v0.31.26 briefly allowed 2, and its 2026-10-05 amendment restored 1.
+    let new_names: Vec<String> = {
+        let mut names: Vec<String> = Vec::new();
+        for raw in new_out {
+            let name = normalize_tag(raw);
+            if !name.is_empty() && !names.contains(&name) && names.len() < config::MAX_NEW_TAGS {
+                names.push(name);
+            }
+        }
+        names
+    };
+    // v0.31.26: existing picks no longer fill every place first; one is kept for a new
+    // tag (`split_tag_budget`). Both counts are of tags actually written, so a pick
+    // `insert_ai_tag` suppresses (an opt-out, or already on the Object) doesn't use one.
+    let (existing_take, new_take) = split_tag_budget(gated.len(), new_names.len(), budget);
+    let mut applied_existing = 0usize;
+    for name in gated {
+        if applied_existing >= existing_take {
+            break;
+        }
+        // Verified against the tags table, D7 second defense; v0.31.18 compares
+        // `normalize_tag` forms, so a differently spelled twin can't be minted.
+        if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == normalize_tag(name)) {
+            // v0.14 D7: AI-sourced provenance.
+            if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                applied_existing += 1;
+            }
+        }
+    }
+    let mut applied_new = 0usize;
+    for name in new_names {
+        if applied_new >= new_take {
+            break;
+        }
+        // Near-duplicate guard: the same tag however it's spelled ⇒ reuse it.
+        // v0.31.18: `normalize_tag` on both sides (was case only), so "app ideas"
+        // can't land beside an existing `app-ideas`. A new tag has no embedding yet,
+        // so the margin gate can't judge it; it is gated next pass. v0.31.26: a name an
+        // *embedded* tag already has never gets here (`split_new_names` gates it as an
+        // existing pick); what's left is a tag minted earlier in this same pass.
+        if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == name) {
+            if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
+                applied_new += 1;
+            }
+            continue;
+        }
+        let tid = Uuid::now_v7().to_string();
+        if conn
+            .execute("INSERT INTO tags (id, name) VALUES (?1, ?2)", params![tid, name])
+            .is_ok()
+        {
+            if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
+                applied_new += 1;
+            }
+            tags.push((tid, name, None)); // embedded on the next pass
+        }
+    }
+    let applied = applied_existing + applied_new;
+
+    if !unlinked.is_empty() {
+        let _ = sweep_orphaned_tags(conn, &unlinked);
+        // A swept tag must not be offered to the next candidate, or embedded again.
+        tags.retain(|(id, _, _)| {
+            !unlinked.contains(id)
+                || conn
+                    .query_row("SELECT 1 FROM tags WHERE id = ?1", [id], |_| Ok(()))
+                    .is_ok()
+        });
+    }
+    // v0.12 D5: this pass has now given the object grounded tags (or, if the LLM
+    // returned none, deliberately left it tag-less rather than reusing the ungrounded
+    // draft) — either way the two-pass refinement is complete.
+    if cand.mobile_draft {
+        let _ = conn.execute(
+            "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
+            params![cand.id],
+        );
+    }
+    // v0.31.26 (ADR-0052): the model has answered for this version of the Object's text,
+    // whatever it picked, so Sync leaves it alone until an edit changes `embedded_hash`
+    // (`TAG_SKIP_SEEN`). Only ever written here: a model error never reaches this
+    // function, so a failed ask is asked again. The hash is the one the candidate query
+    // read, not the current one. Desktop-only bookkeeping: no clock is bumped.
+    let _ = conn.execute(
+        "UPDATE objects SET ai_tags_seen_hash = ?1 WHERE id = ?2",
+        params![cand.embedded_hash, cand.id],
+    );
+    applied
 }
 
 /// v0.14 D10 / v0.15 Part C: delete `tags`/`tag_embeddings` rows for any of the
 /// given ids that no longer have any `object_tags` membership anywhere in the
-/// vault. Shared by `strip_ai_tags_core`'s Collection-wide strip (below) and the
-/// mobile-draft tag replacement in `suggest_tags_pass_scoped` — both delete
-/// `object_tags` rows and need the same "did that just orphan a tag?" cleanup so
+/// vault. Shared by the two replacing paths in `apply_tag_picks` (a phone draft's tags,
+/// and since v0.31.23 a re-tag job's AI tags) and `remove_collection_tag` — each deletes
+/// `object_tags` rows and needs the same "did that just orphan a tag?" cleanup so
 /// stripped/replaced tags don't linger forever as dead grounding vocabulary.
 pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Result<usize, String> {
     let mut removed = 0usize;
@@ -1232,116 +1797,31 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
     Ok(removed)
 }
 
-/// v0.14 D10: step 1 of the re-tag action — delete every `source='ai'` `object_tags`
-/// row for this Collection's members (pinned included — this is an explicit user
-/// action, unlike Sync's own passes which always respect `pinned`), then sweep any
-/// tag now at zero memberships vault-wide (+ its `tag_embeddings`) so the strip
-/// actually de-pollutes the grounding vocabulary rather than leaving orphaned tags
-/// behind. Pure/testable — no `AppHandle` needed.
-/// v0.19.6: `scope = None` widens this to the whole Vault — every `source='ai'` row on
-/// every live Object. Needed because a bad tag pass pollutes across Collections and
-/// beyond them (loose Objects have no Collection to scope to), and because
-/// `TAG_SPARSE_THRESHOLD = 2` means an Object left carrying two wrong tags is excluded
-/// from re-tagging **forever** — fixing the pass forward does not repair it.
-/// `source='user'` and `source='import'` rows are never touched at either scope.
-pub(crate) fn strip_ai_tags_core(
-    conn: &Connection,
-    scope: Option<&str>,
-) -> Result<(usize, usize), String> {
-    let owned = scope.map(|c| c.to_string());
-    let (where_sql, bind): (&str, Vec<&dyn rusqlite::ToSql>) = match &owned {
-        Some(cid) => ("o.primary_collection_id = ?1", vec![cid]),
-        None => ("1 = 1", vec![]),
-    };
-
-    let affected_tag_ids: Vec<String> = {
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT DISTINCT ot.tag_id FROM object_tags ot JOIN objects o ON o.id = ot.object_id \
-                 WHERE ot.source = 'ai' AND {where_sql} AND o.deleted_at IS NULL",
-            ))
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(bind.as_slice(), |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
-    };
-
-    let stripped = conn
-        .execute(
-            &format!(
-                "DELETE FROM object_tags WHERE source = 'ai' AND object_id IN \
-                 (SELECT o.id FROM objects o WHERE {where_sql} AND o.deleted_at IS NULL)",
-            ),
-            bind.as_slice(),
-        )
-        .map_err(|e| e.to_string())?;
-
-    let tags_removed = sweep_orphaned_tags(conn, &affected_tag_ids)?;
-    Ok((stripped, tags_removed))
-}
-
-/// v0.14 D10: per-Collection re-tag action — strip this Collection's AI-applied tags
-/// (keeping user/import ones, D7), then re-run the grounded tag pass scoped to just
-/// this Collection (no `MAX_TAG_OBJECTS_PER_SYNC` cap — the whole folder, explicit
-/// user action). Guarded by the same `sync_running` swap as `run_sync` (mutually
-/// exclusive with an ordinary Sync — surfaced to the user as "sync already running").
-#[tauri::command]
-pub async fn retag_collection(app: AppHandle, collection_id: String) -> Result<RetagSummary, String> {
-    let state = app.state::<AppState>();
-    if state.sync_running.swap(true, Ordering::SeqCst) {
-        return Err("sync already running".into());
+/// v0.31.26 (ADR-0052): embed `texts` the way an Object's text is embedded
+/// (`TextEmbedder::embed`, the document prefix), normalised like every vector the tag pass
+/// compares. Tag names are embedded the same way (`embed_missing_tags`), so this also
+/// embeds a proposed new tag's name for `reuse_near_names`. `None` if the embedder is
+/// missing or fails, or answers short; the caller then keeps the short-note rule, or the
+/// name new, rather than failing the pass.
+async fn embed_documents(app: &AppHandle, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+    if texts.is_empty() {
+        return Some(Vec::new());
     }
-    let result = do_retag_collection(&app, Some(collection_id.as_str())).await;
-    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
-    result
-}
-
-/// v0.19.6: the same action over the whole Vault. Exists because v0.19.6 corrects a
-/// tag pass that had been grounding itself in 75% of the vocabulary — the wrong tags
-/// it wrote are spread across Collections and loose Objects alike, and
-/// `TAG_SPARSE_THRESHOLD` means an Object carrying two of them will never be
-/// reconsidered. Destructive to `source='ai'` rows only, and explicitly user-triggered.
-#[tauri::command]
-pub async fn retag_vault(app: AppHandle) -> Result<RetagSummary, String> {
-    let state = app.state::<AppState>();
-    if state.sync_running.swap(true, Ordering::SeqCst) {
-        return Err("sync already running".into());
+    if !crate::jobs::ensure_embedder(app).await {
+        return None;
     }
-    let result = do_retag_collection(&app, None).await;
-    app.state::<AppState>().sync_running.store(false, Ordering::SeqCst);
-    result
-}
-
-async fn do_retag_collection(app: &AppHandle, collection_id: Option<&str>) -> Result<RetagSummary, String> {
-    let (stripped, tags_removed) = {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        strip_ai_tags_core(conn, collection_id)?
+    let state = app.state::<AppState>();
+    let mut vectors = {
+        let g = state.embedder.lock().await;
+        g.as_ref()?.embed(texts).await.ok()?
     };
-
-    // D10: unlike `generative_tail`'s silent skip, a missing generative model here is
-    // a hard error — the user explicitly asked for a re-tag, not a strip-only no-op.
-    let state = app.state::<AppState>();
-    {
-        let mut g = state.generative.lock().await;
-        if g.is_none() {
-            *g = crate::ai::make_generative(app);
-        }
-        if g.is_none() {
-            return Err("generative model not installed".to_string());
-        }
+    if vectors.len() != texts.len() {
+        return None;
     }
-    crate::jobs::make_room_for(app, "generative").await;
-
-    // v0.19.6: `None` here means "the whole Vault", which is exactly what
-    // `suggest_tags_pass_scoped`'s `scope` parameter already meant — but note it also
-    // re-applies MAX_TAG_OBJECTS_PER_SYNC in that branch, so a vault-wide re-tag is
-    // capped per run and may need a second press on a large Vault.
-    let tagged = suggest_tags_pass_scoped(app, collection_id).await.unwrap_or(0);
-
-    Ok(RetagSummary { stripped, tags_removed, tagged })
+    for v in &mut vectors {
+        normalize(v);
+    }
+    Some(vectors)
 }
 
 /// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
@@ -1621,47 +2101,6 @@ mod tests {
                 "shortlist can never exceed the vocabulary itself"
             );
         }
-    }
-
-    #[test]
-    fn v0_19_6_strip_ai_tags_can_target_the_whole_vault() {
-        // Loose Objects have no Collection to scope to, so the per-Collection strip
-        // could never reach them — and TAG_SPARSE_THRESHOLD means an Object left with
-        // two wrong tags is excluded from re-tagging forever. Hence the None scope.
-        let v = TestVault::new();
-        let coll = "c-1";
-        v.conn
-            .execute("INSERT INTO collections (id, name, created_by, created_at) VALUES (?1,'C','sync',0)", [coll])
-            .unwrap();
-        let filed = make_object(&v.conn, "note", "filed");
-        let loose = make_object(&v.conn, "note", "loose");
-        v.conn
-            .execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, filed])
-            .unwrap();
-        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-ai','junk')", []).unwrap();
-        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t-user','mine')", []).unwrap();
-        for obj in [&filed, &loose] {
-            v.conn
-                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-ai','ai')", [obj])
-                .unwrap();
-            v.conn
-                .execute("INSERT INTO object_tags (object_id, tag_id, source) VALUES (?1,'t-user','user')", [obj])
-                .unwrap();
-        }
-
-        // Collection scope reaches only the filed one — the old behaviour, unchanged.
-        let (scoped, _) = strip_ai_tags_core(&v.conn, Some(coll)).unwrap();
-        assert_eq!(scoped, 1, "collection scope must not touch loose Objects");
-
-        // Vault scope reaches the rest.
-        let (all, _) = strip_ai_tags_core(&v.conn, None).unwrap();
-        assert_eq!(all, 1, "vault scope picks up the loose Object's ai tag");
-
-        let user_rows: i64 = v
-            .conn
-            .query_row("SELECT COUNT(*) FROM object_tags WHERE source = 'user'", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(user_rows, 2, "a user's own tags are never stripped at either scope");
     }
 
     #[test]
@@ -2231,7 +2670,7 @@ mod tests {
         assert!(check_unreviewed_imports(&v.conn, None).is_ok(), "gate must clear once the insight is reviewed");
     }
 
-    // --- v0.14 D10: strip_ai_tags_core + D8: collection_tag_context ---
+    // --- v0.14 D8: collection_tag_context (strip_ai_tags_core went in v0.31.23) ---
 
     fn make_collection(conn: &Connection, name: &str) -> String {
         let id = Uuid::now_v7().to_string();
@@ -2257,90 +2696,6 @@ mod tests {
         )
         .unwrap();
         tag_id
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_removes_only_source_ai() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
-
-        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
-        add_tag_with_source(&v.conn, &obj, "user-tag", "user");
-        add_tag_with_source(&v.conn, &obj, "import-tag", "import");
-
-        let (stripped, _tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(stripped, 1, "only the source='ai' row should be removed");
-
-        let remaining: Vec<String> = {
-            let mut stmt = v
-                .conn
-                .prepare("SELECT t.name FROM object_tags ot JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = ?1 ORDER BY t.name")
-                .unwrap();
-            stmt.query_map([&obj], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
-        };
-        assert_eq!(remaining, vec!["import-tag".to_string(), "user-tag".to_string()]);
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_includes_pinned_members() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn
-            .execute("UPDATE objects SET primary_collection_id = ?1, pinned = 1 WHERE id = ?2", params![coll, obj])
-            .unwrap();
-        add_tag_with_source(&v.conn, &obj, "ai-tag", "ai");
-
-        let (stripped, _) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(stripped, 1, "D10: pinned members are still stripped — this is an explicit user action");
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_sweeps_orphaned_tags_and_embeddings() {
-        let v = TestVault::new();
-        let coll = make_collection(&v.conn, "Projects/Work");
-        let obj = make_object(&v.conn, "note", "A");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
-        let tag_id = add_tag_with_source(&v.conn, &obj, "orphan-tag", "ai");
-        v.conn
-            .execute(
-                "INSERT INTO tag_embeddings (tag_id, embedding) VALUES (?1, ?2)",
-                params![tag_id, serde_json::to_string(&vec![0.0f32; 768]).unwrap()],
-            )
-            .unwrap();
-
-        let (_, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll)).unwrap();
-        assert_eq!(tags_removed, 1);
-
-        let tag_gone: i64 = v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(tag_gone, 0);
-        let emb_gone: i64 =
-            v.conn.query_row("SELECT COUNT(*) FROM tag_embeddings WHERE tag_id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(emb_gone, 0);
-    }
-
-    #[test]
-    fn v0_14_strip_ai_tags_keeps_tag_used_outside_the_collection() {
-        let v = TestVault::new();
-        let coll_a = make_collection(&v.conn, "Projects/A");
-        let coll_b = make_collection(&v.conn, "Projects/B");
-        let obj_a = make_object(&v.conn, "note", "A");
-        let obj_b = make_object(&v.conn, "note", "B");
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_a, obj_a]).unwrap();
-        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll_b, obj_b]).unwrap();
-
-        let tag_id = add_tag_with_source(&v.conn, &obj_a, "shared-tag", "ai");
-        add_tag_with_source(&v.conn, &obj_b, "shared-tag", "ai"); // same tag, different Collection
-
-        let (stripped, tags_removed) = strip_ai_tags_core(&v.conn, Some(&coll_a)).unwrap();
-        assert_eq!(stripped, 1, "only coll_a's membership row is stripped");
-        assert_eq!(tags_removed, 0, "the tag survives — still used by coll_b's member");
-
-        let tag_still_exists: i64 =
-            v.conn.query_row("SELECT COUNT(*) FROM tags WHERE id = ?1", [&tag_id], |r| r.get(0)).unwrap();
-        assert_eq!(tag_still_exists, 1);
     }
 
     #[test]
@@ -2423,12 +2778,19 @@ mod tests {
 
     /// Runs the real eligibility predicate — `TAG_CANDIDATE_FROM_WHERE` is shared with
     /// `suggest_tags_pass_scoped`, so this cannot drift from what Sync actually asks.
-    /// `suggest_for_filed` is bound to 1 (the global switch on, its default).
+    /// `suggest_for_filed` is bound to 1 (the global switch on, its default), and link
+    /// previews to on.
     fn tag_candidate_ids(conn: &Connection) -> Vec<String> {
+        tag_candidate_ids_with(conn, true)
+    }
+
+    fn tag_candidate_ids_with(conn: &Connection, previews_on: bool) -> Vec<String> {
         let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}");
         let mut stmt = conn.prepare(&sql).unwrap();
         let out = stmt
-            .query_map(params![config::TAG_SPARSE_THRESHOLD, 1i64], |r| r.get::<_, String>(0))
+            .query_map(params![config::TAG_SPARSE_THRESHOLD, 1i64, i64::from(previews_on)], |r| {
+                r.get::<_, String>(0)
+            })
             .unwrap()
             .filter_map(|r| r.ok())
             .collect();
@@ -2507,6 +2869,186 @@ mod tests {
         assert!(tag_candidate_ids(&v.conn).contains(&memo));
     }
 
+    /// v0.31.1: with more candidates than the per-Sync cap, a phone draft created last
+    /// is still in the batch. Without an `ORDER BY` the first rows in storage order filled
+    /// the cap every time and new memos stayed `mobile_draft` forever.
+    #[test]
+    fn v0_31_1_a_new_phone_draft_is_not_starved_by_the_cap() {
+        let v = TestVault::new();
+        for i in 0..(config::MAX_TAG_OBJECTS_PER_SYNC + 5) {
+            tagged_object(&v, &format!("Untaggable {i}"), &[]);
+        }
+        let memo = tagged_object(&v, "New memo", &[("draft", "ai")]);
+        v.conn
+            .execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&memo])
+            .unwrap();
+
+        let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{TAG_CANDIDATE_ORDER_LIMIT}");
+        let batch: Vec<String> = v
+            .conn
+            .prepare(&sql)
+            .unwrap()
+            .query_map(
+                params![config::TAG_SPARSE_THRESHOLD, 1i64, 1i64, config::MAX_TAG_OBJECTS_PER_SYNC as i64],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+        assert_eq!(batch.len(), config::MAX_TAG_OBJECTS_PER_SYNC);
+        assert!(batch.contains(&memo), "the phone draft fell outside the capped batch");
+    }
+
+    /// An embedded bookmark with no user title, storing `url` as its content, whose
+    /// link preview has already run (and found nothing). Creating a bookmark queues that
+    /// preview, and since v0.31.3 a bookmark waits for it before it can be tagged.
+    fn bookmark(v: &TestVault, url: &str) -> String {
+        use crate::test_support::{embedding_vec, seed_embedding};
+        let id = make_object(&v.conn, "bookmark", "");
+        v.conn
+            .execute("UPDATE objects SET title = NULL, content = ?1 WHERE id = ?2", params![url, id])
+            .unwrap();
+        seed_embedding(&v.conn, &id, &embedding_vec(&[(0, 1.0)]));
+        v.conn
+            .execute(
+                "UPDATE sync_jobs SET status = 'done' WHERE object_id = ?1 AND job_type = 'fetch_link_preview'",
+                [&id],
+            )
+            .unwrap();
+        id
+    }
+
+    /// v0.31.1: a bookmark that is only its URL (the preview found no title, nobody named
+    /// it or wrote a comment) gets no AI tags; the 2026-09-28 run saw an empty 404 page
+    /// get five unrelated ones. Any one of the three names brings it back.
+    #[test]
+    fn v0_31_1_a_bookmark_that_is_only_a_url_is_not_a_tag_candidate() {
+        let v = TestVault::new();
+        let bare = bookmark(&v, "https://example.com/gone");
+        let blank = bookmark(&v, "https://example.com/blank");
+        v.conn.execute("UPDATE objects SET title = '  ', ai_title = '' WHERE id = ?1", [&blank]).unwrap();
+        v.conn
+            .execute("INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, ' ')", [&blank])
+            .unwrap();
+        let previewed = bookmark(&v, "https://en.wikipedia.org/wiki/Tesseract");
+        v.conn
+            .execute("UPDATE objects SET ai_title = 'Tesseract - Wikipedia' WHERE id = ?1", [&previewed])
+            .unwrap();
+        let renamed = bookmark(&v, "https://example.com/a");
+        v.conn.execute("UPDATE objects SET title = 'Reading list' WHERE id = ?1", [&renamed]).unwrap();
+        let remarked = bookmark(&v, "https://example.com/b");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, 'ideas for the pitch deck')",
+                [&remarked],
+            )
+            .unwrap();
+        let note = tagged_object(&v, "A note", &[]);
+
+        let ids = tag_candidate_ids(&v.conn);
+        assert!(!ids.contains(&bare), "a bare URL must not be sent to the tag model");
+        assert!(!ids.contains(&blank), "whitespace is not a name");
+        for (id, what) in [(&previewed, "page title"), (&renamed, "user title"), (&remarked, "comment"), (&note, "note")] {
+            assert!(ids.contains(id), "a bookmark with a {what} must stay a candidate");
+        }
+    }
+
+    /// v0.31.1: the tag model reads a bookmark's comment; before, it saw only the URL.
+    #[test]
+    fn v0_31_1_the_tag_model_reads_a_bookmarks_comment() {
+        let v = TestVault::new();
+        let id = bookmark(&v, "https://example.com/b");
+        v.conn
+            .execute("INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?1, 'ideas for the pitch deck')", [&id])
+            .unwrap();
+        let plain = bookmark(&v, "https://example.com/c");
+        v.conn.execute("UPDATE objects SET ai_title = 'Page' WHERE id = ?1", [&plain]).unwrap();
+
+        let body = |oid: &str| -> String {
+            v.conn
+                .query_row(&format!("SELECT {TAG_CANDIDATE_BODY} FROM objects o WHERE o.id = ?1"), [oid], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(body(&id), "https://example.com/b\nideas for the pitch deck");
+        assert_eq!(body(&plain), "https://example.com/c", "no comment row adds nothing");
+    }
+
+    /// v0.31.3: a Sync pressed while a bookmark's preview is still queued or running
+    /// leaves it for the next Sync, instead of tagging it from whatever the preview had
+    /// fetched so far. Only while previews are switched on: with them off the job never
+    /// runs, and the bookmark is judged on what it has.
+    #[test]
+    fn v0_31_3_a_bookmark_waits_for_its_preview() {
+        let v = TestVault::new();
+        let named = bookmark(&v, "https://example.com/named");
+        v.conn.execute("UPDATE objects SET title = 'Reading list' WHERE id = ?1", [&named]).unwrap();
+        // Creating the bookmark queued its preview; `bookmark()` marked it done.
+        let jobs: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'fetch_link_preview'",
+                [&named],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(jobs, 1, "a new bookmark queues its preview");
+        let status = |s: &str| {
+            v.conn
+                .execute(
+                    "UPDATE sync_jobs SET status = ?1 WHERE object_id = ?2 AND job_type = 'fetch_link_preview'",
+                    params![s, named],
+                )
+                .unwrap();
+        };
+
+        for (s, waits) in [("pending", true), ("running", true), ("failed", false), ("done", false)] {
+            status(s);
+            assert_eq!(
+                !tag_candidate_ids_with(&v.conn, true).contains(&named),
+                waits,
+                "preview job {s}, previews on"
+            );
+            assert!(tag_candidate_ids_with(&v.conn, false).contains(&named), "preview job {s}, previews off");
+        }
+    }
+
+    /// v0.31.3: the page's own description is something to tag from, like a name or a
+    /// comment; and the model reads it, before the comment.
+    #[test]
+    fn v0_31_3_a_page_description_counts_and_is_read() {
+        let v = TestVault::new();
+        let described = bookmark(&v, "https://example.com/talk");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description, comment) \
+                 VALUES (?1, 'A talk on spaced repetition.', NULL)",
+                [&described],
+            )
+            .unwrap();
+        let blank = bookmark(&v, "https://example.com/blank-desc");
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description) VALUES (?1, '   ')",
+                [&blank],
+            )
+            .unwrap();
+
+        let ids = tag_candidate_ids(&v.conn);
+        assert!(ids.contains(&described), "a description alone makes a bookmark taggable");
+        assert!(!ids.contains(&blank), "a blank description is not one");
+
+        v.conn
+            .execute("UPDATE object_ext_bookmark SET comment = 'for the study group' WHERE object_id = ?1", [&described])
+            .unwrap();
+        let body: String = v
+            .conn
+            .query_row(&format!("SELECT {TAG_CANDIDATE_BODY} FROM objects o WHERE o.id = ?1"), [&described], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(body, "https://example.com/talk\nA talk on spaced repetition.\nfor the study group");
+    }
+
     #[test]
     fn v0_21_3_an_explicit_pin_still_silences_suggestions() {
         let v = TestVault::new();
@@ -2528,6 +3070,10 @@ mod tests {
             collection_id: None,
             all_tags: vec!["mine".into(), "draft-tag".into()],
             user_tags: vec!["mine".into()],
+            kept_tags: vec!["mine".into()],
+            ai_tags: 0,
+            retag: false,
+            embedded_hash: None,
         };
         assert_eq!(draft.surviving_tags(), ["mine".to_string()]);
 
@@ -2545,6 +3091,102 @@ mod tests {
         // Full, not frozen: deleting a tag makes room again on the next pass.
         assert_eq!(budget(5), 0);
         assert_eq!(budget(9), 0, "must not underflow when an Object somehow exceeds the cap");
+    }
+
+    /// v0.31.18: "Rebuild AI tags" reaches every candidate; an ordinary Sync, 40.
+    #[test]
+    fn v0_31_18_rebuild_ai_tags_reaches_the_whole_vault() {
+        let v = TestVault::new();
+        let total = config::MAX_TAG_OBJECTS_PER_SYNC + 5;
+        for i in 0..total {
+            tagged_object(&v, &format!("Note {i}"), &[]);
+        }
+        let ids = |scope: TagScope<'_>| -> usize {
+            let (tail, value) = tag_candidate_tail(scope);
+            let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{tail}");
+            let mut bind: Vec<Box<dyn rusqlite::ToSql>> =
+                vec![Box::new(config::TAG_SPARSE_THRESHOLD), Box::new(1i64), Box::new(1i64)];
+            bind.extend(value);
+            let refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
+            let mut stmt = v.conn.prepare(&sql).unwrap();
+            let n = stmt.query_map(refs.as_slice(), |r| r.get::<_, String>(0)).unwrap().count();
+            n
+        };
+        assert_eq!(ids(TagScope::Sync), config::MAX_TAG_OBJECTS_PER_SYNC, "a Sync stays capped");
+        // v0.31.23: "Everything" picks the Objects for re-tag jobs instead of a scope.
+        let everything = retag::retag_scope_ids(&v.conn, &retag::RetagScope::Everything, true, true, 0).unwrap();
+        assert_eq!(everything.len(), total, "a rebuild re-tags the whole Vault");
+    }
+
+    /// v0.31.18: the AI's own tags are capped at `MAX_AI_TAGS_PER_OBJECT` (3), under the
+    /// old every-provenance ceiling of 5, whichever is tighter.
+    #[test]
+    fn v0_31_18_the_ai_adds_at_most_three_tags() {
+        assert_eq!(tag_budget(0, 0), 3, "a bare Object gets three, not five");
+        assert_eq!(tag_budget(1, 1), 2);
+        assert_eq!(tag_budget(3, 3), 0, "three AI tags is full");
+        assert_eq!(tag_budget(4, 0), 1, "four hand tags leave room for one under the total of 5");
+        assert_eq!(tag_budget(2, 0), 3, "two hand tags still leave the AI its three");
+        assert_eq!(tag_budget(9, 9), 0, "no underflow");
+    }
+
+    /// v0.31.18: a pick must fit this Object clearly better than its average tag. The
+    /// mean over the vocabulary below is 0.50, so the margin (0.10 since v0.31.26, was
+    /// 0.08) needs 0.60.
+    #[test]
+    fn v0_31_18_a_picked_tag_must_fit_better_than_the_objects_average() {
+        let scored: Vec<(&str, f32)> =
+            vec![("formula-1", 0.70), ("app-ideas", 0.61), ("hub-tag", 0.55), ("piano", 0.30), ("cooking", 0.34)];
+        let picks: Vec<String> = ["formula-1", "hub-tag", "app-ideas", "piano", "not-a-tag"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            gate_existing_picks(&scored, &picks, &HashMap::new()),
+            vec!["formula-1".to_string(), "app-ideas".to_string()],
+            "0.55 is above the raw floor but only 0.05 over the mean; an unknown name never lands",
+        );
+    }
+
+    /// v0.31.18: a pick spelled differently still finds its tag, as the vocabulary spells
+    /// it, and only once.
+    #[test]
+    fn v0_31_18_a_pick_matches_its_tag_however_it_is_spelled() {
+        let scored: Vec<(&str, f32)> = vec![("app-ideas", 0.80), ("cooking", 0.30), ("piano", 0.30)];
+        let none = HashMap::new();
+        let spelled = |p: &str| gate_existing_picks(&scored, &[p.to_string()], &none);
+        assert_eq!(spelled("App Ideas"), vec!["app-ideas".to_string()], "a space for the hyphen");
+        assert_eq!(spelled("app_ideas"), vec!["app-ideas".to_string()], "an underscore for the hyphen");
+        let picks: Vec<String> = vec!["App Ideas".into(), "app-ideas".into()];
+        assert_eq!(gate_existing_picks(&scored, &picks, &none), vec!["app-ideas".to_string()], "applied once");
+        assert!(gate_existing_picks(&[], &picks, &none).is_empty(), "no embedded vocabulary, nothing to judge by");
+    }
+
+    /// v0.31.18: a Collection's hint is the tags people chose, never the AI's own, and
+    /// none until the box has a few members, so one wrong AI tag can't spread to every
+    /// new member.
+    #[test]
+    fn v0_31_18_a_collection_hint_counts_only_tags_a_person_chose() {
+        let v = TestVault::new();
+        let coll = make_collection(&v.conn, "Recipes");
+        let mut members = Vec::new();
+        for i in 0..2 {
+            let obj = make_object(&v.conn, "note", &format!("Recipe{i}"));
+            v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, obj]).unwrap();
+            add_tag_with_source(&v.conn, &obj, "openai", "ai");
+            add_tag_with_source(&v.conn, &obj, "baking", "user");
+            members.push(obj);
+        }
+        let (name, hint) = collection_tag_context(&v.conn, &coll).unwrap();
+        assert_eq!(name, "Recipes");
+        assert!(hint.is_empty(), "two members are too few to offer any tags: {hint:?}");
+
+        let third = make_object(&v.conn, "note", "Recipe2");
+        v.conn.execute("UPDATE objects SET primary_collection_id = ?1 WHERE id = ?2", params![coll, third]).unwrap();
+        add_tag_with_source(&v.conn, &third, "openai", "ai");
+        add_tag_with_source(&v.conn, &third, "imported-tag", "import");
+        let (_, hint) = collection_tag_context(&v.conn, &coll).unwrap();
+        assert_eq!(hint, vec!["baking".to_string(), "imported-tag".to_string()], "the AI's openai is never offered");
     }
 
     // --- v0.21.4: a tag you wrote files the Object ------------------------------
@@ -2752,5 +3394,431 @@ mod tests {
             split_tag_list(Some("f1\u{1f}reading, writing")),
             ["f1".to_string(), "reading, writing".to_string()]
         );
+    }
+
+    // --- v0.31.26 (ADR-0052): asked once, room for the exact tag, a word isn't proof ---
+
+    /// The candidate query exactly as one tag pass runs it for `scope` (filed Objects
+    /// allowed, previews on).
+    fn scope_ids(conn: &Connection, scope: TagScope<'_>) -> Vec<String> {
+        let (tail, value) = tag_candidate_tail(scope);
+        let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{tail}");
+        let mut bind: Vec<Box<dyn rusqlite::ToSql>> =
+            vec![Box::new(scope.sparse_threshold()), Box::new(1i64), Box::new(1i64)];
+        bind.extend(value);
+        let refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let out = stmt.query_map(refs.as_slice(), |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect();
+        out
+    }
+
+    fn set_hashes(conn: &Connection, id: &str, embedded: Option<&str>, seen: Option<&str>) {
+        conn.execute(
+            "UPDATE objects SET embedded_hash = ?1, ai_tags_seen_hash = ?2 WHERE id = ?3",
+            params![embedded, seen, id],
+        )
+        .unwrap();
+    }
+
+    fn seen_hash(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row("SELECT ai_tags_seen_hash FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// A candidate for `apply_tag_picks` on an ordinary Sync, carrying the hash the
+    /// candidate query read.
+    fn sync_candidate(id: &str, embedded_hash: Option<&str>) -> TagCandidate {
+        TagCandidate {
+            id: id.to_string(),
+            text: String::new(),
+            vec: vec![],
+            mobile_draft: false,
+            collection_id: None,
+            all_tags: vec![],
+            user_tags: vec![],
+            kept_tags: vec![],
+            ai_tags: 0,
+            retag: false,
+            embedded_hash: embedded_hash.map(str::to_string),
+        }
+    }
+
+    fn vocab_of(conn: &Connection) -> Vec<TagRow> {
+        let mut stmt = conn.prepare("SELECT id, name FROM tags").unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, None))).unwrap().map(|r| r.unwrap()).collect();
+        rows
+    }
+
+    fn ai_tag_names(conn: &Connection, id: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT t.name FROM object_tags ot JOIN tags t ON t.id = ot.tag_id \
+                 WHERE ot.object_id = ?1 AND ot.source = 'ai' ORDER BY t.name",
+            )
+            .unwrap();
+        let out = stmt.query_map([id], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect();
+        out
+    }
+
+    /// 1A: Sync asks about an Object once per version of its text. Asked (the seen hash
+    /// equals `embedded_hash`) ⇒ skipped; an edit re-embeds it ⇒ asked again. Never asked
+    /// (NULL, every Object after the upgrade) ⇒ a candidate. A phone draft always
+    /// qualifies, and a re-tag (its job's pass, and the scope that queues the jobs) ignores
+    /// the column.
+    #[test]
+    fn v0_31_26_sync_skips_an_object_already_asked_until_it_changes() {
+        let v = TestVault::new();
+        let asked = tagged_object(&v, "Asked", &[]);
+        let fresh = tagged_object(&v, "Never asked", &[]);
+        let draft = tagged_object(&v, "Phone draft", &[]);
+        set_hashes(&v.conn, &asked, Some("h1"), Some("h1"));
+        set_hashes(&v.conn, &fresh, Some("h1"), None);
+        set_hashes(&v.conn, &draft, Some("h1"), Some("h1"));
+        v.conn.execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&draft]).unwrap();
+
+        let sync = scope_ids(&v.conn, TagScope::Sync);
+        assert!(!sync.contains(&asked), "asked about this version: Sync leaves it alone");
+        assert!(sync.contains(&fresh), "never asked: a candidate");
+        assert!(sync.contains(&draft), "a phone draft always qualifies");
+
+        let just_asked = [asked.clone()];
+        assert_eq!(scope_ids(&v.conn, TagScope::Objects(&just_asked)), vec![asked.clone()], "a re-tag job ignores it");
+        let everything = retag::retag_scope_ids(&v.conn, &retag::RetagScope::Everything, true, true, 0).unwrap();
+        assert!(everything.contains(&asked), "…and so does the scope that queues the jobs");
+
+        set_hashes(&v.conn, &asked, Some("h2"), Some("h1"));
+        assert!(scope_ids(&v.conn, TagScope::Sync).contains(&asked), "edited and re-embedded: asked again");
+    }
+
+    /// 1A: `apply_tag_picks` (reached only once the model has answered) records the hash
+    /// the candidate query read, whatever the model picked, none included. A model error
+    /// never reaches it: in the pass, both error arms leave before the call, and nothing
+    /// else writes the column.
+    #[test]
+    fn v0_31_26_the_seen_hash_is_written_only_once_the_model_answered() {
+        let v = TestVault::new();
+        let a = tagged_object(&v, "A", &[]);
+        set_hashes(&v.conn, &a, Some("h1"), None);
+        let mut vocab = vocab_of(&v.conn);
+        assert_eq!(apply_tag_picks(&v.conn, &sync_candidate(&a, Some("h1")), &[], &[], &mut vocab), 0);
+        assert_eq!(seen_hash(&v.conn, &a).as_deref(), Some("h1"), "no picks is an answer too");
+        assert!(!scope_ids(&v.conn, TagScope::Sync).contains(&a), "the next Sync leaves it alone");
+
+        // Edited and re-embedded while the model was reading the old text: the hash the
+        // query read is written, so the new text is still asked about.
+        let b = tagged_object(&v, "B", &[]);
+        set_hashes(&v.conn, &b, Some("h2"), None);
+        apply_tag_picks(&v.conn, &sync_candidate(&b, Some("h1")), &[], &[], &mut vocab);
+        assert_eq!(seen_hash(&v.conn, &b).as_deref(), Some("h1"));
+        assert!(scope_ids(&v.conn, TagScope::Sync).contains(&b));
+
+        let src = include_str!("mod.rs");
+        let code = src.split("mod tests {").next().unwrap();
+        let writes: Vec<usize> = code.match_indices("SET ai_tags_seen_hash").map(|(i, _)| i).collect();
+        let apply = code.find("fn apply_tag_picks(").unwrap();
+        let after_apply = apply + code[apply..].find("\n}").unwrap();
+        assert_eq!(writes.len(), 1, "one place writes the column");
+        assert!(writes[0] > apply && writes[0] < after_apply, "…and it is apply_tag_picks");
+        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
+        let call = pass.find("apply_tag_picks(").unwrap();
+        for arm in ["Err(e) if retag => return Err(", "Err(_) => continue"] {
+            assert!(pass.find(arm).is_some_and(|i| i < call), "a model error ({arm}) leaves before the write");
+        }
+    }
+
+    /// 2C, amended 2026-10-05: the three places are shared. One is kept for a new tag, and
+    /// only one, whatever the existing picks (it was two when fewer than two existing picks
+    /// passed, until the tag test minted 110 names); existing picks get the rest.
+    #[test]
+    fn v0_31_26_split_tag_budget_keeps_a_place_for_a_new_tag() {
+        assert_eq!(split_tag_budget(3, 1, 3), (2, 1), "3 good existing + 1 new: 2 + 1");
+        assert_eq!(split_tag_budget(1, 2, 3), (1, 1), "two new names offered: one lands");
+        assert_eq!(split_tag_budget(0, 2, 3), (0, 1), "nothing existing fits: still one new");
+        assert_eq!(split_tag_budget(2, 2, 3), (2, 1), "two existing fit: one new place");
+        assert_eq!(split_tag_budget(3, 0, 3), (3, 0), "no new name: existing take every place");
+        assert_eq!(split_tag_budget(2, 1, 2), (1, 1), "a budget of 2 still keeps one for the new tag");
+        assert_eq!(split_tag_budget(1, 2, 1), (0, 1), "one place left: the new tag");
+        assert_eq!(split_tag_budget(3, 1, 0), (0, 0), "full is full");
+    }
+
+    /// 2C: `apply_tag_picks` applies that split: an Object with room for three gets the
+    /// model's new tag even when three existing picks passed, and (amended 2026-10-05) never
+    /// more than one new tag, even from a model that ignores the schema and names three.
+    #[test]
+    fn v0_31_26_apply_tag_picks_keeps_a_place_for_the_new_tag() {
+        let v = TestVault::new();
+        let a = tagged_object(&v, "Recipe A", &[]);
+        let b = tagged_object(&v, "Recipe B", &[]);
+        tagged_object(&v, "Other", &[("cooking", "user"), ("notes", "user"), ("ideas", "user")]);
+        let mut vocab = vocab_of(&v.conn);
+        let three: Vec<String> = ["cooking", "notes", "ideas"].iter().map(|s| s.to_string()).collect();
+        let applied = apply_tag_picks(&v.conn, &sync_candidate(&a, None), &three, &["sourdough".into()], &mut vocab);
+        assert_eq!(applied, 3);
+        assert_eq!(ai_tag_names(&v.conn, &a), vec!["cooking", "notes", "sourdough"]);
+
+        let one = vec!["cooking".to_string()];
+        let new = vec!["bread".to_string(), "Baking".to_string(), "third".to_string()];
+        apply_tag_picks(&v.conn, &sync_candidate(&b, None), &one, &new, &mut vocab);
+        assert_eq!(ai_tag_names(&v.conn, &b), vec!["bread", "cooking"], "1 existing + the first new name only");
+    }
+
+    /// 2C: a "new" name the vocabulary already has is an existing pick and goes through
+    /// the gate; it used to be reused ungated. The really new ones are normalised, once
+    /// each, one at most (amended 2026-10-05, was two).
+    #[test]
+    fn v0_31_26_a_new_name_the_vocabulary_has_is_gated() {
+        // Mean 0.50: `app-ideas` is 0.02 over it, far under the margin.
+        let scored: Vec<(&str, f32)> = vec![("formula-1", 0.80), ("app-ideas", 0.52), ("piano", 0.18)];
+        let new_out: Vec<String> =
+            ["App Ideas", "Sourdough", "sourdough", "  ", "Bread Baking", "third"].iter().map(|s| s.to_string()).collect();
+        let (renamed, new) = split_new_names(&scored, &new_out);
+        assert_eq!(renamed, vec!["App Ideas".to_string()], "a vocabulary tag offered as new");
+        assert_eq!(new, vec!["sourdough".to_string()], "the first, normalised; `bread-baking` is a second");
+        assert!(gate_existing_picks(&scored, &renamed, &HashMap::new()).is_empty(), "…is gated, and fails");
+        let (fits, _) = split_new_names(&scored, &["Formula 1".to_string()]);
+        assert_eq!(gate_existing_picks(&scored, &fits, &HashMap::new()), vec!["formula-1".to_string()]);
+    }
+
+    /// 3A: a word match needs every word of 3+ characters of the tag's name as a whole
+    /// word in the text, in any case. Short words don't count; a name with none never
+    /// matches; a word inside a longer one is not a match.
+    #[test]
+    fn v0_31_26_a_word_match_is_whole_words_in_any_case() {
+        assert_eq!(tag_match_words("v0315chk keep"), vec!["v0315chk", "keep"]);
+        assert_eq!(tag_match_words("Rust by Hand"), vec!["rust", "hand"], "`by` is too short to count");
+        assert!(tag_match_words("f1").is_empty());
+
+        assert_eq!(word_match("v0315chk keep", "V0315CHK: Keep this"), WordMatch::Short, "any case");
+        assert_eq!(word_match("v0315chk-keep", "the v0315chk keeper"), WordMatch::Partial, "`keeper` is not `keep`");
+        assert_eq!(word_match("v0315chk-keep", "keep going"), WordMatch::Partial, "one word is a partial match");
+        assert_eq!(word_match("v0315chk-keep", "keeper of the bees"), WordMatch::No, "no whole word shared");
+        assert_eq!(word_match("rust-by-hand", "Rust, written by hand"), WordMatch::Short, "`by` needn't appear");
+        assert_eq!(word_match("f1", "f1 race notes"), WordMatch::No, "nothing long enough to match");
+    }
+
+    /// 3A: masking takes out every whole-word occurrence of the tag's words, in any case,
+    /// keeps everything else, and counts what is left; at `TAG_MASK_MIN_WORDS` or more
+    /// the pick is judged on that text.
+    #[test]
+    fn v0_31_26_masking_takes_out_the_tags_words_and_counts_the_rest() {
+        let words = vec!["v0315chk".to_string(), "keep".to_string()];
+        let (masked, left) = mask_words("v0315chk KEEP: keeper notes, keep", &words);
+        assert_eq!(masked, " : keeper notes, ");
+        assert_eq!(left, 2);
+
+        let long = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let WordMatch::Masked(text) = word_match("v0315chk keep", long) else {
+            panic!("a note with 10 other words is masked");
+        };
+        assert_eq!(text, " \nSourdough starter feeding times, hydration levels and the weekend bake");
+        assert_eq!(config::TAG_MASK_MIN_WORDS, 8);
+        let seven = "v0315chk keep one two three four five six seven";
+        assert_eq!(word_match("v0315chk keep", seven), WordMatch::Short, "seven words left is too few");
+        let eight = "v0315chk keep one two three four five six seven eight";
+        assert!(matches!(word_match("v0315chk keep", eight), WordMatch::Masked(_)), "eight is enough");
+    }
+
+    /// 3A: a word-match pick on a normal note is judged on the masked text's vector — its
+    /// similarity there minus that vector's mean over the whole vocabulary — however high
+    /// the name lifted it on the Object's own vector. Picks that aren't word matches keep
+    /// the ordinary gate.
+    #[test]
+    fn v0_31_26_a_word_match_is_judged_on_the_note_without_its_words() {
+        let unit = |i: usize| -> Vec<f32> {
+            let mut v = vec![0.0f32; 3];
+            v[i] = 1.0;
+            v
+        };
+        let vocab: Vec<TagRow> = vec![
+            ("t0".into(), "v0315chk keep".into(), Some(unit(0))),
+            ("t1".into(), "baking".into(), Some(unit(1))),
+            ("t2".into(), "piano".into(), Some(unit(2))),
+        ];
+        // On the Object's own vector the name lifts `v0315chk keep` far over the margin.
+        // Mean 0.50: the name's 0.20 and `baking`'s 0.15 both clear the margin there.
+        let scored: Vec<(&str, f32)> = vec![("v0315chk keep", 0.70), ("baking", 0.65), ("piano", 0.15)];
+        let text = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let picks: Vec<String> = vec!["v0315chk-keep".into(), "baking".into()];
+        let (checks, texts) = word_match_checks(&scored, &picks, text);
+        assert_eq!(checks.len(), 1, "only `v0315chk keep` is a word match: {checks:?}");
+        assert_eq!(texts.len(), 1);
+
+        // Without its words the note is about baking.
+        let gates = word_match_gates(&checks, &texts, Some(&[unit(1)]), &vocab);
+        let PickGate::Masked(m) = gates["v0315chk-keep"] else { panic!("{gates:?}") };
+        assert!((m - (0.0 - 1.0 / 3.0)).abs() < 1e-6, "similarity 0 minus the mean 1/3: {m}");
+        assert_eq!(gate_existing_picks(&scored, &picks, &gates), vec!["baking".to_string()]);
+
+        // A note that is about the Collection keeps it.
+        let gates = word_match_gates(&checks, &texts, Some(&[unit(0)]), &vocab);
+        assert_eq!(
+            gate_existing_picks(&scored, &picks, &gates),
+            vec!["v0315chk keep".to_string(), "baking".to_string()]
+        );
+        assert!(clears_gate(0.0, PickGate::Masked(0.10)) && !clears_gate(0.9, PickGate::Masked(0.08)));
+        assert!(clears_gate(0.10, PickGate::Plain) && !clears_gate(0.08, PickGate::Plain));
+    }
+
+    /// 3B: on a note too short to mask, a word-match pick needs the margin plus
+    /// `TAG_LITERAL_EXTRA_MARGIN`; so does a masked one whose text could not be embedded,
+    /// rather than the pass failing.
+    #[test]
+    fn v0_31_26_a_short_note_needs_the_extra_margin() {
+        assert_eq!(config::TAG_LITERAL_EXTRA_MARGIN, 0.04);
+        assert!(!clears_gate(0.12, PickGate::Literal), "0.12 clears 0.09 but not 0.13");
+        assert!(clears_gate(0.15, PickGate::Literal));
+
+        // Mean 0.40: `v0315chk keep` is 0.12 over it, which a plain pick would clear.
+        let scored: Vec<(&str, f32)> = vec![("v0315chk keep", 0.52), ("baking", 0.40), ("piano", 0.28)];
+        let picks = vec!["v0315chk keep".to_string()];
+        let (checks, texts) = word_match_checks(&scored, &picks, "v0315chk keep: test note");
+        assert_eq!(checks, vec![("v0315chk-keep".to_string(), WordMatch::Short)]);
+        assert!(texts.is_empty(), "nothing to embed for a short note");
+        let gates = word_match_gates(&checks, &texts, Some(&[]), &[]);
+        assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
+        assert!(gate_existing_picks(&scored, &picks, &gates).is_empty(), "0.12 is under 0.13");
+        assert_eq!(gate_existing_picks(&scored, &picks, &HashMap::new()).len(), 1, "as a plain pick it passed");
+
+        // The embedder failed for a long note: the same rule, and no error.
+        let long = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let (checks, texts) = word_match_checks(&scored, &picks, long);
+        assert_eq!(texts.len(), 1);
+        let gates = word_match_gates(&checks, &texts, None, &[]);
+        assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
+    }
+
+    /// 2026-10-05 (the user's "1S"): a tag sharing some but not all of its words with the
+    /// note needs the extra margin. `v0315chk-guacamole` landed on the butter-chicken note
+    /// through the test code alone; a tag that shares nothing keeps the ordinary gate, and
+    /// a partial match is not masked (nothing to embed).
+    #[test]
+    fn v0_31_26_a_partial_word_match_needs_the_extra_margin() {
+        let text = "v0315chk Butter chicken\nChicken simmered in a spiced tomato and butter sauce, served with naan";
+        assert_eq!(word_match("v0315chk-guacamole", text), WordMatch::Partial);
+        // Mean 0.40: both picks are 0.11 over it, which the plain gate (0.09) passes.
+        let scored: Vec<(&str, f32)> =
+            vec![("v0315chk-guacamole", 0.51), ("indian-cooking", 0.51), ("piano", 0.18)];
+        let picks: Vec<String> = vec!["v0315chk-guacamole".into(), "indian-cooking".into()];
+        let (checks, texts) = word_match_checks(&scored, &picks, text);
+        assert_eq!(checks, vec![("v0315chk-guacamole".to_string(), WordMatch::Partial)]);
+        assert!(texts.is_empty(), "a partial match is not masked");
+        let gates = word_match_gates(&checks, &texts, Some(&[]), &[]);
+        assert_eq!(gates["v0315chk-guacamole"], PickGate::Literal);
+        assert_eq!(
+            gate_existing_picks(&scored, &picks, &gates),
+            vec!["indian-cooking".to_string()],
+            "0.11 is under 0.13 for the partial match; the other pick shares no word"
+        );
+    }
+
+    // --- v0.31.26, amended 2026-10-05: a new name close to an existing tag reuses it ---
+
+    /// A unit vector at cosine `c` from the first axis, in the plane of the first two.
+    fn at_cos(c: f32) -> Vec<f32> {
+        vec![c, (1.0 - c * c).sqrt(), 0.0]
+    }
+
+    /// The vocabulary of the amendment's tests: `running-fuel-management` on the first axis,
+    /// `gardening-tomato-care` on the third, and a tag minted earlier in the pass, which has
+    /// no vector yet.
+    fn reuse_vocab() -> Vec<TagRow> {
+        vec![
+            ("t0".into(), "running-fuel-management".into(), Some(vec![1.0, 0.0, 0.0])),
+            ("t1".into(), "gardening-tomato-care".into(), Some(vec![0.0, 0.0, 1.0])),
+            ("t2".into(), "minted-this-pass".into(), None),
+        ]
+    }
+
+    /// The nearest embedded tag is reused at `TAG_NEW_REUSE_SIM` or more, measured on the
+    /// 2026-10-04 run: `tempo-run-fuel-management` sat 0.853 from `running-fuel-management`
+    /// and should have reused it; `long-run-fuel-management` sat 0.844 from it. With two
+    /// tags close enough, the nearer wins; a tag with no vector is never the answer.
+    #[test]
+    fn v0_31_26_a_new_name_close_to_an_existing_tag_reuses_it() {
+        assert_eq!(config::TAG_NEW_REUSE_SIM, 0.85);
+        let vocab = reuse_vocab();
+        assert_eq!(nearest_reusable_tag(&at_cos(0.853), &vocab), Some("running-fuel-management"));
+        assert_eq!(nearest_reusable_tag(&at_cos(0.85), &vocab), Some("running-fuel-management"), "at the line");
+        assert_eq!(nearest_reusable_tag(&at_cos(0.844), &vocab), None, "under it: a new tag");
+        assert_eq!(nearest_reusable_tag(&[0.0, 1.0, 0.0], &vocab), None, "nothing near");
+        assert_eq!(nearest_reusable_tag(&at_cos(1.0), &[]), None, "no vocabulary");
+
+        let mut two = reuse_vocab();
+        let s = 0.5f32.sqrt();
+        two.push(("t3".into(), "hill-run-fuel-management".into(), Some(vec![0.95, 0.0, (1.0 - 0.95f32 * 0.95).sqrt()])));
+        let v = vec![0.9, 0.0, (1.0 - 0.81f32).sqrt()];
+        assert_eq!(nearest_reusable_tag(&v, &two), Some("hill-run-fuel-management"), "0.99 beats 0.90");
+        // Identical to the tag minted this pass, which has no vector: not reused by vector.
+        let only_unembedded: Vec<TagRow> = vec![("t2".into(), "minted-this-pass".into(), None)];
+        assert_eq!(nearest_reusable_tag(&[s, s, 0.0], &only_unembedded), None);
+    }
+
+    /// `reuse_near_names` sorts the new names once embedded: a near name becomes the
+    /// vocabulary's tag (its spelling, once), the rest stay new. A failed or short embedding
+    /// keeps every name new rather than failing the pass, and a name the vocabulary has
+    /// unembedded (minted earlier in this pass) stays new for `apply_tag_picks` to reuse.
+    #[test]
+    fn v0_31_26_reuse_near_names_keeps_a_name_new_unless_it_is_close() {
+        let vocab = reuse_vocab();
+        let tempo = vec!["tempo-run-fuel-management".to_string()];
+        assert_eq!(
+            reuse_near_names(&tempo, Some(&[at_cos(0.853)]), &vocab),
+            (vec!["running-fuel-management".to_string()], vec![])
+        );
+        assert_eq!(reuse_near_names(&tempo, Some(&[at_cos(0.80)]), &vocab), (vec![], tempo.clone()));
+        assert_eq!(reuse_near_names(&tempo, None, &vocab), (vec![], tempo.clone()), "the embedder failed");
+        assert_eq!(reuse_near_names(&tempo, Some(&[]), &vocab), (vec![], tempo.clone()), "it answered short");
+
+        let here = vec!["minted-this-pass".to_string()];
+        assert_eq!(reuse_near_names(&here, Some(&[at_cos(0.99)]), &vocab), (vec![], here.clone()));
+
+        let both = vec!["tempo-run-fuel-management".to_string(), "hill-run-fuel-management".to_string()];
+        assert_eq!(
+            reuse_near_names(&both, Some(&[at_cos(0.853), at_cos(0.856)]), &vocab),
+            (vec!["running-fuel-management".to_string()], vec![]),
+            "two names that reuse one tag pick it once"
+        );
+        assert_eq!(reuse_near_names(&[], Some(&[]), &vocab), (vec![], vec![]));
+    }
+
+    /// A reused name is an existing pick from then on: it joins the picks before the
+    /// word-match checks and passes or fails the same gate. On a note it fits it lands as
+    /// the vocabulary's tag; on one it doesn't, nothing lands, not even the new name. The
+    /// pass must add it to the picks before `word_match_checks` runs.
+    #[test]
+    fn v0_31_26_a_reused_name_is_gated_like_an_existing_pick() {
+        let vocab = reuse_vocab();
+        let new_out = vec!["Tempo Run Fuel Management".to_string()];
+        let text = "Running fuel management for long runs: gels every forty minutes, water at each \
+                    station, salt tabs on hot days";
+        let judge = |scored: &[(&str, f32)]| {
+            let (renamed, new_names) = split_new_names(scored, &new_out);
+            assert_eq!(new_names, vec!["tempo-run-fuel-management".to_string()]);
+            let (reused, still_new) = reuse_near_names(&new_names, Some(&[at_cos(0.853)]), &vocab);
+            assert!(still_new.is_empty(), "nothing is minted: {still_new:?}");
+            let mut picks: Vec<String> = Vec::new();
+            picks.extend(renamed);
+            picks.extend(reused);
+            let (checks, texts) = word_match_checks(scored, &picks, text);
+            assert_eq!(checks.len(), 1, "the reused tag is word-checked like any pick: {checks:?}");
+            assert_eq!(checks[0].0, "running-fuel-management");
+            let gates = word_match_gates(&checks, &texts, None, &vocab);
+            gate_existing_picks(scored, &picks, &gates)
+        };
+        // Mean 0.40: 0.30 over it, past even the short-note line.
+        let fits: Vec<(&str, f32)> = vec![("running-fuel-management", 0.70), ("gardening-tomato-care", 0.30), ("x", 0.20)];
+        assert_eq!(judge(&fits), vec!["running-fuel-management".to_string()]);
+        // Mean 0.45: no better than the Object's average tag.
+        let unfit: Vec<(&str, f32)> = vec![("running-fuel-management", 0.45), ("gardening-tomato-care", 0.50), ("x", 0.40)];
+        assert!(judge(&unfit).is_empty(), "gated, and fails");
+
+        let src = include_str!("mod.rs");
+        let code = src.split("mod tests {").next().unwrap();
+        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
+        let reuse = pass.find("reuse_near_names(").expect("the pass reuses near names");
+        let joined = pass.find("picks.extend(reused)").expect("…adds them to the picks");
+        let checked = pass.find("word_match_checks(").unwrap();
+        assert!(reuse < checked && joined < checked, "…before the word-match checks");
     }
 }

@@ -64,6 +64,12 @@ const DOT_TOKEN: Record<SyncHealth, keyof Palette> = {
 
 const DOT_SIZE = 10;
 
+/** v0.31.1: the touch slop the sync dot and the transcription-queue dot give toward
+ *  each other. They sit one `gap-2` (7dp) apart in `ScreenHeader`'s accessory slot;
+ *  with 12 on every side the queue dot's slop covered this dot's centre and won the
+ *  tap. Twice this must stay under that gap. */
+export const SLOP_TOWARD_QUEUE = 3;
+
 function useSyncStatus() {
   const syncing = useSyncActivity();
   const { data } = useQuery({
@@ -103,7 +109,11 @@ export function SyncStatusDot() {
     <>
       <Pressable
         onPress={() => setOpen(true)}
-        hitSlop={12}
+        // v0.31.1: not 12 on the right. The queue dot sits one `gap-2` (7dp) to the
+        // right with its own slop, and a tap on this dot's centre opened the queue
+        // sheet. 3 + 3 on the facing sides fits inside the gap; `SLOP_TOWARD_QUEUE`.
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: SLOP_TOWARD_QUEUE }}
+        className="p-1"
         accessibilityRole="button"
         accessibilityLabel={`Sync status: ${syncHealthLabel(health)}`}
       >

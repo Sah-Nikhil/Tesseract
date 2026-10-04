@@ -1,0 +1,37 @@
+// v0.31 (ADR-0048): Android's share target. Same shape as `modules/pipeline-service/`
+// (see its build.gradle for why nothing registers this directory: autolinking scans
+// `./modules`).
+//
+// Unlike pipeline-service this module needs React Native's own classes, because
+// `ShareDrainTaskService` extends `HeadlessJsTaskService`. `expo-modules-core` takes
+// `react-android` as `implementation`, so it is not on this module's classpath unless
+// declared here. No version: the React Native gradle plugin pins every
+// `com.facebook.react` artifact to the app's React Native, which is how `expo-updates`
+// declares the same dependency.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.v3sper.tesseract.shareintent'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.shareintent"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  // The share sheet is drawn in Switzer, like the rest of the phone app (ADR-0040).
+  // The app's copies are loaded by JS through Metro, which native code cannot reach, so
+  // the same folder is packed as assets too: one set of font files, not two.
+  sourceSets {
+    main {
+      assets.srcDirs += ["${projectDir}/../../../assets/fonts"]
+    }
+  }
+}
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+}

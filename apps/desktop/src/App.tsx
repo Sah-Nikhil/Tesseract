@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { TesseractObject } from "@tesseract/shared";
+import { formatBadgeCount } from "@tesseract/shared";
 import {
   useVaultStatus,
   usePendingInsightsCount,
@@ -37,16 +38,18 @@ import Board from "./screens/Board";
 import CustomCanvas from "./screens/CustomCanvas";
 import DrawingEditor from "./screens/DrawingEditor";
 import MemoView from "./screens/MemoView";
-import Folders from "./screens/Folders";
+import Folders, { type FoldersView } from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
 import Timeline from "./screens/Timeline";
 import Settings, { type SettingsPage } from "./screens/Settings";
 import Trash from "./screens/Trash";
+import ErrorBoundary from "./components/ErrorBoundary";
 import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
 import PairingApprovalDialog from "./components/PairingApprovalDialog";
+import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
 
@@ -71,6 +74,9 @@ const railButtonIdle = "hover:bg-secondary hover:text-foreground";
 /** The 10px caption under each rail icon. Was `.rail button span`. */
 const railLabel = "text-[10px]";
 
+/** v0.31.1: `aria-current` for a rail entry — colour alone doesn't say it's open. */
+const current = (active: boolean) => (active ? ("page" as const) : undefined);
+
 /**
  * v0.17: routes carry their own parameters, and navigation is a STACK.
  *
@@ -82,11 +88,11 @@ const railLabel = "text-[10px]";
  */
 export type Route =
   | { kind: "board" }
-  | { kind: "canvas"; canvasObjectId: string } // v0.17, ADR-0020
+  | { kind: "canvas"; canvasObjectId: string; focusId?: string } // v0.17, ADR-0020; focusId v0.31.1
   | { kind: "notes"; noteId: string | null }
   | { kind: "drawing"; drawingId: string }
   | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
-  | { kind: "folders" }
+  | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
   | { kind: "insights"; filterObjectId: string | null }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
   // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
@@ -112,6 +118,8 @@ export default function App() {
   const failedJobs = useFailedJobsCount();
   const inbox = useInbox();
   const inboxId = inbox.data?.id ?? null;
+  // v0.31.23: the toast when a re-tag run ends, whichever screen is open.
+  useRetagRunWatcher();
 
   // Theme: config.json is the source of truth, localStorage is the boot
   // mirror — once settings resolve, config wins over a stale mirror.
@@ -172,6 +180,15 @@ export default function App() {
     return () => void un.then((f) => f());
   }, [qc]);
 
+  // v0.31.11 (ADR-0050): the phone changed a setting (the transcription mode). Every
+  // pane reads `["settings"]`, so an open Settings screen shows the new value at once.
+  useEffect(() => {
+    const un = listen(api.SETTINGS_CHANGED_EVENT, () => {
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+    });
+    return () => void un.then((f) => f());
+  }, [qc]);
+
   // v0.20.5: a drain left new permanently-failed jobs behind. Same contract as the
   // tray listener above and for the same reason — Rust notifies only when the window
   // is hidden and reports that in `notified`, so the outcome is delivered exactly
@@ -210,6 +227,25 @@ export default function App() {
     return () => void un.then((f) => f());
   }, [qc]);
 
+  // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
+  // from a note opened inside a Collection returns to that Collection, not the root.
+  // Stable (`useCallback`) because Folders calls it from an effect.
+  const rememberFoldersView = useCallback((view: FoldersView) => {
+    setStack((s) => {
+      const top = s[s.length - 1];
+      if (top?.kind !== "folders") return s;
+      return [...s.slice(0, -1), { kind: "folders", view }];
+    });
+  }, []);
+  // v0.31.25: the rail (or Alt+3) opens Folders on its start page even while Folders is
+  // already showing a Collection. Resetting the route alone kept the same screen, and with
+  // it the open Collection; a new key mounts it fresh. Back still uses `route.view`.
+  const [foldersKey, setFoldersKey] = useState(0);
+  const openFoldersRoot = () => {
+    reset({ kind: "folders" });
+    setFoldersKey((k) => k + 1);
+  };
+
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
 
@@ -234,10 +270,16 @@ export default function App() {
 
   // Popup click: note/drawing open directly; anything else jumps to the Search
   // screen keyed on its own title (near-certain top hit there, with Inspector).
-  const openFromPopup = (o: TesseractObject) => {
+  const openFromPopup = async (o: TesseractObject) => {
     setSearchOpen(false);
     if (o.type === "custom_canvas") openCanvas(o.id); // v0.17: opens directly, like a note
-    else if (o.type === "note") openFromNote(o.id);
+    else if (o.type === "note") {
+      // v0.31.1: a note that lives on a Custom Canvas opens on that canvas, centred and
+      // flashed, with its breadcrumb — not in the Notes editor with no way back to it.
+      const host = o.canvasId && o.canvasId !== inboxId ? await api.canvasHostObject(o.canvasId).catch(() => null) : null;
+      if (host) push({ kind: "canvas", canvasObjectId: host, focusId: o.id });
+      else openFromNote(o.id);
+    }
     else if (o.type === "canvas_drawing") openFromDrawing(o.id);
     else if (o.type === "voice_memo") openMemo(o.id); // v0.18
     else submitSearch(o.title ?? o.aiTitle ?? "");
@@ -297,7 +339,7 @@ export default function App() {
   const handlers: ShortcutHandlers = {
     "nav.board": () => reset({ kind: "board" }),
     "nav.notes": () => reset({ kind: "notes", noteId: null }),
-    "nav.folders": () => reset({ kind: "folders" }),
+    "nav.folders": openFoldersRoot,
     "nav.timeline": () => reset({ kind: "timeline" }),
     // Full feed, not a stale filter — same rule as the rail click.
     "nav.insights": () => reset({ kind: "insights", filterObjectId: null }),
@@ -452,6 +494,8 @@ export default function App() {
             route.kind === "board" || route.kind === "canvas" ? railButtonActive : railButtonIdle,
           )}
           onClick={() => reset({ kind: "board" })}
+          // v0.31.1: say which screen is open, not only show it in colour.
+          aria-current={current(route.kind === "board" || route.kind === "canvas")}
           title="Inbox (bulletin board)"
         >
           <Inbox size={20} strokeWidth={1.75} />
@@ -460,6 +504,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "notes" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "notes", noteId: null })}
+          aria-current={current(route.kind === "notes")}
           title="Notes"
         >
           <NotebookPen size={20} strokeWidth={1.75} />
@@ -467,7 +512,8 @@ export default function App() {
         </button>
         <button
           className={cn(railButton, route.kind === "folders" ? railButtonActive : railButtonIdle)}
-          onClick={() => reset({ kind: "folders" })}
+          onClick={openFoldersRoot}
+          aria-current={current(route.kind === "folders")}
           title="Folders & Tags"
         >
           <Folder size={20} strokeWidth={1.75} />
@@ -476,6 +522,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "timeline" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "timeline" })}
+          aria-current={current(route.kind === "timeline")}
           title="Timeline"
         >
           <History size={20} strokeWidth={1.75} />
@@ -494,6 +541,7 @@ export default function App() {
           className={cn(railButton, route.kind === "insights" ? railButtonActive : railButtonIdle)}
           // nav click ⇒ full feed, not a stale filter
           onClick={() => reset({ kind: "insights", filterObjectId: null })}
+          aria-current={current(route.kind === "insights")}
           title={
             failedJobs.data
               ? `Insights — ${failedJobs.data} background job${failedJobs.data === 1 ? "" : "s"} failed`
@@ -516,6 +564,8 @@ export default function App() {
               seven that describes nothing, and the two counts must never add. */}
           {!!(failedJobs.data || pendingInsights.data) && (
             <span
+              // v0.31.15: past 99 the badge reads "99+"; the exact count is the tooltip.
+              title={String(failedJobs.data || pendingInsights.data)}
               style={{
                 position: "absolute",
                 top: 2,
@@ -531,13 +581,14 @@ export default function App() {
                 textAlign: "center",
               }}
             >
-              {failedJobs.data || pendingInsights.data}
+              {formatBadgeCount(failedJobs.data || pendingInsights.data || 0)}
             </span>
           )}
         </button>
         <button
           className={cn(railButton, route.kind === "settings" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "settings" })}
+          aria-current={current(route.kind === "settings")}
           title="Settings"
         >
           <SettingsIcon size={20} strokeWidth={1.75} />
@@ -553,6 +604,7 @@ export default function App() {
         <button
           className={cn(railButton, route.kind === "trash" ? railButtonActive : railButtonIdle)}
           onClick={() => reset({ kind: "trash" })}
+          aria-current={current(route.kind === "trash")}
           title="Trash"
           style={{ marginTop: "auto", opacity: 0.75 }}
         >
@@ -561,6 +613,7 @@ export default function App() {
         </button>
       </nav>
       <div style={{ flex: 1, minWidth: 0 }}>
+        <ErrorBoundary resetKey={JSON.stringify(route)}>
         {route.kind === "board" ? (
           <Board
             onOpenNote={openFromNote}
@@ -586,6 +639,7 @@ export default function App() {
           <CustomCanvas
             key={route.canvasObjectId}
             canvasObjectId={route.canvasObjectId}
+            focusId={route.focusId}
             onOpenNote={openFromNote}
             onOpenDrawing={openFromDrawing}
             onOpenCanvas={openCanvas}
@@ -611,10 +665,13 @@ export default function App() {
           <Trash />
         ) : route.kind === "folders" ? (
           <Folders
+            key={foldersKey}
             onOpenNote={openFromNote}
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}
             onOpenMemo={openMemo}
+            initialView={route.view}
+            onViewChange={rememberFoldersView}
           />
         ) : route.kind === "timeline" ? (
           <Timeline
@@ -633,12 +690,19 @@ export default function App() {
             onOpenMemo={openMemo}
           />
         ) : (
-          <Notes openNoteId={route.noteId} onOpenInsights={openInsightsFor} />
+          // v0.31.16: Back only when something was opened onto the stack; from the
+          // rail, Notes is a top-level screen with nowhere to go back to.
+          <Notes
+            openNoteId={route.noteId}
+            onOpenInsights={openInsightsFor}
+            onBack={stack.length > 1 ? pop : undefined}
+          />
         )}
+        </ErrorBoundary>
       </div>
 
       {searchOpen && (
-        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={openFromPopup} onSubmit={submitSearch} />
+        <SearchPopup onClose={() => setSearchOpen(false)} onOpenObject={(o) => void openFromPopup(o)} onSubmit={submitSearch} />
       )}
       <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} keymap={keymap} />
       {/* v0.20: one global right-click menu for every text field and the note editor,

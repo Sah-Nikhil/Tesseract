@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons'
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { formatDuration } from '@tesseract/shared'
 
 import { View, Text, Pressable } from '@/tw'
 import { useTokens } from '@/hooks/use-tokens'
+import { toggleMemo, useMemoPlayback, warmMemo } from '@/components/ui/memo-player'
 
 /**
  * v0.16.1: playback for a Voice Memo's kept AAC/M4A copy — the "listenable copy"
@@ -18,46 +18,40 @@ import { useTokens } from '@/hooks/use-tokens'
  * (the recorder wrote it at capture) whereas the player's own `status.duration`
  * only exists once the file is loaded, and is 0 for a memo still downloading.
  * Live position comes from the player; total length comes from the column.
+ *
+ * v0.31.9: this control owns no player. It shows the app's one memo player
+ * (`memo-player.ts`) for `memoId` and asks it to play. v0.31.1 had made each bubble's
+ * player load its file only on Play, but expo-audio still built a native ExoPlayer and
+ * a MediaSession for each mounted bubble (33 sessions on the test phone; Android's cap
+ * is 100). A finger landing on Play warms the player (`onPressIn`), so most of the
+ * decoder and audio-output start happens before the finger lifts.
  */
-export function AudioPlayer({ uri, durationMs }: { uri: string | null; durationMs: number | null }) {
+export function AudioPlayer({
+  memoId,
+  uri,
+  durationMs,
+}: {
+  memoId: string
+  uri: string | null
+  durationMs: number | null
+}) {
   const tokens = useTokens()
-  // expo-audio's hook wants a stable source; `null` is a valid "nothing loaded".
-  const player = useAudioPlayer(uri ? { uri } : null)
-  const status = useAudioPlayerStatus(player)
+  const status = useMemoPlayback(memoId)
 
+  const durationS = durationMs != null ? durationMs / 1000 : null
   const total = formatDuration(durationMs)
   const playing = status.playing
   // Prefer the column; fall back to the decoder once it knows better (a memo
   // recorded before v0.16.1 has no stored duration at all).
-  const totalSeconds = durationMs != null ? durationMs / 1000 : status.duration
+  const totalSeconds = durationS ?? status.duration
   const elapsed = formatDuration(status.currentTime * 1000)
   const progress = totalSeconds > 0 ? Math.min(1, status.currentTime / totalSeconds) : 0
-
-  const toggle = () => {
-    if (!uri) return
-    if (playing) {
-      player.pause()
-      return
-    }
-    // Replay from the top once it has run out, instead of a dead button.
-    //
-    // SUSPECTED BUG, deliberately not changed here: `seekTo` is async and `play()`
-    // is not, so play starts before the seek has necessarily landed — which could
-    // be the very dead button this branch exists to fix. Awaiting it is the obvious
-    // candidate fix, but that retimes playback on a path no one has ever exercised
-    // on a device, so it is a hardware question, not a lint one. `void` keeps the
-    // behaviour exactly as shipped and stops it being an unhandled rejection.
-    // See docs/records/mobile_test.md § "The linter can see promises now" step 3.
-    if (status.didJustFinish || (totalSeconds > 0 && status.currentTime >= totalSeconds - 0.05)) {
-      void player.seekTo(0)
-    }
-    player.play()
-  }
 
   return (
     <View className="flex-row items-center gap-2 mt-2">
       <Pressable
-        onPress={toggle}
+        onPressIn={() => warmMemo(memoId, uri, durationS)}
+        onPress={() => void toggleMemo(memoId, uri, durationS)}
         disabled={!uri}
         hitSlop={8}
         accessibilityRole="button"

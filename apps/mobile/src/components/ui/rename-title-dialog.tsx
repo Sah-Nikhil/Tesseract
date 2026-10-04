@@ -9,6 +9,7 @@ import { Sheet } from './sheet'
 import { RADIUS } from './surface'
 import { Text } from './text'
 import { useTokens } from '@/hooks/use-tokens'
+import { textSelectionColors } from '@/lib/text-selection'
 import { getDb } from '@/db'
 import { patchLocalObject } from '@/db/queries'
 import { runSync } from '@/api/sync'
@@ -75,14 +76,16 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
   }
 
   return (
-    <Sheet open onClose={onClose} title="Rename">
+    // v0.31.12: `keyboardAware`, or the keyboard covers the field, Save and Cancel.
+    <Sheet open onClose={onClose} title="Rename" keyboardAware>
       <Text variant="caption" className="mb-3">
         Leave it empty to fall back to the AI-generated title.
       </Text>
       {/* `BottomSheetTextInput`, not the `@/tw` one: gorhom tracks focus through
           its own input to know when to lift the sheet. A plain TextInput here
-          leaves the field sitting behind the keyboard. Being a raw component it
-          takes `style`, never `className`. */}
+          leaves the field sitting behind the keyboard, and so does a Sheet
+          without `keyboardAware`. Being a raw component it takes `style`, never
+          `className`. */}
       <BottomSheetTextInput
         autoFocus
         value={value}
@@ -93,8 +96,7 @@ function RenameModal({ target, onClose }: { target: RenameTarget; onClose: () =>
         placeholderTextColor={tokens['muted-foreground']}
         // Android draws the caret and selection in a stock teal unless told
         // otherwise — off-palette, same correction as the Stream's composer.
-        cursorColor={tokens.primary}
-        selectionColor={tokens.primary}
+        {...textSelectionColors(tokens.primary)}
         style={{
           color: tokens.foreground,
           backgroundColor: tokens['surface-raised'],

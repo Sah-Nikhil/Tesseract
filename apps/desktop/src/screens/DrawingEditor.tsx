@@ -105,11 +105,13 @@ export default function DrawingEditor({
         }}
       >
         <button onClick={back} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-          <ArrowLeft size={13} /> Inbox
+          {/* v0.31.1: "Back", not "Inbox": since v0.17 this pops the stack, so from a
+              Custom Canvas it returns to that canvas. */}
+          <ArrowLeft size={13} /> Back
         </button>
         <strong style={{ fontSize: 13 }}>Drawing</strong>
         <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
-          Sketch here — saved automatically. Back returns to the Inbox.
+          Sketch here — saved automatically.
         </span>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>

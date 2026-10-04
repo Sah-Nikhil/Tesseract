@@ -24,7 +24,18 @@ function resolve(pref: ThemePref): ResolvedTheme {
 }
 
 function applyToDom() {
-  document.documentElement.classList.toggle("dark", resolve(currentPref) === "dark");
+  const resolved = resolve(currentPref);
+  const root = document.documentElement;
+  const flips = root.classList.contains("dark") !== (resolved === "dark");
+  // v0.31.1: no transitions for the frame the theme flips in (`.theme-switching` in
+  // global.css); the layout read makes the browser apply the new colours with them off.
+  if (flips) root.classList.add("theme-switching");
+  root.classList.toggle("dark", resolved === "dark");
+  if (flips) {
+    void document.body?.offsetHeight;
+    requestAnimationFrame(() => root.classList.remove("theme-switching"));
+  }
+  applyToWindow(resolved);
   listeners.forEach((fn) => fn());
 }
 
@@ -41,6 +52,39 @@ export function applyThemePref(pref: ThemePref) {
   currentPref = pref;
   localStorage.setItem(STORAGE_KEY, pref);
   applyToDom();
+}
+
+// v0.31.1: the titlebar is drawn by Windows and followed only the Windows theme, so
+// Light in Settings on a dark Windows left a dark bar over a light app. It gets the
+// *resolved* theme, "system" included: handing it `null` ties it to Windows' system
+// mode, while the page follows the app mode (`prefers-color-scheme`), and with Windows
+// set dark/light the two disagreed. Runs from `applyToDom`, so an OS change reaches it
+// too. Needs `core:window:allow-set-theme`.
+//
+// A theme set while the window is hidden doesn't repaint the titlebar when it is
+// shown, and at launch the page runs before `setup` shows the window (measured: the
+// bar stayed dark over a light app until the theme was sent again). So every send is
+// repeated once, on the window's next focus. `document.hasFocus()` can't stand in for
+// that: WebView2 reports true while another app is in front.
+let resendOnFocus = false;
+let watchingFocus = false;
+
+function applyToWindow(theme: ResolvedTheme) {
+  resendOnFocus = true;
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      if (!watchingFocus) {
+        watchingFocus = true;
+        void win.onFocusChanged(({ payload: focused }) => {
+          if (!focused || !resendOnFocus) return;
+          resendOnFocus = false;
+          void win.setTheme(resolve(currentPref)).catch(() => {});
+        });
+      }
+      return win.setTheme(theme);
+    })
+    .catch(() => {});
 }
 
 function subscribe(fn: () => void) {

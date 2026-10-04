@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Text } from '@/components/ui/text';
-import { formatMs, formatTimingLine, memoTotalMs } from '@/ai/pipelineTimings';
+import { formatMs, formatTimingLine, isTimedStep, memoTotalMs } from '@/ai/pipelineTimings';
 import { clearTimings, getTimings, hydrateTimings, subscribeTimings } from '@/ai/timingLog';
 
 /**
@@ -31,8 +31,9 @@ export default function DiagnosticsScreen() {
     void hydrateTimings();
   }, []);
 
-  // Newest first, so the first record's memo is the most recent run.
-  const latestMemoId = timings[0]?.memoId;
+  // Newest first, so the first timed record's memo is the most recent run. v0.31.10:
+  // timed, because a "desktop transcript" line can land for an older memo later.
+  const latestMemoId = timings.find(isTimedStep)?.memoId;
   const latestTotal = latestMemoId ? memoTotalMs(timings, latestMemoId) : 0;
 
   return (

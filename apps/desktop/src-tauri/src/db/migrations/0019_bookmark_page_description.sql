@@ -1,0 +1,21 @@
+-- Migration 0019 — a bookmark keeps what its page said about itself (v0.31.3).
+-- user_version 18 -> 19.
+--
+-- The link preview (v0.17.2, ADR-0022) read a page's title and image and nothing else.
+-- For a YouTube video or an article the page's own description says far more than its
+-- title, and without it a bookmark was embedded and tagged from its name and URL only.
+--
+-- It lives beside the user's comment, not in `objects.ai_summary`: the website wrote it,
+-- not the AI, and `ai_summary` is the AI's display field. A refresh overwrites it; the
+-- user never edits it.
+--
+-- This changes the table's row rule. Until now a row existed only while a comment did
+-- ("has a comment" was one condition: the row exists). From here a row exists while a
+-- comment OR a page description does; clearing a comment sets it NULL and deletes the
+-- row only when the description is NULL too (`set_bookmark_comment_core`). Readers take
+-- `comment` as an Option, so a description-only row reads as "no comment".
+--
+-- Plain ADD COLUMN, no backfill: bookmarks previewed before this get a description on
+-- their next "Refresh preview". Mobile: none; the phone doesn't receive it.
+
+ALTER TABLE object_ext_bookmark ADD COLUMN page_description TEXT;

@@ -89,6 +89,10 @@
   box-shadow: var(--shadow-md);
   font-size: 12px;
 }
+/* v0.31.1: set by CustomCanvas when the breadcrumb would reach the centred toolbar. */
+.canvas-toolbar-stacked .board-toolbar {
+  top: 56px;
+}
 .canvas-crumbs button {
   border: none;
   background: none;

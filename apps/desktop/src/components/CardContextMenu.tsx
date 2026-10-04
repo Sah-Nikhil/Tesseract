@@ -34,6 +34,7 @@ export default function CardContextMenu({
   onRename,
   onInspect,
   onRefreshPreview,
+  onRetag,
   onTrash,
 }: {
   menu: CardMenuState;
@@ -45,6 +46,8 @@ export default function CardContextMenu({
   onInspect?: (o: CanvasObject) => void;
   /** v0.17.2: bookmarks only — re-fetch og:title/og:image (ADR-0022). */
   onRefreshPreview?: (o: CanvasObject) => void;
+  /** v0.31.23: redo this one card's AI tags, as a background job; no dialog. */
+  onRetag?: (o: CanvasObject) => void;
   onTrash?: (o: CanvasObject) => void;
 }) {
   const o = menu.object;
@@ -93,6 +96,9 @@ export default function CardContextMenu({
           {o.aiTitle || o.attachmentPath ? "Refresh preview" : "Fetch preview"}
         </button>
       )}
+
+      {/* A canvas card is a container, never embedded, so the tag pass can't read it. */}
+      {onRetag && o.type !== "custom_canvas" && <button onClick={run(onRetag)}>Re-tag</button>}
 
       {onInspect && <button onClick={run(onInspect)}>Inspector</button>}
 

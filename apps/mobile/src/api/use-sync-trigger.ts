@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import { runPipelineQueue } from '../ai/pipeline';
+import { drainShareInbox } from '../lib/share-drain';
+import { getPairingSnapshot, subscribePairing } from '../lib/pairing-store';
+import { justPaired } from '../lib/pairing-route';
+import { onDesktopReachableAgain } from './client';
 import { runSync } from './sync';
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -25,10 +30,39 @@ const SYNC_INTERVAL_MS = 60_000;
 export function useSyncTrigger(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
-    const fire = () => void runSync().catch(() => {});
+    // v0.31 (ADR-0048): drain the share spool first, so a share saved while the app
+    // was closed ("Wait until I open Tesseract", or a headless task Android killed)
+    // goes out with this sync instead of the next one. Listing an empty spool is one
+    // directory read. A failed drain never blocks the sync.
+    //
+    // A drained voice note is queued for `decode`, and the pipeline's own foreground
+    // trigger may already have looked at an empty queue on this same resume, so a
+    // drain that saved something kicks it once more (a no-op when it is running).
+    const fire = () =>
+      void drainShareInbox()
+        .then((drained) => {
+          if (drained.drained > 0) void runPipelineQueue();
+        })
+        .catch(() => {})
+        .then(() => runSync())
+        .catch(() => {});
 
     fire();
     let interval: ReturnType<typeof setInterval> | null = setInterval(fire, SYNC_INTERVAL_MS);
+
+    // v0.31.1: a fresh pair or a re-pair syncs at once, instead of showing the previous
+    // session's "Sync failed" until the next interval tick (`justPaired`).
+    let wasPaired = getPairingSnapshot().paired;
+    const unsubPairing = subscribePairing(() => {
+      const paired = getPairingSnapshot().paired;
+      if (justPaired(wasPaired, paired)) fire();
+      wasPaired = paired;
+    });
+
+    // v0.31.8 (E): the desktop is back (usually the command channel's 15 s reconnect
+    // found it), so sync now instead of waiting up to 60 s for the next tick. A run
+    // already in flight absorbs it (`runSync`'s guard).
+    const unsubReachable = onDesktopReachableAgain(fire);
 
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
@@ -43,6 +77,8 @@ export function useSyncTrigger(enabled = true) {
     });
 
     return () => {
+      unsubReachable();
+      unsubPairing();
       sub.remove();
       if (interval) clearInterval(interval);
     };

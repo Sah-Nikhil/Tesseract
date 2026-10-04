@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SectionList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useNavigation, useRouter } from 'expo-router';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { FadeInDown } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { formatDuration, TYPE_TINTS_HEX, type ObjectType, type TesseractObject } from '@tesseract/shared';
@@ -30,6 +30,7 @@ import {
   ALL_FILTER,
   filterLabel,
   isFiltered,
+  nextTimelineCursor,
   resolveFilter,
   type TimelineFilter,
 } from '@/lib/timeline-filter';
@@ -207,28 +208,44 @@ export default function TimelineScreen() {
   // concluding that sync had broken.
   const [filter, setFilter] = useState<TimelineFilter>(ALL_FILTER);
   const [filterOpen, setFilterOpen] = useState(false);
+  // v0.31.1: the reset has to happen on leaving the tab. Tab screens stay mounted, so
+  // "screen-local" state survived a trip to the Stream and back (2026-09-29 phone run:
+  // "Today" was still on). The navigator's `blur` event is the leaving.
+  const navigation = useNavigation();
+  useEffect(
+    () =>
+      navigation.addListener('blur', () => {
+        setFilter(ALL_FILTER);
+        setFilterOpen(false);
+      }),
+    [navigation],
+  );
   // Lazy initialiser, not a render-time read: `Date.now()` in render is an impure
   // call the React Compiler rejects (see `SyncStatusDot`'s `useNow`). It is only
   // used to decide whether a chip's dates need a year on them.
   const [mountedAt] = useState(() => Date.now());
 
-  const { data: objects = [] } = useQuery({
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     // The filter is part of the key: changing it is a different query, not a
     // different view of the same rows.
     queryKey: ['timeline', filter],
-    queryFn: async () => {
+    initialPageParam: null as number | null,
+    queryFn: async ({ pageParam }) => {
       const db = await getDb();
       // Resolved here rather than in render, so "Today" means the day the query
       // runs even if the screen has been mounted since yesterday — and so the
       // impure clock read stays out of the render path.
       const range = resolveFilter(filter, Date.now());
-      // Pushed into SQL, never applied to the result: `PAGE_SIZE` caps the read,
+      // Pushed into SQL, never applied to the result: `PAGE_SIZE` caps each read,
       // so filtering afterwards would answer "which of the newest 100 Objects are
       // from March?" and render March as empty on any Vault with 100 newer
       // captures. See `listTimeline`.
-      return listTimeline(db, null, PAGE_SIZE, range);
+      return listTimeline(db, pageParam, PAGE_SIZE, range);
     },
+    // v0.31.1: pages, not one capped read (`nextTimelineCursor`).
+    getNextPageParam: (last) => nextTimelineCursor(last, PAGE_SIZE),
   });
+  const objects = data?.pages.flat() ?? [];
 
   const sections = bucketTimeline(objects);
   const filtered = isFiltered(filter);
@@ -294,6 +311,10 @@ export default function TimelineScreen() {
         stickySectionHeadersEnabled
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 32 }}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.5}
         renderSectionHeader={({ section }) => (
           // Opaque background is required, not cosmetic: the header is sticky, so
           // rows scroll underneath it and would otherwise show through.

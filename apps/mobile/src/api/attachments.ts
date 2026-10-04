@@ -3,8 +3,19 @@ import type { DB } from '@op-engineering/op-sqlite';
 
 import { api } from './client';
 import { listAttachmentsForObject } from '../db/queries';
+import { createLimiter } from '../lib/limiter';
 
 const ATTACHMENTS_DIR = new Directory(Paths.document, 'attachments');
+
+/** Attachment id to its download in flight (v0.31.12, see `ensureAttachmentDownloaded`). */
+const downloads = new Map<string, Promise<string | null>>();
+const downloadTurn = createLimiter(2);
+
+/** v0.31.15: how many files are coming down from the desktop right now, for
+ *  Disconnect's warning. */
+export function downloadsInFlight(): number {
+  return downloads.size;
+}
 
 function extFromMime(mime: string | null): string {
   if (!mime) return 'bin';
@@ -47,14 +58,39 @@ export async function ensureAttachmentDownloaded(db: DB, objectId: string): Prom
   if (!primary) return null;
   if (primary.downloaded && primary.localPath) return primary.localPath;
 
+  // v0.31.12: one download per attachment at a time. The Stream asks again every 4 s
+  // and the image and memo screens ask for the same file; now that the response is
+  // written to disk as it arrives, a second asker would write the same file under the
+  // first, and a failure of either would delete what the other is still writing.
+  const running = downloads.get(primary.id);
+  if (running) return running;
+  // v0.31.15: two at a time (`lib/limiter.ts`). A fresh pull asks for every photo and
+  // memo on screen at once, and on a slow link none of them finished.
+  const download = downloadTurn(() => downloadToDisk(db, primary.id, primary.mimeType)).finally(() => {
+    downloads.delete(primary.id);
+  });
+  downloads.set(primary.id, download);
+  return download;
+}
+
+/**
+ * v0.31.12: the desktop's response goes straight into the file (`api.downloadAttachment`),
+ * never through memory. `downloaded` is set only after the whole file arrived, so a
+ * half-written file is never shown; it is removed, and the next render starts again.
+ */
+async function downloadToDisk(db: DB, id: string, mimeType: string | null): Promise<string | null> {
+  const dest = new File(ATTACHMENTS_DIR, `${id}.${extFromMime(mimeType)}`);
   try {
     ATTACHMENTS_DIR.create({ idempotent: true, intermediates: true });
-    const bytes = await api.getAttachment(primary.id);
-    const dest = new File(ATTACHMENTS_DIR, `${primary.id}.${extFromMime(primary.mimeType)}`);
-    dest.write(new Uint8Array(bytes));
-    await db.execute('UPDATE attachments SET local_path = ?, downloaded = 1 WHERE id = ?', [dest.uri, primary.id]);
+    await api.downloadAttachment(id, dest);
+    await db.execute('UPDATE attachments SET local_path = ?, downloaded = 1 WHERE id = ?', [dest.uri, id]);
     return dest.uri;
   } catch {
+    try {
+      if (dest.exists) dest.delete();
+    } catch {
+      // best-effort; the next download overwrites it
+    }
     return null; // try again next render
   }
 }

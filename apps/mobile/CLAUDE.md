@@ -64,11 +64,37 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   goes through the store's `publish`.
 - **When testing that a screen has gone away, check what should be there instead.** A blank
   screen passes "gone".
+- **The phone's notes know their Vault** (v0.31.15, ADR-0051): `sync_meta`
+  `tesseract.dataVaultId`, in the database because the pairing is forgotten on Disconnect.
+  A code for another Vault, with notes on the phone, is asked about on the pairing screen
+  *before* `POST /pair`; the phone is emptied only *after* the desktop approved and *before*
+  `savePairing` (which starts a sync). The statements are `db/vaultSwitchSql.ts`, run against
+  the real schema in `scripts/lib/vault-switch-sql.test.ts`; change them there first.
+- **Disconnect warns while the phone works** (v0.31.15): the sheet reads `isSyncing`,
+  `isPipelineRunning` and `downloadsInFlight` when it opens (`lib/disconnect-guard.ts`). A new
+  kind of background work that Disconnect would cut off belongs in that list.
 - **A pull must always be able to move its cursor forward.** `INSERT OR IGNORE` does *not*
   ignore foreign-key errors, so one bad tag once wedged sync forever. Anything the pull
   writes must cope with tags or Collections it doesn't have yet.
 - The pull cursor is `(watermark, id)`. Only `serverTime` is saved; `sinceId` resets each
   run.
+- **Tab screens stay mounted and read the database once**, and React Query's focus refetch
+  never fires in React Native. Every local list is read again when a sync run ends and when
+  a tab gains focus (`lib/local-refresh.ts`, wired in `(tabs)/_layout.tsx`, v0.31.17). A new
+  list on a tab puts its query key in `LOCAL_LIST_QUERY_KEYS`; a test scans the tab screens.
+- **A link's comment cleared here is a NULL `object_ext_bookmark` row until pushed**
+  (v0.31.17, `db/bookmarkCommentSql.ts`): the push sends `comment: ''` for it and nothing for
+  a comment never touched. "Has a comment" is `comment IS NOT NULL`, never "the row exists".
+- **The pull's repair point is written before its cursor** (`commitPullPoint`,
+  `lib/pull-cursor.ts`, v0.31.19). They are two statements and Android kills a headless drain at
+  any line; the other order can leave an advanced cursor with no record that a page dropped a
+  Collection or tag link, and nothing ever asks for those rows again. Any new durable watermark
+  joins that function, in the order that is safe to die inside.
+- **Clearing `needs_push` names the version that was pushed** (`db/pushSql.ts`, v0.31.19):
+  `WHERE id = ? AND modified_at = ?`. The row the run read is not necessarily the row on disk by
+  the time its own clear lands — the awaits in a run interleave with the UI, and v0.31.14's
+  watchdog lets an abandoned run keep going for minutes — and an unconditional clear marked that
+  edit synced without ever sending it.
 - **The sync dot** (`components/stream/SyncStatusDot.tsx`) gets its colour from the pure
   `deriveSyncHealth` (`lib/sync-state.ts`), and "syncing right now" from a subscription, not a
   poll.
@@ -90,6 +116,15 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   deliberate: loading the model on a cold desktop takes several seconds.
 - **Refuse before sending** while the desktop's local-Wi-Fi fallback is on (it's unencrypted).
   A missing `lanFallbackEnabled` counts as on.
+- **The cached route's copy of that flag is refreshed on every route check**
+  (`afterRouteCheck`, `lib/reachability.ts`, v0.31.19). Nothing drops a route that keeps
+  answering, so reading only "did it answer" left the gate judging every search against the flag
+  recorded when the route was first cached: flip the switch on the desktop mid-session and the
+  query went out over cleartext, with the desktop's 403 arriving after the wire crossing. Any new
+  fact carried on a `Route` has to be replaced there too.
+- **"No matches" only after a search for the current text finished** (`searchEmptyState`,
+  v0.31.7): while the text is still inside the debounce or a fetch runs, Semantic shows the
+  desktop spinner and Keyword shows nothing.
 - Pure search helpers live in `db/searchQuery.ts`, because `db/queries.ts` imports native code
   jest can't load. `ftsMatchQuery` quotes each word and puts the `*` outside the quotes
   (`"tok"*`), so user text can't inject search operators but `meet` still finds `meeting`.
@@ -118,18 +153,38 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 
 - **A paused recorder reports `isRecording: false`.** "Is a recording open?" is
   `isRecording || isPaused`.
+- **A memo's length is its m4a's** (`lib/memo-duration.ts`, v0.31.17), read from the file's
+  `mvhd` box; audio-studio's `durationMs` counts the WAV, which can stop ~2 s before the m4a.
 - **Finishing a recording must not run twice** (`finalizeRef` in `useMemoRecorder`). Never
   call `File.move` straight into `memos/`, and don't "fix" a clash with `overwrite: true` — it
   would let a second run destroy the first recording.
+- **The native recorder outlives the hook** (v0.31.12). audio-studio's recorder is a
+  process-wide singleton; `useAudioRecorder` starts idle on every mount and only reads
+  `status()` while it already says "recording". A rebuilt Stream over a live recording
+  left the mic idle and every tap failing with `ALREADY_RECORDING`. `useMemoRecorder`
+  reads `AudioStudioModule.status()` once on mount and before each start, and on an
+  orphan (or that error code) stops it and keeps its audio as a memo through
+  `saveToMemos`. The rules are the pure `lib/recorder-recovery.ts`. Never poll `status()`.
 - **Asking for a permission is separate from declaring it.** `POST_NOTIFICATIONS` must be
   requested at run time on Android 13+. `lib/notifications.ts` asks on each mic press while
   it's denied, and on the Whisper download. audio-studio's `showNotification` is set only when
   permission is granted, or recording fails.
 - A multi-line `TextInput` must not have its own vertical padding (the cursor gets cut off).
-  Pad a wrapper `View`; set `includeFontPadding: false`, a `lineHeight`, `cursorColor` and
-  `selectionColor`.
-- **Only the Stream handles the keyboard** (`keyboardVerticalOffset={0}`, reasoning at the call
-  site). Search and Browse have none.
+  Pad a wrapper `View`; set `includeFontPadding: false` and a `lineHeight`.
+- **A text field's colours are `{...textSelectionColors(tokens.primary)}`** (v0.31.17,
+  `lib/text-selection.ts`): caret and handles `primary`, the highlight `primary` at 30%.
+  `selectionColor={tokens.primary}` alone draws a solid cream block behind cream text.
+- **Android's theme accent is `@color/tesseract_primary`** (`styles.xml`, v0.31.17), so a
+  WebView's handles and any control left on its default colour aren't AppCompat teal. A
+  test keeps it (`scripts/lib/android-theme-accent.test.ts`).
+- **Every `KeyboardAvoidingView` uses `behavior="padding"` on both platforms**, offset 0
+  (v0.31.17): edge-to-edge never shrinks the window, so `undefined` on Android does nothing
+  and the note editor's toolbar sat under the keyboard. A scan test
+  (`scripts/lib/mobile-keyboard-avoiding.test.ts`) fails on any other form. The Stream, Search
+  and the note editor have one; Browse has none.
+- **A `Sheet` with a text field takes `keyboardAware`** (v0.31.12) and uses gorhom's
+  `BottomSheetTextInput`. Without it gorhom waits for a window resize that edge-to-edge never
+  does, and the keyboard covers the whole sheet (`lib/sheet-keyboard.ts`).
 
 ## Background transcription (v0.26, ADR-0041)
 
@@ -149,6 +204,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `lib/memo-bubble.ts`.
 - **The wake lock must always be released:** a 2-hour limit, release in `onDestroy`, and
   `stopPipelineService()` in the queue's `finally`. The service is `START_NOT_STICKY`.
+- **Every queue step runs under a deadline** (`withDeadline(work(), stepDeadlineMs(…))`,
+  v0.31.1). A native model promise can fail to settle (whisper.rn drops one silently in its
+  shutdown paths), and without a deadline that parked the drain with the service up for
+  80+ min. A timed-out step ends the drain rather than moving on, so two models are never
+  loaded at once. Keep every deadline under the wake lock's 2 hours.
 - **The service is declared twice** — in the committed `android/` manifest and in
   `plugins/withPipelineService.ts` — and a test keeps them equal.
 - **A failed step saves its reason** in `pipeline_error`. Only success clears it — not
@@ -157,6 +217,139 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **The queue order is written twice**, in SQL (`PIPELINE_ORDER`) and in JS (`sortQueue`).
   Keep them equal. Dragging is hand-built on `Gesture.Pan`; "Move to top/bottom" in the row
   menu is the non-drag option.
+- **Whisper's window follows the memo's length** (v0.31.2, `ai/whisperWindow.ts`): fixed sizes
+  (512 up to 9 s, 768 up to 14 s, else full), never "length × 50 + padding", which repeated
+  and garbled sentences in testing. `audioCtx` exists only through
+  `patches/whisper.rn@0.7.4.patch`, registered in the **root** `package.json`; upgrading
+  whisper.rn means re-making that patch for the new version, or the option is silently ignored.
+  Measurements: `docs/research/WHISPER_WINDOW_RESEARCH.md`.
+- **A short-window transcript is a draft** (v0.31.10, ADR-0049): the transcribe step writes
+  `transcript_by = 'mobile_draft'` when `isDraftWindow(audioCtx)`, else NULL; the push sends
+  only that value; the desktop's `'desktop'` transcript replaces it on the pull, and
+  Diagnostics logs how many words changed. The pull `COALESCE`s `transcript_by` (an older
+  desktop sends none), and the "Draft" label is the pure `isDraftTranscript` in
+  `lib/memo-bubble.ts`.
+- **Who transcribes is a setting** (v0.31.11, ADR-0050): `both` / `phone` / `desktop`, the
+  desktop's value mirrored here. The rules are the pure `lib/transcription-mode.ts`; the
+  AsyncStorage half is `transcription-mode-store.ts`. **The memo carries the decision, in a
+  column** (v0.31.20): `captureTranscription(mode, kind)` decides at capture and reports the
+  mode it used, which `createCapture` writes to `transcription_mode_at_capture`, and
+  `transcriptByAfterPhone` is handed **that** value by the pipeline — never
+  `currentTranscriptionMode()`. Read from the live setting, a switch to `phone` while memos
+  waited in the queue made every one of them final phone text with no desktop correction,
+  and the WAV is deleted after the step so nothing could undo it. NULL (a row from before
+  the column) reads as `both`. The column is mobile-local and must never enter
+  `api/sync.ts`'s push allowlist; `scripts/lib/mode-at-capture.test.ts` scans for all of
+  that, because `ai/pipeline.ts` has native imports jest cannot load. `desktop`
+  queues no stage, writes `transcript_by = 'desktop_pending'` and deletes the WAV (never
+  the m4a, and not the WAV when it is the only audio). Read the mode with
+  `await currentTranscriptionMode()`, never the store's `get()` alone: the share drain
+  runs with no screen mounted, so nothing else has loaded the stored value.
+- **The newer change wins** (v0.31.22, ADR-0050's 2026-10-03 amendment). `ModeState.changedAt`
+  is when this phone's value was chosen (or when the desktop chose the value it adopted), it is
+  persisted, and `reconcile` compares it with `/health`'s `transcriptionModeChangedAt`. A pending
+  change wins only while it is at least as new; a tie goes to the phone. The `PUT` carries
+  `changedAt` and its answer carries the winner, which `afterSend` adopts — without that a losing
+  change is re-sent on every probe for ever. The store takes an injected clock for the same reason
+  its storage is injected.
+- **The mode is learned on every `/health` probe and sent with a plain `fetch`**
+  (`api/client.ts`), not `request`: the probe runs before the route is cached, and
+  `request` would start another walk. A change made here stays pending until the desktop
+  took it, and a pending change wins over the desktop's value. A probe asked before the
+  change was confirmed is ignored (`epoch`), or its older answer would undo the change.
+
+## Small rules from the 2026-09-29 phone run (v0.31.1)
+
+- **Errors the user must see are toasts** (`lib/toast.ts`), never a line inside a layout row.
+- **One failed transport walk is believed for 10 s** (`lib/reachability.ts`). Without it an
+  offline sync walked Tailscale, LAN and mDNS once per request (~90 s of "Syncing…").
+- **A 503 with `x-tesseract-restarted: 1` is sent once more** (v0.31.24,
+  `lib/restart-retry.ts`): the desktop restarted phone sync and refused a request on an old
+  connection; the resend opens a new one. Never more than once.
+- **Every request has a time limit** (v0.31.8, `requestTimeoutMs`): React Native's Android HTTP
+  client has none, so a request to a dead cached address waited ~2 min for the OS. 10 s by
+  default, 30 s for Object pages; only the command channel (own `signal`) and
+  `POST /sync/run` pass `timeoutMs: null` (file transfers are not `request`s, see below).
+  A new long-running call must opt out explicitly.
+- **An attachment is never read into memory to send it** (v0.31.12), nor to fetch it: a
+  150 MB video overflowed the app's 256 MB heap and could never upload. `api.putAttachment`
+  takes a path and `api.downloadAttachment` a destination (`File.upload` /
+  `File.downloadFileAsync`, which copy between disk and socket in native code); `request`
+  has no raw-body option. The decisions are the pure `lib/attachment-transfer.ts`.
+- **Expo async calls share one native thread** (`expo.modules.AsyncFunctionQueue`). Anything
+  that blocks on it blocks SecureStore, file moves and every other Expo call. expo-file-system
+  56's `File.downloadFileAsync` copies the body *on that thread* unless it is given a `signal`
+  or `onProgress`; `api.downloadAttachment` passes a `signal` for that reason (v0.31.15: a
+  sync waited 42 s on `loadPairing` behind photo downloads). Downloads run two at a time
+  (`lib/limiter.ts`).
+- **A run checks the cached address first** (`checkCachedRoute`, 3 s) and **ends at the first
+  `DesktopUnreachableError`**; the desktop coming back (`onDesktopReachableAgain`) starts a sync.
+- **A sync step marks its progress** (`mark(gen, step)` in `api/sync.ts`, v0.31.14). A run with
+  no mark for 90 s outside a file transfer is abandoned (`lib/sync-watchdog.ts`), because every
+  trigger joins the run in flight and one that never ends blocks sync for good (2026-10-01,
+  cause unknown). A new step that can wait gets its own `mark`; a transfer marks with
+  `transferring: true`. The abandoned run must not write the cursor or Last error
+  (`isCurrentRun`).
+- **Sync logs to logcat**: `syncTrace` (`api/sync-trace.ts`) goes through the share module's
+  native log, the only channel a release build keeps. `adb logcat -s TesseractShare`, lines
+  starting `sync:`. Read it before guessing at a sync bug.
+- **One walk at a time** (`createSharedWalk`): a request arriving during a walk joins it, and
+  there is one `Zeroconf` for the app. mDNS needs `CHANGE_WIFI_MULTICAST_STATE` (manifest and
+  `app.config.ts`, `scripts/lib/zeroconf-permission.test.ts`); without it the scan never ran.
+- **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
+  on both sides of a 7 dp gap put one dot's target over the other's centre.
+- **A list of media never prepares players up front**, and since v0.31.9 **never owns one**:
+  every memo control shows the app's one player (`ui/memo-player.ts`) for its memo id. Don't
+  call `useAudioPlayer` per row: expo-audio builds an ExoPlayer and a MediaSession per hook on
+  mount (Android refuses a 101st session per app, then the constructor crashes). Warm-up is
+  `onPressIn`, never while something plays; at most 3 paused memos keep their place.
+- **Any library foreground service is ours to stop.** audio-studio leaves its service up when
+  `showNotification` is off; `stopRecordingService` stops it after a recording.
+
+## Share target (v0.31, ADR-0048)
+
+- **`modules/share-intent/` is what Android's share sheet opens.** `ShareActivity` is a
+  native sheet that never starts React Native and never opens the database. It copies each
+  shared file **as soon as it opens** (a `content://` grant dies with the Activity) into
+  `share-inbox/<id>/`, and on Save writes `entry.json` last. The app turns entries into
+  captures in `lib/share-drain.ts`; what each becomes is the pure `lib/share-classify.ts`.
+  Don't make Kotlin write captures: that would be a second copy of `createCapture`.
+- **The composer's Attach button is a share without the sheet** (v0.31.13). `FilePick.kt`
+  opens `ACTION_OPEN_DOCUMENT` and spools each picked file with the sheet's own code
+  (`ShareItem.picked`, `SpoolCopy`, `ShareSpool.fileJson`); the Stream then drains
+  (`drainNewShareEntries`). Never give picks a capture path of their own. The picker's
+  MIME list, answer and toast are the pure `lib/attach-files.ts`.
+- **A multi-file share is capped** (v0.31.19): `ShareItem.MAX_ITEMS` (20) and `MAX_TOTAL_BYTES`
+  (500 MB), applied by `capBatch` in `parse`. `MAX_BYTES` is per file and never saw the batch, so
+  a gallery multi-select of 60 photos spooled all of them before anything was saved. The overflow
+  stays in the list as `State.SKIPPED` so the sheet says what it is not taking; `capBatch` can
+  only count declared sizes, so `ShareActivity.copy` re-checks the running total in bytes
+  actually read. A new `State` must be given a branch in the row's detail text, which the Kotlin
+  build enforces, and `scripts/lib/share-batch-caps.test.ts` scans for the wiring because there
+  is no Kotlin test runner here.
+- **The drain must stay idempotent.** The spool id is the Object id; every step checks
+  whether it already happened; an entry leaves the spool only after its capture is complete.
+  Android can kill the headless task at any line.
+- **`main` is `index.ts`, not `expo-router/entry`.** It loads the router unchanged and
+  registers the headless task (`TesseractShareDrain`) during bundle evaluation, because the
+  task can start with no Activity and no component ever mounting. Break that file and the app
+  does not start at all.
+- **The manifest entries live in the module's own `AndroidManifest.xml`**, merged at build
+  time, so `prebuild` cannot drop them. Its MIME list must equal `objectTypeForMime`'s
+  families (`scripts/lib/share-manifest.test.ts`), and `ShareItem.familyOf` in Kotlin mirrors
+  both. Never register `*/*`.
+- **The sheet's colours are generated** (`res/values{,-night}/tesseract_tokens.xml`, from
+  `bun run tokens`). Add a token to `SHARE_SHEET_TOKENS` in `scripts/lib/android-tokens.ts`,
+  never a hex to Kotlin. Android writes alpha first (`#AARRGGBB`); `androidColor` converts.
+  Inside `GradientDrawable().apply {}`, a field named `colors` resolves to the drawable's own
+  property, which is why the palette field is `ui`.
+- The sheet's fonts are the app's `assets/fonts/`, packed as Android assets by the module's
+  `build.gradle`. The sheet follows the phone's dark mode, not the app's own theme setting.
+- **A shared voice note starts at the pipeline's `decode` step** (`decodeToWav`, Android's
+  MediaCodec, 16 kHz mono). It waits for the Whisper model like `transcribe`, and every
+  "transcribe or mold?" label asks `needsWhisper(step)`, so `decode` needs no branch there.
+- Release builds strip `console`: the share path logs through `shareLog` to logcat, so
+  `adb logcat -s TesseractShare` shows the native side and the JS drain in one stream.
 
 ## React rules
 

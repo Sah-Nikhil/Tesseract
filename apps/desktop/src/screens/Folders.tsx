@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import {
   User as UserIcon,
   X,
 } from "lucide-react";
+import { SMALL_TAG_MAX, splitTags } from "../lib/tagGroups";
 import type {
   CollectionSummary,
   ObjectWithTags,
@@ -37,13 +38,15 @@ import {
   useMoveToCollection,
   useRenameTag,
   useReorderQuickOpen,
-  useRetagCollection,
+  useStartRetag,
   useSetQuickOpen,
   useTagMembers,
   useTagsWithCounts,
   useTimeline,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
+import { titleFor } from "../lib/objectTitle";
+import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import CollectionCard, { type CollectionCardActions } from "../components/CollectionCard";
@@ -102,17 +105,12 @@ function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
-  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  return o.title || o.aiTitle || o.type.replace("_", " ");
-}
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";
 }
 
-type Selection =
+export type Selection =
   // v0.20: "nothing is open" — the screen's default. Before this, Folders opened on
   // `unfiled`, so the first thing you ever saw was a list of what you had NOT
   // organised, and there was no view answering "what Collections do I have?".
@@ -330,11 +328,16 @@ function FolderTreeItem({
 // The Folder tree + Tag browser (v0.8): a second rendering of the same Collections
 // (CONTEXT.md). D7: purely a live query over `collections`/`objects`/`tags` — no
 // folder-state tables, so it structurally cannot disagree with the Canvas.
+/** v0.31.24: what this screen shows, kept on its navigation-stack entry so Back returns to it. */
+export type FoldersView = { tab: "folders" | "tags"; selection: Selection };
+
 export default function Folders({
   onOpenNote,
   onOpenCanvas,
   onOpenDrawing,
   onOpenMemo,
+  initialView,
+  onViewChange,
 }: {
   onOpenNote: (id: string) => void;
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
@@ -342,10 +345,20 @@ export default function Folders({
   onOpenDrawing: (id: string) => void;
   /** v0.18: open a Voice Memo's transcript + player. */
   onOpenMemo: (id: string) => void;
+  /** v0.31.24: the view to open on. A rail click opens the root (no view); Back from
+   *  something opened here brings the Collection or tag that was open. */
+  initialView?: FoldersView;
+  /** v0.31.24: told about every change of tab or selection, so `App.tsx` can keep it on
+   *  this screen's stack entry. Opening a note remounts this screen on Back, and a view
+   *  held only in `useState` went back to the root (2026-10-04 test desktop run). */
+  onViewChange?: (view: FoldersView) => void;
 }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"folders" | "tags">("folders");
-  const [selection, setSelection] = useState<Selection>({ kind: "root" });
+  const [tab, setTab] = useState<"folders" | "tags">(initialView?.tab ?? "folders");
+  const [selection, setSelection] = useState<Selection>(initialView?.selection ?? { kind: "root" });
+  useEffect(() => {
+    onViewChange?.({ tab, selection });
+  }, [tab, selection, onViewChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"
@@ -427,11 +440,17 @@ export default function Folders({
   const tagMembersQ = useTagMembers(selection.kind === "tag" ? selection.tagId : null);
   const contentQ = selection.kind === "tag" ? tagMembersQ : collMembersQ;
   const content = contentQ.data ?? [];
+  // v0.31.1: a failed load says so. The Tags tab's query failed on every tag for
+  // releases and the pane read "Nothing here." under "15 object(s)" — no error anywhere.
+  const contentError = contentQ.error ? String(contentQ.error) : null;
+  useEffect(() => {
+    if (contentError) toast.error(`Couldn't load this list: ${contentError}`);
+  }, [contentError]);
 
   const moveTo = useMoveToCollection();
   const mergeColl = useMergeCollections();
   const deleteColl = useDeleteCollection();
-  const retagColl = useRetagCollection(); // v0.14 D10
+  const retagColl = useStartRetag(); // v0.14 D10; v0.31.23: background jobs
   const setQuickOpen = useSetQuickOpen(); // v0.20
   const reorderQuickOpenM = useReorderQuickOpen(); // v0.20
   const renameTagM = useRenameTag();
@@ -568,25 +587,20 @@ export default function Folders({
     );
   };
 
-  // v0.14 D10: strips this Collection's AI-applied tags, sweeps orphaned tags,
-  // then re-suggests grounded in the Collection's own (surviving) vocabulary.
+  // v0.14 D10: redo this Collection's AI-applied tags, grounded in the Collection's
+  // own vocabulary. v0.31.23: as one background job per member, like Rebuild AI tags
+  // (its bar is in Settings and Insights → Background work); tags you or an import
+  // added are kept.
   const startRetag = (c: CollectionSummary) => setRetagCollDialog({ collection: c });
-  const confirmRetag = () => {
+  const confirmRetag = async () => {
     if (!retagCollDialog) return;
-    const collectionId = retagCollDialog.collection.id;
-    retagColl.mutate(collectionId, {
-      onSuccess: (result) => {
-        toast.success(
-          `Re-tagged ${result.tagged} item${result.tagged === 1 ? "" : "s"} (${result.tagsRemoved} AI tag${
-            result.tagsRemoved === 1 ? "" : "s"
-          } removed)`,
-        );
-        setRetagCollDialog(null);
-      },
-      onError: (err) => {
-        toast.error(String(err));
-      },
-    });
+    try {
+      const q = await retagColl.mutateAsync({ kind: "collection", collectionId: retagCollDialog.collection.id });
+      toast(startedMessage(q));
+      setRetagCollDialog(null);
+    } catch (err) {
+      toast.error(startFailedMessage(err));
+    }
   };
 
   // --- v0.20: Quick Open ---
@@ -638,6 +652,62 @@ export default function Folders({
     t.sort((a, b) => (tagSort === "name" ? a.name.localeCompare(b.name) : b.count - a.count));
     return t;
   }, [allTags, tagSort, q]);
+  // v0.31.1: tags used by 3 Objects or fewer fold into a "Less used" section below the
+  // rest (lib/tagGroups.ts). Open or shut is a per-machine convenience, so localStorage.
+  const { shown: bigTags, tucked: smallTags } = useMemo(() => splitTags(sortedTags, { searching: !!q }), [sortedTags, q]);
+  const [smallTagsOpen, setSmallTagsOpen] = useState(() => {
+    try {
+      return localStorage.getItem("tesseract-tags-small-open") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSmallTags = () => {
+    const next = !smallTagsOpen;
+    setSmallTagsOpen(next);
+    try {
+      localStorage.setItem("tesseract-tags-small-open", next ? "1" : "0");
+    } catch {
+      // storage can be unavailable; the toggle still works for this session
+    }
+  };
+  const tagRow = (t: TagCount) => (
+    <div
+      key={t.id}
+      className={"tag-row" + (selection.kind === "tag" && selection.tagId === t.id ? " selected" : "")}
+      onClick={() => (tagSelectMode ? toggleTagSelected(t.id) : setSelection({ kind: "tag", tagId: t.id }))}
+    >
+      {tagSelectMode && (
+        <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
+      )}
+      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>#{t.name}</span>
+      <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
+      {!tagSelectMode && (
+        <span style={{ display: "flex", gap: 2 }}>
+          <button
+            title="Rename"
+            onClick={(e) => {
+              e.stopPropagation();
+              void renameTag(t);
+            }}
+            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+          >
+            <Pencil size={11} />
+          </button>
+          <button
+            title="Delete"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteTag(t);
+            }}
+            style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
+          >
+            <X size={11} />
+          </button>
+        </span>
+      )}
+    </div>
+  );
 
   const toggleTagSelected = (id: string) =>
     setTagSelected((prev) => {
@@ -814,47 +884,20 @@ export default function Folders({
               </div>
             )}
             <div className="tag-list">
-              {sortedTags.map((t) => (
-                <div
-                  key={t.id}
-                  className={"tag-row" + (selection.kind === "tag" && selection.tagId === t.id ? " selected" : "")}
-                  onClick={() =>
-                    tagSelectMode ? toggleTagSelected(t.id) : setSelection({ kind: "tag", tagId: t.id })
-                  }
+              {bigTags.map(tagRow)}
+              {smallTags.length > 0 && (
+                <button
+                  className="tag-section-toggle"
+                  onClick={toggleSmallTags}
+                  aria-expanded={smallTagsOpen}
+                  title={`Tags on ${SMALL_TAG_MAX} items or fewer`}
                 >
-                  {tagSelectMode && (
-                    <input type="checkbox" checked={tagSelected.has(t.id)} onChange={() => toggleTagSelected(t.id)} />
-                  )}
-                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    #{t.name}
-                  </span>
-                  <span style={{ fontSize: 11, color: "var(--muted-foreground)" }}>{t.count}</span>
-                  {!tagSelectMode && (
-                    <span style={{ display: "flex", gap: 2 }}>
-                      <button
-                        title="Rename"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void renameTag(t);
-                        }}
-                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
-                      >
-                        <Pencil size={11} />
-                      </button>
-                      <button
-                        title="Delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteTag(t);
-                        }}
-                        style={{ fontSize: 10, display: "inline-flex", alignItems: "center" }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))}
+                  <span>Less used</span>
+                  {smallTagsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span className="tag-section-count">{smallTags.length}</span>
+                </button>
+              )}
+              {smallTagsOpen && smallTags.map(tagRow)}
               {sortedTags.length === 0 && (
                 <div style={{ padding: 10, color: "var(--muted-foreground)", fontSize: 12 }}>No tags yet.</div>
               )}
@@ -966,8 +1009,19 @@ export default function Folders({
           </div>
         ) : (
           <div className="folders-content-list">
-            {content.length === 0 && (
-              <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+            {contentError ? (
+              <div role="alert" style={{ padding: 16, fontSize: 13 }}>
+                <div style={{ color: "var(--destructive)" }}>Couldn't load this list.</div>
+                <div style={{ color: "var(--muted-foreground)", marginTop: 4 }}>{contentError}</div>
+                <Button variant="outline" size="sm" className="mt-2" onClick={() => void contentQ.refetch()}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              content.length === 0 &&
+              !contentQ.isLoading && (
+                <div style={{ padding: 16, color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</div>
+              )
             )}
             {content.map((o) => (
               <ContentRow
@@ -1051,7 +1105,7 @@ export default function Folders({
           <DialogHeader>
             <DialogTitle>Re-tag with AI</DialogTitle>
             <DialogDescription>
-              Removes AI-applied tags from this folder's items and suggests new ones grounded in the folder. Tags
+              Redoes the AI-applied tags of this folder's items, grounded in the folder, in the background. Tags
               you or an import added are kept.
             </DialogDescription>
           </DialogHeader>
@@ -1059,8 +1113,8 @@ export default function Folders({
             <Button variant="outline" onClick={() => setRetagCollDialog(null)} disabled={retagColl.isPending}>
               Cancel
             </Button>
-            <Button onClick={confirmRetag} disabled={retagColl.isPending}>
-              {retagColl.isPending ? "Re-tagging…" : "Confirm"}
+            <Button onClick={() => void confirmRetag()} disabled={retagColl.isPending}>
+              {retagColl.isPending ? "Starting…" : "Re-tag"}
             </Button>
           </DialogFooter>
         </DialogContent>

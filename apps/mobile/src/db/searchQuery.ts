@@ -44,6 +44,56 @@ export function ftsMatchQuery(query: string): string {
 }
 
 /**
+ * v0.31.17: the local keyword search, over both indexes: `fts_objects` (title, AI title,
+ * summary, flattened content) and `fts_bookmark_comments` (a Bookmark's comment,
+ * migration 13). Each index gives the Objects it matched with their bm25 score; an
+ * Object matched by both appears once, at its better score (bm25 is lower-is-better).
+ *
+ * `cols` is the `o.`-qualified column list to select. Binds: the `ftsMatchQuery` string
+ * twice (once per index), then the limit.
+ */
+export function keywordSearchSql(cols: string): string {
+  return (
+    `SELECT ${cols} FROM (` +
+    'SELECT f.rowid AS hit, bm25(fts_objects) AS score FROM fts_objects f WHERE fts_objects MATCH ? ' +
+    'UNION ALL ' +
+    'SELECT bo.rowid AS hit, bm25(fts_bookmark_comments) AS score FROM fts_bookmark_comments c ' +
+    'JOIN object_ext_bookmark b ON b.rowid = c.rowid JOIN objects bo ON bo.id = b.object_id ' +
+    'WHERE fts_bookmark_comments MATCH ?' +
+    ') m JOIN objects o ON o.rowid = m.hit WHERE o.deleted_at IS NULL ' +
+    'GROUP BY o.rowid ORDER BY MIN(m.score) LIMIT ?'
+  );
+}
+
+/** What the Search screen's empty list shows (it shows rows whenever there are any). */
+export type SearchEmptyState = 'idle' | 'pending' | 'waiting-on-desktop' | 'no-matches';
+
+/**
+ * v0.31.7: what the empty result list should say, given the text in the box, the text
+ * the last search ran with (after the 400 ms debounce), the mode and whether a fetch is
+ * in flight.
+ *
+ * **"No matches" only once a search for the current text has finished.** Before this,
+ * the empty state read the undebounced text, so for the 400 ms after every keystroke,
+ * and while the local query ran, the screen said "Nothing in your Vault matches …" and
+ * then replaced it with the results (2026-09-29 phone run, both modes). While a search
+ * is pending: Semantic shows the desktop spinner and its sentence (the model load can
+ * take seconds), Keyword shows nothing (it is milliseconds).
+ */
+export function searchEmptyState(input: {
+  query: string;
+  debounced: string;
+  mode: 'keyword' | 'semantic';
+  isFetching: boolean;
+}): SearchEmptyState {
+  const typed = input.query.trim();
+  if (typed.length === 0) return 'idle';
+  const pending = typed !== input.debounced.trim() || input.isFetching;
+  if (pending) return input.mode === 'semantic' ? 'waiting-on-desktop' : 'pending';
+  return 'no-matches';
+}
+
+/**
  * D4/ADR-0037: reorder locally-fetched rows to match a ranking the desktop produced,
  * dropping any id with no local row.
  *

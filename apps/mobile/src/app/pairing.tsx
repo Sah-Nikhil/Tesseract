@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Device from 'expo-device';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   useAnimatedStyle,
   useDerivedValue,
@@ -22,7 +23,15 @@ import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { savePairing } from '@/lib/pairing-store';
-import { pairFailureMessage, parsePairingPayload } from '@/lib/pairing-payload';
+import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
+import {
+  keepsUnsent,
+  vaultChoices,
+  vaultPairingFor,
+  vaultQuestion,
+  type VaultChoice,
+} from '@/lib/vault-switch';
+import { getDataVaultId, localDataSummary, setDataVaultId, switchVault } from '@/db/vault-switch';
 import { ApiError, pairWithDesktop } from '@/api/client';
 
 type ScanState =
@@ -30,6 +39,12 @@ type ScanState =
   // The desktop is showing an Approve/Deny dialog and this request is parked on the
   // answer. Not a spinner-with-no-meaning: there is a person to go and talk to.
   | { kind: 'awaiting' }
+  // v0.31.15 (ADR-0051): the scanned code is for another Vault; the user decides what
+  // happens to the notes on the phone before it is claimed.
+  | { kind: 'choose'; payload: PairingPayload; known: boolean; objects: number; unsent: number }
+  // v0.31.15: after Cancel on that question. The camera stays on but reads nothing until
+  // "Scan again".
+  | { kind: 'paused' }
   | { kind: 'error'; message: string };
 
 /**
@@ -81,18 +96,12 @@ export default function PairingScreen() {
   const [state, setState] = useState<ScanState>({ kind: 'scanning' });
   const handledRef = useRef(false);
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { reason } = useLocalSearchParams<{ reason?: string }>();
   const banner = reason ? REASON_BANNERS[reason] : undefined;
 
-  const onScanned = useCallback(
-    async (result: BarcodeScanningResult) => {
-      if (handledRef.current) return;
-      const payload = parsePairingPayload(result.data);
-      if (!payload) {
-        setState({ kind: 'error', message: 'That QR code isn’t a Tesseract pairing code.' });
-        return;
-      }
-      handledRef.current = true;
+  const pairNow = useCallback(
+    async (payload: PairingPayload, choice: VaultChoice | null) => {
       setState({ kind: 'awaiting' });
 
       // The code is single-use, so this gets ONE address, not a walk over both. A
@@ -114,6 +123,14 @@ export default function PairingScreen() {
           deviceName: describeThisDevice(),
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
         });
+        // v0.31.15 (ADR-0051): only after the desktop approved, so a refused or failed
+        // pairing never empties the phone. Before `savePairing`, which starts a sync.
+        if (choice) {
+          await switchVault(res.vaultId, keepsUnsent(choice));
+          queryClient.clear();
+        } else {
+          await setDataVaultId(res.vaultId);
+        }
         await savePairing({
           tsAddr: payload.tsAddr,
           lanAddr: payload.lanAddr,
@@ -129,7 +146,32 @@ export default function PairingScreen() {
         handledRef.current = false;
       }
     },
-    [router],
+    [router, queryClient],
+  );
+
+  const onScanned = useCallback(
+    async (result: BarcodeScanningResult) => {
+      if (handledRef.current) return;
+      const payload = parsePairingPayload(result.data);
+      if (!payload) {
+        setState({ kind: 'error', message: 'That QR code isn’t a Tesseract pairing code.' });
+        return;
+      }
+      handledRef.current = true;
+      // v0.31.15 (ADR-0051): a Vault the phone's notes didn't come from is asked about
+      // before the code is claimed, so "Cancel" costs nothing. The QR names its Vault.
+      const [dataVaultId, local] = await Promise.all([
+        getDataVaultId().catch(() => null),
+        localDataSummary().catch(() => ({ objects: 0, unsent: 0 })),
+      ]);
+      const decision = vaultPairingFor(dataVaultId, payload.vaultId, local.objects);
+      if (decision.kind === 'ask') {
+        setState({ kind: 'choose', payload, known: decision.known, objects: local.objects, unsent: local.unsent });
+        return;
+      }
+      await pairNow(payload, null);
+    },
+    [pairNow],
   );
 
   const retry = () => {
@@ -217,12 +259,37 @@ export default function PairingScreen() {
                 </Text>
               </View>
             )}
-            <Text variant="heading" className="mb-1 text-center">
-              Pair with your desktop
-            </Text>
-            <Text variant="caption" className="text-center">
-              On the desktop, open Settings → Phone sync and choose Show pairing code.
-            </Text>
+            {state.kind === 'choose' ? (
+              <VaultQuestion
+                known={state.known}
+                objects={state.objects}
+                unsent={state.unsent}
+                onChoose={(choice) => void pairNow(state.payload, choice)}
+                // v0.31.15: pause, not back to scanning. The QR is usually still in front
+                // of the camera, and scanning again re-asked the same question at once, so
+                // Cancel looked as if it did nothing (the user's choice, 2026-10-02).
+                onCancel={() => setState({ kind: 'paused' })}
+              />
+            ) : state.kind === 'paused' ? (
+              <>
+                <Text variant="heading" className="mb-1 text-center">
+                  Scanning paused
+                </Text>
+                <Text variant="caption" className="text-center">
+                  Nothing changed on this phone. Scan again when the code you want is in view.
+                </Text>
+                <Button label="Scan again" icon="scan-outline" onPress={retry} className="mt-3 self-center" />
+              </>
+            ) : (
+              <>
+                <Text variant="heading" className="mb-1 text-center">
+                  Pair with your desktop
+                </Text>
+                <Text variant="caption" className="text-center">
+                  On the desktop, open Settings → Phone sync and choose Show pairing code.
+                </Text>
+              </>
+            )}
             {/* ADR-0032: every refusal keeps its OWN sentence — 401 wrong, 409
                 already used, 410 expired-or-locked, denied. `pairFailureMessage`
                 owns that mapping; collapsing them into one message is what makes a
@@ -244,6 +311,50 @@ export default function PairingScreen() {
         </Surface>
       </View>
     </View>
+  );
+}
+
+/** v0.31.15 (ADR-0051): asked when the scanned code is for a Vault the phone's notes did
+ *  not come from. Every choice is made before the code is claimed; Cancel scans again. */
+function VaultQuestion({
+  known,
+  objects,
+  unsent,
+  onChoose,
+  onCancel,
+}: {
+  known: boolean;
+  objects: number;
+  unsent: number;
+  onChoose: (choice: VaultChoice) => void;
+  onCancel: () => void;
+}) {
+  const { title, body } = vaultQuestion(known, objects, unsent);
+  const choices = vaultChoices(unsent);
+  return (
+    <>
+      <Text variant="heading" className="mb-1 text-center">
+        {title}
+      </Text>
+      <Text variant="caption" className="text-center">
+        {body}
+      </Text>
+      {/* Side by side, centred, Cancel first and the safest choice last (the user's ask:
+          the stacked buttons sat unevenly); they wrap only when the labels don't fit. */}
+      <View className="mt-4 flex-row flex-wrap items-center justify-center gap-2">
+        <Button label="Cancel" variant="ghost" onPress={onCancel} />
+        {[...choices].reverse().map(({ choice, label }) => (
+          <Button
+            key={choice}
+            label={label}
+            // Starting fresh removes captures that never reached a desktop: red, when it
+            // is the choice that loses something.
+            variant={choice === 'start-fresh' && unsent > 0 ? 'destructive' : 'primary'}
+            onPress={() => onChoose(choice)}
+          />
+        ))}
+      </View>
+    </>
   );
 }
 

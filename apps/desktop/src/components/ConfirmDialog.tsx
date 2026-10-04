@@ -56,7 +56,7 @@ export default function ConfirmDialog() {
             )}
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{request.cancelLabel ?? "Cancel"}</AlertDialogCancel>
             <AlertDialogAction
               ref={actionRef}
               className={cn(request.danger && buttonVariants({ variant: "destructive" }))}

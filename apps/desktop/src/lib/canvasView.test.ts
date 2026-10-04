@@ -308,6 +308,17 @@ describe("v0_19_8 fitView", () => {
 // `minZoom` stops it zooming out past a level the user picked; the content stays
 // centred either way. From the report: the Inbox fitted a wide spread into a ~1500px
 // window at roughly half size, and 13px card titles came out near 6px.
+/** Is the whole rect inside the viewport under view `v`? */
+function rectOnScreen(
+  v: { x: number; y: number; zoom: number },
+  r: { x: number; y: number; w: number; h: number },
+  viewport: { w: number; h: number },
+): boolean {
+  const a = worldToClient(v, r.x, r.y);
+  const z = worldToClient(v, r.x + r.w, r.y + r.h);
+  return a.x >= 0 && a.y >= 0 && z.x <= viewport.w && z.y <= viewport.h;
+}
+
 describe("v0_30_7 readable fit", () => {
   // Two boxes 4000 world px apart, like a Vault that has spread out.
   const wide = [
@@ -323,12 +334,40 @@ describe("v0_30_7 readable fit", () => {
     expect(readable.zoom).toBe(0.75);
   });
 
-  test("v0_30_7 at the floor, the content's centre is the viewport's centre", () => {
+  // v0.31.1: this used to centre on the bounding box's middle, which here is the
+  // empty 3000px between the two boxes.
+  test("v0_31_1 at the floor, the view shows content, not the gap between it", () => {
     const v = fitView(wide, viewport, { minZoom: 0.75 })!;
-    const b = contentBounds(wide)!;
+    const shown = wide.filter((r) => rectOnScreen(v, r, viewport));
+    expect(shown.length).toBeGreaterThan(0);
+  });
+
+  test("v0_31_1 the Inbox shape: boxes on top, a column of captures far below", () => {
+    const boxes = [
+      { x: 0, y: 0, w: 480, h: 360 },
+      { x: 560, y: 0, w: 480, h: 360 },
+      { x: 1120, y: 0, w: 480, h: 360 },
+    ];
+    const column = Array.from({ length: 12 }, (_, i) => ({ x: 700, y: 4000 + i * 192, w: 240, h: 160 }));
+    const rects = [...boxes, ...column];
+    const v = fitView(rects, viewport, { minZoom: 0.75 })!;
+    expect(v.zoom).toBe(0.75);
+    const b = contentBounds(rects)!;
+    const middle = worldToClient(v, b.x + b.w / 2, b.y + b.h / 2);
+    // Not the old answer (the empty middle)...
+    expect(Math.abs(middle.y - viewport.h / 2)).toBeGreaterThan(100);
+    // ...but a window full of cards.
+    expect(rects.filter((r) => rectOnScreen(v, r, viewport)).length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("v0_31_1 evenly spread content still opens on its middle", () => {
+    const grid = [];
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) grid.push({ x: i * 260, y: j * 180, w: 240, h: 160 });
+    const v = fitView(grid, viewport, { minZoom: 0.75 })!;
+    const b = contentBounds(grid)!;
     const centre = worldToClient(v, b.x + b.w / 2, b.y + b.h / 2);
-    expect(centre.x).toBeCloseTo(viewport.w / 2);
-    expect(centre.y).toBeCloseTo(viewport.h / 2);
+    expect(Math.abs(centre.x - viewport.w / 2)).toBeLessThan(260 * 0.75);
+    expect(Math.abs(centre.y - viewport.h / 2)).toBeLessThan(180 * 0.75);
   });
 
   test("v0_30_7 when everything fits above the floor, the floor changes nothing", () => {

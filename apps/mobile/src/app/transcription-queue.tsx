@@ -26,10 +26,11 @@ import {
   setPipelinePriority,
   type PipelineQueueRow,
 } from '@/db/queries';
-import { parseStage, stageLabel } from '@/ai/pipelineStage';
+import { MISSING_SHARED_AUDIO_REASON, parseStage } from '@/ai/pipelineStage';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { usePipelineCurrentMemo, usePipelineRunning } from '@/hooks/use-pipeline-activity';
 import { moveToBottom, moveToIndex, moveToTop, type PriorityWrite } from '@/lib/queue-reorder';
+import { rowState } from '@/lib/queue-row-state';
 
 // v0.26 (ADR-0041) D4: the queue is a route, not a sheet.
 //
@@ -68,62 +69,6 @@ function captureLabel(ms: number): string {
     hour: 'numeric',
     minute: '2-digit',
   });
-}
-
-function waitLabel(nextAt: number, now: number): string {
-  const seconds = Math.max(0, Math.ceil((nextAt - now) / 1000));
-  if (seconds >= 60) return `Retrying in ${Math.ceil(seconds / 60)} min`;
-  return `Retrying in ${seconds}s`;
-}
-
-interface RowState {
-  /** What the row is doing, in words. */
-  status: string;
-  /** Whether that status is a failure — drives the colour and the retry action. */
-  failed: boolean;
-  /** The reason, when there is one to show. */
-  reason: string | null;
-}
-
-function rowState(
-  row: PipelineQueueRow,
-  working: boolean,
-  queueRunning: boolean,
-  now: number,
-): RowState {
-  const parsed = parseStage(row.stage);
-  const label = stageLabel(parsed.step);
-
-  if (working) return { status: `${label}…`, failed: false, reason: null };
-
-  if (parsed.failed) {
-    return {
-      status: `${label} failed`,
-      failed: true,
-      // ADR-0030's fallback for a row that failed before the reason column existed.
-      // "No reason" and "reason not recorded" are different claims and the screen
-      // must not make the first one.
-      reason: row.error ?? 'Reason not recorded.',
-    };
-  }
-
-  if (row.nextAt !== null && row.nextAt > now) {
-    return { status: waitLabel(row.nextAt, now), failed: false, reason: row.error };
-  }
-
-  // `pipeline_started_at` is stamped at the top of a stage and cleared when the stage
-  // ends — so a row that still carries one while the queue is NOT running is a stage
-  // that was interrupted: the app was killed, or Android froze the process, part-way
-  // through. That is the exact condition this whole phase is about, and saying
-  // "Queued" for it would hide the one case worth naming. It is not a failure and
-  // needs no action: `pending_pipeline` is persisted, so the next drain picks it up
-  // at the same stage.
-  if (!queueRunning && row.startedAt !== null) {
-    return { status: `${label} was interrupted — will resume`, failed: false, reason: row.error };
-  }
-
-  const attempt = parsed.attempts > 0 ? ` · attempt ${parsed.attempts + 1}` : '';
-  return { status: `Queued for ${label.toLowerCase()}${attempt}`, failed: false, reason: row.error };
 }
 
 export default function TranscriptionQueueScreen() {
@@ -435,8 +380,13 @@ function RowMenu({
   // A `transcribe` row whose recording is gone cannot be retried into existence —
   // whisper.rn needs the 16 kHz WAV and there is no m4a decoder on the phone, so
   // offering the button would be offering something that cannot work. A `mold`
-  // failure has the transcript already and is always retryable.
-  const retryable = failed && (row?.hasWav === true || parsed?.step === 'mold');
+  // failure has the transcript already and is always retryable. v0.31: so is a
+  // `decode` failure, unless it failed because the shared file itself is gone.
+  const retryable =
+    failed &&
+    (row?.hasWav === true ||
+      parsed?.step === 'mold' ||
+      (parsed?.step === 'decode' && row?.error !== MISSING_SHARED_AUDIO_REASON));
 
   return (
     <Sheet open onClose={onClose} title="Queue item">

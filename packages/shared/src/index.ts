@@ -5,3 +5,5 @@ export * from './mark';
 export * from './oklch';
 export * from './duration';
 export * from './link-capture';
+export * from './untitled';
+export * from './badge-count';

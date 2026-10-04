@@ -1,0 +1,40 @@
+diff --git a/cpp/jsi/RNWhisperJSI.cpp b/cpp/jsi/RNWhisperJSI.cpp
+index ac3403e283ec724e97dfb1f99c0e9158a36599e0..c533cef76e45f9dba8fd8a81db39b7f08e230567 100644
+--- a/cpp/jsi/RNWhisperJSI.cpp
++++ b/cpp/jsi/RNWhisperJSI.cpp
+@@ -888,6 +888,9 @@
+     config.params.max_len = getIntProperty(runtime, options, "maxLen", config.params.max_len);
+     config.params.n_max_text_ctx =
+         getIntProperty(runtime, options, "maxContext", config.params.n_max_text_ctx);
++    // Tesseract patch: whisper.cpp's audio_ctx (0 = the model default, a full 30 s window).
++    config.params.audio_ctx =
++        getIntProperty(runtime, options, "audioCtx", config.params.audio_ctx);
+     config.params.offset_ms =
+         getIntProperty(runtime, options, "offset", config.params.offset_ms);
+     config.params.duration_ms =
+diff --git a/lib/typescript/NativeRNWhisper.d.ts b/lib/typescript/NativeRNWhisper.d.ts
+index 0d1a41b4fbe0d302b9ad3ce8461322f9e04ecddf..9500b9697d5623f05e74621a6f63257a86077ef1 100644
+--- a/lib/typescript/NativeRNWhisper.d.ts
++++ b/lib/typescript/NativeRNWhisper.d.ts
+@@ -10,6 +10,8 @@
+     nProcessors?: number;
+     /** Maximum number of text context tokens to store */
+     maxContext?: number;
++    /** Audio context size (0 = the full 30 s window); smaller encodes short clips faster */
++    audioCtx?: number;
+     /** Maximum segment length in characters */
+     maxLen?: number;
+     /** Enable token-level timestamps */
+diff --git a/src/NativeRNWhisper.ts b/src/NativeRNWhisper.ts
+index 61250ef5754900744f342d52f3e3883ed48d064e..dcbe35f7b5db3307135657468bc33b88d1c31afd 100644
+--- a/src/NativeRNWhisper.ts
++++ b/src/NativeRNWhisper.ts
+@@ -13,6 +13,8 @@
+   nProcessors?: number
+   /** Maximum number of text context tokens to store */
+   maxContext?: number
++  /** Audio context size (0 = the full 30 s window); smaller encodes short clips faster */
++  audioCtx?: number
+   /** Maximum segment length in characters */
+   maxLen?: number
+   /** Enable token-level timestamps */

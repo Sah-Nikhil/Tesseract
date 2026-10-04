@@ -13,4 +13,12 @@ module.exports = {
   // statement outside a module"). Transforming everything sidesteps the mismatch;
   // this suite is small enough that the performance cost doesn't matter.
   transformIgnorePatterns: [],
+  // v0.31: `lib/share-classify.ts` is the first tested file that imports *runtime*
+  // code from `@tesseract/shared` (every earlier test imported only its types). The
+  // transform adds `@babel/runtime` helpers to `packages/shared/src/*.ts`, and jest
+  // resolves those from the shared package's own folder upward, where bun installs no
+  // `@babel/runtime`: "Cannot find module '@babel/runtime/helpers/interopRequireDefault'
+  // from '../../packages/shared/src/tokens.ts'". Falling back to this app's
+  // node_modules, which pins `@babel/runtime` for exactly this reason, fixes it.
+  moduleDirectories: ['node_modules', '<rootDir>/node_modules'],
 };

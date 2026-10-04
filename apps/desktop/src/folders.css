@@ -181,6 +181,28 @@
   background: var(--accent-subtle);
   color: var(--accent-text);
 }
+/* v0.31.1: the fold over little-used tags, a section header like a sidebar's "Recents ›". */
+.tag-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 8px;
+  border-radius: calc(var(--radius) - 4px);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-align: left;
+}
+.tag-section-toggle:hover {
+  color: var(--foreground);
+}
+.tag-section-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+}
 
 .folders-content {
   flex: 1;

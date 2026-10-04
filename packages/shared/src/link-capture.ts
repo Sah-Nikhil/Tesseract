@@ -83,6 +83,36 @@ export function parseLinkCapture(text: string): LinkCapture | null {
 }
 
 /**
+ * v0.31.1: the URL a Bookmark typed into "Add bookmark" stores, or `null` when the
+ * text can't be a web page.
+ *
+ * Unlike a paste (see `URL_RE` above), typing into that box already says "this is a
+ * link", so a bare `nytimes.com` gets `https://` put in front. Stored as typed, it
+ * failed its preview for good with "that is not a URL this can preview". Another
+ * scheme (`mailto:`, `ftp://`, `javascript:`) or text with spaces is refused rather
+ * than saved as a Bookmark that can never open. Plain string work, no `URL`: this
+ * file also runs on the phone, where React Native's `URL` has no `hostname`.
+ */
+export function bookmarkUrl(typed: string): string | null {
+  const t = typed.trim();
+  if (!t || /\s/.test(t)) return null;
+  // A scheme is letters then `:`, and not a port (`localhost:3000`).
+  const scheme = /^([a-z][a-z0-9+.-]*):(?!\d)/i.exec(t);
+  if (scheme && !/^https?$/i.test(scheme[1])) return null;
+  const url = scheme ? t : `https://${t}`;
+  const rest = url.replace(/^https?:\/\//i, '');
+  if (rest === url) return null; // "http:example.com"
+  const host = rest
+    .split(/[/?#]/)[0]
+    .replace(/^[^@]*@/, '')
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+  const named = /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u.test(host);
+  const ok = named || host === 'localhost' || /^\[[0-9a-f:.]+\]$/.test(host);
+  return ok ? url : null;
+}
+
+/**
  * v0.18.3: the comparison key for "have I already got this link?".
  *
  * Lives beside `parseLinkCapture` for the same reason that does: the desktop's

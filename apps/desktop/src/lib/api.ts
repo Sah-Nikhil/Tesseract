@@ -24,6 +24,7 @@ import type {
   TagCount,
   TesseractObject,
 } from "@tesseract/shared";
+import type { TranscriptionMode } from "./transcriptionMode";
 
 export const vaultStatus = () => invoke<boolean>("vault_status");
 
@@ -150,6 +151,9 @@ export const getCustomCanvas = (objectId: string) =>
 // Writes `objects.title` AND `canvases.name` in one transaction — they must not diverge.
 export const renameCustomCanvas = (objectId: string, name: string) =>
   invoke<void>("rename_custom_canvas", { objectId, name });
+/** v0.31.1: the Custom Canvas Object owning a canvas; `null` for the Inbox or a trashed host. */
+export const canvasHostObject = (canvasId: string) =>
+  invoke<string | null>("canvas_host_object", { canvasId });
 
 // D5: previews are derived live and never stored (a cached raster would need
 // invalidating on every child edit). Keyed by HOST OBJECT id — the Inbox only ever
@@ -391,29 +395,56 @@ export const mergeTags = (loserId: string, survivorId: string) =>
 
 export const deleteTag = (id: string) => invoke<void>("delete_tag", { id });
 
-// --- Grounded categorization (v0.14 D10) ---
+// --- Re-tag what you choose (v0.31.23, `sync::retag`) ---
+//
+// Each chosen Object gets one `suggest_tags` job; the background drain redoes its AI
+// tags one Object at a time, without holding Sync. Tags you added or imported,
+// Collection Tags, opt-outs and pinned Objects are never touched. Replaces v0.14's
+// `retag_collection` and v0.19.6's `retag_vault`, which ran in one go under Sync's lock.
 
-// Strips `source='ai'` tags from a Collection's members, sweeps any tag left at
-// zero memberships, then re-runs the suggest-tags pass scoped to that Collection
-// (grounded in its own vocabulary). Rejects with "sync already running" (shares
-// the sync_running guard) or "generative model not installed".
-export interface RetagSummary {
-  stripped: number;
-  tagsRemoved: number;
-  tagged: number;
+/** Which Objects a run covers (`sync::retag::RetagScope`). */
+export type RetagScope =
+  | { kind: "everything" }
+  | { kind: "createdWithinDays"; days: number }
+  | { kind: "lastChanged"; count: number }
+  | { kind: "collection"; collectionId: string }
+  | { kind: "objects"; ids: string[] };
+
+/** How many Objects a scope covers (only those the tag pass may tag), and the timing. */
+export interface RetagPreview {
+  objects: number;
+  /** The last run's own timing, else the measured 3.6 s. */
+  secondsPerObject: number;
 }
 
-export const retagCollection = (collectionId: string) =>
-  invoke<RetagSummary>("retag_collection", { collectionId });
+export interface RetagQueued {
+  objects: number;
+  /** Named ids (Search, Timeline, a card) that can't be tagged and got no job. */
+  skipped: number;
+}
 
-/**
- * v0.19.6: the same thing over the whole Vault. Deletes every `source='ai'` tag —
- * user-typed and imported tags are untouched — then re-runs the corrected grounded
- * pass. Exists because v0.19.6 fixes a tag pass that was grounding itself in most of
- * the vocabulary, and `TAG_SPARSE_THRESHOLD = 2` means an Object left holding two of
- * its bad suggestions would never be reconsidered otherwise.
- */
-export const retagVault = () => invoke<RetagSummary>("retag_vault");
+/** One run's progress, counted from its jobs. `active: false` is the last run, ended. */
+export interface RetagProgress {
+  startedAt: number;
+  total: number;
+  done: number;
+  failed: number;
+  active: boolean;
+}
+
+export interface RetagCancelled {
+  removed: number;
+  done: number;
+}
+
+export const retagPreview = (scope: RetagScope) => invoke<RetagPreview>("retag_preview", { scope });
+
+/** Rejects with "generative model not installed". */
+export const startRetag = (scope: RetagScope) => invoke<RetagQueued>("start_retag", { scope });
+
+export const retagProgress = () => invoke<RetagProgress | null>("retag_progress");
+
+export const cancelRetag = () => invoke<RetagCancelled>("cancel_retag");
 
 // --- Trash (v0.8.5) ---
 
@@ -511,10 +542,17 @@ export interface VaultConfig {
   // plain fit. Default "readable" at 0.75.
   canvasOpenMode: CanvasOpenMode;
   canvasReadableZoom: number;
+  // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Default
+  // "both". The phone can change it too (`PUT /settings/transcription-mode`), which
+  // arrives here as `SETTINGS_CHANGED_EVENT`.
+  transcriptionMode: TranscriptionMode;
 }
 
 /** v0.30.7: see `VaultConfig.canvasOpenMode`. */
 export type CanvasOpenMode = "readable" | "all";
+
+/** v0.31.11: see `VaultConfig.transcriptionMode`. */
+export type { TranscriptionMode };
 
 export interface SettingsPatch {
   serverEnabled?: boolean;
@@ -536,9 +574,14 @@ export interface SettingsPatch {
   notifyJobFailures?: boolean; // v0.20.5
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
+  transcriptionMode?: TranscriptionMode; // v0.31.11, ADR-0050 — anything else is refused
 }
 
 export const getSettings = () => invoke<VaultConfig>("get_settings");
+
+/** v0.31.11: `config.json` was changed by something other than this screen (today:
+ *  the phone setting the transcription mode). Re-read `getSettings` on it. */
+export const SETTINGS_CHANGED_EVENT = "settings-changed";
 
 /** v0.30.2: whether the phone-sync listener is actually bound — `serverEnabled` is
  *  what was asked for, this is what happened. `error` is set while it keeps failing

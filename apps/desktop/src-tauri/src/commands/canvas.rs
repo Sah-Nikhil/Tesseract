@@ -69,19 +69,11 @@ pub(crate) fn free_spot_avoiding(
     blocked: &[(f64, f64, f64, f64)],
 ) -> (f64, f64) {
     let (step_x, step_y) = (SPAWN_CARD_W + SPAWN_GAP, SPAWN_CARD_H + SPAWN_GAP);
-    let free = |x: f64, y: f64| {
-        !occupied
-            .iter()
-            .any(|p| (p.0 - x).abs() < SPAWN_CARD_W && (p.1 - y).abs() < SPAWN_CARD_H)
-            && !blocked.iter().any(|(bx, by, bw, bh)| {
-                x < bx + bw && x + SPAWN_CARD_W > *bx && y < by + bh && y + SPAWN_CARD_H > *by
-            })
-    };
     for r in 0..=SPAWN_MAX_RING {
         for (dx, dy) in spawn_ring(r) {
             let x = desired.0 + dx as f64 * step_x;
             let y = desired.1 + dy as f64 * step_y;
-            if free(x, y) {
+            if spot_is_free((x, y), occupied, blocked) {
                 return (x, y);
             }
         }
@@ -158,14 +150,54 @@ pub(crate) fn spawn_anchor_of(
     (min_x, max_y + SPAWN_CARD_H)
 }
 
+/// v0.31.1: where the next unaimed arrival goes, given everything already there.
+///
+/// `spawn_anchor_of` alone put each arrival one row under the content, and the
+/// previous arrival *is* the bottom of the content, so one-at-a-time arrivals (every
+/// phone push, every Ctrl+N from the Notes screen) stacked into a column, each a row
+/// lower than the last and soon far out of frame. Now the lowest row of cards is
+/// filled first, left to right from the content's left edge, `GRID_COLS` wide — but
+/// only when that row sits clear below every box, so an arrival never lands among the
+/// boxes. A full row starts the next one directly under it. With no such row, the
+/// anchor rule stands.
+pub(crate) fn arrival_spot(cards: &[(f64, f64)], boxes: &[(f64, f64, f64, f64)]) -> (f64, f64) {
+    let lowest = cards.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
+    let box_bottom = boxes.iter().map(|b| b.1 + b.3).fold(f64::NEG_INFINITY, f64::max);
+    if lowest.is_finite() && lowest >= box_bottom {
+        let left = cards
+            .iter()
+            .map(|c| c.0)
+            .chain(boxes.iter().map(|b| b.0))
+            .fold(f64::INFINITY, f64::min);
+        for col in 0..GRID_COLS {
+            let x = left + col as f64 * config::CELL_W;
+            if spot_is_free((x, lowest), cards, boxes) {
+                return (x, lowest);
+            }
+        }
+        return free_spot_avoiding((left, lowest + config::CELL_H), cards, boxes);
+    }
+    free_spot_avoiding(spawn_anchor_of(cards, boxes), cards, boxes)
+}
+
+/// No card overlaps a card-sized rect at `p`, and no box covers it.
+fn spot_is_free(p: (f64, f64), occupied: &[(f64, f64)], blocked: &[(f64, f64, f64, f64)]) -> bool {
+    !occupied
+        .iter()
+        .any(|o| (o.0 - p.0).abs() < SPAWN_CARD_W && (o.1 - p.1).abs() < SPAWN_CARD_H)
+        && !blocked.iter().any(|(bx, by, bw, bh)| {
+            p.0 < bx + bw && p.0 + SPAWN_CARD_W > *bx && p.1 < by + bh && p.1 + SPAWN_CARD_H > *by
+        })
+}
+
 /// The spot one new card should take on `canvas_id`, with nothing to aim at.
-/// `spawn_anchor_of` picks the neighbourhood, `free_spot_avoiding` picks the slot.
+/// `arrival_spot` picks it (v0.31.1).
 pub(crate) fn next_spawn_spot_core(
     conn: &Connection,
     canvas_id: &str,
 ) -> rusqlite::Result<(f64, f64)> {
     let (cards, boxes) = canvas_occupancy(conn, canvas_id)?;
-    Ok(free_spot_avoiding(spawn_anchor_of(&cards, &boxes), &cards, &boxes))
+    Ok(arrival_spot(&cards, &boxes))
 }
 
 /// Idempotent: ensure an `inbox` canvas exists and every canvas-less Object is laid
@@ -213,19 +245,13 @@ pub(crate) fn ensure_inbox(conn: &Connection) -> rusqlite::Result<String> {
 
     // v0.20.4: the grid's origin is the spawn anchor, not the canvas's top-left corner.
     // The corner is only where the work is on day one — see that function for why a
-    // phone capture kept landing off-screen on any Vault older than that. Read once,
-    // before the loop: the anchor is a fresh row *under the content*, so re-reading
-    // it per row would walk it downward as this very batch fills that row in.
-    let (anchor_x, anchor_y) = spawn_anchor_of(&occupied, &blocked);
-
-    for (i, id) in ids.iter().enumerate() {
-        let col = (i as i64) % GRID_COLS;
-        let row = (i as i64) / GRID_COLS;
-        let desired = (
-            anchor_x + col as f64 * config::CELL_W,
-            anchor_y + row as f64 * config::CELL_H,
-        );
-        let (x, y) = free_spot_avoiding(desired, &occupied, &blocked);
+    // phone capture kept landing off-screen on any Vault older than that.
+    //
+    // v0.31.1: each card asks `arrival_spot`, which fills the bottom row before
+    // starting a new one. The anchor used to be read once per call so a batch formed a
+    // row, but the phone pushes one Object per call, so its captures formed a column.
+    for id in &ids {
+        let (x, y) = arrival_spot(&occupied, &blocked);
         occupied.push((x, y));
         conn.execute(
             "UPDATE objects SET canvas_id = ?1, canvas_x = ?2, canvas_y = ?3 WHERE id = ?4",
@@ -1775,6 +1801,25 @@ pub fn rename_custom_canvas(
     conn!(state, c => { rename_custom_canvas_core(c, &object_id, &name) })
 }
 
+/// v0.31.1: the live Custom Canvas Object that owns `canvas_id` — `None` for the Inbox
+/// (it has no host Object) or a trashed host. Ctrl+K uses it to open a note on the
+/// canvas it lives on instead of in the Notes editor.
+pub(crate) fn canvas_host_object_core(conn: &Connection, canvas_id: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT e.object_id FROM object_ext_canvas e JOIN objects o ON o.id = e.object_id \
+         WHERE e.canvas_id = ?1 AND o.deleted_at IS NULL",
+        [canvas_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn canvas_host_object(state: State<AppState>, canvas_id: String) -> Result<Option<String>, String> {
+    conn!(state, c => { canvas_host_object_core(c, &canvas_id) })
+}
+
 /// `?,?,?` placeholders for an `IN (...)` list — rusqlite has no array bind (nor
 /// does SQLite), same approach as `objects::tags_for_objects`.
 fn placeholders(n: usize) -> String {
@@ -2183,6 +2228,36 @@ mod tests {
             o.canvas_y.unwrap() > 600.0,
             "the capture landed at {:?}, back up at the corner",
             (o.canvas_x, o.canvas_y)
+        );
+    }
+
+    /// v0.31.1: arrivals that come one at a time (a phone push, a Ctrl+N from the Notes
+    /// screen) fill a row along the bottom instead of stacking into a column, each a
+    /// row lower than the last and soon out of frame.
+    #[test]
+    fn v0_31_1_one_at_a_time_arrivals_fill_a_row() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        make_box(&v.conn, &Uuid::now_v7().to_string(), 20.0, 100.0, 1068.0, 480.0);
+
+        let mut spots = Vec::new();
+        for i in 0..(GRID_COLS + 1) {
+            let id = make_object(&v.conn, "note", &format!("capture {i}"));
+            ensure_inbox(&v.conn).unwrap();
+            let o = fetch_one(&v.conn, &id).unwrap();
+            spots.push((o.canvas_x.unwrap(), o.canvas_y.unwrap()));
+        }
+        let row_y = spots[0].1;
+        assert!(row_y >= 580.0, "under the box, got {row_y}");
+        for (i, s) in spots.iter().take(GRID_COLS as usize).enumerate() {
+            assert_eq!(*s, (20.0 + i as f64 * config::CELL_W, row_y), "arrival {i}: {spots:?}");
+        }
+        // A full row starts the next one directly under it, back at the left edge.
+        assert_eq!(spots[GRID_COLS as usize], (20.0, row_y + config::CELL_H));
+        // And the desktop's own off-canvas create asks the same question.
+        assert_eq!(
+            next_spawn_spot_core(&v.conn, &inbox).unwrap(),
+            (20.0 + config::CELL_W, row_y + config::CELL_H)
         );
     }
 
@@ -2884,6 +2959,22 @@ mod tests {
         let card = create_custom_canvas_core(conn, name, parent_canvas_id, 0.0, 0.0).unwrap();
         let (canvas_id, _) = canvas_of_host(conn, &card.object.id).unwrap().unwrap();
         (card.object.id, canvas_id)
+    }
+
+    /// v0.31.1: Ctrl+K finds a canvas note's host Object from the note's `canvas_id`.
+    #[test]
+    fn v0_31_1_a_canvas_knows_its_host_object() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let card = create_custom_canvas_core(&v.conn, "Marathon", &inbox, 0.0, 0.0).unwrap();
+        let canvas: String = v
+            .conn
+            .query_row("SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1", [&card.object.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(canvas_host_object_core(&v.conn, &canvas).unwrap(), Some(card.object.id.clone()));
+        assert_eq!(canvas_host_object_core(&v.conn, &inbox).unwrap(), None, "the Inbox has no host");
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&card.object.id]).unwrap();
+        assert_eq!(canvas_host_object_core(&v.conn, &canvas).unwrap(), None, "a trashed host");
     }
 
     #[test]

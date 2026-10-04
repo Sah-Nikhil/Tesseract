@@ -226,12 +226,11 @@ const m10 = MIGRATIONS.find((m) => m[0] === 10)?.[1];
 const PIPELINE_COLUMNS = ['pipeline_error', 'pipeline_next_at', 'pipeline_started_at', 'pipeline_priority'];
 
 describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', () => {
-  it('v0_26 is registered at key 10, exactly once, and is now the highest', () => {
+  it('v0_26 is registered at key 10, exactly once', () => {
     expect(m10).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 10)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(10);
   });
 
   it('v0_26 adds exactly the four pipeline columns, each as its own statement', () => {
@@ -273,5 +272,95 @@ describe('v0_26 MIGRATION_10 (the transcription queue s bookkeeping columns)', (
       expect(OBJECT_COLUMNS).not.toContain(col);
     }
     expect(OBJECT_COLUMNS).toHaveLength(24);
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m11 = MIGRATIONS.find((m) => m[0] === 11)?.[1];
+
+describe('v0_31_1 MIGRATION_11 (one full re-pull)', () => {
+  it('v0_31_1 is registered at key 11, exactly once', () => {
+    expect(m11).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 11)).toHaveLength(1);
+    // "…and is now the highest" moved to the v0_31_10 block below.
+  });
+
+  it('v0_31_1 clears the pull cursor and nothing else', () => {
+    // The key `api/sync.ts` reads as CURSOR_KEY. Any other key, or a wider DELETE,
+    // would also wipe the last-sync status or the settings kept in sync_meta.
+    expect(m11).toEqual([`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`]);
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m12 = MIGRATIONS.find((m) => m[0] === 12)?.[1];
+
+describe('v0_31_10 MIGRATION_12 (who wrote the transcript)', () => {
+  it('v0_31_10 is registered at key 12, exactly once', () => {
+    expect(m12).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 12)).toHaveLength(1);
+    // "…and is now the highest" moved to the v0_31_17 block below.
+  });
+
+  it('v0_31_10 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
+    // A CHECK would make the reserved 'user' value, or any value a newer desktop
+    // sends, abort a pull; a NOT NULL would be rejected on a table with rows.
+    expect(m12).toEqual(['ALTER TABLE objects ADD COLUMN transcript_by TEXT']);
+  });
+
+  it('v0_31_10 stays out of MIGRATION_7 s pinned column list', () => {
+    expect(OBJECT_COLUMNS).not.toContain('transcript_by');
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note. What the index
+// finds is run against real SQLite in `scripts/lib/keyword-search-sql.test.ts`.
+const m13 = MIGRATIONS.find((m) => m[0] === 13)?.[1];
+const sql13 = (m13 ?? []).join('\n');
+
+describe('v0_31_17 MIGRATION_13 (a bookmark comment is searchable)', () => {
+  it('v0_31_17 is registered at key 13, exactly once', () => {
+    expect(m13).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys.filter((n) => n === 13)).toHaveLength(1);
+    // "…and is now the highest" moved to the v0_31_20 block below.
+  });
+
+  it('v0_31_17 only adds an index and its triggers: objects is not touched', () => {
+    expect(sql13).not.toMatch(/ALTER TABLE|DROP TABLE|CREATE TABLE/);
+    expect(sql13).not.toMatch(/ON objects/);
+    expect(sql13).toMatch(/AFTER INSERT ON object_ext_bookmark/);
+    expect(sql13).toMatch(/AFTER UPDATE ON object_ext_bookmark/);
+    expect(sql13).toMatch(/AFTER DELETE ON object_ext_bookmark/);
+  });
+});
+
+// Same no-destructuring/no-spread rule as above — see the header note.
+const m14 = MIGRATIONS.find((m) => m[0] === 14)?.[1];
+
+describe('v0_31_20 MIGRATION_14 (the mode a memo was captured under)', () => {
+  it('v0_31_20 is registered at key 14, exactly once, and is now the highest', () => {
+    expect(m14).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 14)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(14);
+  });
+
+  it('v0_31_20 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
+    // A CHECK would abort on a value a newer build writes; a NOT NULL would be rejected
+    // on a table with rows; a backfill would have to invent a mode for memos already
+    // captured, and NULL already reads as `both` where it is used.
+    expect(m14).toEqual(['ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT']);
+  });
+
+  it('v0_31_20 stays out of MIGRATION_7 s pinned column list', () => {
+    // MIGRATION_7 rebuilds `objects` and names its columns; a column added after it must
+    // not appear there, or a fresh database and an upgraded one disagree.
+    const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
+    expect(m7).not.toContain('transcription_mode_at_capture');
   });
 });

@@ -5,6 +5,8 @@ import type {
   ObjectType,
   Tag,
   TesseractObject,
+  TranscriptBy,
+  TranscriptionMode,
   TypeCount,
 } from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
@@ -13,15 +15,23 @@ import { groupTypeCounts } from './collectionCounts';
 import {
   APPLY_MOLD_SQL,
   DRAFT_SUPERSEDED,
+  QUEUE_SHARED_CAPTURE_SQL,
   SUPERSEDE_DRAFTS_SQL,
   SYNCED_TAG_NAMES_COL,
   parseSyncedTagNames,
 } from './pipelineSql';
+import { PENDING_ATTACHMENTS_SQL, PENDING_BREAKDOWN_SQL, PENDING_OBJECTS_SQL } from './pendingSql';
+import { CLEAR_COMMENT_SQL, COMMENT_CLEARED_COL, DROP_SENT_CLEAR_SQL, SET_COMMENT_SQL } from './bookmarkCommentSql';
+import { CLEAR_ATTACHMENT_PUSH_SQL, CLEAR_OBJECT_PUSH_SQL } from './pushSql';
+import { parseTranscriptionMode } from '../lib/transcription-mode';
 import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
-import { ftsMatchQuery, orderByIds } from './searchQuery';
+import { ftsMatchQuery, keywordSearchSql, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
 import type { DeletedCapture } from '../lib/stream-entries';
+import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
+import { desktopTranscriptTiming } from '../ai/pipelineTimings';
+import { recordTiming } from '../ai/timingLog';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -31,7 +41,9 @@ const OBJECT_COLS =
   // `pending_pipeline` beside it, and carried on every object read for the same
   // reason that one is — the Stream bubble has to say what went wrong, and a bubble
   // that knows a memo failed but not why is the state this phase exists to end.
-  'pipeline_error';
+  'pipeline_error, ' +
+  // v0.31.10 (ADR-0049): who wrote the transcript. Synced, unlike the column above.
+  'transcript_by';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -75,6 +87,8 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
     contentFormat: (row.content_format as 'tiptap' | 'markdown' | null) ?? 'tiptap',
     // v0.16.1: voice memos only; null everywhere else and on pre-migration rows.
     durationMs: (row.duration_ms as number) ?? null,
+    // v0.31.10 (ADR-0049): NULL on every row from before migration 12, which is final.
+    transcriptBy: (row.transcript_by as TranscriptBy | null) ?? null,
     // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
     // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
     // semantics — "this payload says nothing about the comment", never "there is none".
@@ -173,27 +187,22 @@ export async function listPurgedStreamCaptures(db: DB, limit = 200): Promise<Del
   }));
 }
 
-/** Everything still waiting to reach the desktop — object rows and attachment
- * binaries both count (the Stream header's "n pending" line). */
+/** Everything still waiting to reach the desktop (the Disconnect warning's count).
+ * v0.31.1: a photo or memo waiting with its file counts once (`db/pendingSql.ts`). */
 export async function countPendingPush(db: DB): Promise<number> {
-  const r = await db.execute(
-    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) + ' +
-      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS n',
-  );
+  const r = await db.execute(`SELECT (${PENDING_OBJECTS_SQL}) + (${PENDING_ATTACHMENTS_SQL}) AS n`);
   return (r.rows[0]?.n as number) ?? 0;
 }
 
 /** The same backlog `countPendingPush` sums, split by what is actually stuck
  *  (v0.19.3). A queued row and a queued binary fail for different reasons — a
  *  large attachment on a slow link looks identical to a broken connection unless
- *  the two are reported apart. */
+ *  the two are reported apart. v0.31.1: an Object whose file is still waiting is
+ *  counted as the file only (`db/pendingSql.ts`). */
 export async function countPendingBreakdown(
   db: DB,
 ): Promise<{ objects: number; attachments: number }> {
-  const r = await db.execute(
-    'SELECT (SELECT COUNT(*) FROM objects WHERE needs_push = 1) AS objects, ' +
-      '(SELECT COUNT(*) FROM attachments WHERE needs_push = 1) AS attachments',
-  );
+  const r = await db.execute(PENDING_BREAKDOWN_SQL);
   return {
     objects: (r.rows[0]?.objects as number) ?? 0,
     attachments: (r.rows[0]?.attachments as number) ?? 0,
@@ -221,11 +230,13 @@ export async function listObjectsByType(db: DB, type: ObjectType, limit = 500): 
  * includes `draftTags` — the push loop (api/sync.ts) reads it for a mobile_draft row. */
 export async function listPendingPush(
   db: DB,
-): Promise<Array<TesseractObject & { draftTags: string[] | null }>> {
+): Promise<Array<TesseractObject & { draftTags: string[] | null; commentCleared: boolean }>> {
+  // v0.31.17: `comment_cleared` is the marker `setBookmarkComment` leaves when the user
+  // empties a link's comment, so the push can send an explicit clear.
   const r = await db.execute(
-    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL} FROM objects WHERE needs_push = 1`,
+    `SELECT ${OBJECT_COLS}, ${BOOKMARK_COMMENT_COL}, ${COMMENT_CLEARED_COL} FROM objects WHERE needs_push = 1`,
   );
-  return r.rows.map(rowToObject);
+  return r.rows.map((row) => ({ ...rowToObject(row), commentCleared: row.comment_cleared === 1 }));
 }
 
 /**
@@ -252,25 +263,39 @@ export async function createCapture(
     // v0.16.1: recorded length, voice memos only. Unlike wavPath/pendingPipeline
     // above this one IS pushed (it's a real cross-platform field, not local state).
     durationMs?: number;
+    // v0.31: when the capture was made, if not now. A share spooled while the app was
+    // closed drains later, and the Stream orders by `created_at`, so it takes the
+    // moment it was shared. `modified_at` stays now: it is the sync's clock.
+    createdAt?: number;
+    // v0.31.11 (ADR-0050): a voice memo captured in `desktop` mode. The phone queues no
+    // pipeline stage for it and the push tells the desktop to transcribe it
+    // (`captureTranscription` in `lib/transcription-mode.ts` decides).
+    transcriptBy?: 'desktop_pending';
+    // v0.31.20 (ADR-0050): the transcription mode in force when this memo was captured, so
+    // the transcribe step decides from it and not from the setting as it stands by then.
+    // Mobile-local: never pushed.
+    transcriptionModeAtCapture?: TranscriptionMode;
   },
 ): Promise<void> {
   const now = nowMs();
   const contentText = flattenTiptap(input.content);
   await db.execute(
-    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms) ` +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
+    `INSERT INTO objects (id, type, title, content, source, created_at, modified_at, needs_push, content_text, wav_path, pending_pipeline, duration_ms, transcript_by, transcription_mode_at_capture) ` +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
     [
       input.id,
       input.type,
       input.title,
       input.content,
       'capture_stream',
-      now,
+      input.createdAt ?? now,
       now,
       contentText,
       input.wavPath ?? null,
       input.pendingPipeline ?? null,
       input.durationMs ?? null,
+      input.transcriptBy ?? null,
+      input.transcriptionModeAtCapture ?? null,
     ],
   );
   if (input.comment) {
@@ -294,13 +319,12 @@ export async function setBookmarkComment(
 ): Promise<void> {
   const trimmed = comment?.trim();
   if (trimmed) {
-    await db.execute(
-      'INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?) ' +
-        'ON CONFLICT(object_id) DO UPDATE SET comment = excluded.comment',
-      [id, trimmed],
-    );
+    await db.execute(SET_COMMENT_SQL, [id, trimmed]);
   } else {
-    await db.execute('DELETE FROM object_ext_bookmark WHERE object_id = ?', [id]);
+    // v0.31.17: a NULL row, not no row, until the clear is pushed: it is how the push
+    // tells "the user emptied this" (send `comment: ''`) from "never had one" (send
+    // nothing). `clearNeedsPush` drops it once sent; reads see NULL either way.
+    await db.execute(CLEAR_COMMENT_SQL, [id]);
   }
   await db.execute('UPDATE objects SET modified_at = ?, needs_push = 1 WHERE id = ?', [nowMs(), id]);
 }
@@ -338,15 +362,22 @@ export async function patchLocalObject(
  * come from `fetch_one`, not the enriched pull) leaves them `undefined`, which is
  * a plain "nothing to reconcile" no-op here, not an error — never treat `undefined`
  * as "the object now has zero tags."
+ *
+ * v0.31.1: returns true when the row's Collection wasn't on the phone, so its
+ * membership was dropped (see below). The pull uses that to fetch the row again once
+ * the Collection is here (`api/sync.ts`, `REPULL_KEY`).
  */
 export async function upsertFromServer(
   db: DB,
   obj: TesseractObject,
   knownTagIds?: ReadonlySet<string>,
-): Promise<void> {
-  const existing = await db.execute('SELECT needs_push FROM objects WHERE id = ?', [obj.id]);
-  if (existing.rows[0] && existing.rows[0].needs_push === 1) {
-    return;
+): Promise<boolean> {
+  const existing = await db.execute('SELECT needs_push, transcript_by, content_text FROM objects WHERE id = ?', [
+    obj.id,
+  ]);
+  const local = existing.rows[0];
+  if (local && local.needs_push === 1) {
+    return false;
   }
   const contentText = flattenTiptap(obj.content);
 
@@ -359,9 +390,21 @@ export async function upsertFromServer(
   // design so the cursor can always advance (see the tag note below); a page-wide
   // transaction would roll back 499 good rows for one bad one and hand back the
   // wedge this granularity exists to prevent.
+  let dropped = false;
   await db.transaction(async (tx) => {
-    await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
+    dropped = await upsertFromServerInTx(tx, obj, contentText, knownTagIds);
   });
+
+  // v0.31.10 (ADR-0049): the desktop's full-window transcript has just replaced this
+  // phone's short-window draft. Quietly, but Diagnostics says how many words it
+  // changed, so how often a draft was wrong stays measurable. After the commit, so a
+  // rolled-back write records nothing; best-effort, like every timing record.
+  if (local && desktopFinalisesDraft(local.transcript_by as TranscriptBy | null, obj.transcriptBy)) {
+    recordTiming(
+      desktopTranscriptTiming(obj.id, wordsChanged((local.content_text as string) ?? null, contentText), nowMs()),
+    );
+  }
+  return dropped;
 }
 
 async function upsertFromServerInTx(
@@ -369,18 +412,24 @@ async function upsertFromServerInTx(
   obj: TesseractObject,
   contentText: string | null,
   knownTagIds?: ReadonlySet<string>,
-): Promise<void> {
+): Promise<boolean> {
   // v0.15 Part A: defensive against a same-pull-page race — Part A's reorder runs
   // `replaceCollections` before any object pull, so the referenced collection
   // should already exist locally; if it's still somehow absent, null the FK
-  // column instead of letting op-sqlite's FK constraint abort the whole sync (the
-  // next cycle repairs it once the collection genuinely lands). See
+  // column instead of letting op-sqlite's FK constraint abort the whole sync. See
   // docs/records/KNOWN_ISSUES.md §v0.15 — this was the mobile FK crash's root cause.
+  //
+  // v0.31.1: "the next cycle repairs it" was not true. The next cycle only re-sends
+  // rows past the cursor, so an Object that isn't edited again stayed Unfiled for
+  // good: a freshly paired phone's folders held only what the desktop had touched
+  // since the pairing. The caller now re-pulls from here (`api/sync.ts`).
   let primaryCollectionId = obj.primaryCollectionId;
+  let dropped = false;
   if (primaryCollectionId != null) {
     const coll = await tx.execute('SELECT 1 FROM collections WHERE id = ?', [primaryCollectionId]);
     if (coll.rows.length === 0) {
       primaryCollectionId = null;
+      dropped = true;
     }
   }
 
@@ -399,8 +448,8 @@ async function upsertFromServerInTx(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
-        ai_enriched_by, needs_push, content_text, content_format, duration_ms
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -408,10 +457,17 @@ async function upsertFromServerInTx(
       'pinned=excluded.pinned, list_pinned=excluded.list_pinned, canvas_id=excluded.canvas_id, ' +
       'canvas_x=excluded.canvas_x, canvas_y=excluded.canvas_y, deleted_at=excluded.deleted_at, ' +
       'ai_enriched_by=excluded.ai_enriched_by, needs_push=0, content_text=excluded.content_text, ' +
-      // COALESCE, not a plain overwrite: the phone is the only writer of
-      // `duration_ms`, so a pull that predates the desktop having it (or any row
-      // the desktop hasn't been told about) must not blank the local value.
-      'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms)',
+      // COALESCE, not a plain overwrite: a pull that predates the desktop having
+      // `duration_ms` (or any row the desktop hasn't been told about) must not blank
+      // the local value. v0.31.12: the phone is no longer its only writer. A shared
+      // voice note captured in `desktop` mode has none here (no `decode` step), the
+      // desktop fills it from its own decode (`fill_missing_duration`), and this is
+      // where it arrives. The desktop never replaces a length the phone pushed.
+      'content_format=excluded.content_format, duration_ms=COALESCE(excluded.duration_ms, objects.duration_ms), ' +
+      // v0.31.10 (ADR-0049): COALESCE for the same reason. An older desktop never
+      // sends `transcriptBy`, and by the contract no desktop replaces a draft with
+      // NULL, so a missing value keeps the local one (a draft stays labelled).
+      'transcript_by=COALESCE(excluded.transcript_by, objects.transcript_by)',
     [
       obj.id,
       obj.type,
@@ -434,6 +490,7 @@ async function upsertFromServerInTx(
       contentText,
       obj.contentFormat,
       obj.durationMs ?? null,
+      obj.transcriptBy ?? null,
     ],
   );
 
@@ -459,11 +516,18 @@ async function upsertFromServerInTx(
   if (obj.tags !== undefined) {
     await tx.execute('DELETE FROM object_tags WHERE object_id = ?', [obj.id]);
     for (const tag of obj.tags) {
+      // v0.31.1: a skipped link is a dropped one too — re-pulled like a membership.
       if (knownTagIds !== undefined) {
-        if (!knownTagIds.has(tag.id)) continue;
+        if (!knownTagIds.has(tag.id)) {
+          dropped = true;
+          continue;
+        }
       } else {
         const known = await tx.execute('SELECT 1 FROM tags WHERE id = ?', [tag.id]);
-        if (known.rows.length === 0) continue;
+        if (known.rows.length === 0) {
+          dropped = true;
+          continue;
+        }
       }
       await tx.execute('INSERT OR IGNORE INTO object_tags (object_id, tag_id) VALUES (?, ?)', [obj.id, tag.id]);
     }
@@ -497,6 +561,7 @@ async function upsertFromServerInTx(
       [obj.id, obj.extContact.email, obj.extContact.phone, obj.extContact.handle],
     );
   }
+  return dropped;
 }
 
 /**
@@ -546,9 +611,17 @@ const PIPELINE_ORDER = 'ORDER BY COALESCE(pipeline_priority, created_at) ASC, cr
 export async function listPendingPipeline(
   db: DB,
   now: number = nowMs(),
-): Promise<Array<{ id: string; stage: string; wavPath: string | null }>> {
+): Promise<
+  {
+    id: string;
+    stage: string;
+    wavPath: string | null;
+    durationMs: number | null;
+    modeAtCapture: TranscriptionMode;
+  }[]
+> {
   const r = await db.execute(
-    `SELECT id, pending_pipeline, wav_path FROM objects WHERE pending_pipeline IS NOT NULL ` +
+    `SELECT id, pending_pipeline, wav_path, duration_ms, transcription_mode_at_capture FROM objects WHERE pending_pipeline IS NOT NULL ` +
       `AND pending_pipeline NOT LIKE '%:failed' AND deleted_at IS NULL ` +
       // v0.30.6: a draft the desktop has already titled is not work.
       `AND NOT ${DRAFT_SUPERSEDED} ` +
@@ -559,6 +632,11 @@ export async function listPendingPipeline(
     id: row.id as string,
     stage: row.pending_pipeline as string,
     wavPath: (row.wav_path as string) ?? null,
+    // v0.31.1: sizes the step's deadline (`stepDeadlineMs`).
+    durationMs: (row.duration_ms as number) ?? null,
+    // v0.31.20 (ADR-0050): the mode when the memo was captured, not the mode now. NULL
+    // (a row from before the column) reads as `both`, the safe direction.
+    modeAtCapture: parseTranscriptionMode(row.transcription_mode_at_capture),
   }));
 }
 
@@ -713,19 +791,46 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
 
 /** D3 step 1 (transcribe): write the transcript (already Tiptap-wrapped by the
  * caller, matching v0.11's plain-text capture shim), clear the transient
- * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'. */
-export async function applyTranscript(db: DB, id: string, contentJson: string): Promise<void> {
+ * `wav_path` (the file itself is deleted by the pipeline runner), advance to 'mold'.
+ *
+ * v0.31.10 (ADR-0049): and who wrote it — `'mobile_draft'` for a short-window
+ * transcript the desktop will replace, NULL for a final one. v0.31.11: the caller
+ * decides with `transcriptByAfterPhone`, which also asks the transcription mode. */
+export async function applyTranscript(
+  db: DB,
+  id: string,
+  contentJson: string,
+  transcriptBy: 'mobile_draft' | null,
+): Promise<void> {
   const contentText = flattenTiptap(contentJson);
   await db.execute(
-    `UPDATE objects SET content = ?, content_text = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
+    `UPDATE objects SET content = ?, content_text = ?, transcript_by = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
       // v0.26 (ADR-0030 Part 2, ADR-0041): success is the ONLY thing that clears
       // the reason. Nothing else in this file writes NULL to `pipeline_error` —
       // not the retry, not the bulk retry — so a memo that finally transcribes is
       // the only way the message goes away.
       'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
       'WHERE id = ?',
-    [contentJson, contentText, id],
+    [contentJson, contentText, transcriptBy, id],
   );
+}
+
+/** v0.31 step 0 (decode, shared audio only): the shared file is now a 16 kHz WAV at
+ * `wavPath`, the input `transcribe` expects, so the row moves on to it. The length is
+ * known only now, because the sending app never says it; like a recorded memo's it is
+ * pushed. Success clears the reason, as every step's success does. */
+export async function applyDecodedAudio(db: DB, id: string, wavPath: string, durationMs: number): Promise<void> {
+  await db.execute(
+    "UPDATE objects SET wav_path = ?, duration_ms = ?, pending_pipeline = 'transcribe', needs_push = 1, " +
+      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL WHERE id = ?',
+    [wavPath, Math.round(durationMs), id],
+  );
+}
+
+/** v0.31: puts a shared voice note in the pipeline queue once its audio is attached
+ * (`QUEUE_SHARED_CAPTURE_SQL` says why not before). */
+export async function queueSharedCapture(db: DB, id: string, stage: string): Promise<void> {
+  await db.execute(QUEUE_SHARED_CAPTURE_SQL, [stage, id]);
 }
 
 /** D3 step 2 (mold, D4): draft title/summary/tags, `ai_enriched_by='mobile_draft'`,
@@ -776,8 +881,15 @@ export async function getContentText(db: DB, id: string): Promise<string> {
 }
 
 /** After a successful `POST`/`PATCH`, clear the push flag for that row. */
-export async function clearNeedsPush(db: DB, id: string): Promise<void> {
-  await db.execute('UPDATE objects SET needs_push = 0 WHERE id = ?', [id]);
+/** v0.31.19: `modifiedAt` is the version that was pushed, not the row's version now. An
+ *  edit made while the push was out leaves the flag set, so the next run sends it
+ *  (`db/pushSql.ts`). */
+export async function clearNeedsPush(db: DB, id: string, modifiedAt: number): Promise<void> {
+  await db.execute(CLEAR_OBJECT_PUSH_SQL, [id, modifiedAt]);
+  // v0.31.17: a sent comment clear needs no marker any more (`setBookmarkComment`).
+  // Unconditional: if an edit landed mid-push, it either set a comment (not NULL, kept)
+  // or cleared it again, which the desktop already has from this push.
+  await db.execute(DROP_SENT_CLEAR_SQL, [id]);
 }
 
 /** v0.20.1 (ADR-0027): copy what a Deletion Marker needs out of the local `objects`
@@ -913,8 +1025,16 @@ export async function listPendingAttachmentPush(db: DB) {
   return r.rows.map(rowToAttachment);
 }
 
-export async function clearAttachmentNeedsPush(db: DB, id: string, serverPath: string): Promise<void> {
-  await db.execute('UPDATE attachments SET needs_push = 0, file_path = ? WHERE id = ?', [serverPath, id]);
+/** v0.31.19: `pathAsRead` is the `file_path` the run saw before it uploaded. A Vault
+ *  switch in the meantime has sent it back to `local_path`, so this clear misses and the
+ *  file goes to the new Vault instead (`db/pushSql.ts`). */
+export async function clearAttachmentNeedsPush(
+  db: DB,
+  id: string,
+  serverPath: string,
+  pathAsRead: string,
+): Promise<void> {
+  await db.execute(CLEAR_ATTACHMENT_PUSH_SQL, [serverPath, id, pathAsRead]);
 }
 
 export async function listAttachmentsForObject(db: DB, objectId: string) {
@@ -1162,11 +1282,8 @@ export async function searchObjects(db: DB, query: string, limit = 100): Promise
   // desktop's FTS, which refuses prefixes on body text.
   const sanitized = ftsMatchQuery(query);
   if (!sanitized) return [];
-  const r = await db.execute(
-    `SELECT ${OBJECT_COLS_QUALIFIED} FROM fts_objects f JOIN objects o ON o.rowid = f.rowid ` +
-      'WHERE fts_objects MATCH ? AND o.deleted_at IS NULL ORDER BY bm25(fts_objects) LIMIT ?',
-    [sanitized, limit],
-  );
+  // v0.31.17: and a Bookmark's comment (`keywordSearchSql`, migration 13).
+  const r = await db.execute(keywordSearchSql(OBJECT_COLS_QUALIFIED), [sanitized, sanitized, limit]);
   return r.rows.map(rowToObject);
 }
 

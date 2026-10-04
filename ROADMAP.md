@@ -2004,7 +2004,12 @@ right answer was always first, with the whole vault stapled underneath it.
 ### Exit criteria
 - [x] **Sweep `TESSERACT_SEARCH_MAX_DISTANCE`** and record the vault — done above.
   Re-run if the Vault's character changes, and **read titles, not numbers**
-- [ ] **Decide the space question — downgraded, not closed.** Search compares in **raw**
+- [x] **Decide the space question — downgraded, not closed.** *Decided 2026-09-29 (v0.31.1):
+  raw space stays. Re-swept on two Vaults (192 and 63 embedded Objects, 24 queries with
+  titles read): real matches still sit well clear (0.18–0.49 for the right answers), and the
+  one thing the narrow gap broke — gibberish reaching near-empty bookmarks at 0.41 — is
+  handled by comparing against an empty query (`NULL_QUERY_MARGIN`), not by centring.*
+  Search compares in **raw**
   vector space; `mean_center` is never called here. The sweep shows raw space *does*
   separate on this Vault: 0.29–0.45 for real matches against a 0.488 noise floor is a
   usable gap, so the prefixes (`QUERY_PREFIX`/`DOC_PREFIX`) are doing their job and this
@@ -2394,9 +2399,11 @@ height.
   `nominal_card_h` and therefore agreed with it. Re-pointed at v0.19.1's image budget it
   fails with *"an image card (285px from y=221) must fit inside a box 495 tall"*; with
   the CSS-derived bound it passes. That check was run, not assumed
-- [ ] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
+- [x] **Not seen in the app.** A box only re-lays out on a membership change or a Sync
   pass, so existing boxes keep their too-short height until something touches them.
-  See `docs/records/user_test.md` § v0.24.7 — the check is the screenshot that started this
+  See `docs/records/user_test.md` § v0.24.7 — the check is the screenshot that started this.
+  *Seen 2026-09-28 on the TesseractTest desktop (`user_test.md` run log, v0.24.9 / v0.24.7):
+  every box contains its cards: PASS.*
 
 ---
 
@@ -2577,9 +2584,12 @@ the reason it looked intermittent is that only portrait sources hit the cap.
   member translation fails **5** of them; the 3 that still pass are the negative
   controls (a resize carries nothing, a Custom Canvas child is untouched, a
   Collection with no box is not counted), which is what they should do
-- [ ] **Nothing seen in the app.** Everything here is judged by watching a box move.
+- [x] **Nothing seen in the app.** Everything here is judged by watching a box move.
   See `docs/records/user_test.md` § v0.24.9 — and note the first step is the one that finally
-  settles v0.24.7 as well
+  settles v0.24.7 as well. *Seen 2026-09-28 on the TesseractTest desktop: the box menu,
+  flipping near the bottom, Tidy up, Lock/Unlock with Sync leaving a locked box alone, a box
+  drag carrying its cards: PASS. The one FAIL (Ctrl+Z after a box move left the frame behind)
+  was fixed and re-checked in v0.31.1.*
 
 ---
 
@@ -4820,24 +4830,904 @@ absolute one, a relative one. Hardcoding `src-tauri/target` again turns two red.
 1013** (480 cargo / **226 bun** / 307 jest). `local-release.ps1` parses and keeps its BOM;
 it was not run.
 
-## v0.31 — Share to Tesseract (planned 2026-09-28, mobile)
+## v0.31 — Share to Tesseract (2026-09-28, mobile)
 
-**Nothing here is built.** Planned in `docs/plans/v0.31-share-to-tesseract.md`; decision in
+**Built and run on the phone, paired** (a test build over ADB, unpaired first, then paired to
+a test desktop; see "On the phone" and "Paired run" below). Plan:
+`docs/plans/v0.31-share-to-tesseract.md`; decision:
 ADR-0048. Android only; iOS stays parked, but the spool format is what a Share Extension will
 write to.
 
 Tesseract appears in Android's share sheet. A native sheet (no React Native) slides up over the
 source app with a preview, a comment for links, Save and Cancel. Links, text, images, PDFs,
 videos and audio each become an existing Object Type. By default a headless task sends the item
-to the desktop in seconds; a Settings toggle switches to "wait until I open Tesseract".
+to the desktop in seconds; Settings → "Shared from other apps" switches to "Next open".
 
-- [ ] Spike: headless JS on RN 0.85 bridgeless with expo-router's entry (stop and report if it fails)
-- [ ] `modules/share-intent/` with `ShareActivity` and the `SEND` / `SEND_MULTIPLE` filters in its own manifest
-- [ ] The sheet: preview, link comment, Save / Cancel / Open in Tesseract, dark mode, Switzer
-- [ ] `gen-tokens.ts` writes the sheet's `tokens.xml` (light + night); `tokens:check` covers them
-- [ ] Spool at `share-inbox/<uuid>/`, bytes copied while the URI grant is live, 200 MB cap
-- [ ] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id
-- [ ] Pipeline `decode` stage for shared audio (MediaCodec → 16 kHz mono WAV); WhatsApp `.opus` transcribes
-- [ ] Headless drain-and-sync task; Settings row, default "Send right away"
-- [ ] `tesseract://share/<id>` route for Open in Tesseract
-- [ ] `mobile_test.md` § v0.31 worked through on the phone
+- [x] Spike: headless JS on RN 0.85 bridgeless with expo-router's entry. **It works** (on the
+      phone, 2026-09-28): with the app killed, Save started React Native with no Activity and
+      the JS task began 1.6 s later; with the process alive, 37 ms later. It found one real bug
+      (below).
+- [x] **Found on the phone and fixed: the task never ended.** JS finished in 32 ms, but the
+      service and its `PARTIAL_WAKE_LOCK` stayed for minutes: RN 0.85 Android registers no
+      `HeadlessJsTaskSupport` module, so JS's `notifyTaskFinished` reaches nothing, and Android
+      froze the process 9 s later, before React Native's 60 s timeout could run. The task now
+      calls `finishShareTask()` in a `finally`, which ends the task on the service's own
+      context and stops the service (`ShareDrainTaskService.finishFromJs`). A `scripts/lib`
+      test pins the call. **Checked on the phone** (rebuilt test APK, 14:40): cold, the task
+      finished and the service stopped 2 ms after the JS ended; warm, 19 ms; `dumpsys power`
+      showed no `HeadlessJsTaskService` wake lock and no `ShareDrainTaskService` afterwards.
+- [x] `modules/share-intent/` with `ShareActivity` and the `SEND` / `SEND_MULTIPLE` filters in
+      its own manifest (merged into the app's with no config plugin; checked on Windows)
+- [x] The sheet (`ShareActivity.kt`, `ShareItem.kt`): preview rows with photo thumbnails, a
+      comment field for links, Save / Cancel / Open in Tesseract, scrim, slide in/out, dark mode,
+      Switzer from the app's own font files, padding for the nav bar and the keyboard
+- [x] `gen-tokens.ts` writes `res/values{,-night}/tesseract_tokens.xml`; `tokens:check` covers
+      them; `androidColor` puts alpha first, as Android reads it
+- [x] Spool at `share-inbox/<uuid>/`, bytes copied while the URI grant is live, 200 MB cap
+      (refused in the sheet, never spooled)
+- [x] `lib/share-classify.ts` and `lib/share-drain.ts`, idempotent on the object id;
+      `createCapture` takes `createdAt`, so a share is dated when it was shared
+- [x] Pipeline `decode` stage for shared audio (`AudioDecoder.kt`, MediaCodec → 16 kHz mono
+      WAV) and `applyDecodedAudio`; every step label asks `needsWhisper`. A WhatsApp-style
+      `.opus`, an `.m4a`, an `.mp3` and a 3-minute `.m4a` all decoded and transcribed word
+      for word on the phone (paired run).
+- [x] Headless drain-and-sync task (`ShareDrainTaskService`, `lib/share-task.ts`, new
+      `index.ts` entry); Settings row, default "Right away"; every sync trigger drains first
+- [x] `tesseract://share/<id>` route: drains, then the Stream (the plan said the detail route;
+      changed, see KNOWN_ISSUES § v0.31)
+- [x] The Stream labels a PDF or video capture ("PDF" / "Video" above the file name)
+- [x] `mobile_test.md` § v0.31 worked through on the phone (all but one line: a single photo's
+      "Copying…" state was never caught on screen)
+
+**On the phone** (2026-09-28, Nothing Phone (3a) Pro, Android 16; test build
+`com.v3sper.tesseract.test`, unpaired, driven over ADB with the phone otherwise idle):
+
+- Tesseract is offered for `text/plain`, `image/*`, `application/pdf`, `video/*`, `audio/*`,
+  `application/ogg` and multi-item images and videos; not for `.zip`, `.docx` or multi-item text
+  (`cmd package query-activities`).
+- A link shared cold drew its sheet over X in ~180 ms from process start (94 ms to `onCreate`,
+  84 ms to the first frame); warm, 30–65 ms. Dark, Switzer, cream Save on the warm button, scrim
+  over the app beneath. With the note field focused the sheet sat above the keyboard.
+- Save → headless task → `drain: 1 saved`, cold and warm; the sync then stopped at "not
+  paired", as it must on an unpaired build.
+- A real photo shared from Google Photos (the chooser, not `am start`): file name, 323 KB and a
+  thumbnail the right way up; Save drained it with its attachment; focus went straight back to
+  Photos.
+- "Open in Tesseract" saved without starting the task, opened the app, and the share route
+  drained it (`drain: 1 saved`). The app then showed pairing, as unpaired.
+- Opening the app right after a background run launched normally (no stuck splash).
+- An unreadable URI (`am start` cannot grant MediaStore) showed "Couldn't read this file." in
+  red with Save disabled; Cancel closed the sheet.
+- **Not checked:** anything that needs pairing or Whisper (reaching the desktop, "Next open",
+  the Stream bubbles, a voice note's decode and transcript), multi-item shares, a PDF or video,
+  the 200 MB refusal, light mode and Recents.
+
+**Tests: 23 new jest** (`share-classify.test.ts` 19, plus two `decode` cases each in
+`pipelineStage.test.ts` and `memo-bubble.test.ts`), **11 new bun** (`android-tokens.test.ts`,
+`share-manifest.test.ts`). Breaking the capture date, the path check, the comment order,
+`needsWhisper`, `androidColor`'s alpha move, the manifest (a `*/*`) and the task's finish call
+each turned tests red. **Suite: 1047** (480 cargo / 237 bun / 330 jest), all passing. Typecheck and lint clean (mobile
+lint's 13 warnings are older). The module's Kotlin compiles, and Metro bundles the new entry,
+on Windows; the APK itself only builds in WSL.
+
+**Also:** mobile jest now resolves `@babel/runtime` for `packages/shared` code
+(`moduleDirectories`), because `share-classify.ts` is the first tested file that imports the
+shared package's runtime code rather than its types.
+
+**Paired run** (2026-09-28, later the same day): the same test app paired to a TesseractTest
+desktop (a copy of the real Vault, new identity, port 7415), Whisper and Qwen3 on the phone.
+Everything in `mobile_test.md` § v0.31 passed, most of it through real apps (Chrome's Share,
+the system Files app's multi-select), after four fixes, each re-checked on a rebuilt APK:
+
+- [x] **A Chrome share became a "Photo" of the page's thumbnail.** Chrome sends the URL as
+      text plus a `ClipData` thumbnail; `ShareItem.parse` fell back to ClipData whenever there
+      was no `EXTRA_STREAM`. ClipData now counts only when there is no text.
+- [x] **With the desktop off, the headless task held its wake lock for minutes** (frozen
+      mid-sync). The task now waits for its sync at most 6 s (`withDeadline`,
+      `SHARE_SYNC_DEADLINE_MS`), then ends; the share syncs next time. Seen after: task end at
+      6031 ms, no wake lock.
+- [x] **A black strip behind the gesture bar.** `navigationBarColor` alone did nothing; the
+      legacy `Theme.Translucent` parent never set `windowDrawsSystemBarBackgrounds`. The theme
+      and `ShareActivity` now set it; the sheet colour reaches the bottom edge in both themes.
+- [x] **A shared voice note could fail for good as "no longer on this device"** when "Open in
+      Tesseract" started the pipeline while the drain was between inserting the capture and
+      its attachment. The drain now creates the capture unqueued and queues it last
+      (`QUEUE_SHARED_CAPTURE_SQL`). Four notes shared the same way afterwards all queued.
+
+Also seen: 890 ms from Save (app killed) to the desktop; three photos, a PDF, a video, the
+200 MB refusal, light mode, Recents, Next open (dated at share time), Open in Tesseract, and a
+launch mid-task all as specified. A 3-minute memo takes about 8–9 minutes to transcribe on
+this phone and kept going with the app swiped away. **Tests added: 8** (`deadline.test.ts` 4,
+`share-manifest.test.ts` +1, `scripts/lib/share-drain-queue.test.ts` 3), each proven red.
+**Suite: 1055** (480 cargo / 241 bun / 334 jest), all passing; typecheck and lint clean.
+The same run worked through most of the older desktop and phone checklists; results are
+dated run logs at the end of `user_test.md` and `mobile_test.md`, and the bugs found are in
+`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
+
+## v0.31.1 — Fixes from the 2026-09-28 test run (2026-09-29, desktop + mobile)
+
+**Built; checked live on both apps.** The bugs the v0.31 paired run found in older
+phases (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases"), fixed. No plan file: each is a
+fix to an existing phase, recorded there and here. Desktop fixes were checked on a rebuilt
+TesseractTest desktop over its debug port (`user_test.md` § v0.31.1), the phone fixes on a
+test APK over ADB (`mobile_test.md` § v0.31.1: 6 of 7 lines; a fresh pairing needs a camera).
+
+Rust core:
+
+- [x] **A title can be cleared.** `ObjectPatch.title` is a double option (`models.rs`), so
+      `null` clears it and a missing field leaves it; the phone's `PATCH` body too. Checked
+      through the real IPC call.
+- [x] **Jobs on a trashed Object don't count.** `LIVE_JOB_SQL` (`jobs/mod.rs`) keeps them out
+      of the pending and failed counts, the queue summary and the failed list, and "Retry
+      failed" skips them.
+- [x] **A manual "Fetch preview" that worked closes the failed automatic job**
+      (`jobs::settle_jobs`).
+- [x] **YouTube previews.** The page is read up to `</head>`, capped at 2 MB (`MAX_HTML`); the
+      title sat at byte 708,858. Checked: a youtu.be link got its real title.
+- [x] **Search history holds one row per query**, case-insensitive, newest first; the list
+      also collapses older repeats.
+- [x] **"*phone rings*" is not speech.** `ai::transcribe::is_speech` fails a memo whose
+      transcript is only `*…*`, `[…]` or `(…)` with "no speech found"; mirrored on the phone.
+- [x] **One pending "Tag from Collection" card per Collection**: the card for the current set
+      replaces the older pending ones. Checked: 3, 3 and 2 cards became 1 each after a scan.
+- [x] **"Phone sync off" reaches a connected phone.** `server::stop_guard` answers every request
+      on a stopped server's kept-alive connection with 503 + `Connection: close`
+      (`SERVER_GENERATION`). Tested with a real socket and keep-alive client; not re-checked
+      with the phone.
+- [x] **A wikilink's name is part of the note's search text** (`jobs::collect_text`). Checked:
+      the probe note now reads "…links to Hypercube - Wikipedia and done.".
+- [x] **"Retry failed" survives a job that failed twice** (`jobs::retry_failed`): the older
+      failed duplicates are dropped before the move back to `pending`. Before, the move broke
+      the pending-unique index and rolled back, so nothing was retried and each launch added
+      a failed row (76 for 16 jobs). Found on 2026-09-29; the next launch collapsed them.
+- [x] **Quitting stops the model servers** (`lib.rs::shutdown_model_servers` on
+      `RunEvent::Exit`). Nothing handled that event, and `process::exit` skips
+      `kill_on_drop`, so a loaded model outlived "Quit Tesseract" until the next launch's
+      sweep. Found and checked with the real tray menu on 2026-09-29.
+- [x] **Unaimed arrivals fill a row** (`commands::canvas::arrival_spot`): the lowest row of
+      cards, left to right, when it sits clear below every box; `GRID_COLS` wide, then a new
+      row under it. Before, each one-at-a-time arrival landed a row lower (a column). Checked:
+      three Ctrl+N notes from the Notes screen landed side by side.
+
+Desktop UI:
+
+- [x] `titleFor` is one function (`lib/objectTitle.ts`) instead of six copies; a Bookmark shows
+      `title ?? aiTitle ?? URL`, an untitled memo is "Voice memo" everywhere, and the Inspector
+      header falls back to it instead of "Untitled". A test fails on a second copy.
+- [x] Search: arriving with a query doesn't open Recent searches over the results; ✕ returns to
+      "Search the Vault"; a late reply can't land after ✕ or a newer search.
+- [x] The Bookmark dialog puts `https://` in front of a bare domain and refuses what can't be a
+      web page (`bookmarkUrl` in `packages/shared/src/link-capture.ts`, inline error in
+      `TextPromptDialog`'s new `validate`).
+- [x] An error boundary (`components/ErrorBoundary.tsx`) around the screen area, keyed by the
+      route so the rail still works, and one around the whole app. Checked by forcing it.
+- [x] Undoing a box move puts the frame back (`CanvasSurface`'s new `setBoxBounds`).
+- [x] The titlebar follows the app's theme: `setTheme` with the *resolved* theme on every
+      change, re-sent on the window's next focus (a theme set while the window is hidden
+      doesn't repaint the bar). Needs `core:window:allow-set-theme`.
+- [x] The rail marks the open screen with `aria-current="page"`.
+- [x] A pairing code on screen goes away when the device limit is reached.
+- [x] **The Inbox opens on content, not on the gap** (`lib/canvasView.ts`): when the readable
+      floor stops the fit short, it centres on the window-sized part of the content that shows
+      the most of it. Checked: 23 cards and 3 boxes in view on the test Vault, where it used to
+      open on empty canvas.
+- [x] **A theme switch is instant.** Buttons (`transition-all`) faded between the two themes'
+      colours for 150 ms while text flipped at once, and a screenshot caught them looking
+      disabled; the run's "grey buttons on AI models" note was that, not a steady state.
+      `lib/theme.ts` sets `.theme-switching` (no transitions) for the frame the theme flips.
+      Checked: 40 ms after Dark or System, the buttons already have their final colours.
+- [x] **No greyed-out Apply beside an untouched setting.** Maximum devices, Port, Snapshots to
+      keep and the import tag keys showed a disabled Apply at half opacity, and their saved
+      value only as grey placeholder text, so each row looked switched off. The field now
+      holds the saved value and `ApplyButton` (`components/settings-ui.tsx`) stays hidden,
+      keeping its space, until `draftChanged` (`lib/settingsDraft.ts`) sees a new value.
+- [x] **Folders → Tags lists a tag's members again.** `list_tag_members` joined `object_tags`,
+      whose own `source` column made the bare `COLS` ambiguous, so every tag read "Nothing
+      here." Now an `EXISTS` (`list_tag_members_core`). Checked: #hackerhut lists its 15.
+- [x] **＋ Box lands clear of other boxes and cards** (`freeBoxSpot` in `lib/spawn.ts`); it used
+      to go to the view centre, inside App Ideas' frame, and a card dropped in it was filed
+      into App Ideas. Checked: a new box overlapped none of 13 boxes and 135 cards.
+- [x] **`[[` searches titles with spaces** (`allowSpaces` on the wikilink Suggestion). Checked:
+      "[[Wiki t" lists "Wiki target renamed 0929".
+- [x] **A nested canvas's toolbar stays clickable**: when the breadcrumb would reach the centred
+      toolbar, the toolbar drops a row. Checked at 1100 px, two levels deep.
+- [x] The drawing editor's back button says "Back" (it returns to wherever it was opened from).
+- [x] **Sync reaches new phone memos.** The tag pass capped its candidates at 40 with no order,
+      so the same first 40 rows (mostly Objects the model declines to tag) filled every Sync
+      and new memos stayed `mobile_draft` with their draft tags. Now drafts first, then newest
+      (`TAG_CANDIDATE_ORDER_LIMIT`). Checked: one Sync flipped 8 test-phone memos to `desktop`.
+- [x] **Ctrl+K opens a canvas note on its canvas**, centred and flashed, with the breadcrumb
+      (`canvas_host_object`, the canvas route's `focusId`). Checked: "carb load" → Marathon.
+- [x] **Retyping a wikilink's link keeps one link**: the retyped edge becomes hand-set and a chip
+      adds an edge only where none exists. Checked: Related to → Part of, edit, still one.
+- [x] **"Rebuild AI tags" stays "Rebuilding…"** after leaving Settings (`lib/retagRun.ts`).
+- [x] A Folders list that fails to load says so, with Try again (was "Nothing here.").
+- [x] **Little-used tags fold away.** Tags on 3 Objects or fewer sit under a "Less used ›"
+      header below the rest, like t3code's "Recents" (`lib/tagGroups.ts`); open or shut is
+      remembered. Not while searching. Checked: 54 tags → 18 plus "Less used 36", opens to
+      all 54, stays open across a reload.
+- [x] **An untitled Object has one name on both apps** (`UNTITLED_LABEL` in
+      `packages/shared/src/untitled.ts`): "New note", "Voice memo", "PDF", "Image"… The phone
+      said "(note)", its raw type in brackets; the desktop said "image"/"pdf" for most types.
+      Also the Inspector's relationship rows and wikilink chips, which said "Untitled".
+
+Mobile (checked on the test phone, 2026-09-29):
+
+- [x] **Folder membership lost on a first sync is re-pulled.** On the test phone every folder
+      held only what the desktop had touched since the pairing (the desktop's watermarks
+      matched the phone's counts exactly): a pulled row whose Collection wasn't on the phone
+      yet was stored Unfiled and never sent again. `upsertFromServer` now reports a dropped
+      Collection or tag link, the pull remembers that page's start (`tesseract.repullFrom`,
+      `lib/pull-cursor.ts`) and starts there next time. `MIGRATION_11` clears the cursor once so
+      affected phones re-pull the Vault. No schema or API change.
+- [x] Theme "System" is `Appearance.setColorScheme('unspecified')`; the one-shot flag that
+      swallowed the next dark-mode change is gone.
+- [x] A failed model download says the connection dropped (`ai/downloadError.ts`) instead of
+      Expo's native rejection text.
+- [x] Diagnostics' "<think> LEAKED" fires only for a think block with something in it
+      (`leakedThinking`).
+- [x] The phone's transcription step fails an annotation-only transcript (`ai/speech.ts`).
+
+Mobile, from the 2026-09-29 phone run (in code and unit-tested; not yet on a phone):
+
+- [x] **Every queue step has a deadline** (`stepDeadlineMs`/`withDeadline`, `ai/pipelineStage.ts`):
+      drafting 20 min, Whisper 10 min + 4× the audio (an hour if unknown), capped at 100 min.
+      A step that hits it fails with a reason and ends the drain, which stops the service. The
+      test phone held the "Transcribing" notification and wake lock 80+ min over a Whisper
+      promise that never settled; the cause of the lost promise is not proven.
+- [x] **"Waiting to upload" counts a photo or memo once** (`db/pendingSql.ts`): two notes and a
+      photo read "3 items · 2 notes · 1 file" on the sheet, and the desktop's popover sums to 3.
+- [x] Recorder errors are toasts (`lib/toast.ts`); the mic message no longer sits in the composer.
+- [x] The sync dot takes its own tap: the dots' facing slop is 3 dp each (`SLOP_TOWARD_QUEUE`).
+- [x] Offline, a sync run walks the transports once, not once per item (`lib/reachability.ts`).
+- [x] A retrying row keeps its reason and names its attempt (`lib/queue-row-state.ts`).
+- [x] A memo recorded mid-drain relabels the notification's "N more queued".
+- [x] The Timeline pages past 100 (`nextTimelineCursor`, `useInfiniteQuery`).
+- [x] A new pairing syncs at once (`justPaired`), so a re-pair doesn't show the old "Sync failed".
+- [x] audio-studio's recording service is stopped after a recording that had no notification
+      (`stopRecordingService` in `modules/pipeline-service`).
+- [x] A memo bubble's player loads its file on the first Play, not on mount (24 prepared players
+      were alive in one process on the test phone).
+- [x] Android's Back closes an open sheet instead of leaving the screen or the app (`Sheet`).
+- [x] The Timeline's date filter resets on leaving the tab (the tab screen stays mounted).
+- [x] **A desktop title is no longer replaced by the phone's draft** (desktop, `apply_title_summary`):
+      a voice memo the desktop titles before the phone drafts is marked `'desktop'` and its
+      `synced_at` bumped, so the upsert keeps it and the phone pulls it and stops drafting.
+
+Desktop, second round (checked on the test desktop, 2026-09-29):
+
+- [x] **"Download recommended" counts the engines and Stop ends the batch** (`lib/modelDownloads.ts`):
+      "Download recommended (up to 1.2 GB)"; "Stop all" and a row's own Stop both stopped the
+      batch before the model started; a stopped download no longer counts as running.
+- [x] **Search needs a query that means something** (`NULL_QUERY_MARGIN`): the vector half is kept
+      only when its best result is 0.065 nearer the query than an empty query is (first set at 0.08, which lost loose paraphrases like "Funding to study abroad"; lowered the same day). Swept on the
+      test Vault and a copy of the real one; gibberish now gets "No matches", real queries as before.
+- [x] **Bookmarks are embedded by their name, not their URL** (`embed_input_for`): the page title in
+      `ai_title` counts when the user hasn't renamed it. That was why Sync boxed "Goal Setting and
+      Discipline" with "Power Rangers"; `DBSCAN_EPS` re-checked on the real Vault and kept at 0.70.
+- [x] **Launch at login observed, short of a reboot:** the registered `--minimized` command shows no
+      window, the server answers, a second launch shows the first, a Task Manager disable reads
+      off, and switching off removes the Run value.
+- [x] Three latent "two copies must agree" risks guarded by tests: the pull's watermark index (by
+      query plan), the spawn spiral's constants (TS vs Rust), the Insights digest's value.
+- [x] **A bookmark that is only its URL gets no AI tags** (`TAG_CANDIDATE_FROM_WHERE`; checked on the
+      rebuilt test desktop, `user_test.md` § v0.31.1): no name of
+      the user's, no page title from the preview and no comment means it is not a tag candidate,
+      so the model is never asked to tag a bare URL (an empty 404 page got five tags). The tag
+      model now also reads a bookmark's comment (`TAG_CANDIDATE_BODY`).
+
+Docs: `apps/desktop/CLAUDE.md` (the fit's centring, the pills rule: the sync pill's glyph pulses
+by design), `apps/desktop/src-tauri/CLAUDE.md` (`arrival_spot`), `IMPLEMENTATION_PLAN.md`
+(the re-pull and `MIGRATION_11`), `user_test.md` (§ v0.8.5's purge step needs the daily job
+cleared; § v0.30.8's Delete-key step doesn't apply).
+
+**Left open, on purpose:** Sync's `DBSCAN_EPS` and search's distance ceiling need a re-tune on
+real data (v0.19.6 / v0.24.3); the ~55 s floor per transcription; AI output quality on thin
+input.
+
+**Tests: 83 new** (32 cargo, 27 bun, 24 jest), each proven red by breaking the code it covers.
+**Suite: 1138** (512 cargo / 268 bun / 358 jest), all passing; typecheck, lint and clippy clean.
+
+## v0.31.2 — The phone's Whisper encodes only what a short memo needs (2026-09-29, mobile)
+
+**Built; not yet on a phone.** Whisper encodes a full 30-second window however short the
+memo, so a 3-second memo cost the phone ~55 s of CPU, about as much as a 30-second one.
+whisper.cpp's `audio_ctx` shrinks the window, but no whisper.rn release passes it to Whisper.
+The problem, the measurements and the rule: `docs/research/WHISPER_WINDOW_RESEARCH.md`. No plan
+file: a bounded fix, decided with the user in the session and recorded here.
+
+- [x] **whisper.rn 0.6.0 → 0.7.4**, pinned exactly (the patch is per version). Same
+      `initWhisper` / `transcribe` / `release`, same Android build (compiled from source), still
+      `wsp_`-prefixed ggml beside llama.rn. It also fixes whisper.rn#333: 0.6.0 pointed
+      `params.language` at a string that no longer existed by the time the task ran, so
+      `language: 'en'` was read from freed memory.
+- [x] **`patches/whisper.rn@0.7.4.patch`** (root `package.json` `patchedDependencies`, the only
+      place bun reads it): Whisper's `createTranscribeConfig` reads `audioCtx`, plus the
+      option type. `.gitattributes` keeps `patches/*.patch` LF.
+- [x] **The window follows the memo's length** (`ai/whisperWindow.ts`): the WAV header gives the
+      length exactly (`wavDurationSeconds`: the `data` chunk over the `fmt ` byte rate); up to
+      9 s uses 512 (10.24 s of window), up to 14 s uses 768 (15.36 s), anything longer or
+      unreadable the full window. Fixed sizes, because "length × 50 + padding" repeated or
+      garbled sentences in testing.
+- [x] **A segment that repeats the one before it is dropped** (`dropRepeatedSegments`), the one
+      failure shape a short window showed; the transcript is rebuilt only when one was dropped.
+- [x] Settings → Pipeline timings names the window and any dropped repeats ("10s window ·
+      1 repeat dropped"), so before/after records can be told apart.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.2, 2026-09-30): short memos transcribe word for
+      word in about a quarter of the time; long memos unchanged. *5 s memo: 14.9 s of compute
+      on the 10 s window against 46.3 s on the full one; 11 s memo kept its last words on the
+      15 s window. One box fails: the 10 s window can loop on a short clip and the repeat
+      filter only drops neighbours (KNOWN_ISSUES § "2026-09-30 phone run").*
+- [x] **Long memos: the last, partly empty window on its own — measured, not built.** On the
+      user's real memos it saved 1.5% net and made 2 of 5 slower (a head cut mid-speech took two
+      windows; words garbled at the cut; a 0.3 s tail invented "thank you").
+- [x] **The repeat guard also drops the whole transcript said again** as one extra segment,
+      the shape the one real-memo repeat had.
+- [ ] **Proposed, not built: cut long memos at real pauses into pieces of ≤ 29.5 s.** Whisper
+      advances only 15–24 s per 30 s window on real speech (a 90 s memo costs 6 windows);
+      pause-aligned pieces were ~1.5× faster on 4 of 5 real memos. See the research note.
+
+**Tests: 17 new** (15 jest, 2 bun: `scripts/lib/whisper-patch.test.ts` keeps the patch registered
+for the pinned version), each proven red by breaking the rule it covers.
+**Suite: 1155** (512 cargo / 270 bun / 373 jest), all passing. The phone app's typecheck needs
+whisper.rn 0.7.4 installed (the build script runs it); against 0.6.0 it fails on `audioCtx`.
+
+## v0.31.3 — A bookmark is tagged from what its page said (2026-09-30, desktop)
+
+**Built; unit-tested, live check next.** Plan: `docs/plans/v0.31.3-bookmark-page-details.md`
+(approved by the user 2026-09-29). v0.31.1's "URL-only bookmarks get no AI tags" floor stays; this
+fixes the three weaknesses the user's "is this the best way?" exposed: tagging depended on whether
+the preview had finished when Sync was pressed, a comment was read by the tag model but not
+embedded, and a page title is thin evidence.
+
+- [x] **A bookmark waits for its preview.** While link previews are on, a bookmark whose
+      `fetch_link_preview` job is pending or running is not a tag candidate
+      (`TAG_CANDIDATE_FROM_WHERE`, a third bound flag). With previews off it is judged on what it has.
+- [x] **The page's description is kept** (`og:description` → `twitter:description` →
+      `<meta name="description">`, capped at 600 chars) in `object_ext_bookmark.page_description`
+      (migration 0019). A refresh that finds none keeps it, like the thumbnail.
+- [x] **Embedded, searchable and tagged with the description and comment.** `embed_input_for`
+      appends both when present (byte-identical input otherwise, so no mass re-embed at launch);
+      saving or clearing a comment re-embeds; `TAG_CANDIDATE_BODY` adds the description, then the
+      comment.
+- [x] **An error page is a failed preview, not a name** (`error_page_title`: a leading 4xx/5xx or
+      a first segment like "Page Not Found", "Access denied", "Just a moment…"); the job fails
+      naming the title.
+- [x] **The row rule:** a row lives while a comment or a description does; "has a comment" is
+      `comment IS NOT NULL`; the batched reader skips description-only rows, so the canvas and the
+      phone's pull are unchanged. `object_ext_bookmark` is now in `IMPLEMENTATION_PLAN.md`'s schema
+      (it never was).
+- [x] **Checked on the test desktop** (`user_test.md` § v0.31.3, 2026-09-30): descriptions stored
+      and searchable, the error page failed naming its title, a comment re-embedded a dead link and
+      made it a candidate. Not reproducible live: a preview still pending when the tag pass runs
+      (unit-tested). The tags the model then picked were mostly unrelated (1 of 5 fit on the talk
+      page): v0.31.4's problem, not this phase's.
+
+Out, noted in the plan: back-filling descriptions for bookmarks saved before this (it re-sends
+every saved URL; ask first), showing the description on the card, sending it to the phone.
+
+**Tests: 7 new** (cargo), each proven red by breaking the rule it covers.
+**Suite: 1162** (519 cargo / 270 bun / 373 jest), all passing.
+
+## v0.31.7 — Three small search fixes (2026-09-30, desktop + mobile)
+
+**Built; desktop checked live, phone not yet.** Plan: `docs/plans/v0.31.7-search-small-fixes.md`
+(approved by the user 2026-09-30; built before v0.31.4–v0.31.6, whose numbers stay reserved for
+their plans).
+
+- [x] **A word matches as a prefix in the desktop's keyword half** (`sanitize_fts_query`): `"meet"*`,
+      for words whose last run of letters/digits is 3+ long (so `c++` isn't `c*`). Also changes
+      Ctrl+K. Checked: "meet" → the 2 notes the phone's keyword mode finds (was 0).
+- [x] **A sentence matches whole tags only** (`tag_search_sentence`): with two or more words, a
+      tag matches when every word of the tag starts with a query word; stopwords and one-letter
+      words don't count. One word stays a prefix search (`app` → `app ideas`). Checked: "mobile app
+      tags and folders" → 5 results, no study PDFs (was 19, PDFs at ranks 3–8). Differs from the
+      plan's "stopwords + 3-letter minimum": that alone left `app` → `app ideas`, which is what put
+      the PDFs there.
+- [x] **The phone says "No matches" only after the search for the current text finished**
+      (`searchEmptyState`); while pending, Semantic shows the desktop spinner and Keyword nothing.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.7, 2026-09-30): no "No matches"
+      frame before results in either mode (screen recording at 10 fps), a real miss still says
+      so, Semantic "meet" = Keyword "meet".
+
+Gibberish still finds nothing and "funding to study abroad" still finds the DAAD note (checked).
+
+**Tests: 6 new** (2 cargo, 4 jest), each proven red by breaking the rule it covers.
+**Suite: 1168** (521 cargo / 270 bun / 377 jest), all passing.
+
+## v0.31.8 — An offline sync fails fast, once (2026-09-30, mobile)
+
+**Built; jest-tested; phone not yet.** Plan: `docs/plans/v0.31.8-offline-sync-fails-fast.md`
+(routes A, B, D and E chosen by the user 2026-09-30, after the phone run found v0.31.1's offline
+fix still took ~150 s and listed four failures).
+
+- [x] **A. Every request has a limit** (`requestTimeoutMs`): 10 s by default, 30 s for an Object
+      page and the tombstone list, none for file transfers and the command channel. A timeout
+      reads "no answer from the desktop within 10 s".
+- [x] **B. The cached address is checked at the start of each run** (`checkCachedRoute`, 3 s
+      `/health`), so a run never starts by waiting on an address that died.
+- [x] **D. "Desktop unreachable" ends the run** (`DesktopUnreachableError`): one line in Last
+      error; unpushed rows go out on the next run; no failure report sent to a desktop that
+      isn't there.
+- [x] **E. The desktop coming back starts a sync** (`onDesktopReachableAgain`): usually within
+      the command channel's 15 s reconnect, instead of up to 60 s.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.8, 2026-09-30 evening): offline fails in
+      ~12 s with one error (was ~150 s and four); ~10 s with the desktop quit; back online it
+      syncs by itself in 16–19 s; a 51 s memo and shared clips still upload. Not run: a large
+      video and a first full pull.
+
+**Tests: 5 new** (jest), each proven red by breaking the helper it covers.
+**Suite: 1173** (521 cargo / 270 bun / 382 jest), all passing (cargo not re-run: no Rust
+change).
+## v0.31.9 — One memo player for the whole app (2026-09-30, mobile)
+
+**Built; jest-tested; phone not yet.** Plan: `docs/plans/v0.31.9-one-memo-player.md` (design
+chosen by the user 2026-09-30 after the phone run found 32 idle ExoPlayers and 33 media sessions
+on a Stream where nothing had played).
+
+- [x] **One player for every memo control** (`components/ui/memo-player.ts`): created on the first
+      touch of Play, never released; bubbles and the memo screen read its state per memo id.
+- [x] **Warm-up on finger-down**: `onPressIn` loads the memo when nothing is playing, so most of
+      the start happens before the finger lifts.
+- [x] **Going back to a paused memo resumes it**; at most 3 paused memos keep their place
+      (`KEPT_POSITIONS_MAX`), a finished one replays from the start.
+- [x] **Replay from the end awaits the seek** before playing; **a recording pauses playback**.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.9, 2026-09-30 evening): 0 players and 0
+      media sessions before any Play (34 and 33 before), 1 after; resume and the cap of three;
+      one memo at a time, playing on through scrolling and into the memo screen; Play faster
+      (~115–130 ms against ~165 ms); scrolling no jankier (0.86% against 1.19% janky frames).
+
+**Tests: 6 new** (jest), each proven red by breaking the rule it covers.
+**Suite: 1179** (521 cargo / 270 bun / 388 jest), all passing (cargo not re-run: no Rust change).
+## v0.31.10 — The desktop finalises a short memo's transcript (2026-09-30, desktop + mobile)
+
+**Built; tested; not yet on a phone.** Plan:
+`docs/plans/v0.31.10-desktop-finalises-short-transcripts.md`; decision:
+[ADR-0049](docs/adr/0049-the-phone-drafts-the-desktop-finalises.md) (amends ADR-0043). Chosen by
+the user 2026-09-30 after the phone run and a 70-clip measurement found the 10 s window bad on 7
+of 57 short clips and the full window on none, with no phone-only fix that kept the speed.
+
+- [x] **`transcript_by`** on both apps (desktop migration 0020, phone migration 12) and on the
+      push and pull: `'mobile_draft'`, `'desktop'`, `'user'` (reserved), or NULL.
+- [x] **The phone marks a short-window transcript as a draft** (`isDraftWindow`), recorded memos
+      and shared voice notes alike, and shows a small "Draft" label in the Stream and on the
+      memo screen until the desktop's arrives.
+- [x] **The any-earlier repeat filter**: `dropRepeatedSegments` also drops a 2+ word segment
+      that repeats any earlier one (the 2026-09-30 "Short chair test." echo).
+- [x] **The desktop transcribes a draft memo once its audio arrives** (`queue_desktop_transcript`,
+      from the push and from `PUT /attachments`), writes `transcript_by = 'desktop'`
+      (`write_desktop_transcript`: `modified_at` past the phone's clock when the words changed,
+      `synced_at` when they didn't; never over `'user'`).
+- [x] **A later draft push never brings the draft back** (the upsert's `KEEP_TRANSCRIPT` guard,
+      outside the LWW `WHERE`), and the phone stores the desktop's kept row from the push reply.
+- [x] **Title, tags and embedding wait for the desktop's transcript**, and run from the draft if
+      the desktop can't transcribe (no audio slot, the engine not starting, a failure):
+      `finish_transcribe_job`.
+- [x] **Diagnostics records how many words the desktop changed** ("desktop transcript · 3 words
+      changed" / "· unchanged").
+- [x] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.10, 2026-09-30 evening): a draft at +11 s with its label, the desktop's transcript
+      and title by +57 s, "desktop transcript · 2 words changed" in Diagnostics; the echo clip's
+      draft is clean; a 51 s memo is not a draft; desktop off then on. "The draft never comes
+      back" was checked with a scripted phone only.
+
+**Tests: 33 new** (9 cargo, 24 jest), each proven red by breaking the code it covers.
+**Suite: 1212** (530 cargo / 270 bun / 412 jest), all passing.
+## v0.31.11 — Who transcribes a phone memo is a setting (2026-09-30, desktop + mobile)
+
+**Built; tested; the desktop's setting seen in the browser mock; not yet on a phone or in the
+app.** Plan: `docs/plans/v0.31.11-transcription-mode.md`; decision:
+[ADR-0050](docs/adr/0050-who-transcribes-a-phone-memo-is-a-setting.md) (three setups asked for by
+the user 2026-09-30; amends ADR-0043).
+
+- [x] **`transcriptionMode`** in `config.json` (`both` default, `phone`, `desktop`; unknown reads
+      as `both`), on `GET /health`, and settable by the phone: `PUT /settings/transcription-mode`
+      (204 / 400), which emits `settings-changed` so an open Settings pane follows.
+- [x] **Desktop Settings → AI models → Voice memos**: "Phone memos are transcribed by", a Select
+      with a hint that follows the value.
+- [x] **Phone Settings → Voice memo models**: "Transcribed by" Phone / Both / Desktop; a change
+      made offline applies at once, stays pending and is sent at the next contact, where it wins
+      (`reconcile`); otherwise the phone adopts the desktop's value from `/health`.
+- [x] **`desktop` mode**: the phone runs no transcribe, decode or title step, marks the memo
+      `transcript_by = 'desktop_pending'`, drops the WAV (unless it is the only audio), and the
+      bubble reads "Waiting for the desktop to transcribe"; the desktop transcribes it once its
+      audio arrives (`queue_desktop_transcript`).
+- [x] **`phone` mode**: the phone's transcript is final, short window included (no draft mark, no
+      "Draft" label, no desktop job).
+- [x] **`both`**: v0.31.10, unchanged.
+- [x] **Checked on the phone and the test desktop** (`mobile_test.md` / `user_test.md` §
+      v0.31.11, 2026-09-30 evening), including `scripts/api-smoke.ps1`'s four new steps against a
+      running desktop: phone → desktop in 0.5 s and into an open Settings pane, desktop → phone in
+      36 s; all three modes with recorded and shared memos; a change made offline; a memo keeping
+      its own decision.
+
+**Tests: 54 new** (12 cargo, 3 bun, 39 jest), each proven red by breaking the code it covers.
+**Suite: 1266** (542 cargo / 273 bun / 451 jest), all passing.
+## v0.31.12 — Fixes from the 2026-09-30 evening run (2026-09-30, mobile + desktop)
+
+**Built; tested; not yet on a phone.** Plan: `docs/plans/v0.31.12-evening-run-fixes.md`. The
+evening run of v0.31.8–11 found five things; the user asked for the Rename sheet by name.
+
+- [x] **The Rename sheet rises with the keyboard** (`Sheet`'s `keyboardAware`, `adjustPan`;
+      Back hides the keyboard first). Only the Rename sheet holds a text field.
+- [x] **Diagnostics reports a memo's real length** (`audioSecondsOf`: the WAV's length, not
+      Whisper's last timestamp).
+- [x] **A shared voice note gets its length in Desktop mode**: the desktop writes the decoded
+      length over a NULL `duration_ms` (`fill_missing_duration`, `synced_at`), the pull takes it.
+- [x] **The mic-permission toast fits two lines** ("Allow the microphone in Settings → Apps to
+      record."), and a test caps fixed toasts at 70 characters.
+- [x] **An attachment is sent and fetched from disk, never through memory**
+      (`uploadAttachment` / `downloadAttachment`, expo-file-system's `File.upload` and
+      `File.downloadFileAsync`). A 150 MB shared video failed every sync with
+      `OutOfMemoryError`; files from roughly 90 MB up to the 200 MB share limit could never be
+      sent. The desktop's route accepts 210 MiB.
+- [x] **An orphaned recording is recovered** (added after the first phone run, from a
+      screenshot of the real app: "Recording is already in progress" and a mic that never
+      records again): a mic tap or the recorder mounting checks audio-studio's native status;
+      an orphan is stopped and saved as a memo if it holds ≥ 1 s, with a toast, then the new
+      recording starts (`lib/recorder-recovery.ts`).
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.12, 2026-09-30 22:34–22:58, APK from
+      commit 1a589e1): Rename above the keyboard and Back; "7s audio"; a Desktop-mode shared
+      note's length; the whole mic toast; the stuck 150 MB video, a 190 MB one, a photo and a
+      memo uploaded exactly; a download plays; a cut mid-upload recovers. Not yet: the orphaned
+      recording (needs the next APK), a revoked phone with an upload queued (needs a re-pair),
+      the other sheets.
+
+**Tests: 36 new** (2 cargo, 34 jest), each proven red by breaking the code it covers.
+**Suite: 1302** (544 cargo / 273 bun / 485 jest), all passing.
+## v0.31.13 — Attach files from the composer (2026-09-30, mobile)
+
+**Built; checked on a test phone 2026-10-01** (the Kotlin compiled in the WSL build). Plan:
+`docs/plans/v0.31.13-attach-files.md` (decided with the user the same evening).
+
+- [x] **The gallery button is "Attach"** (a paperclip): Android's file picker for images, PDFs,
+      videos and audio, several at once (`pickFiles`, `FilePick.kt`).
+- [x] **A pick is spooled like a share** (`SpoolCopy`, shared with `ShareActivity`) and drained
+      at once, so each file becomes the Object a share makes; audio is decoded and transcribed.
+- [x] **Skipped files are named in a toast** (over 200 MB, unsupported, failed); cancel does
+      nothing.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.13): all five boxes; the "unsupported"
+      refusal can't be reached from DocumentsUI, which greys such files out.
+
+**Tests: 16 new** (jest), each proven red by breaking the code it covers.
+**Suite: 1318** (544 cargo / 273 bun / 501 jest), all passing.
+
+## v0.31.14 — An offline sync can't hold the sync slot (2026-10-01, mobile)
+
+**Built; phone check pending** (needs a test APK). Plan: `docs/plans/v0.31.14-sync-cannot-hang.md`
+(asked for by the user after the 2026-10-01 run: "find out the issue and fix please (any adjacent
+bugs too)"). The 4-minute hang's cause is still unknown; this ends any such run and logs where.
+
+- [x] **A run with no progress for 90 s is abandoned** (outside file transfers): Last error says
+      "sync stopped: … (at <step>)", the slot frees, and the abandoned run writes neither the
+      cursor nor Last error (`lib/sync-watchdog.ts`, `api/sync.ts`).
+- [x] **Disconnect's Sync first waits at most 30 s.**
+- [x] **Every sync step, walk and failed request is logged to logcat** (`api/sync-trace.ts`,
+      `sync:` lines under `adb logcat -s TesseractShare`).
+- [x] **One walk at a time**: requests that arrive during a walk join it (`createSharedWalk`).
+- [x] **One `Zeroconf` for the app**, its scan guarded and its listener removed after each scan.
+- [x] **mDNS can scan**: `CHANGE_WIFI_MULTICAST_STATE` in the manifest and `app.config.ts`.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.14).
+
+**Tests: 10 new** (7 jest, 3 bun), each proven red by breaking the code it covers.
+**Suite: 1328** (544 cargo / 276 bun / 508 jest), all passing.
+
+## v0.31.15 — Disconnect warns about work in progress; another Vault asks first (2026-10-01, both apps)
+
+**Built; phone and desktop checks pending.** Plan: `docs/plans/v0.31.15-disconnect-warns-and-vault-switch.md`;
+ADR-0051. Asked for by the user the same day; decided in two AskUserQuestions.
+
+- [x] **The phone's Disconnect warns** while a sync, a transcription or a file download runs, and
+      its button reads "Disconnect anyway" (`lib/disconnect-guard.ts`).
+- [x] **The desktop's Disconnect warns** when the phone's last report says it is syncing (under
+      2 minutes old) or has items waiting (`lib/disconnect-warning.ts`); Wait / Disconnect anyway.
+- [x] **The phone records its notes' Vault** (`sync_meta` `tesseract.dataVaultId`) and adopts it
+      on the next sync if it never had one.
+- [x] **Pairing with another Vault asks first**, before the code is claimed: bring the unsent
+      captures, or start fresh, or cancel (`lib/vault-switch.ts`, `db/vaultSwitchSql.ts`).
+- [x] **Badges read 99+ past 99** (the user saw "508" on Insights): `formatBadgeCount` in
+      `packages/shared`, on the desktop's rail badge (the exact count is its tooltip) and the
+      phone's queue dot.
+- [x] **The Vault question's buttons sit side by side, centred** (the user's ask).
+- [x] **A download no longer blocks every Expo call** (a `signal` moves its copy off the shared
+      native thread; the likely cause of the 4-minute hang) and downloads run two at a time.
+- [x] **Checked on the phone** (`mobile_test.md` § v0.31.15) and the desktop (`user_test.md`
+      § v0.31.15), 2026-10-01/02: every box (Cancel re-asks at once while the QR is in view);
+      the download fix was checked on a fast link only.
+
+**Tests: 27 new** (9 jest, 18 bun) plus 3 Playwright specs, each proven red.
+**Suite: 1355** (544 cargo / 294 bun / 517 jest), all passing.
+
+## v0.31.16 — A note opened from somewhere has a Back (2026-10-02, desktop)
+
+**Built; checked in the browser mock, test desktop pending a rebuild.** Plan:
+`docs/plans/v0.31.16-back-from-a-note.md`. The v0.17 Back-nav box failed on the test desktop on
+2026-09-29 and 2026-10-02; the user asked for the fix.
+
+- [x] **Notes has a Back when something opened it** (a canvas, Folders, Search, the Timeline):
+      it pops the navigation stack. From the rail it has none.
+- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.16).
+
+**Tests: 2 Playwright specs** (`tests/visual/back.spec.ts`), the first proven red.
+**Suite: 1355** (544 cargo / 294 bun / 517 jest), unchanged.
+
+## v0.31.17 — Fixes from the 2026-10-02 check run (2026-10-03, both apps)
+
+**Built; phone and test desktop checks pending.** Plan:
+`docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`. The user asked for every issue the run
+found to be fixed; Claude and three subagents.
+
+- [x] **Desktop-written titles reach the phone**: a fetched link title, a photo's caption title
+      and a note's title bump `synced_at`.
+- [x] **A comment cleared on the phone stays cleared** (an empty `comment` on the push).
+- [x] **The note editor's toolbar sits above the keyboard**; the editor text is inset; caret and
+      handles follow `primary` (Android theme accent).
+- [x] **Selected text is readable** in every text field (`textSelectionColors`).
+- [x] **A memo's length is its m4a's** (`mvhd`), not the recorder's WAV count.
+- [x] **Timeline, Notes and Browse refresh** after each sync run and on tab focus.
+- [x] **Android Back in a Browse folder** returns to the grid.
+- [x] **Phone keyword search finds a bookmark's comment** (mobile migration 13).
+- [x] **A saved number sits flush right in Settings** (the user's report).
+- [ ] **Checked on a test phone** (`mobile_test.md` § v0.31.17) and the test desktop
+      (`user_test.md` § v0.31.17).
+
+**Tests: 57 new** (35 jest, 22 bun) plus 1 Playwright spec, each fix's test proven red.
+**Suite: 1412** (544 cargo / 316 bun / 552 jest), all passing.
+
+## v0.31.18 — AI tags that fit the Object (2026-10-03, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.4-tags-that-fit.md` (written as
+v0.31.4, a provisional number). On a copy of the real Vault a third of AI tags were unrelated.
+The user chose changes 1–4, a margin of 0.08, at most 3 AI tags, and to run Rebuild AI tags on
+the real Vault later by hand.
+
+- [x] **A picked tag must fit the Object** clearly better than its average tag
+      (`gate_existing_picks`, margin 0.08), wherever the model got the name.
+- [x] **At most 3 AI tags per Object** (`MAX_AI_TAGS_PER_OBJECT`), under the total of 5; prompt
+      and schema say 3.
+- [x] **A Collection's hint is the tags people chose**, and none under 3 members.
+- [x] **One tag however it's spelled** ("app ideas" finds `app-ideas`).
+- [x] **Rebuild AI tags re-tags the whole Vault** (`TagScope::Vault`); it re-tagged only 40
+      Objects and a second press stripped those again. Found by the test below.
+- [ ] **Checked on the test desktop**: tried 2026-10-03, criterion not met. Unrelated AI tags 38%
+      → 17% on 20 real-Vault Objects (target under 10%), 65% of related kept (target 80%); three
+      new issues (`KNOWN_ISSUES.md` § "2026-10-03 tag test").
+- [ ] Later: tag from what was written (with v0.31.5), a minimum input (only if short notes stay
+      noisy), Rebuild AI tags on the real Vault (the user).
+
+**Tests: 5 new** (cargo), each proven red. **Suite after merging PR 33: 1458** (557 cargo / 331
+bun / 570 jest).
+
+## v0.31.19 — Five fixes from the v0.31 branch review (2026-10-01, both apps)
+
+**Built; no phone or desktop check yet.** Plan: `docs/plans/v0.31.19-review-fixes.md`. A review of
+the branch returned four P1 and two P2 findings plus three smaller ones; five are fixed here, two
+are the user's decisions (one is v0.31.20, one is open), and two were argued down in the plan.
+No schema or API change.
+
+- [x] **A stale run can't mark an unsent edit as synced**: the clear names the version that was
+      pushed (`db/pushSql.ts`, `WHERE id = ? AND modified_at = ?`), so an edit made while the push
+      was out keeps its flag and goes out next run.
+- [x] **The pull writes its repair point before its cursor** (`commitPullPoint` in
+      `lib/pull-cursor.ts`), so a death between the two statements re-pulls a superset instead of
+      losing a page's dropped Collection and tag links for good.
+- [x] **One lock for every config read-modify-write** (`mutate_config` in `vault.rs`): the
+      Settings screen and the phone's `PUT /settings/transcription-mode` can no longer revert each
+      other's fields. The patch's application is the testable `apply_settings_patch`.
+- [x] **`config.json` and the Vault pointer are written atomically** (temp file, flush, rename):
+      a torn config reads as "no vault", which means FirstRun and a new `vaultId`.
+- [x] **A route check refreshes the route's facts** (`afterRouteCheck` in `lib/reachability.ts`):
+      the desktop's cleartext-fallback switch now reaches the phone mid-session, so D6 can refuse
+      a semantic search before the query leaves instead of trusting a flag from session start.
+- [x] **A multi-file share is capped** by count and by bytes (`ShareItem.MAX_ITEMS`,
+      `MAX_TOTAL_BYTES`, `capBatch`), with the overflow explained in the sheet rather than dropped.
+- [x] **The batch cap is enforced in bytes actually read** (`SpoolCopy`'s `budgetLeft`), because
+      a provider may declare no size, **and the Attach button is capped the same way** — an
+      uncapped `FilePick` was the way round every cap on the sheet.
+- [x] **A file's push clear names the path it read** (`CLEAR_ATTACHMENT_PUSH_SQL`), and a Vault
+      switch sends `file_path` back to `local_path`: an upload in flight across the switch can no
+      longer clear the flag the switch set and leave the file on the old Vault only.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.19) and the desktop (`user_test.md`
+      § v0.31.19).
+
+**Tests: 22 new** (4 cargo, 11 bun, 7 jest), each proven red by breaking the code it covers.
+
+## v0.31.21 — The desktop streams an attachment upload to disk (2026-10-03, desktop)
+
+**Built; no check yet.** Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`. Closes the
+v0.10 §7 revisit item, which v0.31.13's Attach button made due. API behaviour change recorded in
+`IMPLEMENTATION_PLAN.md`; no schema change.
+
+- [x] **`PUT /attachments/:id` streams the body to disk**, into a uniquely named `.part` file
+      beside its destination, renamed over it once whole — constant memory, and no truncated file
+      that the `attachments` row calls complete.
+- [x] **The ~210 MB cap is counted while reading** (`server::MAX_ATTACHMENT_BYTES`), because
+      `DefaultBodyLimit` does not see a raw `Body`; past it, 413.
+- [x] **A bad id or Content-Type is 400 before a byte is read** (`attachment_dest`, where v0.18's
+      traversal check now lives).
+- [x] **`put_with_id_core` retired**: `attachment_dest` + `record_attachment`, the two halves the
+      route uses in its order.
+- [x] **`api-smoke.ps1` covers the route**: a real file up and back, and a traversal id refused.
+      It was listed as "not covered here" since v0.10.
+- [ ] **Checked on the desktop** (`user_test.md` § v0.31.21).
+
+**Tests: 3 new** (cargo), including one that fails if the cap is counted per chunk instead of
+across the body.
+
+## v0.31.22 — The newer transcription-mode change wins (2026-10-03, both apps)
+
+**Built; no check yet.** Plan: `docs/plans/v0.31.22-newest-mode-wins.md`. **Amends ADR-0050**
+(dated 2026-10-03), whose conflict rule assumed a pending phone change was the latest thing the
+user did. Decided by the user from the branch review; schema and API change in
+`IMPLEMENTATION_PLAN.md`, no migration on either app.
+
+- [x] **`config.json` records when the mode was chosen** (`transcriptionModeChangedAt`), stamped
+      by whichever side chose it, and `/health` serves it.
+- [x] **`PUT /settings/transcription-mode` carries `changedAt` and answers with the value that
+      won** (200 `{mode, changedAt}`, was 204), so a phone whose change lost adopts it instead of
+      re-sending it on every probe.
+- [x] **Newer wins, a tie goes to the phone, and the value already stored is never a write**
+      (`vault::mode_change_wins`, `lib/transcription-mode.ts`'s `reconcile` and `afterSend`).
+- [x] **Older builds still work**: a phone that sends no `changedAt` gets the arrival time
+      stamped for it; a desktop that sends no time reads as 0 and loses to any stamped change.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.22) and the desktop (`user_test.md`
+      § v0.31.22).
+
+**Tests: 7 new** (1 cargo, 6 jest), each proven red by breaking the comparison it rests on.
+**Suite: 1382** (552 cargo / 302 bun / 528 jest), all passing.
+
+## v0.31.20 — A memo's transcription mode is fixed when it is captured (2026-10-03, mobile)
+
+**Built; no phone check yet.** Plan: `docs/plans/v0.31.20-mode-at-capture.md`. The user's decision
+from the branch review: make the code match [ADR-0050](docs/adr/0050-who-transcribes-a-phone-memo-is-a-setting.md)
+line 31 rather than amend it. Mobile-local schema change (`MIGRATION_14`) recorded in
+`IMPLEMENTATION_PLAN.md`; no desktop or API change.
+
+- [x] **`transcription_mode_at_capture`**, written by both capture paths (the recorder and the
+      share drain) from the mode in force at the time.
+- [x] **The transcribe step decides from the memo, not the setting**: `transcriptByAfterPhone`
+      takes `row.modeAtCapture`, so a switch to `phone` while memos wait in the queue no longer
+      turns all of them into final phone text the desktop will never correct.
+- [x] **A row from before the column reads as `both`** — an unnecessary desktop re-transcribe
+      rather than permanently accepting degraded text.
+- [x] **Never pushed**: the column stays out of `api/sync.ts`'s allowlist, and a source scan
+      (`scripts/lib/mode-at-capture.test.ts`) keeps all of the above honest, because
+      `ai/pipeline.ts` has native imports jest cannot load.
+- [ ] **Checked on the phone** (`mobile_test.md` § v0.31.20).
+
+**Tests: 9 new** (4 bun, 5 jest), each proven red by breaking the code it covers.
+**Suite: 1391** (552 cargo / 306 bun / 533 jest), all passing.
+
+## v0.31.23 — Re-tag what you choose, in the background (2026-10-04, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.23-retag-what-you-choose.md`,
+decided by the user 2026-10-04. Rebuild AI tags stripped every AI tag, then held Sync's lock for
+the whole Vault (about an hour for 1,000 Objects at 3.6 s each) with nothing on screen and no way
+to stop. No migration: `suggest_tags` has been a legal job type since migration 0007. New Tauri
+commands and the meaning of a `suggest_tags` row are in `IMPLEMENTATION_PLAN.md` § v0.31.23.
+
+- [x] **One background job per Object** (`sync/retag.rs`, `jobs::drain_retags`). A job replaces
+      that Object's AI tags in the step that writes the new ones, so stopping part-way, or a model
+      error, leaves every Object not yet re-tagged as it was. A failure keeps its reason.
+- [x] **Sync stays usable**: the jobs never run under `sync_running`, a Sync waits for the job in
+      hand (up to 15 s), and Sync's tag pass skips an Object with a re-tag job waiting.
+- [x] **A filling, percentage bar** with Cancel ("Re-tagging · 40%", `components/ui/progress.tsx`,
+      shadcn-style on the download bar's tokens), in Settings → AI models → Rebuild AI tags and
+      Insights → Background work. Counted from the run's jobs, so it survives a restart. Cancel
+      doesn't ask. At the end it shows 100%, goes, and a toast says how many were re-tagged. The
+      Inbox pill only counts the jobs.
+- [x] **Choosing what**: Rebuild AI tags opens a dialog (Everything, Created in the last N days,
+      The last N changed, One Collection) with the count and estimate ("212 Objects · about 13
+      min", refined from the last run's timing). Search and Timeline get "Re-tag these" over their
+      ticked rows (Timeline gains a checkbox per row) and say how many first; a card's menu gets
+      "Re-tag", with no dialog. Folders' per-Collection "Re-tag with AI" is the same job.
+- [x] **Never touched**: pinned Objects, Objects in a Collection that takes no tag suggestions,
+      tags you added or imported, Collection Tags, opt-outs. They get no job.
+- [x] Also: `drain_captions` no longer unloads the generative model when nothing waits to be
+      captioned (it reloaded on every drain of a run).
+- [x] **Checked on the test desktop** (`user_test.md` § v0.31.23), 2026-10-04: 10 of 10 boxes,
+      Cancel only after the two fixes in v0.31.25.
+
+**Tests: 14 new** (10 cargo, 4 bun) plus 7 Playwright specs (`tests/visual/retag.spec.ts`), each
+proven red by breaking the code it covers. 5 cargo and 2 bun tests of the removed code went with it
+(`strip_ai_tags_core`, the old rebuild flag). **Suite: 1465** (562 cargo / 333 bun / 570 jest), all
+passing.
+
+## v0.31.24 — Fixes from the 2026-10-04 desktop run (2026-10-04, both apps)
+
+**Built; test desktop and phone checks pending.** Found by the desktop run of v0.31.16–22
+(`KNOWN_ISSUES.md` § "2026-10-04 desktop run"); the user asked for the fixes. No schema change.
+
+- [x] **Back from a note opened inside a Collection returns to that Collection**: the Folders
+      route keeps what was open (`FoldersView`), so Back no longer remounts on the root.
+- [x] **A stalled upload gives up**: no chunk for `UPLOAD_IDLE_SECS` (60 s) ends it with a 408
+      and removes its `.part`; starting phone sync removes `.part` files untouched for 2 min.
+- [x] **A connection left over from a restart is told the truth**: "phone sync restarted …"
+      with `x-tesseract-restarted: 1` (not "phone sync is off"), and the phone sends such a
+      request once more (`lib/restart-retry.ts`).
+- [x] The smoke script expects v0.31.22's 200 from the mode PUT.
+- [x] **A new or pasted card never lands inside a box** (the user's report): the canvas's spot
+      finder (`freeSpot`) now steps out of every Collection box, as the Rust one always did, so
+      "+ Note" and Ctrl+V stop filing cards into the box under the view's centre. Checked on the
+      test desktop: three pastes, none inside any of 30 boxes.
+- [ ] **Checked** on the test desktop and a test APK (`user_test.md` § v0.31.24). Desktop: all six
+      boxes pass, 2026-10-04. The phone's resend after a restart refusal: pending.
+
+**Tests: 11 new** (5 cargo, 4 bun, 2 jest) plus 2 Playwright specs, each proven red.
+**Suite: 1468** (561 cargo / 335 bun / 572 jest), all passing.
+
+## v0.31.25 — Cancel stops a re-tag run; the Folders rail (2026-10-04, desktop)
+
+**Built and checked on the test desktop.** Found by the test desktop run of v0.31.23
+(`KNOWN_ISSUES.md` § "2026-10-04 re-tag run", "2026-10-04 v0.31.24 desktop checks"). No schema or API change; what `cancel_retag`'s
+`done` means is now stated in `IMPLEMENTATION_PLAN.md` § v0.31.23.
+
+- [x] **Cancel stops the drain**: it read up to 16 re-tag jobs at a time and ran them all, so
+      Objects Cancel had just promised would keep their tags were re-tagged anyway (7 after a
+      Cancel at 5 of 40). It now reads the next job from the table before each one
+      (`retag::next_retag`).
+- [x] **Cancel's toast counts its own run**: `cancel_retag_core` counted the done jobs after
+      deleting the waiting ones, so a run with nothing done yet reported the previous run's.
+- [x] **The rail's Folders opens the start page** even while a Collection is open there (the user's
+      choice, 2026-10-04): the rail and Alt+3 mount Folders afresh (`App.tsx`'s `foldersKey`);
+      Back from something opened in a Collection still returns to it.
+- [x] **Checked** on the test desktop (`user_test.md` § v0.31.23, Cancel; § v0.31.25).
+
+**Tests: 4 new** (cargo) plus 1 Playwright spec, each proven red by breaking the code it covers.
+**Suite: 1479** (570 cargo / 337 bun / 572 jest), all passing.
+
+## v0.31.26 — AI tags: asked once, room for the exact tag, a word isn't proof (2026-10-04, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.26-ai-tags-asked-once.md`, decided
+by the user 2026-10-04 ("1A, 2C, 3A mixed with 3B"); ADR-0052. Follows the 2026-10-03 tag test
+(17% of AI tags unrelated, target under 10%) and the 2026-10-04 re-tag run (a Sync re-tagged 14
+Objects the run had just finished). One desktop migration (0021); no API change, the phone is
+unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
+
+- [x] **Asked once per version of the note** (1A): `objects.ai_tags_seen_hash` (migration 0021,
+      nullable, no backfill) holds the `embedded_hash` the tag pass last asked the model about,
+      written by `apply_tag_picks` whenever the model answered (none picked included), never on
+      a model error. Sync's pass skips an Object while the two are equal (`TAG_SKIP_SEEN`, in
+      Sync's tail; a phone draft always qualifies); an edit re-embeds it and it is asked again.
+      Re-tag jobs ignore the column and write it.
+- [x] **A higher bar for existing tags** (2C): `TAG_OBJECT_MARGIN` 0.08 → 0.10 (0.09 since 2026-10-05), and a "new" name
+      an embedded tag already has is an existing pick, gated like the rest (`split_new_names`).
+- [x] **Room for the exact tag** (2C): `split_tag_budget` keeps one of the three places for a
+      new tag, two when fewer than two existing picks passed; the schema's `new.maxItems` 1 → 2
+      and the prompt says "at most 1 new tag, or 2 when none of the existing tags fit" (v4).
+      The second new tag was reversed on 2026-10-05 (below).
+- [x] **A word in the note isn't proof** (3A, 3B): a pick whose name's words (3+ characters) all
+      appear as whole words in the note is judged on the note re-embedded without them
+      (`word_match`, `word_match_gates`); with fewer than 8 words left, or if that embedding
+      fails, it needs the margin + 0.04 instead (`TAG_MASK_MIN_WORDS`,
+      `TAG_LITERAL_EXTRA_MARGIN`).
+- [x] **A partial word match needs more too** (2026-10-05, the user's "1S" after the real-Vault
+      simulation, `KNOWN_ISSUES.md` § "2026-10-05 real-Vault simulation"): a tag sharing some but not
+      all of its words with the note needs the margin + 0.04 (`WordMatch::Partial`), unmasked. 1 new
+      test, proven red; 2 boundary tests moved with the 0.09 margin.
+- [ ] **Checked** on the test desktop (the tag test, plan exit criteria). 2026-10-04: partly.
+      Asked-once works (a second Sync 3.5 s, 0 tagged, was 53 s). Real notes 23% → 12%
+      unrelated (target under 10%), related kept 10 of 16 plus 7 new; 110 new tag names, 40 junk.
+      Two open issues for the user: `KNOWN_ISSUES.md` § "2026-10-04 tag test".
+- [x] **Amendment, 2026-10-05: one new tag again** (the user's choice after the tag test, "2C,
+      both"; plan § Amendment, ADR-0052's amendment): `MAX_NEW_TAGS` and the schema's
+      `new.maxItems` back to 1, the prompt back to v3's "at most 1 new tag". `split_tag_budget`
+      still keeps one place for it, whatever the existing picks.
+- [x] **Amendment: a new name close to an existing tag reuses it.** The pass embeds the proposed
+      name the way tag names are embedded; at `TAG_NEW_REUSE_SIM` (0.85) or more from its nearest
+      embedded tag it becomes an existing pick of that tag, word-checked and gated like the rest
+      (`nearest_reusable_tag`, `reuse_near_names`). A failed embedding keeps it new. 0.85 was
+      measured on the test copy's 281 tags: `tempo-run-fuel-management` → `running-fuel-management`
+      0.853 merges, `tesseract-mobile-edit` / `tesseract-browse-view-mobile` 0.844 stays apart;
+      replayed, the 2026-10-04 run would have minted 95 names, not 110 (the constant's doc).
+- [x] **Amendment re-run** on the test desktop, 2026-10-05, with 1S and 0.09 (`KNOWN_ISSUES.md`
+      § "2026-10-05 tag test"): 96 new names (37 junk, 25 of them test codes); real notes 28% → 18%
+      unrelated by the second judge, test notes 70% → 24%. Target still not met; see the open issue
+      there (a project's sub-tags landing on its other notes).
+
+**Tests: 11 new** (cargo; one replaces v0.15's "new.maxItems is 1"), each proven red by breaking
+the code it covers. **Suite: 1489** (580 cargo / 337 bun / 572 jest), all passing.
+Amendment: **3 new** cargo tests, and 4 changed (the prompt test now asserts 1 new tag, renamed
+`v0_31_26_suggest_tags_allows_one_new_tag_again`; `split_tag_budget`'s cases, `apply_tag_picks`'
+place for the new tag and `split_new_names` now expect one new tag), each proven red.
+**Suite: 1493** (584 cargo / 337 bun / 572 jest), all passing.

@@ -2,6 +2,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -271,6 +272,158 @@ pub struct VaultConfig {
     /// `normalize_canvas_readable_zoom`; a canvas never fits in past 1:1 anyway.
     #[serde(default = "default_canvas_readable_zoom")]
     pub canvas_readable_zoom: f64,
+    /// v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The
+    /// desktop is the source of truth: it serves this on `/health`, and either the
+    /// Settings screen (`update_settings`) or the phone
+    /// (`PUT /settings/transcription-mode`) may change it.
+    ///
+    /// Read leniently: a missing, unknown or non-string value is `both`. A strict
+    /// read would fail the whole file, and `read_config` returning `None` sends the
+    /// app to FirstRun.
+    #[serde(default, deserialize_with = "lenient_transcription_mode")]
+    pub transcription_mode: TranscriptionMode,
+    /// v0.31.22: when `transcription_mode` was last chosen, in epoch ms, by whichever
+    /// device chose it. The phone can hold a change made while the desktop was
+    /// unreachable, and without this the phone's change won on reconnect even when the
+    /// desktop had been changed more recently — ADR-0050's "it is the latest thing the
+    /// user did" was simply not true of that case.
+    ///
+    /// Two clocks are being compared, so a phone whose clock is behind can lose a change
+    /// it really did make later. That is the accepted cost of ordering a setting at all;
+    /// the alternative (a revision counter) orders causally and would make the desktop win
+    /// every conflict, which is not what was asked for.
+    ///
+    /// `0` on a config written before this phase, so the first stamped change wins.
+    #[serde(default)]
+    pub transcription_mode_changed_at: u64,
+    /// v0.31.23: how long the last re-tag run took per Object, in seconds, for the
+    /// estimate Rebuild AI tags shows before it starts. Written by the drain
+    /// (`jobs::drain_retags`) from `RETAG_TIMING_MIN_SAMPLE` Objects or more; `None`
+    /// until then, when `sync::config::RETAG_SECONDS_PER_OBJECT` is used. Not a setting.
+    #[serde(default)]
+    pub retag_seconds_per_object: Option<f64>,
+}
+
+/// v0.31.11 (ADR-0050): the three values of `VaultConfig::transcription_mode`.
+///
+/// The desktop only stores and serves the setting. What it transcribes is decided
+/// per memo, by the mark the phone put on it at capture (`objects.transcript_by`:
+/// `mobile_draft`, NULL or `desktop_pending`), so a memo captured before a mode
+/// change keeps the treatment it was captured with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptionMode {
+    /// The phone transcribes at once; a short-window transcript is a draft the
+    /// desktop replaces (ADR-0049). The default.
+    #[default]
+    Both,
+    /// The phone's transcript is final, short window included.
+    Phone,
+    /// The phone transcribes nothing; the desktop does, once the audio arrives.
+    Desktop,
+}
+
+impl TranscriptionMode {
+    /// Strict: `None` for anything but the three spellings. Writers (the patch and
+    /// the HTTP route) refuse an unknown value; only reading the file is lenient.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "both" => Some(Self::Both),
+            "phone" => Some(Self::Phone),
+            "desktop" => Some(Self::Desktop),
+            _ => None,
+        }
+    }
+}
+
+/// v0.31.11: `config.json`'s read of `transcriptionMode`. See the field.
+fn lenient_transcription_mode<'de, D>(d: D) -> Result<TranscriptionMode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw.as_str().and_then(TranscriptionMode::parse).unwrap_or_default())
+}
+
+/// v0.31.11: the body of `PUT /settings/transcription-mode`, `{ "mode": "…" }`.
+///
+/// Pure, and over the raw bytes, because the axum layer has no unit tests: every
+/// way the body can be wrong (not JSON, no `mode`, a non-string, an unknown value)
+/// comes back as an `Err` the handler turns into one `400`, where axum's own `Json`
+/// extractor would answer 400, 415 or 422 depending on which.
+pub fn transcription_mode_from_body(body: &[u8]) -> Result<(TranscriptionMode, Option<u64>), String> {
+    const EXPECTED: &str = "expected { \"mode\": \"both\" | \"phone\" | \"desktop\" }";
+    let json: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| format!("the body is not JSON; {EXPECTED}"))?;
+    let mode = json
+        .get("mode")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| format!("no mode given; {EXPECTED}"))?;
+    let mode = TranscriptionMode::parse(mode).ok_or_else(|| format!("unknown mode; {EXPECTED}"))?;
+    // v0.31.22: `changedAt` is optional. A phone older than this phase sends none, and the
+    // caller stamps the arrival time instead, which keeps that phone's behaviour exactly
+    // as it was: its change wins unless the desktop is changed after the request lands.
+    let changed_at = json.get("changedAt").and_then(|v| v.as_u64());
+    Ok((mode, changed_at))
+}
+
+/// v0.31.11: fired when `config.json` was changed by something other than the
+/// Settings screen (today: the phone's `PUT /settings/transcription-mode`). The
+/// frontend re-reads `get_settings` on it. Mirrored as `SETTINGS_CHANGED_EVENT` in
+/// `apps/desktop/src/lib/api.ts`.
+pub const SETTINGS_CHANGED_EVENT: &str = "settings-changed";
+
+/// v0.31.11: the phone's write of the mode. Returns whether the stored value
+/// changed, so the caller emits `SETTINGS_CHANGED_EVENT` only when it did. Saved
+/// through `write_config`, like every config write (ADR-0046's mirror).
+/// What the stored config says about the mode after a write was attempted: the value that
+/// won and whether this call is what changed it (the caller emits `SETTINGS_CHANGED_EVENT`
+/// only when it did). v0.31.22: the phone is answered with this, so a change of its own
+/// that lost is replaced by the winner rather than being sent again for ever.
+pub struct StoredMode {
+    pub mode: TranscriptionMode,
+    pub changed_at: u64,
+    pub changed: bool,
+}
+
+/// v0.31.22: whether an incoming mode change replaces the stored one.
+///
+/// Newest wins. A tie goes to the **incoming** change — the phone's — because a tie means
+/// the two choices cannot be ordered, and answering the phone "you lost" would leave its
+/// change pending for ever, re-sent on every probe. A change to the value already stored is
+/// never a write: nothing would differ, and a write would re-stamp the time and rewrite
+/// ADR-0046's mirror inside the Vault for nothing.
+///
+/// Pure, so it has a test without an `AppHandle`.
+fn mode_change_wins(
+    stored: (TranscriptionMode, u64),
+    incoming: (TranscriptionMode, u64),
+) -> bool {
+    let ((stored_mode, stored_at), (incoming_mode, incoming_at)) = (stored, incoming);
+    incoming_at >= stored_at && incoming_mode != stored_mode
+}
+
+pub fn set_transcription_mode(
+    app: &AppHandle,
+    mode: TranscriptionMode,
+    changed_at: u64,
+) -> Result<StoredMode, String> {
+    // v0.31.19: through `mutate_config`, so this one field cannot be written on top of a
+    // Settings save that landed in the same moment — this call arrives on the server's
+    // runtime while the Settings screen writes from the Tauri command thread.
+    let (cfg, changed) = mutate_config(app, |cfg| {
+        if !mode_change_wins((cfg.transcription_mode, cfg.transcription_mode_changed_at), (mode, changed_at)) {
+            return Ok(Mutation::Keep(false));
+        }
+        cfg.transcription_mode = mode;
+        cfg.transcription_mode_changed_at = changed_at;
+        Ok(Mutation::Write(true))
+    })?;
+    Ok(StoredMode {
+        mode: cfg.transcription_mode,
+        changed_at: cfg.transcription_mode_changed_at,
+        changed,
+    })
 }
 
 /// v0.30.7: see `VaultConfig::canvas_open_mode`.
@@ -357,12 +510,79 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// Read the persisted config. `None` if it doesn't exist yet or fails to parse
 /// (first run — `choose_vault` writes the first real one).
 pub fn read_config(app: &AppHandle) -> Option<VaultConfig> {
-    let path = config_path(app).ok()?;
-    let text = fs::read_to_string(&path).ok()?;
+    read_config_at(&config_path(app).ok()?)
+}
+
+/// v0.31.19: the same read over an explicit path, for `mutate_config_at`.
+fn read_config_at(path: &Path) -> Option<VaultConfig> {
+    let text = fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
 
+/// v0.31.19: every read-modify-write of `config.json` holds this.
+///
+/// Two paths each change one field and write the whole file: the Settings screen
+/// (`update_settings`, on the Tauri command thread) and the phone's
+/// `PUT /settings/transcription-mode` (`set_transcription_mode`, on the server's
+/// runtime). Unlocked, the loser reads before the winner writes and then serialises its
+/// own stale copy over it, reverting every field the winner had changed — silently,
+/// because both writes succeed and neither caller is wrong.
+///
+/// A poisoned lock is recovered rather than propagated: one panicking mutation must not
+/// make every later Settings change fail for the life of the process.
+static CONFIG_MUTATION: Mutex<()> = Mutex::new(());
+
+/// What a mutation decided. `Keep` writes nothing: the stored config already said what
+/// the caller wanted, and a pointless write would also touch ADR-0046's mirror inside the
+/// Vault, which may be a drive that has to spin up for it.
+pub enum Mutation<T> {
+    Write(T),
+    Keep(T),
+}
+
+/// Read `config.json`, apply `change`, write it back, with no other writer in between.
+/// Returns the config as stored plus whatever `change` reported.
+///
+/// `change` must not `.await`: the guard is a `std::sync::Mutex` and would be held across
+/// the suspension point. Callers that await (the server lifecycle in `update_settings`,
+/// the model shutdowns in `move_ai_data`) do it outside this call.
+pub fn mutate_config<T>(
+    app: &AppHandle,
+    change: impl FnOnce(&mut VaultConfig) -> Result<Mutation<T>, String>,
+) -> Result<(VaultConfig, T), String> {
+    let path = config_path(app)?;
+    mutate_config_at(&path, change, |cfg| remember_vault(app, cfg))
+}
+
+/// The lock, the read, the mutation and the write, over an explicit path — so a test can
+/// run two of them at once without an `AppHandle`. `mirror` runs inside the lock too: a
+/// mirror written after the lock released could record an older config than the file it
+/// is the recovery copy of.
+fn mutate_config_at<T>(
+    path: &Path,
+    change: impl FnOnce(&mut VaultConfig) -> Result<Mutation<T>, String>,
+    mirror: impl FnOnce(&VaultConfig),
+) -> Result<(VaultConfig, T), String> {
+    let _guard = CONFIG_MUTATION.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = read_config_at(path).ok_or("vault not initialized")?;
+    match change(&mut cfg)? {
+        Mutation::Keep(out) => Ok((cfg, out)),
+        Mutation::Write(out) => {
+            write_config_to(path, &cfg)?;
+            mirror(&cfg);
+            Ok((cfg, out))
+        }
+    }
+}
+
 pub fn write_config(app: &AppHandle, cfg: &VaultConfig) -> Result<(), String> {
+    let _guard = CONFIG_MUTATION.lock().unwrap_or_else(|e| e.into_inner());
+    write_config_locked(app, cfg)
+}
+
+/// The write itself. `CONFIG_MUTATION` is already held — `std::sync::Mutex` is not
+/// reentrant, so nothing holding it may call `write_config`.
+fn write_config_locked(app: &AppHandle, cfg: &VaultConfig) -> Result<(), String> {
     write_config_to(&config_path(app)?, cfg)?;
     // v0.30.2 (ADR-0046): best-effort, after the real write. A Vault on a drive
     // that is unplugged right now must not make a Settings change fail.
@@ -435,7 +655,9 @@ fn write_pointer(pointer: &Path, vault: &Path) -> Result<(), String> {
         vault_path: vault.to_string_lossy().to_string(),
     })
     .map_err(|e| e.to_string())?;
-    fs::write(pointer, json).map_err(|e| e.to_string())
+    // v0.31.19: atomic for the same reason the config is — once app data has been
+    // deleted this file is the only record of where the Vault lives.
+    write_json_atomically(pointer, &json)
 }
 
 /// The mirror inside `dir`, if `dir` is a real Vault (holds `tesseract.db`) and the
@@ -476,7 +698,36 @@ fn recover_config_from(pointer: &Path) -> Option<VaultConfig> {
 /// own config location.
 pub fn write_config_to(path: &Path, cfg: &VaultConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    write_json_atomically(path, &json)
+}
+
+/// v0.31.19: write beside the target, then one rename over it.
+///
+/// `fs::write` truncates first, so a crash or a power cut mid-write leaves a
+/// `config.json` that is empty or half an object. `read_config` answers `None` for
+/// anything that does not parse, and `None` reads as "vault not initialized" — the
+/// FirstRun screen, a freshly minted `vaultId`, and every paired phone orphaned, which is
+/// the exact failure ADR-0046's pointer and mirror were added to survive. Leaning on that
+/// recovery for something a rename prevents outright is the wrong way round.
+///
+/// The temp file is a sibling, so the rename is never a cross-volume move, and it is
+/// flushed before the rename: without that the rename can be committed ahead of the bytes
+/// and leave an empty file behind, which is the same failure by another route.
+fn write_json_atomically(path: &Path, json: &str) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()
+    };
+    if let Err(e) = write() {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// v0.14.5: root for AI artifacts (`models/`, `bin/`) — the config override if one
@@ -493,13 +744,17 @@ pub fn ai_root(app: &AppHandle) -> Result<PathBuf, String> {
 /// D3: backfill `vault_id` for configs written before v0.10 (idempotent, same
 /// one-shot-backfill pattern as `commands::canvas::ensure_inbox`). Returns the id.
 pub fn ensure_vault_id(app: &AppHandle) -> Result<String, String> {
-    let mut cfg = read_config(app).ok_or("vault not initialized")?;
-    if let Some(id) = &cfg.vault_id {
-        return Ok(id.clone());
-    }
-    let id = Uuid::now_v7().to_string();
-    cfg.vault_id = Some(id.clone());
-    write_config(app, &cfg)?;
+    // v0.31.19: under the config lock like every other read-modify-write. Two callers
+    // racing here would each mint an id, and the one that lost would hand a phone a
+    // `vaultId` the stored config no longer carries.
+    let (_, id) = mutate_config(app, |cfg| {
+        if let Some(id) = &cfg.vault_id {
+            return Ok(Mutation::Keep(id.clone()));
+        }
+        let id = Uuid::now_v7().to_string();
+        cfg.vault_id = Some(id.clone());
+        Ok(Mutation::Write(id))
+    })?;
     Ok(id)
 }
 
@@ -571,12 +826,43 @@ pub struct SettingsPatch {
     /// v0.30.7: the readable floor, clamped on write.
     #[serde(default)]
     pub canvas_readable_zoom: Option<f64>,
+    /// v0.31.11 (ADR-0050): `"both"`, `"phone"` or `"desktop"`. A `String`, not the
+    /// enum, so an unknown value is refused by `apply_transcription_mode` with a
+    /// sentence instead of failing the whole patch inside serde.
+    #[serde(default)]
+    pub transcription_mode: Option<String>,
 }
 
-#[tauri::command]
-pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<VaultConfig, String> {
-    let mut cfg = read_config(&app).ok_or("vault not initialized")?;
-    let was_enabled = cfg.server_enabled;
+/// v0.31.11: the patch's write of the mode, split out so it has a test without an
+/// `AppHandle`. Refused rather than read as `both`: a write that names a mode the
+/// app doesn't have is a bug in the caller, and storing the default would hide it.
+fn apply_transcription_mode(cfg: &mut VaultConfig, raw: &str) -> Result<(), String> {
+    cfg.transcription_mode =
+        TranscriptionMode::parse(raw).ok_or_else(|| format!("unknown transcription mode: {raw}"))?;
+    Ok(())
+}
+
+/// v0.31.19: what the caller still has to do once the write is done, decided while the
+/// patch is in hand. The server lifecycle runs outside the config lock because it awaits,
+/// and the patch itself is consumed by the mutation.
+pub struct SettingsEffects {
+    /// Phone sync as it stood before this patch.
+    was_enabled: bool,
+    /// Either of the two fields that decide which address `server::start` binds.
+    rebind_requested: bool,
+}
+
+/// v0.31.19: the patch applied to a config in memory, split out of `update_settings` so
+/// it can run inside `mutate_config`'s lock — and so it has a test without an
+/// `AppHandle`, the same reason `apply_transcription_mode` is its own function.
+fn apply_settings_patch(
+    cfg: &mut VaultConfig,
+    patch: SettingsPatch,
+) -> Result<SettingsEffects, String> {
+    let effects = SettingsEffects {
+        was_enabled: cfg.server_enabled,
+        rebind_requested: patch.server_port.is_some() || patch.allow_lan_fallback.is_some(),
+    };
     if let Some(v) = patch.server_enabled {
         cfg.server_enabled = v;
     }
@@ -642,15 +928,31 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
     if let Some(v) = patch.canvas_readable_zoom {
         cfg.canvas_readable_zoom = normalize_canvas_readable_zoom(v);
     }
-    write_config(&app, &cfg)?;
+    if let Some(v) = patch.transcription_mode.as_deref() {
+        // v0.31.22: stamped with this machine's clock, so a phone holding an older change
+        // adopts this one instead of overwriting it on reconnect.
+        let before = cfg.transcription_mode;
+        apply_transcription_mode(cfg, v)?;
+        if cfg.transcription_mode != before {
+            cfg.transcription_mode_changed_at = crate::commands::objects::now_ms() as u64;
+        }
+    }
+    Ok(effects)
+}
+
+#[tauri::command]
+pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<VaultConfig, String> {
+    // v0.31.19: read, apply and write under one lock, so a phone's `PUT
+    // /settings/transcription-mode` arriving in the middle of this cannot be reverted by
+    // this write, nor this patch by it. The lock is released before the awaits below.
+    let (cfg, effects) =
+        mutate_config(&app, |cfg| apply_settings_patch(cfg, patch).map(Mutation::Write))?;
 
     // D1: toggling (or port-changing while on) drives the server lifecycle.
     // v0.21 D14: `allow_lan_fallback` joins that list, because it decides which
     // address `server::start` binds — changing it without a rebind would leave the
     // switch describing a listener that isn't there.
-    if cfg.server_enabled
-        && (!was_enabled || patch.server_port.is_some() || patch.allow_lan_fallback.is_some())
-    {
+    if cfg.server_enabled && (!effects.was_enabled || effects.rebind_requested) {
         crate::server::stop(&app).await;
         // v0.30.2: the error still reaches the switch that caused it, and the retry
         // loop takes over so a Tailscale that comes up a minute later is enough —
@@ -659,7 +961,7 @@ pub async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<Vau
             crate::server::keep_trying(&app);
             return Err(e);
         }
-    } else if !cfg.server_enabled && was_enabled {
+    } else if !cfg.server_enabled && effects.was_enabled {
         crate::server::stop(&app).await;
     }
     Ok(cfg)
@@ -845,6 +1147,9 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),
         canvas_readable_zoom: default_canvas_readable_zoom(),
+        transcription_mode: TranscriptionMode::default(),
+        transcription_mode_changed_at: 0,
+        retag_seconds_per_object: None,
     }
 }
 
@@ -859,7 +1164,7 @@ pub async fn set_ai_data_dir(
     state: State<'_, AppState>,
     path: Option<String>,
 ) -> Result<VaultConfig, String> {
-    let mut cfg = read_config(&app).ok_or("vault not initialized")?;
+    let cfg = read_config(&app).ok_or("vault not initialized")?;
     let old_root = ai_root(&app)?;
     let new_root = match &path {
         Some(p) => PathBuf::from(p),
@@ -926,8 +1231,13 @@ pub async fn set_ai_data_dir(
     // Settings error toast.
     move_ai_tree(&old_root, &new_root)?;
 
-    cfg.ai_data_dir = path;
-    write_config(&app, &cfg)?;
+    // v0.31.19: re-read under the config lock rather than writing back the copy taken
+    // before the move. Minutes of file copying have passed, and a Settings save or a
+    // phone's mode PUT in that window would be reverted by a whole-file write of it.
+    let (cfg, ()) = mutate_config(&app, |cfg| {
+        cfg.ai_data_dir = path;
+        Ok(Mutation::Write(()))
+    })?;
     Ok(cfg)
 }
 
@@ -1417,5 +1727,257 @@ mod tests {
         assert_ne!(fresh.vault_id, original.vault_id);
         assert!(fresh.vault_id.is_some());
         fs::remove_dir_all(&root).ok();
+    }
+
+    // --- v0.31.11 (ADR-0050): who transcribes a phone memo is a setting ---
+
+    /// A config written before the field existed, and a fresh Vault, are both
+    /// `both` (ADR-0049's behaviour, unchanged for anyone who never chooses).
+    #[test]
+    fn v0_31_11_transcription_mode_defaults_to_both() {
+        let old = r#"{"vaultPath":"C:/vault","serverEnabled":false,"serverPort":7423,"backupRetention":3}"#;
+        let cfg: VaultConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Both);
+        assert_eq!(fresh_config(Path::new("C:/vault"), None).transcription_mode, TranscriptionMode::Both);
+    }
+
+    /// An unknown value must not fail the file: `read_config` would return `None`
+    /// and the app would open FirstRun on a Vault that is fine. It reads as `both`,
+    /// whatever JSON type it is, and the rest of the config still loads.
+    #[test]
+    fn v0_31_11_an_unknown_transcription_mode_reads_as_both() {
+        for bad in [r#""laptop""#, r#""Desktop""#, r#""""#, "7", "null", "true", r#"{"mode":"phone"}"#] {
+            let text = format!(r#"{{"vaultPath":"C:/vault","theme":"dark","transcriptionMode":{bad}}}"#);
+            let cfg: VaultConfig = serde_json::from_str(&text)
+                .unwrap_or_else(|e| panic!("transcriptionMode {bad} failed the whole config: {e}"));
+            assert_eq!(cfg.transcription_mode, TranscriptionMode::Both, "{bad}");
+            assert_eq!(cfg.theme, "dark", "the other fields still load");
+        }
+    }
+
+    /// The three values survive a write and a read, spelled as the contract spells
+    /// them (`/health` and the phone read the same strings).
+    #[test]
+    fn v0_31_11_transcription_mode_round_trips_as_the_contract_strings() {
+        for (mode, spelled) in [
+            (TranscriptionMode::Both, "both"),
+            (TranscriptionMode::Phone, "phone"),
+            (TranscriptionMode::Desktop, "desktop"),
+        ] {
+            let mut cfg = fresh_config(Path::new("C:/vault"), None);
+            cfg.transcription_mode = mode;
+            let json = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(json["transcriptionMode"], spelled);
+            let back: VaultConfig = serde_json::from_value(json).unwrap();
+            assert_eq!(back.transcription_mode, mode);
+            assert_eq!(TranscriptionMode::parse(spelled), Some(mode), "what is written can be read back");
+        }
+    }
+
+    /// `PUT /settings/transcription-mode`'s validation. The handler maps every
+    /// `Err` here to a 400 and writes nothing.
+    #[test]
+    fn v0_31_11_the_route_accepts_only_the_three_modes() {
+        assert_eq!(
+            transcription_mode_from_body(br#"{"mode":"both"}"#),
+            Ok((TranscriptionMode::Both, None)),
+            "v0.31.22: a phone older than this phase sends no changedAt"
+        );
+        assert_eq!(
+            transcription_mode_from_body(br#"{"mode":"phone","changedAt":1700}"#),
+            Ok((TranscriptionMode::Phone, Some(1700)))
+        );
+        assert_eq!(
+            transcription_mode_from_body(br#"{ "mode": "desktop", "extra": 1 }"#),
+            Ok((TranscriptionMode::Desktop, None)),
+            "an extra key from a newer phone is ignored"
+        );
+        assert_eq!(
+            transcription_mode_from_body(br#"{"mode":"phone","changedAt":-5}"#),
+            Ok((TranscriptionMode::Phone, None)),
+            "a changedAt that is not a positive integer is read as absent, not as 0"
+        );
+
+        for bad in [
+            &br#"{"mode":"laptop"}"#[..],
+            br#"{"mode":"Desktop"}"#,
+            br#"{"mode":" phone"}"#,
+            br#"{"mode":""}"#,
+            br#"{"mode":null}"#,
+            br#"{"mode":1}"#,
+            br#"{"mode":["phone"]}"#,
+            br#"{"Mode":"phone"}"#,
+            br#"{}"#,
+            br#""phone""#,
+            b"phone",
+            b"",
+        ] {
+            assert!(
+                transcription_mode_from_body(bad).is_err(),
+                "{:?} must be refused",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    /// The Settings patch writes a known mode and refuses an unknown one, leaving
+    /// the stored value alone (it must not fall back to `both` on a write).
+    #[test]
+    fn v0_31_11_the_settings_patch_refuses_an_unknown_mode() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{"transcriptionMode":"desktop"}"#).unwrap();
+        let mut cfg = fresh_config(Path::new("C:/vault"), None);
+        apply_transcription_mode(&mut cfg, patch.transcription_mode.as_deref().unwrap()).unwrap();
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Desktop);
+
+        let bad: SettingsPatch = serde_json::from_str(r#"{"transcriptionMode":"laptop"}"#).unwrap();
+        let err = apply_transcription_mode(&mut cfg, bad.transcription_mode.as_deref().unwrap()).unwrap_err();
+        assert!(err.contains("laptop"), "{err}");
+        assert_eq!(cfg.transcription_mode, TranscriptionMode::Desktop, "a refused write changes nothing");
+
+        let absent: SettingsPatch = serde_json::from_str("{}").unwrap();
+        assert!(absent.transcription_mode.is_none(), "a patch for another field leaves the mode alone");
+    }
+    /// v0.31.19: the Settings screen and the phone's `PUT /settings/transcription-mode`
+    /// both read the whole config, change one field and write the whole file. Unlocked,
+    /// the second write serialises a copy read before the first one landed and silently
+    /// reverts it. The sleep makes that overlap certain rather than likely.
+    #[test]
+    fn v0_31_19_two_config_writers_do_not_revert_each_other() {
+        let dir = std::env::temp_dir().join(format!("tsr_cfg_race_{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        write_config_to(&path, &cfg).unwrap();
+
+        let settings_path = path.clone();
+        let settings = std::thread::spawn(move || {
+            mutate_config_at(
+                &settings_path,
+                |cfg| {
+                    cfg.server_port = 7999;
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    Ok(Mutation::Write(()))
+                },
+                |_| {},
+            )
+            .unwrap();
+        });
+        // Long enough that the phone's read starts while the Settings write is still
+        // inside its mutation.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let phone_path = path.clone();
+        let phone = std::thread::spawn(move || {
+            mutate_config_at(
+                &phone_path,
+                |cfg| {
+                    cfg.transcription_mode = TranscriptionMode::Phone;
+                    Ok(Mutation::Write(()))
+                },
+                |_| {},
+            )
+            .unwrap();
+        });
+        settings.join().unwrap();
+        phone.join().unwrap();
+
+        let back = read_config_at(&path).unwrap();
+        assert_eq!(back.server_port, 7999, "the phone's write reverted the Settings change");
+        assert_eq!(
+            back.transcription_mode,
+            TranscriptionMode::Phone,
+            "the Settings write reverted the phone's change"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// v0.31.19: the write goes through a sibling temp file and one rename, so a crash
+    /// mid-write can never leave a `config.json` that fails to parse — which
+    /// `read_config` reports as "no vault", i.e. FirstRun and a new `vaultId`. The
+    /// rename must also replace a file that is already there.
+    #[test]
+    fn v0_31_19_a_config_write_replaces_the_file_and_leaves_no_temp_behind() {
+        let dir = std::env::temp_dir().join(format!("tsr_cfg_atomic_{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        write_config_to(&path, &cfg).unwrap();
+        cfg.server_port = 7999;
+        write_config_to(&path, &cfg).unwrap();
+
+        assert_eq!(read_config_at(&path).unwrap().server_port, 7999);
+        assert!(!dir.join("config.tmp").exists(), "the temp file was left behind");
+
+        // A write that cannot finish must leave the stored config exactly as it was.
+        // Occupying the temp path with a directory is the one way to force that failure
+        // from a test; a truncate-in-place write has no temp file, so it would sail past
+        // this and leave 8001 on disk — or, if it died between the truncate and the
+        // bytes, nothing parseable at all.
+        fs::create_dir_all(dir.join("config.tmp")).unwrap();
+        cfg.server_port = 8001;
+        assert!(write_config_to(&path, &cfg).is_err());
+        assert_eq!(read_config_at(&path).unwrap().server_port, 7999);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// v0.31.19: `Keep` means the stored config already said what the caller wanted, so
+    /// the file (and ADR-0046's mirror inside the Vault, which may be a drive that has to
+    /// spin up) is not touched at all.
+    #[test]
+    fn v0_31_19_a_kept_mutation_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("tsr_cfg_keep_{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":false}"#).unwrap();
+        write_config_to(&path, &cfg).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+
+        let mut mirrored = false;
+        mutate_config_at(&path, |_| Ok(Mutation::Keep(())), |_| mirrored = true).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert!(!mirrored, "the mirror was rewritten for a mutation that changed nothing");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// v0.31.19: the patch's effects are read off the patch, not off the config after it
+    /// — `update_settings` needs them once the lock has been released.
+    #[test]
+    fn v0_31_19_a_patch_reports_what_the_server_lifecycle_needs() {
+        let mut cfg: VaultConfig =
+            serde_json::from_str(r#"{"vaultPath":"C:/vault","serverEnabled":true}"#).unwrap();
+        let patch: SettingsPatch = serde_json::from_str(r#"{"serverPort":7999}"#).unwrap();
+        let effects = apply_settings_patch(&mut cfg, patch).unwrap();
+        assert!(effects.was_enabled);
+        assert!(effects.rebind_requested, "a port change has to rebind the listener");
+        assert_eq!(cfg.server_port, 7999);
+
+        let patch: SettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        let effects = apply_settings_patch(&mut cfg, patch).unwrap();
+        assert!(!effects.rebind_requested, "a theme change must not restart the server");
+    }
+
+    /// v0.31.22: a change made on the phone while the desktop was unreachable must not
+    /// beat a desktop change made after it. ADR-0050 claimed it was "the latest thing the
+    /// user did", which is exactly the case where that is false.
+    #[test]
+    fn v0_31_22_the_newest_transcription_mode_change_wins() {
+        use TranscriptionMode::{Both, Desktop, Phone};
+
+        // The phone chose at 1000 while offline; the desktop chose at 2000. The phone's
+        // PUT arrives now and must lose.
+        assert!(!mode_change_wins((Desktop, 2000), (Phone, 1000)));
+        // The other way round: the phone's choice is the newer one.
+        assert!(mode_change_wins((Desktop, 1000), (Phone, 2000)));
+        // A tie cannot be ordered, so the phone wins it — otherwise its change stays
+        // pending and is re-sent on every probe for ever.
+        assert!(mode_change_wins((Desktop, 2000), (Phone, 2000)));
+        // Already what the config says: not a write, whatever the clocks say.
+        assert!(!mode_change_wins((Phone, 1000), (Phone, 5000)));
+        assert!(!mode_change_wins((Phone, 5000), (Phone, 1000)));
+        // A config written before this phase stamps 0, so the first stamped change wins.
+        assert!(mode_change_wins((Both, 0), (Phone, 1)));
     }
 }

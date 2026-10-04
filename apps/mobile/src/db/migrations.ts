@@ -403,6 +403,81 @@ const MIGRATION_10: string[] = [
   `ALTER TABLE objects ADD COLUMN pipeline_priority INTEGER`,
 ];
 
+// v0.31.1: one full re-pull, to repair what the pull already lost.
+//
+// Before v0.31.1 a pulled Object whose Collection (or a tag) wasn't on the phone yet
+// was stored without that link, and nothing ever sent it again unless the desktop
+// touched it. On the test phone, every folder held only what had changed since the
+// pairing. `lib/pull-cursor.ts` stops that from happening again; this makes the next
+// sync start from zero once, so rows already stored without their links are sent
+// again now that the phone has the Collections. Tombstones are replayed too, which
+// deletes nothing the phone still has. No schema change.
+const MIGRATION_11: string[] = [`DELETE FROM sync_meta WHERE key = 'tesseract.syncCursor'`];
+
+// v0.31.10 (ADR-0049): who wrote a voice memo's transcript. 'mobile_draft' is this
+// phone's short-window draft, 'desktop' the desktop's full-window one that replaces
+// it, 'user' reserved for an edited transcript. NULL (every existing row) is final.
+//
+// Unlike MIGRATION_10's columns this one is synced, both ways: the push sends
+// 'mobile_draft' (`api/sync.ts`), the pull stores what the desktop has. Nullable, no
+// CHECK, no backfill, no rebuild — the same cheap shape as 8 and 10, so none of
+// MIGRATION_7's rowid/FTS/trigger landmines apply.
+const MIGRATION_12: string[] = [`ALTER TABLE objects ADD COLUMN transcript_by TEXT`];
+
+// v0.31.17: a Bookmark's comment is keyword-searchable, as on the desktop. The desktop
+// puts the comment into its `content_text` (`jobs::embed_input_for`, v0.31.3), so
+// `fts_objects` finds it; here `content_text` is the phone's own flatten of `content`,
+// and the comment lives only in `object_ext_bookmark`, so "chk1002" found the notes and
+// not the bookmark whose comment held it (2026-10-02 phone run).
+//
+// A second external-content FTS5 index, over `object_ext_bookmark`, with the same
+// "delete old, insert new" triggers as MIGRATION_2. Its own table rather than a column
+// in `fts_objects`: an external-content index reads its columns from one table, and
+// folding the comment into `objects.content_text` would need every writer of a comment
+// (the capture, the edit, the pull, the 409 row) to recompute it. The triggers follow
+// every writer, the `ON DELETE CASCADE` from `objects` included. The search reads both
+// indexes (`keywordSearchSql`, `db/searchQuery.ts`). Keyed on `object_ext_bookmark`'s
+// rowid, which every upsert here keeps (`ON CONFLICT DO UPDATE`); nothing on the phone
+// VACUUMs. A NULL comment (v0.31.17's unsent-clear row) indexes nothing.
+//
+// Creates and fills an index; no rebuild of a real table, so MIGRATION_7's landmines
+// don't apply. Mobile-local, like `content_text`: no desktop twin, no API change.
+const MIGRATION_13: string[] = [
+  `CREATE VIRTUAL TABLE fts_bookmark_comments USING fts5(
+    comment,
+    content='object_ext_bookmark', content_rowid='rowid',
+    tokenize='unicode61 remove_diacritics 2'
+  )`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_insert AFTER INSERT ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(rowid, comment) VALUES (new.rowid, new.comment);
+  END`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_delete AFTER DELETE ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(fts_bookmark_comments, rowid, comment) VALUES ('delete', old.rowid, old.comment);
+  END`,
+  `CREATE TRIGGER trg_bookmark_comment_fts_update AFTER UPDATE ON object_ext_bookmark BEGIN
+    INSERT INTO fts_bookmark_comments(fts_bookmark_comments, rowid, comment) VALUES ('delete', old.rowid, old.comment);
+    INSERT INTO fts_bookmark_comments(rowid, comment) VALUES (new.rowid, new.comment);
+  END`,
+  // The comments already on the phone.
+  `INSERT INTO fts_bookmark_comments(fts_bookmark_comments) VALUES('rebuild')`,
+];
+
+// v0.31.20 (ADR-0050): the transcription mode in force when this memo was captured.
+//
+// The mode used to be read twice — at capture for `desktop`, and again when the transcribe
+// step wrote its result for `both` vs `phone`. So switching to `phone` while memos sat in
+// the queue made all of them final phone text, and the desktop never corrected them: the
+// WAV is deleted after the step and the mark says final. ADR-0050 says the memo carries the
+// decision, and this is what it carries it in.
+//
+// Mobile-local, like `wav_path` and `pending_pipeline`: never added to `api/sync.ts`'s push
+// allowlist, so the desktop neither sees nor needs it. Nullable, no CHECK, no backfill, no
+// rebuild — the same cheap shape as 8, 10 and 12. NULL reads as `both`
+// (`parseTranscriptionMode`), the safe direction: an unnecessary desktop re-transcribe
+// costs the laptop some work, where reading it as `phone` would permanently accept
+// degraded text.
+const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -414,4 +489,8 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [8, MIGRATION_8],
   [9, MIGRATION_9],
   [10, MIGRATION_10],
+  [11, MIGRATION_11],
+  [12, MIGRATION_12],
+  [13, MIGRATION_13],
+  [14, MIGRATION_14],
 ];

@@ -56,7 +56,16 @@ import {
 } from "../lib/device-link";
 // v0.16: the settings chrome lives in its own module so KeyboardSection and
 // StartupSection can use it without a cycle back through this screen.
-import { PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
+import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
+import { draftChanged } from "../lib/settingsDraft";
+import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
+import { RetagDialog } from "../components/RetagDialog";
+import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
+import {
+  TRANSCRIPTION_MODE_OPTIONS,
+  asTranscriptionMode,
+  transcriptionModeHint,
+} from "../lib/transcriptionMode";
 import { cn } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
@@ -64,6 +73,7 @@ import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirm";
+import { disconnectWarning } from "../lib/disconnect-warning";
 import { fmtSnapshot } from "../lib/backup";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -76,16 +86,11 @@ const SLOT_LABEL: Record<string, string> = {
   generative: "Titles & tags",
   captioning: "Image captions",
   image: "Similar images",
-  // v0.28 (ADR-0043): this slot only ever picks up the memos the phone can no longer
-  // transcribe itself; the Transcription engine row says so where it is downloaded.
+  // v0.28 (ADR-0043): this slot picks up the memos the phone can no longer transcribe
+  // itself, and since v0.31.10/v0.31.11 (ADR-0049, ADR-0050) the phone's drafts and the
+  // memos it left for the desktop. Which of those exist is the Voice memos row's setting.
   audio: "Transcription",
 };
-
-// `mb` arrives fractional from the backup list (bytes / 1 MiB), so it is rounded here;
-// printing it raw rendered "398.640625 MB".
-function fmtMb(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
-}
 
 const pctOf = (p: DownloadProgress | null) =>
   p && p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : null;
@@ -124,7 +129,7 @@ function ModelRow({
   // rejection as a deliberate cancel (no error banner) rather than a failure.
   const abortedRef = useRef(false);
 
-  const downloading = busy && progress && !progress.done;
+  const downloading = isActiveDownload(progress);
   const pct = pctOf(progress);
 
   const download = async () => {
@@ -409,7 +414,10 @@ function ModelsSection() {
   // preference about an interruption; neither is a readout. The "N jobs pending"
   // line that used to sit here was a readout, and is gone: the Inbox pill and the
   // Background work panel already say it.
-  const [retagBusy, setRetagBusy] = useState(false);
+  // v0.31.23: Rebuild AI tags opens a dialog that chooses what to re-tag, and the run
+  // goes on in the background; while it does, this row shows its bar and a Cancel.
+  const retag = useRetagBar();
+  const [retagDialog, setRetagDialog] = useState(false);
 
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
@@ -435,21 +443,26 @@ function ModelsSection() {
   const missingSizeMb = missingDefaults.reduce((n, d) => n + d.model.sizeMb, 0);
   const serverMissing = !!status.data && !status.data.llamaServerInstalled;
   const serverProgress = progress["server:llama-server"] ?? null;
-  const serverDownloading = !!serverProgress && !serverProgress.done;
+  const serverDownloading = isActiveDownload(serverProgress);
   // v0.28: a second runtime binary, independent of the first. Both are "server"
   // slot keys so they share the progress channel, but a Vault can have either one
   // without the other and the two must be reported separately.
   const whisperMissing = !!status.data && !status.data.whisperServerInstalled;
   const whisperProgress = progress["server:whisper-server"] ?? null;
-  const whisperDownloading = !!whisperProgress && !whisperProgress.done;
+  const whisperDownloading = isActiveDownload(whisperProgress);
   const nothingToGet = missingDefaults.length === 0 && !serverMissing && !whisperMissing;
-  // v0.28.2: the size is printed only when one is known. `missingSizeMb` sums the
-  // models alone — neither runtime contributes a byte to it — so a Vault missing
-  // only the runtimes gets no number rather than "0 MB".
-  const bulkLabel = `Download recommended${missingSizeMb > 0 ? ` (${fmtMb(missingSizeMb)})` : ""}`;
+  // v0.31.1: the engines count too (lib/modelDownloads.ts). The label summed the models
+  // alone and read "(574 MB)" before fetching up to ~670 MB of transcription engine.
+  const bulkLabel = bulkDownloadLabel(
+    bulkDownloadSize({ modelsMb: missingSizeMb, llamaMissing: serverMissing, whisperMissing }),
+  );
+  // v0.31.1: Stop ends the whole batch, not just the file in flight. The flag is a ref
+  // because the loop below reads it between awaits, long after this render.
+  const bulkStop = useRef(false);
+  const bulkCurrent = useRef<{ slot: string; id: string } | null>(null);
   // Disable moving the AI folder while anything is mid-download (bulk fetch or
   // any individual model/server download) — the move would race the write.
-  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some((p) => !p.done);
+  const anyDownloading = bulkBusy || engineBusy !== null || Object.values(progress).some(isActiveDownload);
 
   const downloadEngine = async () => {
     setEngineBusy("llama");
@@ -478,33 +491,60 @@ function ModelsSection() {
 
   const downloadAllDefaults = async () => {
     setBulkBusy(true);
-    // The llama-server binary underpins every slot — fetch it first so the models
-    // have something to run on.
-    if (serverMissing) await downloadEngine();
-    // v0.28: the transcription runtime, after llama-server and before the models.
-    // Its size depends on the GPU and the spread is large: the CPU build is ~8 MB,
-    // but the cuBLAS one bundles the CUDA runtime DLLs and is ~674 MB (measured
-    // 2026-09-21 against b5130), which is why its own row states the range.
-    if (whisperMissing) {
+    bulkStop.current = false;
+    // In order: the llama-server binary underpins every slot, so it goes first; then
+    // v0.28's transcription runtime (8 MB CPU build, ~674 MB cuBLAS, measured
+    // 2026-09-21 against b5130); then the models. Sequential, not parallel —
+    // multi-GB files back-to-back saturate bandwidth and disk far less painfully
+    // than four at once.
+    const steps: { slot: string; id: string; label: string; run: () => Promise<unknown> }[] = [
+      ...(serverMissing
+        ? [{ slot: "server", id: "llama-server", label: "AI engine", run: api.downloadLlamaServer }]
+        : []),
+      ...(whisperMissing
+        ? [{ slot: "server", id: "whisper-server", label: "Transcription engine", run: api.downloadWhisperServer }]
+        : []),
+      ...missingDefaults.map((d) => ({
+        slot: d.slot,
+        id: d.model.id,
+        label: d.model.label,
+        run: () => api.downloadModel(d.slot, d.model.id),
+      })),
+    ];
+    let failed = 0;
+    let stopped = false;
+    for (const step of steps) {
+      if (bulkStop.current) {
+        stopped = true;
+        break;
+      }
+      bulkCurrent.current = { slot: step.slot, id: step.id };
       try {
-        await api.downloadWhisperServer();
-        await refetchStatus();
+        await step.run();
+        if (step.slot === "server") await refetchStatus();
       } catch (e) {
-        toast.error(`Transcription engine download failed: ${String(e)}`);
+        // A Stop pressed on this item's own row counts as stopping the batch: the
+        // user who stops the engine doesn't want the model it exists to run.
+        if (bulkStop.current || isAbortedDownload(e)) {
+          stopped = true;
+          break;
+        }
+        failed += 1;
+        toast.error(`${step.label} failed: ${String(e)}`);
       }
     }
-    // Sequential, not parallel — multi-GB files back-to-back saturate bandwidth
-    // and disk far less painfully than four at once.
-    for (const d of missingDefaults) {
-      try {
-        await api.downloadModel(d.slot, d.model.id);
-      } catch (e) {
-        toast.error(`${d.model.label} failed: ${String(e)}`);
-      }
-    }
+    bulkCurrent.current = null;
     setBulkBusy(false);
     void refetchSlots();
-    toast.success("Recommended models downloaded.");
+    void refetchStatus();
+    if (stopped) toast("Download stopped.");
+    else if (failed === 0) toast.success("Recommended models downloaded.");
+  };
+
+  const stopAllDefaults = () => {
+    bulkStop.current = true;
+    const cur = bulkCurrent.current;
+    if (cur) void api.cancelDownload(cur.slot, cur.id);
   };
 
   // v0.14.5: the AI storage folder (models/ + bin/). A dedicated command
@@ -544,20 +584,16 @@ function ModelsSection() {
 
   const folderBusy = anyDownloading || setAiDataDir.isPending;
 
-  // v0.19.6: recovery for the tag pass corrected in that release — an Object left
-  // holding two bad suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD).
-  const doRetagVault = async () => {
-    setRetagBusy(true);
+  // v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. The phone has
+  // the same control and can change this too; that change arrives as
+  // `settings-changed` (App.tsx), which refetches the `["settings"]` query read here.
+  const transcriptionMode = asTranscriptionMode(settings.data?.transcriptionMode);
+  const setTranscriptionMode = async (v: string) => {
     try {
-      const s = await api.retagVault();
-      toast.success(
-        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
-      );
-      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
+      await api.updateSettings({ transcriptionMode: asTranscriptionMode(v) });
+      await qc.invalidateQueries({ queryKey: ["settings"] });
     } catch (e) {
-      toast.error(`Re-tag failed: ${String(e)}`);
-    } finally {
-      setRetagBusy(false);
+      toast.error(`Couldn't save that: ${String(e)}`);
     }
   };
 
@@ -620,10 +656,19 @@ function ModelsSection() {
               <span className="inline-flex items-center gap-1 text-xs text-success">
                 <Check size={13} /> Installed
               </span>
+            ) : bulkBusy ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={stopAllDefaults}
+              >
+                <CircleStop /> Stop all
+              </Button>
             ) : (
-              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={bulkBusy}>
+              <Button size="sm" onClick={() => void downloadAllDefaults()} disabled={anyDownloading}>
                 <Download />
-                {bulkBusy ? "Downloading…" : bulkLabel}
+                {bulkLabel}
               </Button>
             )
           }
@@ -631,7 +676,7 @@ function ModelsSection() {
         {whisperMissing && (
           <SettingRow
             label="Transcription engine"
-            hint="Only for memos your phone couldn't transcribe. 8–670 MB depending on GPU, plus a 574 MB model."
+            hint="Transcribes phone memos on this desktop. 8–670 MB depending on GPU, plus a 574 MB model."
             control={
               whisperDownloading ? (
                 <Button
@@ -663,6 +708,34 @@ function ModelsSection() {
         )}
       </SettingsGroup>
 
+      {/* v0.31.11 (ADR-0050): one setting, three values, mirrored on the phone. It
+          decides what the phone does at capture; the desktop acts on the mark each
+          memo carries, so a change applies to memos recorded from then on. */}
+      <SettingsGroup title="Voice memos">
+        <SettingRow
+          label="Phone memos are transcribed by"
+          hint={transcriptionModeHint(transcriptionMode)}
+          control={
+            <Select
+              value={transcriptionMode}
+              onValueChange={(v) => void setTranscriptionMode(v)}
+              disabled={!settings.data}
+            >
+              <SelectTrigger size="sm" aria-label="Phone memos are transcribed by" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TRANSCRIPTION_MODE_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+      </SettingsGroup>
+
       {slots.data?.map((s) => (
         <SettingsGroup key={s.slot} title={SLOT_LABEL[s.slot] ?? s.slot}>
           {s.models.map((m) => (
@@ -678,15 +751,25 @@ function ModelsSection() {
       ))}
 
       <SettingsGroup title="Background work">
+        {/* v0.19.6: recovery for a tag pass that was wrong — an Object holding two bad
+            suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD). v0.31.23:
+            you choose which Objects, and it runs as background work. */}
         <SettingRow
           label="Rebuild AI tags"
-          hint="Removes tags Tesseract added and suggests new ones. Your own and imported tags stay."
+          hint="Redoes the tags Tesseract added. Your own and imported tags stay."
           control={
-            <Button variant="outline" size="sm" disabled={retagBusy} onClick={() => void doRetagVault()}>
-              {retagBusy ? "Rebuilding…" : "Rebuild"}
-            </Button>
+            retag.shown ? (
+              retag.active && <RetagCancelButton onClick={() => void retag.cancel()} disabled={retag.cancelling} />
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setRetagDialog(true)}>
+                Rebuild…
+              </Button>
+            )
           }
-        />
+        >
+          {retag.shown && <RetagBar progress={retag.shown} className="mt-2.5" />}
+        </SettingRow>
+        <RetagDialog open={retagDialog} onOpenChange={setRetagDialog} />
         {/* A system notification when a job gives up for good — only while the
             window is hidden; a visible window gets a toast instead, never both
             (ADR-0030). The Insights badge shows either way. */}
@@ -827,12 +910,18 @@ function DeviceRow({
 
   // v0.30.3: the UI verb is Disconnect; underneath it is still a revoke (CONTEXT.md
   // **Device**). It unpairs; it is not the opposite of the "· connected" beside it.
+  // v0.31.15: while the phone is mid-run, or its last report left items unsent, the
+  // confirm says so instead (`lib/disconnect-warning.ts`). Otherwise it is unchanged.
   const disconnect = async () => {
+    const warning = disconnectWarning(device, Date.now());
     if (
       !(await confirmAction({
         title: `Disconnect “${device.name}”?`,
-        description: "It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.",
-        okLabel: "Disconnect",
+        description:
+          warning?.description ??
+          "It stops syncing and needs a new pairing code to come back. Its notes stay on the phone.",
+        okLabel: warning?.okLabel ?? "Disconnect",
+        cancelLabel: warning?.cancelLabel,
         danger: true,
       }))
     )
@@ -934,8 +1023,9 @@ function PhoneSyncSection() {
   // requested by an explicit click, and it expires.
   const [pairing, setPairing] = useState<api.PairingInfo | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [portDraft, setPortDraft] = useState<string>("");
-  const [devicesDraft, setDevicesDraft] = useState<string>("");
+  // `null` = untouched: the field shows the saved value and Apply stays hidden.
+  const [portDraft, setPortDraft] = useState<string | null>(null);
+  const [devicesDraft, setDevicesDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // v0.19.7 D2b: asked at most once, on the *transition* into Phone sync being on.
   const [trayPromptOpen, setTrayPromptOpen] = useState(false);
@@ -1029,7 +1119,7 @@ function PhoneSyncSection() {
       await qc.invalidateQueries({ queryKey: ["settings"] });
       // The code embeds the port, so a port change invalidates the QR on screen.
       setPairing(null);
-      setPortDraft("");
+      setPortDraft(null);
     } finally {
       setBusy(false);
     }
@@ -1042,7 +1132,7 @@ function PhoneSyncSection() {
     try {
       await api.updateSettings({ maxDevices: n });
       await qc.invalidateQueries({ queryKey: ["settings"] });
-      setDevicesDraft("");
+      setDevicesDraft(null);
     } finally {
       setBusy(false);
     }
@@ -1068,6 +1158,11 @@ function PhoneSyncSection() {
   const cfg = settings.data;
   const liveDevices = (devices.data ?? []).filter((d) => d.revokedAt === null);
   const atCap = !!cfg && liveDevices.length >= cfg.maxDevices;
+  // v0.31.1: a code on screen once the limit is reached (the maximum lowered, or the
+  // last free slot just taken) can only lead to a refused pairing, so it goes.
+  useEffect(() => {
+    if (atCap) setPairing(null);
+  }, [atCap]);
   const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
   const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
   const listenError =
@@ -1166,23 +1261,20 @@ function PhoneSyncSection() {
               htmlFor="settings-max-devices"
               control={
                 <>
+                  <ApplyButton
+                    changed={draftChanged(devicesDraft, String(cfg.maxDevices))}
+                    busy={busy}
+                    onApply={() => void applyMaxDevices()}
+                  />
                   <Input
                     id="settings-max-devices"
                     type="number"
                     min={1}
                     placeholder={String(cfg.maxDevices)}
-                    value={devicesDraft}
+                    value={devicesDraft ?? String(cfg.maxDevices)}
                     onChange={(e) => setDevicesDraft(e.target.value)}
                     className="h-8 w-20"
                   />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void applyMaxDevices()}
-                    disabled={busy || !devicesDraft}
-                  >
-                    Apply
-                  </Button>
                 </>
               }
             />
@@ -1283,17 +1375,19 @@ function PhoneSyncSection() {
               htmlFor="settings-port"
               control={
                 <>
+                  <ApplyButton
+                    changed={draftChanged(portDraft, String(cfg.serverPort))}
+                    busy={busy}
+                    onApply={() => void applyPort()}
+                  />
                   <Input
                     id="settings-port"
                     type="number"
                     placeholder={String(cfg.serverPort)}
-                    value={portDraft}
+                    value={portDraft ?? String(cfg.serverPort)}
                     onChange={(e) => setPortDraft(e.target.value)}
                     className="h-8 w-24"
                   />
-                  <Button variant="outline" size="sm" onClick={() => void applyPort()} disabled={busy || !portDraft}>
-                    Apply
-                  </Button>
                 </>
               }
             />
@@ -1314,7 +1408,7 @@ function BackupSection() {
   const qc = useQueryClient();
   const [selectedDrive, setSelectedDrive] = useState<string>("");
   const [busy, setBusy] = useState(false);
-  const [retentionDraft, setRetentionDraft] = useState<string>("");
+  const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
 
   // v0.30.11: a drive on the Vault's own disk is never offered. The selection falls
   // back to the first drive when the chosen one is unplugged.
@@ -1354,7 +1448,7 @@ function BackupSection() {
     if (!Number.isInteger(n) || n < 1) return;
     await api.updateSettings({ backupRetention: n });
     await qc.invalidateQueries({ queryKey: ["settings"] });
-    setRetentionDraft("");
+    setRetentionDraft(null);
   };
 
   return (
@@ -1418,17 +1512,18 @@ function BackupSection() {
           htmlFor="settings-retention"
           control={
             <>
+              <ApplyButton
+                changed={draftChanged(retentionDraft, String(settings.data?.backupRetention ?? 3))}
+                onApply={() => void applyRetention()}
+              />
               <Input
                 id="settings-retention"
                 type="number"
                 placeholder={String(settings.data?.backupRetention ?? 3)}
-                value={retentionDraft}
+                value={retentionDraft ?? String(settings.data?.backupRetention ?? 3)}
                 onChange={(e) => setRetentionDraft(e.target.value)}
                 className="h-8 w-16"
               />
-              <Button variant="outline" size="sm" onClick={() => void applyRetention()} disabled={!retentionDraft}>
-                Apply
-              </Button>
             </>
           }
         />
@@ -1532,6 +1627,11 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
           htmlFor="settings-import-tag-keys"
           control={
             <>
+              <ApplyButton
+                changed={draftChanged(tagKeysDraft, (settings.data?.importTagKeys ?? []).join(", "), { allowEmpty: true })}
+                busy={tagKeysBusy}
+                onApply={() => void applyTagKeys()}
+              />
               <Input
                 id="settings-import-tag-keys"
                 type="text"
@@ -1540,14 +1640,6 @@ function ImportSection({ onNavigateToInsights }: { onNavigateToInsights?: () => 
                 onChange={(e) => setTagKeysDraft(e.target.value)}
                 className="h-8 w-64"
               />
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void applyTagKeys()}
-                disabled={tagKeysBusy || tagKeysDraft === null}
-              >
-                Apply
-              </Button>
             </>
           }
         />

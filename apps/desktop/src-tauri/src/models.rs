@@ -1,4 +1,15 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// A field that can be absent (`None`, via `#[serde(default)]`), explicitly `null`
+/// (`Some(None)`) or set (`Some(Some(v))`). Pair it with `#[serde(default)]`: serde only
+/// calls this when the key is present.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
 
 /// Mirrors `@tesseract/shared` `TesseractObject`. snake_case in Rust/SQL,
 /// camelCase over IPC (D8).
@@ -38,6 +49,13 @@ pub struct TesseractObject {
     /// `None` for every other Object Type (and for memos captured before the
     /// column existed — no backfill, see `0006_duration.sql`).
     pub duration_ms: Option<i64>,
+    /// v0.31.10 (ADR-0049): who made a voice memo's transcript — `'mobile_draft'`
+    /// (the phone's short-window draft, which the desktop replaces), `'desktop'`,
+    /// `'user'` (reserved) or `None` (final). Serialised as `null` when unset, on
+    /// every read path, so the phone can drop its "Draft" label when it pulls.
+    /// v0.31.11 (ADR-0050): also `'desktop_pending'`, a memo the phone captured in
+    /// `desktop` mode and left for the desktop to transcribe.
+    pub transcript_by: Option<String>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
     /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
@@ -135,11 +153,16 @@ pub struct NewObject {
 /// `deleted` is a bool, not a raw timestamp — the server always stamps `now_ms()` on
 /// delete/restore itself rather than trusting a client-supplied instant (matches D7's
 /// "don't trust client clocks for the sync cursor" reasoning).
+///
+/// v0.31.1: `title` is a double option. Absent means "leave it", `null` means "clear it"
+/// (the shared `PatchRequest` contract), a string sets it. A plain `Option<String>` made
+/// `null` and absent identical, so clearing a rename in the Inspector or the card's
+/// Rename dialog silently kept the old title while the UI said "Title cleared".
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectPatch {
-    #[serde(default)]
-    pub title: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub title: Option<Option<String>>,
     #[serde(default)]
     pub content: Option<String>,
     #[serde(default)]
@@ -196,6 +219,14 @@ pub struct IncomingObject {
     /// never blank a comment written on the desktop.
     #[serde(default)]
     pub comment: Option<String>,
+    /// v0.31.10 (ADR-0049): `'mobile_draft'` on a voice memo the phone transcribed
+    /// with a shortened Whisper window; absent otherwise (and from older phones).
+    /// `upsert_object_core` never lets it, or its `content`, overwrite a stored
+    /// `'desktop'`/`'user'` transcript, whatever `modifiedAt` says.
+    /// v0.31.11 (ADR-0050): or `'desktop_pending'` on a memo the phone did not
+    /// transcribe (`desktop` mode); guarded the same way.
+    #[serde(default)]
+    pub transcript_by: Option<String>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —

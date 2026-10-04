@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// D1: fixed default, Settings-editable.
@@ -333,8 +334,55 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/devices/me/commands", get(handlers::device_commands))
         // v0.30.3: the phone's Disconnect. Acts on the caller only, like the two above.
         .route("/devices/me", axum::routing::delete(handlers::revoke_self))
-        .layer(axum::extract::DefaultBodyLimit::max(210 * 1024 * 1024)) // ~200MB cap + headroom
+        // v0.31.11 (ADR-0050): the phone changes who transcribes its memos. A body of
+        // a few bytes, so it carries the small limit `sync-report` does.
+        .route(
+            "/settings/transcription-mode",
+            axum::routing::put(handlers::set_transcription_mode)
+                .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES as usize))
         .layer(middleware::from_fn_with_state(app, auth_middleware))
+}
+
+/// v0.31.21: the biggest attachment the server accepts, ~200 MB plus header headroom.
+///
+/// Both halves read it: the `DefaultBodyLimit` layer bounds every buffered extractor on
+/// the authenticated router, and `handlers::put_attachment` counts against it while it
+/// streams, because a raw `Body` is not what that layer sees. The phone refuses a file
+/// over 200 MB before sending (`ShareItem.MAX_BYTES`), so a request that trips this is a
+/// bug or something that is not the phone.
+pub(crate) const MAX_ATTACHMENT_BYTES: u64 = 210 * 1024 * 1024;
+
+/// v0.31.24: an upload that receives nothing for this long is abandoned and its `.part`
+/// removed (`handlers::stream_to_file`). Long enough for a slow link between chunks; a
+/// phone on mobile data stalls for seconds, not a minute.
+pub(crate) const UPLOAD_IDLE_SECS: u64 = 60;
+
+/// v0.31.24: remove upload `.part` files in `dir` not written to for `older_than`. A live
+/// upload writes at least every `UPLOAD_IDLE_SECS` (or is abandoned), so anything older is
+/// left from an upload the app never finished, e.g. one cut off by a quit or a crash.
+/// Best-effort: a file that can't be removed is left for the next start.
+pub(crate) fn sweep_stale_parts(dir: &std::path::Path, older_than: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("part") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age >= older_than);
+        if stale && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Which interface the server listens on (v0.21 D14).
@@ -492,7 +540,13 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("failed to bind {addr}: {e}"))?;
-    let router = router(app.clone());
+    // v0.31.24: uploads a quit or crash cut off; a live one is younger than twice the idle limit.
+    if let Some(vault) = state.vault.lock().unwrap().clone() {
+        sweep_stale_parts(&vault.join("attachments"), std::time::Duration::from_secs(2 * UPLOAD_IDLE_SECS));
+    }
+    let generation = SERVER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    SERVER_RUNNING.store(true, Ordering::SeqCst);
+    let router = stop_guard(router(app.clone()), &SERVER_GENERATION, generation, &SERVER_RUNNING);
     // v0.21: `into_make_service_with_connect_info` is what gives `POST /pair` the
     // peer address. The approval dialog names where the request came from, and
     // "somewhere on your network" is not a thing a user can act on.
@@ -508,10 +562,63 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// v0.31.1: bumped by every start and every stop. Each started router remembers the
+/// value it started with (`stop_guard`); once it moves on, that router refuses.
+static SERVER_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// v0.31.24: whether a server is running now, so a stale connection is told the truth.
+static SERVER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// v0.31.24: set on a stale connection's refusal while a newer server runs. The phone
+/// retries such a request once, on a fresh connection (`api/client.ts`).
+pub const RESTARTED_HEADER: &str = "x-tesseract-restarted";
+
+/// v0.31.1: "Phone sync off" must reach a phone that is already connected.
+///
+/// Aborting the accept loop (`stop`) closes the listener, but hyper's per-connection
+/// tasks are separate: a phone's keep-alive connections stayed open and kept being
+/// served. Seen on the phone: it synced "ok" 12 s after the switch-off, and its next
+/// parked long-poll re-registered it as connected after `Presence::clear()`. This layer
+/// makes every request on a stopped server's connection a 503 with `Connection: close`,
+/// so hyper closes the connection after answering and nothing more is served.
+///
+/// v0.31.24: a restart (the local-Wi-Fi switch, a port change) also moves the
+/// generation on, and the stale connection was told "phone sync is off" while a new
+/// server was running (2026-10-04 test desktop run). When `running` says a newer server
+/// is up, the answer says so and carries `RESTARTED_HEADER`.
+fn stop_guard(
+    router: Router,
+    current: &'static AtomicU64,
+    mine: u64,
+    running: &'static std::sync::atomic::AtomicBool,
+) -> Router {
+    router.layer(middleware::from_fn(move |req: Request, next: Next| async move {
+        if current.load(Ordering::SeqCst) != mine {
+            let restarted = running.load(Ordering::SeqCst);
+            let text = if restarted {
+                "phone sync restarted on this desktop; try again"
+            } else {
+                "phone sync is off on this desktop"
+            };
+            let mut res = (StatusCode::SERVICE_UNAVAILABLE, text).into_response();
+            res.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+            if restarted {
+                res.headers_mut().insert(RESTARTED_HEADER, header::HeaderValue::from_static("1"));
+            }
+            return res;
+        }
+        next.run(req).await
+    }))
+}
+
 /// Aborts the server task + tears down mDNS. Cheap and idempotent — safe to call
 /// even if nothing is running (Settings toggle-off, app shutdown).
 pub async fn stop(app: &AppHandle) {
     let state = app.state::<AppState>();
+    // v0.31.1: first, so a request already in flight on a kept-alive connection is
+    // refused from this moment on (`stop_guard`).
+    SERVER_GENERATION.fetch_add(1, Ordering::SeqCst);
+    SERVER_RUNNING.store(false, Ordering::SeqCst);
     if let Some(handle) = state.server_handle.lock().unwrap().take() {
         handle.abort();
     }
@@ -523,7 +630,8 @@ pub async fn stop(app: &AppHandle) {
     // 25s timeout — and its `Registration` would keep that phone marked connected
     // while Phone sync is switched off. Clearing the map is the statement that
     // nothing is reachable any more; the stale handlers then find their slot gone
-    // and free nothing on the way out.
+    // and free nothing on the way out. (v0.31.1: a kept-alive connection outlived it
+    // for much longer than 25 s and served new requests; `stop_guard` closes those.)
     app.state::<presence::Presence>().clear();
 }
 
@@ -539,6 +647,15 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let shared = std::fs::read_to_string(root.join("../../../packages/shared/src/api.ts")).unwrap();
         let expected = format!("export const VAULT_ID_HEADER = '{VAULT_ID_HEADER}';");
+        assert!(shared.contains(&expected), "packages/shared/src/api.ts must declare {expected}");
+    }
+
+    /// v0.31.24: the restart header is written twice too; drifted, the phone never resends.
+    #[test]
+    fn v0_31_24_the_restarted_header_matches_the_shared_contract() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let shared = std::fs::read_to_string(root.join("../../../packages/shared/src/api.ts")).unwrap();
+        let expected = format!("export const RESTARTED_HEADER = '{RESTARTED_HEADER}';");
         assert!(shared.contains(&expected), "packages/shared/src/api.ts must declare {expected}");
     }
 
@@ -687,6 +804,109 @@ mod tests {
     }
 
     const ONE_MS: std::time::Duration = std::time::Duration::from_millis(1);
+
+    /// v0.31.1: stopping must reach a connection the phone already holds. Aborting the
+    /// accept loop (what `stop` does) leaves a kept-alive connection being served; the
+    /// guard answers its next request with a 503 and closes it, so nothing after that
+    /// gets through.
+    #[tokio::test]
+    async fn v0_31_1_a_stopped_server_refuses_a_kept_alive_connection() {
+        static GENERATION: AtomicU64 = AtomicU64::new(1);
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let app = stop_guard(Router::new().route("/ping", get(|| async { "pong" })), &GENERATION, 1, &RUNNING);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ping", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = reqwest::Client::new();
+        let first = client.get(&url).send().await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.text().await.unwrap(), "pong");
+
+        // What `stop` does, in its order.
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        server.abort();
+        let _ = server.await;
+
+        let second = client.get(&url).send().await.expect("the kept-alive connection answers");
+        assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE, "a stopped server serves nothing");
+        assert_eq!(second.headers().get(header::CONNECTION).unwrap(), "close");
+        let _ = second.text().await;
+
+        assert!(
+            client.get(&url).send().await.is_err(),
+            "the connection was closed and the listener is gone, so nothing answers"
+        );
+    }
+
+    /// v0.31.24: after a restart, a stale connection is told the server restarted (with
+    /// `RESTARTED_HEADER`, so the phone retries), not that phone sync is off.
+    #[tokio::test]
+    async fn v0_31_24_a_restarted_server_says_so_on_a_stale_connection() {
+        static GENERATION: AtomicU64 = AtomicU64::new(1);
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let app = stop_guard(Router::new().route("/ping", get(|| async { "pong" })), &GENERATION, 1, &RUNNING);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ping", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        assert_eq!(client.get(&url).send().await.unwrap().status(), StatusCode::OK);
+
+        // A restart: the generation moves on twice (stop, start) and a server runs.
+        GENERATION.fetch_add(2, Ordering::SeqCst);
+        let stale = client.get(&url).send().await.unwrap();
+        assert_eq!(stale.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(stale.headers().get(RESTARTED_HEADER).unwrap(), "1");
+        assert!(stale.text().await.unwrap().contains("restarted"), "not 'phone sync is off'");
+
+        // Switched off: the old wording, and no retry header.
+        RUNNING.store(false, Ordering::SeqCst);
+        let client = reqwest::Client::new();
+        let off = client.get(&url).send().await.unwrap();
+        assert!(off.headers().get(RESTARTED_HEADER).is_none());
+        assert_eq!(off.text().await.unwrap(), "phone sync is off on this desktop");
+        server.abort();
+    }
+
+    /// v0.31.24: only stale `.part` files go; a live upload's and every finished file stay.
+    #[test]
+    fn v0_31_24_startup_removes_only_stale_upload_parts() {
+        let dir = std::env::temp_dir().join(format!("tess-parts-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("a.0001.part");
+        let fresh = dir.join("b.0002.part");
+        let done = dir.join("c.mp4");
+        for p in [&old, &fresh, &done] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(hour_ago).unwrap();
+        std::fs::File::options().write(true).open(&done).unwrap().set_modified(hour_ago).unwrap();
+
+        assert_eq!(sweep_stale_parts(&dir, std::time::Duration::from_secs(120)), 1);
+        assert!(!old.exists(), "an hour-old .part is an upload that never finished");
+        assert!(fresh.exists(), "a .part written just now may be a live upload");
+        assert!(done.exists(), "a finished attachment is never touched");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v0.31.24: a body that stops sending is abandoned after the idle limit, not waited on.
+    #[tokio::test]
+    async fn v0_31_24_a_stalled_upload_gives_up() {
+        use futures_util::StreamExt;
+        let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"first"))])
+            .chain(futures_util::stream::pending());
+        let body = axum::body::Body::from_stream(chunks);
+        let path = std::env::temp_dir().join(format!("tess-stall-{}.part", uuid::Uuid::now_v7()));
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            handlers::stream_to_file(body, &path, 1024, std::time::Duration::from_millis(200)),
+        )
+        .await
+        .expect("a silent client must not be waited on for ever");
+        assert_eq!(res.expect_err("it gives up").0, StatusCode::REQUEST_TIMEOUT);
+        let _ = std::fs::remove_file(&path);
+    }
 
     /// D15: no Tailscale and no fallback is a refusal, not a silent downgrade — and
     /// the message must name both ways out, because either is a valid answer.

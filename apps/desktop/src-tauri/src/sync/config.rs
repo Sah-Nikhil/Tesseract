@@ -253,8 +253,110 @@ pub const TAG_SPARSE_THRESHOLD: i64 = 2;
 /// applied. A full Object is not a frozen one — deleting a tag makes room again.
 pub const MAX_TAGS_PER_OBJECT: usize = 5;
 
+/// v0.31.18: ceiling on the AI's own tags on one Object (the user's choice, 2026-10-03,
+/// from the 2026-09-29 measurement: Objects with 4–5 AI tags were 45% unrelated, with 2
+/// 16%). `MAX_TAGS_PER_OBJECT` still bounds every provenance together.
+pub const MAX_AI_TAGS_PER_OBJECT: usize = 3;
+
+/// v0.31.18: how much better than the Object's average tag a picked tag must fit
+/// (`gate_existing_picks`): raw similarity minus the mean over the whole vocabulary.
+/// 0.08 kept 74/89 related and dropped 43/57 unrelated on the real-Vault sample; 0.09
+/// kept 68 and dropped 48 (the user chose 0.08, 2026-10-03). Tuned on 180 rows by one
+/// judge: re-sweep while reading titles if the vocabulary grows a lot.
+///
+/// v0.31.26 (ADR-0052): raised to 0.10, the plan's starting point. At 0.08 the 2026-10-03
+/// tag test still found 6 of 36 AI tags unrelated (17%, target under 10%), and weak
+/// existing tags took the places the one exact new tag needed (nine recipes, no food
+/// tag). A new tag now has a place of its own (`split_tag_budget`), so an existing tag
+/// has to fit more clearly to take one. To be re-tuned on the hand labels of the next
+/// tag test (`KNOWN_ISSUES.md` § "2026-10-03 tag test").
+///
+/// 2026-10-05: 0.09, the user's choice after a simulation on the real Vault's 180 labelled
+/// pairs (`KNOWN_ISSUES.md` § "2026-10-05 real-Vault simulation"): with partial word matches
+/// needing `TAG_LITERAL_EXTRA_MARGIN` more, 0.09 kept 52 of 89 related and 7 of 57 unrelated
+/// (9.9% of what it kept); 0.10 kept 47 and 4, losing related tags for little.
+pub const TAG_OBJECT_MARGIN: f32 = 0.09;
+
+/// v0.31.26 (ADR-0052): a tag whose name is a word in the note is judged with that word
+/// taken out, but only while at least this many words are left; below it the note is
+/// mostly the tag's name and the re-embedded text says little (`TAG_LITERAL_EXTRA_MARGIN`
+/// applies instead). Words are runs of letters and digits, counted in the text the tag
+/// model read (title + body). The plan's starting value, not measured yet: tune it on
+/// the hand labels with `TAG_LITERAL_EXTRA_MARGIN`.
+pub const TAG_MASK_MIN_WORDS: usize = 8;
+
+/// v0.31.26 (ADR-0052): what a word-match tag on a note too short to mask must clear on
+/// top of `TAG_OBJECT_MARGIN`. The note's embedding contains the tag's name, so the tag
+/// scores high whatever the note is about (`v0315chk keep` on every `v0315chk …` note,
+/// 2026-10-03 tag test). The plan's starting value, to be tuned on the hand labels.
+pub const TAG_LITERAL_EXTRA_MARGIN: f32 = 0.04;
+
+/// The most new tags one answer may mint. Mirrors `SUGGEST_TAGS_SCHEMA`'s `new.maxItems`,
+/// as a defence in case a model ignores the schema. v0.15 Part C tightened it from 2 to 1
+/// because the model minted junk one-off tags.
+///
+/// v0.31.26 (ADR-0052 and its 2026-10-05 amendment): briefly 2, when fewer than two
+/// existing tags fit; the 2026-10-04 tag test then minted 110 new names, 40 of them junk,
+/// so it is 1 again. `split_tag_budget` still keeps a place for that one.
+pub const MAX_NEW_TAGS: usize = 1;
+
+/// v0.31.26 (ADR-0052, amended 2026-10-05): a proposed new tag whose name embeds this
+/// close (or closer) to an existing tag's name reuses that tag instead, as an existing pick
+/// that must pass the same gate (`nearest_reusable_tag`). Cosine of the two names' vectors,
+/// embedded alike (`TextEmbedder::embed`, normalised).
+///
+/// Measured on the TesseractTest copy after the 2026-10-04 run (281 tags; each of the 110
+/// names it minted against its nearest other tag). At or above 0.85, merged:
+/// `hill-run-fuel-management` → `running-fuel-management` 0.856,
+/// `tempo-run-fuel-management` → `running-fuel-management` 0.853, `fuel-strategy` →
+/// `fuel-management` 0.853, `tree-terminology` → `tree-structures` 0.861,
+/// `composting-kitchen-scraps` → `composting` 0.896, `hackerhut-event-location` →
+/// `hackerhut-event` 0.920. Below it, kept apart:
+/// `pill-check` / `v027-pill-check` 0.847, `tesseract-mobile-edit` /
+/// `tesseract-browse-view-mobile` 0.844, `long-run-fuel-management` /
+/// `running-fuel-management` 0.844 (it reuses `fuel-management`, 0.872, instead),
+/// `v0322chk-photo` / `v0322chk-pdf` 0.840, `cross-site-segmentation` /
+/// `cross-site-generalization` 0.837, `rust-learn` / `rust-async` 0.829,
+/// `cooking-tomato-soup` / `gardening-tomato-care` 0.764. Sibling tags
+/// the user already keeps apart sit just under it too (`sourdough-starter` /
+/// `sourdough-schedule` 0.848, `plumbing-appointment` / `plumbing-repair` 0.840). Wrong
+/// merges above it are all test-code names, where the shared code dominates the vector
+/// (`v0315chk-banana-bread` → `v0315chk-pancake` 0.862, `v0315chk-dal-tadka` →
+/// `v0315chk-manual` 0.852, `wiki-target-0929` → `wiki-source-0929` 0.910); the gate still
+/// judges those against the note. Replayed in minting order, 0.85 reuses 15 of the 110
+/// (0.84: 20, 0.86: 13, 0.90: 6). One vocabulary, one embedder: re-measure on a real
+/// Vault's tags.
+pub const TAG_NEW_REUSE_SIM: f32 = 0.85;
+
+/// v0.31.18: a Collection's tags are offered as a hint only from this many members.
+pub const COLLECTION_HINT_MIN_MEMBERS: i64 = 3;
+
 /// Cap on tag-suggestion calls per Sync (bounds Sync duration; §7 risk note).
 pub const MAX_TAG_OBJECTS_PER_SYNC: usize = 40;
+
+/// v0.31.23: the estimate a re-tag run shows before it starts, in seconds per Object,
+/// until a run has timed itself (`VaultConfig::retag_seconds_per_object`). Measured
+/// 2026-10-03 on the TesseractTest copy: 315 Objects in 19 minutes.
+pub const RETAG_SECONDS_PER_OBJECT: f64 = 3.6;
+
+/// v0.31.23: how long one drain spends on re-tag jobs before it hands the background
+/// loop back (new captures' embeddings, titles, the idle unloads). The loop comes back
+/// after `RETAG_LOOP_PAUSE_SECS` rather than its usual 20 s while a run is going. Well
+/// under `DRAIN_TIMEOUT_MS`; a drain cut short by that timeout loses nothing, because a
+/// re-tag writes its tags in one step after the model answers.
+pub const RETAG_PHASE_BUDGET_MS: u64 = 120_000;
+
+/// v0.31.23: the background loop's pause between drains while re-tag jobs are waiting.
+pub const RETAG_LOOP_PAUSE_SECS: u64 = 2;
+
+/// v0.31.23: a drain's timing is stored for the next estimate only from this many
+/// Objects; one card's re-tag includes the model's start-up and would read as 10 s each.
+pub const RETAG_TIMING_MIN_SAMPLE: u32 = 5;
+
+/// v0.31.23: how long a Sync waits for the background drain to finish the re-tag job
+/// it is on (it stops at the next one once `sync_running` is set), so the Sync's own
+/// embedding drain still runs. Only while a re-tag run is going.
+pub const RETAG_SYNC_WAIT_MS: u64 = 15_000;
 
 /// Upper bound on how many nearest existing tags ground the suggestion prompt (D7).
 ///

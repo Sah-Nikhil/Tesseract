@@ -6,10 +6,15 @@ import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
 import { Sheet } from '@/components/ui/sheet';
 import { Text } from '@/components/ui/text';
+import { isPipelineRunning } from '@/ai/pipeline';
+import { downloadsInFlight } from '@/api/attachments';
 import { disconnectSelf } from '@/api/client';
-import { runSync } from '@/api/sync';
+import { isSyncing, runSync } from '@/api/sync';
 import { getDb } from '@/db';
 import { countPendingPush } from '@/db/queries';
+import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
+import { disconnectWarning, workInProgress, type PhoneWork } from '@/lib/disconnect-guard';
 import { clearPairing, loadPairing } from '@/lib/pairing-store';
 import {
   disconnectFailureMessage,
@@ -17,11 +22,13 @@ import {
   type DisconnectOutcome,
 } from '@/lib/pairing-route';
 
+const SYNC_FIRST_WAIT_MS = 30_000;
+
 type Step =
   | { kind: 'closed' }
   // `pending` is null until the count arrives: the sheet opens on the tap, not after
   // an await, so a slow database read can never make the button look dead.
-  | { kind: 'confirm'; pending: number | null }
+  | { kind: 'confirm'; pending: number | null; work: PhoneWork }
   | { kind: 'syncing' }
   | { kind: 'working' }
   | { kind: 'failed'; outcome: Exclude<DisconnectOutcome, 'done'> };
@@ -45,20 +52,33 @@ export function DesktopSection() {
   const { data: pairing } = useQuery({ queryKey: ['pairing-info'], queryFn: loadPairing });
   const [step, setStep] = useState<Step>({ kind: 'closed' });
 
+  const tokens = useTokens();
   const pendingNow = async () => countPendingPush(await getDb()).catch(() => null);
+  // v0.31.15: read when the sheet opens and again after Sync first, not live: the sheet
+  // is the warning, and its text must not change under the user's finger.
+  const workNow = (): PhoneWork => ({
+    syncing: isSyncing(),
+    transcribing: isPipelineRunning(),
+    downloading: downloadsInFlight(),
+  });
 
   const open = async () => {
-    setStep({ kind: 'confirm', pending: null });
+    setStep({ kind: 'confirm', pending: null, work: workNow() });
     const pending = await pendingNow();
-    setStep((s) => (s.kind === 'confirm' ? { kind: 'confirm', pending } : s));
+    setStep((s) => (s.kind === 'confirm' ? { ...s, pending } : s));
   };
 
   const syncFirst = async () => {
     setStep({ kind: 'syncing' });
     // A failed sync is reported by the header dot as always; here only the count
-    // that follows it matters.
-    await runSync().catch(() => undefined);
-    setStep({ kind: 'confirm', pending: await pendingNow() });
+    // that follows it matters. v0.31.14: waited on for at most 30 s. On 2026-10-01 it
+    // joined a run that sat on "Syncing…" for 4+ minutes, and the sheet had no way
+    // out; whatever is still unsent after 30 s is counted below like any other.
+    await Promise.race([
+      runSync().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, SYNC_FIRST_WAIT_MS)),
+    ]);
+    setStep({ kind: 'confirm', pending: await pendingNow(), work: workNow() });
   };
 
   const disconnect = async () => {
@@ -83,6 +103,8 @@ export function DesktopSection() {
   // `/health`), never its address — an IP says nothing to a person, and it changes.
   // A desktop older than v0.30.3 sends no name, so this falls back to the generic noun.
   const pending = step.kind === 'confirm' ? (step.pending ?? 0) : 0;
+  const working = step.kind === 'confirm' ? workInProgress(step.work) : [];
+  const warning = step.kind === 'confirm' ? disconnectWarning(step.work) : null;
 
   return (
     <>
@@ -122,6 +144,20 @@ export function DesktopSection() {
               This phone stops syncing. Reconnecting needs a new pairing code. Your notes stay
               on this phone.
             </Text>
+            {/* v0.31.15: the user asked that Disconnect never cut off work in progress
+                without saying so first; continuing is "Disconnect anyway". */}
+            {warning && (
+              <View className="mt-3 rounded-xl p-3" style={{ backgroundColor: withAlpha(tokens.warn, 0.14) }}>
+                {working.map((line) => (
+                  <Text key={line} variant="bodyStrong" style={{ color: tokens.warn }}>
+                    {line}
+                  </Text>
+                ))}
+                <Text variant="caption" className="mt-1" style={{ color: tokens.warn }}>
+                  {warning}
+                </Text>
+              </View>
+            )}
             {pending > 0 && (
               <Text variant="caption" className="mt-3">
                 {pending === 1 ? '1 change' : `${pending} changes`}
@@ -134,7 +170,11 @@ export function DesktopSection() {
               {pending > 0 && (
                 <Button label="Sync first" icon="sync-outline" variant="ghost" onPress={() => void syncFirst()} />
               )}
-              <Button label="Disconnect" variant="destructive" onPress={() => void disconnect()} />
+              <Button
+                label={warning ? 'Disconnect anyway' : 'Disconnect'}
+                variant="destructive"
+                onPress={() => void disconnect()}
+              />
             </View>
           </>
         )}

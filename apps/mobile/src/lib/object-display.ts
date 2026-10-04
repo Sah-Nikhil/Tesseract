@@ -1,4 +1,5 @@
 import type { ObjectType, TesseractObject } from '@tesseract/shared';
+import { UNTITLED_LABEL } from '@tesseract/shared';
 
 import type { IoniconName } from '@/components/ui/primitives';
 
@@ -99,11 +100,9 @@ export function isRenamable(type: ObjectType): boolean {
   return type !== 'custom_canvas';
 }
 
-/** Human label for a bare list row. Untitled Objects fall back to their raw type in
- *  parens — fine for `note`/`pdf`, but `(custom_canvas)` is internal vocabulary
- *  leaking into the UI, and CONTEXT.md's user-facing word is "Canvas". */
+/** Human label for a bare list row. v0.31.1: an untitled Object is called what the
+ *  desktop calls it (`UNTITLED_LABEL`: "New note", "Voice memo", "Canvas"…). It used to
+ *  be the raw type in brackets, "(note)", where the desktop said "New note". */
 export function rowLabel(o: Pick<TesseractObject, 'title' | 'aiTitle' | 'type'>): string {
-  const named = o.title || o.aiTitle;
-  if (named) return named;
-  return o.type === 'custom_canvas' ? 'Canvas' : `(${o.type})`;
+  return o.title || o.aiTitle || UNTITLED_LABEL[o.type] || o.type;
 }

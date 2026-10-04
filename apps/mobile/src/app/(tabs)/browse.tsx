@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import { FlatList, useWindowDimensions } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { BackHandler, FlatList, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import type { TesseractObject } from '@tesseract/shared';
 
@@ -98,6 +98,21 @@ export default function BrowseScreen() {
   const iconMuted = useIconMuted();
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
+  // v0.31.17: Android's Back inside a folder goes back to the grid, like the header's
+  // own back button. The folder is this screen's state, not a route, so Back used to
+  // reach the tab navigator, whose `firstRoute` rule sends it to the Stream (2026-10-02
+  // phone run). Only while Browse is focused: the screen stays mounted under the other
+  // tabs, and a handler left behind would swallow their Back too.
+  useFocusEffect(
+    useCallback(() => {
+      if (!openCollection) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        setOpenCollection(null);
+        return true;
+      });
+      return () => sub.remove();
+    }, [openCollection]),
+  );
 
   const { data: collections = [] } = useQuery({
     queryKey: ['collections'],

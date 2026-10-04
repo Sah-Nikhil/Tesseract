@@ -4,7 +4,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -51,13 +50,6 @@ export function useThemeHydrated(): boolean {
   return useSyncExternalStore(subscribeThemeHydration, getThemeHydrated, getThemeHydrated)
 }
 
-// Capture true OS scheme at module load, before any programmatic override.
-const initialOsScheme: 'light' | 'dark' =
-  Appearance.getColorScheme() === 'dark' ? 'dark' : 'light'
-
-// Guard against re-entrancy: our setColorScheme call fires the listener too.
-let suppressNextChange = false
-
 interface ThemePreferenceContext {
   preference: ThemePreference
   setPreference: (p: ThemePreference) => void
@@ -70,34 +62,14 @@ const Ctx = createContext<ThemePreferenceContext>({
 
 export function ThemePreferenceProvider({ children }: { children: React.ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>('system')
-  const preferenceRef = useRef<ThemePreference>('system')
-  const osSchemeRef = useRef<'light' | 'dark'>(initialOsScheme)
-
-  // When the OS theme changes (user toggles dark mode in system settings),
-  // update osScheme and re-apply if the user wants 'system'.
-  useEffect(() => {
-    const sub = Appearance.addChangeListener(({ colorScheme }) => {
-      if (suppressNextChange) {
-        suppressNextChange = false
-        return
-      }
-      const scheme: 'light' | 'dark' = colorScheme === 'dark' ? 'dark' : 'light'
-      osSchemeRef.current = scheme
-      if (preferenceRef.current === 'system') {
-        applyScheme('system', scheme)
-      }
-    })
-    return () => sub.remove()
-  }, [])
 
   // Load persisted preference on mount.
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
       .then((stored) => {
         if (stored === 'light' || stored === 'dark' || stored === 'system') {
-          preferenceRef.current = stored
           setPreferenceState(stored)
-          applyScheme(stored, osSchemeRef.current)
+          applyScheme(stored)
         }
       })
       // An unreadable store means we keep the 'system' default already in state —
@@ -118,9 +90,8 @@ export function ThemePreferenceProvider({ children }: { children: React.ReactNod
   }, [])
 
   const setPreference = useCallback((p: ThemePreference) => {
-    preferenceRef.current = p
     setPreferenceState(p)
-    applyScheme(p, osSchemeRef.current)
+    applyScheme(p)
     // Fire-and-forget by design — the theme is already applied above, so a failed
     // write costs the preference at next launch and nothing in this session. The
     // `catch` is what keeps that from being an unhandled rejection.
@@ -134,7 +105,12 @@ export function useThemePreference() {
   return useContext(Ctx)
 }
 
-function applyScheme(p: ThemePreference, osScheme: 'light' | 'dark') {
-  suppressNextChange = true
-  Appearance.setColorScheme(p === 'system' ? osScheme : p)
+// v0.31.1: "System" is 'unspecified', which hands the scheme back to Android, so a
+// dark-mode switch reaches the running app with nothing of ours in the way. It used
+// to be the OS scheme copied into an override, kept current by a change listener
+// with a one-shot "ignore our own echo" flag. When `setColorScheme` was given the
+// scheme the app already had, no echo came, the flag stayed set and swallowed the
+// next real change: light → dark was never followed until a restart.
+function applyScheme(p: ThemePreference) {
+  Appearance.setColorScheme(p === 'system' ? 'unspecified' : p)
 }

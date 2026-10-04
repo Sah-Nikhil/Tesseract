@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { FlatList, KeyboardAvoidingView } from 'react-native';
+import { File } from 'expo-file-system';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseLinkCapture } from '@tesseract/shared';
@@ -20,6 +21,8 @@ import {
 import { ensureAttachmentDownloaded } from '@/api/attachments';
 import { wrapPlainText } from '@/lib/tiptap';
 import { uuidv7 } from '@/lib/uuid';
+import { captureTranscription, shouldDiscardWav } from '@/lib/transcription-mode';
+import { currentTranscriptionMode } from '@/lib/transcription-mode-store';
 import { runSync } from '@/api/sync';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { sectionCaptureStream, type StreamRow } from '@/lib/stream-sections';
@@ -33,8 +36,28 @@ import {
   TRANSCRIPTION_QUEUE_KEY,
 } from '@/components/stream/TranscriptionQueueDot';
 import { Marker } from '@/components/ui/marker';
+import { pickFilesIntoSpool } from '@modules/share-intent';
+import { drainNewShareEntries } from '@/lib/share-drain';
+import { ATTACH_MIME_TYPES, attachToast, parsePickResult, pickNeedsPipeline, spooledFiles } from '@/lib/attach-files';
+import { showToast } from '@/lib/toast';
 
 const STREAM_QUERY_KEY = ['captureStream'];
+
+/**
+ * v0.31.11 (ADR-0050): in `desktop` mode the raw WAV is nobody's input, so it goes as
+ * soon as the memo's audio is safely stored. Only ever the WAV, and only while the kept
+ * copy is on disk beside it; best effort, because a leftover WAV wastes space and
+ * nothing else.
+ */
+function discardWav(wavPath: string, audioPath: string): void {
+  try {
+    if (!new File(audioPath).exists) return;
+    // `File.delete()` is synchronous (see the same call in `ai/pipeline.ts`).
+    new File(wavPath).delete();
+  } catch {
+    // kept: the pipeline's own cleanup never sees this file, but it is only disk space
+  }
+}
 
 export default function StreamScreen() {
   const qc = useQueryClient();
@@ -153,10 +176,38 @@ export default function StreamScreen() {
     [refresh, syncThenRefresh],
   );
 
+  // v0.31.13: the composer's Attach button. The native picker writes each picked file to
+  // the share spool as a share would (`FilePick.kt`), so the drain is the one capture path
+  // for picks and shares (ADR-0048) and a picked PDF becomes exactly the Object a shared
+  // one does. Draining here, not on the next sync tick, puts the bubbles on screen at once.
+  const onAttachFiles = useCallback(async () => {
+    const pick = parsePickResult(await pickFilesIntoSpool(ATTACH_MIME_TYPES));
+    if (spooledFiles(pick).length > 0) {
+      // A failed drain leaves the entries in the spool; the next sync trigger retries.
+      await drainNewShareEntries().catch(() => undefined);
+      refresh();
+      syncThenRefresh();
+      // A picked audio file is queued for `decode`, like a shared voice note.
+      if (pickNeedsPipeline(pick)) {
+        void runPipelineQueue().then(() => {
+          refresh();
+          syncThenRefresh();
+        });
+      }
+    }
+    const message = attachToast(pick);
+    if (message) showToast(message);
+  }, [refresh, syncThenRefresh]);
+
   const onVoiceMemoRecorded = useCallback(
     async (localAudioPath: string, wavPath: string, durationMs: number) => {
       const db = await getDb();
       const objectId = uuidv7();
+      // v0.31.11 (ADR-0050): who transcribes this memo is decided now, from the mode
+      // this phone knows, and written on the memo. `both` and `phone` queue the
+      // phone's pipeline as before; `desktop` queues nothing and marks it for the
+      // desktop, which transcribes it once the audio below has been uploaded.
+      const transcription = captureTranscription(await currentTranscriptionMode(), 'recorded');
       await createCapture(db, {
         id: objectId,
         type: 'voice_memo',
@@ -170,14 +221,21 @@ export default function StreamScreen() {
         content: null,
         // v0.12 D3: queues the on-device transcribe→mold pipeline immediately —
         // wavPath is the transcription input, deleted once whisper.rn has run.
-        wavPath,
-        pendingPipeline: 'transcribe',
+        ...(transcription.keepWav ? { wavPath } : {}),
+        ...(transcription.pendingPipeline ? { pendingPipeline: transcription.pendingPipeline } : {}),
+        ...(transcription.transcriptBy ? { transcriptBy: transcription.transcriptBy } : {}),
+        // v0.31.20 (ADR-0050): the mode as it is now, written on the memo, so a switch
+        // while this memo waits in the queue does not change what happens to it.
+        transcriptionModeAtCapture: transcription.modeAtCapture,
         // v0.16.1: the recorded length, shown next to the memo on both apps and
         // pushed with the row (the duration the old placeholder title carried,
         // now a real field instead of a string baked into `title`).
         durationMs,
       });
       await createLocalAttachment(db, { id: uuidv7(), objectId, localPath: localAudioPath, mimeType: 'audio/m4a' });
+      // After the attachment row exists, never before: until then the WAV could be the
+      // only trace of the recording this phone can find again.
+      if (shouldDiscardWav(transcription, wavPath, localAudioPath)) discardWav(wavPath, localAudioPath);
       refresh();
       // The first sync pushes the memo row and its audio *before* the pipeline runs
       // (minutes of on-device inference), so the recording is safe on the desktop
@@ -185,6 +243,8 @@ export default function StreamScreen() {
       // that: a 64kbps m4a is well under a megabyte, and the upload is network-bound
       // while the pipeline is CPU-bound.
       syncThenRefresh();
+      // v0.31.11: nothing queued in `desktop` mode, so there is no second sync to make.
+      if (!transcription.pendingPipeline) return;
       // The second one pushes what the pipeline produced. Without it the transcript,
       // title, summary and tags sat locally until use-sync-trigger.ts's 60s tick —
       // up to a minute of extra latency tacked onto an already slow run, for free.
@@ -316,7 +376,12 @@ export default function StreamScreen() {
           />
         }
       />
-      <InputBar onSendText={onSendText} onPickImage={onPickImage} onVoiceMemoRecorded={onVoiceMemoRecorded} />
+      <InputBar
+        onSendText={onSendText}
+        onPickImage={onPickImage}
+        onAttachFiles={onAttachFiles}
+        onVoiceMemoRecorded={onVoiceMemoRecorded}
+      />
     </KeyboardAvoidingView>
   );
 }

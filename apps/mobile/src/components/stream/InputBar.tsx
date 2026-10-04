@@ -12,10 +12,15 @@ import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
 import { useMemoRecorder } from '@/hooks/useMemoRecorder';
 import { askForNotificationsIfNeeded } from '@/lib/notifications';
+import { textSelectionColors } from '@/lib/text-selection';
 
 export interface InputBarHandlers {
   onSendText: (text: string) => void;
+  /** The camera's photo. */
   onPickImage: (uri: string, mimeType: string) => void;
+  /** v0.31.13: the Attach button. The screen opens the system file picker and turns
+   *  every picked file into a capture through the share drain; resolves when done. */
+  onAttachFiles: () => Promise<void>;
   // v0.12 §5.2: wavPath is the raw 16kHz WAV the pipeline transcribes — discarded
   // once whisper.rn has run, kept only transiently (see useMemoRecorder's own note).
   onVoiceMemoRecorded: (localAudioPath: string, wavPath: string, durationMs: number) => void;
@@ -83,18 +88,27 @@ function LevelMeter({ amplitudes, muted }: { amplitudes: number[]; muted: boolea
 // v0.11 D7: text/camera/mic capture, all offline-capable — nothing here blocks on
 // connectivity, the sync engine's push loop uploads whenever the desktop is next
 // reachable (ADR-0009: capture never depends on the laptop being on).
-export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: InputBarHandlers) {
+export function InputBar({ onSendText, onPickImage, onAttachFiles, onVoiceMemoRecorded }: InputBarHandlers) {
   const [text, setText] = useState('');
+  // v0.31.13: from the tap until the picked files are captures. Copying a large video
+  // out of the picker takes seconds, and a dimmed button says the tap was taken.
+  const [attaching, setAttaching] = useState(false);
   // Finalising a recording is a native stop plus two file moves — 100-500ms during
   // which the strip is still on screen. Without this the buttons stay live and a
   // second tap issues a second finalisation; `useMemoRecorder` de-dupes that too,
   // but not letting it happen is the better half of the fix.
   const [finalizing, setFinalizing] = useState(false);
-  const recorder = useMemoRecorder();
+  // v0.31.12: a native recording the recorder had lost track of (see
+  // `lib/recorder-recovery.ts`) is saved into the same capture as one stopped here.
+  const recorder = useMemoRecorder({
+    onOrphanSaved: (memo) => onVoiceMemoRecorded(memo.localAudioPath, memo.wavPath, memo.durationMs),
+  });
   const tokens = useTokens();
   const iconColor = useCSSVariable('--muted-foreground');
   const primaryColor = useCSSVariable('--primary');
   const dangerColor = useCSSVariable('--destructive');
+  // From the hex token, not `primaryColor`: `withAlpha` needs a hex string.
+  const selection = textSelectionColors(tokens.primary);
 
   // `isRecording` goes FALSE while paused (audio-studio's reducer sets
   // `{isPaused: true, isRecording: false}`) — so neither boolean alone answers "is
@@ -117,12 +131,16 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
     if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
   };
 
-  const pickFromLibrary = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
-    const asset = result.assets?.[0];
-    if (asset) onPickImage(asset.uri, asset.mimeType ?? 'image/jpeg');
+  // v0.31.13: replaces the gallery button. Android's file picker needs no permission,
+  // offers photos, PDFs, videos and audio in one place, and takes several at once.
+  const attach = async () => {
+    if (attaching) return;
+    setAttaching(true);
+    try {
+      await onAttachFiles();
+    } finally {
+      setAttaching(false);
+    }
   };
 
   const finish = async () => {
@@ -253,13 +271,17 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
         <Ionicons name="camera-outline" size={22} color={iconColor} />
       </PressableSurface>
       <PressableSurface
-        onPress={() => void pickFromLibrary()}
+        onPress={() => void attach()}
+        disabled={attaching}
         scaleTo={0.88}
         hitSlop={hitSlopFor(COMPOSER_H)}
         className="h-[44px] w-[44px] items-center justify-center"
-        accessibilityLabel="Choose photo"
+        style={{ opacity: attaching ? 0.5 : 1 }}
+        accessibilityLabel="Attach files"
       >
-        <Ionicons name="image-outline" size={22} color={iconColor} />
+        {/* The paperclip is a thin diagonal, so it is drawn a size up to weigh the
+            same as the camera beside it. */}
+        <Ionicons name="attach-outline" size={24} color={iconColor} />
       </PressableSurface>
       {/* The pill is a wrapper View, and the TextInput inside carries NO vertical
           padding. On Android the caret is drawn over the full line box *including*
@@ -297,9 +319,11 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           multiline
           // Android draws the caret and selection handles in a system accent
           // (a stock teal) unless told otherwise — the one bit of chrome in this
-          // bar that was off-palette.
-          cursorColor={primaryColor}
-          selectionColor={primaryColor}
+          // bar that was off-palette. v0.31.17: the highlight is a translucent cream,
+          // not the solid one that hid selected text (`lib/text-selection.ts`).
+          cursorColor={selection.cursorColor}
+          selectionHandleColor={selection.selectionHandleColor}
+          selectionColor={selection.selectionColor}
         />
       </View>
       {/* THE one cream fill in the app's chrome, and the clearest illustration of
@@ -361,7 +385,8 @@ export function InputBar({ onSendText, onPickImage, onVoiceMemoRecorded }: Input
           </View>
         </PressableSurface>
       )}
-      {recorder.error && <Text className="text-destructive text-xs">{recorder.error}</Text>}
+      {/* v0.31.1: recorder errors are toasts now (`useMemoRecorder`'s `fail`); a line
+          here sat inside the composer row and pushed its controls out of line. */}
     </View>
   );
 }

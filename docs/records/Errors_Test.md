@@ -6,7 +6,7 @@ is triaged (fixed, or filed in docs/records/KNOWN_ISSUES.md). Never rewrite past
 add notes under "Triage:" instead. The line below is the only part this
 script overwrites — it always reflects the most recent run, pass or fail.
 
-**Last run:** 2026-09-28T06:11:59.694Z — 1010/1010 passed, 0 failed
+**Last run:** 2026-10-04T19:53:15.883Z — 1493/1493 passed, 0 failed
 
 ---
 ## Run 2026-07-13T17:21:46.215Z — 1 failed / 51 passed (cargo 0/0, bun 0/12, jest 0/39)
@@ -111,6 +111,24 @@ script overwrites — it always reflects the most recent run, pass or fail.
     assertion `left == right` failed: leaving a box hands the card back to Sync — it must not be stranded unfiled forever
       left: Some("c1")
      right: Some("c2")
+    ```
+  - Triage: **Not reproduced, 2026-09-28.** Passed in two full `bun run test` runs that day
+    (1047 and 1055 tests) and 30/30 times run alone (`cargo test --lib` with the test's name,
+    one compiled binary). The 07-28 failures of this test came from tied centroids (the
+    ballast fix above); this one's `c1` instead of `c2` fits the same shape, so a remaining
+    tie that only breaks badly under full-suite timing is the likely cause. Left open, and
+    still listed as the known flaky test in `CLAUDE.md`.
+
+## Run 2026-09-29T20:13:48.914Z — 1 failed / 1161 passed (cargo 1/519, bun 0/270, jest 0/373)
+
+- [ ] **[v0.31]** `commands::objects::tests::v0_31_3_a_comment_and_a_page_description_share_the_row` (cargo)
+  - Error:
+    ```text
+    thread 'commands::objects::tests::v0_31_3_a_comment_and_a_page_description_share_the_row' (30628) panicked at src\commands\objects.rs:1582:9:
+    assertion `left == right` failed: saving a comment re-embeds the bookmark
+      left: 0
+     right: 1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
     ```
   - Triage:
 

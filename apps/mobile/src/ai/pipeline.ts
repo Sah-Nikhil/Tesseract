@@ -1,11 +1,14 @@
-import { File } from 'expo-file-system'
+import { Directory, File, Paths } from 'expo-file-system'
+import type { DB } from '@op-engineering/op-sqlite'
 
 import { getDb, nowMs } from '@/db'
 import {
+  applyDecodedAudio,
   applyMoldResult,
   applyTranscript,
   clearMissingWav,
   getContentText,
+  listAttachmentsForObject,
   listPendingPipeline,
   markPipelineStarted,
   nextPipelineWakeAt,
@@ -13,28 +16,55 @@ import {
   supersedeDesktopTitledDrafts,
 } from '@/db/queries'
 import { wrapPlainText } from '@/lib/tiptap'
+import { transcriptByAfterPhone } from '@/lib/transcription-mode'
+import { currentTranscriptionMode } from '@/lib/transcription-mode-store'
 import {
   addPipelineStopListener,
   startPipelineService,
   stopPipelineService,
   updatePipelineService,
 } from '@modules/pipeline-service'
+import { decodeToWav } from '@modules/share-intent'
 
 import { isModelDownloaded, MODELS } from './modelManager'
 import { moldTranscript } from './molding'
+import { isSpeech } from './speech'
 import {
   describeFailure,
+  MISSING_SHARED_AUDIO_REASON,
   MISSING_WAV_REASON,
+  needsWhisper,
   nextRetryDelayMs,
   nextStageOnFailure,
   parseStage,
+  type PipelineStep,
   queueNotificationText,
+  StepTimeoutError,
+  stepDeadlineMs,
+  stepTimeoutReason,
+  withDeadline,
 } from './pipelineStage'
 import { transcribeAudio } from './transcription'
 
 let running = false
 let currentMemoId: string | null = null
 let cancelled = false
+/** v0.31.1: the step the foreground notification names, while it is up; null
+ *  otherwise. `refreshQueueNotification` relabels it without touching the drain. */
+let notificationStep: PipelineStep | null = null
+
+/** Recount the workable queue and rewrite the notification's "N more queued". Only
+ *  while the service is up — it must never start one. */
+async function refreshQueueNotification(): Promise<void> {
+  const step = notificationStep
+  if (!step) return
+  try {
+    const pending = await listPendingPipeline(await getDb())
+    if (notificationStep === step) updatePipelineService(queueNotificationText(step, pending.length))
+  } catch {
+    // best-effort: a stale count is cosmetic, and the next memo relabels it anyway
+  }
+}
 
 /** How long the drain is willing to sit waiting for a backed-off row before
  * returning. Longer than the 2-minute second backoff, so both waits are servable in
@@ -112,6 +142,21 @@ function wavIsMissing(wavPath: string | null): boolean {
   }
 }
 
+const MEMOS_DIR = new Directory(Paths.document, 'memos')
+
+/** v0.31: the local file a shared voice memo arrived as (its first attachment), or
+ * null when there is none on disk. Same "a failed probe counts as present" rule as
+ * `wavIsMissing`. */
+async function sharedAudioPath(db: DB, id: string): Promise<string | null> {
+  const path = (await listAttachmentsForObject(db, id))[0]?.localPath ?? null
+  if (!path) return null
+  try {
+    return new File(path).exists ? path : null
+  } catch {
+    return path
+  }
+}
+
 /**
  * v0.12 D3: the pipeline queue — one memo at a time, models loaded per task and
  * released. Re-entrant-safe via the module-level `running` guard, so an overlapping
@@ -143,7 +188,13 @@ function wavIsMissing(wavPath: string | null): boolean {
  * once — the phone's version of the desktop's `make_room_for` (ADR-0009 D5).
  */
 export async function runPipelineQueue(): Promise<void> {
-  if (running) return
+  if (running) {
+    // v0.31.1: every capture calls this, and mid-drain it used to no-op — so the
+    // notification kept "· 2 more queued" while a third memo sat behind it. Recount
+    // and relabel instead; the drain itself picks the new memo up on its next pass.
+    void refreshQueueNotification()
+    return
+  }
   running = true
   cancelled = false
   armStopListener()
@@ -190,11 +241,26 @@ export async function runPipelineQueue(): Promise<void> {
       }
 
       const { step } = parseStage(row.stage)
-      const modelReady =
-        step === 'transcribe' ? isModelDownloaded(MODELS.whisperTurbo) : isModelDownloaded(MODELS.qwen3)
+      // v0.31: `decode` needs no model itself, but it exists only to feed Whisper, so
+      // it waits for Whisper too. Decoding without it would leave a WAV sitting on
+      // disk for a transcription that cannot run.
+      const modelReady = needsWhisper(step)
+        ? isModelDownloaded(MODELS.whisperTurbo)
+        : isModelDownloaded(MODELS.qwen3)
       if (!modelReady) {
         modelMissingFor.add(row.id)
         continue
+      }
+
+      // v0.31: the shared file is the only copy of that audio on the phone. Gone means
+      // terminal, on the first attempt, for the same reason as a missing WAV below.
+      let sharedAudio: string | null = null
+      if (step === 'decode') {
+        sharedAudio = await sharedAudioPath(db, row.id)
+        if (!sharedAudio) {
+          await recordPipelineFailure(db, row.id, 'decode:failed', MISSING_SHARED_AUDIO_REASON, null)
+          continue
+        }
       }
 
       // A recording that is gone is terminal on the first attempt. Burning three
@@ -216,17 +282,51 @@ export async function runPipelineQueue(): Promise<void> {
       } else {
         updatePipelineService(queueNotificationText(step, pending.length))
       }
+      notificationStep = serviceStarted ? step : null
 
       currentMemoId = row.id
       emitActivity()
       await markPipelineStarted(db, row.id)
 
-      try {
-        if (step === 'transcribe') {
+      // v0.31.1: every step has a deadline (`stepDeadlineMs`). A model call whose
+      // promise never settles otherwise parks this loop for good, with `running` true
+      // and the service and its notification up (seen on the test phone for 80+ min).
+      const deadlineMs = stepDeadlineMs(step, row.durationMs)
+      let timedOut = false
+      const work = async (): Promise<void> => {
+        if (step === 'decode') {
+          // Written where the recorder writes its WAVs, and deleted after `transcribe`
+          // like theirs. The shared file itself stays: it is the memo's attachment,
+          // what plays in the Stream and what the desktop receives.
+          MEMOS_DIR.create({ idempotent: true, intermediates: true })
+          const wav = new File(MEMOS_DIR, `${row.id}.wav`)
+          const durationMs = await decodeToWav(sharedAudio ?? '', wav.uri)
+          await applyDecodedAudio(db, row.id, wav.uri, durationMs)
+        } else if (step === 'transcribe') {
           // `wavIsMissing` already rejected a null path; this narrows it for TS.
           const wavPath = row.wavPath ?? ''
-          const { transcript } = await transcribeAudio(wavPath, { memoId: row.id })
-          await applyTranscript(db, row.id, wrapPlainText(transcript))
+          // A shared voice note reaches here too: `decode` wrote its WAV and moved it on
+          // to this step, so it is drafted by the same rule.
+          const { transcript, audioCtx } = await transcribeAudio(wavPath, { memoId: row.id })
+          // v0.31.1: "*phone rings*" is Whisper saying it heard no words. Fail the
+          // step with the desktop's wording rather than save it as the transcript.
+          if (!isSpeech(transcript)) {
+            throw new Error(
+              transcript
+                ? `no speech found in the recording (Whisper heard only "${transcript.slice(0, 80)}")`
+                : 'no speech found in the recording',
+            )
+          }
+          // v0.31.10 (ADR-0049): a shortened window makes this a draft, which the
+          // desktop re-transcribes on the full window and replaces. The full window
+          // (memos over 14 s) is final, as before.
+          // v0.31.11 (ADR-0050): unless the mode is `phone`, where every transcript
+          // this phone makes is final.
+          // v0.31.20: from the memo, not from the setting. The setting may have changed
+          // while this memo sat in the queue, and ADR-0050 says a mode change never
+          // rewrites memos already captured.
+          const transcriptBy = transcriptByAfterPhone(row.modeAtCapture, audioCtx)
+          await applyTranscript(db, row.id, wrapPlainText(transcript), transcriptBy)
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
             // synchronous. The await was on `undefined` and did nothing — the
@@ -241,7 +341,12 @@ export async function runPipelineQueue(): Promise<void> {
           const mold = await moldTranscript(contentText, { memoId: row.id })
           await applyMoldResult(db, row.id, mold)
         }
+      }
+
+      try {
+        await withDeadline(work(), deadlineMs, stepTimeoutReason(step, deadlineMs))
       } catch (e) {
+        timedOut = e instanceof StepTimeoutError
         const stage = nextStageOnFailure(row.stage)
         const delayMs = nextRetryDelayMs(parseStage(stage).attempts)
         await recordPipelineFailure(
@@ -255,6 +360,10 @@ export async function runPipelineQueue(): Promise<void> {
         currentMemoId = null
         emitActivity()
       }
+      // The call it gave up on may still hold a model; loading the next one beside it
+      // is how the phone gets killed for memory. End the drain; the `finally` below
+      // stops the service, and the next trigger starts a fresh one.
+      if (timedOut) break
     }
   } finally {
     // In a `finally` so a throw anywhere above — including from `getDb` — cannot
@@ -262,6 +371,7 @@ export async function runPipelineQueue(): Promise<void> {
     // is the one defect here that costs the user something whether or not they
     // notice it.
     if (serviceStarted) stopPipelineService()
+    notificationStep = null
     running = false
     currentMemoId = null
     emitActivity()

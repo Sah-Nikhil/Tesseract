@@ -23,6 +23,7 @@ export default function TextPromptDialog({
   initialValue = "",
   confirmLabel = "Save",
   allowEmpty = false,
+  validate,
   onConfirm,
 }: {
   open: boolean;
@@ -37,17 +38,28 @@ export default function TextPromptDialog({
   // tag, URL) wants the default — empty is meaningless there. Renaming an Object
   // does not: clearing the box means "drop my override, use the AI title again".
   allowEmpty?: boolean;
+  /** v0.31.1: a reason to refuse the value, shown under the box; null accepts it. */
+  validate?: (value: string) => string | null;
   onConfirm: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) setValue(initialValue);
+    if (open) {
+      setValue(initialValue);
+      setError(null);
+    }
   }, [open, initialValue]);
 
   const submit = () => {
     const trimmed = value.trim();
     if (!trimmed && !allowEmpty) return;
+    const refused = validate?.(trimmed) ?? null;
+    if (refused) {
+      setError(refused);
+      return;
+    }
     onConfirm(trimmed);
     onOpenChange(false);
   };
@@ -65,11 +77,20 @@ export default function TextPromptDialog({
             autoFocus
             value={value}
             placeholder={placeholder}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setError(null);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") submit();
             }}
+            aria-invalid={error ? true : undefined}
           />
+          {error && (
+            <p role="alert" className="text-[12px] text-destructive">
+              {error}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

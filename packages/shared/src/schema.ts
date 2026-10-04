@@ -20,6 +20,17 @@ export type ObjectSource = 'inbox' | 'note_editor' | 'capture_stream' | 'import'
 // deliberately has no way to change it.
 export type ContentFormat = 'tiptap' | 'markdown';
 
+/** v0.31.10 (ADR-0049): the `transcript_by` values. v0.31.11 (ADR-0050) adds
+ *  `'desktop_pending'`: a memo the phone captured in `desktop` mode and did not
+ *  transcribe; the desktop transcribes it once its audio arrives. */
+export type TranscriptBy = 'mobile_draft' | 'desktop' | 'user' | 'desktop_pending';
+
+/** v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Stored in the
+ *  desktop's `config.json` (`transcriptionMode`), served on `/health`, mirrored on the
+ *  phone. An unknown or missing value reads as `'both'`. */
+export const TRANSCRIPTION_MODES = ['both', 'phone', 'desktop'] as const;
+export type TranscriptionMode = (typeof TRANSCRIPTION_MODES)[number];
+
 export interface TesseractObject {
   id: string;
   type: ObjectType;
@@ -56,6 +67,13 @@ export interface TesseractObject {
   // pushed with it. null for every other Object Type, and for memos recorded before
   // the column existed (deliberately not backfilled — see 0006_duration.sql).
   durationMs: number | null;
+  // v0.31.10 (ADR-0049): who wrote a voice memo's transcript. 'mobile_draft' is the
+  // phone's short-window draft, which the desktop re-transcribes and replaces with a
+  // 'desktop' one; 'user' is reserved for an edited transcript (no editor yet). NULL
+  // is final: a transcript from before v0.31.10, the phone's full window, or none.
+  // v0.31.11 (ADR-0050): 'desktop_pending' is a memo the phone left for the desktop.
+  // Optional so a row from an older desktop, which never sends it, still parses.
+  transcriptBy?: TranscriptBy | null;
   // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
   // (`list_since_core`'s enriched response) — absent (not present as a key at all,
   // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning

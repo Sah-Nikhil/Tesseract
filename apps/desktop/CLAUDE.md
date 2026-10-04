@@ -66,6 +66,15 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 
 - **Every control is a `SettingRow` inside a `SettingsGroup`** (`components/settings-ui.tsx`):
   label and at most one line of hint on the left, control on the right.
+- **A field that saves on a button uses `ApplyButton`** (v0.31.1): the field holds the saved
+  value (draft `null` until typed into), and Apply stays hidden until `draftChanged` says the
+  value differs. A disabled Apply beside an untouched field reads as a broken setting.
+  **Apply goes before the field** (v0.31.17): it keeps its space while hidden, and after
+  the field that space pushed the field off the row's right edge.
+- **A control reads its saved value from the `["settings"]` query, never from a copy in
+  `useState`.** The phone can change a setting too (`transcriptionMode`, v0.31.11);
+  `App.tsx` refetches that query on the `settings-changed` event, and a copy would keep
+  showing the old value.
 - No page descriptions (only Keyboard has one line). A hint is one line; anything longer
   belongs in an ADR. Every pane renders `PageHeader`.
 - Panes: General (theme, link previews, tag suggestions, Startup & tray), Keyboard, AI models,
@@ -99,9 +108,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   never zooms in past 100%.
 - **The fit has a readable floor** (v0.30.7, Settings → General → Canvas, `canvasOpenMode` /
   `canvasReadableZoom`, default readable at 75%). `CanvasSurface`'s `fitMinZoom` passes it to
-  `fitView`'s `minZoom`; the fit stops there, centred on the content. Screens get it from
+  `fitView`'s `minZoom`; the fit stops there. Screens get it from
   `useCanvasOpenZoom()` and pass `autoFit={ready}` so the one arrival fit waits for the
-  settings. The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
+  settings. When the floor stops the fit short, the view centres on the window-sized part
+  of the content that shows the most of it, not the bounding box's middle, which can be
+  empty canvas (v0.31.1). The **zoom pill** (`CanvasZoomPill.tsx`, bottom-left) shows only while part of
   the canvas is off screen, reads the view through a small store rather than props (a pan
   frame must not re-render every card), and never animates.
 - **Navigation is a stack** (`App.tsx`'s `Route[]`). Rail clicks and Alt+1..6 reset it;
@@ -116,6 +127,10 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   free spot to the view centre; every create path on a canvas must use it. Anywhere else,
   `defaultSpot()` asks Rust (`next_spawn_spot`) for a spot under the existing content. The
   spiral is written twice (`lib/spawn.ts` and `commands/canvas.rs`) — change both together.
+  A new **box** goes through `freeBoxSpot` (v0.31.1), which keeps it clear of every box
+  and card. Since v0.31.24 the card spiral avoids boxes too (`useSpawnPoint`'s `boxes`):
+  a new card in a box's frame is filed into it, which is how "+ Note" and Ctrl+V kept
+  filing into the box under the view. A new canvas with boxes must pass them in.
 
 ## Collection boxes
 
@@ -143,7 +158,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   fetched page title goes to `ai_title`, **never** `title`, or it would hide a rename. The
   user's remark is `object_ext_bookmark.comment`, shown beside the link, and it must be
   attached on every read path that draws a bookmark (`fetch_one`, `list_canvas_objects_core`,
-  `list_since_core`).
+  `list_since_core`). The page's own description (v0.31.3, `page_description`) sits in the
+  same row but isn't shown anywhere yet; it feeds the embedding, search and tagging only.
 - Bookmark cards are `components/BookmarkCard.tsx`. The preview image is a normal attachment,
   so it works offline. Never use an `<iframe>`.
 - **All audio plays through `components/AudioPlayer.tsx`**, which allows one player at a time.
@@ -152,10 +168,17 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 ## Folder view
 
 - `Folders.tsx` opens on a root view by default: the Quick Open shelf plus a Recent list.
-  The Folders tab is the only way back to it.
+  The rail and Alt+3 always open it there, even from inside a Collection (v0.31.25: they bump
+  `App.tsx`'s `foldersKey`, which remounts the screen); Back restores the Collection from
+  `route.view` (v0.31.24). Inside the screen, the Folders tab also goes back to it.
 - **Quick Open is about access, never about Sync.** A shelf drag carries
   `application/x-tesseract-collection-id`, never the Object drag type, so reordering the shelf
   can't file anything. A Collection card opens on one click.
+- **The Tags tab folds small tags** (used by `SMALL_TAG_MAX` = 3 Objects or fewer) into a
+  "Less used ›" section header below the rest, like t3code's "Recents" (`lib/tagGroups.ts`,
+  `.tag-section-toggle` in `folders.css`, v0.31.1). Never while
+  searching, never when every tag is small, never for fewer than 3. Open/shut is a
+  localStorage convenience.
 - **Image rows show thumbnails** only if the backend attached them. The three queries feeding
   that screen (`useCollectionMembers`, `useTagMembers`, `useTimeline`) all must.
   `thumbnailPath` is images only; don't swap in `attachmentPath`, which can be a PDF.
@@ -165,14 +188,21 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - The **sync pill** (`components/DeviceSyncPill.tsx`) says whether the phone is synced; the
   **work pill** (`components/BackgroundWorkPill.tsx`) says what this machine is doing. They
   sit in `.board-pill-dock`, bottom right, Inbox only.
-- **Neither may spin or animate.** The toolbar's Sync button runs the local clustering pass,
-  which has nothing to do with the phone, and a spinner here reads as that button.
+- **Neither may spin.** The toolbar's Sync button runs the local clustering pass, which has
+  nothing to do with the phone, and a spinner here reads as that button. The sync pill's
+  glyph pulses in one state (`state.pulse`, while the phone is syncing), by design; the
+  work pill never animates at all.
 - Everything the sync pill says comes from the phone's own report or an open channel, never
   from `lastSeenAt`. `lib/device-link.ts` owns every device-time sentence; use `toneFor` for
   colours. A phone that has never reported is **unknown**, not failing.
 - "Sync now" is disabled, with the reason shown, when the phone isn't connected — the desktop
   can't wake a closed app.
 - The work pill hides when the queue is idle.
+- **The re-tag bar is not on the Inbox** (v0.31.23): `components/RetagProgress.tsx` draws it in
+  Settings → AI models and Insights → Background work only; the pill just counts the jobs. A
+  run's state is `useRetagProgress` (the Rust jobs), never a flag in a component, or it is lost
+  on leaving the screen. Progress bars are `components/ui/progress.tsx`, on the download bar's
+  tokens.
 - **The Insights rail icon has one badge:** amber with the failure count if any job failed,
   otherwise the pending-suggestion count. Never add the two together.
 
@@ -181,6 +211,14 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 - `icons/window-icon.png` (no dark plate) is the titlebar and taskbar icon; the bundled
   `icon.ico` keeps its plate. Tauri's config has no window-icon field, so
   `tray::apply_window_icon` sets it from Rust, **before `win.show()`**.
+- **The titlebar's theme is set from `lib/theme.ts`** (v0.31.1): `setTheme` with the
+  *resolved* theme, never `null` (that ties it to Windows' system mode while the page follows
+  app mode), and sent again on the window's next focus, because a theme set while the window
+  is hidden isn't painted. WebView2's `document.hasFocus()` is true even behind other apps,
+  so it can't decide that. The same function sets `.theme-switching` (no transitions) for
+  the frame the theme flips, or `transition-all` buttons fade and look disabled for 150 ms.
+- **An untitled Object's name is `UNTITLED_LABEL`** (`packages/shared/src/untitled.ts`), on
+  both apps. Don't write a new "Untitled" or raw-type fallback.
 
 ## Tray, startup and staying open (ADR-0026)
 
@@ -222,3 +260,11 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   shown.
 - **Always save config through `write_config`** — it also writes the Vault's backup copies
   (ADR-0046).
+- **Change a field through `mutate_config`, never read-then-`write_config`** (v0.31.19). It holds
+  one lock across the read, the change, the write and the mirror, because the Settings screen and
+  the phone's `PUT /settings/transcription-mode` both write the whole file from different threads
+  and each was reverting the other's fields, silently. Return `Mutation::Keep` when nothing
+  changed. The closure must not `.await` (it is a `std::sync::Mutex`), so anything that awaits —
+  the server lifecycle, a model move — happens after the call. `write_config_to` is atomic now
+  (temp file, flush, rename): a half-written `config.json` reads as "no vault", i.e. FirstRun and
+  a new `vaultId`.

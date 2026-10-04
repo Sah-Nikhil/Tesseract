@@ -1,4 +1,18 @@
-import { parseMold } from './moldParse';
+import { leakedThinking, parseMold } from './moldParse';
+
+describe('v0_31_1 leakedThinking', () => {
+  it("ignores the empty <think></think> pair Qwen3 answers /no_think with", () => {
+    expect(leakedThinking('<think>\n\n</think>\n\n{"title":"T"}')).toBe(false);
+    expect(leakedThinking('{"title":"T"}')).toBe(false);
+    expect(leakedThinking('{"title":"T"}', '')).toBe(false);
+  });
+
+  it('flags a block with reasoning in it, or one cut off by the token limit', () => {
+    expect(leakedThinking('<think>The user wants a title…</think>{"title":"T"}')).toBe(true);
+    expect(leakedThinking('<think>The user wants a title and I should')).toBe(true);
+    expect(leakedThinking('{"title":"T"}', 'reasoning here')).toBe(true);
+  });
+});
 
 describe('v0_12 parseMold', () => {
   it('parses a clean JSON object', () => {

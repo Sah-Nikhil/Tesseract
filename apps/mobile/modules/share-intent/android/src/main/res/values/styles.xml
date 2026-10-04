@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.31: the share sheet's window. Translucent so the sharing app shows through the
+     scrim ShareActivity draws; no title bar; no window animation of its own, because the
+     sheet slides itself in. Edge to edge: ShareActivity pads for the system bars and the
+     keyboard itself. -->
+<resources>
+  <style name="TesseractShareTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+    <item name="android:windowAnimationStyle">@null</item>
+    <!-- The legacy Translucent parent leaves this off, and without it Android paints the
+         gesture bar's strip black over the sheet whatever navigationBarColor says. -->
+    <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">false</item>
+  </style>
+</resources>

@@ -26,6 +26,15 @@ fn collect_text(v: &serde_json::Value, out: &mut String) {
         out.push_str(t);
         out.push(' ');
     }
+    // v0.31.1: a wikilink is an atom node with no `text`; its words are the `label`
+    // attr (`editor/wikilink.ts`). Without this, "links to [[Hypercube]] and" was
+    // indexed as "links to   and", so the linked name wasn't searchable from the note.
+    if v.get("type").and_then(|t| t.as_str()) == Some("wikilink") {
+        if let Some(label) = v.pointer("/attrs/label").and_then(|l| l.as_str()) {
+            out.push_str(label);
+            out.push(' ');
+        }
+    }
     if let Some(arr) = v.get("content").and_then(|c| c.as_array()) {
         for c in arr {
             collect_text(c, out);
@@ -197,14 +206,14 @@ pub fn flatten_markdown(content: &str) -> String {
 /// includes its attachments' extracted_text, per ADR-0001 — inline images make the
 /// parent Note findable). None ⇒ nothing to embed in the text slot.
 pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<Option<String>> {
-    let row: Option<(String, Option<String>, Option<String>, String)> = conn
+    let row: Option<(String, Option<String>, Option<String>, String, Option<String>)> = conn
         .query_row(
-            "SELECT type, title, content, content_format FROM objects WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT type, title, content, content_format, ai_title FROM objects WHERE id = ?1 AND deleted_at IS NULL",
             [object_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((type_, title, content, content_format)) = row else {
+    let Some((type_, title, content, content_format, ai_title)) = row else {
         return Ok(None);
     };
     let t = title.as_deref().unwrap_or("").trim().to_string();
@@ -231,7 +240,38 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
                 .collect();
             format!("{t}\n{body}\n{}", extra.join("\n"))
         }
-        "bookmark" | "website" => format!("{t} {}", content.as_deref().unwrap_or("").trim()),
+        // v0.31.1: the name the card shows — the user's title, else the page title the
+        // link preview wrote to `ai_title`. With `title` alone, every bookmark nobody
+        // renamed was embedded from its bare URL, so three YouTube links and bbc.co.uk
+        // sat together in the vector space: Sync boxed "Goal Setting and Discipline"
+        // with "Power Rangers", and they were the nearest results for gibberish.
+        // (Bookmarks get no `title_summary`, so `ai_title` here is always the page's.)
+        //
+        // v0.31.3: then what the page said about itself and what the user wrote about it.
+        // Both are appended only when present, so a bookmark with neither keeps exactly
+        // v0.31.1's input and isn't re-embedded at launch. Without the comment here, a
+        // commented dead link was a tag candidate whose shortlist came from its URL alone.
+        "bookmark" | "website" => {
+            let name = if t.is_empty() { ai_title.as_deref().unwrap_or("").trim() } else { t.as_str() };
+            let mut s = format!("{name} {}", content.as_deref().unwrap_or("").trim());
+            let ext: Option<(Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT page_description, comment FROM object_ext_bookmark WHERE object_id = ?1",
+                    [object_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((description, comment)) = ext {
+                for extra in [description, comment].into_iter().flatten() {
+                    let extra = extra.trim();
+                    if !extra.is_empty() {
+                        s.push('\n');
+                        s.push_str(extra);
+                    }
+                }
+            }
+            s
+        }
         // v0.19.5: a Voice Memo's `content` is the phone-written **Tiptap JSON**
         // transcript (v0.18), not plain text — embedding it raw fed the model
         // `{"type":"doc","content":[{"type":"paragraph"...` and buried the words in
@@ -384,6 +424,34 @@ pub fn enqueue_enrichment(conn: &Connection, object_id: &str) -> rusqlite::Resul
     Ok(())
 }
 
+/// Write a generated title and summary.
+///
+/// v0.31.1: a **voice memo** the phone hasn't drafted yet (`ai_enriched_by` NULL) is
+/// marked `'desktop'` and its `synced_at` bumped. The phone pushes a transcript before it
+/// drafts, so the desktop often titles a memo first — and with the mark left NULL, the
+/// phone's later draft replaced the desktop's title (the upsert and the phone's
+/// `DRAFT_SUPERSEDED` both yield only to `'desktop'`), and without the bump the phone
+/// never pulled the desktop's title at all. Seen 2026-09-29: "Basil watering reminder"
+/// overwritten by the phone's draft. A `mobile_draft` row keeps its mark: Sync's tag pass
+/// flips it once the draft tags are replaced, and flipping here would make that pass
+/// merge them instead.
+///
+/// v0.31.17: every type's `synced_at` is bumped, not only a memo's. A photo's title comes
+/// from its caption through here, and a phone note's reply bubble shows this title; with
+/// only memos bumped, neither reached the phone until filing or tagging happened to touch
+/// the row (2026-10-02 phone run: 3 of 20 phone photos and 6 of 32 notes never got one).
+fn apply_title_summary(conn: &Connection, obj_id: &str, title: &str, summary: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE objects SET ai_title = ?1, ai_summary = ?2, synced_at = ?4, \
+           ai_enriched_by = CASE WHEN type = 'voice_memo' AND ai_enriched_by IS NULL \
+                                 THEN 'desktop' ELSE ai_enriched_by END \
+         WHERE id = ?3",
+        params![title, summary, obj_id, crate::commands::objects::next_watermark(conn)?],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Wrap plain text as the minimal Tiptap document `content` holds.
 ///
 /// **Byte-for-byte the shape `apps/mobile/src/lib/tiptap.ts`'s `wrapPlainText`
@@ -434,6 +502,155 @@ pub fn enqueue_transcriptions(conn: &Connection, now: i64) -> rusqlite::Result<u
         insert_job(conn, &id, "transcribe")?;
     }
     Ok(n)
+}
+
+/// v0.31.10 (ADR-0049): the desktop finalises a phone draft transcript.
+///
+/// For a live voice memo whose transcript is the phone's short-window draft
+/// (`transcript_by = 'mobile_draft'`), enqueue `transcribe` **once its audio is on the
+/// desktop**, and return `true`: the caller must not enqueue title, tags or embedding,
+/// because the final text is still to come (`finish_transcribe_job` enqueues them).
+/// Called by the push (`upsert_object_core`, for a re-push after the audio arrived)
+/// and by the audio upload (`put_with_id_core`, the usual order).
+///
+/// A draft whose `transcribe` job already failed for good is not held: the desktop
+/// can't transcribe it, so it is enriched from the draft, and no new job piles up
+/// beside the failed one on every re-push. "Retry failed" brings that job back.
+/// `insert_job`'s partial unique index keeps a second enqueue from duplicating a
+/// pending job.
+///
+/// v0.31.11 (ADR-0050): the same for `transcript_by = 'desktop_pending'`, a memo the
+/// phone captured in `desktop` mode and did not transcribe. It has no transcript to
+/// enrich from, so holding costs nothing; `write_desktop_transcript` makes it
+/// `'desktop'`, and a failed job leaves it `'desktop_pending'` with the reason on the
+/// job. The mark on the memo decides, never the current `transcriptionMode`: a memo
+/// captured before a mode change keeps the treatment it was captured with.
+pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> rusqlite::Result<bool> {
+    let row: Option<(bool, bool)> = conn
+        .query_row(
+            // COALESCE, not a bare `IN`: `NULL IN (…)` is NULL, which is not a bool.
+            "SELECT \
+               o.type = 'voice_memo' AND o.deleted_at IS NULL \
+                 AND COALESCE(o.transcript_by, '') IN ('mobile_draft', 'desktop_pending') \
+                 AND NOT EXISTS (SELECT 1 FROM sync_jobs j WHERE j.object_id = o.id \
+                                 AND j.job_type = 'transcribe' AND j.status = 'failed'), \
+               EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id \
+                       AND COALESCE(a.mime_type,'') LIKE 'audio/%') \
+             FROM objects o WHERE o.id = ?1",
+            [object_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((draft, has_audio)) = row else {
+        return Ok(false);
+    };
+    if !draft {
+        return Ok(false);
+    }
+    if has_audio {
+        insert_job(conn, object_id, "transcribe")?;
+    }
+    Ok(true)
+}
+
+/// v0.31.10 (ADR-0049): write the desktop's transcript of a memo, the DB half of
+/// `transcribe_one` (which needs whisper-server and so has no unit test).
+///
+/// - A `'user'` transcript is never written (reserved for an edited one): `Ok`, no
+///   change, because there is nothing left for the job to do.
+/// - Otherwise `transcript_by` becomes `'desktop'`, whether or not the words changed,
+///   so the phone drops its "Draft" label.
+/// - Words changed (or there was no transcript: ADR-0043's trigger-1 memos) ⇒ a content
+///   edit, so `modified_at` moves. `MAX(now, modified_at + 1)` rather than `now`: the
+///   phone's pushed `modified_at` is on the phone's clock, and the desktop's transcript
+///   must be newer than it for the phone's own last-write-wins to take it.
+/// - Same words ⇒ not a content edit, but phone-visible, so `synced_at` moves via
+///   `next_watermark` and `modified_at` stays (the memo is not re-dated). "Same" is
+///   compared on the flattened text, so a JSON shape difference is not a change.
+pub(crate) fn write_desktop_transcript(
+    conn: &Connection,
+    obj_id: &str,
+    text: &str,
+    now: i64,
+) -> Result<(), String> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT content, transcript_by FROM objects WHERE id = ?1",
+            [obj_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((stored, by)) = row else {
+        return Err("the memo no longer exists".to_string());
+    };
+    if by.as_deref() == Some("user") {
+        return Ok(());
+    }
+    let unchanged = stored.as_deref().map(flatten_tiptap).as_deref() == Some(text.trim());
+    if unchanged {
+        let watermark = crate::commands::objects::next_watermark(conn)?;
+        conn.execute(
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1 \
+             WHERE id = ?2 AND transcript_by IS NOT 'user'",
+            params![watermark, obj_id],
+        )
+    } else {
+        conn.execute(
+            "UPDATE objects SET content = ?1, transcript_by = 'desktop', \
+               modified_at = MAX(?2, modified_at + 1) \
+             WHERE id = ?3 AND transcript_by IS NOT 'user'",
+            params![wrap_plain_text(text), now, obj_id],
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// v0.31.12: give a memo the length the desktop just decoded, when it has none.
+///
+/// A recorded memo's `duration_ms` comes from the phone's recorder and a shared voice
+/// note's from the phone's `decode` step, which `desktop` transcription mode skips
+/// (ADR-0050): that note's bubble showed "—" for good. `transcribe_one` has the decoded
+/// audio in hand anyway, so it calls this before transcribing, and the length arrives
+/// even when no speech is found.
+///
+/// - Only a NULL is filled. A length the phone wrote is never replaced.
+/// - A length is phone-visible but not a content edit, so `synced_at` moves via
+///   `next_watermark` and `modified_at` stays (the memo is not re-dated).
+/// - A decode of no samples writes nothing: NULL ("unknown") is truer than 0:00.
+///
+/// Returns whether it wrote.
+pub(crate) fn fill_missing_duration(conn: &Connection, obj_id: &str, decoded_secs: f64) -> Result<bool, String> {
+    let duration_ms = (decoded_secs * 1000.0).round() as i64;
+    if !decoded_secs.is_finite() || duration_ms <= 0 {
+        return Ok(false);
+    }
+    let watermark = crate::commands::objects::next_watermark(conn)?;
+    let written = conn
+        .execute(
+            "UPDATE objects SET duration_ms = ?1, synced_at = ?2 \
+             WHERE id = ?3 AND duration_ms IS NULL",
+            params![duration_ms, watermark, obj_id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(written > 0)
+}
+
+/// v0.31.10: finish one `transcribe` job, then enqueue what waited for it.
+///
+/// Title, summary and embedding are enqueued **on failure too**: a draft memo's were
+/// held for this job (`queue_desktop_transcript`), and they run from the draft rather
+/// than leave the memo untitled because the desktop couldn't transcribe it (no audio
+/// slot, no speech found). On a memo with no transcript at all they find no content
+/// and enqueue nothing new. Never `?`: a drain marks and moves on.
+fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
+    mark(conn, job_id, outcome);
+    // v0.28: the transcript is the thing `enqueue_enrichment`'s `has_content` gate
+    // was waiting for. ADR-0041 was explicit that the gate must not be loosened;
+    // giving it real content is the legitimate way past it.
+    let _ = enqueue_enrichment(conn, obj_id);
+    let _ = enqueue_embed(conn, obj_id);
 }
 
 /// First-launch (v0.5) backlog: enqueue enrichment for the whole corpus (§5.7).
@@ -510,14 +727,32 @@ pub fn write_tag_embedding(conn: &Connection, tag_id: &str, vec: &[f32]) -> Resu
     write_vec_row(conn, "tag_embeddings", "tag_id", tag_id, vec)
 }
 
+/// v0.31.1: a job counts only while its Object is live, or when it has no Object at all
+/// (`purge_trash`, `insight_scan`). `claim` has always skipped trashed Objects, but the
+/// counts and "Retry failed" did not, so a bookmark trashed with its preview job still
+/// pending read "1 in progress" on the Inbox until the purge, and a trashed Object's
+/// failed job was retried forever without ever being claimed. Restoring the Object
+/// brings its jobs back. Written against the unaliased `sync_jobs` table.
+pub(crate) const LIVE_JOB_SQL: &str = "(sync_jobs.object_id IS NULL OR EXISTS \
+     (SELECT 1 FROM objects lj WHERE lj.id = sync_jobs.object_id AND lj.deleted_at IS NULL))";
+
 /// v0.10 D6a/D11: shared by the desktop IPC command and `GET /health`'s `pendingJobs`.
 pub(crate) fn pending_count_core(conn: &Connection) -> Result<i64, String> {
     conn.query_row(
-        "SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending'",
+        &format!("SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending' AND {LIVE_JOB_SQL}"),
         [],
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
+}
+
+/// Live jobs sitting in `failed` (v0.31.1: a trashed Object's failure is not counted).
+pub(crate) fn failed_count_core(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM sync_jobs WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
+        [],
+        |r| r.get(0),
+    )
 }
 
 #[tauri::command]
@@ -648,6 +883,25 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
     }
 }
 
+/// v0.31.1: the user did this job's work by hand (a manual "Fetch preview" that
+/// succeeded), so every open `job_type` job for the Object — failed or still pending —
+/// is finished through `mark`, which is also what clears the stored reason.
+pub(crate) fn settle_jobs(conn: &Connection, object_id: &str, job_type: &str) {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 \
+             AND status IN ('failed', 'pending')",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![object_id, job_type], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        mark(conn, &id, Ok(()));
+    }
+}
+
 /// Move every `failed` job back to `pending` with a clean attempt budget (v0.20.5).
 ///
 /// Shared by the Settings button and the once-per-launch auto-retry, so the two can
@@ -675,8 +929,30 @@ pub(crate) fn mark(conn: &Connection, job_id: &str, outcome: Result<(), String>)
 /// The `object_id IS NOT NULL` guard matches the index exactly. SQLite treats NULLs as
 /// distinct in a unique index, so vault-wide jobs (`purge_trash`, `name_cluster`) never
 /// collide and must not be deleted as though they had.
+///
+/// **v0.31.1: older failed duplicates are dropped too, for the same reason.** The
+/// backlog re-queues a job for an Object whose last attempt failed (a dead link's
+/// preview, a memo with no speech); that attempt fails and becomes a *second* failed
+/// row. Moving both back to `pending` then broke the same index and rolled everything
+/// back, so from the second failure on nothing was ever retried, and each launch added
+/// one more failed row: 16 dead jobs read "76 failed" after five launches. The newest
+/// failed row (latest reason) is the one kept.
 pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM sync_jobs
+           WHERE status = 'failed'
+             AND object_id IS NOT NULL
+             AND EXISTS (
+                   SELECT 1 FROM sync_jobs n
+                    WHERE n.status = 'failed'
+                      AND n.job_type = sync_jobs.job_type
+                      AND n.object_id = sync_jobs.object_id
+                      AND (COALESCE(n.last_failed_at, 0) > COALESCE(sync_jobs.last_failed_at, 0)
+                           OR (COALESCE(n.last_failed_at, 0) = COALESCE(sync_jobs.last_failed_at, 0)
+                               AND n.id > sync_jobs.id)))",
+        [],
+    )?;
     tx.execute(
         "DELETE FROM sync_jobs
            WHERE status = 'pending'
@@ -689,7 +965,7 @@ pub(crate) fn retry_failed(conn: &Connection) -> rusqlite::Result<usize> {
         [],
     )?;
     let n = tx.execute(
-        "UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed'",
+        &format!("UPDATE sync_jobs SET status = 'pending', attempts = 0 WHERE status = 'failed' AND {LIVE_JOB_SQL}"),
         [],
     )?;
     tx.commit()?;
@@ -790,12 +1066,7 @@ fn failed_count(app: &AppHandle) -> i64 {
     let state = app.state::<AppState>();
     let guard = state.db.lock().unwrap();
     let Some(conn) = guard.as_ref() else { return 0 };
-    conn.query_row(
-        "SELECT COUNT(*) FROM sync_jobs WHERE status = 'failed'",
-        [],
-        |r| r.get(0),
-    )
-    .unwrap_or(0)
+    failed_count_core(conn).unwrap_or(0)
 }
 
 /// Tell the user a job gave up for good (v0.20.5).
@@ -972,7 +1243,7 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                 let guard = state.db.lock().unwrap();
                 let conn = guard.as_ref().ok_or("vault not initialized")?;
                 match fetched {
-                    Ok(f) if f.title.is_some() || f.image.is_some() => {
+                    Ok(f) if !f.is_empty() => {
                         let applied =
                             crate::link_preview::apply_preview(conn, &vault, &obj_id, &f);
                         if applied.is_ok() {
@@ -985,9 +1256,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
                             applied.map_err(|e| format!("storing the link preview failed: {e}")),
                         );
                     }
-                    // A page with no OG tags and no <title> is a *successful* fetch
-                    // that found nothing. Retrying finds the same nothing twice more
-                    // and burns the attempt budget, so this is done, not failed.
+                    // A page with no OG tags, no description and no <title> is a
+                    // *successful* fetch that found nothing. Retrying finds the same
+                    // nothing twice more and burns the attempt budget, so this is done,
+                    // not failed. (An error page that answered 200 is an Err from
+                    // `fetch_preview` since v0.31.3, so it fails below with its title.)
                     Ok(_) => mark(conn, &job_id, Ok(())),
                     Err(e) => mark(conn, &job_id, Err(format!("fetching the page failed: {e}"))),
                 }
@@ -1104,7 +1377,107 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // same treatment as the insight scan above.
     let _ = crate::trash::drain_pending_purge(app).await;
 
+    // Phase 6 — suggest_tags: re-tag runs the user started (v0.31.23). Last, so a new
+    // capture's own work comes first on every pass, and time-boxed, so a long run hands
+    // the loop back every `RETAG_PHASE_BUDGET_MS`. Best-effort like the two above.
+    let _ = drain_retags(app).await;
+
     Ok(total)
+}
+
+/// v0.31.23: run re-tag jobs, one Object at a time, until none are left, a Sync wants
+/// to run, or `RETAG_PHASE_BUDGET_MS` is spent.
+///
+/// **Never while `sync_running` is set**: a Sync's own drain skips this phase, and a
+/// background drain stops at the next job once a Sync starts (it waits for that,
+/// `wait_for_retag_to_yield`). So the jobs never hold Sync up, and Sync's tag pass
+/// skips any Object they have queued (`TAG_SKIP_QUEUED_RETAG`), so the two never tag
+/// one Object at once. Each job is finished by `mark`, with the reason on a failure.
+async fn drain_retags(app: &AppHandle) -> Result<(), String> {
+    use crate::sync::retag;
+    let state = app.state::<AppState>();
+    if state.sync_running.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    // Nothing waiting ⇒ no model to load.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if retag::claim_retags(conn, 1)?.is_empty() {
+            return Ok(());
+        }
+    }
+    let has_model = {
+        let mut g = state.generative.lock().await;
+        if g.is_none() {
+            *g = crate::ai::make_generative(app);
+        }
+        g.is_some()
+    };
+    if !has_model {
+        // `start_retag` refuses without the model, so this is a model deleted mid-run.
+        // Say so on each job (ADR-0030) rather than leave the bar stuck with no reason.
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        for (job_id, _) in retag::claim_retags(conn, usize::MAX >> 1)? {
+            mark(conn, &job_id, Err("the generative model is not installed".to_string()));
+        }
+        return Ok(());
+    }
+    make_room_for(app, "generative").await;
+
+    let started = std::time::Instant::now();
+    let budget = Duration::from_millis(config::RETAG_PHASE_BUDGET_MS);
+    // As in phase 1: a job that fails stays `pending` until it burns MAX_ATTEMPTS, so
+    // `seen` keeps this pass from taking it again straight away.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut ran, mut ran_for) = (0u32, Duration::ZERO);
+    loop {
+        if state.sync_running.load(Ordering::SeqCst) || started.elapsed() >= budget {
+            break;
+        }
+        // One job at a time, read fresh (v0.31.25): a job Cancel deleted is never run.
+        let next = {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            retag::next_retag(conn, &seen)?
+        };
+        let Some((job_id, obj_id)) = next else { break };
+        seen.insert(job_id.clone());
+        let t = std::time::Instant::now();
+        let outcome = retag::retag_one(app, &obj_id).await;
+        if matches!(outcome, Ok(true)) {
+            ran += 1;
+            ran_for += t.elapsed();
+        }
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        mark(conn, &job_id, outcome.map(|_| ()));
+    }
+    if ran >= config::RETAG_TIMING_MIN_SAMPLE {
+        retag::record_timing(app, ran_for.as_secs_f64() / f64::from(ran));
+    }
+    Ok(())
+}
+
+/// v0.31.23: before a Sync's own drain, give a background drain that is re-tagging the
+/// moment to finish its current job (it stops at the next one once `sync_running` is
+/// set), up to `RETAG_SYNC_WAIT_MS`. Without it the Sync's drain found the flag taken
+/// and returned at once, and a capture made during a long run was clustered unembedded.
+/// Only while a re-tag run is waiting; otherwise a Sync starts exactly as before.
+pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let waiting = {
+        let guard = state.db.lock().unwrap();
+        guard.as_ref().is_some_and(crate::sync::retag::run_waiting)
+    };
+    if !waiting {
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(config::RETAG_SYNC_WAIT_MS);
+    while state.draining.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 /// v0.7.5 (v0.4 D2/D3): drain `embed_image` jobs via the in-process SigLIP2 session.
@@ -1236,11 +1609,7 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
                     let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("");
                     let summary = v.get("summary").and_then(|s| s.as_str()).unwrap_or("");
                     // D11: ai_title only — never touches the user-owned `title`.
-                    conn.execute(
-                        "UPDATE objects SET ai_title = ?1, ai_summary = ?2 WHERE id = ?3",
-                        params![title, summary, obj_id],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    apply_title_summary(conn, &obj_id, title, summary)?;
                     mark(conn, &job_id, Ok(()));
                 }
                 Err(e) => mark(conn, &job_id, Err(format!("the generative model failed: {e}"))),
@@ -1274,8 +1643,10 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
     if let Err(reason) = crate::models_host::audio_slot_paths(app) {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        for (job_id, _) in claim(conn, "transcribe", 32)? {
-            mark(conn, &job_id, Err(reason.clone()));
+        // v0.31.10: through `finish_transcribe_job`, so a draft memo held for this job
+        // is still titled, from its draft (ADR-0049's no-audio-slot case).
+        for (job_id, obj_id) in claim(conn, "transcribe", 32)? {
+            finish_transcribe_job(conn, &job_id, &obj_id, Err(reason.clone()));
         }
         return Ok(());
     }
@@ -1286,6 +1657,20 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
             *t = crate::ai::make_transcriber(app);
         }
         if t.is_none() {
+            // v0.31.10: not a silent return. A draft memo's title and embedding are
+            // held for this job, so it must end (and release them) like the
+            // slot-missing branch above, with the reason on the row (ADR-0030).
+            drop(t);
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            for (job_id, obj_id) in claim(conn, "transcribe", 32)? {
+                finish_transcribe_job(
+                    conn,
+                    &job_id,
+                    &obj_id,
+                    Err("the transcription engine could not be started".to_string()),
+                );
+            }
             return Ok(());
         }
     }
@@ -1306,16 +1691,7 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
         let outcome = transcribe_one(app, &obj_id).await;
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        let ok = outcome.is_ok();
-        mark(conn, &job_id, outcome);
-        if ok {
-            // The transcript is the thing `enqueue_enrichment`'s `has_content` gate
-            // was waiting for. ADR-0041 was explicit that the gate must not be
-            // loosened — giving it real content is the legitimate way past it, and
-            // it is what finally puts a title on these memos.
-            let _ = enqueue_enrichment(conn, &obj_id);
-            let _ = enqueue_embed(conn, &obj_id);
-        }
+        finish_transcribe_job(conn, &job_id, &obj_id, outcome);
     }
     Ok(())
 }
@@ -1363,6 +1739,15 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
     .await
     .map_err(|e| format!("the decoder panicked: {e}"))??;
 
+    // v0.31.12: a shared voice note captured in `desktop` mode has no length yet.
+    // Before transcribing, so a recording with no speech still gets one. Its own
+    // block: the database guard must be gone before the `await` below.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("no Vault is open")?;
+        fill_missing_duration(conn, obj_id, pcm.duration_secs())?;
+    }
+
     let transcript = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
@@ -1382,19 +1767,36 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
             pcm.duration_secs()
         ));
     }
+    // v0.31.1: Whisper describes a silent or noise-only recording ("*phone rings*",
+    // "[BLANK_AUDIO]") rather than returning nothing. Saving that as the transcript
+    // marked the memo done for good with a made-up sound as its content.
+    if !crate::ai::transcribe::is_speech(&transcript) {
+        let heard: String = transcript.trim().chars().take(80).collect();
+        return Err(format!(
+            "no speech found in the recording ({:.1}s of audio decoded; Whisper heard only \"{heard}\")",
+            pcm.duration_secs()
+        ));
+    }
 
+    // v0.31.10 (ADR-0049): the no-speech returns above leave a draft as it was; this
+    // writes the final transcript and `transcript_by = 'desktop'`, never over `'user'`.
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("no Vault is open")?;
-    conn.execute(
-        "UPDATE objects SET content = ?1, modified_at = ?2 WHERE id = ?3",
-        params![wrap_plain_text(&transcript), now_ms(), obj_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    write_desktop_transcript(conn, obj_id, &transcript, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // v0.31.23: nothing to caption ⇒ don't make room. `make_room_for("captioning")`
+    // shuts the generative model down, and a re-tag run (phase 6) would then reload it
+    // on every drain.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if claim(conn, "caption", 1)?.is_empty() {
+            return Ok(());
+        }
+    }
     {
         let mut c = state.captioner.lock().await;
         if c.is_none() {
@@ -2036,6 +2438,142 @@ mod tests {
     }
 
     #[test]
+    fn v0_31_1_a_desktop_titled_memo_is_not_overwritten_by_the_phone() {
+        let v = TestVault::new();
+        let memo = make_object(&v.conn, "voice_memo", "placeholder");
+        let drafted = make_object(&v.conn, "voice_memo", "placeholder");
+        let note = make_object(&v.conn, "note", "placeholder");
+        v.conn
+            .execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&drafted])
+            .unwrap();
+        let read = |id: &str| -> (Option<String>, i64) {
+            v.conn
+                .query_row("SELECT ai_enriched_by, synced_at FROM objects WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap()
+        };
+        let (_, memo_before) = read(&memo);
+        let (_, note_before) = read(&note);
+
+        apply_title_summary(&v.conn, &memo, "Basil watering reminder", "s").unwrap();
+        apply_title_summary(&v.conn, &drafted, "Desktop title", "s").unwrap();
+        apply_title_summary(&v.conn, &note, "Note title", "s").unwrap();
+
+        let (by, synced) = read(&memo);
+        assert_eq!(by.as_deref(), Some("desktop"), "the phone's draft must now yield to it");
+        assert!(synced > memo_before, "and the phone must pull it");
+        assert_eq!(read(&drafted).0.as_deref(), Some("mobile_draft"), "Sync's tag pass flips a draft, not this");
+        let (note_by, note_synced) = read(&note);
+        assert_eq!(note_by, None, "only a memo is marked 'desktop'");
+        // v0.31.17: but every type is pulled again, or its title never reaches the phone.
+        assert!(note_synced > note_before, "a note's desktop title must reach the phone too");
+
+        // The phone's draft then arrives through the ordinary push: it must not win.
+        let later = crate::commands::objects::now_ms() + 60_000;
+        let push = crate::models::IncomingObject {
+            id: memo.clone(),
+            r#type: "voice_memo".to_string(),
+            source: "capture_stream".to_string(),
+            created_at: later,
+            modified_at: later,
+            ai_title: Some("Water the basil".to_string()),
+            ai_summary: Some("draft".to_string()),
+            ai_enriched_by: Some("mobile_draft".to_string()),
+            ..Default::default()
+        };
+        let after = crate::commands::objects::upsert_object_core(&v.conn, &push).unwrap();
+        assert_eq!(after.ai_title.as_deref(), Some("Basil watering reminder"));
+        assert_eq!(after.ai_enriched_by.as_deref(), Some("desktop"));
+    }
+
+    #[test]
+    fn v0_31_1_a_bookmark_is_embedded_by_the_name_its_card_shows() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'Rick Astley - Never Gonna Give You Up', \
+                 content = 'https://youtu.be/dQw4w9WgXcQ' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert!(input.starts_with("Rick Astley - Never Gonna Give You Up"), "the preview's title leads: {input}");
+        assert!(input.contains("youtu.be"), "the URL stays: {input}");
+
+        // A user's rename wins over the page title, as on the card.
+        v.conn
+            .execute("UPDATE objects SET title = 'Song for the party' WHERE id = ?1", [&id])
+            .unwrap();
+        let input = embed_input_for(&v.conn, &id).unwrap().unwrap();
+        assert!(input.starts_with("Song for the party"), "{input}");
+        assert!(!input.contains("Rick Astley"), "{input}");
+    }
+
+    /// v0.31.3: what the page said and what the user wrote join the name and URL, and a
+    /// bookmark with neither keeps v0.31.1's exact input, so the launch backlog doesn't
+    /// re-embed every bookmark for nothing.
+    #[test]
+    fn v0_31_3_a_bookmark_is_embedded_with_its_description_and_comment() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'A talk', content = 'https://example.com/talk' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(embed_input_for(&v.conn, &id).unwrap().unwrap(), "A talk https://example.com/talk");
+
+        v.conn
+            .execute(
+                "INSERT INTO object_ext_bookmark (object_id, page_description, comment) \
+                 VALUES (?1, 'On spaced repetition.', NULL)",
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(
+            embed_input_for(&v.conn, &id).unwrap().unwrap(),
+            "A talk https://example.com/talk\nOn spaced repetition."
+        );
+
+        v.conn
+            .execute("UPDATE object_ext_bookmark SET comment = ' for the study group ' WHERE object_id = ?1", [&id])
+            .unwrap();
+        assert_eq!(
+            embed_input_for(&v.conn, &id).unwrap().unwrap(),
+            "A talk https://example.com/talk\nOn spaced repetition.\nfor the study group"
+        );
+    }
+
+    #[test]
+    fn v0_31_1_the_launch_backlog_re_embeds_a_bookmark_embedded_from_its_url() {
+        // A Vault from before the fix holds bookmarks whose embedded_hash is the bare
+        // URL's. The backlog (every launch) must notice the input changed.
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn
+            .execute(
+                "UPDATE objects SET title = NULL, ai_title = 'BBC - Home', content = 'http://www.bbc.co.uk', \
+                 embedded_hash = ?1 WHERE id = ?2",
+                params![hash_input("http://www.bbc.co.uk"), id],
+            )
+            .unwrap();
+        clear_jobs(&v.conn);
+        enqueue_backlog(&v.conn).unwrap();
+        let pending: i64 = v
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = 'embed_text' AND status = 'pending'",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 1);
+    }
+
+    #[test]
     fn v0_4_hash_input_stable_and_content_sensitive() {
         let h1 = hash_input("hello world");
         let h2 = hash_input("hello world");
@@ -2111,6 +2649,22 @@ mod tests {
     #[test]
     fn v0_5_flatten_tiptap_falls_back_to_raw_on_non_json() {
         assert_eq!(flatten_tiptap("  plain text  "), "plain text");
+    }
+
+    /// v0.31.1: the name inside a wikilink is part of the note's searchable text.
+    #[test]
+    fn v0_31_1_a_wikilinks_label_is_in_the_flattened_text() {
+        let doc = serde_json::json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [
+                {"type": "text", "text": "This links to "},
+                {"type": "wikilink", "attrs": {"objectId": "0199", "label": "Hypercube - Wikipedia"}},
+                {"type": "text", "text": " and done."}
+            ]}]
+        });
+        let flat = flatten_tiptap(&doc.to_string());
+        let words: Vec<&str> = flat.split_whitespace().collect();
+        assert_eq!(words.join(" "), "This links to Hypercube - Wikipedia and done.");
     }
 
     /// Read one job's terminal state: (status, attempts, last_error).
@@ -2213,6 +2767,136 @@ mod tests {
 
         let (_, _, err) = job_state(&v.conn, &job);
         assert_eq!(err.unwrap().chars().count(), ERROR_MAX_CHARS);
+    }
+
+    /// v0.31.1: a manual "Fetch preview" that worked closes the automatic job it did the
+    /// work of, so its old failure stops showing in Background work and on the badge.
+    #[test]
+    fn v0_31_1_settle_jobs_closes_a_failed_preview_job() {
+        let v = TestVault::new();
+        let id = make_object(&v.conn, "bookmark", "placeholder");
+        v.conn.execute("UPDATE objects SET title = NULL, ai_title = NULL WHERE id = ?1", [&id]).unwrap();
+        insert_job(&v.conn, &id, "fetch_link_preview").unwrap();
+        let job: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'fetch_link_preview'", [&id], |r| r.get(0))
+            .unwrap();
+        for _ in 0..config::MAX_ATTEMPTS {
+            mark(&v.conn, &job, Err("refusing to preview 127.0.0.1".into()));
+        }
+        assert_eq!(job_state(&v.conn, &job).0, "failed");
+
+        settle_jobs(&v.conn, &id, "fetch_link_preview");
+
+        let (status, _, err) = job_state(&v.conn, &job);
+        assert_eq!(status, "done");
+        assert_eq!(err, None, "success clears the reason");
+        assert_eq!(failed_count_core(&v.conn).unwrap(), 0);
+    }
+
+    /// v0.31.1: a job whose Object is in the Trash is not "in progress" and not
+    /// "failed": `claim` never takes it, so counting it held the Inbox's work pill at
+    /// "1 in progress" until the purge. A Vault-wide job (no Object) still counts.
+    #[test]
+    fn v0_31_1_a_trashed_objects_jobs_are_not_counted() {
+        let v = TestVault::new();
+        let live = make_note(&v.conn, "Live", "body");
+        let gone = make_note(&v.conn, "Gone", "other body");
+        enqueue_embed(&v.conn, &live).unwrap();
+        enqueue_embed(&v.conn, &gone).unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+                 VALUES ('vault-wide', NULL, 'purge_trash', 'pending', 0, 0)",
+                [],
+            )
+            .unwrap();
+        let pending_for = |id: &str| -> i64 {
+            v.conn
+                .query_row("SELECT COUNT(*) FROM sync_jobs WHERE status = 'pending' AND object_id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        let live_pending = pending_for(&live);
+        assert!(live_pending > 0 && pending_for(&gone) > 0, "both notes have pending jobs");
+
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone]).unwrap();
+
+        assert_eq!(pending_count_core(&v.conn).unwrap(), live_pending + 1, "the live note's jobs + the vault-wide one");
+        let summary_pending: i64 = crate::commands::system::queue_summary_core(&v.conn)
+            .unwrap()
+            .iter()
+            .filter(|r| r.status == "pending")
+            .map(|r| r.count)
+            .sum();
+        assert_eq!(summary_pending, live_pending + 1, "the work pill reads this");
+    }
+
+    /// v0.31.1: "Retry failed" leaves a trashed Object's failed job where it is (it could
+    /// never be claimed), the failure isn't listed or counted, and restoring the Object
+    /// brings it back so it can be retried then.
+    #[test]
+    fn v0_31_1_retry_failed_leaves_a_trashed_objects_failure_alone() {
+        let v = TestVault::new();
+        let live = make_note(&v.conn, "Live", "body");
+        let gone = make_note(&v.conn, "Gone", "other body");
+        enqueue_embed(&v.conn, &live).unwrap();
+        enqueue_embed(&v.conn, &gone).unwrap();
+        v.conn.execute("UPDATE sync_jobs SET status = 'failed', attempts = 3", []).unwrap();
+        let jobs_of = |id: &str, status: &str| -> i64 {
+            v.conn
+                .query_row("SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND status = ?2", [id, status], |r| r.get(0))
+                .unwrap()
+        };
+        let (live_n, gone_n) = (jobs_of(&live, "failed"), jobs_of(&gone, "failed"));
+        assert!(live_n > 0 && gone_n > 0);
+        v.conn.execute("UPDATE objects SET deleted_at = 1 WHERE id = ?1", [&gone]).unwrap();
+
+        assert_eq!(failed_count_core(&v.conn).unwrap(), live_n);
+        let listed = crate::commands::system::failed_jobs_core(&v.conn).unwrap();
+        assert_eq!(listed.len() as i64, live_n);
+        assert!(listed.iter().all(|j| j.object_id.as_deref() == Some(live.as_str())), "only the live note's failures are listed");
+
+        retry_failed(&v.conn).unwrap();
+        assert_eq!(jobs_of(&gone, "failed"), gone_n, "a trashed Object's jobs are not re-queued");
+        assert_eq!(jobs_of(&live, "pending"), live_n, "the live note's jobs are");
+        assert_eq!(failed_count_core(&v.conn).unwrap(), 0);
+
+        v.conn.execute("UPDATE objects SET deleted_at = NULL WHERE id = ?1", [&gone]).unwrap();
+        assert_eq!(failed_count_core(&v.conn).unwrap(), gone_n, "restored, its failures show again");
+    }
+
+    /// v0.31.1: two failed rows for one job (the backlog re-queued it, it failed again)
+    /// must not stop "Retry failed". Moving both to `pending` broke the unique index and
+    /// rolled back everything, and each launch added another failed row.
+    #[test]
+    fn v0_31_1_retry_failed_survives_a_job_that_failed_twice() {
+        let v = TestVault::new();
+        let obj = make_note(&v.conn, "Dead link", "body");
+        let other = make_note(&v.conn, "Other", "other body");
+        for (i, (id, err, at)) in [(&obj, "old reason", 100), (&obj, "newest reason", 300), (&obj, "middle", 200), (&other, "its own", 50)]
+            .iter()
+            .enumerate()
+        {
+            v.conn
+                .execute(
+                    "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                     VALUES (?1, ?2, 'fetch_link_preview', 'failed', 3, 0, ?3, ?4)",
+                    params![format!("job-{i}"), id, err, at],
+                )
+                .unwrap();
+        }
+
+        let n = retry_failed(&v.conn).expect("retry must not roll back on duplicate failures");
+        assert_eq!(n, 2, "one job per Object goes back to pending");
+        let rows: Vec<(String, String, Option<String>)> = {
+            let mut stmt = v.conn
+                .prepare("SELECT object_id, status, last_error FROM sync_jobs WHERE job_type = 'fetch_link_preview' ORDER BY object_id = ?1 DESC")
+                .unwrap();
+            stmt.query_map([&obj], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(rows.len(), 2, "the older duplicates are gone: {rows:?}");
+        assert_eq!(rows[0], (obj.clone(), "pending".to_string(), Some("newest reason".to_string())));
+        assert_eq!(rows[1].1, "pending");
     }
 
     /// Migration 0013 adds the columns and backfills nothing — a job that failed
@@ -2360,5 +3044,312 @@ mod tests {
         let tiptap_input = embed_input_for(&v.conn, &tiptap_id).unwrap().unwrap();
         assert!(tiptap_input.contains("plain tiptap body"));
         assert!(!tiptap_input.contains("\"type\""), "tiptap note must go through flatten_tiptap, not raw JSON: {tiptap_input}");
+    }
+
+    // ── v0.31.10 (ADR-0049): the desktop finalises a phone draft transcript ─────────
+
+    /// A draft memo as the phone's push leaves it (content, `mobile_draft`), with its
+    /// clocks pinned so a test can see which one moved.
+    fn draft_memo(conn: &Connection, words: &str) -> String {
+        let id = make_object(conn, "voice_memo", "Voice memo (0:05)");
+        conn.execute(
+            "UPDATE objects SET content = ?1, transcript_by = 'mobile_draft', \
+               ai_title = 'Draft title', ai_enriched_by = 'mobile_draft', \
+               modified_at = 1000, synced_at = 0 WHERE id = ?2",
+            params![wrap_plain_text(words), id],
+        )
+        .unwrap();
+        clear_jobs(conn);
+        id
+    }
+
+    fn clocks(conn: &Connection, id: &str) -> (i64, i64, Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT modified_at, synced_at, content, transcript_by FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    }
+
+    fn pending_of(conn: &Connection, id: &str, job_type: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sync_jobs WHERE object_id = ?1 AND job_type = ?2 AND status = 'pending'",
+            params![id, job_type],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// Different words are a content edit: `modified_at` moves (past the phone's own
+    /// clock, so the phone's last-write-wins takes it) and the owner becomes 'desktop'.
+    #[test]
+    fn v0_31_10_a_changed_transcript_bumps_modified_at() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "I'm going to go.");
+        v.conn.execute("UPDATE objects SET modified_at = 5000 WHERE id = ?1", [&id]).unwrap();
+
+        write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", 2000).unwrap();
+
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Queue growth test. Water the fern.").as_str()));
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(modified, 5001, "newer than the phone's modified_at, even with the desktop clock behind");
+        assert_eq!(synced, 0, "a content edit moves the content clock, not synced_at");
+    }
+
+    /// The same words are not a content edit, but the phone must still see the new
+    /// owner, so `synced_at` moves via `next_watermark` and the memo isn't re-dated.
+    #[test]
+    fn v0_31_10_an_identical_transcript_bumps_synced_at_not_modified_at() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "Water the fern.");
+
+        write_desktop_transcript(&v.conn, &id, "  Water the fern. ", now_ms()).unwrap();
+
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop"), "the owner changes whether or not the text did");
+        assert_eq!(modified, 1000, "same words: not re-dated");
+        assert!(synced > 1000, "but the pull must carry the new owner (synced_at {synced})");
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Water the fern.").as_str()));
+    }
+
+    /// Nothing automatic overwrites a transcript the user edited.
+    #[test]
+    fn v0_31_10_a_user_transcript_is_never_written() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "what I typed");
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&id]).unwrap();
+        let before = clocks(&v.conn, &id);
+
+        write_desktop_transcript(&v.conn, &id, "what whisper heard", now_ms()).unwrap();
+        assert_eq!(clocks(&v.conn, &id), before, "content, owner and both clocks untouched");
+        write_desktop_transcript(&v.conn, &id, "what I typed", now_ms()).unwrap();
+        assert_eq!(clocks(&v.conn, &id), before, "the same-words branch doesn't touch it either");
+    }
+
+    /// ADR-0043's trigger-1 memos (no transcript, the desktop transcribes) are
+    /// 'desktop' too.
+    #[test]
+    fn v0_31_10_a_memo_with_no_transcript_is_marked_desktop() {
+        let v = TestVault::new();
+        let id = make_stranded_memo(&v.conn, "8 Sept", 1000);
+
+        write_desktop_transcript(&v.conn, &id, "Pick up the dry cleaning.", 2000).unwrap();
+
+        let (modified, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Pick up the dry cleaning.").as_str()));
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(modified, 2000);
+    }
+
+    /// The enrichment a draft held is enqueued when its `transcribe` job ends: on
+    /// success (from the desktop's text), and on failure too (from the draft), so no
+    /// memo is left untitled because the desktop couldn't transcribe it.
+    #[test]
+    fn v0_31_10_the_held_enrichment_runs_after_the_job_success_or_failure() {
+        let v = TestVault::new();
+        for failed in [false, true] {
+            let id = draft_memo(&v.conn, "draft words");
+            insert_job(&v.conn, &id, "transcribe").unwrap();
+            let job_id: String = v
+                .conn
+                .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(pending_of(&v.conn, &id, "title_summary"), 0);
+
+            let outcome = if failed {
+                Err("the audio slot is not installed".to_string())
+            } else {
+                write_desktop_transcript(&v.conn, &id, "the final words", now_ms())
+            };
+            finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+
+            assert_eq!(pending_of(&v.conn, &id, "title_summary"), 1, "failed={failed}: title enqueued");
+            assert_eq!(pending_of(&v.conn, &id, "embed_text"), 1, "failed={failed}: embedding enqueued");
+            let (status, error): (String, Option<String>) = v
+                .conn
+                .query_row("SELECT status, last_error FROM sync_jobs WHERE id = ?1", [&job_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            if failed {
+                assert_eq!(error.as_deref(), Some("the audio slot is not installed"), "ADR-0030: says why");
+                assert_eq!(clocks(&v.conn, &id).3.as_deref(), Some("mobile_draft"), "the draft stays");
+            } else {
+                assert_eq!(status, "done");
+            }
+        }
+    }
+
+    // ── v0.31.11 (ADR-0050): a memo the phone left for the desktop ──────────────────
+
+    /// A memo as the phone's push leaves it in `desktop` mode: audio on the desktop,
+    /// no transcript, no title, marked `desktop_pending`.
+    fn pending_memo(conn: &Connection) -> String {
+        let id = make_stranded_memo(conn, "Voice memo (0:05)", 1000);
+        conn.execute("UPDATE objects SET transcript_by = 'desktop_pending' WHERE id = ?1", [&id])
+            .unwrap();
+        clear_jobs(conn);
+        id
+    }
+
+    /// `queue_desktop_transcript` enqueues exactly one `transcribe` job for a
+    /// `desktop_pending` memo whose audio is here and holds its enrichment, and none
+    /// while the audio is missing. A final memo (NULL) and a transcribed one
+    /// (`'desktop'`) get nothing, which is what keeps `phone` mode off this machine.
+    #[test]
+    fn v0_31_11_a_desktop_pending_memo_gets_one_transcribe_job_once_audio_exists() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        assert!(queue_desktop_transcript(&v.conn, &id).unwrap(), "held for the desktop's transcript");
+        assert!(queue_desktop_transcript(&v.conn, &id).unwrap());
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 1, "one job, however often it is asked");
+
+        let no_audio = make_object(&v.conn, "voice_memo", "Voice memo (0:03)");
+        v.conn
+            .execute("UPDATE objects SET transcript_by = 'desktop_pending' WHERE id = ?1", [&no_audio])
+            .unwrap();
+        clear_jobs(&v.conn);
+        assert!(queue_desktop_transcript(&v.conn, &no_audio).unwrap(), "still waiting");
+        assert_eq!(pending_of(&v.conn, &no_audio, "transcribe"), 0, "but nothing to transcribe yet");
+
+        for owner in [None, Some("desktop"), Some("user")] {
+            let other = make_stranded_memo(&v.conn, "8 Sept", 1000);
+            v.conn
+                .execute("UPDATE objects SET transcript_by = ?1 WHERE id = ?2", params![owner, other])
+                .unwrap();
+            clear_jobs(&v.conn);
+            assert!(!queue_desktop_transcript(&v.conn, &other).unwrap(), "{owner:?} is not held");
+            assert_eq!(pending_of(&v.conn, &other, "transcribe"), 0, "{owner:?} is not transcribed here");
+        }
+    }
+
+    /// The job's success: the desktop's words, `transcript_by = 'desktop'`, a
+    /// `modified_at` past the phone's, and the title the phone never drafted is
+    /// enqueued now that there is text to title.
+    #[test]
+    fn v0_31_11_the_desktops_transcript_ends_the_wait_and_titles_the_memo() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn.execute("UPDATE objects SET modified_at = 5000 WHERE id = ?1", [&id]).unwrap();
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pending_of(&v.conn, &id, "title_summary"), 0);
+
+        let outcome = write_desktop_transcript(&v.conn, &id, "Water the fern.", 2000);
+        finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+
+        let (modified, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop"));
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("Water the fern.").as_str()));
+        assert_eq!(modified, 5001, "newer than the phone's modified_at, even with the desktop clock behind");
+        assert_eq!(pending_of(&v.conn, &id, "title_summary"), 1, "titled from the desktop's transcript");
+        assert_eq!(pending_of(&v.conn, &id, "embed_text"), 1);
+        assert!(!queue_desktop_transcript(&v.conn, &id).unwrap(), "no longer held");
+    }
+
+    /// The job's failure (no audio slot, no speech): the memo stays `desktop_pending`
+    /// with the reason on the job (ADR-0030), and once the job has failed for good a
+    /// re-push neither holds the memo nor piles a new job beside the failed one.
+    #[test]
+    fn v0_31_11_a_failed_job_leaves_the_memo_pending_with_its_reason() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+
+        finish_transcribe_job(&v.conn, &job_id, &id, Err("the audio slot is not installed".to_string()));
+
+        let (_, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("desktop_pending"), "still waiting, not silently final");
+        assert_eq!(content, None);
+        let error: Option<String> = v
+            .conn
+            .query_row("SELECT last_error FROM sync_jobs WHERE id = ?1", [&job_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(error.as_deref(), Some("the audio slot is not installed"));
+
+        v.conn.execute("UPDATE sync_jobs SET status = 'failed' WHERE id = ?1", [&job_id]).unwrap();
+        assert!(!queue_desktop_transcript(&v.conn, &id).unwrap(), "a job failed for good stops the hold");
+        assert_eq!(pending_of(&v.conn, &id, "transcribe"), 0, "no new job next to the failed one");
+    }
+
+    // ── v0.31.12: a memo with no length gets the one the desktop decoded ────────────
+
+    fn duration_of(conn: &Connection, id: &str) -> Option<i64> {
+        conn.query_row("SELECT duration_ms FROM objects WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// A shared voice note captured in `desktop` mode arrives with no `duration_ms`.
+    /// The decoded length is written, and the phone's pull must carry it: `synced_at`
+    /// moves past every other row's watermark, `modified_at` stays (not re-dated).
+    /// The length comes from a real decode of a committed recording, not a number
+    /// the test made up.
+    #[test]
+    fn v0_31_12_a_memo_with_no_length_gets_the_decoded_one_and_the_pull_sees_it() {
+        const TONE_16K: &[u8] = include_bytes!("../../fixtures/audio/tone-16k-mono.m4a");
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn
+            .execute("UPDATE objects SET modified_at = 1000, synced_at = 0 WHERE id = ?1", [&id])
+            .unwrap();
+        assert_eq!(duration_of(&v.conn, &id), None);
+        let newest_other: i64 = v
+            .conn
+            .query_row(
+                "SELECT IFNULL(MAX(MAX(modified_at, synced_at)), 0) FROM objects WHERE id <> ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        let pcm = crate::ai::audio::decode_to_mono_16k(TONE_16K.to_vec(), Some("m4a")).unwrap();
+        assert!(fill_missing_duration(&v.conn, &id, pcm.duration_secs()).unwrap());
+
+        let ms = duration_of(&v.conn, &id).expect("the decoded length is stored");
+        assert!((1900..=2200).contains(&ms), "about 2 s of audio, in milliseconds, got {ms}");
+        let (modified, synced, content, by) = clocks(&v.conn, &id);
+        assert_eq!(modified, 1000, "a length is not a content edit: the memo is not re-dated");
+        assert!(
+            synced > 1000 && synced > newest_other,
+            "the pull must carry the length (synced_at {synced}, newest other row {newest_other})"
+        );
+        assert_eq!(by.as_deref(), Some("desktop_pending"), "the transcript's owner is untouched");
+        assert_eq!(content, None);
+    }
+
+    /// The phone's own length wins: a recorded memo (or a note the phone decoded) keeps
+    /// it, and nothing is re-sent. Nor does an empty decode write 0:00 over "unknown".
+    #[test]
+    fn v0_31_12_a_length_the_phone_wrote_is_never_replaced() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        v.conn
+            .execute(
+                "UPDATE objects SET duration_ms = 7000, modified_at = 1000, synced_at = 0 WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let before = clocks(&v.conn, &id);
+
+        assert!(!fill_missing_duration(&v.conn, &id, 11.0).unwrap());
+        assert_eq!(duration_of(&v.conn, &id), Some(7000));
+        assert_eq!(clocks(&v.conn, &id), before, "nothing changed, so nothing for the phone to pull");
+
+        let empty = pending_memo(&v.conn);
+        v.conn.execute("UPDATE objects SET synced_at = 0 WHERE id = ?1", [&empty]).unwrap();
+        let before = clocks(&v.conn, &empty);
+        assert!(!fill_missing_duration(&v.conn, &empty, 0.0).unwrap());
+        assert!(!fill_missing_duration(&v.conn, &empty, f64::NAN).unwrap());
+        assert_eq!(duration_of(&v.conn, &empty), None, "no samples decoded: still unknown");
+        assert_eq!(clocks(&v.conn, &empty), before);
     }
 }

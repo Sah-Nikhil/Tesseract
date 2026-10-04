@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronRight, LayoutDashboard, Plus, SquareCheck } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
+import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -24,6 +25,7 @@ import { useFileDrop } from "../lib/use-file-drop";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, { type CanvasSurfaceHandle } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
+import { useRetagObjects } from "../components/RetagProgress";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -55,6 +57,7 @@ const MAX_DEPTH = 2; // D13
 
 export default function CustomCanvas({
   canvasObjectId,
+  focusId,
   onOpenNote,
   onOpenDrawing,
   onOpenCanvas,
@@ -64,6 +67,8 @@ export default function CustomCanvas({
   onNavigateToBoard,
 }: {
   canvasObjectId: string;
+  /** v0.31.1: a card to centre and flash on arrival (Ctrl+K opening a note that lives here). */
+  focusId?: string;
   onOpenNote: (id: string) => void;
   onOpenDrawing: (id: string) => void;
   onOpenCanvas: (id: string) => void;
@@ -83,6 +88,20 @@ export default function CustomCanvas({
   const surfaceRef = useRef<CanvasSurfaceHandle>(null);
   // v0.30.7: Settings → General → how a canvas frames itself on opening.
   const openZoom = useCanvasOpenZoom();
+
+  // v0.31.1: arriving for one card (Ctrl+K), centre and flash it once its card exists.
+  // After the arrival fit, not before it: revealCard marks the view as adjusted, so a
+  // reveal that ran first would stop the fit, and a fit that ran after would undo it.
+  const revealedRef = useRef(false);
+  const focusPresent = !!focusId && objects.some((o) => o.id === focusId);
+  useEffect(() => {
+    if (!focusId || !focusPresent || !openZoom.ready || revealedRef.current) return;
+    const t = setTimeout(() => {
+      revealedRef.current = true;
+      surfaceRef.current?.revealCard(focusId);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [focusId, focusPresent, openZoom.ready]);
 
   const cards = useMemo(
     () => objects.map((o) => ({ id: o.id, x: o.canvasX ?? 100, y: o.canvasY ?? 100 })),
@@ -116,6 +135,7 @@ export default function CustomCanvas({
   // v0.17.2 (ADR-0022): same manual fetch the Inbox offers. A Custom Canvas child is
   // an ordinary Object, so it gets the same affordance — and unlike Sync, previews
   // are not an Inbox-only concept (a fetch reads one row; it doesn't file anything).
+  const retagObjects = useRetagObjects(); // v0.31.23
   const refreshPreview = useCallback(
     async (o: CanvasObject) => {
       const had = !!o.aiTitle || !!o.attachmentPath;
@@ -384,6 +404,27 @@ export default function CustomCanvas({
   const crumbs = viewQ.data?.breadcrumb ?? [];
   const canvasName = viewQ.data?.hostObject.title ?? viewQ.data?.canvas.name ?? "Canvas";
 
+  // v0.31.1: the breadcrumb (top-left) and the toolbar (top-centre) are both absolute.
+  // In a narrow window, two levels deep with long names, the crumb covered ＋ Note and
+  // ＋ Todo so they couldn't be clicked. When the two would touch, the toolbar drops a
+  // row. Only their horizontal extents are compared, and those don't change when the
+  // toolbar moves down, so this can't flip back and forth.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [toolbarStacked, setToolbarStacked] = useState(false);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const ro = new ResizeObserver(() => {
+      const crumbsBox = root.querySelector(".canvas-crumbs")?.getBoundingClientRect();
+      const toolbarBox = root.querySelector(".board-toolbar")?.getBoundingClientRect();
+      if (crumbsBox && toolbarBox) setToolbarStacked(crumbsBox.right + 8 > toolbarBox.left);
+    });
+    ro.observe(root);
+    const crumbsEl = root.querySelector(".canvas-crumbs");
+    if (crumbsEl) ro.observe(crumbsEl);
+    return () => ro.disconnect();
+  }, [canvasName, crumbs.length, viewQ.isSuccess]);
+
   // `get_custom_canvas` rejects with "not a Custom Canvas" once the host Object is
   // gone — which happens for real: trash this canvas from another surface, or purge
   // it, while it is the open screen. Without this the screen just rendered an empty
@@ -412,7 +453,11 @@ export default function CustomCanvas({
   }
 
   return (
-    <div style={{ display: "flex", height: "100vh" }}>
+    <div
+      ref={rootRef}
+      className={toolbarStacked ? "canvas-toolbar-stacked" : undefined}
+      style={{ display: "flex", height: "100vh" }}
+    >
       <CanvasSurface
         ref={surfaceRef}
         cards={cards}
@@ -511,6 +556,8 @@ export default function CustomCanvas({
                   setRenameDialog({ id: o.id, title: o.title ?? o.aiTitle ?? "" })
                 }
                 onRefreshPreview={(o) => void refreshPreview(o)}
+                // v0.31.23: one card, the same background job, no dialog.
+                onRetag={(o) => void retagObjects([o.id], { confirm: false })}
                 onInspect={(o) => setInspectorId(o.id)}
                 onTrash={(o) =>
                   o.type === "custom_canvas" ? setTrashTarget(o) : void askThenTrash(o)
@@ -547,7 +594,8 @@ export default function CustomCanvas({
         label="URL"
         placeholder="https://…"
         confirmLabel="Add"
-        onConfirm={(url) => void confirmAddBookmark(url)}
+        validate={(url) => (bookmarkUrl(url) ? null : "That isn't a web address.")}
+        onConfirm={(url) => void confirmAddBookmark(bookmarkUrl(url) ?? url)}
       />
       <TextPromptDialog
         open={newCanvasDialogOpen}

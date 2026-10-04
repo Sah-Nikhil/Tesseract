@@ -1,0 +1,381 @@
+// v0.31.11 (ADR-0050) — who transcribes a memo recorded on this phone.
+//
+// One setting, three values: `both` (the phone drafts, the desktop finalises, ADR-0049),
+// `phone` (the phone's transcript is final) and `desktop` (the phone transcribes
+// nothing). The desktop's `config.json` is the source of truth and serves the value on
+// `/health`; this phone mirrors it, and a change made here is sent to the desktop.
+//
+// **The memo carries the decision, not the setting.** The mode is read when a memo is
+// captured and when the phone's transcribe step writes its result, and the memo is
+// marked (`transcript_by`). A later mode change never rewrites a memo already marked.
+//
+// Pure, no native imports, so jest can reach it. The AsyncStorage half and the React
+// hook are `transcription-mode-store.ts`; the network half is `api/client.ts`.
+
+import { TRANSCRIPTION_MODES, type ObjectType, type TranscriptBy, type TranscriptionMode } from '@tesseract/shared';
+
+import { isDraftWindow } from '../ai/whisperWindow';
+
+export const DEFAULT_TRANSCRIPTION_MODE: TranscriptionMode = 'both';
+
+/** Any value that is not one of the three modes reads as `both` (the contract's rule for
+ *  `config.json`, applied to everything this phone reads: storage and `/health`). */
+export function parseTranscriptionMode(raw: unknown): TranscriptionMode {
+  return TRANSCRIPTION_MODES.find((m) => m === raw) ?? DEFAULT_TRANSCRIPTION_MODE;
+}
+
+/** What the phone knows. `pending` is a change made on this phone that the desktop has
+ *  not confirmed yet: it applies here at once, and it is sent at the next contact. */
+export interface ModeState {
+  mode: TranscriptionMode;
+  pending: boolean;
+  /** v0.31.22: when this value was chosen, epoch ms — by the user on this phone, or by
+   *  the desktop if this phone adopted it. 0 means "not known", which loses to any
+   *  stamped change. */
+  changedAt: number;
+}
+
+export const INITIAL_MODE_STATE: ModeState = { mode: DEFAULT_TRANSCRIPTION_MODE, pending: false, changedAt: 0 };
+
+/** Every field, for the identity-stable returns below: the store compares states by
+ *  reference, so a new object with the same contents is a re-render for nothing. */
+function sameState(a: ModeState, b: ModeState): boolean {
+  return a.mode === b.mode && a.pending === b.pending && a.changedAt === b.changedAt;
+}
+
+/** The stored form. Anything unreadable is the default, never an error: a setting must
+ *  not be able to stop a capture. */
+export function parseStoredModeState(raw: string | null): ModeState {
+  if (!raw) return INITIAL_MODE_STATE;
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (typeof data !== 'object' || data === null) return INITIAL_MODE_STATE;
+    const d = data as Record<string, unknown>;
+    return {
+      mode: parseTranscriptionMode(d.mode),
+      pending: d.pending === true,
+      changedAt: typeof d.changedAt === 'number' && d.changedAt > 0 ? d.changedAt : 0,
+    };
+  } catch {
+    return INITIAL_MODE_STATE;
+  }
+}
+
+export function serialiseModeState(state: ModeState): string {
+  return JSON.stringify({ mode: state.mode, pending: state.pending, changedAt: state.changedAt });
+}
+
+/** The user picked a mode on this phone. Picking the one already in force changes
+ *  nothing, so tapping the selected segment does not invent a change to send.
+ *
+ *  v0.31.22: `now` is when they picked it, and it is what decides a conflict with the
+ *  desktop. Passed in rather than read here, so this stays pure and so the React Compiler
+ *  never sees a `Date.now()` on a render path. */
+export function chooseMode(state: ModeState, mode: TranscriptionMode, now: number): ModeState {
+  return state.mode === mode ? state : { mode, pending: true, changedAt: now };
+}
+
+/**
+ * What to do with the mode a `/health` answer carried.
+ *
+ * v0.31.22: **the newer change wins**, and `desktopChangedAt` is what makes that
+ * decidable. Until this phase any pending change won on reconnect, on the stated grounds
+ * that it was "the latest thing the user did" (ADR-0050) — which is false for exactly the
+ * case the ordering exists for: a mode chosen on the phone while the desktop was
+ * unreachable, and then a different one chosen on the desktop afterwards.
+ *
+ * - A pending change wins while it is at least as new as the desktop's. A tie goes to the
+ *   phone: the two choices cannot be ordered, and treating it as a loss would leave the
+ *   change pending and re-sent on every probe for ever.
+ * - Otherwise the phone adopts the desktop's value, pending change and all.
+ * - A desktop older than v0.31.11 sends no mode (`undefined`): nothing to adopt. One older
+ *   than v0.31.22 sends no time, which reads as 0, so any stamped local change wins — and
+ *   an unstamped one ties and still wins, which is v0.31.11's behaviour unchanged.
+ *
+ * Two clocks are being compared, so a phone whose clock is behind can lose a change it
+ * really did make later. That is the cost of ordering this at all; see
+ * `vault.rs::transcription_mode_changed_at`.
+ */
+export function reconcile(
+  local: ModeState,
+  fromDesktop: unknown,
+  desktopChangedAt?: number,
+): { state: ModeState; send: TranscriptionMode | null } {
+  if (fromDesktop === undefined || fromDesktop === null) {
+    return { state: local, send: local.pending ? local.mode : null };
+  }
+  const mode = parseTranscriptionMode(fromDesktop);
+  const desktopAt = typeof desktopChangedAt === 'number' && desktopChangedAt > 0 ? desktopChangedAt : 0;
+  if (local.pending && local.changedAt >= desktopAt) return { state: local, send: local.mode };
+  const adopted: ModeState =
+    mode === local.mode
+      ? { mode: local.mode, pending: false, changedAt: Math.max(local.changedAt, desktopAt) }
+      : { mode, pending: false, changedAt: desktopAt };
+  return { state: sameState(local, adopted) ? local : adopted, send: null };
+}
+
+/** What the desktop answered a `PUT` with: the mode as stored once it had judged the
+ *  write (v0.31.22). `ok: false` is any failure to get an answer. */
+export interface SendOutcome {
+  ok: boolean;
+  stored?: { mode: TranscriptionMode; changedAt: number };
+}
+
+/**
+ * After a `PUT` of `sent`. A failure stays pending. So does a success for a mode the user
+ * has since changed away from: the newer choice still has to be sent.
+ *
+ * v0.31.22: the answer carries the value that won. If this phone's change lost to a newer
+ * desktop one, the phone adopts the winner here — staying pending would re-send a change
+ * the desktop has already refused, on every probe, for ever.
+ */
+export function afterSend(state: ModeState, sent: TranscriptionMode, outcome: SendOutcome): ModeState {
+  if (!outcome.ok || !state.pending || state.mode !== sent) return state;
+  const stored = outcome.stored;
+  if (stored && stored.mode !== sent) return { mode: stored.mode, pending: false, changedAt: stored.changedAt };
+  return { mode: state.mode, pending: false, changedAt: stored?.changedAt ?? state.changedAt };
+}
+
+// --- What a mode makes the phone do with a memo ---
+
+export type CaptureKind =
+  /** Recorded here: a 16 kHz WAV is on disk beside the kept m4a. */
+  | 'recorded'
+  /** Shared from another app: one audio file, no WAV until `decode` makes one. */
+  | 'shared';
+
+export interface CaptureTranscription {
+  /** The first pipeline stage, or null when this phone does none of it. */
+  pendingPipeline: 'transcribe' | 'decode' | null;
+  /** `transcript_by` as written at capture. */
+  transcriptBy: 'desktop_pending' | null;
+  /** Whether the recorder's raw WAV is kept (it is only ever Whisper's input). */
+  keepWav: boolean;
+  /** v0.31.20: the mode this plan was made from, written on the memo
+   *  (`transcription_mode_at_capture`) so the transcribe step decides from it rather than
+   *  from whatever the setting says by the time it runs. */
+  modeAtCapture: TranscriptionMode;
+}
+
+/**
+ * The one place a mode turns into what a fresh voice memo gets, for a recorded memo and
+ * a shared voice note alike.
+ *
+ * `desktop`: no transcribe, decode or title stage at all (there is no transcript to
+ * title from), the memo is marked for the desktop, and the WAV is not kept. `both` and
+ * `phone` queue the phone's pipeline as before; they differ only in what the transcribe
+ * step writes afterwards (`transcriptByAfterPhone`), which v0.31.20 decides from
+ * `modeAtCapture` rather than from the live setting.
+ */
+export function captureTranscription(mode: TranscriptionMode, kind: CaptureKind): CaptureTranscription {
+  if (mode === 'desktop') {
+    return { pendingPipeline: null, transcriptBy: 'desktop_pending', keepWav: false, modeAtCapture: mode };
+  }
+  return {
+    pendingPipeline: kind === 'shared' ? 'decode' : 'transcribe',
+    transcriptBy: null,
+    keepWav: true,
+    modeAtCapture: mode,
+  };
+}
+
+/**
+ * `transcript_by` for a transcript this phone has just made with `audioCtx`.
+ *
+ * `phone`: always final (NULL), short window included, so the desktop leaves it alone.
+ * `both`: a short-window transcript is a draft the desktop replaces (ADR-0049).
+ * `desktop` is answered like `both`: a memo captured in `desktop` mode queues no
+ * transcribe step at all, so reaching here with it means the row predates v0.31.20's
+ * column and `both` is this file's reading of an unknown value.
+ *
+ * v0.31.20: `mode` is the memo's `transcription_mode_at_capture`, **never** the live
+ * setting. Read from the setting, a switch to `phone` while memos waited in the queue made
+ * every one of them final phone text with no desktop correction, which ADR-0050's "a mode
+ * change never rewrites memos already captured" forbids.
+ */
+export function transcriptByAfterPhone(mode: TranscriptionMode, audioCtx: number): 'mobile_draft' | null {
+  if (mode === 'phone') return null;
+  return isDraftWindow(audioCtx) ? 'mobile_draft' : null;
+}
+
+/**
+ * Whether the raw WAV may be deleted at capture. Only when the mode does not keep it,
+ * and never when it is the memo's one audio file: the recorder hands back the WAV as
+ * the listenable copy when no compressed one was produced, and that file is what plays
+ * and what the desktop receives.
+ */
+export function shouldDiscardWav(plan: CaptureTranscription, wavPath: string, audioPath: string): boolean {
+  return !plan.keepWav && wavPath !== '' && wavPath !== audioPath;
+}
+
+// --- The push ---
+
+/**
+ * The `transcriptBy` a push carries, as a fragment of `IncomingObject` (`api/sync.ts`'s
+ * allowlist). Only the two marks the desktop acts on are sent: a draft to re-transcribe
+ * and a memo waiting for the desktop. A final transcript omits the field.
+ */
+export function pushedTranscriptBy(
+  type: ObjectType,
+  transcriptBy: TranscriptBy | null | undefined,
+): { transcriptBy?: 'mobile_draft' | 'desktop_pending' } {
+  if (type !== 'voice_memo') return {};
+  if (transcriptBy === 'mobile_draft' || transcriptBy === 'desktop_pending') return { transcriptBy };
+  return {};
+}
+
+/**
+ * Whether the desktop answered a marked push with a transcript of its own. It keeps a
+ * `'desktop'` or `'user'` transcript over a draft or a waiting memo and returns the row
+ * it kept; the phone then takes that row, because the pull's cursor may already be past
+ * it (`api/sync.ts`, step 3b).
+ */
+export function desktopKeptItsTranscript(
+  sent: TranscriptBy | null | undefined,
+  stored: TranscriptBy | null | undefined,
+): boolean {
+  return sent != null && stored != null && stored !== sent;
+}
+
+// --- Settings ---
+
+/** Phone / Both / Desktop, in the order the control shows them. */
+export const TRANSCRIPTION_MODE_OPTIONS: { value: TranscriptionMode; label: string }[] = [
+  { value: 'phone', label: 'Phone' },
+  { value: 'both', label: 'Both' },
+  { value: 'desktop', label: 'Desktop' },
+];
+
+const MODE_HINTS: Record<TranscriptionMode, string> = {
+  phone: 'This phone only. Fastest, and the desktop never corrects it.',
+  both: 'This phone shows a draft at once. The desktop replaces it.',
+  desktop: 'The desktop only. Nothing to read until it has been reached, and no model needed here.',
+};
+
+export function transcriptionModeHint(mode: TranscriptionMode): string {
+  return MODE_HINTS[mode];
+}
+
+export const PENDING_MODE_NOTE = 'This change will be sent to the desktop when it is next reached.';
+
+// --- The store ---
+
+export interface ModeStorage {
+  read(): Promise<string | null>;
+  write(value: string): Promise<void>;
+}
+
+export interface TranscriptionModeStore {
+  /** The current state. Same object until it changes (`useSyncExternalStore`). */
+  get(): ModeState;
+  subscribe(listener: () => void): () => void;
+  /** Resolves once the stored state has been read, or after `READY_TIMEOUT_MS`. Never
+   *  rejects and never hangs: a capture waits on it. */
+  ready(): Promise<void>;
+  /** The user picked a mode on this phone. Stamped with `Date.now()` (v0.31.22). */
+  choose(mode: TranscriptionMode): void;
+  /** Changes whenever a local choice is made or confirmed. A `/health` answer requested
+   *  under an older epoch describes the desktop before that, so `learn` ignores it. */
+  epoch(): number;
+  /** A `/health` answer's mode, and when the desktop says it was chosen (v0.31.22).
+   *  Resolves to the mode to `PUT`, or null. */
+  learn(fromDesktop: unknown, requestedAtEpoch: number, desktopChangedAt?: number): Promise<TranscriptionMode | null>;
+  /** The outcome of a `PUT`, including the value the desktop kept (v0.31.22). */
+  sent(mode: TranscriptionMode, outcome: SendOutcome): void;
+}
+
+/** How long a caller waits for the stored state. The read takes milliseconds; this is
+ *  for a storage call that never settles, which must not hold up a recording. */
+export const READY_TIMEOUT_MS = 1000;
+
+/**
+ * The mode store over an injected storage, so jest runs it against a fake.
+ *
+ * The state applies in memory at once and is written behind it, best effort: a failed
+ * write costs the setting at the next launch and nothing now. A stored state that is
+ * read late (after `ready` timed out) still lands, unless something newer happened in
+ * the meantime: a choice made here, or a desktop value adopted over a stored state with
+ * nothing pending.
+ */
+export function createTranscriptionModeStore(
+  storage: ModeStorage,
+  /** v0.31.22: when a local choice happened. Injected so a test can fix it; production
+   *  passes nothing and gets the wall clock. */
+  now: () => number = () => Date.now(),
+): TranscriptionModeStore {
+  let state: ModeState = INITIAL_MODE_STATE;
+  let epoch = 0;
+  let changedBy: 'user' | 'desktop' | null = null;
+  let hydration: Promise<void> | null = null;
+  const listeners = new Set<() => void>();
+
+  const set = (next: ModeState, persist: boolean): void => {
+    if (next === state) return;
+    state = next;
+    if (persist) void storage.write(serialiseModeState(next)).catch(() => {});
+    // `.forEach`, not `for…of`: see `api/sync.ts`'s note on babel runtime helpers.
+    listeners.forEach((listener) => {
+      listener();
+    });
+  };
+
+  const hydrate = (): Promise<void> => {
+    hydration ??= storage
+      .read()
+      .then((raw) => {
+        const stored = parseStoredModeState(raw);
+        if (changedBy === 'user') return;
+        if (changedBy === 'desktop' && !stored.pending) return;
+        set(stored.mode === state.mode && stored.pending === state.pending ? state : stored, false);
+      })
+      .catch(() => {});
+    return hydration;
+  };
+
+  const ready = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, READY_TIMEOUT_MS);
+      void hydrate().then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    ready,
+    choose(mode) {
+      const next = chooseMode(state, mode, now());
+      if (next === state) return;
+      changedBy = 'user';
+      epoch += 1;
+      set(next, true);
+    },
+    epoch: () => epoch,
+    async learn(fromDesktop, requestedAtEpoch, desktopChangedAt) {
+      await ready();
+      const { state: next, send } = reconcile(state, fromDesktop, desktopChangedAt);
+      if (send !== null) return send;
+      // Asked before the last local change was made or confirmed: the answer may be the
+      // desktop's value from before it, and adopting it would undo that change.
+      if (requestedAtEpoch !== epoch) return null;
+      if (next !== state) {
+        changedBy ??= 'desktop';
+        set(next, true);
+      }
+      return null;
+    },
+    sent(mode, outcome) {
+      const next = afterSend(state, mode, outcome);
+      if (next === state) return;
+      epoch += 1;
+      set(next, true);
+    },
+  };
+}

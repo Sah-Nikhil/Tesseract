@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { LayoutDashboard, Lock, Plus, RefreshCw, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
+import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
 import {
   invalidateObjectViews,
@@ -20,7 +21,7 @@ import { EMPTY_DOC } from "../lib/tiptap";
 import { BackgroundWorkPill } from "../components/BackgroundWorkPill";
 import { DeviceSyncPill } from "../components/DeviceSyncPill";
 import { pasteToInbox } from "../lib/inbox-paste";
-import { CARD_H, CARD_W, useSpawnPoint } from "../lib/spawn";
+import { CARD_H, CARD_W, freeBoxSpot, useSpawnPoint } from "../lib/spawn";
 import { registerBoardActions, type BoardActions } from "../lib/board-actions";
 import { pushUndo } from "../lib/undo";
 import { useFileDrop } from "../lib/use-file-drop";
@@ -31,6 +32,7 @@ import CanvasSurface, {
   type SurfaceBox,
 } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
+import { useRetagObjects } from "../components/RetagProgress";
 import BoxContextMenu, { type BoxMenuState } from "../components/BoxContextMenu";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
@@ -198,7 +200,8 @@ export default function Board({
   // occupying. Every create path on this screen spawns through this rather than
   // through `worldCenter()` directly — that's what stopped three new notes from
   // landing on the same pixel.
-  const spawnPoint = useSpawnPoint(cards, worldCenter);
+  // v0.31.24: and outside every box, or the new card is filed into it (`fileIfInsideBox`).
+  const spawnPoint = useSpawnPoint(cards, worldCenter, boxes);
 
   const refresh = () => invalidateObjectViews(qc);
 
@@ -217,6 +220,8 @@ export default function Board({
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );
+
+  const retagObjects = useRetagObjects(); // v0.31.23
 
   // v0.17.2 (ADR-0022): fetches over the network, so it reports both outcomes —
   // a silent no-op after a right-click would read as a broken menu item.
@@ -317,6 +322,7 @@ export default function Board({
         objectId: id,
         undo: async () => {
           await api.updateCollectionBounds(id, from.x, from.y, from.w, from.h);
+          surfaceRef.current?.setBoxBounds(id, from);
           invalidateObjectViews(qc);
         },
       });
@@ -447,7 +453,13 @@ export default function Board({
   const newBox = () => setNewBoxDialogOpen(true);
   const confirmNewBox = async (name: string) => {
     const c = worldCenter();
-    const coll = await api.createCollection(name, c.x - BOX_W / 2, c.y - BOX_H / 2, BOX_W, BOX_H);
+    // v0.31.1: clear of every box and card, not the raw view centre (which is often
+    // inside another box's frame).
+    const spot = freeBoxSpot({ x: c.x - BOX_W / 2, y: c.y - BOX_H / 2 }, BOX_W, BOX_H, [
+      ...boxes.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+      ...cards.map((p) => ({ x: p.x, y: p.y, w: CARD_W, h: CARD_H })),
+    ]);
+    const coll = await api.createCollection(name, spot.x, spot.y, BOX_W, BOX_H);
     refresh();
     // A Collection isn't an Object, so `delete_object` doesn't apply — the inverse
     // is `delete_collection`, with `unpinMembers: false` (a brand-new box is empty).
@@ -688,6 +700,8 @@ export default function Board({
                   })
                 }
                 onRefreshPreview={(o) => void refreshPreview(o)}
+                // v0.31.23: one card, the same background job, no dialog.
+                onRetag={(o) => void retagObjects([o.id], { confirm: false })}
                 onInspect={(o) => setInspectorId(o.id)}
                 // A canvas takes its children to Trash with it, so it gets a dialog
                 // that states the count rather than the plain confirm (§14 risk).
@@ -812,7 +826,8 @@ export default function Board({
         label="URL"
         placeholder="https://…"
         confirmLabel="Add"
-        onConfirm={(url) => void confirmAddBookmark(url)}
+        validate={(url) => (bookmarkUrl(url) ? null : "That isn't a web address.")}
+        onConfirm={(url) => void confirmAddBookmark(bookmarkUrl(url) ?? url)}
       />
 
       {/* v0.13 D9: Sync gate — pending import-placement insights block Sync until

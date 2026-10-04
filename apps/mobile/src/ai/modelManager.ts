@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system'
+import { downloadFailureMessage } from './downloadError'
 import type { ModelDescriptor, ModelDownloadProgress, ModelKey } from './types'
 
 type ProgressListener = (p: ModelDownloadProgress) => void
@@ -154,7 +155,9 @@ async function downloadModel(
     // behind — discard it so a later retry starts clean, then rethrow so callers
     // can distinguish an AbortError from a real failure.
     if (dest.exists) dest.delete()
-    throw e
+    if (isAbortError(e)) throw e
+    // v0.31.1: a sentence for Settings, not Expo's native rejection text.
+    throw new Error(downloadFailureMessage(e instanceof Error ? e.message : String(e)))
   }
   if (!file || !file.exists || file.size === 0) {
     throw new Error(`Download produced no file for ${descriptor.fileName}`)

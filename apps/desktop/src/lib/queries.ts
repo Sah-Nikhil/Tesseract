@@ -620,19 +620,32 @@ export const useFileAsCollection = () => {
   });
 };
 
-// --- Grounded categorization (v0.14 D10) ---
+// --- Re-tag what you choose (v0.31.23) ---
 
-// Folders.tsx's Collection context menu → "Re-tag with AI". Strips AI tags +
-// re-suggests scoped to the Collection; touches tags/tag counts + every
-// content list that shows tags, so invalidate broadly like the other
-// tag-mutating hooks above (useAddTag/useRemoveTag) plus the folder overview.
-export const useRetagCollection = () => {
+/**
+ * The current (or last) re-tag run, counted from its jobs. Polled fast while a run is
+ * going so the bar fills, slowly otherwise so a run started from another screen is
+ * noticed. `lib/retagRun.ts` turns it into the bar, the label and the end-of-run toast.
+ */
+export const useRetagProgress = () =>
+  useQuery({
+    queryKey: ["retagProgress"],
+    queryFn: api.retagProgress,
+    refetchInterval: (q) => (q.state.data?.active ? 1500 : 5000),
+  });
+
+/**
+ * Start a run, then refresh the bar and the queue readouts at once rather than at the
+ * next poll. A tag a job writes reaches the tag views when the run ends
+ * (`useRetagRunWatcher`).
+ */
+export const useStartRetag = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (collectionId: string) => api.retagCollection(collectionId),
+    mutationFn: (scope: api.RetagScope) => api.startRetag(scope),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["objectTags"] });
-      invalidateObjectViews(qc); // folders overview, tags w/counts, collection+tag members
+      void qc.invalidateQueries({ queryKey: ["retagProgress"] });
+      void qc.invalidateQueries({ queryKey: ["queueSummary"] });
     },
   });
 };

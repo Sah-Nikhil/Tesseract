@@ -9,6 +9,7 @@ import {
   Loader2,
   Search as SearchIcon,
   SearchX,
+  Tags,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -21,9 +22,11 @@ import {
   useSearchHistory,
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
+import { titleFor } from "../lib/objectTitle";
 import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
+import { useRetagObjects } from "../components/RetagProgress";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,11 +58,6 @@ const CARD_H = 138;
 const GAP = 16;
 const COLS = 5;
 
-function titleFor(o: TesseractObject): string {
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || "New note";
-  if (o.type === "bookmark") return o.title || o.content || "Bookmark";
-  return o.title || o.aiTitle || typeLabel(o);
-}
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
   return o.aiSummary ?? "";
@@ -176,8 +174,11 @@ export default function Search({
   const historyQ = useSearchHistory();
   const fileAsCollection = useFileAsCollection();
   const overviewQ = useFolderOverview();
+  const retagObjects = useRetagObjects(); // v0.31.23
 
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Which search is current, so a late reply can't land after ✕ or a newer search. */
+  const searchSeq = useRef(0);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ id: string; sx: number; sy: number; startX: number; startY: number } | null>(null);
 
@@ -210,11 +211,14 @@ export default function Search({
   // re-runs so adjusting a chip doesn't stack duplicate entries into the history list.
   const doSearch = async (q: string, f: FilterSpec = filter, record = true) => {
     const trimmed = q.trim();
+    const seq = ++searchSeq.current;
     setSearching(true);
     setHasSearched(true);
     setRanQuery(trimmed);
     try {
       const r = await runSearch.mutateAsync({ query: trimmed, filter: f, limit: POOL_CAP });
+      // A newer search, or ✕, happened while this one ran.
+      if (seq !== searchSeq.current) return;
       setResults(r.results);
       setVectorUsed(r.vectorUsed);
       setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
@@ -223,6 +227,7 @@ export default function Search({
       setPositions(posMap);
       if (trimmed && record) void addHistory.mutateAsync(trimmed).catch(() => {});
     } catch (e) {
+      if (seq !== searchSeq.current) return;
       // The old `onError` cleared the flag and said nothing else, so a failed search
       // was indistinguishable from an empty one. `run_search` degrades to keyword-only
       // rather than erroring when the embedder is missing, so an error reaching here
@@ -230,7 +235,7 @@ export default function Search({
       setResults([]);
       toast.error(`Search failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setSearching(false);
+      if (seq === searchSeq.current) setSearching(false);
     }
   };
 
@@ -384,8 +389,16 @@ export default function Search({
                 ref={inputRef}
                 autoFocus
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onFocus={() => setHistoryOpen(true)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (!e.target.value) setHistoryOpen(true);
+                }}
+                // v0.31.1: only an empty box offers Recent searches. The box is
+                // `autoFocus`, so arriving here with a query (Enter in Ctrl+K) opened the
+                // list straight over the results it had just run. ArrowDown still opens it.
+                onFocus={() => {
+                  if (!query.trim()) setHistoryOpen(true);
+                }}
                 onKeyDown={onQueryKeyDown}
                 placeholder="Search your Vault…"
                 aria-label="Search your Vault"
@@ -405,7 +418,18 @@ export default function Search({
                   size="icon-xs"
                   aria-label="Clear the query"
                   onClick={() => {
+                    // v0.31.1: ✕ starts over, back to "Search the Vault". It used to
+                    // empty the box only, leaving "22 results for “hacker”" under it.
+                    searchSeq.current++;
+                    setSearching(false);
                     setQuery("");
+                    setHasSearched(false);
+                    setRanQuery("");
+                    setResults([]);
+                    setIncluded(new Set());
+                    setPositions(new Map());
+                    setInspectorId(null);
+                    setHistoryOpen(true);
                     inputRef.current?.focus();
                   }}
                   className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -479,6 +503,25 @@ export default function Search({
                 </ToggleGroupItem>
               </ToggleGroup>
               <Separator orientation="vertical" className="h-5" />
+              {/* v0.31.23: the same ticked set as File as Collection — untick a card or
+                  a row to leave it out. Says how many can be re-tagged before it runs. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void retagObjects(filingIds, { confirm: true })}
+                disabled={filingCount === 0}
+                title={`Re-tag these ${filingCount} ${filingCount === 1 ? "result" : "results"}`}
+              >
+                <Tags className="size-3.5" /> Re-tag these
+                {filingCount > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                  >
+                    {filingCount}
+                  </Badge>
+                )}
+              </Button>
               <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
                 <FolderPlus className="size-3.5" /> File as Collection
                 {filingCount > 0 && (

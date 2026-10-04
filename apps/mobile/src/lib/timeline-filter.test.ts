@@ -7,6 +7,7 @@ import {
   formatSpan,
   isFiltered,
   monthGrid,
+  nextTimelineCursor,
   pickDay,
   resolveFilter,
   resolvePreset,
@@ -317,5 +318,18 @@ describe('v0_24_10 isFiltered', () => {
     expect(isFiltered(ALL_FILTER)).toBe(false);
     expect(isFiltered({ kind: 'preset', preset: 'today' })).toBe(true);
     expect(isFiltered({ kind: 'span', span: { startDay: 1, endDay: 2 } })).toBe(true);
+  });
+});
+
+describe('v0_31_1 Timeline pages', () => {
+  it('v0_31_1 a full page asks for the next one from its oldest row', () => {
+    // The 2026-09-29 phone: "This month" held 100+ Objects and stopped at the 100th.
+    const page = Array.from({ length: 100 }, (_, i) => ({ createdAt: 1_000_000 - i }));
+    expect(nextTimelineCursor(page, 100)).toBe(1_000_000 - 99);
+  });
+
+  it('v0_31_1 a short page is the end of the range', () => {
+    expect(nextTimelineCursor([{ createdAt: 5 }], 100)).toBeUndefined();
+    expect(nextTimelineCursor([], 100)).toBeUndefined();
   });
 });

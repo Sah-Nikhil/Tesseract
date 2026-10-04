@@ -70,6 +70,15 @@ describe('v0_20_8 rowLabel', () => {
 
   it('falls back without leaking the internal id for a Canvas', () => {
     expect(rowLabel({ title: null, aiTitle: null, type: 'custom_canvas' })).toBe('Canvas');
-    expect(rowLabel(base)).toBe('(note)');
+  });
+
+  // v0.31.1: the desktop's words, not the raw type in brackets.
+  it('v0_31_1 an untitled Object is named as on the desktop', () => {
+    expect(rowLabel(base)).toBe('New note');
+    expect(rowLabel({ title: null, aiTitle: null, type: 'voice_memo' })).toBe('Voice memo');
+    expect(rowLabel({ title: null, aiTitle: null, type: 'pdf' })).toBe('PDF');
+    for (const type of ALL_TYPES) {
+      expect(rowLabel({ title: null, aiTitle: null, type })).not.toMatch(/^\(|_/);
+    }
   });
 });

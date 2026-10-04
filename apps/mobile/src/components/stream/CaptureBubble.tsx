@@ -1,19 +1,26 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useWindowDimensions } from 'react-native';
-import { formatDuration, type TesseractObject } from '@tesseract/shared';
+import { formatDuration, type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { flattenTiptap } from '@/db/flatten';
 import { useModels } from '@/hooks/useModels';
-import { missingModelLabel, parseStage, stageLabel } from '@/ai/pipelineStage';
-import { draftSupersededByDesktop, memoBubbleView, type MemoStatus } from '@/lib/memo-bubble';
+import { missingModelLabel, needsWhisper, parseStage, stageLabel } from '@/ai/pipelineStage';
+import {
+  draftSupersededByDesktop,
+  memoBubbleView,
+  WAITING_FOR_DESKTOP_LABEL,
+  type MemoStatus,
+} from '@/lib/memo-bubble';
+import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
+import { Text as UIText } from '@/components/ui/text';
 
 /** TesseractObject plus the mobile-local bolt-ons `listCaptureStream` selects:
  * v0.12's pipeline state and the two sync-stage flags (queries.ts). */
@@ -68,11 +75,19 @@ function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
  * a plain chat message (default case just prints text), so it needs its own marker
  * too. Icon matches the Notes tab's own icon (_layout.tsx's 'document-text'). */
 function NoteLabel() {
+  return <TypeLabel type="note" />;
+}
+
+/** v0.31: the icon-and-word header a Note has, for any type. A PDF or a video shared
+ *  from another app is the first of its kind the phone itself creates, and without
+ *  this its bubble was a bare file name with nothing to say what it was. */
+function TypeLabel({ type }: { type: ObjectType }) {
   const color = useCSSVariable('--foreground');
+  const meta = TYPE_META[type];
   return (
     <View className="flex-row items-center gap-1.5 mb-1">
-      <Ionicons name="document-text" size={14} color={color} />
-      <Text className="text-foreground text-xs font-medium">Note</Text>
+      <Ionicons name={meta.icon} size={14} color={color} />
+      <Text className="text-foreground text-xs font-medium">{meta.label}</Text>
     </View>
   );
 }
@@ -110,7 +125,7 @@ function MemoStatusLine({
         onPress={onSetup}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={status.step === 'transcribe' ? 'Set up transcription' : 'Download the drafting model'}
+        accessibilityLabel={needsWhisper(status.step) ? 'Set up transcription' : 'Download the drafting model'}
         className="mt-1"
       >
         <Text className="text-muted-foreground text-xs">{missingModelLabel(status.step)}</Text>
@@ -119,7 +134,7 @@ function MemoStatusLine({
   }
   return (
     <Text className="text-muted-foreground text-xs mt-1">
-      {status.step === 'transcribe' ? 'Transcribing…' : 'Drafting title & tags…'}
+      {needsWhisper(status.step) ? 'Transcribing…' : 'Drafting title & tags…'}
     </Text>
   );
 }
@@ -157,21 +172,39 @@ function VoiceMemoBubble({
     hasTranscript: transcript.length > 0,
     draftTags: object.draftTags,
     syncedTags: object.syncedTags,
+    transcriptBy: object.transcriptBy ?? null,
   });
 
   return (
     <BubbleContent>
       <VoiceMemoLabel durationMs={object.durationMs} />
-      <AudioPlayer uri={audioUri} durationMs={object.durationMs} />
+      <AudioPlayer memoId={object.id} uri={audioUri} durationMs={object.durationMs} />
       {/* v0.28 (ADR-0043): "No transcript", not 'Transcription pending…', when no
           stage is queued — nothing on this phone is going to transcribe it. That is
           the normal state of a memo restored by sync: `upsertFromServerInTx` excludes
           the mobile-local pipeline columns on purpose, so a pulled row arrives with
           neither a stage nor a `wav_path`. The desktop is what transcribes it (v0.28).
           While the phone IS transcribing, the status line says so and this is empty. */}
+      {/* v0.31.10 (ADR-0049): a short memo's phone transcript is a draft the desktop
+          replaces with its own; the label says so, and goes when that one arrives. */}
+      {view.draftTranscript && (
+        <UIText
+          variant="overline"
+          className="text-accent-text mt-1.5"
+          accessibilityLabel="Draft transcript. The desktop will replace it."
+        >
+          Draft
+        </UIText>
+      )}
+      {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
+          on. It has no stage, so there is no status line and nothing to tap. */}
       {view.body !== 'hidden' && (
         <Text className="text-muted-foreground text-xs mt-1">
-          {view.body === 'transcript' ? transcript : 'No transcript'}
+          {view.body === 'transcript'
+            ? transcript
+            : view.body === 'waitingForDesktop'
+              ? WAITING_FOR_DESKTOP_LABEL
+              : 'No transcript'}
         </Text>
       )}
       {view.tags.length > 0 && (
@@ -261,6 +294,14 @@ function CaptureBody({
         </BubbleContent>
       );
     }
+    case 'pdf':
+    case 'video':
+      return (
+        <BubbleContent>
+          <TypeLabel type={object.type} />
+          <Text className="text-foreground">{bubbleText(object)}</Text>
+        </BubbleContent>
+      );
     default:
       return (
         <BubbleContent>

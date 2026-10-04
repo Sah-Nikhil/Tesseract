@@ -16,8 +16,10 @@ import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
 import { objectsByIds, searchObjects } from '@/db/queries';
+import { searchEmptyState } from '@/db/searchQuery';
 import { remoteSearch } from '@/api/client';
 import { openRouteFor } from '@/lib/object-display';
+import { textSelectionColors } from '@/lib/text-selection';
 import type { TesseractObject } from '@tesseract/shared';
 
 // v0.11 D10: local FTS5, keyword-only (no vector half — no embeddings on mobile,
@@ -122,7 +124,9 @@ export default function SearchScreen() {
   // `llama-server` on demand and `kill_if_idle` reaps it, so the first semantic search
   // after an idle desktop pays a model load. A screen that shows the previous results
   // and no spinner through that is a screen that looks broken.
-  const waitingOnDesktop = mode === 'semantic' && isFetching && debounced.trim().length > 0;
+  // v0.31.7: and "No matches" only once the current text has been searched
+  // (`searchEmptyState`); it used to flash for the 400 ms debounce after every keystroke.
+  const emptyState = searchEmptyState({ query, debounced, mode, isFetching });
 
   return (
     // v0.24: Search had NO keyboard handling at all and was documented as
@@ -181,8 +185,7 @@ export default function SearchScreen() {
             // Android's default caret and selection are a stock teal that is off
             // this palette entirely — the same correction v0.19.2 applied to the
             // Stream's composer.
-            cursorColor={tokens.primary}
-            selectionColor={tokens.primary}
+            {...textSelectionColors(tokens.primary)}
             className="flex-1 p-0 text-[15px] text-foreground"
           />
           {typed ? (
@@ -226,7 +229,7 @@ export default function SearchScreen() {
             />
           )}
           ListEmptyComponent={
-            waitingOnDesktop ? (
+            emptyState === 'waiting-on-desktop' ? (
               <View className="items-center gap-3 px-6">
                 <ActivityIndicator color={tokens.primary} />
                 <Text variant="caption" className="text-center">
@@ -234,7 +237,7 @@ export default function SearchScreen() {
                   for the model to load.
                 </Text>
               </View>
-            ) : typed ? (
+            ) : emptyState === 'pending' ? null : emptyState === 'no-matches' ? (
               <EmptyState
                 icon="search-outline"
                 message="No matches"

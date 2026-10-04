@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v0.31 (ADR-0048). A library manifest is merged into the app's at build time, so these
+  entries survive `expo prebuild`: no config plugin and no hand-patch of `android/`,
+  unlike `plugins/withPipelineService.ts`, which predates this and should not be copied.
+
+  ShareActivity is what Android's share sheet opens. It never starts React Native:
+  `taskAffinity=""` and `excludeFromRecents` keep it inside the sharing app's task and out
+  of Recents, and the translucent theme lets the app underneath show through the scrim.
+  `configChanges` keeps a rotation or a theme flip from recreating it mid-copy, which
+  would drop the URI grants the copy depends on.
+
+  The MIME types are exactly the families `src/lib/share-classify.ts` maps to an Object
+  Type; `scripts/lib/share-manifest.test.ts` fails if the two lists part. Anything else
+  (a .docx, a .zip) has no Object Type (ADR-0004), so Tesseract is not offered for it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity
+      android:name="expo.modules.shareintent.ShareActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:taskAffinity=""
+      android:theme="@style/TesseractShareTheme"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/ogg" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/ogg" />
+      </intent-filter>
+    </activity>
+
+    <!-- Runs the JS drain after a share, when the setting is "Right away". Started by
+         ShareActivity while it is still in the foreground, which is what makes the start
+         legal on Android 8+. -->
+    <service
+      android:name="expo.modules.shareintent.ShareDrainTaskService"
+      android:exported="false" />
+  </application>
+</manifest>

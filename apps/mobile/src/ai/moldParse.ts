@@ -32,3 +32,19 @@ export function parseMold(text: string): MoldResult {
   }
   return { title, summary, tags }
 }
+
+/**
+ * v0.31.1: did the model actually reason despite `/no_think`? Qwen3 answers the soft
+ * switch with an EMPTY `<think></think>` pair, and matching the tag alone flagged
+ * every drafting step "<think> LEAKED" while those runs used 39–55 tokens. Only a
+ * block with something in it (or an unclosed one, cut off by the token limit) spent
+ * the budget.
+ */
+export function leakedThinking(raw: string, reasoningContent?: string | null): boolean {
+  if ((reasoningContent ?? '').trim().length > 0) return true
+  const open = /<think>/i.exec(raw)
+  if (!open) return false
+  const rest = raw.slice(open.index + open[0].length)
+  const close = /<\/think>/i.exec(rest)
+  return (close ? rest.slice(0, close.index) : rest).trim().length > 0
+}

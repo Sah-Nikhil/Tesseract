@@ -114,6 +114,18 @@ export function resolveFilter(filter: TimelineFilter, now: number): DateRange | 
   return { from: filter.span.startDay, to: addDays(filter.span.endDay, 1) };
 }
 
+/** v0.31.1: the `before` cursor for the Timeline's next page, or `undefined` when the
+ *  page came back short (the range is exhausted). The Timeline read stopped at
+ *  `PAGE_SIZE` with no next page, so on the 2026-09-29 phone "This month" ended at
+ *  yesterday evening: 88 today + 12 yesterday filled the 100, and 2–26 Sep were
+ *  unreachable. `listTimeline`'s `created_at < before` is strict, so two Objects
+ *  created in the same millisecond across a page boundary would lose the second;
+ *  captures are milliseconds apart at the least, so that is left alone. */
+export function nextTimelineCursor(page: readonly { createdAt: number }[], pageSize: number): number | undefined {
+  if (page.length < pageSize) return undefined;
+  return page[page.length - 1].createdAt;
+}
+
 /** False only for the `all` preset — i.e. "is there a chip to show?". */
 export function isFiltered(filter: TimelineFilter): boolean {
   return !(filter.kind === 'preset' && filter.preset === 'all');

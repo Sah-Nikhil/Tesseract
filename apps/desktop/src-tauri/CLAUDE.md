@@ -28,6 +28,24 @@ success while doing nothing. The rules below are the ones that have already caus
   with its twin (v0.28.2). Write such statements as if the index applies to the destination.
 - **Any flag guarding a background pass must clear itself on drop** (`jobs::FlagGuard`).
   Clearing it on the next line means one stuck drain blocks every later one.
+- **A phone draft transcript waits for the desktop's** (v0.31.10, ADR-0049). A push or audio
+  upload for a `transcript_by = 'mobile_draft'` memo goes through `queue_desktop_transcript`,
+  which enqueues `transcribe` once audio exists and says "hold": skip `enqueue_embed` /
+  `enqueue_enrichment`. Only `finish_transcribe_job` releases them, on success **and**
+  failure, so every path that finishes a `transcribe` job (the slot-missing branch too) must
+  use it. The upsert's `KEEP_TRANSCRIPT` guard sits outside the LWW `WHERE` on purpose.
+- **`'desktop_pending'` is handled exactly like a draft** (v0.31.11, ADR-0050): same
+  function, same hold, same guard. The desktop acts on the memo's `transcript_by`, never
+  on `transcriptionMode`; that setting is only stored, served on `/health` and changed by
+  `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
+- **A re-tag job (`suggest_tags`, v0.31.23, `sync/retag.rs`) replaces an Object's AI tags in the
+  step that writes the new ones** (`apply_tag_picks`), never strip-first: a strip before the model
+  answers leaves the Object bare when the model fails or the drain is cut short. The phase never
+  runs under `sync_running`, and Sync's tag pass keeps `TAG_SKIP_QUEUED_RETAG` so the two never
+  tag one Object at once. A run is its jobs' shared `created_at` (the progress bar counts it), so
+  queue them only through `retag::enqueue_retag`, never `insert_job`. **The drain reads each job
+  fresh (`retag::next_retag`)**: a batch held in memory kept running after Cancel had deleted it
+  (v0.31.25). Anything that can be cancelled must look again before each item.
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.
@@ -76,8 +94,13 @@ success while doing nothing. The rules below are the ones that have already caus
   (`search::tag_search`) merged by `rrf_fuse`. If you ever add a tags column instead, it needs
   triggers on both `object_tags` and `tags`.
 - `rrf_fuse` takes a list of result lists; ties break on id so results don't shuffle.
-- Tag search matches prefixes (`hacker` finds `hackerhut`); text search doesn't. Escape user
-  text with `escape_like` before a `LIKE`.
+- **Both halves match prefixes now, differently** (v0.31.7). Text search: a word of 3+ letters
+  gets `*` after its closing quote (`"meet"*`, `sanitize_fts_query`), judged on the word's last
+  run of letters, because the tokenizer splits a quoted token at punctuation and `"c++"*` would
+  be `c*`. Tag search: one word is a prefix of the tag name (`hacker` finds `hackerhut`); a query
+  of several words is a sentence, so a tag matches only when every word of the tag starts with
+  a query word, ignoring `TAG_STOPWORDS` (`tag_search_sentence`). Escape user text with
+  `escape_like` before a `LIKE`.
 - `quick_search` (Ctrl+K) also merges tags, but never calls the embedding model, so it stays
   fast.
 - **Vector search needs a distance cut-off** (`VECTOR_MAX_DISTANCE = 0.55`), or it returns the
@@ -88,17 +111,56 @@ success while doing nothing. The rules below are the ones that have already caus
   debug build can print what the cut-off rejected.
 - The cut-off applies only to the vector list; exact keyword and tag matches always come
   back. Keep it that way.
+- **A query must mean something** (`NULL_QUERY_MARGIN`, v0.31.1). Near-empty Objects sit close
+  to every query, so gibberish passed the per-result cut-off. The query is embedded beside an
+  empty one (`embed_query_and_null`), and the vector list is dropped unless its best result is
+  0.065 nearer the query than the empty query is; the gap to gibberish (0.058) is narrow, see the constant's doc. Re-sweep both numbers together, reading titles.
+- **A bookmark is embedded by its card's name** (`title`, else the preview's `ai_title`) plus
+  the URL. Embedded from the URL alone, unrelated bookmarks clustered and drew gibberish.
 
 ## Sync's vector space (v0.19.6)
 
 - **Sync subtracts the average vector before comparing** (`sync::mean_center`, once per pass).
   `ASSIGN_THRESHOLD` and `DBSCAN_EPS` were tuned in that space; changing `mean_center` means
   re-tuning both. New comparisons in `algorithmic_pass` must use the centred vectors.
-- **Comparing a document with a tag name stays uncentred** (`TAG_MIN_SIM`), on purpose.
+- **Comparing a document with a tag name is never corpus-centred** (`TAG_MIN_SIM`, the
+  shortlist floor), on purpose: the documents' mean doesn't describe tag names. **The pick
+  gate is centred on the Object instead** (v0.31.18, `gate_existing_picks`): a tag applies only
+  if its similarity minus the Object's mean over the whole vocabulary reaches
+  `TAG_OBJECT_MARGIN` (0.09 since v0.31.26, was 0.08), which separated related from unrelated
+  far better (AUC 0.85 vs 0.76). Every `existing` pick goes through it, wherever the model got
+  the name, and names are compared with `normalize_tag`; since v0.31.26 so does a "new" name
+  an embedded tag already has (`split_new_names`), and, since the 2026-10-05 amendment, a new
+  name whose embedding is within `TAG_NEW_REUSE_SIM` (0.85) of an existing tag's: it becomes
+  that tag (`reuse_near_names`) and must join the picks before `word_match_checks`. At most
+  `MAX_AI_TAGS_PER_OBJECT` (3) AI tags, shared by `split_tag_budget`: one place kept for a new
+  tag, and at most one new tag (`MAX_NEW_TAGS`, the schema's `new.maxItems`; a second was
+  tried and minted junk). A Collection's hint counts only non-AI tags (`collection_tag_context`).
+- **A tag whose name is a word in the note is judged without that word** (v0.31.26,
+  ADR-0052, `word_match`): its text is re-embedded with the words removed and the margin is
+  taken on that vector; a short note (under `TAG_MASK_MIN_WORDS` words left) or a failed
+  embedding needs `TAG_LITERAL_EXTRA_MARGIN` more instead, and so does a tag sharing only some of its words with the note (`WordMatch::Partial`, 2026-10-05; not masked, because the real Vault's shared words are project names). Never fail the pass over it.
+- **Sync asks the model once per version of an Object's text** (v0.31.26,
+  `objects.ai_tags_seen_hash`, `TAG_SKIP_SEEN` in Sync's tail): `apply_tag_picks` writes the
+  hash the candidate query read whenever the model answered, never on an error. Re-tag jobs
+  ignore it. Writing it anywhere else, or before the model answers, makes Sync skip Objects
+  it never asked about.
 - The tag shortlist is capped at a third of the tag list (`tag_shortlist_len`) and may be
   empty.
-- Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags"
-  (`strip_ai_tags_core` + `retag_vault`) does, and only ever deletes `source='ai'` rows.
+- Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags" does (v0.31.23:
+  re-tag jobs, below), and only ever replaces `source='ai'` rows.
+- **Who gets tagged is one SQL string, `TAG_CANDIDATE_FROM_WHERE`**, and what the model reads is
+  `TAG_CANDIDATE_BODY`; both have tests that run them. A bookmark that is only its URL (no
+  title, page title, page description or comment) is not a candidate (v0.31.1, v0.31.3), nor
+  is one whose link preview is still pending or running while previews are on (v0.31.3; the
+  third bound flag). Exclude in that SQL, not after the query, or the excluded rows keep
+  filling the per-Sync cap. Every binder of that string binds three values, in order;
+  Sync-only clauses (`TAG_SKIP_QUEUED_RETAG`, `TAG_SKIP_SEEN`) go in `tag_candidate_tail`.
+- **A bookmark's extras share `object_ext_bookmark`** (v0.31.3): the user's `comment` and the
+  page's `page_description`. The row lives while either is set; "has a comment" is
+  `comment IS NOT NULL`, never "the row exists". A comment change re-embeds the bookmark.
+  A page that answers 200 with an error or bot-check title fails its preview
+  (`link_preview::error_page_title`).
 
 ## The phone's pull (v0.20.2, ADR-0028)
 
@@ -107,9 +169,16 @@ success while doing nothing. The rules below are the ones that have already caus
   `commands::objects::SYNC_WATERMARK`, or the index isn't used.
 - **A new write picks its clock:** content edits bump `modified_at`; other phone-visible
   changes bump `synced_at` (via `next_watermark`); anything else, neither. Bumping
-  `modified_at` for a filing would re-date the Object on four screens. Today four functions
-  set `synced_at`: `assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
-  `delete_collection_core`.
+  `modified_at` for a filing would re-date the Object on four screens. Filing sets
+  `synced_at` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`,
+  `delete_collection_core`), and so does **every machine-written field the phone shows**:
+  a title and summary (`jobs::apply_title_summary`, every type since v0.31.17, so a photo's
+  caption-made title and a note's reply reach the phone), a fetched link title
+  (`link_preview::apply_preview`, v0.31.17), a decoded length. A new one that forgets the
+  bump compiles, passes and never reaches the phone (2026-10-02: no reply bubble for hours).
+- **A memo with no `duration_ms` gets the length the desktop decoded** (v0.31.12,
+  `jobs::fill_missing_duration`, called by `transcribe_one`): only ever over a NULL, and on
+  `synced_at`, because a length is phone-visible but not a content edit.
 - `synced_at` can run ahead of the clock; never show it as a date.
 - The pull cursor is a `(watermark, id)` pair; a missing `sinceId` keeps the old behaviour.
 - Migration 0012 backfills nothing, on purpose — so no phone re-downloads the Vault.
@@ -119,12 +188,21 @@ success while doing nothing. The rules below are the ones that have already caus
 
 ## Placing cards and laying out boxes (`commands/canvas.rs`)
 
-- **Where an unaimed card lands:** `spawn_anchor_of` puts it under the existing content, not at
-  the top-left corner. Its callers are `ensure_inbox` (phone captures) and `next_spawn_spot`
-  (the desktop's off-canvas creates). Read the anchor once before placing a batch. Unlike the TypeScript
-  copy, the Rust spiral avoids Collection boxes — a card inside a box frame must really be
-  filed there.
+- **Where an unaimed card lands:** `arrival_spot` (v0.31.1) fills the lowest row of cards left
+  to right, `GRID_COLS` wide, when that row sits clear below every box; otherwise
+  `spawn_anchor_of` starts a new row under the existing content, never the top-left corner.
+  Its callers are `ensure_inbox` (phone captures, one card at a time) and `next_spawn_spot`
+  (the desktop's off-canvas creates). Re-reading only the anchor per card stacks one-at-a-time
+  arrivals into a column. Unlike the TypeScript copy, the Rust spiral avoids Collection boxes
+  — a card inside a box frame must really be filed there.
 - `row_to_collection` reads columns by position — always select `COLLECTION_COLS`.
+- **`commands::objects::COLS` names its columns bare.** Select it from `objects o` alone and
+  filter with `EXISTS (…)`; a top-level `JOIN` with `object_tags` (or any table sharing a
+  column name, e.g. `source`) fails "ambiguous column" and the screen shows an empty list
+  (v0.31.1, the Tags tab).
+- **Sync's tag pass is capped** (`MAX_TAG_OBJECTS_PER_SYNC`) and takes phone drafts first,
+  then the newest (`TAG_CANDIDATE_ORDER_LIMIT`). Without that order the same rows filled
+  every pass and new phone memos stayed `mobile_draft` for ever.
 - `collections.quick_open_rank` must stay 0, 1, 2… with no gaps. Every path that removes a
   Collection goes through `densify_quick_open`.
 - **Changing box-layout maths does nothing to boxes already saved** — `layout_box` only runs
@@ -149,6 +227,9 @@ success while doing nothing. The rules below are the ones that have already caus
   authenticated one it would throttle normal sync. Its arithmetic is in the pure
   `spend_pair_budget` / `prune_pair_budgets`.
 - Never hold a lock across `next.run(...)`.
+- **A body read must have an idle limit** (v0.31.24, `stream_to_file`): a phone in airplane
+  mode sends nothing, not even a close, and an unbounded `stream.next()` waited for ever on a
+  growing `.part`. Anything new that reads a raw `Body` wraps each read in a timeout.
 
 ## The phone's status and connection (v0.27, ADR-0042)
 
@@ -181,4 +262,29 @@ success while doing nothing. The rules below are the ones that have already caus
   real model.
 - The HTTP handlers have no unit tests (they need a running app). Use
   `scripts/api-smoke.ps1`, and **add a step there for every new route**. Its long-poll step
-  checks the request blocks for at least 20 s.
+  checks the request blocks for at least 20 s, and since v0.31.21 it covers attachment
+  PUT/GET with a real file.
+
+## Uploads and the attachment route (v0.31.21)
+
+- **`PUT /attachments/:id` takes a raw `Body` and streams it to disk.** Never change it back to
+  `Bytes`: a 200 MB file is then 200 MB of heap, and two overlapping uploads are 400 (v0.31.14
+  frees the sync slot while an abandoned run keeps going).
+- **A raw `Body` is not bounded by `DefaultBodyLimit`** — that layer bounds the extractors that
+  buffer. The cap is counted in the read loop against `server::MAX_ATTACHMENT_BYTES`, as a running
+  total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
+- **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
+  can overlap and would interleave their bytes into one file, which then renames into place.
+- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
+  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
+  are the whole write — there is no buffered `put_with_id_core` any more.
+
+## The transcription mode's conflict rule (v0.31.22, ADR-0050 amended)
+
+- **The newer change wins, and `config.json` records when** (`transcriptionModeChangedAt`). The
+  rule is the pure `vault::mode_change_wins`; a tie goes to the phone, and a write of the value
+  already stored is not a write at all.
+- **`PUT /settings/transcription-mode` answers with the value that won** (200, was 204). A phone
+  whose change lost needs that answer to stop re-sending it on every probe.
+- A phone that sends no `changedAt` gets the arrival time stamped for it, which is its old
+  behaviour. Two clocks are compared, knowingly — the reasoning is in the ADR's amendment.
