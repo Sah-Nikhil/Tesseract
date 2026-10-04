@@ -33,7 +33,7 @@ of truth.
   newest release **0.14.2** (built locally, not
   tagged or published). 0.14.1 is tagged but unpublished, because GitHub refused its CI run
   over billing. Newest published release **0.14.0**. Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
-  v0.29.
+  v0.29, v0.31.27 (a project's sub-tags, options not yet chosen).
 
 **Two version numbers — don't mix them up.**
 
