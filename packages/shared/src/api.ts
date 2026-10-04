@@ -102,6 +102,14 @@ export interface ConflictResponse {
  */
 export const VAULT_ID_HEADER = 'x-tesseract-vault-id';
 
+/**
+ * v0.31.24: set by the desktop on a 503 that refuses a request on a connection left over
+ * from before phone sync restarted (the local-Wi-Fi switch, a port change). The request
+ * itself was fine; sent again it opens a fresh connection to the new server. Mirrors
+ * `server::RESTARTED_HEADER` in the Rust core.
+ */
+export const RESTARTED_HEADER = 'x-tesseract-restarted';
+
 export interface HealthResponse {
   ok: boolean;
   vaultId: string;

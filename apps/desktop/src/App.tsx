@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -38,7 +38,7 @@ import Board from "./screens/Board";
 import CustomCanvas from "./screens/CustomCanvas";
 import DrawingEditor from "./screens/DrawingEditor";
 import MemoView from "./screens/MemoView";
-import Folders from "./screens/Folders";
+import Folders, { type FoldersView } from "./screens/Folders";
 import Insights from "./screens/Insights";
 import Search from "./screens/Search";
 import Timeline from "./screens/Timeline";
@@ -91,7 +91,7 @@ export type Route =
   | { kind: "notes"; noteId: string | null }
   | { kind: "drawing"; drawingId: string }
   | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
-  | { kind: "folders" }
+  | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
   | { kind: "insights"; filterObjectId: string | null }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
   // `reset({ kind: "settings" })` — the rail, Alt+5, the failed-jobs toast — keeps
@@ -223,6 +223,17 @@ export default function App() {
     });
     return () => void un.then((f) => f());
   }, [qc]);
+
+  // v0.31.24: Folders reports what it shows, and the top stack entry keeps it, so Back
+  // from a note opened inside a Collection returns to that Collection, not the root.
+  // Stable (`useCallback`) because Folders calls it from an effect.
+  const rememberFoldersView = useCallback((view: FoldersView) => {
+    setStack((s) => {
+      const top = s[s.length - 1];
+      if (top?.kind !== "folders") return s;
+      return [...s.slice(0, -1), { kind: "folders", view }];
+    });
+  }, []);
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
@@ -647,6 +658,8 @@ export default function App() {
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}
             onOpenMemo={openMemo}
+            initialView={route.view}
+            onViewChange={rememberFoldersView}
           />
         ) : route.kind === "timeline" ? (
           <Timeline

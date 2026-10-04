@@ -23,7 +23,8 @@ import type {
   TranscriptionModeRequest,
   TranscriptionModeResponse,
 } from '@tesseract/shared';
-import { SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
+import { RESTARTED_HEADER, SEARCH_PATH, TRANSCRIPTION_MODE_PATH, VAULT_ID_HEADER } from '@tesseract/shared';
+import { retryAfterRestart } from '../lib/restart-retry';
 
 import {
   attachmentDownloadRequest,
@@ -509,6 +510,8 @@ async function request<T>(
      * express that, because the wait is the point. */
     signal?: AbortSignal;
   },
+  /** v0.31.24: 1 on the one resend after a restart refusal (`retryAfterRestart`). */
+  attempt = 0,
 ): Promise<T> {
   const { base, token, vaultId } = await resolveBaseUrl();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -563,6 +566,11 @@ async function request<T>(
       throw new ApiError(res.status, 'a different Vault answered at this address');
     }
     unpaired();
+  }
+  // v0.31.24: a connection left over from before the desktop restarted phone sync.
+  if (retryAfterRestart(res.status, res.headers.get(RESTARTED_HEADER), attempt)) {
+    syncTrace(`${init?.method ?? 'GET'} ${path.split('?')[0]} refused by a restarted server, sending again`);
+    return request<T>(path, init, attempt + 1);
   }
   if (res.status === 409) {
     const current = (await res.json()) as TesseractObject;

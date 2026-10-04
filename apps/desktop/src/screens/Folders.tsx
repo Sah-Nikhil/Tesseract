@@ -109,7 +109,7 @@ function snippetFor(o: TesseractObject): string {
   return o.aiSummary ?? "";
 }
 
-type Selection =
+export type Selection =
   // v0.20: "nothing is open" — the screen's default. Before this, Folders opened on
   // `unfiled`, so the first thing you ever saw was a list of what you had NOT
   // organised, and there was no view answering "what Collections do I have?".
@@ -327,11 +327,16 @@ function FolderTreeItem({
 // The Folder tree + Tag browser (v0.8): a second rendering of the same Collections
 // (CONTEXT.md). D7: purely a live query over `collections`/`objects`/`tags` — no
 // folder-state tables, so it structurally cannot disagree with the Canvas.
+/** v0.31.24: what this screen shows, kept on its navigation-stack entry so Back returns to it. */
+export type FoldersView = { tab: "folders" | "tags"; selection: Selection };
+
 export default function Folders({
   onOpenNote,
   onOpenCanvas,
   onOpenDrawing,
   onOpenMemo,
+  initialView,
+  onViewChange,
 }: {
   onOpenNote: (id: string) => void;
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
@@ -339,10 +344,20 @@ export default function Folders({
   onOpenDrawing: (id: string) => void;
   /** v0.18: open a Voice Memo's transcript + player. */
   onOpenMemo: (id: string) => void;
+  /** v0.31.24: the view to open on. A rail click opens the root (no view); Back from
+   *  something opened here brings the Collection or tag that was open. */
+  initialView?: FoldersView;
+  /** v0.31.24: told about every change of tab or selection, so `App.tsx` can keep it on
+   *  this screen's stack entry. Opening a note remounts this screen on Back, and a view
+   *  held only in `useState` went back to the root (2026-10-04 test desktop run). */
+  onViewChange?: (view: FoldersView) => void;
 }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"folders" | "tags">("folders");
-  const [selection, setSelection] = useState<Selection>({ kind: "root" });
+  const [tab, setTab] = useState<"folders" | "tags">(initialView?.tab ?? "folders");
+  const [selection, setSelection] = useState<Selection>(initialView?.selection ?? { kind: "root" });
+  useEffect(() => {
+    onViewChange?.({ tab, selection });
+  }, [tab, selection, onViewChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"

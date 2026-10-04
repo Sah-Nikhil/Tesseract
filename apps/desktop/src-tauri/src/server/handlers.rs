@@ -23,7 +23,7 @@ use tokio::io::AsyncWriteExt;
 /// initialized" or a SQL failure — neither is the client's fault.
 /// `Debug` so a test can `unwrap()` a handler helper's `Result` (v0.31.21).
 #[derive(Debug)]
-pub(crate) struct ApiError(StatusCode, String);
+pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl From<String> for ApiError {
     fn from(e: String) -> Self {
@@ -622,7 +622,8 @@ pub(crate) async fn put_attachment(
     // (a retry while an abandoned run's upload is still going), and sharing one temp file
     // would interleave their bytes into a file that then renames over the real one.
     let temp = abs.with_extension(format!("{}.part", uuid::Uuid::now_v7()));
-    if let Err(e) = stream_to_file(body, &temp, crate::server::MAX_ATTACHMENT_BYTES).await {
+    let idle = std::time::Duration::from_secs(crate::server::UPLOAD_IDLE_SECS);
+    if let Err(e) = stream_to_file(body, &temp, crate::server::MAX_ATTACHMENT_BYTES, idle).await {
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(e);
     }
@@ -648,13 +649,30 @@ pub(crate) async fn put_attachment(
 /// that follows makes a half-written file invisible, and an fsync of 200 MB on the sync
 /// path costs more than the only thing it would add (surviving a power cut mid-upload,
 /// which the phone retries anyway).
-async fn stream_to_file(body: Body, path: &PathBuf, max: u64) -> Result<u64, ApiError> {
+///
+/// v0.31.24: `idle` bounds the wait for each chunk. A client that closes the connection
+/// ends the stream at once, but one that just goes silent (a phone switched to airplane
+/// mode sends nothing at all, not even a close) left the read waiting for ever, holding a
+/// growing `.part` (2026-10-04, test desktop: 40 MB kept 183 s, until the client gave up).
+pub(crate) async fn stream_to_file(
+    body: Body,
+    path: &PathBuf,
+    max: u64,
+    idle: std::time::Duration,
+) -> Result<u64, ApiError> {
     let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut stream = body.into_data_stream();
     let mut total: u64 = 0;
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let Ok(next) = tokio::time::timeout(idle, stream.next()).await else {
+            return Err(ApiError(
+                StatusCode::REQUEST_TIMEOUT,
+                format!("the upload stalled: nothing arrived for {} s", idle.as_secs()),
+            ));
+        };
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
         total += chunk.len() as u64;
         if total > max {
@@ -915,7 +933,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("payload.bin");
 
-        let total = stream_to_file(Body::from(b"hello phone".to_vec()), &path, 1024).await.unwrap();
+        let total = stream_to_file(Body::from(b"hello phone".to_vec()), &path, 1024, std::time::Duration::from_secs(5)).await.unwrap();
         assert_eq!(total, 11);
         assert_eq!(std::fs::read(&path).unwrap(), b"hello phone");
         std::fs::remove_dir_all(&dir).ok();
@@ -927,7 +945,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("payload.bin");
 
-        let err = stream_to_file(Body::from(vec![7u8; 200]), &path, 100).await.err().unwrap();
+        let err = stream_to_file(Body::from(vec![7u8; 200]), &path, 100, std::time::Duration::from_secs(5)).await.err().unwrap();
         assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -942,14 +960,14 @@ mod tests {
         let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> =
             (0..3).map(|_| Ok(axum::body::Bytes::from(vec![1u8; 50]))).collect();
         let body = Body::from_stream(futures_util::stream::iter(chunks));
-        let err = stream_to_file(body, &path, 100).await.err().unwrap();
+        let err = stream_to_file(body, &path, 100, std::time::Duration::from_secs(5)).await.err().unwrap();
         assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE, "the cap must be the body's total, not a chunk's");
 
         // 150 bytes fits when the cap allows it, so the refusal above is the cap talking.
         let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> =
             (0..3).map(|_| Ok(axum::body::Bytes::from(vec![1u8; 50]))).collect();
         let body = Body::from_stream(futures_util::stream::iter(chunks));
-        assert_eq!(stream_to_file(body, &path, 1000).await.unwrap(), 150);
+        assert_eq!(stream_to_file(body, &path, 1000, std::time::Duration::from_secs(5)).await.unwrap(), 150);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
