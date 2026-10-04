@@ -58,7 +58,8 @@ import {
 // StartupSection can use it without a cycle back through this screen.
 import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from "../components/settings-ui";
 import { draftChanged } from "../lib/settingsDraft";
-import { isAlreadyRunning, retagRun, useRetagRunning } from "../lib/retagRun";
+import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
+import { RetagDialog } from "../components/RetagDialog";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import {
   TRANSCRIPTION_MODE_OPTIONS,
@@ -413,7 +414,10 @@ function ModelsSection() {
   // preference about an interruption; neither is a readout. The "N jobs pending"
   // line that used to sit here was a readout, and is gone: the Inbox pill and the
   // Background work panel already say it.
-  const retagBusy = useRetagRunning();
+  // v0.31.23: Rebuild AI tags opens a dialog that chooses what to re-tag, and the run
+  // goes on in the background; while it does, this row shows its bar and a Cancel.
+  const retag = useRetagBar();
+  const [retagDialog, setRetagDialog] = useState(false);
 
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
@@ -593,25 +597,6 @@ function ModelsSection() {
     }
   };
 
-  // v0.19.6: recovery for the tag pass corrected in that release — an Object left
-  // holding two bad suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD).
-  const doRetagVault = async () => {
-    retagRun.set(true);
-    try {
-      const s = await api.retagVault();
-      toast.success(
-        `${s.stripped} AI tags removed · ${s.tagsRemoved} left the vocabulary · ${s.tagged} objects re-tagged`,
-      );
-      await qc.invalidateQueries({ queryKey: ["queueSummary"] });
-    } catch (e) {
-      // v0.31.1: a Sync (or the tray's Run Sync) holding the lock isn't a failure.
-      if (isAlreadyRunning(e)) toast("A Sync is running. Rebuild AI tags once it finishes.");
-      else toast.error(`Re-tag failed: ${String(e)}`);
-    } finally {
-      retagRun.set(false);
-    }
-  };
-
   return (
     <>
       <PageHeader title="AI models" />
@@ -766,15 +751,25 @@ function ModelsSection() {
       ))}
 
       <SettingsGroup title="Background work">
+        {/* v0.19.6: recovery for a tag pass that was wrong — an Object holding two bad
+            suggestions is otherwise never reconsidered (TAG_SPARSE_THRESHOLD). v0.31.23:
+            you choose which Objects, and it runs as background work. */}
         <SettingRow
           label="Rebuild AI tags"
-          hint="Removes tags Tesseract added and suggests new ones. Your own and imported tags stay."
+          hint="Redoes the tags Tesseract added. Your own and imported tags stay."
           control={
-            <Button variant="outline" size="sm" disabled={retagBusy} onClick={() => void doRetagVault()}>
-              {retagBusy ? "Rebuilding…" : "Rebuild"}
-            </Button>
+            retag.shown ? (
+              retag.active && <RetagCancelButton onClick={() => void retag.cancel()} disabled={retag.cancelling} />
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setRetagDialog(true)}>
+                Rebuild…
+              </Button>
+            )
           }
-        />
+        >
+          {retag.shown && <RetagBar progress={retag.shown} className="mt-2.5" />}
+        </SettingRow>
+        <RetagDialog open={retagDialog} onOpenChange={setRetagDialog} />
         {/* A system notification when a job gives up for good — only while the
             window is hidden; a visible window gets a toast instead, never both
             (ADR-0030). The Insights badge shows either way. */}

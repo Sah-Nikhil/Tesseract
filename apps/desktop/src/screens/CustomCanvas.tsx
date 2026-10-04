@@ -25,6 +25,7 @@ import { useFileDrop } from "../lib/use-file-drop";
 import { AnimatedInspector } from "../components/Inspector";
 import CanvasSurface, { type CanvasSurfaceHandle } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
+import { useRetagObjects } from "../components/RetagProgress";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
 import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
@@ -134,6 +135,7 @@ export default function CustomCanvas({
   // v0.17.2 (ADR-0022): same manual fetch the Inbox offers. A Custom Canvas child is
   // an ordinary Object, so it gets the same affordance — and unlike Sync, previews
   // are not an Inbox-only concept (a fetch reads one row; it doesn't file anything).
+  const retagObjects = useRetagObjects(); // v0.31.23
   const refreshPreview = useCallback(
     async (o: CanvasObject) => {
       const had = !!o.aiTitle || !!o.attachmentPath;
@@ -554,6 +556,8 @@ export default function CustomCanvas({
                   setRenameDialog({ id: o.id, title: o.title ?? o.aiTitle ?? "" })
                 }
                 onRefreshPreview={(o) => void refreshPreview(o)}
+                // v0.31.23: one card, the same background job, no dialog.
+                onRetag={(o) => void retagObjects([o.id], { confirm: false })}
                 onInspect={(o) => setInspectorId(o.id)}
                 onTrash={(o) =>
                   o.type === "custom_canvas" ? setTrashTarget(o) : void askThenTrash(o)

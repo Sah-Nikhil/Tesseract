@@ -19,7 +19,7 @@ const JOB_LABEL: Record<string, string> = {
   classify: "Classification",
   caption: "Image captions",
   title_summary: "Titles & summaries",
-  suggest_tags: "Tag suggestions",
+  suggest_tags: "Re-tagging", // v0.31.23: a re-tag run, one job per Object
   extract_text: "Text extraction",
   insight_scan: "Insight scan",
   mold_transcript: "Transcript cleanup",

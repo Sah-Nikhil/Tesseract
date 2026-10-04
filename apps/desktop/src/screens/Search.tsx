@@ -9,6 +9,7 @@ import {
   Loader2,
   Search as SearchIcon,
   SearchX,
+  Tags,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { titleFor } from "../lib/objectTitle";
 import { AnimatedInspector } from "../components/Inspector";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
+import { useRetagObjects } from "../components/RetagProgress";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -172,6 +174,7 @@ export default function Search({
   const historyQ = useSearchHistory();
   const fileAsCollection = useFileAsCollection();
   const overviewQ = useFolderOverview();
+  const retagObjects = useRetagObjects(); // v0.31.23
 
   const inputRef = useRef<HTMLInputElement>(null);
   /** Which search is current, so a late reply can't land after ✕ or a newer search. */
@@ -500,6 +503,25 @@ export default function Search({
                 </ToggleGroupItem>
               </ToggleGroup>
               <Separator orientation="vertical" className="h-5" />
+              {/* v0.31.23: the same ticked set as File as Collection — untick a card or
+                  a row to leave it out. Says how many can be re-tagged before it runs. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void retagObjects(filingIds, { confirm: true })}
+                disabled={filingCount === 0}
+                title={`Re-tag these ${filingCount} ${filingCount === 1 ? "result" : "results"}`}
+              >
+                <Tags className="size-3.5" /> Re-tag these
+                {filingCount > 0 && (
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                  >
+                    {filingCount}
+                  </Badge>
+                )}
+              </Button>
               <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
                 <FolderPlus className="size-3.5" /> File as Collection
                 {filingCount > 0 && (

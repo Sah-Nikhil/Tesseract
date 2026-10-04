@@ -395,29 +395,56 @@ export const mergeTags = (loserId: string, survivorId: string) =>
 
 export const deleteTag = (id: string) => invoke<void>("delete_tag", { id });
 
-// --- Grounded categorization (v0.14 D10) ---
+// --- Re-tag what you choose (v0.31.23, `sync::retag`) ---
+//
+// Each chosen Object gets one `suggest_tags` job; the background drain redoes its AI
+// tags one Object at a time, without holding Sync. Tags you added or imported,
+// Collection Tags, opt-outs and pinned Objects are never touched. Replaces v0.14's
+// `retag_collection` and v0.19.6's `retag_vault`, which ran in one go under Sync's lock.
 
-// Strips `source='ai'` tags from a Collection's members, sweeps any tag left at
-// zero memberships, then re-runs the suggest-tags pass scoped to that Collection
-// (grounded in its own vocabulary). Rejects with "sync already running" (shares
-// the sync_running guard) or "generative model not installed".
-export interface RetagSummary {
-  stripped: number;
-  tagsRemoved: number;
-  tagged: number;
+/** Which Objects a run covers (`sync::retag::RetagScope`). */
+export type RetagScope =
+  | { kind: "everything" }
+  | { kind: "createdWithinDays"; days: number }
+  | { kind: "lastChanged"; count: number }
+  | { kind: "collection"; collectionId: string }
+  | { kind: "objects"; ids: string[] };
+
+/** How many Objects a scope covers (only those the tag pass may tag), and the timing. */
+export interface RetagPreview {
+  objects: number;
+  /** The last run's own timing, else the measured 3.6 s. */
+  secondsPerObject: number;
 }
 
-export const retagCollection = (collectionId: string) =>
-  invoke<RetagSummary>("retag_collection", { collectionId });
+export interface RetagQueued {
+  objects: number;
+  /** Named ids (Search, Timeline, a card) that can't be tagged and got no job. */
+  skipped: number;
+}
 
-/**
- * v0.19.6: the same thing over the whole Vault. Deletes every `source='ai'` tag —
- * user-typed and imported tags are untouched — then re-runs the corrected grounded
- * pass. Exists because v0.19.6 fixes a tag pass that was grounding itself in most of
- * the vocabulary, and `TAG_SPARSE_THRESHOLD = 2` means an Object left holding two of
- * its bad suggestions would never be reconsidered otherwise.
- */
-export const retagVault = () => invoke<RetagSummary>("retag_vault");
+/** One run's progress, counted from its jobs. `active: false` is the last run, ended. */
+export interface RetagProgress {
+  startedAt: number;
+  total: number;
+  done: number;
+  failed: number;
+  active: boolean;
+}
+
+export interface RetagCancelled {
+  removed: number;
+  done: number;
+}
+
+export const retagPreview = (scope: RetagScope) => invoke<RetagPreview>("retag_preview", { scope });
+
+/** Rejects with "generative model not installed". */
+export const startRetag = (scope: RetagScope) => invoke<RetagQueued>("start_retag", { scope });
+
+export const retagProgress = () => invoke<RetagProgress | null>("retag_progress");
+
+export const cancelRetag = () => invoke<RetagCancelled>("cancel_retag");
 
 // --- Trash (v0.8.5) ---
 
