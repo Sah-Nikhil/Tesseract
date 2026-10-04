@@ -2600,3 +2600,16 @@ Rebuild AI tags run twice on the test desktop built from this branch (`user_test
 | **The cap fills with weak existing tags before a good new one** | v0.31.18 | 🔴 Open | Existing picks are applied first and use the budget of 3, so the one new tag the model may mint never lands. Rebuild also sweeps tags no Object uses any more, so the specific tags the old pass had minted (`pancake-recipe`, `daad-scholarship`, `innovation-networks`) are gone, and their Objects got only general ones back: the nine recipes got no food tag; "DAAD Germany scholarship for masters" (5 words) got `remote-jobs, job-board, openai`. |
 | **Short notes still get unrelated tags** | v0.31.18 | 🟡 Known, deferred | "I'm going to go to the next episode" got `openai`; the DAAD note above. The plan's change 6 (a minimum input) and change 5 (tag from the body) are for this. |
 | **An Object left under 2 AI tags is asked about again on every Sync** | v0.21.3 / v0.31.18 | 🔴 Open | After the rebuild 147 Objects are candidates (67 with no AI tag). Each Sync takes the 40 most recently changed and asks the model again (~5½ min for 40 on this machine), so the same Objects come round every time and older ones are never reached. Older than this phase, but the margin and the cap leave many more Objects under 2. Needs a record of "the AI already tried this version". |
+
+## 2026-10-04 desktop run: v0.31.16, .17, .19, .21, .22 on the test desktop
+
+A Claude subagent over CDP on the TesseractTest desktop built from the PR 33 merge, with a
+scripted phone for the HTTP routes (`user_test.md` § v0.31.16–22). 21 boxes: 15 passed, 3 partly,
+1 failed, 2 not runnable here. Found:
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **The smoke script expected 204 from the mode PUT** | v0.31.22 | ✅ Fixed in the script (2026-10-04); not re-run | v0.31.22 made `PUT /settings/transcription-mode` answer 200 with the winner, and `scripts/api-smoke.ps1` still threw `expected 204, got 200`. It now expects 200 and checks the answer's `mode`. The 37 steps before it passed. |
+| **Back from a note opened inside a Collection lands on the Folders root** | v0.31.16 / v0.20 | 🔴 Open | The stack entry is `{ kind: "folders" }` (`App.tsx`) with no selection, and `Folders.tsx` keeps the open Collection in `useState`, which resets when Back remounts the screen. Search and the Folders root are right. |
+| **A silently dropped upload leaves its `.part` file** | v0.31.21 | 🔴 Open | A connection that closes cleans up at once. One that just stops sending (what a phone going into airplane mode looks like) kept a 40 MB `.part` for 183 s until the client closed: the server has no read timeout or TCP keepalive (`server/mod.rs`), the body read waits for ever (`handlers.rs`), and nothing sweeps stale `*.part` files at startup, so one can be left for good. |
+| **A reused connection across a server rebind got 503 "phone sync is off"** | v0.30.2 / v0.31.19 | ⚪ Observed once | Right after the local-Wi-Fi switch moved the listener, with sync on; a fresh connection answered correctly. |

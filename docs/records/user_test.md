@@ -3487,12 +3487,15 @@ Disconnect anyway; otherwise the old confirm. Plan:
 Custom Canvas, Folders, Search, the Timeline); Back returns there. From the rail, no Back.
 Plan: `docs/plans/v0.31.16-back-from-a-note.md`.
 
-- [ ] **From a canvas.** Inbox → a Custom Canvas → right-click a note → Open in editor: a Back
+- [x] **From a canvas.** Inbox → a Custom Canvas → right-click a note → Open in editor: a Back
       button sits left of "Created …"; Back returns to that canvas, breadcrumb and all.
       *2026-10-02, browser mock (Playwright `back.spec.ts`): pass. Not yet on the test desktop.*
-- [ ] **From the rail.** The rail's Notes, any note: no Back.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): Back sits left of "Created …"; Back returned to the canvas with its breadcrumb.*
+- [x] **From the rail.** The rail's Notes, any note: no Back.
       *2026-10-02, browser mock: pass.*
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): no Back.*
 - [ ] **From Folders and Search.** Open a note from each; Back returns to that screen.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial. Search: Back returns to the results with the query. Folders root: fine. **A note opened inside a Collection goes Back to the Folders root, not that Collection**: the stack entry `{ kind: "folders" }` carries no selection (`App.tsx:94`) and `Folders.tsx:345` keeps it in `useState`.*
 
 ## v0.31.17 — Fixes from the 2026-10-02 run (desktop)
 
@@ -3500,12 +3503,14 @@ Plan: `docs/plans/v0.31.16-back-from-a-note.md`.
 desktop-written titles bump `synced_at` so the phone pulls them. Plan:
 `docs/plans/v0.31.17-fixes-from-the-2026-10-02-run.md`.
 
-- [ ] **Flush right.** Settings → Phone sync → Maximum devices (and Port, Backup → Snapshots to
+- [x] **Flush right.** Settings → Phone sync → Maximum devices (and Port, Backup → Snapshots to
       keep, Import's tag fields): the field lines up with the row's right edge; typing a new value
       shows Apply to its left without moving the field.
       *2026-10-03, browser mock (Playwright `settings.spec.ts`): pass. Not yet on the test desktop.*
-- [ ] **Titles go to the phone.** A link pasted on the desktop, after its preview: the phone's
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): all four rows: the field sits on the row's right edge, Apply appears to its left, the field doesn't move.*
+- [x] **Titles go to the phone.** A link pasted on the desktop, after its preview: the phone's
       next sync pulls it with the page title.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: a pasted link whose preview landed after the first pull reached the next pull with its page title.*
 
 ## v0.31.18 — AI tags that fit the Object (desktop)
 
@@ -3540,25 +3545,31 @@ and the Vault pointer are written through a temp file and a rename, and the phon
 adopts the desktop's current `allowLanFallback` instead of the one it cached at connect. Plan:
 `docs/plans/v0.31.19-review-fixes.md`.
 
-- [ ] **Two writers at once.** With a paired phone that has a pending transcription-mode change
+- [x] **Two writers at once.** With a paired phone that has a pending transcription-mode change
       (change it on the phone while the desktop is unreachable, then bring the desktop back),
       save an unrelated Settings change at the same moment the phone reconnects. Both survive:
       Settings shows the phone's mode, and the field you changed keeps its new value. Re-open
       Settings to confirm it came from `config.json`, not from the screen's own state.
-- [ ] **The mode still reaches the screen.** The phone's change arrives while Settings is open:
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone's `PUT` raced against the Settings command 100 times: no field lost in `config.json` or the Vault mirror.*
+- [x] **The mode still reaches the screen.** The phone's change arrives while Settings is open:
       the Transcription row updates on the `settings-changed` event, no reload needed.
-- [ ] **No temp files left.** After a few Settings saves, the app config directory and the Vault
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): the AI models row changed within 200 ms of the scripted phone's PUT, no reload.*
+- [x] **No temp files left.** After a few Settings saves, the app config directory and the Vault
       hold no `config.tmp` or `tesseract.config.tmp`.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): after ~105 writes, no `*.tmp` in the config folder, the Vault pointer folder or the Vault.*
 - [ ] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
       the change still saves (the mirror is best effort, ADR-0046) and no error dialog appears.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): not run: the test Vault is on C: and no removable drive is attached. Code read only (`vault.rs:630-633`).*
 - [ ] **The search gate follows the switch.** Phone paired and connected over the LAN with the
       fallback **off**: a semantic search works. Turn Settings → Phone sync → local-network
       fallback **on**, leave the phone connected, wait for its next sync (up to 60 s), then search
       on the phone: it must refuse with the cleartext sentence and fall back to keyword, without
       the query reaching the desktop. Before v0.31.19 the phone kept searching for the rest of
       its session. Turning the switch back off must restore semantic search the same way.
-- [ ] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial, desktop half: `/health` and `/search` (200, then 403 `lan-fallback-is-cleartext`, then 200) follow the switch both ways. The phone refusing before it sends needs the real phone. Once, a reused keep-alive connection right after the rebind got 503 "phone sync is off" with sync on.*
+- [x] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
       second device) all still work — they share the new lock.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): sync off/on, port 7415 → 7416 → 7415, and pairing a second device all fine.*
 
 ## v0.31.21 — An attachment upload streams to disk (desktop)
 
@@ -3566,19 +3577,24 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
 `.part` file beside its destination and is renamed over it once whole; the ~210 MB cap is counted
 while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
 
-- [ ] **A big file arrives.** Attach a 150–200 MB video on the phone and let it sync. It appears,
+- [x] **A big file arrives.** Attach a 150–200 MB video on the phone and let it sync. It appears,
       it opens, and the desktop's memory does not jump by the file's size while it uploads (Task
       Manager, the `desktop.exe` working set).
-- [ ] **Nothing is left behind.** After that upload the Vault's `attachments/` holds the file and
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: a 180.8 MB video streamed through a growing `.part`; desktop.exe working set 48 → 51 MB peak.*
+- [x] **Nothing is left behind.** After that upload the Vault's `attachments/` holds the file and
       no `*.part` file.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): the `.mp4` and no `*.part`.*
 - [ ] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
       half way: no `.part` file survives in `attachments/`, the Object has no broken attachment,
       and the next sync uploads it properly.
-- [ ] **Photos and memos are unchanged.** A photo, a voice memo and a PDF all still arrive, and a
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial. A connection closed half way (71 of 181 MB): the `.part` gone within 200 ms, no attachment row, the retry byte-identical. **A client that just goes silent kept a 40 MB `.part` for 183 s**, until it closed: no read timeout or keepalive (`server/mod.rs`), the read at `handlers.rs:657` waits for ever, and nothing sweeps `*.part` at startup. Airplane mode looks like that.*
+- [x] **Photos and memos are unchanged.** A photo, a voice memo and a PDF all still arrive, and a
       phone memo still gets its desktop transcript (the `transcribe` job is queued by
       `record_attachment` now).
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: photo, PDF and memo arrived; the memo's `transcribe` job queued on its audio and the desktop transcript landed 26 s later.*
 - [ ] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
       attachment steps pass (a real file up and back, a traversal id refused).
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): **fail, in the script:** 37 steps passed, both new attachment steps among them, then `expected 204, got 200` at the transcription-mode step, which v0.31.22 changed to answer 200 with the winner. Script fixed 2026-10-04 (expects 200 and checks `mode`); not re-run.*
 
 ## v0.31.22 — The newer transcription-mode change wins (desktop)
 
@@ -3586,14 +3602,19 @@ while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
 phone's `PUT` is only taken when it is at least as new. Plan:
 `docs/plans/v0.31.22-newest-mode-wins.md`; ADR-0050's 2026-10-03 amendment.
 
-- [ ] **The desktop's newer change stands.** Phone in airplane mode; change the mode on the phone;
+- [x] **The desktop's newer change stands.** Phone in airplane mode; change the mode on the phone;
       then change it differently in Settings → AI models; then let the phone back on the network.
       Settings still shows the desktop's choice, and it does not flip back when the phone syncs.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: the desktop's newer choice stood; every losing PUT was answered with the winner.*
 - [ ] **The phone stops trying.** After the above, the phone's control shows the desktop's value
       with no "will be sent" note, and nothing changes on later syncs.
-- [ ] **The phone's newer change still wins.** The other order: change it on the desktop first,
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): not run: the phone's own screen. The desktop answers each losing PUT with the winner, which is what the phone adopts.*
+- [x] **The phone's newer change still wins.** The other order: change it on the desktop first,
       then on the phone (offline), then reconnect. The phone's choice stands on both.
-- [ ] **A redundant write does nothing.** Choose the mode that is already in force on the phone:
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): desktop half: the phone's later change won on both.*
+- [x] **A redundant write does nothing.** Choose the mode that is already in force on the phone:
       Settings does not flicker and `config.json`'s modified time does not change.
-- [ ] **An older phone still works.** A phone build from before v0.31.22 (no `changedAt`): its
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): answered with the stored value, not re-stamped; `config.json` and the mirror's modified times unchanged.*
+- [x] **An older phone still works.** A phone build from before v0.31.22 (no `changedAt`): its
       change still takes effect, exactly as before.
+      *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): a PUT with no `changedAt` was stamped on arrival and took effect.*

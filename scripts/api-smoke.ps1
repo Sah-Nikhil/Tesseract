@@ -437,11 +437,15 @@ Step "PUT /settings/transcription-mode with anything but the three modes -> 400,
   }
 }
 
-Step "PUT /settings/transcription-mode -> 204, /health serves it back, then restored" {
+Step "PUT /settings/transcription-mode -> 200 with the winner, /health serves it back, then restored" {
   $other = if ($script:transcriptionMode -eq "desktop") { "phone" } else { "desktop" }
   try {
+    # v0.31.22: answers 200 with the value that won ({mode, changedAt}), not 204. A PUT with
+    # no changedAt is stamped now, so it is the newest change and wins.
     $r = Invoke-WebRequest "$base/settings/transcription-mode" -Method Put -Headers $authHeaders -ContentType "application/json" -Body (@{ mode = $other } | ConvertTo-Json) -TimeoutSec 10
-    if ($r.StatusCode -ne 204) { throw "expected 204, got $($r.StatusCode)" }
+    if ($r.StatusCode -ne 200) { throw "expected 200, got $($r.StatusCode)" }
+    $won = $r.Content | ConvertFrom-Json
+    if ($won.mode -ne $other) { throw "the answer says '$($won.mode)' won, expected '$other'" }
     $h = Invoke-RestMethod "$base/health" -Headers $authHeaders
     if ($h.transcriptionMode -ne $other) { throw "health still says '$($h.transcriptionMode)' after setting '$other'" }
   } finally {
