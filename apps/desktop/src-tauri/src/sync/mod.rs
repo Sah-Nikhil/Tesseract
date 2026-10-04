@@ -919,8 +919,15 @@ pub(crate) fn mask_words(text: &str, words: &[String]) -> (String, usize) {
 /// so how it will be judged.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WordMatch {
-    /// Not every word of the name is in the text (or the name has no word to match).
+    /// No word of the name is in the text (or the name has no word to match).
     No,
+    /// 2026-10-05 (the user's "1S"): some words of the name are in the text, not all. The
+    /// shared word lifts the score (`v0315chk-guacamole` on the butter-chicken note, through
+    /// the test code), so the pick needs `TAG_LITERAL_EXTRA_MARGIN` more. Not masked: on the
+    /// real Vault the shared words are project names (`tesseract`, `hackerhut`), real topics,
+    /// and masking them dropped correct tags (`KNOWN_ISSUES.md` § "2026-10-05 real-Vault
+    /// simulation").
+    Partial,
     /// A word match, with the text to embed instead: at least `TAG_MASK_MIN_WORDS` words
     /// are left once the tag's words are out.
     Masked(String),
@@ -931,7 +938,8 @@ pub(crate) enum WordMatch {
 /// v0.31.26 (ADR-0052): `name` is a word match when every word of it (`tag_match_words`)
 /// appears as a whole word, any case, in `text`. The note's embedding contains those
 /// words, so the tag scored high whatever the note was about (`v0315chk keep` on every
-/// `v0315chk …` note, 2026-10-03 tag test).
+/// `v0315chk …` note, 2026-10-03 tag test). Since 2026-10-05 a name sharing only some of
+/// its words with the text is `Partial`.
 pub(crate) fn word_match(name: &str, text: &str) -> WordMatch {
     let words = tag_match_words(name);
     if words.is_empty() {
@@ -939,8 +947,12 @@ pub(crate) fn word_match(name: &str, text: &str) -> WordMatch {
     }
     let present: std::collections::HashSet<String> =
         word_spans(text).into_iter().map(|(s, e)| text[s..e].to_lowercase()).collect();
-    if !words.iter().all(|w| present.contains(w)) {
+    let shared = words.iter().filter(|w| present.contains(*w)).count();
+    if shared == 0 {
         return WordMatch::No;
+    }
+    if shared < words.len() {
+        return WordMatch::Partial;
     }
     let (masked, left) = mask_words(text, &words);
     if left >= config::TAG_MASK_MIN_WORDS {
@@ -995,7 +1007,7 @@ pub(crate) fn word_match_gates(
     for (want, m) in checks {
         let gate = match m {
             WordMatch::No => continue,
-            WordMatch::Short => PickGate::Literal,
+            WordMatch::Short | WordMatch::Partial => PickGate::Literal,
             WordMatch::Masked(t) => texts
                 .iter()
                 .position(|x| x == t)
@@ -3577,8 +3589,9 @@ mod tests {
         assert!(tag_match_words("f1").is_empty());
 
         assert_eq!(word_match("v0315chk keep", "V0315CHK: Keep this"), WordMatch::Short, "any case");
-        assert_eq!(word_match("v0315chk-keep", "the v0315chk keeper"), WordMatch::No, "`keeper` is not `keep`");
-        assert_eq!(word_match("v0315chk-keep", "keep going"), WordMatch::No, "every word, not one");
+        assert_eq!(word_match("v0315chk-keep", "the v0315chk keeper"), WordMatch::Partial, "`keeper` is not `keep`");
+        assert_eq!(word_match("v0315chk-keep", "keep going"), WordMatch::Partial, "one word is a partial match");
+        assert_eq!(word_match("v0315chk-keep", "keeper of the bees"), WordMatch::No, "no whole word shared");
         assert_eq!(word_match("rust-by-hand", "Rust, written by hand"), WordMatch::Short, "`by` needn't appear");
         assert_eq!(word_match("f1", "f1 race notes"), WordMatch::No, "nothing long enough to match");
     }
@@ -3642,8 +3655,8 @@ mod tests {
             gate_existing_picks(&scored, &picks, &gates),
             vec!["v0315chk keep".to_string(), "baking".to_string()]
         );
-        assert!(clears_gate(0.0, PickGate::Masked(0.11)) && !clears_gate(0.9, PickGate::Masked(0.09)));
-        assert!(clears_gate(0.11, PickGate::Plain) && !clears_gate(0.09, PickGate::Plain));
+        assert!(clears_gate(0.0, PickGate::Masked(0.10)) && !clears_gate(0.9, PickGate::Masked(0.08)));
+        assert!(clears_gate(0.10, PickGate::Plain) && !clears_gate(0.08, PickGate::Plain));
     }
 
     /// 3B: on a note too short to mask, a word-match pick needs the margin plus
@@ -3652,7 +3665,7 @@ mod tests {
     #[test]
     fn v0_31_26_a_short_note_needs_the_extra_margin() {
         assert_eq!(config::TAG_LITERAL_EXTRA_MARGIN, 0.04);
-        assert!(!clears_gate(0.13, PickGate::Literal), "0.13 clears 0.10 but not 0.14");
+        assert!(!clears_gate(0.12, PickGate::Literal), "0.12 clears 0.09 but not 0.13");
         assert!(clears_gate(0.15, PickGate::Literal));
 
         // Mean 0.40: `v0315chk keep` is 0.12 over it, which a plain pick would clear.
@@ -3663,7 +3676,7 @@ mod tests {
         assert!(texts.is_empty(), "nothing to embed for a short note");
         let gates = word_match_gates(&checks, &texts, Some(&[]), &[]);
         assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
-        assert!(gate_existing_picks(&scored, &picks, &gates).is_empty(), "0.12 is under 0.14");
+        assert!(gate_existing_picks(&scored, &picks, &gates).is_empty(), "0.12 is under 0.13");
         assert_eq!(gate_existing_picks(&scored, &picks, &HashMap::new()).len(), 1, "as a plain pick it passed");
 
         // The embedder failed for a long note: the same rule, and no error.
@@ -3672,6 +3685,30 @@ mod tests {
         assert_eq!(texts.len(), 1);
         let gates = word_match_gates(&checks, &texts, None, &[]);
         assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
+    }
+
+    /// 2026-10-05 (the user's "1S"): a tag sharing some but not all of its words with the
+    /// note needs the extra margin. `v0315chk-guacamole` landed on the butter-chicken note
+    /// through the test code alone; a tag that shares nothing keeps the ordinary gate, and
+    /// a partial match is not masked (nothing to embed).
+    #[test]
+    fn v0_31_26_a_partial_word_match_needs_the_extra_margin() {
+        let text = "v0315chk Butter chicken\nChicken simmered in a spiced tomato and butter sauce, served with naan";
+        assert_eq!(word_match("v0315chk-guacamole", text), WordMatch::Partial);
+        // Mean 0.40: both picks are 0.11 over it, which the plain gate (0.09) passes.
+        let scored: Vec<(&str, f32)> =
+            vec![("v0315chk-guacamole", 0.51), ("indian-cooking", 0.51), ("piano", 0.18)];
+        let picks: Vec<String> = vec!["v0315chk-guacamole".into(), "indian-cooking".into()];
+        let (checks, texts) = word_match_checks(&scored, &picks, text);
+        assert_eq!(checks, vec![("v0315chk-guacamole".to_string(), WordMatch::Partial)]);
+        assert!(texts.is_empty(), "a partial match is not masked");
+        let gates = word_match_gates(&checks, &texts, Some(&[]), &[]);
+        assert_eq!(gates["v0315chk-guacamole"], PickGate::Literal);
+        assert_eq!(
+            gate_existing_picks(&scored, &picks, &gates),
+            vec!["indian-cooking".to_string()],
+            "0.11 is under 0.13 for the partial match; the other pick shares no word"
+        );
     }
 
     // --- v0.31.26, amended 2026-10-05: a new name close to an existing tag reuses it ---

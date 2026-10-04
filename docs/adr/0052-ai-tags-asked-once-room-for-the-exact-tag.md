@@ -42,3 +42,10 @@ The first test minted 110 new tag names, 40 junk. Decision 2 changes: **at most 
 Object again** (v0.15 Part C was right), still with a place kept for it, and **a proposed new name
 that means nearly the same as an existing tag reuses that tag** (compared by embedding), gated like
 any existing pick.
+
+## Amendment, 2026-10-05: partial word matches (1S) and the margin
+
+After a simulation on the real Vault (`KNOWN_ISSUES.md` § "2026-10-05 real-Vault simulation"), the user
+chose: a tag sharing **some but not all** of its words with the note needs `TAG_LITERAL_EXTRA_MARGIN`
+more (`WordMatch::Partial`), without masking; `TAG_OBJECT_MARGIN` goes to 0.09. Hiding common words
+(1M) was rejected: on the real Vault they are project names, and hiding them dropped correct tags.

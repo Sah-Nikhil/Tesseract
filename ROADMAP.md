@@ -5690,7 +5690,7 @@ unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
       a model error. Sync's pass skips an Object while the two are equal (`TAG_SKIP_SEEN`, in
       Sync's tail; a phone draft always qualifies); an edit re-embeds it and it is asked again.
       Re-tag jobs ignore the column and write it.
-- [x] **A higher bar for existing tags** (2C): `TAG_OBJECT_MARGIN` 0.08 → 0.10, and a "new" name
+- [x] **A higher bar for existing tags** (2C): `TAG_OBJECT_MARGIN` 0.08 → 0.10 (0.09 since 2026-10-05), and a "new" name
       an embedded tag already has is an existing pick, gated like the rest (`split_new_names`).
 - [x] **Room for the exact tag** (2C): `split_tag_budget` keeps one of the three places for a
       new tag, two when fewer than two existing picks passed; the schema's `new.maxItems` 1 → 2
@@ -5701,6 +5701,10 @@ unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
       (`word_match`, `word_match_gates`); with fewer than 8 words left, or if that embedding
       fails, it needs the margin + 0.04 instead (`TAG_MASK_MIN_WORDS`,
       `TAG_LITERAL_EXTRA_MARGIN`).
+- [x] **A partial word match needs more too** (2026-10-05, the user's "1S" after the real-Vault
+      simulation, `KNOWN_ISSUES.md` § "2026-10-05 real-Vault simulation"): a tag sharing some but not
+      all of its words with the note needs the margin + 0.04 (`WordMatch::Partial`), unmasked. 1 new
+      test, proven red; 2 boundary tests moved with the 0.09 margin.
 - [ ] **Checked** on the test desktop (the tag test, plan exit criteria). 2026-10-04: partly.
       Asked-once works (a second Sync 3.5 s, 0 tagged, was 53 s). Real notes 23% → 12%
       unrelated (target under 10%), related kept 10 of 16 plus 7 new; 110 new tag names, 40 junk.
@@ -5725,4 +5729,4 @@ the code it covers. **Suite: 1489** (580 cargo / 337 bun / 572 jest), all passin
 Amendment: **3 new** cargo tests, and 4 changed (the prompt test now asserts 1 new tag, renamed
 `v0_31_26_suggest_tags_allows_one_new_tag_again`; `split_tag_budget`'s cases, `apply_tag_picks`'
 place for the new tag and `split_new_names` now expect one new tag), each proven red.
-**Suite: 1492** (583 cargo / 337 bun / 572 jest), all passing.
+**Suite: 1493** (584 cargo / 337 bun / 572 jest), all passing.

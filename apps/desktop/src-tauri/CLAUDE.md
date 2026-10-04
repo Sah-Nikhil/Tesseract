@@ -127,7 +127,7 @@ success while doing nothing. The rules below are the ones that have already caus
   shortlist floor), on purpose: the documents' mean doesn't describe tag names. **The pick
   gate is centred on the Object instead** (v0.31.18, `gate_existing_picks`): a tag applies only
   if its similarity minus the Object's mean over the whole vocabulary reaches
-  `TAG_OBJECT_MARGIN` (0.10 since v0.31.26, was 0.08), which separated related from unrelated
+  `TAG_OBJECT_MARGIN` (0.09 since v0.31.26, was 0.08), which separated related from unrelated
   far better (AUC 0.85 vs 0.76). Every `existing` pick goes through it, wherever the model got
   the name, and names are compared with `normalize_tag`; since v0.31.26 so does a "new" name
   an embedded tag already has (`split_new_names`), and, since the 2026-10-05 amendment, a new
@@ -139,7 +139,7 @@ success while doing nothing. The rules below are the ones that have already caus
 - **A tag whose name is a word in the note is judged without that word** (v0.31.26,
   ADR-0052, `word_match`): its text is re-embedded with the words removed and the margin is
   taken on that vector; a short note (under `TAG_MASK_MIN_WORDS` words left) or a failed
-  embedding needs `TAG_LITERAL_EXTRA_MARGIN` more instead. Never fail the pass over it.
+  embedding needs `TAG_LITERAL_EXTRA_MARGIN` more instead, and so does a tag sharing only some of its words with the note (`WordMatch::Partial`, 2026-10-05; not masked, because the real Vault's shared words are project names). Never fail the pass over it.
 - **Sync asks the model once per version of an Object's text** (v0.31.26,
   `objects.ai_tags_seen_hash`, `TAG_SKIP_SEEN` in Sync's tail): `apply_tag_picks` writes the
   hash the candidate query read whenever the model answered, never on an error. Re-tag jobs

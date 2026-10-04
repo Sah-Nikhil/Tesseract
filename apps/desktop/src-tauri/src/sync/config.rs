@@ -270,7 +270,12 @@ pub const MAX_AI_TAGS_PER_OBJECT: usize = 3;
 /// tag). A new tag now has a place of its own (`split_tag_budget`), so an existing tag
 /// has to fit more clearly to take one. To be re-tuned on the hand labels of the next
 /// tag test (`KNOWN_ISSUES.md` § "2026-10-03 tag test").
-pub const TAG_OBJECT_MARGIN: f32 = 0.10;
+///
+/// 2026-10-05: 0.09, the user's choice after a simulation on the real Vault's 180 labelled
+/// pairs (`KNOWN_ISSUES.md` § "2026-10-05 real-Vault simulation"): with partial word matches
+/// needing `TAG_LITERAL_EXTRA_MARGIN` more, 0.09 kept 52 of 89 related and 7 of 57 unrelated
+/// (9.9% of what it kept); 0.10 kept 47 and 4, losing related tags for little.
+pub const TAG_OBJECT_MARGIN: f32 = 0.09;
 
 /// v0.31.26 (ADR-0052): a tag whose name is a word in the note is judged with that word
 /// taken out, but only while at least this many words are left; below it the note is
