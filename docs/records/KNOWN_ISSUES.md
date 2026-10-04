@@ -2660,3 +2660,32 @@ U unrelated (`tmp\tagtest\judged.json`).
 | **New tags multiply** | v0.31.26 | 🔴 Open (user decision) | Allowing a second new tag (and taking one place for a new one) minted 110 names; 40 judged junk (test codes, `screenshot-analysis` ×12, `duplicate-notes`, `renamed`), 36 used once. A new tag is never gated: it has no embedding when it is made. v0.15 Part C's worry, measured. |
 | **The higher margin dropped some good tags** | v0.31.26 | 🟡 Known | Of 16 related tags before, 6 are gone: `takyon` on "for Takyon:" (a short note, so a word match needs 0.14), `tauri`, `transferability-predictor`, `hackerhut`, `license-optimization-tool`, `bang-feature`. 7 new related tags came in. |
 | **Sync re-asks the same notes** | v0.21.3 / v0.31.18 | ✅ Fixed (v0.31.26) | After the run every tagged Object carries its seen hash; two Syncs took 12.8 s (1 tagged) and 3.5 s (0); editing a note made the next Sync ask it again (21.6 s). |
+
+## 2026-10-05 real-Vault simulation: partial word matches, 1M vs 1S
+
+Asked by the user before choosing how to treat a tag that shares some of its words with a note.
+A read-only copy of the real Vault (`D:\Tesseract Vault`, 68 live notes, 74 tags; `tmp\realtest\`),
+its stored embeddings, the app's own embedding model (re-embedded tag names matched the stored
+vectors exactly), and the gate simulated on 180 tag-on-note pairs hand-labelled 2026-09-29
+(89 related, 34 weak, 57 unrelated). Script: `tmp\realtest\sim.ts`.
+
+| Rule (margin 0.10) | Related kept | Unrelated kept | Unrelated among kept |
+|---|---|---|---|
+| As built (whole-name matches only) | 52 of 89 | 7 of 57 | 10.1% |
+| 1S: a partial match needs 0.14 | 47 | 4 | 6.8% |
+| 1M: hide words in 5+ notes | 43 | 5 | 8.8% |
+| 1M: hide words in 10+ notes | 52 | 7 | 10.1% (only "and", "the"… are that common) |
+
+At margin 0.09: as built 56 R / 10 U (12.5%), 1S 52 R / 7 U (9.9%), 1M(5) 47 R / 8 U (11.8%).
+
+- **1M hurts the real Vault.** Its common words are the user's project names (`tesseract` in 6 notes,
+  `hackerhut` 5, `mobile` 8, `feature` 7), and those are real topics: hiding them dropped
+  `tesseract-feature-request` / `tesseract-feature-issue` and `hackerhut-event` from notes about
+  exactly that (labelled R). The test copy's `v0315chk` code is the case it was meant for, and it
+  doesn't occur in real notes.
+- **1S trades a few related tags for fewer unrelated ones**: it dropped 3 unrelated
+  (`content-strategy` on the pitch-deck note, `tesseract-spelling-mistakes`, `idea-submission`) and
+  5 related ones scoring 0.10–0.14 (`resume-strategy`, `cpu-comparison`, `feature-idea` on "for
+  Takyon:", `keyboard-overlay-issue`, `mobile-apps`).
+- **Every rule keeps only 50–60% of related tags at 0.10** (65 of 89 at 0.08). The margin gate passes
+  13 of the user's own 59 tags, so it is far stricter than the user's own tagging.
