@@ -1432,31 +1432,27 @@ async fn drain_retags(app: &AppHandle) -> Result<(), String> {
     // `seen` keeps this pass from taking it again straight away.
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let (mut ran, mut ran_for) = (0u32, Duration::ZERO);
-    'jobs: loop {
-        let batch = {
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            retag::claim_retags(conn, seen.len() + 16)?
-        };
-        let fresh: Vec<(String, String)> = batch.into_iter().filter(|(j, _)| !seen.contains(j)).collect();
-        if fresh.is_empty() {
+    loop {
+        if state.sync_running.load(Ordering::SeqCst) || started.elapsed() >= budget {
             break;
         }
-        for (job_id, obj_id) in fresh {
-            if state.sync_running.load(Ordering::SeqCst) || started.elapsed() >= budget {
-                break 'jobs;
-            }
-            seen.insert(job_id.clone());
-            let t = std::time::Instant::now();
-            let outcome = retag::retag_one(app, &obj_id).await;
-            if matches!(outcome, Ok(true)) {
-                ran += 1;
-                ran_for += t.elapsed();
-            }
+        // One job at a time, read fresh (v0.31.25): a job Cancel deleted is never run.
+        let next = {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
-            mark(conn, &job_id, outcome.map(|_| ()));
+            retag::next_retag(conn, &seen)?
+        };
+        let Some((job_id, obj_id)) = next else { break };
+        seen.insert(job_id.clone());
+        let t = std::time::Instant::now();
+        let outcome = retag::retag_one(app, &obj_id).await;
+        if matches!(outcome, Ok(true)) {
+            ran += 1;
+            ran_for += t.elapsed();
         }
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        mark(conn, &job_id, outcome.map(|_| ()));
     }
     if ran >= config::RETAG_TIMING_MIN_SAMPLE {
         retag::record_timing(app, ran_for.as_secs_f64() / f64::from(ran));

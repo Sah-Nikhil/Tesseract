@@ -191,13 +191,16 @@ pub struct RetagCancelled {
 /// stay (a failure keeps its reason in Background work). It doesn't ask first, by the
 /// plan: nothing is lost. A job already running finishes; it is one Object.
 pub(crate) fn cancel_retag_core(conn: &Connection) -> Result<RetagCancelled, String> {
+    // Counted before the delete (v0.31.25): once its waiting jobs are gone, a run with
+    // nothing done yet has no rows left, and the progress read fell back to the previous
+    // run, so the toast said "5 Objects re-tagged" when none had been.
+    let done = retag_progress_core(conn)?.filter(|p| p.active).map_or(0, |p| p.done);
     let removed = conn
         .execute(
             &format!("DELETE FROM sync_jobs WHERE job_type = '{RETAG_JOB}' AND status IN ('pending', 'running')"),
             [],
         )
         .map_err(|e| e.to_string())?;
-    let done = retag_progress_core(conn)?.map_or(0, |p| p.done);
     Ok(RetagCancelled { removed, done })
 }
 
@@ -217,6 +220,19 @@ pub(crate) fn claim_retags(conn: &Connection, limit: usize) -> Result<Vec<(Strin
         })
         .map_err(|e| e.to_string())?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+}
+
+/// The next re-tag job the drain should run, read from the table again for every job
+/// (v0.31.25). The drain used to hold a batch of 16 in memory and ran them all, so a
+/// Cancel part-way still re-tagged up to 16 Objects it had just said would keep their
+/// tags. `seen` holds the jobs this drain already tried: a failed one stays `pending`
+/// until `MAX_ATTEMPTS`, and sorts after every fresh job, so `seen.len() + 1` rows always
+/// include an untried one when there is one.
+pub(crate) fn next_retag(
+    conn: &Connection,
+    seen: &std::collections::HashSet<String>,
+) -> Result<Option<(String, String)>, String> {
+    Ok(claim_retags(conn, seen.len() + 1)?.into_iter().find(|(j, _)| !seen.contains(j)))
 }
 
 /// Run one re-tag job's work. `Ok(true)`: the model ran and the Object's AI tags were
@@ -705,6 +721,78 @@ mod tests {
         crate::jobs::mark(&v.conn, &job_of(&v, &objs[0]), Err("busy".to_string()));
         let order: Vec<String> = claim_retags(&v.conn, 10).unwrap().into_iter().map(|(_, o)| o).collect();
         assert_eq!(order, vec![objs[1].clone(), objs[2].clone(), objs[0].clone()]);
+    }
+
+    /// Found on the test desktop 2026-10-04: Cancel at 5 of 40 said "the other 35 keep
+    /// their tags", and 7 more were re-tagged anyway, because the drain held a batch of
+    /// 16 jobs in memory. The next job is read from the table each time, so once Cancel
+    /// has deleted the waiting jobs there is none.
+    #[test]
+    fn v0_31_25_after_cancel_the_drain_finds_no_next_job() {
+        let v = TestVault::new();
+        let objs: Vec<String> = (0..3).map(|i| note(&v, &format!("n{i}"), NOW, NOW)).collect();
+        enqueue_retag(&v.conn, &objs, NOW).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let (job, obj) = next_retag(&v.conn, &seen).unwrap().unwrap();
+        assert_eq!(obj, objs[0]);
+        seen.insert(job.clone());
+        crate::jobs::mark(&v.conn, &job, Ok(()));
+        assert_eq!(next_retag(&v.conn, &seen).unwrap().map(|(_, o)| o), Some(objs[1].clone()));
+
+        cancel_retag_core(&v.conn).unwrap();
+        assert_eq!(next_retag(&v.conn, &seen).unwrap(), None, "a cancelled job is never run");
+    }
+
+    /// Found on the test desktop 2026-10-04: Cancel before the run's first job finished
+    /// said "5 Objects re-tagged; the other 40 keep their tags": the 5 were the previous
+    /// run's. Cancel counts only its own run.
+    #[test]
+    fn v0_31_25_cancel_counts_only_its_own_run() {
+        let v = TestVault::new();
+        let objs: Vec<String> = (0..5).map(|i| note(&v, &format!("n{i}"), NOW, NOW)).collect();
+        enqueue_retag(&v.conn, &objs[..2], NOW).unwrap();
+        for o in &objs[..2] {
+            crate::jobs::mark(&v.conn, &job_of(&v, o), Ok(()));
+        }
+        enqueue_retag(&v.conn, &objs[2..], NOW + 60_000).unwrap();
+        let c = cancel_retag_core(&v.conn).unwrap();
+        assert_eq!((c.removed, c.done), (3, 0), "nothing of this run was done");
+
+        // …and a run that had done some reports those.
+        enqueue_retag(&v.conn, &objs[2..], NOW + 120_000).unwrap();
+        crate::jobs::mark(&v.conn, &job_of(&v, &objs[2]), Ok(()));
+        let c = cancel_retag_core(&v.conn).unwrap();
+        assert_eq!((c.removed, c.done), (2, 1));
+    }
+
+    /// A job that failed this drain stays `pending`; the drain skips it and still finds
+    /// the untried ones behind it, and stops when only tried ones are left.
+    #[test]
+    fn v0_31_25_the_next_job_skips_ones_this_drain_tried() {
+        let v = TestVault::new();
+        let objs: Vec<String> = (0..3).map(|i| note(&v, &format!("n{i}"), NOW, NOW)).collect();
+        enqueue_retag(&v.conn, &objs, NOW).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for want in &objs {
+            let (job, obj) = next_retag(&v.conn, &seen).unwrap().unwrap();
+            assert_eq!(&obj, want);
+            seen.insert(job.clone());
+            crate::jobs::mark(&v.conn, &job, Err("busy".to_string()));
+        }
+        assert_eq!(retag_rows(&v, "pending"), 3, "precondition: failed once, still waiting");
+        assert_eq!(next_retag(&v.conn, &seen).unwrap(), None);
+    }
+
+    /// The drain must take its jobs through `next_retag`, one at a time: a batch held in
+    /// memory is exactly what kept running after Cancel.
+    #[test]
+    fn v0_31_25_the_drain_reads_each_job_fresh() {
+        let src = include_str!("../jobs/mod.rs");
+        let start = src.find("async fn drain_retags").expect("drain_retags");
+        // The first unindented `}` closes it (the checkout may use CRLF).
+        let body = &src[start..start + src[start..].find("\n}").expect("end of drain_retags")];
+        assert!(body.contains("retag::next_retag(conn, &seen)"), "each job read fresh");
+        assert!(!body.contains("claim_retags(conn, seen.len()"), "no batch held across jobs");
     }
 
     #[test]

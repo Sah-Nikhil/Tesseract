@@ -43,7 +43,9 @@ success while doing nothing. The rules below are the ones that have already caus
   answers leaves the Object bare when the model fails or the drain is cut short. The phase never
   runs under `sync_running`, and Sync's tag pass keeps `TAG_SKIP_QUEUED_RETAG` so the two never
   tag one Object at once. A run is its jobs' shared `created_at` (the progress bar counts it), so
-  queue them only through `retag::enqueue_retag`, never `insert_job`.
+  queue them only through `retag::enqueue_retag`, never `insert_job`. **The drain reads each job
+  fresh (`retag::next_retag`)**: a batch held in memory kept running after Cancel had deleted it
+  (v0.31.25). Anything that can be cancelled must look again before each item.
 - **Sync can't see Objects that have no embedding yet** — both passes join
   `object_embeddings_text`. `SyncSummary.awaiting_embedding` is the only thing that tells a
   stalled queue from an empty Vault. Any new count over that join needs the same.

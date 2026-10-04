@@ -3629,31 +3629,76 @@ with AI" is the same job. Sync stays usable. Plan:
 `docs/plans/v0.31.23-retag-what-you-choose.md`. The browser mock covers the screens
 (`tests/visual/retag.spec.ts`); everything below needs the real drain and model.
 
-- [ ] **Only the chosen range.** On the TesseractTest copy, count AI rows per Object
+*2026-10-04 run: TesseractTest desktop built from the v0.31.23 merge (8566e2b), then rebuilt with
+the v0.31.25 Cancel fixes, driven over CDP by a Claude session; tags compared by read-only
+snapshots of the test Vault before and after each step (job folder `tmp\checks\v03123\`). One
+Collection ("v0315chk Keep", 5 Objects) had tag suggestions turned off for the run and back on
+after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10-04 re-tag run").*
+
+- [x] **Only the chosen range.** On the TesseractTest copy, count AI rows per Object
       (`SELECT object_id, COUNT(*) FROM object_tags WHERE source='ai' GROUP BY 1`), then Rebuild
       AI tags → *Created in the last 7 days*. The dialog's count matches the Objects created in
       the last 7 days (less pinned ones); when the run ends only those Objects' AI rows changed,
       and every other Object's are identical to before.
-- [ ] **Quit half-way, relaunch.** Start *Everything*, quit from the tray at about 40%, relaunch:
+      *2026-10-04: the dialog said "225 Objects · about 14 min"; an independent query (the
+      candidate rules: embedded, not pinned, Collection takes suggestions) gave the same 225 ids
+      and the run's jobs were exactly those. "Less pinned ones" undercounts the rule: unembedded
+      Objects and the opted-out box are left out too. After the run, 185 of the 225 had new AI
+      rows (40 came back identical), no Object outside the 225 changed, no `user` row and no
+      opt-out changed. It took 5 min 48 s.*
+- [x] **Quit half-way, relaunch.** Start *Everything*, quit from the tray at about 40%, relaunch:
       the bar comes back at about the same percentage and carries on; every Object it hadn't
       reached still has exactly its old AI tags.
-- [ ] **Cancel.** Start a run, press Cancel part-way: no question, the bar goes, the toast says
+      *2026-10-04: Everything (287) quit at 40% (117 done) through `plugin:process|restart`, the
+      tray Quit's own `app.exit` path (the tray icon wasn't clicked: both apps' icons sit in
+      the same tray). All 169 Objects not reached had exactly their old AI tags. After relaunch
+      Settings and Background work both showed "Re-tagging · 41%"; the bar sat still for about
+      80 s (startup work and the model load), then carried on to 287/287, none failed.*
+- [x] **Cancel.** Start a run, press Cancel part-way: no question, the bar goes, the toast says
       how many were re-tagged; those keep their new tags, the rest their old ones, and Background
       work shows no re-tag jobs waiting.
-- [ ] **Sync while a run goes.** Press Sync mid-run: it finishes in its usual time (embeds a note
+      *2026-10-04: **failed twice, fixed in v0.31.25.** First: Cancel at 5 of 40 said "the other
+      35 keep their tags", then 7 more Objects were re-tagged (the drain held a batch of 16 jobs).
+      Second, after that fix: Cancel before the first job finished said "5 Objects re-tagged;
+      the other 40 keep their tags" (the previous run's 5). On the build with both fixes: Cancel
+      at 9 of 40, no question, bar gone at once, toast "Stopped. 9 Objects re-tagged; the other
+      31 keep their tags."; only those 9 changed, nothing more in the next 40 s, no re-tag job
+      waiting.*
+- [x] **Sync while a run goes.** Press Sync mid-run: it finishes in its usual time (embeds a note
       made a moment before, files as usual), and no Object with a re-tag job still waiting was
       tagged by that Sync. The bar carries on afterwards.
-- [ ] **Search.** Search, filter, untick two rows, "Re-tag these": the confirm says how many and
+      *2026-10-04: at 183 of 287, a note made the second before: Sync took 50 s ("1 embedded ·
+      148 filed · … · 15 tagged"), against 53 s for the same Sync with no run going. The 99
+      Objects still waiting kept their AI tags; the 15 it tagged were the new note and 14 the run
+      had already done (they came out with fewer than 2 AI tags, so Sync asks again: the open
+      issue (c) of the 2026-10-03 tag test). The run went from 184 to 188 in the next 20 s.*
+- [x] **Search.** Search, filter, untick two rows, "Re-tag these": the confirm says how many and
       how long; exactly the ticked Objects get `suggest_tags` jobs (`sync_jobs`), the two unticked
       none.
-- [ ] **Timeline.** Same with Timeline's checkboxes; unticking a row doesn't open it.
-- [ ] **A card.** Right-click a card → Re-tag: no dialog, a toast, and that card's AI tags are
+      *2026-10-04: "rust", List view, 19 results, the two "Learn Rust" rows unticked: the button
+      said 17, the confirm "Re-tag 17 Objects? … (under a minute)", and the run's 17 jobs were the
+      ticked 17 by title; neither "Learn Rust" Object got one. No filter was set.*
+- [x] **Timeline.** Same with Timeline's checkboxes; unticking a row doesn't open it.
+      *2026-10-04: Collection filter "Next Steps" (4 rows), one unticked: still on Timeline,
+      "Re-tag these 3 results", confirm for 3, and the 3 ticked got jobs, the unticked none.*
+- [x] **A card.** Right-click a card → Re-tag: no dialog, a toast, and that card's AI tags are
       redone (its own and imported tags unchanged).
-- [ ] **The end.** The bar reaches 100%, goes, and the toast says how many were re-tagged; the
+      *2026-10-04: "Claude SubAgents" on the Inbox: no dialog, toast "Re-tagging 1 Object in the
+      background."; AI tags went from 2 to 3 (`subagent-roles` added), its `claude code` user tag
+      stayed, and no other Object changed. The test Vault has no imported tags.*
+- [x] **The end.** The bar reaches 100%, goes, and the toast says how many were re-tagged; the
       next Rebuild's estimate uses this run's timing.
-- [ ] **Never touched.** A pinned Object, an Object in a box with tag suggestions off, your own
+      *2026-10-04: watched in Insights → Settings: "Re-tagging · 100%" for 1.3 s, then gone;
+      toast "Re-tagged 225 Objects."; the next preview used 1.45 s per Object instead of 3.6
+      (225 now "about 6 min"; the run had taken 5 min 48 s).*
+- [x] **Never touched.** A pinned Object, an Object in a box with tag suggestions off, your own
       and imported tags, Collection Tags and opt-outs are all unchanged by any of the above.
-- [ ] **The Inbox pill** counts the jobs and doesn't move; no bar on the Inbox.
+      *2026-10-04, across every run above: the pinned note and the 5 Objects in the opted-out
+      box got no job and kept their tags; no Object's `user` tags changed (87 Objects, which
+      include the Collection Tags); the 70 opt-outs identical. No imported tags to check.*
+- [x] **The Inbox pill** counts the jobs and doesn't move; no bar on the Inbox.
+      *2026-10-04: mid-run the work pill read "223 in progress · 30 failed", then 220 six
+      seconds later; nothing in the dock animated; no progress bar on the Inbox.*
 
 ## v0.31.24 — Fixes from the 2026-10-04 desktop run (desktop)
 
@@ -3675,3 +3720,20 @@ with AI" is the same job. Sync stays usable. Plan:
       *2026-10-04 (test desktop rebuilt with the fix, synthetic paste events over CDP): before,
       the second of three pastes and a "+ Note" landed inside the Takyon box and were filed into
       it; after, three pastes landed outside all 30 boxes, none filed.*
+
+
+## v0.31.25 — Cancel stops a re-tag run (desktop)
+
+**What changed:** see ROADMAP § v0.31.25. The rest of a re-tag run is checked under § v0.31.23.
+
+- [x] **Nothing is re-tagged after Cancel.** Start a run of 40, Cancel at about 10: the toast's
+      two numbers add up to 40, only the Objects it says were re-tagged changed, and a minute later
+      still nothing else has.
+      *2026-10-04 (TesseractTest desktop, over CDP): Cancel at 9 of 40, "Stopped. 9 Objects
+      re-tagged; the other 31 keep their tags."; 9 Objects' jobs done, AI tags changed on 2 of
+      them (7 came back the same), none on any other Object then or 40 s later. Before the fix,
+      7 more changed after the Cancel.*
+- [x] **Cancel before anything is done** says 0 re-tagged, not the previous run's number.
+      *2026-10-04: checked by the cargo test only; on the desktop the bug showed as "5 Objects
+      re-tagged; the other 40 keep their tags", and the rebuilt app's Cancel above came after
+      jobs had run.*

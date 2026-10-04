@@ -5625,7 +5625,8 @@ commands and the meaning of a `suggest_tags` row are in `IMPLEMENTATION_PLAN.md`
       tags you added or imported, Collection Tags, opt-outs. They get no job.
 - [x] Also: `drain_captions` no longer unloads the generative model when nothing waits to be
       captioned (it reloaded on every drain of a run).
-- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.23).
+- [x] **Checked on the test desktop** (`user_test.md` § v0.31.23), 2026-10-04: 10 of 10 boxes,
+      Cancel only after the two fixes in v0.31.25.
 
 **Tests: 14 new** (10 cargo, 4 bun) plus 7 Playwright specs (`tests/visual/retag.spec.ts`), each
 proven red by breaking the code it covers. 5 cargo and 2 bun tests of the removed code went with it
@@ -5653,3 +5654,20 @@ passing.
 
 **Tests: 11 new** (5 cargo, 4 bun, 2 jest) plus 2 Playwright specs, each proven red.
 **Suite: 1468** (561 cargo / 335 bun / 572 jest), all passing.
+
+## v0.31.25 — Cancel stops a re-tag run (2026-10-04, desktop)
+
+**Built and checked on the test desktop.** Found by the test desktop run of v0.31.23
+(`KNOWN_ISSUES.md` § "2026-10-04 re-tag run"). No schema or API change; what `cancel_retag`'s
+`done` means is now stated in `IMPLEMENTATION_PLAN.md` § v0.31.23.
+
+- [x] **Cancel stops the drain**: it read up to 16 re-tag jobs at a time and ran them all, so
+      Objects Cancel had just promised would keep their tags were re-tagged anyway (7 after a
+      Cancel at 5 of 40). It now reads the next job from the table before each one
+      (`retag::next_retag`).
+- [x] **Cancel's toast counts its own run**: `cancel_retag_core` counted the done jobs after
+      deleting the waiting ones, so a run with nothing done yet reported the previous run's.
+- [x] **Checked** on the test desktop (`user_test.md` § v0.31.23, Cancel; § v0.31.25).
+
+**Tests: 4 new** (cargo), each proven red by breaking the code it covers.
+**Suite: 1479** (570 cargo / 337 bun / 572 jest), all passing.
