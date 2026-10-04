@@ -977,3 +977,12 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
 - Swap-test: temporarily point each model slot (embedding/generative/captioning) at its documented fallback (ADR-0008) and confirm the app doesn't need code changes to do so — if it does, that's a sign the model-slot abstraction leaked implementation details somewhere and needs tightening.
 - Confirm models are loaded per-batch-job and unloaded after, not held resident, per the RAM-budget reasoning in ADR-0009/0010.
 - Actually perform one full backup → wipe local data → restore drill before trusting the backup path.
+
+### v0.31.24 — Fixes from the 2026-10-04 desktop run (both apps)
+- **`PUT /attachments/:id`**: gives up when no chunk arrives for `UPLOAD_IDLE_SECS` (60 s),
+  answering **408** and removing its `.part`. Starting phone sync (`bind_and_serve`) removes
+  `attachments/*.part` files not written to for 2 minutes (`server::sweep_stale_parts`).
+- **A stale connection's refusal** (`stop_guard`): still 503 with `Connection: close`; when a
+  newer server is running the body is "phone sync restarted on this desktop; try again" and the
+  response carries **`x-tesseract-restarted: 1`** (`RESTARTED_HEADER`, mirrored in
+  `packages/shared/src/api.ts`). The phone's `request` sends such a request once more.

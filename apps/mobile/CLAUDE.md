@@ -263,6 +263,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Errors the user must see are toasts** (`lib/toast.ts`), never a line inside a layout row.
 - **One failed transport walk is believed for 10 s** (`lib/reachability.ts`). Without it an
   offline sync walked Tailscale, LAN and mDNS once per request (~90 s of "Syncing…").
+- **A 503 with `x-tesseract-restarted: 1` is sent once more** (v0.31.24,
+  `lib/restart-retry.ts`): the desktop restarted phone sync and refused a request on an old
+  connection; the resend opens a new one. Never more than once.
 - **Every request has a time limit** (v0.31.8, `requestTimeoutMs`): React Native's Android HTTP
   client has none, so a request to a dead cached address waited ~2 min for the OS. 10 s by
   default, 30 s for Object pages; only the command channel (own `signal`) and

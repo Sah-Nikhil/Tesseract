@@ -5597,3 +5597,21 @@ line 31 rather than amend it. Mobile-local schema change (`MIGRATION_14`) record
 
 **Tests: 9 new** (4 bun, 5 jest), each proven red by breaking the code it covers.
 **Suite: 1391** (552 cargo / 306 bun / 533 jest), all passing.
+
+## v0.31.24 — Fixes from the 2026-10-04 desktop run (2026-10-04, both apps)
+
+**Built; test desktop and phone checks pending.** Found by the desktop run of v0.31.16–22
+(`KNOWN_ISSUES.md` § "2026-10-04 desktop run"); the user asked for the fixes. No schema change.
+
+- [x] **Back from a note opened inside a Collection returns to that Collection**: the Folders
+      route keeps what was open (`FoldersView`), so Back no longer remounts on the root.
+- [x] **A stalled upload gives up**: no chunk for `UPLOAD_IDLE_SECS` (60 s) ends it with a 408
+      and removes its `.part`; starting phone sync removes `.part` files untouched for 2 min.
+- [x] **A connection left over from a restart is told the truth**: "phone sync restarted …"
+      with `x-tesseract-restarted: 1` (not "phone sync is off"), and the phone sends such a
+      request once more (`lib/restart-retry.ts`).
+- [x] The smoke script expects v0.31.22's 200 from the mode PUT.
+- [ ] **Checked** on the test desktop and a test APK (`user_test.md` § v0.31.24).
+
+**Tests: 7 new** (5 cargo, 2 jest) plus 2 Playwright specs, each proven red.
+**Suite: 1464** (561 cargo / 331 bun / 572 jest), all passing.

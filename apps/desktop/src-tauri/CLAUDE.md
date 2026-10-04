@@ -204,6 +204,9 @@ success while doing nothing. The rules below are the ones that have already caus
   authenticated one it would throttle normal sync. Its arithmetic is in the pure
   `spend_pair_budget` / `prune_pair_budgets`.
 - Never hold a lock across `next.run(...)`.
+- **A body read must have an idle limit** (v0.31.24, `stream_to_file`): a phone in airplane
+  mode sends nothing, not even a close, and an unbounded `stream.next()` waited for ever on a
+  growing `.part`. Anything new that reads a raw `Body` wraps each read in a timeout.
 
 ## The phone's status and connection (v0.27, ADR-0042)
 

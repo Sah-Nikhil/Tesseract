@@ -3618,3 +3618,19 @@ phone's `PUT` is only taken when it is at least as new. Plan:
 - [x] **An older phone still works.** A phone build from before v0.31.22 (no `changedAt`): its
       change still takes effect, exactly as before.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): a PUT with no `changedAt` was stamped on arrival and took effect.*
+
+## v0.31.24 — Fixes from the 2026-10-04 desktop run (desktop)
+
+**What changed:** see ROADMAP § v0.31.24.
+
+- [ ] **Back to the Collection.** Folders → a Collection → open a note → Back: that Collection, not
+      the Folders start page. The rail's Folders still opens on the start page.
+      *2026-10-04, browser mock (Playwright `back.spec.ts`): pass.*
+- [ ] **A stalled upload leaves nothing.** Start a big upload from a client that then stops
+      sending without closing: within about a minute the `.part` is gone and the Object has no
+      attachment row; the next sync uploads it.
+- [ ] **Leftovers are swept.** A `.part` file older than 2 minutes in the Vault's `attachments/`
+      is gone after phone sync starts (or the app restarts); a finished attachment is untouched.
+- [ ] **After the local-Wi-Fi switch,** a request on an old connection is answered "phone sync
+      restarted …" with `x-tesseract-restarted: 1`, and the phone's sync still succeeds.
+- [ ] **The smoke script passes** end to end (`scripts/api-smoke.ps1`).
