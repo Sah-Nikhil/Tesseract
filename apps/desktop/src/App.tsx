@@ -49,6 +49,7 @@ import SearchPopup from "./components/SearchPopup";
 import ShortcutsHelp from "./components/ShortcutsHelp";
 import TextContextMenu from "./components/TextContextMenu";
 import PairingApprovalDialog from "./components/PairingApprovalDialog";
+import { useRetagRunWatcher } from "./components/RetagProgress";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "./lib/utils";
 
@@ -117,6 +118,8 @@ export default function App() {
   const failedJobs = useFailedJobsCount();
   const inbox = useInbox();
   const inboxId = inbox.data?.id ?? null;
+  // v0.31.23: the toast when a re-tag run ends, whichever screen is open.
+  useRetagRunWatcher();
 
   // Theme: config.json is the source of truth, localStorage is the boot
   // mirror — once settings resolve, config wins over a stale mirror.

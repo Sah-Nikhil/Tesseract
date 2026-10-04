@@ -38,7 +38,7 @@ import {
   useMoveToCollection,
   useRenameTag,
   useReorderQuickOpen,
-  useRetagCollection,
+  useStartRetag,
   useSetQuickOpen,
   useTagMembers,
   useTagsWithCounts,
@@ -46,6 +46,7 @@ import {
 } from "../lib/queries";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
+import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
 import TypeIcon from "../components/TypeIcon";
 import CollectionCard, { type CollectionCardActions } from "../components/CollectionCard";
@@ -449,7 +450,7 @@ export default function Folders({
   const moveTo = useMoveToCollection();
   const mergeColl = useMergeCollections();
   const deleteColl = useDeleteCollection();
-  const retagColl = useRetagCollection(); // v0.14 D10
+  const retagColl = useStartRetag(); // v0.14 D10; v0.31.23: background jobs
   const setQuickOpen = useSetQuickOpen(); // v0.20
   const reorderQuickOpenM = useReorderQuickOpen(); // v0.20
   const renameTagM = useRenameTag();
@@ -586,25 +587,20 @@ export default function Folders({
     );
   };
 
-  // v0.14 D10: strips this Collection's AI-applied tags, sweeps orphaned tags,
-  // then re-suggests grounded in the Collection's own (surviving) vocabulary.
+  // v0.14 D10: redo this Collection's AI-applied tags, grounded in the Collection's
+  // own vocabulary. v0.31.23: as one background job per member, like Rebuild AI tags
+  // (its bar is in Settings and Insights → Background work); tags you or an import
+  // added are kept.
   const startRetag = (c: CollectionSummary) => setRetagCollDialog({ collection: c });
-  const confirmRetag = () => {
+  const confirmRetag = async () => {
     if (!retagCollDialog) return;
-    const collectionId = retagCollDialog.collection.id;
-    retagColl.mutate(collectionId, {
-      onSuccess: (result) => {
-        toast.success(
-          `Re-tagged ${result.tagged} item${result.tagged === 1 ? "" : "s"} (${result.tagsRemoved} AI tag${
-            result.tagsRemoved === 1 ? "" : "s"
-          } removed)`,
-        );
-        setRetagCollDialog(null);
-      },
-      onError: (err) => {
-        toast.error(String(err));
-      },
-    });
+    try {
+      const q = await retagColl.mutateAsync({ kind: "collection", collectionId: retagCollDialog.collection.id });
+      toast(startedMessage(q));
+      setRetagCollDialog(null);
+    } catch (err) {
+      toast.error(startFailedMessage(err));
+    }
   };
 
   // --- v0.20: Quick Open ---
@@ -1109,7 +1105,7 @@ export default function Folders({
           <DialogHeader>
             <DialogTitle>Re-tag with AI</DialogTitle>
             <DialogDescription>
-              Removes AI-applied tags from this folder's items and suggests new ones grounded in the folder. Tags
+              Redoes the AI-applied tags of this folder's items, grounded in the folder, in the background. Tags
               you or an import added are kept.
             </DialogDescription>
           </DialogHeader>
@@ -1117,8 +1113,8 @@ export default function Folders({
             <Button variant="outline" onClick={() => setRetagCollDialog(null)} disabled={retagColl.isPending}>
               Cancel
             </Button>
-            <Button onClick={confirmRetag} disabled={retagColl.isPending}>
-              {retagColl.isPending ? "Re-tagging…" : "Confirm"}
+            <Button onClick={() => void confirmRetag()} disabled={retagColl.isPending}>
+              {retagColl.isPending ? "Starting…" : "Re-tag"}
             </Button>
           </DialogFooter>
         </DialogContent>

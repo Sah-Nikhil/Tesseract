@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
+import { Tags } from "lucide-react";
 import type { FilterSpec, TesseractObject } from "@tesseract/shared";
 import { useTimeline } from "../lib/queries";
 import { titleFor } from "../lib/objectTitle";
 import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
+import { useRetagObjects } from "../components/RetagProgress";
+import { Button } from "@/components/ui/button";
 
 const PAGE_SIZE = 60;
 
@@ -35,7 +38,19 @@ function bucketLabel(ts: number, now: Date): string {
   return String(d.getFullYear());
 }
 
-function Row({ o, onOpen }: { o: TesseractObject; onOpen: () => void }) {
+function Row({
+  o,
+  onOpen,
+  ticked,
+  onTick,
+}: {
+  o: TesseractObject;
+  onOpen: () => void;
+  /** v0.31.23: whether "Re-tag these" includes this row. */
+  ticked: boolean;
+  onTick: () => void;
+}) {
+  const title = titleFor(o);
   return (
     <div
       onClick={onOpen}
@@ -43,10 +58,19 @@ function Row({ o, onOpen }: { o: TesseractObject; onOpen: () => void }) {
       onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
+      {/* Same control as Search's List view. Its click must not open the row. */}
+      <input
+        type="checkbox"
+        checked={ticked}
+        onChange={onTick}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Re-tag ${title}`}
+        className="size-3.5 shrink-0 cursor-pointer"
+      />
       <TypeIcon type={o.type} size={15} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {titleFor(o)}
+          {title}
         </div>
         <div style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
           {fmtDate(o.createdAt)} · {o.type.replace("_", " ")}
@@ -78,6 +102,19 @@ export default function Timeline({
   // comment; this feeds the `buckets` useMemo below and was re-running every
   // render otherwise.
   const items = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
+  // v0.31.23: "Re-tag these N results" covers the rows shown under the current
+  // filters, minus the ones unticked. Kept as the unticked set, so rows that arrive
+  // with "Load more" or a new filter start ticked.
+  const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  const retagObjects = useRetagObjects();
+  const retagIds = items.filter((o) => !unticked.has(o.id)).map((o) => o.id);
+  const toggle = (id: string) =>
+    setUnticked((prev) => {
+      const s = new Set(prev);
+      if (s.has(id)) s.delete(id);
+      else s.add(id);
+      return s;
+    });
 
   const openObject = (o: TesseractObject) => {
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
@@ -106,7 +143,18 @@ export default function Timeline({
       <div style={{ maxWidth: 720, margin: "0 auto" }}>
         {/* Same size and weight as Settings' PageHeader and Insights' title — the
             three were 20px semibold, 18px regular and 18px regular. */}
-        <h1 className="m-0 mb-3 text-xl font-semibold">Timeline</h1>
+        <div className="mb-3 flex items-center gap-3">
+          <h1 className="m-0 flex-1 text-xl font-semibold">Timeline</h1>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={retagIds.length === 0}
+            onClick={() => void retagObjects(retagIds, { confirm: true })}
+          >
+            <Tags className="size-3.5" /> Re-tag these {retagIds.length}{" "}
+            {retagIds.length === 1 ? "result" : "results"}
+          </Button>
+        </div>
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
         <div style={{ marginTop: 16 }}>
@@ -117,7 +165,13 @@ export default function Timeline({
                 {b.label}
               </div>
               {b.items.map((o) => (
-                <Row key={o.id} o={o} onOpen={() => openObject(o)} />
+                <Row
+                  key={o.id}
+                  o={o}
+                  onOpen={() => openObject(o)}
+                  ticked={!unticked.has(o.id)}
+                  onTick={() => toggle(o.id)}
+                />
               ))}
             </div>
           ))}

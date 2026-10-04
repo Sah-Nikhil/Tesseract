@@ -3619,6 +3619,42 @@ phone's `PUT` is only taken when it is at least as new. Plan:
       change still takes effect, exactly as before.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): a PUT with no `changedAt` was stamped on arrival and took effect.*
 
+## v0.31.23 — Re-tag what you choose, in the background (desktop)
+
+**What changed:** Rebuild AI tags asks which Objects (Everything, Created in the last N days,
+The last N changed, One Collection) and how long that is, then runs one background job per
+Object with a filling bar and Cancel, in Settings → AI models and Insights → Background work.
+Search and Timeline re-tag their ticked rows, a card's menu has "Re-tag", and Folders' "Re-tag
+with AI" is the same job. Sync stays usable. Plan:
+`docs/plans/v0.31.23-retag-what-you-choose.md`. The browser mock covers the screens
+(`tests/visual/retag.spec.ts`); everything below needs the real drain and model.
+
+- [ ] **Only the chosen range.** On the TesseractTest copy, count AI rows per Object
+      (`SELECT object_id, COUNT(*) FROM object_tags WHERE source='ai' GROUP BY 1`), then Rebuild
+      AI tags → *Created in the last 7 days*. The dialog's count matches the Objects created in
+      the last 7 days (less pinned ones); when the run ends only those Objects' AI rows changed,
+      and every other Object's are identical to before.
+- [ ] **Quit half-way, relaunch.** Start *Everything*, quit from the tray at about 40%, relaunch:
+      the bar comes back at about the same percentage and carries on; every Object it hadn't
+      reached still has exactly its old AI tags.
+- [ ] **Cancel.** Start a run, press Cancel part-way: no question, the bar goes, the toast says
+      how many were re-tagged; those keep their new tags, the rest their old ones, and Background
+      work shows no re-tag jobs waiting.
+- [ ] **Sync while a run goes.** Press Sync mid-run: it finishes in its usual time (embeds a note
+      made a moment before, files as usual), and no Object with a re-tag job still waiting was
+      tagged by that Sync. The bar carries on afterwards.
+- [ ] **Search.** Search, filter, untick two rows, "Re-tag these": the confirm says how many and
+      how long; exactly the ticked Objects get `suggest_tags` jobs (`sync_jobs`), the two unticked
+      none.
+- [ ] **Timeline.** Same with Timeline's checkboxes; unticking a row doesn't open it.
+- [ ] **A card.** Right-click a card → Re-tag: no dialog, a toast, and that card's AI tags are
+      redone (its own and imported tags unchanged).
+- [ ] **The end.** The bar reaches 100%, goes, and the toast says how many were re-tagged; the
+      next Rebuild's estimate uses this run's timing.
+- [ ] **Never touched.** A pinned Object, an Object in a box with tag suggestions off, your own
+      and imported tags, Collection Tags and opt-outs are all unchanged by any of the above.
+- [ ] **The Inbox pill** counts the jobs and doesn't move; no bar on the Inbox.
+
 ## v0.31.24 — Fixes from the 2026-10-04 desktop run (desktop)
 
 **What changed:** see ROADMAP § v0.31.24.

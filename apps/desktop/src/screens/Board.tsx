@@ -32,6 +32,7 @@ import CanvasSurface, {
   type SurfaceBox,
 } from "../components/CanvasSurface";
 import CardContextMenu, { type CardMenuState } from "../components/CardContextMenu";
+import { useRetagObjects } from "../components/RetagProgress";
 import BoxContextMenu, { type BoxMenuState } from "../components/BoxContextMenu";
 import ObjectCard, { titleFor } from "../components/ObjectCard";
 import CanvasCardBody from "../components/CanvasCardBody";
@@ -219,6 +220,8 @@ export default function Board({
     },
     [onOpenCanvas, onOpenNote, onOpenDrawing, onOpenMemo],
   );
+
+  const retagObjects = useRetagObjects(); // v0.31.23
 
   // v0.17.2 (ADR-0022): fetches over the network, so it reports both outcomes —
   // a silent no-op after a right-click would read as a broken menu item.
@@ -697,6 +700,8 @@ export default function Board({
                   })
                 }
                 onRefreshPreview={(o) => void refreshPreview(o)}
+                // v0.31.23: one card, the same background job, no dialog.
+                onRetag={(o) => void retagObjects([o.id], { confirm: false })}
                 onInspect={(o) => setInspectorId(o.id)}
                 // A canvas takes its children to Trash with it, so it gets a dialog
                 // that states the count rather than the plain confirm (§14 risk).

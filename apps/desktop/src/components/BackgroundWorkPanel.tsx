@@ -24,6 +24,7 @@ import { toast } from "sonner";
 
 import * as api from "@/lib/api";
 import { JobQueueView } from "@/components/JobQueueView";
+import { RetagPanelBlock } from "@/components/RetagProgress";
 import { useFailedJobs, useQueueSummary } from "@/lib/queries";
 
 export function BackgroundWorkPanel() {
@@ -59,6 +60,8 @@ export function BackgroundWorkPanel() {
         Embeddings, titles and captions Tesseract is working through. Insights can only
         suggest from what has finished.
       </p>
+      {/* v0.31.23: a re-tag run, while one is going: its bar and Cancel. */}
+      <RetagPanelBlock />
       <JobQueueView
         rows={summary.data ?? []}
         failed={failed.data ?? []}

@@ -125,6 +125,36 @@ let devices = vault.DEVICES.map((d) => ({ ...d }));
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
 
+/** v0.31.23: the scope `start_retag` / `retag_preview` take (`lib/api.ts` RetagScope). */
+interface RetagScopeArg {
+  kind: string;
+  days?: number;
+  count?: number;
+  collectionId?: string;
+  ids?: string[];
+}
+let retagRun: { startedAt: number; total: number; done: number; failed: number; active: boolean } | null = null;
+
+/**
+ * What Rust's `retag_scope_ids` would pick, roughly: live, unpinned, not a canvas. The
+ * mock has no embeddings or Collection opt-outs to check.
+ */
+function retagScopeIds(scope: RetagScopeArg): string[] {
+  const taggable = active().filter((o) => !o.pinned && o.type !== "custom_canvas");
+  switch (scope.kind) {
+    case "createdWithinDays":
+      return taggable.filter((o) => o.createdAt >= vault.FIXED_NOW - (scope.days ?? 0) * 86_400_000).map((o) => o.id);
+    case "lastChanged":
+      return [...taggable].sort((x, y) => y.modifiedAt - x.modifiedAt).slice(0, scope.count ?? 0).map((o) => o.id);
+    case "collection":
+      return taggable.filter((o) => o.primaryCollectionId === scope.collectionId).map((o) => o.id);
+    case "objects":
+      return taggable.filter((o) => (scope.ids ?? []).includes(o.id)).map((o) => o.id);
+    default:
+      return taggable.map((o) => o.id);
+  }
+}
+
 /** Title-substring match, which is what both search commands reduce to here. */
 function matchTitle(query: string) {
   const q = query.trim().toLowerCase();
@@ -351,8 +381,25 @@ const COMMANDS: Record<string, Handler> = {
   failed_jobs: () => vault.FAILED_JOBS,
   failed_jobs_for_object: (a) => vault.FAILED_JOBS.filter((j) => j.objectId === a.objectId),
   refresh_link_preview: () => null,
-  retag_collection: () => ({ stripped: 6, tagsRemoved: 2, tagged: 5 }),
-  retag_vault: () => ({ stripped: 41, tagsRemoved: 7, tagged: 33 }),
+  // v0.31.23: a re-tag run. Starting one records it here, at 0%, and nothing advances
+  // it — there is no drain. A spec that wants a bar part-way, or a run that ends,
+  // replaces `retag_progress` (`setCommand`). The default is no run, so no other
+  // screenshot grows a bar.
+  retag_preview: (a) => ({ objects: retagScopeIds(a.scope as RetagScopeArg).length, secondsPerObject: 3.6 }),
+  start_retag: (a) => {
+    const ids = retagScopeIds(a.scope as RetagScopeArg);
+    const asked = (a.scope as RetagScopeArg).ids?.length ?? ids.length;
+    if (ids.length > 0) {
+      retagRun = { startedAt: vault.FIXED_NOW, total: (retagRun?.active ? retagRun.total : 0) + ids.length, done: 0, failed: 0, active: true };
+    }
+    return { objects: ids.length, skipped: Math.max(0, asked - ids.length) };
+  },
+  retag_progress: () => retagRun,
+  cancel_retag: () => {
+    const run = retagRun;
+    retagRun = run ? { ...run, total: run.done + run.failed, active: false } : null;
+    return { removed: run ? run.total - run.done - run.failed : 0, done: run?.done ?? 0 };
+  },
 
   // --- Relationships + tags ---
   list_relationships: (a) => ({
