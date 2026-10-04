@@ -218,6 +218,7 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.17** fixes from the 2026-10-02 run (titles to the phone, comment clear, editor toolbar, list refresh, Back in Browse, comment search, memo length, selection colour, a Settings field) | 57 tests plus 1 Playwright spec, each fix's test proven red. | Everything on a test APK (`mobile_test.md` § v0.31.17) and the test desktop (`user_test.md` § v0.31.17). |
 | **v0.31.18** AI tags that fit (plan v0.31.4's changes 1–4), and Rebuild AI tags covers the whole Vault | 5 cargo tests, each proven red. On the TesseractTest copy 2026-10-03: unrelated AI tags 38% → 17% on 20 real-Vault Objects judged by hand. | The plan's target (under 10%, 80% kept) isn't met; three open issues in `KNOWN_ISSUES.md` § "2026-10-03 tag test"; changes 5–6; the real Vault's rebuild (the user). |
 | **v0.31.19–v0.31.22** review fixes from PR 33 (stale push clear, pull repair point, one config lock, the cleartext-search gate, share caps, streamed upload, mode at capture, newest mode wins) | Their tests, merged and passing 2026-10-03. | Everything on a phone and the test desktop (`mobile_test.md` / `user_test.md` § v0.31.19–22). |
+| **v0.31.23** re-tag what you choose, in the background (plan only) | Planned 2026-10-04: a range picker, "Re-tag these" on Search/Timeline, "Re-tag" on a card, background jobs with a filling progress bar and Cancel. | Not built. `docs/plans/v0.31.23-retag-what-you-choose.md`. |
 
 ## ADR numbers
 
