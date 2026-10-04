@@ -3711,7 +3711,7 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
       the note "example-v031.com is down" → Notes with a Back → Back: the Collection's list again
       (the note and its siblings), not Notes. Inbox → Folders opens on the start page (Quick
       Open, Recent). Clicking the rail's Folders while a Collection is open leaves that
-      Collection open (as before v0.31.24; noted in `KNOWN_ISSUES.md`).*
+      Collection open (as before v0.31.24); the user chose the start page, fixed in v0.31.25.*
 - [x] **A stalled upload leaves nothing.** Start a big upload from a client that then stops
       sending without closing: within about a minute the `.part` is gone and the Object has no
       attachment row; the next sync uploads it.
@@ -3756,3 +3756,9 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
       *2026-10-04: checked by the cargo test only; on the desktop the bug showed as "5 Objects
       re-tagged; the other 40 keep their tags", and the rebuilt app's Cancel above came after
       jobs had run.*
+- [x] **The rail's Folders leaves an open Collection.** Folders → a Collection → click Folders in
+      the rail (and, separately, Alt+3): the start page (Quick Open, Recent). Then open a note from
+      a Collection and press Back: that Collection, as in § v0.31.24.
+      *2026-10-04 (TesseractTest desktop rebuilt with the fix, over CDP): rail → start page,
+      Alt+3 → start page, Back from "example-v031.com is down" → "Rust Exploration". Before the fix
+      the rail left "Rust Exploration" open.*

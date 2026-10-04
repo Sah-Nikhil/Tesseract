@@ -237,6 +237,14 @@ export default function App() {
       return [...s.slice(0, -1), { kind: "folders", view }];
     });
   }, []);
+  // v0.31.25: the rail (or Alt+3) opens Folders on its start page even while Folders is
+  // already showing a Collection. Resetting the route alone kept the same screen, and with
+  // it the open Collection; a new key mounts it fresh. Back still uses `route.view`.
+  const [foldersKey, setFoldersKey] = useState(0);
+  const openFoldersRoot = () => {
+    reset({ kind: "folders" });
+    setFoldersKey((k) => k + 1);
+  };
 
   // v0.7 §5.4: Inspector's "Suggestions" row jumps here, filtered to the Object.
   const openInsightsFor = (id: string) => push({ kind: "insights", filterObjectId: id });
@@ -331,7 +339,7 @@ export default function App() {
   const handlers: ShortcutHandlers = {
     "nav.board": () => reset({ kind: "board" }),
     "nav.notes": () => reset({ kind: "notes", noteId: null }),
-    "nav.folders": () => reset({ kind: "folders" }),
+    "nav.folders": openFoldersRoot,
     "nav.timeline": () => reset({ kind: "timeline" }),
     // Full feed, not a stale filter — same rule as the rail click.
     "nav.insights": () => reset({ kind: "insights", filterObjectId: null }),
@@ -504,7 +512,7 @@ export default function App() {
         </button>
         <button
           className={cn(railButton, route.kind === "folders" ? railButtonActive : railButtonIdle)}
-          onClick={() => reset({ kind: "folders" })}
+          onClick={openFoldersRoot}
           aria-current={current(route.kind === "folders")}
           title="Folders & Tags"
         >
@@ -657,6 +665,7 @@ export default function App() {
           <Trash />
         ) : route.kind === "folders" ? (
           <Folders
+            key={foldersKey}
             onOpenNote={openFromNote}
             onOpenCanvas={openCanvas}
             onOpenDrawing={openFromDrawing}

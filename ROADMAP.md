@@ -5656,10 +5656,10 @@ passing.
 **Tests: 11 new** (5 cargo, 4 bun, 2 jest) plus 2 Playwright specs, each proven red.
 **Suite: 1468** (561 cargo / 335 bun / 572 jest), all passing.
 
-## v0.31.25 — Cancel stops a re-tag run (2026-10-04, desktop)
+## v0.31.25 — Cancel stops a re-tag run; the Folders rail (2026-10-04, desktop)
 
 **Built and checked on the test desktop.** Found by the test desktop run of v0.31.23
-(`KNOWN_ISSUES.md` § "2026-10-04 re-tag run"). No schema or API change; what `cancel_retag`'s
+(`KNOWN_ISSUES.md` § "2026-10-04 re-tag run", "2026-10-04 v0.31.24 desktop checks"). No schema or API change; what `cancel_retag`'s
 `done` means is now stated in `IMPLEMENTATION_PLAN.md` § v0.31.23.
 
 - [x] **Cancel stops the drain**: it read up to 16 re-tag jobs at a time and ran them all, so
@@ -5668,7 +5668,10 @@ passing.
       (`retag::next_retag`).
 - [x] **Cancel's toast counts its own run**: `cancel_retag_core` counted the done jobs after
       deleting the waiting ones, so a run with nothing done yet reported the previous run's.
+- [x] **The rail's Folders opens the start page** even while a Collection is open there (the user's
+      choice, 2026-10-04): the rail and Alt+3 mount Folders afresh (`App.tsx`'s `foldersKey`);
+      Back from something opened in a Collection still returns to it.
 - [x] **Checked** on the test desktop (`user_test.md` § v0.31.23, Cancel; § v0.31.25).
 
-**Tests: 4 new** (cargo), each proven red by breaking the code it covers.
+**Tests: 4 new** (cargo) plus 1 Playwright spec, each proven red by breaking the code it covers.
 **Suite: 1479** (570 cargo / 337 bun / 572 jest), all passing.

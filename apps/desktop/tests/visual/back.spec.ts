@@ -58,6 +58,21 @@ test("v0_31_24 a note opened inside a Collection goes Back to that Collection", 
   await page.screenshot({ path: "../../screenshots/desktop/folders-back-to-collection.png" });
 });
 
+/**
+ * v0.31.25: the rail's Folders opens the start page even while a Collection is open in
+ * Folders. The route was reset, but the screen wasn't remounted, so the Collection stayed
+ * (found on the test desktop 2026-10-04; the user chose the start page).
+ */
+test("v0_31_25 the Folders rail leaves an open Collection for the start page", async ({ page }) => {
+  await open(page);
+  await rail(page, "Folders");
+  await page.getByText("Research", { exact: true }).first().click();
+  await page.getByText("The virtual table takes the insert", { exact: false }).first().waitFor();
+  await rail(page, "Folders");
+  await expect(page.getByText("Recent", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(/\d+ object\(s\)/)).toHaveCount(0);
+});
+
 test("v0_31_24 the Folders rail still opens on the root", async ({ page }) => {
   await open(page);
   await rail(page, "Folders");

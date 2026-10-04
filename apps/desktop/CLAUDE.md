@@ -168,7 +168,9 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
 ## Folder view
 
 - `Folders.tsx` opens on a root view by default: the Quick Open shelf plus a Recent list.
-  The Folders tab is the only way back to it.
+  The rail and Alt+3 always open it there, even from inside a Collection (v0.31.25: they bump
+  `App.tsx`'s `foldersKey`, which remounts the screen); Back restores the Collection from
+  `route.view` (v0.31.24). Inside the screen, the Folders tab also goes back to it.
 - **Quick Open is about access, never about Sync.** A shelf drag carries
   `application/x-tesseract-collection-id`, never the Object drag type, so reordering the shelf
   can't file anything. A Collection card opens on one click.
