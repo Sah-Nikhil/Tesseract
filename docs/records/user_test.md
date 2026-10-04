@@ -3634,3 +3634,8 @@ phone's `PUT` is only taken when it is at least as new. Plan:
 - [ ] **After the local-Wi-Fi switch,** a request on an old connection is answered "phone sync
       restarted …" with `x-tesseract-restarted: 1`, and the phone's sync still succeeds.
 - [ ] **The smoke script passes** end to end (`scripts/api-smoke.ps1`).
+- [x] **A paste lands outside every box.** On a busy Inbox, Ctrl+V three times and "+ Note": no
+      new card is inside a box or filed into one.
+      *2026-10-04 (test desktop rebuilt with the fix, synthetic paste events over CDP): before,
+      the second of three pastes and a "+ Note" landed inside the Takyon box and were filed into
+      it; after, three pastes landed outside all 30 boxes, none filed.*

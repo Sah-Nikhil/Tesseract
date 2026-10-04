@@ -41,6 +41,13 @@ export interface SpawnOptions {
   clearY?: number;
   /** How far out to search before giving up (rings, not px). */
   maxRing?: number;
+  /**
+   * v0.31.24: Collection boxes a new card must not land inside. A card dropped in a
+   * box's frame is filed into it (`fileIfInsideBox`), so "+ Note" and Ctrl+V on a busy
+   * Inbox kept filing new cards into whatever box the view was over (the user's report,
+   * 2026-10-04). The Rust spiral (`arrival_spot`) has always avoided boxes.
+   */
+  boxes?: Rect[];
 }
 
 /** Grid offsets making up ring `r` of a square spiral, nearest-first. */
@@ -71,6 +78,7 @@ export function freeSpot(desired: Point, occupied: Point[], opts: SpawnOptions =
     clearX = CARD_W,
     clearY = CARD_H,
     maxRing = 12,
+    boxes = [],
   } = opts;
 
   // Only cards that could possibly collide with some candidate in range — a board
@@ -80,10 +88,16 @@ export function freeSpot(desired: Point, occupied: Point[], opts: SpawnOptions =
       Math.abs(p.x - desired.x) < (maxRing + 1) * stepX + clearX &&
       Math.abs(p.y - desired.y) < (maxRing + 1) * stepY + clearY,
   );
-  if (near.length === 0) return desired;
+
+  // v0.31.24: a card at (x, y) must keep a GAP clear of every box's frame.
+  const outsideBoxes = (x: number, y: number) =>
+    !boxes.some(
+      (r) => x < r.x + r.w + GAP && x + clearX + GAP > r.x && y < r.y + r.h + GAP && y + clearY + GAP > r.y,
+    );
+  if (near.length === 0 && outsideBoxes(desired.x, desired.y)) return desired;
 
   const free = (x: number, y: number) =>
-    !near.some((p) => Math.abs(p.x - x) < clearX && Math.abs(p.y - y) < clearY);
+    outsideBoxes(x, y) && !near.some((p) => Math.abs(p.x - x) < clearX && Math.abs(p.y - y) < clearY);
 
   for (let r = 0; r <= maxRing; r++) {
     for (const cell of ring(r)) {
@@ -133,13 +147,16 @@ export function freeBoxSpot(desired: Point, w: number, h: number, obstacles: Rec
  * card has long since arrived in `cards` (and if the user dragged it away, the
  * ghost stops blocking that slot).
  */
-export function useSpawnPoint(cards: Point[], worldCenter: () => Point): () => Point {
+export function useSpawnPoint(cards: Point[], worldCenter: () => Point, boxes: Rect[] = NO_BOXES): () => Point {
   const recent = useRef<{ p: Point; t: number }[]>([]);
   return useCallback(() => {
     const now = Date.now();
     recent.current = recent.current.filter((r) => now - r.t < 10_000);
-    const p = freeSpot(worldCenter(), [...cards, ...recent.current.map((r) => r.p)]);
+    const p = freeSpot(worldCenter(), [...cards, ...recent.current.map((r) => r.p)], { boxes });
     recent.current.push({ p, t: now });
     return p;
-  }, [cards, worldCenter]);
+  }, [cards, worldCenter, boxes]);
 }
+
+/** A stable empty list, so a canvas with no boxes doesn't rebuild the callback each render. */
+const NO_BOXES: Rect[] = [];

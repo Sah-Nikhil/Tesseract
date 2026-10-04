@@ -199,7 +199,8 @@ export default function Board({
   // occupying. Every create path on this screen spawns through this rather than
   // through `worldCenter()` directly — that's what stopped three new notes from
   // landing on the same pixel.
-  const spawnPoint = useSpawnPoint(cards, worldCenter);
+  // v0.31.24: and outside every box, or the new card is filed into it (`fileIfInsideBox`).
+  const spawnPoint = useSpawnPoint(cards, worldCenter, boxes);
 
   const refresh = () => invalidateObjectViews(qc);
 

@@ -78,3 +78,31 @@ describe("v0_31_1 freeBoxSpot", () => {
     expect(Math.hypot(spot.x + 100, spot.y + 100)).toBeLessThan(700);
   });
 });
+
+describe("v0_31_24 freeSpot keeps new cards out of boxes", () => {
+  const box = { x: 0, y: 0, w: 1200, h: 800 };
+  const inside = (p: { x: number; y: number }, r: typeof box) =>
+    p.x < r.x + r.w && p.x + CARD_W > r.x && p.y < r.y + r.h && p.y + CARD_H > r.y;
+
+  it("v0_31_24 a spot inside a box moves out of it, even with no cards near", () => {
+    const p = freeSpot({ x: 400, y: 300 }, [], { boxes: [box] });
+    expect(inside(p, box)).toBe(false);
+  });
+
+  it("v0_31_24 the fallback corner a missing view gives is kept out of a box there too", () => {
+    const corner = { x: 60, y: 40, w: 900, h: 500 };
+    expect(inside(freeSpot({ x: 100, y: 100 }, [], { boxes: [corner] }), corner)).toBe(false);
+  });
+
+  it("v0_31_24 avoids cards and boxes together", () => {
+    const cards = [{ x: 1300, y: 300 }];
+    const p = freeSpot({ x: 1300, y: 300 }, cards, { boxes: [box] });
+    expect(inside(p, box)).toBe(false);
+    expect(overlaps(p, cards[0])).toBe(false);
+  });
+
+  it("v0_31_24 with no boxes nothing changes", () => {
+    expect(freeSpot({ x: 400, y: 300 }, [])).toEqual({ x: 400, y: 300 });
+    expect(freeSpot({ x: 400, y: 300 }, [], { boxes: [] })).toEqual({ x: 400, y: 300 });
+  });
+});

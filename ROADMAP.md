@@ -5611,7 +5611,11 @@ line 31 rather than amend it. Mobile-local schema change (`MIGRATION_14`) record
       with `x-tesseract-restarted: 1` (not "phone sync is off"), and the phone sends such a
       request once more (`lib/restart-retry.ts`).
 - [x] The smoke script expects v0.31.22's 200 from the mode PUT.
+- [x] **A new or pasted card never lands inside a box** (the user's report): the canvas's spot
+      finder (`freeSpot`) now steps out of every Collection box, as the Rust one always did, so
+      "+ Note" and Ctrl+V stop filing cards into the box under the view's centre. Checked on the
+      test desktop: three pastes, none inside any of 30 boxes.
 - [ ] **Checked** on the test desktop and a test APK (`user_test.md` § v0.31.24).
 
-**Tests: 7 new** (5 cargo, 2 jest) plus 2 Playwright specs, each proven red.
-**Suite: 1464** (561 cargo / 331 bun / 572 jest), all passing.
+**Tests: 11 new** (5 cargo, 4 bun, 2 jest) plus 2 Playwright specs, each proven red.
+**Suite: 1468** (561 cargo / 335 bun / 572 jest), all passing.

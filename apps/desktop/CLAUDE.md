@@ -128,8 +128,9 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   `defaultSpot()` asks Rust (`next_spawn_spot`) for a spot under the existing content. The
   spiral is written twice (`lib/spawn.ts` and `commands/canvas.rs`) — change both together.
   A new **box** goes through `freeBoxSpot` (v0.31.1), which keeps it clear of every box
-  and card; the card spiral ignores boxes, and a box dropped inside another box's frame
-  files cards into the wrong one.
+  and card. Since v0.31.24 the card spiral avoids boxes too (`useSpawnPoint`'s `boxes`):
+  a new card in a box's frame is filed into it, which is how "+ Note" and Ctrl+V kept
+  filing into the box under the view. A new canvas with boxes must pass them in.
 
 ## Collection boxes
 
