@@ -263,7 +263,35 @@ pub const MAX_AI_TAGS_PER_OBJECT: usize = 3;
 /// 0.08 kept 74/89 related and dropped 43/57 unrelated on the real-Vault sample; 0.09
 /// kept 68 and dropped 48 (the user chose 0.08, 2026-10-03). Tuned on 180 rows by one
 /// judge: re-sweep while reading titles if the vocabulary grows a lot.
-pub const TAG_OBJECT_MARGIN: f32 = 0.08;
+///
+/// v0.31.26 (ADR-0052): raised to 0.10, the plan's starting point. At 0.08 the 2026-10-03
+/// tag test still found 6 of 36 AI tags unrelated (17%, target under 10%), and weak
+/// existing tags took the places the one exact new tag needed (nine recipes, no food
+/// tag). A new tag now has a place of its own (`split_tag_budget`), so an existing tag
+/// has to fit more clearly to take one. To be re-tuned on the hand labels of the next
+/// tag test (`KNOWN_ISSUES.md` § "2026-10-03 tag test").
+pub const TAG_OBJECT_MARGIN: f32 = 0.10;
+
+/// v0.31.26 (ADR-0052): a tag whose name is a word in the note is judged with that word
+/// taken out, but only while at least this many words are left; below it the note is
+/// mostly the tag's name and the re-embedded text says little (`TAG_LITERAL_EXTRA_MARGIN`
+/// applies instead). Words are runs of letters and digits, counted in the text the tag
+/// model read (title + body). The plan's starting value, not measured yet: tune it on
+/// the hand labels with `TAG_LITERAL_EXTRA_MARGIN`.
+pub const TAG_MASK_MIN_WORDS: usize = 8;
+
+/// v0.31.26 (ADR-0052): what a word-match tag on a note too short to mask must clear on
+/// top of `TAG_OBJECT_MARGIN`. The note's embedding contains the tag's name, so the tag
+/// scores high whatever the note is about (`v0315chk keep` on every `v0315chk …` note,
+/// 2026-10-03 tag test). The plan's starting value, to be tuned on the hand labels.
+pub const TAG_LITERAL_EXTRA_MARGIN: f32 = 0.04;
+
+/// v0.31.26 (ADR-0052): the most new tags one answer may mint, and only when fewer than
+/// two existing tags fit (`split_tag_budget`); otherwise one. Mirrors
+/// `SUGGEST_TAGS_SCHEMA`'s `new.maxItems`, as a defence in case a model ignores the
+/// schema. v0.15 Part C had tightened it from 2 to 1 because the model minted junk
+/// one-off tags; that rubric stays in the prompt.
+pub const MAX_NEW_TAGS: usize = 2;
 
 /// v0.31.18: a Collection's tags are offered as a hint only from this many members.
 pub const COLLECTION_HINT_MIN_MEMBERS: i64 = 3;

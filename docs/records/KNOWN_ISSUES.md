@@ -2638,3 +2638,25 @@ HTTP boxes (`user_test.md` § v0.31.24): all five desktop boxes pass. One behavi
 | Bug | Phase | Status | Notes |
 |---|---|---|---|
 | **The rail's Folders doesn't leave an open Collection** | v0.20 / v0.31.24 | ✅ Fixed (v0.31.25, the user chose the start page; checked on the test desktop) | With a Collection open, clicking Folders in the rail leaves it open; from any other screen the rail opens the start page. The route is reset, but the screen isn't remounted, so its selection stays. The same before v0.31.24 (the selection was already kept in `useState`). `apps/desktop/CLAUDE.md` named the in-screen Folders tab as the way back to the start page. The rail and Alt+3 now remount the screen (`foldersKey`). |
+
+## 2026-10-04 tag test: v0.31.26 on the TesseractTest copy
+
+*Everything* re-tag (288 Objects, 9 min) on the test desktop built with v0.31.26, against a copy
+taken just before (`tmp\tagtest\base1004.db`, v0.31.23 code). The 40 sample Objects of
+2026-10-03 (`sample40.json`) judged blind by a Claude subagent, both versions, R related / W weak /
+U unrelated (`tmp\tagtest\judged.json`).
+
+| | Before (v0.31.23) | After (v0.31.26) | Target |
+|---|---|---|---|
+| Real notes S0–S19: unrelated | 10 of 43 (23%) | 5 of 41 (12%) | under 10% |
+| Real notes: related kept | — | 10 of 16 (62%), plus 7 new related | 80% |
+| Test notes S20–S39: unrelated | 36 of 53 (68%) | 26 of 55 (47%) | — |
+| New tag names minted by the run | — | 110 (34 good, 36 one-off, 40 junk) | — |
+| Second Sync with nothing edited | 50–53 s, 13–15 tagged | 3.5 s, 0 tagged | 0 asked |
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **A tag sharing only one word with the note still passes** | v0.31.26 | 🔴 Open (user decision) | The word-match rule needs *every* word of the tag in the note, so `v0315chk-guacamole` on the butter-chicken note (shared word: the test code), `v0315chk keep` (no "keep" in the note) and `v03123chk-baseline-sync` on the edited sourdough note were judged unmasked and passed. 26 of the 55 test-note tags carry the test code. |
+| **New tags multiply** | v0.31.26 | 🔴 Open (user decision) | Allowing a second new tag (and taking one place for a new one) minted 110 names; 40 judged junk (test codes, `screenshot-analysis` ×12, `duplicate-notes`, `renamed`), 36 used once. A new tag is never gated: it has no embedding when it is made. v0.15 Part C's worry, measured. |
+| **The higher margin dropped some good tags** | v0.31.26 | 🟡 Known | Of 16 related tags before, 6 are gone: `takyon` on "for Takyon:" (a short note, so a word match needs 0.14), `tauri`, `transferability-predictor`, `hackerhut`, `license-optimization-tool`, `bang-feature`. 7 new related tags came in. |
+| **Sync re-asks the same notes** | v0.21.3 / v0.31.18 | ✅ Fixed (v0.31.26) | After the run every tagged Object carries its seen hash; two Syncs took 12.8 s (1 tagged) and 3.5 s (0); editing a note made the next Sync ask it again (21.6 s). |

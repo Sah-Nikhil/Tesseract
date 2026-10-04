@@ -48,6 +48,7 @@ const MIGRATION_0017: &str = include_str!("migrations/0017_device_sync_report.sq
 const MIGRATION_0018: &str = include_str!("migrations/0018_transcribe_job.sql");
 const MIGRATION_0019: &str = include_str!("migrations/0019_bookmark_page_description.sql");
 const MIGRATION_0020: &str = include_str!("migrations/0020_transcript_by.sql");
+const MIGRATION_0021: &str = include_str!("migrations/0021_ai_tags_seen_hash.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -71,10 +72,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (18, MIGRATION_0018),
     (19, MIGRATION_0019),
     (20, MIGRATION_0020),
+    (21, MIGRATION_0021),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 20;
+pub(crate) const LATEST_VERSION: i64 = 21;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1108,6 +1110,38 @@ mod tests {
         assert_eq!(hash, "hash", "an existing phone keeps working across the upgrade");
         assert_eq!(seen, Some(150));
         assert_eq!(sync, None, "and has reported nothing, which is not the same as 'ok'");
+    }
+
+    /// v0.31.26 (ADR-0052): 0021 adds `objects.ai_tags_seen_hash` and backfills nothing.
+    /// NULL on an existing row is the point: every sparse Object is asked once more after
+    /// the upgrade, then left alone until it is edited. A backfill from `embedded_hash`
+    /// would mark Objects as asked that never were.
+    #[test]
+    fn v0_31_26_migration_0021_adds_the_seen_hash_and_backfills_nothing() {
+        let mut v = TestVault::at_version(20);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, embedded_hash) \
+                 VALUES ('o1', 'note', 'test', 1, 1, 'hash-text')",
+                [],
+            )
+            .unwrap();
+        let before: Vec<String> = columns_of(&v.conn, "objects").into_iter().map(|(n, _)| n).collect();
+        assert!(
+            !before.contains(&"ai_tags_seen_hash".to_string()),
+            "the column must not exist before 0021, or this test proves nothing"
+        );
+
+        v.migrate_to(21);
+
+        let (seen, hash): (Option<String>, String) = v
+            .conn
+            .query_row("SELECT ai_tags_seen_hash, embedded_hash FROM objects WHERE id = 'o1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(seen, None, "no backfill: the existing Object has not been asked yet");
+        assert_eq!(hash, "hash-text", "and keeps its embedding hash");
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

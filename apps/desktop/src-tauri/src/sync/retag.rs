@@ -584,6 +584,7 @@ mod tests {
             kept_tags: vec!["imported".into(), "mine".into()],
             ai_tags: 0,
             retag: true,
+            embedded_hash: None,
         };
         let gated = vec!["picked-again".to_string(), "fresh".to_string()];
         let applied = apply_tag_picks(&v.conn, &cand, &gated, &["Brand New".to_string()], &mut vocab);

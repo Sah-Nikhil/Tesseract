@@ -58,6 +58,7 @@ default was wrong.
 | 0049 | **The phone drafts a short memo's transcript; the desktop finalises it.** A transcript the phone made with a shortened Whisper window is marked `mobile_draft`; the desktop re-transcribes that memo on the full window once its audio arrives and its transcript replaces the draft, always, guarded against a later draft push; title, tags and embedding wait for it. Amends 0043's one-owner rule for this case only. (v0.31.10.) |
 | 0050 | **Who transcribes a phone memo is a setting with three values.** `transcriptionMode` in the desktop's `config.json`, mirrored on the phone and changeable from either: `both` (0049's draft-then-final, the default), `phone` (the phone's transcript is final, short window included) or `desktop` (the phone transcribes nothing; the memo waits, labelled, for the desktop). The memo carries the decision (`transcript_by`), not the setting. Amends 0043: the user may choose that the phone transcribes nothing. (v0.31.11.) |
 | 0051 | **Pairing with another Vault asks what happens to the phone's notes.** The phone records its notes' Vault (`sync_meta` `tesseract.dataVaultId`, kept across Disconnect). A scanned code for another Vault, with notes on the phone, asks before the code is claimed, every time: bring the unsent captures (stripped of the old Vault's Collection, Canvas place, pins and tags) or start fresh; the rest, the old Vault's vocabulary and the sync state go, and the new Vault is pulled from the start. Same Vault, or an empty phone: no question. (v0.31.15.) |
+| 0052 | **AI tags: asked once per version, room for the exact tag, a word isn't proof.** Sync asks the model about an Object only when its text changed since it last asked (`objects.ai_tags_seen_hash`); existing tags need a higher margin and one of the 3 places is kept for a new tag (two when existing ones don't fit); a tag whose name is in the note is judged with those words removed, short notes need a higher margin. |
 
 ## Reserved — do not reuse or renumber
 
@@ -72,4 +73,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0051.**
+**Next free number: 0053.**

@@ -748,6 +748,11 @@ struct TagCandidate {
     /// replaced by this pass's picks, in the same step that writes them
     /// (`apply_tag_picks`), so a model that fails leaves the old ones in place.
     retag: bool,
+    /// v0.31.26: `objects.embedded_hash` as the candidate query read it, written to
+    /// `ai_tags_seen_hash` once the model has answered. Read with the text rather than
+    /// at write time, so an edit embedded while the model ran makes the Object a
+    /// candidate again instead of being marked as asked.
+    embedded_hash: Option<String>,
 }
 
 impl TagCandidate {
@@ -798,22 +803,249 @@ fn tag_budget(total_tags: usize, ai_tags: usize) -> usize {
 /// tag from the Collection hint or outside the shortlist landed however unrelated
 /// (2026-09-29: 32% of AI tags unrelated; at 0.08 this keeps 74/89 related and drops
 /// 43/57 unrelated). The raw `TAG_MIN_SIM` floor ranked worse (AUC 0.76 vs 0.85).
-pub(crate) fn gate_existing_picks(scored: &[(&str, f32)], picks: &[String]) -> Vec<String> {
-    if scored.is_empty() {
-        return Vec::new();
-    }
-    let mean = scored.iter().map(|(_, s)| *s).sum::<f32>() / scored.len() as f32;
+///
+/// v0.31.26 (ADR-0052): `gates` says how each pick is judged, keyed by its
+/// `normalize_tag` form; a pick not in it is judged the v0.31.18 way (`PickGate::Plain`).
+/// A pick whose name is a word in the note is judged without that word
+/// (`word_match_gates`), and the "new" names the vocabulary already has arrive here too
+/// (`split_new_names`).
+pub(crate) fn gate_existing_picks(
+    scored: &[(&str, f32)],
+    picks: &[String],
+    gates: &HashMap<String, PickGate>,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for pick in picks {
         let want = normalize_tag(pick);
-        let Some((name, sim)) = scored.iter().find(|(n, _)| normalize_tag(n) == want) else {
+        let Some((name, margin)) = object_margin(scored, &want) else {
             continue;
         };
-        if sim - mean >= config::TAG_OBJECT_MARGIN && !out.iter().any(|o| o == name) {
-            out.push((*name).to_string());
+        let gate = gates.get(&want).copied().unwrap_or(PickGate::Plain);
+        if clears_gate(margin, gate) && !out.iter().any(|o| o == name) {
+            out.push(name.to_string());
         }
     }
     out
+}
+
+/// v0.31.18: the tag `want` (a `normalize_tag` form) as `scored` spells it, and how much
+/// better than the Object's average tag it fits: its similarity minus the mean over every
+/// tag in `scored`. `None` if `scored` doesn't have it (no embedding, or not a tag).
+fn object_margin<'a>(scored: &[(&'a str, f32)], want: &str) -> Option<(&'a str, f32)> {
+    if scored.is_empty() {
+        return None;
+    }
+    let mean = scored.iter().map(|(_, s)| *s).sum::<f32>() / scored.len() as f32;
+    scored.iter().find(|(n, _)| normalize_tag(n) == want).map(|(n, sim)| (*n, sim - mean))
+}
+
+/// v0.31.26 (ADR-0052): how one existing pick is judged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PickGate {
+    /// Its name is not a word in the note: v0.31.18's margin on the Object's embedding.
+    Plain,
+    /// Its name is a word in a note long enough to mask: the margin measured on the
+    /// note's text embedded with the tag's words taken out (`mask_words`).
+    Masked(f32),
+    /// Its name is a word in a short note (or one whose masked text could not be
+    /// embedded): the ordinary margin plus `TAG_LITERAL_EXTRA_MARGIN`.
+    Literal,
+}
+
+/// v0.31.26 (ADR-0052): whether a pick whose margin on the Object's own embedding is
+/// `margin` may be applied, judged as `gate` says. A masked pick is judged on the masked
+/// margin alone: the unmasked one is the number the tag's name inflated.
+pub(crate) fn clears_gate(margin: f32, gate: PickGate) -> bool {
+    match gate {
+        PickGate::Plain => margin >= config::TAG_OBJECT_MARGIN,
+        PickGate::Masked(masked) => masked >= config::TAG_OBJECT_MARGIN,
+        PickGate::Literal => margin >= config::TAG_OBJECT_MARGIN + config::TAG_LITERAL_EXTRA_MARGIN,
+    }
+}
+
+/// v0.31.26: the words of `text`, as byte ranges: runs of letters and digits, the
+/// characters `normalize_tag` keeps, so a tag's words and a note's words split alike.
+fn word_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                spans.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, text.len()));
+    }
+    spans
+}
+
+/// v0.31.26 (ADR-0052): the words of a tag's name that make it a word match: its
+/// `normalize_tag` form split on `-`, words of 3 or more characters only, so `rust-by-hand`
+/// needs "rust" and "hand" and a short word like "by" or "of" never decides anything. A
+/// name with no such word (`f1`, `ai`) has nothing to match and is never a word match.
+pub(crate) fn tag_match_words(name: &str) -> Vec<String> {
+    normalize_tag(name)
+        .split('-')
+        .filter(|w| w.chars().count() >= 3)
+        .map(str::to_string)
+        .collect()
+}
+
+/// v0.31.26 (ADR-0052): `text` with every whole-word, any-case occurrence of `words` (lower
+/// case, as `tag_match_words` gives them) taken out, and how many words are left. A word
+/// inside a longer one is not touched: "keep" leaves "keeper" alone.
+pub(crate) fn mask_words(text: &str, words: &[String]) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut left = 0usize;
+    let mut at = 0usize;
+    for (s, e) in word_spans(text) {
+        if words.iter().any(|w| *w == text[s..e].to_lowercase()) {
+            out.push_str(&text[at..s]);
+            at = e;
+        } else {
+            left += 1;
+        }
+    }
+    out.push_str(&text[at..]);
+    (out, left)
+}
+
+/// v0.31.26 (ADR-0052): whether a tag is a word match in the text the model read, and if
+/// so how it will be judged.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WordMatch {
+    /// Not every word of the name is in the text (or the name has no word to match).
+    No,
+    /// A word match, with the text to embed instead: at least `TAG_MASK_MIN_WORDS` words
+    /// are left once the tag's words are out.
+    Masked(String),
+    /// A word match on a note too short to mask.
+    Short,
+}
+
+/// v0.31.26 (ADR-0052): `name` is a word match when every word of it (`tag_match_words`)
+/// appears as a whole word, any case, in `text`. The note's embedding contains those
+/// words, so the tag scored high whatever the note was about (`v0315chk keep` on every
+/// `v0315chk …` note, 2026-10-03 tag test).
+pub(crate) fn word_match(name: &str, text: &str) -> WordMatch {
+    let words = tag_match_words(name);
+    if words.is_empty() {
+        return WordMatch::No;
+    }
+    let present: std::collections::HashSet<String> =
+        word_spans(text).into_iter().map(|(s, e)| text[s..e].to_lowercase()).collect();
+    if !words.iter().all(|w| present.contains(w)) {
+        return WordMatch::No;
+    }
+    let (masked, left) = mask_words(text, &words);
+    if left >= config::TAG_MASK_MIN_WORDS {
+        WordMatch::Masked(masked)
+    } else {
+        WordMatch::Short
+    }
+}
+
+/// v0.31.26 (ADR-0052): the word matches among `picks` (those `scored` has), keyed by
+/// `normalize_tag` form, and the masked texts they need embedded, once each, in the order
+/// `word_match_gates` expects their vectors.
+pub(crate) fn word_match_checks(
+    scored: &[(&str, f32)],
+    picks: &[String],
+    text: &str,
+) -> (Vec<(String, WordMatch)>, Vec<String>) {
+    let mut checks: Vec<(String, WordMatch)> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    for pick in picks {
+        let want = normalize_tag(pick);
+        if checks.iter().any(|(w, _)| *w == want) {
+            continue;
+        }
+        let Some((name, _)) = object_margin(scored, &want) else { continue };
+        let m = word_match(name, text);
+        if let WordMatch::Masked(t) = &m {
+            if !texts.contains(t) {
+                texts.push(t.clone());
+            }
+        }
+        if m != WordMatch::No {
+            checks.push((want, m));
+        }
+    }
+    (checks, texts)
+}
+
+/// v0.31.26 (ADR-0052): how each word-match pick is judged, given the vectors of the
+/// masked `texts` (`None` when embedding them failed). A masked pick's margin is its
+/// similarity to the masked vector minus that vector's mean over the whole vocabulary,
+/// the same measure `gate_existing_picks` takes on the Object's own vector. A masked text
+/// with no vector falls back to the short-note rule (`PickGate::Literal`): a failed
+/// embedding never fails the pass.
+pub(crate) fn word_match_gates(
+    checks: &[(String, WordMatch)],
+    texts: &[String],
+    vectors: Option<&[Vec<f32>]>,
+    vocab: &[TagRow],
+) -> HashMap<String, PickGate> {
+    let mut gates = HashMap::new();
+    for (want, m) in checks {
+        let gate = match m {
+            WordMatch::No => continue,
+            WordMatch::Short => PickGate::Literal,
+            WordMatch::Masked(t) => texts
+                .iter()
+                .position(|x| x == t)
+                .and_then(|i| vectors.and_then(|vs| vs.get(i)))
+                .and_then(|v| {
+                    let masked: Vec<(&str, f32)> = vocab
+                        .iter()
+                        .filter_map(|(_, n, tv)| tv.as_ref().map(|tv| (n.as_str(), dot(v, tv))))
+                        .collect();
+                    object_margin(&masked, want).map(|(_, margin)| PickGate::Masked(margin))
+                })
+                .unwrap_or(PickGate::Literal),
+        };
+        gates.insert(want.clone(), gate);
+    }
+    gates
+}
+
+/// v0.31.26 (ADR-0052): the model's `new` names, sorted in two. A name the vocabulary
+/// already has (an embedded tag, so `scored` holds it) is an **existing pick**, judged by
+/// the same gate: it used to be reused ungated, so the model could bring in any existing
+/// tag by calling it new. The rest, `normalize_tag`-ed, once each, at most `MAX_NEW_TAGS`,
+/// are really new. A name matching a tag minted earlier in this pass (no embedding yet)
+/// stays new and is reused by `apply_tag_picks`, as before: the gate couldn't judge it.
+pub(crate) fn split_new_names(scored: &[(&str, f32)], new_out: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut existing: Vec<String> = Vec::new();
+    let mut new: Vec<String> = Vec::new();
+    for raw in new_out {
+        let name = normalize_tag(raw);
+        if name.is_empty() {
+            continue;
+        }
+        if object_margin(scored, &name).is_some() {
+            existing.push(raw.clone());
+        } else if !new.contains(&name) && new.len() < config::MAX_NEW_TAGS {
+            new.push(name);
+        }
+    }
+    (existing, new)
+}
+
+/// v0.31.26 (ADR-0052): how this pass's `budget` places are shared between `gated_existing`
+/// existing picks that passed the gate and `usable_new` new names. One place is kept for a
+/// new tag, two when fewer than two existing picks fit, so weak existing tags can no
+/// longer fill every place before the exact new one lands (nine recipes got no food tag,
+/// 2026-10-03). Returns `(existing taken, new taken)`.
+pub(crate) fn split_tag_budget(gated_existing: usize, usable_new: usize, budget: usize) -> (usize, usize) {
+    let allowed = if gated_existing < 2 { config::MAX_NEW_TAGS } else { 1 };
+    let new_take = usable_new.min(allowed).min(budget);
+    (gated_existing.min(budget - new_take), new_take)
 }
 
 /// v0.21.4: which Collection an Object's own tags name, or `None` if none of them do.
@@ -863,7 +1095,10 @@ fn tag_filing_target(
 /// The clauses, and what each is for:
 /// - `pinned = 0` — an explicit Pin silences suggestions outright (ADR-0024).
 /// - the `'ai'`-scoped sparse count — "has the AI already had a go at this?", **not**
-///   "does this have enough tags?". See the long note at the call site.
+///   "does this have enough tags?". See the long note at the call site. v0.31.26: Sync's
+///   pass also skips an Object the model was already asked about in this version of its
+///   text; that clause is in Sync's tail (`TAG_SKIP_SEEN`), so the binders here stay at
+///   three values.
 /// - `mobile_draft` bypasses that count entirely: its draft tags are about to be
 ///   replaced, so counting them would exclude the very Objects the pass exists for.
 /// - the `suggest_tags` pair — global switch AND the Collection's own opt-out, with an
@@ -928,11 +1163,28 @@ const TAG_SKIP_QUEUED_RETAG: &str = " AND NOT EXISTS (SELECT 1 FROM sync_jobs rj
      WHERE rj.object_id = o.id AND rj.job_type = 'suggest_tags' \
      AND rj.status IN ('pending', 'running'))";
 
+/// v0.31.26 (ADR-0052): Sync asks the model about an Object once per version of its text.
+/// `ai_tags_seen_hash` is the `embedded_hash` the pass last asked about (`apply_tag_picks`
+/// writes it whenever the model answered); an edit re-embeds the Object, which changes
+/// `embedded_hash`, so it is asked again. Before, an Object with fewer than 2 AI tags was
+/// asked on every Sync: the same newest 40, about 5½ minutes, the older ones never
+/// reached, and each re-ask could change a tag a Rebuild had just chosen (2026-10-04: a
+/// Sync re-tagged 14 Objects a re-tag run had just finished).
+///
+/// It belongs to the sparse branch of `TAG_CANDIDATE_FROM_WHERE` (a phone draft always
+/// qualifies), but sits here, in the Sync tail, so re-tag jobs (`TagScope::Objects`) and
+/// `retag::retag_scope_ids` ignore it without a fourth bound value: with the draft
+/// repeated, `(draft OR sparse) AND (draft OR unseen)` is `draft OR (sparse AND unseen)`.
+/// In the SQL, not after the query, so an Object already asked doesn't take a capped slot.
+const TAG_SKIP_SEEN: &str = " AND (o.ai_enriched_by = 'mobile_draft' \
+     OR o.ai_tags_seen_hash IS NULL OR o.ai_tags_seen_hash IS NOT o.embedded_hash)";
+
 /// v0.31.18: which Objects one tag pass may look at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TagScope<'a> {
     /// An ordinary Sync: at most `MAX_TAG_OBJECTS_PER_SYNC`, drafts first, then newest,
-    /// minus any Object with a re-tag job waiting (v0.31.23).
+    /// minus any Object with a re-tag job waiting (v0.31.23) and any the model was already
+    /// asked about in this version of its text (v0.31.26, `TAG_SKIP_SEEN`).
     Sync,
     /// v0.31.23: re-tag jobs (`sync::retag`). Exactly these Objects, if they are still
     /// candidates; their AI tags don't count against them (the sparse count is bound to
@@ -957,7 +1209,7 @@ impl TagScope<'_> {
 pub(crate) fn tag_candidate_tail(scope: TagScope<'_>) -> (String, Option<Box<dyn rusqlite::ToSql>>) {
     match scope {
         TagScope::Sync => (
-            format!("{TAG_SKIP_QUEUED_RETAG}{TAG_CANDIDATE_ORDER_LIMIT}"),
+            format!("{TAG_SKIP_SEEN}{TAG_SKIP_QUEUED_RETAG}{TAG_CANDIDATE_ORDER_LIMIT}"),
             Some(Box::new(config::MAX_TAG_OBJECTS_PER_SYNC as i64)),
         ),
         TagScope::Objects(ids) => (
@@ -1070,7 +1322,8 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
               JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source = 'user'), \
              (SELECT COUNT(*) FROM object_tags ot WHERE ot.object_id = o.id AND ot.source = 'ai'), \
              (SELECT group_concat(t.name, char(31)) FROM object_tags ot \
-              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source <> 'ai') \
+              JOIN tags t ON t.id = ot.tag_id WHERE ot.object_id = o.id AND ot.source <> 'ai'), \
+             o.embedded_hash \
              {TAG_CANDIDATE_FROM_WHERE}"
         );
         // 2026-08-10: the sparse count is `source = 'ai'` only, not every row.
@@ -1123,15 +1376,19 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
                 let user_tags: Option<String> = r.get(7)?;
                 let ai_tags: i64 = r.get(8)?;
                 let kept_tags: Option<String> = r.get(9)?;
+                let embedded_hash: Option<String> = r.get(10)?;
                 Ok((
                     (id, format!("{title}\n{body}"), vec_json, ai_enriched_by, collection_id),
-                    (all_tags, user_tags, ai_tags, kept_tags),
+                    (all_tags, user_tags, ai_tags, kept_tags, embedded_hash),
                 ))
             })
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
             .filter_map(
-                |((id, text, vj, ai_enriched_by, collection_id), (all_tags, user_tags, ai_tags, kept_tags))| {
+                |(
+                    (id, text, vj, ai_enriched_by, collection_id),
+                    (all_tags, user_tags, ai_tags, kept_tags, embedded_hash),
+                )| {
                     let mut v: Vec<f32> = serde_json::from_str(&vj).ok()?;
                     normalize(&mut v);
                     let mobile_draft = ai_enriched_by.as_deref() == Some("mobile_draft");
@@ -1146,6 +1403,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
                         kept_tags: split_tag_list(kept_tags.as_deref()),
                         ai_tags: if mobile_draft || retag { 0 } else { usize::try_from(ai_tags).unwrap_or(0) },
                         retag,
+                        embedded_hash,
                     })
                 },
             )
@@ -1275,12 +1533,23 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             .and_then(|a| a.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
+        // v0.31.26 (2C): a "new" name the vocabulary already has is an existing pick.
+        let (renamed, new_names) = split_new_names(&scored, &new_out);
+        let mut picks = existing_out;
+        picks.extend(renamed);
+        // v0.31.26 (3A, 3B): a pick whose name is a word in the note is judged on the note
+        // without that word. Only those picks' masked texts are embedded, in one batch,
+        // with the embedder that sits beside the generative model (`make_room_for` leaves
+        // it loaded). If that fails they fall back to the short-note rule.
+        let (checks, masked_texts) = word_match_checks(&scored, &picks, &cand.text);
+        let masked_vecs = embed_documents(app, &masked_texts).await;
+        let gates = word_match_gates(&checks, &masked_texts, masked_vecs.as_deref(), &tags);
         // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
-        let gated = gate_existing_picks(&scored, &existing_out);
+        let gated = gate_existing_picks(&scored, &picks, &gates);
 
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        if apply_tag_picks(conn, cand, &gated, &new_out, &mut tags) > 0 {
+        if apply_tag_picks(conn, cand, &gated, &new_names, &mut tags) > 0 {
             tagged += 1;
         }
     }
@@ -1292,8 +1561,11 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
 }
 
 /// Write one candidate's tags from the model's answer: `gated` are its `existing` picks
-/// that passed `gate_existing_picks`, `new_out` its invented ones. Returns how many tags
-/// were applied. Pure over the connection, so the replace rules have tests.
+/// that passed `gate_existing_picks`, `new_out` its invented ones (v0.31.26: those the
+/// vocabulary didn't already have, `split_new_names`). Returns how many tags were
+/// applied. Pure over the connection, so the replace rules have tests. Called only once
+/// the model has answered, which is what makes it the place that records the answer
+/// (`ai_tags_seen_hash`, v0.31.26).
 ///
 /// v0.12 D5: a phone draft's tags are **replaced**, not merged: its every
 /// `source <> 'user'` row goes first. v0.31.23: a re-tag job's (`cand.retag`) `'ai'` rows
@@ -1338,7 +1610,6 @@ fn apply_tag_picks(
         );
     }
 
-    let mut applied = 0usize;
     // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
     // applications. Now that user tags no longer exclude an Object, counting only
     // what this pass adds would let someone who tagged a note four times by hand be
@@ -1347,34 +1618,51 @@ fn apply_tag_picks(
     // outcome: the Object is full, and full is not the same as frozen — it becomes
     // a candidate again the moment a tag is removed.
     let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
-    for name in gated.iter().take(budget) {
+    // v0.15 Part C tightened the invention bar from 2 to 1; v0.31.26 (ADR-0052) allows 2
+    // again, only when fewer than two existing picks fit (`SUGGEST_TAGS_SCHEMA`'s
+    // `new.maxItems`, mirrored here by `MAX_NEW_TAGS` in case a model ignores the schema).
+    let new_names: Vec<String> = {
+        let mut names: Vec<String> = Vec::new();
+        for raw in new_out {
+            let name = normalize_tag(raw);
+            if !name.is_empty() && !names.contains(&name) && names.len() < config::MAX_NEW_TAGS {
+                names.push(name);
+            }
+        }
+        names
+    };
+    // v0.31.26: existing picks no longer fill every place first; one is kept for a new
+    // tag (`split_tag_budget`). Both counts are of tags actually written, so a pick
+    // `insert_ai_tag` suppresses (an opt-out, or already on the Object) doesn't use one.
+    let (existing_take, new_take) = split_tag_budget(gated.len(), new_names.len(), budget);
+    let mut applied_existing = 0usize;
+    for name in gated {
+        if applied_existing >= existing_take {
+            break;
+        }
         // Verified against the tags table, D7 second defense; v0.31.18 compares
         // `normalize_tag` forms, so a differently spelled twin can't be minted.
         if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == normalize_tag(name)) {
             // v0.14 D7: AI-sourced provenance.
             if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                applied += 1;
+                applied_existing += 1;
             }
         }
     }
-    // v0.15 Part C: the invention bar tightened from 2 to 1 (SUGGEST_TAGS_SCHEMA's
-    // `new.maxItems`) — this application-side cap mirrors it as defense-in-depth
-    // in case a model ignores the schema constraint.
-    for raw in new_out.iter().take(1) {
-        if applied >= budget {
+    let mut applied_new = 0usize;
+    for name in new_names {
+        if applied_new >= new_take {
             break;
-        }
-        let name = normalize_tag(raw);
-        if name.is_empty() {
-            continue;
         }
         // Near-duplicate guard: the same tag however it's spelled ⇒ reuse it.
         // v0.31.18: `normalize_tag` on both sides (was case only), so "app ideas"
         // can't land beside an existing `app-ideas`. A new tag has no embedding yet,
-        // so the margin gate can't judge it; it is at most one, and gated next pass.
+        // so the margin gate can't judge it; it is gated next pass. v0.31.26: a name an
+        // *embedded* tag already has never gets here (`split_new_names` gates it as an
+        // existing pick); what's left is a tag minted earlier in this same pass.
         if let Some((tid, _, _)) = tags.iter().find(|(_, n, _)| normalize_tag(n) == name) {
             if insert_ai_tag(conn, &cand.id, tid).unwrap_or(false) {
-                applied += 1;
+                applied_new += 1;
             }
             continue;
         }
@@ -1384,11 +1672,12 @@ fn apply_tag_picks(
             .is_ok()
         {
             if insert_ai_tag(conn, &cand.id, &tid).unwrap_or(false) {
-                applied += 1;
+                applied_new += 1;
             }
             tags.push((tid, name, None)); // embedded on the next pass
         }
     }
+    let applied = applied_existing + applied_new;
 
     if !unlinked.is_empty() {
         let _ = sweep_orphaned_tags(conn, &unlinked);
@@ -1409,6 +1698,15 @@ fn apply_tag_picks(
             params![cand.id],
         );
     }
+    // v0.31.26 (ADR-0052): the model has answered for this version of the Object's text,
+    // whatever it picked, so Sync leaves it alone until an edit changes `embedded_hash`
+    // (`TAG_SKIP_SEEN`). Only ever written here: a model error never reaches this
+    // function, so a failed ask is asked again. The hash is the one the candidate query
+    // read, not the current one. Desktop-only bookkeeping: no clock is bumped.
+    let _ = conn.execute(
+        "UPDATE objects SET ai_tags_seen_hash = ?1 WHERE id = ?2",
+        params![cand.embedded_hash, cand.id],
+    );
     applied
 }
 
@@ -1431,6 +1729,31 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
         }
     }
     Ok(removed)
+}
+
+/// v0.31.26 (ADR-0052): embed `texts` the way an Object's text is embedded
+/// (`TextEmbedder::embed`, the document prefix), normalised like every vector the tag pass
+/// compares. `None` if the embedder is missing or fails, or answers short; the caller
+/// then keeps the short-note rule rather than failing the pass.
+async fn embed_documents(app: &AppHandle, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+    if texts.is_empty() {
+        return Some(Vec::new());
+    }
+    if !crate::jobs::ensure_embedder(app).await {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let mut vectors = {
+        let g = state.embedder.lock().await;
+        g.as_ref()?.embed(texts).await.ok()?
+    };
+    if vectors.len() != texts.len() {
+        return None;
+    }
+    for v in &mut vectors {
+        normalize(v);
+    }
+    Some(vectors)
 }
 
 /// Ensure every tag has a text-space embedding (D7). Mutates `tags` in place.
@@ -2682,6 +3005,7 @@ mod tests {
             kept_tags: vec!["mine".into()],
             ai_tags: 0,
             retag: false,
+            embedded_hash: None,
         };
         assert_eq!(draft.surviving_tags(), ["mine".to_string()]);
 
@@ -2739,17 +3063,18 @@ mod tests {
     }
 
     /// v0.31.18: a pick must fit this Object clearly better than its average tag. The
-    /// mean over the vocabulary below is 0.50, so the margin of 0.08 needs 0.58.
+    /// mean over the vocabulary below is 0.50, so the margin (0.10 since v0.31.26, was
+    /// 0.08) needs 0.60.
     #[test]
     fn v0_31_18_a_picked_tag_must_fit_better_than_the_objects_average() {
         let scored: Vec<(&str, f32)> =
-            vec![("formula-1", 0.70), ("app-ideas", 0.59), ("hub-tag", 0.55), ("piano", 0.30), ("cooking", 0.36)];
+            vec![("formula-1", 0.70), ("app-ideas", 0.61), ("hub-tag", 0.55), ("piano", 0.30), ("cooking", 0.34)];
         let picks: Vec<String> = ["formula-1", "hub-tag", "app-ideas", "piano", "not-a-tag"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         assert_eq!(
-            gate_existing_picks(&scored, &picks),
+            gate_existing_picks(&scored, &picks, &HashMap::new()),
             vec!["formula-1".to_string(), "app-ideas".to_string()],
             "0.55 is above the raw floor but only 0.05 over the mean; an unknown name never lands",
         );
@@ -2760,12 +3085,13 @@ mod tests {
     #[test]
     fn v0_31_18_a_pick_matches_its_tag_however_it_is_spelled() {
         let scored: Vec<(&str, f32)> = vec![("app-ideas", 0.80), ("cooking", 0.30), ("piano", 0.30)];
-        let spelled = |p: &str| gate_existing_picks(&scored, &[p.to_string()]);
+        let none = HashMap::new();
+        let spelled = |p: &str| gate_existing_picks(&scored, &[p.to_string()], &none);
         assert_eq!(spelled("App Ideas"), vec!["app-ideas".to_string()], "a space for the hyphen");
         assert_eq!(spelled("app_ideas"), vec!["app-ideas".to_string()], "an underscore for the hyphen");
         let picks: Vec<String> = vec!["App Ideas".into(), "app-ideas".into()];
-        assert_eq!(gate_existing_picks(&scored, &picks), vec!["app-ideas".to_string()], "applied once");
-        assert!(gate_existing_picks(&[], &picks).is_empty(), "no embedded vocabulary, nothing to judge by");
+        assert_eq!(gate_existing_picks(&scored, &picks, &none), vec!["app-ideas".to_string()], "applied once");
+        assert!(gate_existing_picks(&[], &picks, &none).is_empty(), "no embedded vocabulary, nothing to judge by");
     }
 
     /// v0.31.18: a Collection's hint is the tags people chose, never the AI's own, and
@@ -3000,5 +3326,294 @@ mod tests {
             split_tag_list(Some("f1\u{1f}reading, writing")),
             ["f1".to_string(), "reading, writing".to_string()]
         );
+    }
+
+    // --- v0.31.26 (ADR-0052): asked once, room for the exact tag, a word isn't proof ---
+
+    /// The candidate query exactly as one tag pass runs it for `scope` (filed Objects
+    /// allowed, previews on).
+    fn scope_ids(conn: &Connection, scope: TagScope<'_>) -> Vec<String> {
+        let (tail, value) = tag_candidate_tail(scope);
+        let sql = format!("SELECT o.id {TAG_CANDIDATE_FROM_WHERE}{tail}");
+        let mut bind: Vec<Box<dyn rusqlite::ToSql>> =
+            vec![Box::new(scope.sparse_threshold()), Box::new(1i64), Box::new(1i64)];
+        bind.extend(value);
+        let refs: Vec<&dyn rusqlite::ToSql> = bind.iter().map(|b| b.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let out = stmt.query_map(refs.as_slice(), |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect();
+        out
+    }
+
+    fn set_hashes(conn: &Connection, id: &str, embedded: Option<&str>, seen: Option<&str>) {
+        conn.execute(
+            "UPDATE objects SET embedded_hash = ?1, ai_tags_seen_hash = ?2 WHERE id = ?3",
+            params![embedded, seen, id],
+        )
+        .unwrap();
+    }
+
+    fn seen_hash(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row("SELECT ai_tags_seen_hash FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// A candidate for `apply_tag_picks` on an ordinary Sync, carrying the hash the
+    /// candidate query read.
+    fn sync_candidate(id: &str, embedded_hash: Option<&str>) -> TagCandidate {
+        TagCandidate {
+            id: id.to_string(),
+            text: String::new(),
+            vec: vec![],
+            mobile_draft: false,
+            collection_id: None,
+            all_tags: vec![],
+            user_tags: vec![],
+            kept_tags: vec![],
+            ai_tags: 0,
+            retag: false,
+            embedded_hash: embedded_hash.map(str::to_string),
+        }
+    }
+
+    fn vocab_of(conn: &Connection) -> Vec<TagRow> {
+        let mut stmt = conn.prepare("SELECT id, name FROM tags").unwrap();
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, None))).unwrap().map(|r| r.unwrap()).collect();
+        rows
+    }
+
+    fn ai_tag_names(conn: &Connection, id: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT t.name FROM object_tags ot JOIN tags t ON t.id = ot.tag_id \
+                 WHERE ot.object_id = ?1 AND ot.source = 'ai' ORDER BY t.name",
+            )
+            .unwrap();
+        let out = stmt.query_map([id], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect();
+        out
+    }
+
+    /// 1A: Sync asks about an Object once per version of its text. Asked (the seen hash
+    /// equals `embedded_hash`) ⇒ skipped; an edit re-embeds it ⇒ asked again. Never asked
+    /// (NULL, every Object after the upgrade) ⇒ a candidate. A phone draft always
+    /// qualifies, and a re-tag (its job's pass, and the scope that queues the jobs) ignores
+    /// the column.
+    #[test]
+    fn v0_31_26_sync_skips_an_object_already_asked_until_it_changes() {
+        let v = TestVault::new();
+        let asked = tagged_object(&v, "Asked", &[]);
+        let fresh = tagged_object(&v, "Never asked", &[]);
+        let draft = tagged_object(&v, "Phone draft", &[]);
+        set_hashes(&v.conn, &asked, Some("h1"), Some("h1"));
+        set_hashes(&v.conn, &fresh, Some("h1"), None);
+        set_hashes(&v.conn, &draft, Some("h1"), Some("h1"));
+        v.conn.execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&draft]).unwrap();
+
+        let sync = scope_ids(&v.conn, TagScope::Sync);
+        assert!(!sync.contains(&asked), "asked about this version: Sync leaves it alone");
+        assert!(sync.contains(&fresh), "never asked: a candidate");
+        assert!(sync.contains(&draft), "a phone draft always qualifies");
+
+        let just_asked = [asked.clone()];
+        assert_eq!(scope_ids(&v.conn, TagScope::Objects(&just_asked)), vec![asked.clone()], "a re-tag job ignores it");
+        let everything = retag::retag_scope_ids(&v.conn, &retag::RetagScope::Everything, true, true, 0).unwrap();
+        assert!(everything.contains(&asked), "…and so does the scope that queues the jobs");
+
+        set_hashes(&v.conn, &asked, Some("h2"), Some("h1"));
+        assert!(scope_ids(&v.conn, TagScope::Sync).contains(&asked), "edited and re-embedded: asked again");
+    }
+
+    /// 1A: `apply_tag_picks` (reached only once the model has answered) records the hash
+    /// the candidate query read, whatever the model picked, none included. A model error
+    /// never reaches it: in the pass, both error arms leave before the call, and nothing
+    /// else writes the column.
+    #[test]
+    fn v0_31_26_the_seen_hash_is_written_only_once_the_model_answered() {
+        let v = TestVault::new();
+        let a = tagged_object(&v, "A", &[]);
+        set_hashes(&v.conn, &a, Some("h1"), None);
+        let mut vocab = vocab_of(&v.conn);
+        assert_eq!(apply_tag_picks(&v.conn, &sync_candidate(&a, Some("h1")), &[], &[], &mut vocab), 0);
+        assert_eq!(seen_hash(&v.conn, &a).as_deref(), Some("h1"), "no picks is an answer too");
+        assert!(!scope_ids(&v.conn, TagScope::Sync).contains(&a), "the next Sync leaves it alone");
+
+        // Edited and re-embedded while the model was reading the old text: the hash the
+        // query read is written, so the new text is still asked about.
+        let b = tagged_object(&v, "B", &[]);
+        set_hashes(&v.conn, &b, Some("h2"), None);
+        apply_tag_picks(&v.conn, &sync_candidate(&b, Some("h1")), &[], &[], &mut vocab);
+        assert_eq!(seen_hash(&v.conn, &b).as_deref(), Some("h1"));
+        assert!(scope_ids(&v.conn, TagScope::Sync).contains(&b));
+
+        let src = include_str!("mod.rs");
+        let code = src.split("mod tests {").next().unwrap();
+        let writes: Vec<usize> = code.match_indices("SET ai_tags_seen_hash").map(|(i, _)| i).collect();
+        let apply = code.find("fn apply_tag_picks(").unwrap();
+        let after_apply = apply + code[apply..].find("\n}").unwrap();
+        assert_eq!(writes.len(), 1, "one place writes the column");
+        assert!(writes[0] > apply && writes[0] < after_apply, "…and it is apply_tag_picks");
+        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
+        let call = pass.find("apply_tag_picks(").unwrap();
+        for arm in ["Err(e) if retag => return Err(", "Err(_) => continue"] {
+            assert!(pass.find(arm).is_some_and(|i| i < call), "a model error ({arm}) leaves before the write");
+        }
+    }
+
+    /// 2C: the three places are shared. One is kept for a new tag, two when fewer than two
+    /// existing picks passed the gate; existing picks get the rest.
+    #[test]
+    fn v0_31_26_split_tag_budget_keeps_a_place_for_a_new_tag() {
+        assert_eq!(split_tag_budget(3, 1, 3), (2, 1), "3 good existing + 1 new: 2 + 1");
+        assert_eq!(split_tag_budget(1, 2, 3), (1, 2), "1 existing + 2 new: 1 + 2");
+        assert_eq!(split_tag_budget(0, 2, 3), (0, 2), "none + 2 new: 2");
+        assert_eq!(split_tag_budget(2, 2, 3), (2, 1), "two existing fit: one new place only");
+        assert_eq!(split_tag_budget(3, 0, 3), (3, 0), "no new name: existing take every place");
+        assert_eq!(split_tag_budget(2, 1, 2), (1, 1), "a budget of 2 still keeps one for the new tag");
+        assert_eq!(split_tag_budget(1, 2, 1), (0, 1), "one place left: the new tag");
+        assert_eq!(split_tag_budget(3, 1, 0), (0, 0), "full is full");
+    }
+
+    /// 2C: `apply_tag_picks` applies that split: an Object with room for three gets the
+    /// model's new tag even when three existing picks passed, and two new ones when only
+    /// one did.
+    #[test]
+    fn v0_31_26_apply_tag_picks_keeps_a_place_for_the_new_tag() {
+        let v = TestVault::new();
+        let a = tagged_object(&v, "Recipe A", &[]);
+        let b = tagged_object(&v, "Recipe B", &[]);
+        tagged_object(&v, "Other", &[("cooking", "user"), ("notes", "user"), ("ideas", "user")]);
+        let mut vocab = vocab_of(&v.conn);
+        let three: Vec<String> = ["cooking", "notes", "ideas"].iter().map(|s| s.to_string()).collect();
+        let applied = apply_tag_picks(&v.conn, &sync_candidate(&a, None), &three, &["sourdough".into()], &mut vocab);
+        assert_eq!(applied, 3);
+        assert_eq!(ai_tag_names(&v.conn, &a), vec!["cooking", "notes", "sourdough"]);
+
+        let one = vec!["cooking".to_string()];
+        let new = vec!["bread".to_string(), "Baking".to_string(), "third".to_string()];
+        apply_tag_picks(&v.conn, &sync_candidate(&b, None), &one, &new, &mut vocab);
+        assert_eq!(ai_tag_names(&v.conn, &b), vec!["baking", "bread", "cooking"], "1 existing + 2 new");
+    }
+
+    /// 2C: a "new" name the vocabulary already has is an existing pick and goes through
+    /// the gate; it used to be reused ungated. The really new ones are normalised, once
+    /// each, two at most.
+    #[test]
+    fn v0_31_26_a_new_name_the_vocabulary_has_is_gated() {
+        // Mean 0.50: `app-ideas` is 0.02 over it, far under the margin.
+        let scored: Vec<(&str, f32)> = vec![("formula-1", 0.80), ("app-ideas", 0.52), ("piano", 0.18)];
+        let new_out: Vec<String> =
+            ["App Ideas", "Sourdough", "sourdough", "  ", "Bread Baking", "third"].iter().map(|s| s.to_string()).collect();
+        let (renamed, new) = split_new_names(&scored, &new_out);
+        assert_eq!(renamed, vec!["App Ideas".to_string()], "a vocabulary tag offered as new");
+        assert_eq!(new, vec!["sourdough".to_string(), "bread-baking".to_string()]);
+        assert!(gate_existing_picks(&scored, &renamed, &HashMap::new()).is_empty(), "…is gated, and fails");
+        let (fits, _) = split_new_names(&scored, &["Formula 1".to_string()]);
+        assert_eq!(gate_existing_picks(&scored, &fits, &HashMap::new()), vec!["formula-1".to_string()]);
+    }
+
+    /// 3A: a word match needs every word of 3+ characters of the tag's name as a whole
+    /// word in the text, in any case. Short words don't count; a name with none never
+    /// matches; a word inside a longer one is not a match.
+    #[test]
+    fn v0_31_26_a_word_match_is_whole_words_in_any_case() {
+        assert_eq!(tag_match_words("v0315chk keep"), vec!["v0315chk", "keep"]);
+        assert_eq!(tag_match_words("Rust by Hand"), vec!["rust", "hand"], "`by` is too short to count");
+        assert!(tag_match_words("f1").is_empty());
+
+        assert_eq!(word_match("v0315chk keep", "V0315CHK: Keep this"), WordMatch::Short, "any case");
+        assert_eq!(word_match("v0315chk-keep", "the v0315chk keeper"), WordMatch::No, "`keeper` is not `keep`");
+        assert_eq!(word_match("v0315chk-keep", "keep going"), WordMatch::No, "every word, not one");
+        assert_eq!(word_match("rust-by-hand", "Rust, written by hand"), WordMatch::Short, "`by` needn't appear");
+        assert_eq!(word_match("f1", "f1 race notes"), WordMatch::No, "nothing long enough to match");
+    }
+
+    /// 3A: masking takes out every whole-word occurrence of the tag's words, in any case,
+    /// keeps everything else, and counts what is left; at `TAG_MASK_MIN_WORDS` or more
+    /// the pick is judged on that text.
+    #[test]
+    fn v0_31_26_masking_takes_out_the_tags_words_and_counts_the_rest() {
+        let words = vec!["v0315chk".to_string(), "keep".to_string()];
+        let (masked, left) = mask_words("v0315chk KEEP: keeper notes, keep", &words);
+        assert_eq!(masked, " : keeper notes, ");
+        assert_eq!(left, 2);
+
+        let long = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let WordMatch::Masked(text) = word_match("v0315chk keep", long) else {
+            panic!("a note with 10 other words is masked");
+        };
+        assert_eq!(text, " \nSourdough starter feeding times, hydration levels and the weekend bake");
+        assert_eq!(config::TAG_MASK_MIN_WORDS, 8);
+        let seven = "v0315chk keep one two three four five six seven";
+        assert_eq!(word_match("v0315chk keep", seven), WordMatch::Short, "seven words left is too few");
+        let eight = "v0315chk keep one two three four five six seven eight";
+        assert!(matches!(word_match("v0315chk keep", eight), WordMatch::Masked(_)), "eight is enough");
+    }
+
+    /// 3A: a word-match pick on a normal note is judged on the masked text's vector — its
+    /// similarity there minus that vector's mean over the whole vocabulary — however high
+    /// the name lifted it on the Object's own vector. Picks that aren't word matches keep
+    /// the ordinary gate.
+    #[test]
+    fn v0_31_26_a_word_match_is_judged_on_the_note_without_its_words() {
+        let unit = |i: usize| -> Vec<f32> {
+            let mut v = vec![0.0f32; 3];
+            v[i] = 1.0;
+            v
+        };
+        let vocab: Vec<TagRow> = vec![
+            ("t0".into(), "v0315chk keep".into(), Some(unit(0))),
+            ("t1".into(), "baking".into(), Some(unit(1))),
+            ("t2".into(), "piano".into(), Some(unit(2))),
+        ];
+        // On the Object's own vector the name lifts `v0315chk keep` far over the margin.
+        // Mean 0.50: the name's 0.20 and `baking`'s 0.15 both clear the margin there.
+        let scored: Vec<(&str, f32)> = vec![("v0315chk keep", 0.70), ("baking", 0.65), ("piano", 0.15)];
+        let text = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let picks: Vec<String> = vec!["v0315chk-keep".into(), "baking".into()];
+        let (checks, texts) = word_match_checks(&scored, &picks, text);
+        assert_eq!(checks.len(), 1, "only `v0315chk keep` is a word match: {checks:?}");
+        assert_eq!(texts.len(), 1);
+
+        // Without its words the note is about baking.
+        let gates = word_match_gates(&checks, &texts, Some(&[unit(1)]), &vocab);
+        let PickGate::Masked(m) = gates["v0315chk-keep"] else { panic!("{gates:?}") };
+        assert!((m - (0.0 - 1.0 / 3.0)).abs() < 1e-6, "similarity 0 minus the mean 1/3: {m}");
+        assert_eq!(gate_existing_picks(&scored, &picks, &gates), vec!["baking".to_string()]);
+
+        // A note that is about the Collection keeps it.
+        let gates = word_match_gates(&checks, &texts, Some(&[unit(0)]), &vocab);
+        assert_eq!(
+            gate_existing_picks(&scored, &picks, &gates),
+            vec!["v0315chk keep".to_string(), "baking".to_string()]
+        );
+        assert!(clears_gate(0.0, PickGate::Masked(0.11)) && !clears_gate(0.9, PickGate::Masked(0.09)));
+        assert!(clears_gate(0.11, PickGate::Plain) && !clears_gate(0.09, PickGate::Plain));
+    }
+
+    /// 3B: on a note too short to mask, a word-match pick needs the margin plus
+    /// `TAG_LITERAL_EXTRA_MARGIN`; so does a masked one whose text could not be embedded,
+    /// rather than the pass failing.
+    #[test]
+    fn v0_31_26_a_short_note_needs_the_extra_margin() {
+        assert_eq!(config::TAG_LITERAL_EXTRA_MARGIN, 0.04);
+        assert!(!clears_gate(0.13, PickGate::Literal), "0.13 clears 0.10 but not 0.14");
+        assert!(clears_gate(0.15, PickGate::Literal));
+
+        // Mean 0.40: `v0315chk keep` is 0.12 over it, which a plain pick would clear.
+        let scored: Vec<(&str, f32)> = vec![("v0315chk keep", 0.52), ("baking", 0.40), ("piano", 0.28)];
+        let picks = vec!["v0315chk keep".to_string()];
+        let (checks, texts) = word_match_checks(&scored, &picks, "v0315chk keep: test note");
+        assert_eq!(checks, vec![("v0315chk-keep".to_string(), WordMatch::Short)]);
+        assert!(texts.is_empty(), "nothing to embed for a short note");
+        let gates = word_match_gates(&checks, &texts, Some(&[]), &[]);
+        assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
+        assert!(gate_existing_picks(&scored, &picks, &gates).is_empty(), "0.12 is under 0.14");
+        assert_eq!(gate_existing_picks(&scored, &picks, &HashMap::new()).len(), 1, "as a plain pick it passed");
+
+        // The embedder failed for a long note: the same rule, and no error.
+        let long = "v0315chk keep\nSourdough starter feeding times, hydration levels and the weekend bake";
+        let (checks, texts) = word_match_checks(&scored, &picks, long);
+        assert_eq!(texts.len(), 1);
+        let gates = word_match_gates(&checks, &texts, None, &[]);
+        assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
     }
 }

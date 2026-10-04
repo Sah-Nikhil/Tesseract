@@ -127,10 +127,21 @@ success while doing nothing. The rules below are the ones that have already caus
   shortlist floor), on purpose: the documents' mean doesn't describe tag names. **The pick
   gate is centred on the Object instead** (v0.31.18, `gate_existing_picks`): a tag applies only
   if its similarity minus the Object's mean over the whole vocabulary reaches
-  `TAG_OBJECT_MARGIN` (0.08), which separated related from unrelated far better (AUC 0.85 vs
-  0.76). Every `existing` pick goes through it, wherever the model got the name, and names
-  are compared with `normalize_tag`. At most `MAX_AI_TAGS_PER_OBJECT` (3) AI tags; a
-  Collection's hint counts only non-AI tags (`collection_tag_context`).
+  `TAG_OBJECT_MARGIN` (0.10 since v0.31.26, was 0.08), which separated related from unrelated
+  far better (AUC 0.85 vs 0.76). Every `existing` pick goes through it, wherever the model got
+  the name, and names are compared with `normalize_tag`; since v0.31.26 so does a "new" name
+  an embedded tag already has (`split_new_names`). At most `MAX_AI_TAGS_PER_OBJECT` (3) AI
+  tags, shared by `split_tag_budget`: one place kept for a new tag, two when fewer than two
+  existing picks passed. A Collection's hint counts only non-AI tags (`collection_tag_context`).
+- **A tag whose name is a word in the note is judged without that word** (v0.31.26,
+  ADR-0052, `word_match`): its text is re-embedded with the words removed and the margin is
+  taken on that vector; a short note (under `TAG_MASK_MIN_WORDS` words left) or a failed
+  embedding needs `TAG_LITERAL_EXTRA_MARGIN` more instead. Never fail the pass over it.
+- **Sync asks the model once per version of an Object's text** (v0.31.26,
+  `objects.ai_tags_seen_hash`, `TAG_SKIP_SEEN` in Sync's tail): `apply_tag_picks` writes the
+  hash the candidate query read whenever the model answered, never on an error. Re-tag jobs
+  ignore it. Writing it anywhere else, or before the model answers, makes Sync skip Objects
+  it never asked about.
 - The tag shortlist is capped at a third of the tag list (`tag_shortlist_len`) and may be
   empty.
 - Fixing the tag pass doesn't repair tags it already wrote. "Rebuild AI tags" does (v0.31.23:
@@ -140,7 +151,8 @@ success while doing nothing. The rules below are the ones that have already caus
   title, page title, page description or comment) is not a candidate (v0.31.1, v0.31.3), nor
   is one whose link preview is still pending or running while previews are on (v0.31.3; the
   third bound flag). Exclude in that SQL, not after the query, or the excluded rows keep
-  filling the per-Sync cap. Every binder of that string binds three values, in order.
+  filling the per-Sync cap. Every binder of that string binds three values, in order;
+  Sync-only clauses (`TAG_SKIP_QUEUED_RETAG`, `TAG_SKIP_SEEN`) go in `tag_candidate_tail`.
 - **A bookmark's extras share `object_ext_bookmark`** (v0.31.3): the user's `comment` and the
   page's `page_description`. The row lives while either is set; "has a comment" is
   `comment IS NOT NULL`, never "the row exists". A comment change re-embeds the bookmark.

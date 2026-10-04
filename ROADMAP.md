@@ -5675,3 +5675,35 @@ passing.
 
 **Tests: 4 new** (cargo) plus 1 Playwright spec, each proven red by breaking the code it covers.
 **Suite: 1479** (570 cargo / 337 bun / 572 jest), all passing.
+
+## v0.31.26 — AI tags: asked once, room for the exact tag, a word isn't proof (2026-10-04, desktop)
+
+**Built; test desktop check pending.** Plan: `docs/plans/v0.31.26-ai-tags-asked-once.md`, decided
+by the user 2026-10-04 ("1A, 2C, 3A mixed with 3B"); ADR-0052. Follows the 2026-10-03 tag test
+(17% of AI tags unrelated, target under 10%) and the 2026-10-04 re-tag run (a Sync re-tagged 14
+Objects the run had just finished). One desktop migration (0021); no API change, the phone is
+unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
+
+- [x] **Asked once per version of the note** (1A): `objects.ai_tags_seen_hash` (migration 0021,
+      nullable, no backfill) holds the `embedded_hash` the tag pass last asked the model about,
+      written by `apply_tag_picks` whenever the model answered (none picked included), never on
+      a model error. Sync's pass skips an Object while the two are equal (`TAG_SKIP_SEEN`, in
+      Sync's tail; a phone draft always qualifies); an edit re-embeds it and it is asked again.
+      Re-tag jobs ignore the column and write it.
+- [x] **A higher bar for existing tags** (2C): `TAG_OBJECT_MARGIN` 0.08 → 0.10, and a "new" name
+      an embedded tag already has is an existing pick, gated like the rest (`split_new_names`).
+- [x] **Room for the exact tag** (2C): `split_tag_budget` keeps one of the three places for a
+      new tag, two when fewer than two existing picks passed; the schema's `new.maxItems` 1 → 2
+      and the prompt says "at most 1 new tag, or 2 when none of the existing tags fit" (v4).
+- [x] **A word in the note isn't proof** (3A, 3B): a pick whose name's words (3+ characters) all
+      appear as whole words in the note is judged on the note re-embedded without them
+      (`word_match`, `word_match_gates`); with fewer than 8 words left, or if that embedding
+      fails, it needs the margin + 0.04 instead (`TAG_MASK_MIN_WORDS`,
+      `TAG_LITERAL_EXTRA_MARGIN`).
+- [ ] **Checked** on the test desktop (the tag test, plan exit criteria). 2026-10-04: partly.
+      Asked-once works (a second Sync 3.5 s, 0 tagged, was 53 s). Real notes 23% → 12%
+      unrelated (target under 10%), related kept 10 of 16 plus 7 new; 110 new tag names, 40 junk.
+      Two open issues for the user: `KNOWN_ISSUES.md` § "2026-10-04 tag test".
+
+**Tests: 11 new** (cargo; one replaces v0.15's "new.maxItems is 1"), each proven red by breaking
+the code it covers. **Suite: 1489** (580 cargo / 337 bun / 572 jest), all passing.

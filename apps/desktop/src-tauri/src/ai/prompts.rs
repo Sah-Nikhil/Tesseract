@@ -56,6 +56,13 @@ pub const TITLE_SUMMARY_SCHEMA: &str = r#"{
 /// invention bar: the un-rubric'd v2 prompt let the model mint junk one-off tags
 /// ("internship-reflection", "crush", "financial-insecurity") that then polluted
 /// the vocabulary the prompt itself said to "prefer" — see docs/records/KNOWN_ISSUES.md §v0.15.
+///
+/// v4 (v0.31.26, ADR-0052): "at most 1 new tag, or 2 when none of the existing tags
+/// fit", with `SUGGEST_TAGS_SCHEMA`'s `new.maxItems` back at 2. Weak existing tags used to
+/// fill the three places before the one exact new tag (nine recipes, no food tag); the
+/// application now keeps a place for a new tag (`sync::split_tag_budget`). v3's rubric
+/// stays word for word, and the phase's tag test counts the new tags minted (the plan's
+/// exit criterion 4).
 pub const SUGGEST_TAGS_SYSTEM: &str = "/no_think You tag personal notes. A tag is a \
 reusable topic, project, person, or domain — before applying one, ask: would 5+ \
 future notes plausibly share this tag? If not, skip it. Never tag emotions, moods, \
@@ -63,7 +70,8 @@ or one-off descriptors (e.g. 'crush', 'financial-insecurity', 'internship-reflec
 — those describe a single note, not a recurring topic. Returning zero tags is \
 correct and preferred over forcing a weak one. Prefer the provided existing tags \
 over inventing new ones. Only invent a new tag when nothing existing fits AND the \
-topic clearly recurs — at most 1 new tag. When the note belongs to a collection, \
+topic clearly recurs — at most 1 new tag, or 2 when none of the existing tags fit. \
+When the note belongs to a collection, \
 strongly prefer the tags already common in that collection. New tags are \
 lowercase-kebab-case single concepts. At most 3 tags. When the note lists tags \
 it already has, never repeat one of them — they are applied already; suggest only what \
@@ -73,7 +81,7 @@ pub const SUGGEST_TAGS_SCHEMA: &str = r#"{
   "type": "object",
   "properties": {
     "existing": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
-    "new": { "type": "array", "items": { "type": "string" }, "maxItems": 1 }
+    "new": { "type": "array", "items": { "type": "string" }, "maxItems": 2 }
   },
   "required": ["existing", "new"]
 }"#;
@@ -169,10 +177,20 @@ mod tests {
         assert!(SUGGEST_TAGS_SYSTEM.contains("zero tags"), "must say returning none is fine");
     }
 
+    /// v0.31.26 (ADR-0052), was v0.15's "maxItems is one": the model may name a second new
+    /// tag again, for a note none of the existing tags fit. v0.15 Part C had tightened 2 to
+    /// 1 over junk one-off tags; its rubric (the test above) stays, and the application
+    /// still decides how many land (`sync::split_tag_budget`), capped at the same number
+    /// (`MAX_NEW_TAGS`) in case a model ignores the schema. The prompt must say when.
     #[test]
-    fn v0_15_suggest_tags_schema_new_max_items_is_one() {
+    fn v0_31_26_suggest_tags_allows_a_second_new_tag_only_when_nothing_fits() {
         let v: serde_json::Value = serde_json::from_str(SUGGEST_TAGS_SCHEMA).unwrap();
         let max_items = v["properties"]["new"]["maxItems"].as_i64().unwrap();
-        assert_eq!(max_items, 1, "the invention bar tightened from 2 new tags to 1 (v0.15 Part C)");
+        assert_eq!(max_items, 2, "a second new tag, for a note no existing tag fits");
+        assert_eq!(max_items as usize, crate::sync::config::MAX_NEW_TAGS, "the application cap mirrors the schema");
+        assert!(
+            SUGGEST_TAGS_SYSTEM.contains("at most 1 new tag, or 2 when none of the existing tags fit"),
+            "the prompt says when a second new tag is allowed"
+        );
     }
 }
