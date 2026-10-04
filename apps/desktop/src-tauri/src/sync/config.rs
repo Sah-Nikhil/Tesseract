@@ -286,12 +286,42 @@ pub const TAG_MASK_MIN_WORDS: usize = 8;
 /// 2026-10-03 tag test). The plan's starting value, to be tuned on the hand labels.
 pub const TAG_LITERAL_EXTRA_MARGIN: f32 = 0.04;
 
-/// v0.31.26 (ADR-0052): the most new tags one answer may mint, and only when fewer than
-/// two existing tags fit (`split_tag_budget`); otherwise one. Mirrors
-/// `SUGGEST_TAGS_SCHEMA`'s `new.maxItems`, as a defence in case a model ignores the
-/// schema. v0.15 Part C had tightened it from 2 to 1 because the model minted junk
-/// one-off tags; that rubric stays in the prompt.
-pub const MAX_NEW_TAGS: usize = 2;
+/// The most new tags one answer may mint. Mirrors `SUGGEST_TAGS_SCHEMA`'s `new.maxItems`,
+/// as a defence in case a model ignores the schema. v0.15 Part C tightened it from 2 to 1
+/// because the model minted junk one-off tags.
+///
+/// v0.31.26 (ADR-0052 and its 2026-10-05 amendment): briefly 2, when fewer than two
+/// existing tags fit; the 2026-10-04 tag test then minted 110 new names, 40 of them junk,
+/// so it is 1 again. `split_tag_budget` still keeps a place for that one.
+pub const MAX_NEW_TAGS: usize = 1;
+
+/// v0.31.26 (ADR-0052, amended 2026-10-05): a proposed new tag whose name embeds this
+/// close (or closer) to an existing tag's name reuses that tag instead, as an existing pick
+/// that must pass the same gate (`nearest_reusable_tag`). Cosine of the two names' vectors,
+/// embedded alike (`TextEmbedder::embed`, normalised).
+///
+/// Measured on the TesseractTest copy after the 2026-10-04 run (281 tags; each of the 110
+/// names it minted against its nearest other tag). At or above 0.85, merged:
+/// `hill-run-fuel-management` → `running-fuel-management` 0.856,
+/// `tempo-run-fuel-management` → `running-fuel-management` 0.853, `fuel-strategy` →
+/// `fuel-management` 0.853, `tree-terminology` → `tree-structures` 0.861,
+/// `composting-kitchen-scraps` → `composting` 0.896, `hackerhut-event-location` →
+/// `hackerhut-event` 0.920. Below it, kept apart:
+/// `pill-check` / `v027-pill-check` 0.847, `tesseract-mobile-edit` /
+/// `tesseract-browse-view-mobile` 0.844, `long-run-fuel-management` /
+/// `running-fuel-management` 0.844 (it reuses `fuel-management`, 0.872, instead),
+/// `v0322chk-photo` / `v0322chk-pdf` 0.840, `cross-site-segmentation` /
+/// `cross-site-generalization` 0.837, `rust-learn` / `rust-async` 0.829,
+/// `cooking-tomato-soup` / `gardening-tomato-care` 0.764. Sibling tags
+/// the user already keeps apart sit just under it too (`sourdough-starter` /
+/// `sourdough-schedule` 0.848, `plumbing-appointment` / `plumbing-repair` 0.840). Wrong
+/// merges above it are all test-code names, where the shared code dominates the vector
+/// (`v0315chk-banana-bread` → `v0315chk-pancake` 0.862, `v0315chk-dal-tadka` →
+/// `v0315chk-manual` 0.852, `wiki-target-0929` → `wiki-source-0929` 0.910); the gate still
+/// judges those against the note. Replayed in minting order, 0.85 reuses 15 of the 110
+/// (0.84: 20, 0.86: 13, 0.90: 6). One vocabulary, one embedder: re-measure on a real
+/// Vault's tags.
+pub const TAG_NEW_REUSE_SIM: f32 = 0.85;
 
 /// v0.31.18: a Collection's tags are offered as a hint only from this many members.
 pub const COLLECTION_HINT_MIN_MEMBERS: i64 = 3;

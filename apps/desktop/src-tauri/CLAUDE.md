@@ -130,9 +130,12 @@ success while doing nothing. The rules below are the ones that have already caus
   `TAG_OBJECT_MARGIN` (0.10 since v0.31.26, was 0.08), which separated related from unrelated
   far better (AUC 0.85 vs 0.76). Every `existing` pick goes through it, wherever the model got
   the name, and names are compared with `normalize_tag`; since v0.31.26 so does a "new" name
-  an embedded tag already has (`split_new_names`). At most `MAX_AI_TAGS_PER_OBJECT` (3) AI
-  tags, shared by `split_tag_budget`: one place kept for a new tag, two when fewer than two
-  existing picks passed. A Collection's hint counts only non-AI tags (`collection_tag_context`).
+  an embedded tag already has (`split_new_names`), and, since the 2026-10-05 amendment, a new
+  name whose embedding is within `TAG_NEW_REUSE_SIM` (0.85) of an existing tag's: it becomes
+  that tag (`reuse_near_names`) and must join the picks before `word_match_checks`. At most
+  `MAX_AI_TAGS_PER_OBJECT` (3) AI tags, shared by `split_tag_budget`: one place kept for a new
+  tag, and at most one new tag (`MAX_NEW_TAGS`, the schema's `new.maxItems`; a second was
+  tried and minted junk). A Collection's hint counts only non-AI tags (`collection_tag_context`).
 - **A tag whose name is a word in the note is judged without that word** (v0.31.26,
   ADR-0052, `word_match`): its text is re-embedded with the words removed and the margin is
   taken on that vector; a short note (under `TAG_MASK_MIN_WORDS` words left) or a failed

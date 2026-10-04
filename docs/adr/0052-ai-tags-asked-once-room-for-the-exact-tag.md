@@ -35,3 +35,10 @@ The user chose among alternatives in chat on 2026-10-04.
   already loaded.
 - The numbers (the margin, the short-note line, the extra margin) are tuned on the hand labels and
   live in `sync/config.rs`.
+
+## Amendment, 2026-10-05
+
+The first test minted 110 new tag names, 40 junk. Decision 2 changes: **at most one new tag per
+Object again** (v0.15 Part C was right), still with a place kept for it, and **a proposed new name
+that means nearly the same as an existing tag reuses that tag** (compared by embedding), gated like
+any existing pick.

@@ -5695,6 +5695,7 @@ unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
 - [x] **Room for the exact tag** (2C): `split_tag_budget` keeps one of the three places for a
       new tag, two when fewer than two existing picks passed; the schema's `new.maxItems` 1 → 2
       and the prompt says "at most 1 new tag, or 2 when none of the existing tags fit" (v4).
+      The second new tag was reversed on 2026-10-05 (below).
 - [x] **A word in the note isn't proof** (3A, 3B): a pick whose name's words (3+ characters) all
       appear as whole words in the note is judged on the note re-embedded without them
       (`word_match`, `word_match_gates`); with fewer than 8 words left, or if that embedding
@@ -5704,6 +5705,24 @@ unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
       Asked-once works (a second Sync 3.5 s, 0 tagged, was 53 s). Real notes 23% → 12%
       unrelated (target under 10%), related kept 10 of 16 plus 7 new; 110 new tag names, 40 junk.
       Two open issues for the user: `KNOWN_ISSUES.md` § "2026-10-04 tag test".
+- [x] **Amendment, 2026-10-05: one new tag again** (the user's choice after the tag test, "2C,
+      both"; plan § Amendment, ADR-0052's amendment): `MAX_NEW_TAGS` and the schema's
+      `new.maxItems` back to 1, the prompt back to v3's "at most 1 new tag". `split_tag_budget`
+      still keeps one place for it, whatever the existing picks.
+- [x] **Amendment: a new name close to an existing tag reuses it.** The pass embeds the proposed
+      name the way tag names are embedded; at `TAG_NEW_REUSE_SIM` (0.85) or more from its nearest
+      embedded tag it becomes an existing pick of that tag, word-checked and gated like the rest
+      (`nearest_reusable_tag`, `reuse_near_names`). A failed embedding keeps it new. 0.85 was
+      measured on the test copy's 281 tags: `tempo-run-fuel-management` → `running-fuel-management`
+      0.853 merges, `tesseract-mobile-edit` / `tesseract-browse-view-mobile` 0.844 stays apart;
+      replayed, the 2026-10-04 run would have minted 95 names, not 110 (the constant's doc).
+- [ ] **Amendment checked** on the test desktop: a re-run of the tag test (new names minted,
+      none beside a near twin).
+  Change 3 (a tag sharing only one word with the note) is being decided separately.
 
 **Tests: 11 new** (cargo; one replaces v0.15's "new.maxItems is 1"), each proven red by breaking
 the code it covers. **Suite: 1489** (580 cargo / 337 bun / 572 jest), all passing.
+Amendment: **3 new** cargo tests, and 4 changed (the prompt test now asserts 1 new tag, renamed
+`v0_31_26_suggest_tags_allows_one_new_tag_again`; `split_tag_budget`'s cases, `apply_tag_picks`'
+place for the new tag and `split_new_names` now expect one new tag), each proven red.
+**Suite: 1492** (583 cargo / 337 bun / 572 jest), all passing.

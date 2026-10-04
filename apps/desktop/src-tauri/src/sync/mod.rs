@@ -1037,14 +1037,63 @@ pub(crate) fn split_new_names(scored: &[(&str, f32)], new_out: &[String]) -> (Ve
     (existing, new)
 }
 
+/// v0.31.26, amended 2026-10-05 (ADR-0052): the existing tag a proposed new name should
+/// reuse, if any: the embedded tag in `vocab` whose name vector is nearest `name_vec`, when
+/// that similarity is at least `TAG_NEW_REUSE_SIM`. Both vectors normalised, so the dot
+/// product is the cosine. `tempo-run-fuel-management` beside `running-fuel-management`
+/// (0.853) reuses it; `cooking-tomato-soup` beside `gardening-tomato-care` (0.764) stays
+/// new. A tag minted earlier in this pass has no vector yet and is never the answer.
+pub(crate) fn nearest_reusable_tag<'a>(name_vec: &[f32], vocab: &'a [TagRow]) -> Option<&'a str> {
+    let mut best: Option<(&str, f32)> = None;
+    for (_, name, v) in vocab {
+        let Some(v) = v else { continue };
+        let sim = dot(name_vec, v);
+        if best.is_none_or(|(_, b)| sim > b) {
+            best = Some((name.as_str(), sim));
+        }
+    }
+    best.filter(|(_, sim)| *sim >= config::TAG_NEW_REUSE_SIM).map(|(name, _)| name)
+}
+
+/// v0.31.26, amended 2026-10-05 (ADR-0052): `new_names` (from `split_new_names`), sorted
+/// again once embedded. A name close to an existing tag (`nearest_reusable_tag`) becomes
+/// that tag, spelled as the vocabulary spells it, for the caller to add to the existing
+/// picks **before** the word-match checks and the gate, so it is judged like any other
+/// existing pick. The rest stay new. `vectors` are the names' vectors in the same order;
+/// `None` (the embedder failed or answered short) keeps every name new, never failing the
+/// pass. A name the vocabulary already has unembedded (minted earlier in this pass) stays
+/// new too: `apply_tag_picks` reuses that very tag. Returns `(reused, still new)`.
+pub(crate) fn reuse_near_names(
+    new_names: &[String],
+    vectors: Option<&[Vec<f32>]>,
+    vocab: &[TagRow],
+) -> (Vec<String>, Vec<String>) {
+    let vectors = vectors.filter(|vs| vs.len() == new_names.len());
+    let mut reused: Vec<String> = Vec::new();
+    let mut new: Vec<String> = Vec::new();
+    for (i, name) in new_names.iter().enumerate() {
+        let minted_here = vocab.iter().any(|(_, n, _)| normalize_tag(n) == normalize_tag(name));
+        let near = if minted_here { None } else { vectors.and_then(|vs| nearest_reusable_tag(&vs[i], vocab)) };
+        match near {
+            Some(tag) => {
+                if !reused.iter().any(|r| r == tag) {
+                    reused.push(tag.to_string());
+                }
+            }
+            None => new.push(name.clone()),
+        }
+    }
+    (reused, new)
+}
+
 /// v0.31.26 (ADR-0052): how this pass's `budget` places are shared between `gated_existing`
-/// existing picks that passed the gate and `usable_new` new names. One place is kept for a
-/// new tag, two when fewer than two existing picks fit, so weak existing tags can no
-/// longer fill every place before the exact new one lands (nine recipes got no food tag,
-/// 2026-10-03). Returns `(existing taken, new taken)`.
+/// existing picks that passed the gate and `usable_new` new names. One place is kept for
+/// the new tag, so weak existing tags can no longer fill every place before the exact new
+/// one lands (nine recipes got no food tag, 2026-10-03); at most `MAX_NEW_TAGS` (1) new,
+/// whatever the existing picks (amended 2026-10-05: briefly 2 when fewer than two existing
+/// picks fit). Returns `(existing taken, new taken)`.
 pub(crate) fn split_tag_budget(gated_existing: usize, usable_new: usize, budget: usize) -> (usize, usize) {
-    let allowed = if gated_existing < 2 { config::MAX_NEW_TAGS } else { 1 };
-    let new_take = usable_new.min(allowed).min(budget);
+    let new_take = usable_new.min(config::MAX_NEW_TAGS).min(budget);
     (gated_existing.min(budget - new_take), new_take)
 }
 
@@ -1535,8 +1584,13 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             .unwrap_or_default();
         // v0.31.26 (2C): a "new" name the vocabulary already has is an existing pick.
         let (renamed, new_names) = split_new_names(&scored, &new_out);
+        // Amended 2026-10-05: a new name close to an existing tag is that tag. The name is
+        // embedded as tag names are (`embed_missing_tags`); if that fails it stays new.
+        let name_vecs = embed_documents(app, &new_names).await;
+        let (reused, new_names) = reuse_near_names(&new_names, name_vecs.as_deref(), &tags);
         let mut picks = existing_out;
         picks.extend(renamed);
+        picks.extend(reused);
         // v0.31.26 (3A, 3B): a pick whose name is a word in the note is judged on the note
         // without that word. Only those picks' masked texts are embedded, in one batch,
         // with the embedder that sits beside the generative model (`make_room_for` leaves
@@ -1618,9 +1672,9 @@ fn apply_tag_picks(
     // outcome: the Object is full, and full is not the same as frozen — it becomes
     // a candidate again the moment a tag is removed.
     let budget = tag_budget(cand.surviving_tags().len(), cand.ai_tags);
-    // v0.15 Part C tightened the invention bar from 2 to 1; v0.31.26 (ADR-0052) allows 2
-    // again, only when fewer than two existing picks fit (`SUGGEST_TAGS_SCHEMA`'s
-    // `new.maxItems`, mirrored here by `MAX_NEW_TAGS` in case a model ignores the schema).
+    // v0.15 Part C tightened the invention bar from 2 to 1 (`SUGGEST_TAGS_SCHEMA`'s
+    // `new.maxItems`, mirrored here by `MAX_NEW_TAGS` in case a model ignores the schema);
+    // v0.31.26 briefly allowed 2, and its 2026-10-05 amendment restored 1.
     let new_names: Vec<String> = {
         let mut names: Vec<String> = Vec::new();
         for raw in new_out {
@@ -1733,8 +1787,10 @@ pub(crate) fn sweep_orphaned_tags(conn: &Connection, tag_ids: &[String]) -> Resu
 
 /// v0.31.26 (ADR-0052): embed `texts` the way an Object's text is embedded
 /// (`TextEmbedder::embed`, the document prefix), normalised like every vector the tag pass
-/// compares. `None` if the embedder is missing or fails, or answers short; the caller
-/// then keeps the short-note rule rather than failing the pass.
+/// compares. Tag names are embedded the same way (`embed_missing_tags`), so this also
+/// embeds a proposed new tag's name for `reuse_near_names`. `None` if the embedder is
+/// missing or fails, or answers short; the caller then keeps the short-note rule, or the
+/// name new, rather than failing the pass.
 async fn embed_documents(app: &AppHandle, texts: &[String]) -> Option<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Some(Vec::new());
@@ -3458,14 +3514,15 @@ mod tests {
         }
     }
 
-    /// 2C: the three places are shared. One is kept for a new tag, two when fewer than two
-    /// existing picks passed the gate; existing picks get the rest.
+    /// 2C, amended 2026-10-05: the three places are shared. One is kept for a new tag, and
+    /// only one, whatever the existing picks (it was two when fewer than two existing picks
+    /// passed, until the tag test minted 110 names); existing picks get the rest.
     #[test]
     fn v0_31_26_split_tag_budget_keeps_a_place_for_a_new_tag() {
         assert_eq!(split_tag_budget(3, 1, 3), (2, 1), "3 good existing + 1 new: 2 + 1");
-        assert_eq!(split_tag_budget(1, 2, 3), (1, 2), "1 existing + 2 new: 1 + 2");
-        assert_eq!(split_tag_budget(0, 2, 3), (0, 2), "none + 2 new: 2");
-        assert_eq!(split_tag_budget(2, 2, 3), (2, 1), "two existing fit: one new place only");
+        assert_eq!(split_tag_budget(1, 2, 3), (1, 1), "two new names offered: one lands");
+        assert_eq!(split_tag_budget(0, 2, 3), (0, 1), "nothing existing fits: still one new");
+        assert_eq!(split_tag_budget(2, 2, 3), (2, 1), "two existing fit: one new place");
         assert_eq!(split_tag_budget(3, 0, 3), (3, 0), "no new name: existing take every place");
         assert_eq!(split_tag_budget(2, 1, 2), (1, 1), "a budget of 2 still keeps one for the new tag");
         assert_eq!(split_tag_budget(1, 2, 1), (0, 1), "one place left: the new tag");
@@ -3473,8 +3530,8 @@ mod tests {
     }
 
     /// 2C: `apply_tag_picks` applies that split: an Object with room for three gets the
-    /// model's new tag even when three existing picks passed, and two new ones when only
-    /// one did.
+    /// model's new tag even when three existing picks passed, and (amended 2026-10-05) never
+    /// more than one new tag, even from a model that ignores the schema and names three.
     #[test]
     fn v0_31_26_apply_tag_picks_keeps_a_place_for_the_new_tag() {
         let v = TestVault::new();
@@ -3490,12 +3547,12 @@ mod tests {
         let one = vec!["cooking".to_string()];
         let new = vec!["bread".to_string(), "Baking".to_string(), "third".to_string()];
         apply_tag_picks(&v.conn, &sync_candidate(&b, None), &one, &new, &mut vocab);
-        assert_eq!(ai_tag_names(&v.conn, &b), vec!["baking", "bread", "cooking"], "1 existing + 2 new");
+        assert_eq!(ai_tag_names(&v.conn, &b), vec!["bread", "cooking"], "1 existing + the first new name only");
     }
 
     /// 2C: a "new" name the vocabulary already has is an existing pick and goes through
     /// the gate; it used to be reused ungated. The really new ones are normalised, once
-    /// each, two at most.
+    /// each, one at most (amended 2026-10-05, was two).
     #[test]
     fn v0_31_26_a_new_name_the_vocabulary_has_is_gated() {
         // Mean 0.50: `app-ideas` is 0.02 over it, far under the margin.
@@ -3504,7 +3561,7 @@ mod tests {
             ["App Ideas", "Sourdough", "sourdough", "  ", "Bread Baking", "third"].iter().map(|s| s.to_string()).collect();
         let (renamed, new) = split_new_names(&scored, &new_out);
         assert_eq!(renamed, vec!["App Ideas".to_string()], "a vocabulary tag offered as new");
-        assert_eq!(new, vec!["sourdough".to_string(), "bread-baking".to_string()]);
+        assert_eq!(new, vec!["sourdough".to_string()], "the first, normalised; `bread-baking` is a second");
         assert!(gate_existing_picks(&scored, &renamed, &HashMap::new()).is_empty(), "…is gated, and fails");
         let (fits, _) = split_new_names(&scored, &["Formula 1".to_string()]);
         assert_eq!(gate_existing_picks(&scored, &fits, &HashMap::new()), vec!["formula-1".to_string()]);
@@ -3615,5 +3672,116 @@ mod tests {
         assert_eq!(texts.len(), 1);
         let gates = word_match_gates(&checks, &texts, None, &[]);
         assert_eq!(gates["v0315chk-keep"], PickGate::Literal);
+    }
+
+    // --- v0.31.26, amended 2026-10-05: a new name close to an existing tag reuses it ---
+
+    /// A unit vector at cosine `c` from the first axis, in the plane of the first two.
+    fn at_cos(c: f32) -> Vec<f32> {
+        vec![c, (1.0 - c * c).sqrt(), 0.0]
+    }
+
+    /// The vocabulary of the amendment's tests: `running-fuel-management` on the first axis,
+    /// `gardening-tomato-care` on the third, and a tag minted earlier in the pass, which has
+    /// no vector yet.
+    fn reuse_vocab() -> Vec<TagRow> {
+        vec![
+            ("t0".into(), "running-fuel-management".into(), Some(vec![1.0, 0.0, 0.0])),
+            ("t1".into(), "gardening-tomato-care".into(), Some(vec![0.0, 0.0, 1.0])),
+            ("t2".into(), "minted-this-pass".into(), None),
+        ]
+    }
+
+    /// The nearest embedded tag is reused at `TAG_NEW_REUSE_SIM` or more, measured on the
+    /// 2026-10-04 run: `tempo-run-fuel-management` sat 0.853 from `running-fuel-management`
+    /// and should have reused it; `long-run-fuel-management` sat 0.844 from it. With two
+    /// tags close enough, the nearer wins; a tag with no vector is never the answer.
+    #[test]
+    fn v0_31_26_a_new_name_close_to_an_existing_tag_reuses_it() {
+        assert_eq!(config::TAG_NEW_REUSE_SIM, 0.85);
+        let vocab = reuse_vocab();
+        assert_eq!(nearest_reusable_tag(&at_cos(0.853), &vocab), Some("running-fuel-management"));
+        assert_eq!(nearest_reusable_tag(&at_cos(0.85), &vocab), Some("running-fuel-management"), "at the line");
+        assert_eq!(nearest_reusable_tag(&at_cos(0.844), &vocab), None, "under it: a new tag");
+        assert_eq!(nearest_reusable_tag(&[0.0, 1.0, 0.0], &vocab), None, "nothing near");
+        assert_eq!(nearest_reusable_tag(&at_cos(1.0), &[]), None, "no vocabulary");
+
+        let mut two = reuse_vocab();
+        let s = 0.5f32.sqrt();
+        two.push(("t3".into(), "hill-run-fuel-management".into(), Some(vec![0.95, 0.0, (1.0 - 0.95f32 * 0.95).sqrt()])));
+        let v = vec![0.9, 0.0, (1.0 - 0.81f32).sqrt()];
+        assert_eq!(nearest_reusable_tag(&v, &two), Some("hill-run-fuel-management"), "0.99 beats 0.90");
+        // Identical to the tag minted this pass, which has no vector: not reused by vector.
+        let only_unembedded: Vec<TagRow> = vec![("t2".into(), "minted-this-pass".into(), None)];
+        assert_eq!(nearest_reusable_tag(&[s, s, 0.0], &only_unembedded), None);
+    }
+
+    /// `reuse_near_names` sorts the new names once embedded: a near name becomes the
+    /// vocabulary's tag (its spelling, once), the rest stay new. A failed or short embedding
+    /// keeps every name new rather than failing the pass, and a name the vocabulary has
+    /// unembedded (minted earlier in this pass) stays new for `apply_tag_picks` to reuse.
+    #[test]
+    fn v0_31_26_reuse_near_names_keeps_a_name_new_unless_it_is_close() {
+        let vocab = reuse_vocab();
+        let tempo = vec!["tempo-run-fuel-management".to_string()];
+        assert_eq!(
+            reuse_near_names(&tempo, Some(&[at_cos(0.853)]), &vocab),
+            (vec!["running-fuel-management".to_string()], vec![])
+        );
+        assert_eq!(reuse_near_names(&tempo, Some(&[at_cos(0.80)]), &vocab), (vec![], tempo.clone()));
+        assert_eq!(reuse_near_names(&tempo, None, &vocab), (vec![], tempo.clone()), "the embedder failed");
+        assert_eq!(reuse_near_names(&tempo, Some(&[]), &vocab), (vec![], tempo.clone()), "it answered short");
+
+        let here = vec!["minted-this-pass".to_string()];
+        assert_eq!(reuse_near_names(&here, Some(&[at_cos(0.99)]), &vocab), (vec![], here.clone()));
+
+        let both = vec!["tempo-run-fuel-management".to_string(), "hill-run-fuel-management".to_string()];
+        assert_eq!(
+            reuse_near_names(&both, Some(&[at_cos(0.853), at_cos(0.856)]), &vocab),
+            (vec!["running-fuel-management".to_string()], vec![]),
+            "two names that reuse one tag pick it once"
+        );
+        assert_eq!(reuse_near_names(&[], Some(&[]), &vocab), (vec![], vec![]));
+    }
+
+    /// A reused name is an existing pick from then on: it joins the picks before the
+    /// word-match checks and passes or fails the same gate. On a note it fits it lands as
+    /// the vocabulary's tag; on one it doesn't, nothing lands, not even the new name. The
+    /// pass must add it to the picks before `word_match_checks` runs.
+    #[test]
+    fn v0_31_26_a_reused_name_is_gated_like_an_existing_pick() {
+        let vocab = reuse_vocab();
+        let new_out = vec!["Tempo Run Fuel Management".to_string()];
+        let text = "Running fuel management for long runs: gels every forty minutes, water at each \
+                    station, salt tabs on hot days";
+        let judge = |scored: &[(&str, f32)]| {
+            let (renamed, new_names) = split_new_names(scored, &new_out);
+            assert_eq!(new_names, vec!["tempo-run-fuel-management".to_string()]);
+            let (reused, still_new) = reuse_near_names(&new_names, Some(&[at_cos(0.853)]), &vocab);
+            assert!(still_new.is_empty(), "nothing is minted: {still_new:?}");
+            let mut picks: Vec<String> = Vec::new();
+            picks.extend(renamed);
+            picks.extend(reused);
+            let (checks, texts) = word_match_checks(scored, &picks, text);
+            assert_eq!(checks.len(), 1, "the reused tag is word-checked like any pick: {checks:?}");
+            assert_eq!(checks[0].0, "running-fuel-management");
+            let gates = word_match_gates(&checks, &texts, None, &vocab);
+            gate_existing_picks(scored, &picks, &gates)
+        };
+        // Mean 0.40: 0.30 over it, past even the short-note line.
+        let fits: Vec<(&str, f32)> = vec![("running-fuel-management", 0.70), ("gardening-tomato-care", 0.30), ("x", 0.20)];
+        assert_eq!(judge(&fits), vec!["running-fuel-management".to_string()]);
+        // Mean 0.45: no better than the Object's average tag.
+        let unfit: Vec<(&str, f32)> = vec![("running-fuel-management", 0.45), ("gardening-tomato-care", 0.50), ("x", 0.40)];
+        assert!(judge(&unfit).is_empty(), "gated, and fails");
+
+        let src = include_str!("mod.rs");
+        let code = src.split("mod tests {").next().unwrap();
+        let pass = code.find("async fn suggest_tags_pass_scoped(").unwrap();
+        let pass = &code[pass..pass + code[pass..].find("\n}").unwrap()];
+        let reuse = pass.find("reuse_near_names(").expect("the pass reuses near names");
+        let joined = pass.find("picks.extend(reused)").expect("…adds them to the picks");
+        let checked = pass.find("word_match_checks(").unwrap();
+        assert!(reuse < checked && joined < checked, "…before the word-match checks");
     }
 }
