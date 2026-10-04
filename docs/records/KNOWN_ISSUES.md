@@ -2689,3 +2689,24 @@ At margin 0.09: as built 56 R / 10 U (12.5%), 1S 52 R / 7 U (9.9%), 1M(5) 47 R /
   Takyon:", `keyboard-overlay-issue`, `mobile-apps`).
 - **Every rule keeps only 50–60% of related tags at 0.10** (65 of 89 at 0.08). The margin gate passes
   13 of the user's own 59 tags, so it is far stricter than the user's own tagging.
+
+## 2026-10-05 tag test: v0.31.26 final (one new tag, close names reused, 1S, margin 0.09)
+
+*Everything* re-tag (286 Objects, 8 min) on the test desktop built from f0d47c6; the same 40 sample
+Objects, before (`base1004.db`) and after (`after1005.db`), judged blind by a second Claude subagent
+(`tmp\tagtest\judged2.json`). The two judges differ: the "before" set's real notes were 23% unrelated
+to the first and 28% to the second, so compare within one judge.
+
+| Second judge | Before | After | Target |
+|---|---|---|---|
+| Real notes: unrelated | 12 of 43 (28%) | 6 of 34 (18%) | under 10% |
+| Real notes: related kept | — | 7 of 15, plus 9 new related | 80% |
+| Test notes: unrelated | 37 of 53 (70%) | 8 of 34 (24%) | — |
+| AI tags in the Vault | 725 on 281 Objects | 551 on 261 Objects | — |
+| New tag names | — | 96: 32 good, 27 one-off, 37 junk (25 of the junk are test codes) | — |
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **Sub-tags of a project land on the project's other notes** | v0.14 D8 / v0.31.26 | 🔴 Open | 4 of the 6 unrelated tags on real notes: `hackerhut-event-poster` on three HackerHut notes that aren't posters, `hackerhut-logo` on an event note. They share the Collection, so the box's hint offers them and the note's embedding sits near them. The other two: `idea-submission` on "Ideas - Solutions", `prompt-engineering` on the BRPL conference note. |
+| **The target is not met on real notes** | v0.31.26 | 🟡 Known | 18% (second judge) or about 12% (first judge, on the first build) against under 10%; 34–43 tags per sample, so one or two tags move it by 3–5 points. |
+| **Test notes improved most** | v0.31.26 | ✅ | 70% → 24% unrelated: the Collection-name tags (`v0315chk keep`, `v0315chk-manual`, `v0315chk rust by hand`) no longer land on recipes; dish tags now carry the test code but name the dish. |

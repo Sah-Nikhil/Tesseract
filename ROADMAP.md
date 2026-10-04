@@ -5720,9 +5720,10 @@ unaffected. Schema and rules in `IMPLEMENTATION_PLAN.md` § v0.31.26.
       measured on the test copy's 281 tags: `tempo-run-fuel-management` → `running-fuel-management`
       0.853 merges, `tesseract-mobile-edit` / `tesseract-browse-view-mobile` 0.844 stays apart;
       replayed, the 2026-10-04 run would have minted 95 names, not 110 (the constant's doc).
-- [ ] **Amendment checked** on the test desktop: a re-run of the tag test (new names minted,
-      none beside a near twin).
-  Change 3 (a tag sharing only one word with the note) is being decided separately.
+- [x] **Amendment re-run** on the test desktop, 2026-10-05, with 1S and 0.09 (`KNOWN_ISSUES.md`
+      § "2026-10-05 tag test"): 96 new names (37 junk, 25 of them test codes); real notes 28% → 18%
+      unrelated by the second judge, test notes 70% → 24%. Target still not met; see the open issue
+      there (a project's sub-tags landing on its other notes).
 
 **Tests: 11 new** (cargo; one replaces v0.15's "new.maxItems is 1"), each proven red by breaking
 the code it covers. **Suite: 1489** (580 cargo / 337 bun / 572 jest), all passing.
