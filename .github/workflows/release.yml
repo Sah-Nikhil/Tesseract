@@ -218,9 +218,10 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-cache-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
-      # tauri.macos.conf.json pins targets to dmg + ad-hoc signing; the base
-      # config's createUpdaterArtifacts: true still emits the updater
-      # .app.tar.gz(.sig) alongside the .dmg. Same minisign key/password as
+      # tauri.macos.conf.json pins targets to app + dmg and ad-hoc signing. The base
+      # config's createUpdaterArtifacts: true makes the updater .app.tar.gz(.sig) from
+      # the `app` target only: with dmg alone (until v0.31.28) no tarball was ever
+      # built and latest.json never had a Mac entry. Same minisign key/password as
       # build-desktop signs that tarball so the auto-updater can verify it
       # against the pubkey in tauri.conf.json.
       - run: bun --cwd=apps/desktop run tauri build --target aarch64-apple-darwin
@@ -318,6 +319,14 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      # v0.31.28: an artifact uploaded from more than one folder keeps those folders
+      # (upload-artifact roots it at their common parent), so the Mac build arrives as
+      # dist/dmg/… and dist/macos/…, and `files: dist/*` below takes files only: 0.14.0
+      # and 0.15.0 were published with no .dmg and no Mac updater entry. Flatten first.
+      - name: Flatten the artifacts
+        run: |
+          find dist -mindepth 2 -type f -exec mv -n -t dist {} +
+          find dist -mindepth 1 -type d -empty -delete
       - run: ls -la dist
       # ADR-0018: build the Tauri updater manifest the desktop app polls at
       # releases/latest/download/latest.json. tauri build emits the installer +

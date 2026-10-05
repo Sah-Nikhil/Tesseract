@@ -5731,3 +5731,22 @@ Amendment: **3 new** cargo tests, and 4 changed (the prompt test now asserts 1 n
 `v0_31_26_suggest_tags_allows_one_new_tag_again`; `split_tag_budget`'s cases, `apply_tag_picks`'
 place for the new tag and `split_new_names` now expect one new tag), each proven red.
 **Suite: 1493** (584 cargo / 337 bun / 572 jest), all passing.
+
+## v0.31.28 — The Mac build reaches the release (2026-10-05, CI)
+
+**Built; checks only on the next tagged release.** Found when release 0.15.0 (and, looking back,
+0.14.0) was published with no Mac `.dmg` and no Mac entry in `latest.json`, though the Mac job
+succeeded. `docs/ops/releases-master.md` § 0.15.0.
+
+- [x] **publish flattens `dist/` first**: the Mac job uploads files from two folders, so its
+      artifact keeps them as `dmg/` and `macos/`, and `files: dist/*` takes files only. A
+      "Flatten the artifacts" step now moves every file up before `latest.json` and the upload.
+- [x] **The Mac build makes the `app` bundle too** (`tauri.macos.conf.json` targets `app`, `dmg`):
+      `createUpdaterArtifacts` builds the updater `.app.tar.gz` + `.sig` from it, and with `dmg`
+      alone none was built, so a Mac install could never auto-update.
+- [x] 0.15.0's `.dmg` attached by hand (`gh release upload`, checksum matched CI's).
+- [ ] **Checked** on the next tagged release: the `.dmg`, the `.app.tar.gz` (+ `.sig`) and
+      `latest.json`'s `darwin-aarch64` entry are all on the release page.
+
+**Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
+workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.

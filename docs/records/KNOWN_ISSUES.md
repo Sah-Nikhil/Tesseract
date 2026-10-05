@@ -2710,3 +2710,13 @@ to the first and 28% to the second, so compare within one judge.
 | **Sub-tags of a project land on the project's other notes** | v0.14 D8 / v0.31.26 | 🔴 Open | 4 of the 6 unrelated tags on real notes: `hackerhut-event-poster` on three HackerHut notes that aren't posters, `hackerhut-logo` on an event note. They share the Collection, so the box's hint offers them and the note's embedding sits near them. The other two: `idea-submission` on "Ideas - Solutions", `prompt-engineering` on the BRPL conference note. |
 | **The target is not met on real notes** | v0.31.26 | 🟡 Known | 18% (second judge) or about 12% (first judge, on the first build) against under 10%; 34–43 tags per sample, so one or two tags move it by 3–5 points. |
 | **Test notes improved most** | v0.31.26 | ✅ | 70% → 24% unrelated: the Collection-name tags (`v0315chk keep`, `v0315chk-manual`, `v0315chk rust by hand`) no longer land on recipes; dish tags now carry the test code but name the dish. |
+
+## 2026-10-05 release 0.15.0
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **The Mac `.dmg` never reached the release page** | v0.30.5-era release.yml | ✅ Fixed in the workflow (v0.31.28); 0.15.0's attached by hand | The Mac job succeeded and uploaded `desktop-dmg-mac`, but from two folders, so the artifact kept a `dmg/` folder ("the least common ancestor is …/bundle"), and publish's `files: dist/*` uploads files only. 0.14.0 shipped the same way. |
+| **No Mac auto-update** | same | ✅ Fixed in config (v0.31.28) | `tauri.macos.conf.json` built `dmg` only; the updater `.app.tar.gz` comes from the `app` target, so `latest.json` never had a `darwin-aarch64` entry. |
+| **The OTA update fails** | release.yml publish-ota | 🔴 Open | `eas update`: "You're currently using the bare workflow, where runtime version policies are not supported. You must set your runtime version manually." The release itself is unaffected (the job is last and non-blocking). Needs a fixed `runtimeVersion` in the mobile app config, kept in step with `EXPO_RUNTIME_VERSION`. |
+| **The main checkout's packages can lag main** | — | ✅ Worked around | Release preflight failed on the phone typecheck (`audioCtx` not in `TranscribeFileOptions`) because the main checkout still had whisper.rn 0.6.0 after PR #32 moved to 0.7.4 + patch. `bun install --frozen-lockfile` in the main checkout fixed it. The handoff called this error "worktree-only"; it is stale `node_modules`. |
+| **release.ts's "uncommitted changes" message drops the first letter** | — | 🟡 Cosmetic | It printed `pps/desktop/package.json` for `apps/desktop/package.json` when a previous run had left the bump uncommitted. |
