@@ -14,7 +14,7 @@
 // that follows the corner radius exactly, which is the whole point.
 //
 // Cost is one extra View per surface. That is affordable in a list row and is the
-// reason `elevation` is set only on `floating` — a shadow per row in a long
+// reason the shadow is cast only on `floating` — a shadow per row in a long
 // FlatList is what actually costs frames on Android, not the extra view.
 
 import type { ReactNode } from 'react';
@@ -26,7 +26,7 @@ import { BlurView } from 'expo-blur';
 import { View, LinearGradient } from '@/tw';
 import { useTokens } from '@/hooks/use-tokens';
 import { useIsDark } from '@/hooks/use-is-dark';
-import { withAlpha } from '@/lib/color';
+import { castShadow, withAlpha } from '@/lib/color';
 
 /** Corner language. 20 on cards and 28 on pills/sheets is deliberately larger
  *  than the 8px `--radius` the shared palette carries for desktop: a phone is
@@ -157,10 +157,12 @@ export function Surface({
  *  on a warm-black ground is the other half of what makes a dark UI look cold. */
 function shadowFor(tokens: ReturnType<typeof useTokens>, isDark: boolean) {
   return {
-    shadowColor: isDark ? tokens['hairline-bottom'] : tokens['glow-primary'],
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: isDark ? 0.5 : 0.14,
-    shadowRadius: 16,
-    elevation: 12,
+    // `boxShadow`, never `elevation` (v0.31.32, see `castShadow`).
+    boxShadow: castShadow(
+      isDark ? tokens['hairline-bottom'] : tokens['glow-primary'],
+      isDark ? 0.5 : 0.14,
+      32,
+      6,
+    ),
   };
 }
