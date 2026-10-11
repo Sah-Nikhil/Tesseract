@@ -32,6 +32,61 @@ const READY_TIMEOUT: Duration = Duration::from_mins(2);
 /// parse error. The schema is what bounds it there.
 const CAPTION_MAX_TOKENS: u32 = 256;
 
+/// v0.21.5: how many generative requests run at once — the server's `-np` **and** the
+/// client's in-flight limit (`generative_stream`), so the two can't disagree (plan D4).
+/// 2, not 4, from the VRAM arithmetic on an 8 GB card: Qwen3-8B's f16 KV cache is about
+/// 147 KB a token, so `-c 8192` is ~1.2 GB on top of ~4.7 GB of weights; 4 slots
+/// (`-c 16384`) would pass 7 GB before compute buffers. A Windows driver spills an
+/// overrun to system RAM instead of failing, so too high a number makes the app slow,
+/// not broken (`KNOWN_ISSUES.md` § v0.21.5). Raise it only with a re-measure.
+pub const GENERATIVE_PARALLEL: usize = 2;
+
+/// Context each generative slot must hold: `drain_title_summary` sends up to 12,000
+/// characters (3–4k tokens). llama-server splits `-c` across its slots
+/// (`n_ctx / n_parallel` once `-np` is given; checked on build b10068's `--help`), so
+/// `-c` is this times `GENERATIVE_PARALLEL`. Change one and `-c` follows.
+const SLOT_CTX: usize = 4096;
+
+/// The llama-server argv for a chat host (v0.21.5: a pure function, so the flags have a
+/// test). The captioning slot is the same binary plus a projector and keeps one budget of
+/// 4096 with no `-np`: its memory profile was never measured with more (plan D3).
+pub(crate) fn chat_args(model_path: &std::path::Path, mmproj_path: Option<&std::path::Path>) -> Vec<String> {
+    let mut args = vec![
+        "-m".to_string(),
+        model_path.to_string_lossy().into_owned(),
+        "-ngl".to_string(),
+        "99".to_string(),
+    ];
+    match mmproj_path {
+        Some(mm) => {
+            args.extend(["-c".to_string(), SLOT_CTX.to_string()]);
+            args.push("--mmproj".to_string());
+            args.push(mm.to_string_lossy().into_owned());
+        }
+        None => {
+            args.extend(["-c".to_string(), (SLOT_CTX * GENERATIVE_PARALLEL).to_string()]);
+            args.extend(["-np".to_string(), GENERATIVE_PARALLEL.to_string()]);
+        }
+    }
+    args
+}
+
+/// v0.21.5: run generative calls `GENERATIVE_PARALLEL` at a time, yielding each result as
+/// it lands (not in input order; every caller keys its write by id). Every caller of
+/// `complete_json` goes through this, so the client's limit is the server's `-np`.
+/// `buffer_unordered`, not `join_all`: a slot that finishes starts the next item at once.
+pub(crate) fn generative_stream<'a, T, Fut>(
+    items: impl IntoIterator<Item = T> + 'a,
+    call: impl FnMut(T) -> Fut + 'a,
+) -> impl futures_util::Stream<Item = Fut::Output> + 'a
+where
+    T: 'a,
+    Fut: std::future::Future + 'a,
+{
+    use futures_util::StreamExt;
+    futures_util::stream::iter(items).map(call).buffer_unordered(GENERATIVE_PARALLEL)
+}
+
 pub struct LlamaChat {
     server: LlamaServer,
     client: reqwest::Client,
@@ -44,24 +99,10 @@ impl LlamaChat {
         mmproj_path: Option<PathBuf>,
         port: u16,
     ) -> Self {
-        let mut args = vec![
-            "-m".to_string(),
-            model_path.to_string_lossy().into_owned(),
-            "-ngl".to_string(),
-            "99".to_string(),
-            "-c".to_string(),
-            "4096".to_string(),
-        ];
+        let args = chat_args(&model_path, mmproj_path.as_deref());
         // The captioning slot is the same binary plus a projector; the generative
         // slot has none. That is the only difference between the two hosts.
-        let label = match &mmproj_path {
-            Some(mm) => {
-                args.push("--mmproj".to_string());
-                args.push(mm.to_string_lossy().into_owned());
-                "captioning"
-            }
-            None => "generative",
-        };
+        let label = if mmproj_path.is_some() { "captioning" } else { "generative" };
         Self {
             server: LlamaServer::new(server_bin, args, port, label, READY_TIMEOUT),
             client: reqwest::Client::builder()
@@ -180,5 +221,80 @@ mod tests {
     #[test]
     fn v0_5_strip_think_passes_through_when_no_think_block() {
         assert_eq!(strip_think("just an answer"), "just an answer");
+    }
+
+    fn flag(args: &[String], name: &str) -> Option<String> {
+        args.iter().position(|a| a == name).map(|i| args[i + 1].clone())
+    }
+
+    /// `-c` is shared by the slots, so `-np` without a bigger `-c` gives each slot a
+    /// fraction of what `drain_title_summary` sends, and every title job fails.
+    #[test]
+    fn v0_21_5_generative_argv_scales_context_with_slots() {
+        let gen = chat_args(std::path::Path::new("qwen.gguf"), None);
+        assert_eq!(flag(&gen, "-np"), Some(GENERATIVE_PARALLEL.to_string()));
+        assert_eq!(flag(&gen, "-c"), Some((SLOT_CTX * GENERATIVE_PARALLEL).to_string()));
+        assert!(SLOT_CTX >= 4096, "a slot must hold a clipped title/summary input");
+        assert!(!gen.contains(&"--mmproj".to_string()));
+
+        let cap = chat_args(std::path::Path::new("vlm.gguf"), Some(std::path::Path::new("mm.gguf")));
+        assert_eq!(flag(&cap, "-np"), None, "the captioning slot keeps one budget");
+        assert_eq!(flag(&cap, "-c"), Some("4096".to_string()));
+        assert_eq!(flag(&cap, "--mmproj"), Some("mm.gguf".to_string()));
+    }
+
+    /// The client runs exactly `GENERATIVE_PARALLEL` calls at once, and a failed call
+    /// is one result among the others, not the end of the batch (ADR-0030).
+    #[tokio::test]
+    async fn v0_21_5_generative_stream_keeps_the_slots_full_and_isolates_failures() {
+        use futures_util::StreamExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let results: Vec<(usize, Result<usize, String>)> = generative_stream(0..7usize, |i| {
+            let in_flight = in_flight.clone();
+            let peak = peak.clone();
+            async move {
+                let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(10 + (i as u64 % 3) * 5)).await;
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                (i, if i == 2 { Err("model failed".to_string()) } else { Ok(i * 10) })
+            }
+        })
+        .collect()
+        .await;
+
+        assert_eq!(peak.load(Ordering::SeqCst), GENERATIVE_PARALLEL, "both slots in use, never more");
+        let mut ids: Vec<usize> = results.iter().map(|(i, _)| *i).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..7).collect::<Vec<_>>(), "every item answered, the failed one too");
+        assert_eq!(results.iter().filter(|(_, r)| r.is_err()).count(), 1);
+    }
+
+    /// The three generative passes call the model through `generative_stream`. A call
+    /// made under a guard taken per item is one at a time again, whatever `-np` says.
+    #[test]
+    fn v0_21_5_every_generative_pass_runs_its_calls_in_parallel() {
+        fn body<'a>(src: &'a str, name: &str) -> &'a str {
+            let start = src.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            // The first unindented `}` closes it (the checkout may use CRLF).
+            &src[start..start + src[start..].find("\n}").expect("end of fn")]
+        }
+        let jobs = include_str!("../jobs/mod.rs");
+        let sync = include_str!("../sync/mod.rs");
+        for (src, name) in [
+            (jobs, "async fn drain_title_summary("),
+            (sync, "async fn name_new_clusters("),
+            (sync, "async fn suggest_tags_pass_scoped("),
+        ] {
+            let b = body(src, name);
+            let at = b.find("generative_stream(").unwrap_or_else(|| panic!("{name} uses generative_stream"));
+            assert_eq!(b.matches("complete_json(").count(), 1, "{name} has one model call");
+            assert!(b.find("complete_json(").unwrap() > at, "{name}'s model call is inside the stream");
+            assert!(!b[at..].contains("generative.lock()"), "{name} takes no guard per item");
+        }
     }
 }

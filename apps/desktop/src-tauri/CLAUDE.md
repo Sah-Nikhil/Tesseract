@@ -78,6 +78,13 @@ success while doing nothing. The rules below are the ones that have already caus
   `TextEmbedder::embed_with_prefix`, not in `jobs::embed_input_for` (that string also feeds
   the search index). New generative calls get a `max_tokens` unless their output is
   grammar-constrained. Put the server's response body in the error.
+- **The generative slot's `-c` is a budget shared by its slots** (v0.21.5, `ai::chat::chat_args`):
+  `-c = SLOT_CTX × GENERATIVE_PARALLEL` with `-np GENERATIVE_PARALLEL`, so each slot holds 4096.
+  Change `-np` without `-c` and every title job overflows. The captioning slot gets neither.
+  **Every generative call goes through `ai::chat::generative_stream`** (client limit = `-np`),
+  under one guard per batch; a guard taken per item makes the calls one at a time again (a test
+  scans the three passes for that). Write each answer as it lands, with the database lock taken
+  after the await, never across it.
 - **`whisper_args` is a pure function with a test.** It includes `-mc 0`, which stops long
   memos degrading into repeated lines. The phone doesn't pass it yet, so the two devices
   transcribe long audio differently.

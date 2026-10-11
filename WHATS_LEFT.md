@@ -13,7 +13,7 @@ so it can be re-checked quickly. Delete a row when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Planned, not started** | 5 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29 |
+| **Planned, not started** | 4 | v0.17.1, v0.22, v0.23, v0.29 |
 | **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
@@ -94,7 +94,6 @@ Daily use doesn't count as checking.
 | Phase | Plan | ADR | Evidence it isn't built |
 |---|---|---|---|
 | **v0.17.1** ink overlay (pen, eraser, connector arrows) | `docs/plans/v0.17-custom-canvas.md` §(b) | 0021 reserved | `CanvasSurface.tsx:104` has an empty slot for it; no pen or arrow code in `apps/desktop/src`. |
-| **v0.21.5** run AI title/tag calls in parallel | `docs/plans/v0.21.5-generative-concurrency.md` | none | `ai/chat.rs` starts `llama-server` without `-np`; the three callers (`jobs/mod.rs:1223`, `sync/mod.rs:673`, `sync/mod.rs:1085`) hold a lock across each request. |
 | **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
 | **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
 | **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
@@ -109,7 +108,6 @@ Everything else raised in the 2026-09-28 → 30 test runs (decisions waiting on 
 items, unchecked steps, cleanup waiting for permission) is collected in
 `docs/plans/after-v0.31-backlog.md`.
 
-- **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
 - v0.17.1 also delivers the connector arrows v0.6 postponed.
 - v0.23 doesn't depend on v0.22 and can ship first.
 - The local-Wi-Fi fallback is off by default since v0.24.11, but still unencrypted whenever
@@ -223,6 +221,7 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.25** Cancel stops a re-tag run; its toast counts that run; the Folders rail opens the start page | 4 cargo tests and 1 Playwright spec, each proven red; checked on the test desktop 2026-10-04 (`user_test.md` § v0.31.25). | Nothing. |
 | **v0.31.26** AI tags asked once per version, room for the exact tag, a word isn't proof (ADR-0052) | 11 cargo tests, each proven red. Tag test on the TesseractTest copy 2026-10-04: real notes 23% → 12% unrelated; a second Sync 3.5 s with 0 asked. | The target (under 10%, 80% kept) isn't met: 18% on real notes after the 2026-10-05 re-run, mostly a project's sub-tags on its other notes (`KNOWN_ISSUES.md` § "2026-10-04 tag test"); the real Vault's rebuild (the user). |
 | **v0.31.27** a project's sub-tags stay on the notes they describe (plan only) | Planned 2026-10-05 from the v0.31.26 tag test: 4 of the 6 unrelated tags on real notes are HackerHut sub-tags on other HackerHut notes. | Not decided: three options in `docs/plans/v0.31.27-a-sub-tag-must-beat-its-parent.md`; simulate before building. |
+| **v0.21.5** AI title, naming and tag calls run two at a time (`-np 2`, `-c 8192`) | Built 2026-10-08: 3 cargo tests, each proven red (the argv, the client's limit and failure isolation, every pass calling through the shared stream). | Everything on real hardware (`user_test.md` § v0.21.5): the speed-up (plan target: a ≥ 20-candidate tag pass in at most 70% of the old time), peak VRAM under 7.0 GB, tokens/second not below the old figure. Rebuild AI tags (re-tag jobs) still runs one at a time. |
 
 ## ADR numbers
 

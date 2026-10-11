@@ -5750,3 +5750,43 @@ succeeded. `docs/ops/releases-master.md` § 0.15.0.
 
 **Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
 workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.
+
+## v0.21.5 — AI title, naming and tag calls run two at a time (2026-10-08, desktop)
+
+**Built; nothing checked on real hardware.** Plan: `docs/plans/v0.21.5-generative-concurrency.md`
+(D1–D10 followed, differences below). No schema, config, API or UI change; the phone is
+unaffected. Built after v0.31.28, so it ships in the next release whatever its number.
+
+- [x] **Two slots, twice the context** (D1–D3): `ai::chat::chat_args` (a pure function now) gives
+      the generative server `-np 2 -c 8192` from `GENERATIVE_PARALLEL = 2` and `SLOT_CTX = 4096`;
+      the captioning server keeps `-c 4096` and no `-np`. Checked against the test desktop's
+      llama-server (b10068) `--help`: with `-np` given, the KV cache is per slot (`-c / -np`); with
+      none, `-np` is auto with one unified cache. The plan assumed a default of one slot
+      (`KNOWN_ISSUES.md` § v0.21.5).
+- [x] **One stream for every model call** (D4, D7): `ai::chat::generative_stream` runs
+      `GENERATIVE_PARALLEL` calls at once (`buffer_unordered`) and yields each answer as it lands.
+- [x] **`drain_title_summary`** (D5, D8, D10): the claim of 4 is unchanged; its calls go through
+      the stream under one generative guard, and each answer is marked with its own `Ok`/`Err`.
+- [x] **Sync's tag pass** (`suggest_tags_pass_scoped`): every prompt is built first from the
+      vocabulary as loaded (D9), the calls run two at a time, and each answer goes through the same
+      gating and `apply_tag_picks` as before (the phone draft's replace is already inside
+      `apply_tag_picks` since v0.31.23, so step 3's "wrinkle" was gone).
+- [x] **Collection naming** (step 4): the sample reads hoisted into one lock; converted. The
+      "(2)" collision check now re-reads the names when it writes, so a sibling named in the same
+      batch still counts.
+- [x] **Different from the plan:** answers are written as they land (database lock per answer,
+      never across an await) rather than collected and written in one pass after the batch. Same
+      failure isolation (D8), and a drain or Sync cut short loses only the two calls in flight,
+      not the tag pass's whole batch of up to 40.
+- [ ] **Not parallel: Rebuild AI tags.** Re-tag jobs (v0.31.23) call the tag pass for one Object
+      each and `drain_retags` reads the next job fresh before each (v0.31.25, so Cancel stops it).
+      Two at a time would need a decision about Cancel; left for the user.
+- [ ] **Checked on real hardware** (`user_test.md` § v0.21.5): `/slots` shows two slots of 4096,
+      a ≥ 20-candidate tag pass at most 70% of release 0.15.0's time, peak VRAM under 7.0 GB with
+      no shared-memory spill, a 12,000-character note still titled, captioning unchanged. The
+      throughput floor (criterion 4) can't be read in the app: llama-server's timing output goes
+      only to the 8-line error tail.
+
+**Tests: 3 new** (cargo: the argv arithmetic; the stream's limit and failure isolation; a scan that
+each of the three passes calls through the stream and takes no guard per item), each proven red by
+breaking the code it covers. **Suite: 1498** (587 cargo / 339 bun / 572 jest), all passing.
