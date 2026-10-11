@@ -3075,3 +3075,44 @@ swipe the app away so the queue drains later.
       memos (or sideload this build onto the test phone with work pending): they still transcribe,
       and a short one still gets the desktop's correction — the column is NULL for them, which
       reads as Both.
+
+## v0.31.30 — A Tag in Browse opens its Objects; tag changes reach the phone (phone)
+
+**What changed:** Browse → Tags lists every Tag with a count and a chevron, and a tap opens that
+Tag's Objects, newest edit first, the list the desktop's Folders → Tags shows for a selected Tag.
+Each Object opens as it does from a Collection. And the desktop now moves an Object's pull clock
+whenever its tags change (ADR-0053), with a one-time re-pull of every tagged Object after the
+desktop upgrade (migration 0022). No phone schema or API change. Pair the phone with a desktop
+running this build; have its Folders → Tags open beside the phone to compare.
+
+- [ ] **The repair arrives.** On the first sync after the desktop upgrade, the sync trace
+      (`adb logcat -s TesseractShare`, `sync:` lines) shows `pull page …, N stored` marks
+      reaching about as many Objects as the Vault has tagged ones; the next sync shows none.
+- [ ] **The Tags list.** Every Tag the desktop lists is here, in the same (name) order, each
+      with a count and a chevron, and after that first sync each count equals the desktop's
+      (a lower one only for an Object not yet on the phone).
+- [ ] **A tap opens the Tag.** The header reads "Tag" over the Tag's name; the rows are the
+      desktop's for that Tag, in the same order (newest edit first). Pick a Tag with at least
+      three Objects of different types.
+- [ ] **A row opens its Object**: a note into the editor, a memo into the memo screen, a photo
+      into the viewer; long-press renames a note, as in a Collection.
+- [ ] **Back returns to the Tags list**, both the header's back button and Android's Back, and
+      the Segmented control still says Tags. Back from an Object opened inside a Tag returns to
+      that Tag.
+- [ ] **A trashed Object leaves.** Trash one of a Tag's Objects on the desktop, sync: the phone's
+      count drops by one and the row is gone.
+- [ ] **A Tag with nothing on the phone** opens to "Nothing on this phone carries this Tag",
+      not a blank card.
+- [ ] **The list refreshes after a sync** without leaving the screen (`['tagMembers']` joined
+      the refresh list): edit the title of one of an open Tag's Objects on the desktop, sync,
+      and the row's title changes in place.
+- [ ] **A tag added on the desktop arrives, on a hand-filed Object.** Add a Tag by hand on the
+      desktop to an Object you filed into a Collection yourself, sync the phone: it is listed
+      under that Tag and the Tag's count went up by one. Before v0.31.30 it never arrived.
+- [ ] **A tag removed on the desktop leaves, on a pinned Object.** Pin an Object on the desktop,
+      remove one of its Tags there, sync: it is gone from that Tag on the phone.
+- [ ] **A merge.** Merge two Tags on the desktop (Folders → Tags → Select → Merge), sync: the
+      loser is gone from the phone's list and the survivor lists every Object of both, the same
+      count as the desktop.
+- [ ] **A re-tag.** Re-tag one Object on the desktop (right-click its card → Re-tag), wait for the
+      job, sync: the phone's Tags for that Object match the desktop's.

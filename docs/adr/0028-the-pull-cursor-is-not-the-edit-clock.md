@@ -81,3 +81,12 @@ Only `serverTime` is stored, as before. It sits above every watermark the run ju
 - **`synced_at` is not a wall clock and must never be rendered.** It can lead `now_ms()` (D3) and is 0 for most rows. Nothing in either UI reads it; the date on a folder row stays `modified_at`.
 - **A new mobile-visible write must decide which clock it moves.** Content edit → `modified_at`, as today. Anything else the phone renders → `synced_at`. Anything the phone does not render → neither, which is why canvas position (§5.3's position-only fast path) still bumps nothing.
 - The ambiguity this removes is the same *shape* as ADR-0024's: one field carrying two claims, where every gesture that meant one bought the other. That is now the third time in this codebase (0023 layout-vs-pinning, 0024 filing-vs-pinning, 0028 content-vs-sync), and it is worth treating as a smell rather than a coincidence.
+
+## Amendment, 2026-10-11 (ADR-0053, v0.31.30): tag links
+
+The rule above, "anything else the phone renders → `synced_at`", was not applied to tag links.
+The phone renders them (the memo bubble since v0.30.6, Browse's Tags since v0.31.30), and no
+writer of `object_tags` moved either clock, so a pinned or hand-filed Object kept its old tags on
+the phone for good. ADR-0053 makes every tag-link writer move `synced_at`, and **sets D2 aside for
+tag links**: migration 0022 moves the watermark of every live tagged Object once, so every paired
+phone re-pulls them. Filing (D2's original subject) still has no backfill.

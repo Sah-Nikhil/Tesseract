@@ -176,12 +176,20 @@ success while doing nothing. The rules below are the ones that have already caus
   caption-made title and a note's reply reach the phone), a fetched link title
   (`link_preview::apply_preview`, v0.31.17), a decoded length. A new one that forgets the
   bump compiles, passes and never reaches the phone (2026-10-02: no reply bubble for hours).
+- **A tag-link writer moves `synced_at`** (v0.31.30, ADR-0053). Any function that inserts or
+  deletes `object_tags` rows calls `commands::objects::touch_tag_links` (the Objects it changed)
+  or `touch_tag_members` (every Object carrying a tag, before the links go), and only when a
+  link really changed. Without it a pinned or hand-filed Object kept its old tags on the phone
+  for good. `v0_31_30_every_tag_link_writer_moves_synced_at` scans the crate (test modules and
+  comments skipped) and fails on a writer without the call.
 - **A memo with no `duration_ms` gets the length the desktop decoded** (v0.31.12,
   `jobs::fill_missing_duration`, called by `transcribe_one`): only ever over a NULL, and on
   `synced_at`, because a length is phone-visible but not a content edit.
 - `synced_at` can run ahead of the clock; never show it as a date.
 - The pull cursor is a `(watermark, id)` pair; a missing `sinceId` keeps the old behaviour.
-- Migration 0012 backfills nothing, on purpose — so no phone re-downloads the Vault.
+- Migration 0012 backfills nothing, on purpose — so no phone re-downloads the Vault. Migration
+  0022 (v0.31.30) is the one deliberate exception: every live tagged Object rides one more pull,
+  with values that are unique, above every watermark and at or above now.
 - `attach_thumbnails` must be called by each read path that shows image rows (currently
   `list_collection_members`, `list_tag_members`, `list_timeline`), taking the vault lock
   before the database lock.

@@ -329,6 +329,9 @@ pub fn merge_tags(conn: &Connection, loser: &str, survivor: &str) -> rusqlite::R
          SELECT object_id, ?1, source FROM object_tags WHERE tag_id = ?2",
         params![survivor, loser],
     )?;
+    // v0.31.30 (ADR-0053): the loser's Objects now carry the survivor. Before the delete,
+    // while the loser's links still name them; the phone drops the loser on its own.
+    crate::commands::objects::touch_tag_members(conn, loser)?;
     conn.execute("DELETE FROM object_tags WHERE tag_id = ?1", [loser])?;
     conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [loser])?;
     conn.execute("DELETE FROM tags WHERE id = ?1", [loser])?;
@@ -348,6 +351,9 @@ pub fn merge_objects(conn: &Connection, loser: &str, survivor: &str) -> rusqlite
          SELECT ?1, tag_id, source FROM object_tags WHERE object_id = ?2",
         params![survivor, loser],
     )?;
+    // v0.31.30 (ADR-0053): the survivor gained the loser's tags. The loser is trashed
+    // below, which moves its own `modified_at`.
+    crate::commands::objects::touch_tag_links(conn, &[survivor])?;
     // Collisions with an existing survivor edge (same peer+type) are dropped rather
     // than erroring.
     conn.execute(

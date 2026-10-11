@@ -3762,3 +3762,26 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
       *2026-10-04 (TesseractTest desktop rebuilt with the fix, over CDP): rail → start page,
       Alt+3 → start page, Back from "example-v031.com is down" → "Rust Exploration". Before the fix
       the rail left "Rust Exploration" open.*
+
+## v0.31.30 — Tag changes reach the phone (desktop)
+
+**What changed:** every desktop write of an Object's tags moves its pull clock (`synced_at`), and
+migration 0022 moves it once for every live tagged Object (ADR-0053). The phone half, and the
+Browse Tag view itself, is `mobile_test.md` § v0.31.30. Use the TesseractTest desktop; to see a
+row's clock without a phone, read `GET /objects?since=<a recent serverTime>` with a paired
+token, as `scripts/api-smoke.ps1` does, or the database copy.
+
+- [ ] **The upgrade.** Open a copy of a Vault from before v0.31.30: it opens normally, at
+      `user_version` 22, and `SELECT COUNT(*) FROM objects WHERE synced_at > 0` grew by about the
+      number of live tagged Objects. Nothing on the Timeline, Notes or Search moved or changed
+      its date.
+- [ ] **A tag added by hand on a pinned Object** (Inspector → Tags → add): that Object is in the
+      next `GET /objects?since=` page; its date on the Timeline is unchanged and it did not jump
+      to the top.
+- [ ] **A tag removed by hand on an Object you filed yourself**: the same.
+- [ ] **A merge** (Folders → Tags → Select two → Merge): every Object that carried the loser is
+      in the next pull; Objects that only carried the survivor are not.
+- [ ] **A re-tag** (right-click a card → Re-tag): once its job is done, that Object is in the
+      next pull. (Don't judge this by a Sync run: Sync re-stamps every Object it files anyway,
+      ADR-0028.)
+- [ ] **Adding a tag the Object already has** (same name, other case): nothing new in the pull.
