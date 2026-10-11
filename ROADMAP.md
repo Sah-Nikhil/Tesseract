@@ -5750,3 +5750,26 @@ succeeded. `docs/ops/releases-master.md` § 0.15.0.
 
 **Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
 workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.
+
+## v0.31.29 — Fixes from the 2026-10-08 phone run (phone)
+
+**Built; needs a phone build to check.** From the first phone run of release 0.15.0 (a test APK
+upgraded over 0.14.2; partial, `mobile_test.md` § "Run log, 2026-10-08").
+`KNOWN_ISSUES.md` § "2026-10-08 phone run".
+
+- [x] **The note editor's toolbar follows the theme on every surface.** Only its body was themed;
+      tentap paints each button and icon box white by default, so in dark mode the bar was a
+      white strip with near-invisible icons. The theme moved to `apps/mobile/src/lib/editor-theme.ts`
+      and now sets the buttons, icon boxes and the link bar too. A test walks tentap's own
+      default theme, so a colour a later tentap adds fails the suite, not the phone.
+- [x] **A note's title opens at its start.** Android scrolled the one-line field to its caret,
+      at the end, so a long title showed its last words cut on the left. `setSelection(0, 0)`
+      when the note loads and on blur (the `tw` `TextInput` now declares `ref`).
+- [x] **The transcription queue logs to logcat** (`pipeline:` lines beside `sync:`): each
+      drain's start and end, each pass's choice, waits, skips, and each step's time and outcome.
+      Two shared memos sat at "Queued for transcription" for about 2 minutes in the run and
+      nothing in the log could say why.
+- [ ] **Checked on a phone**: `mobile_test.md` § v0.31.29.
+
+**Tests: 6 new** (bun, `scripts/lib/mobile-editor-theme.test.ts`), proven red by putting back
+the body-only theme. **Suite: 1501** (584 cargo / 345 bun / 572 jest), all passing.
