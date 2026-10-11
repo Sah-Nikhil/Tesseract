@@ -18,7 +18,7 @@ import {
 } from '../db/queries';
 import { commitPullPoint, laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { commentPushField } from '../lib/bookmark-comment';
-import { desktopKeptItsTranscript, pushedTranscriptBy } from '../lib/transcription-mode';
+import { desktopKeptItsTranscript, pushedTranscriptBy, pushedTranscriptSegments } from '../lib/transcription-mode';
 import { isDesktopUnreachable } from '../lib/reachability';
 import {
   SYNC_WATCH_INTERVAL_MS,
@@ -354,6 +354,8 @@ async function runSyncInner(gen: number, errors: string[]): Promise<SyncResult> 
         // is one it transcribes from nothing. Only those two marks are ever sent; a
         // final transcript omits the field.
         ...pushedTranscriptBy(obj.type, obj.transcriptBy),
+        // v0.31.31 (ADR-0054): the transcript's segments, when it has some.
+        ...pushedTranscriptSegments(obj.type, obj.transcriptSegments),
       };
       const stored = await api.pushObject(incoming);
       // v0.31.19: the version that went up, not the row's version now. An edit the user

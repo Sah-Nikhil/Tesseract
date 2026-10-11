@@ -4,6 +4,7 @@ import { ensureModel, MODELS } from './modelManager'
 import { recordTiming } from './timingLog'
 import type { ModelDownloadProgress, TranscriptResult } from './types'
 import { audioCtxFor, audioSecondsOf, dropRepeatedSegments, WAV_HEAD_BYTES, wavDurationSeconds } from './whisperWindow'
+import { segmentsToStore } from '@/lib/transcript-segments'
 
 /**
  * Seconds of audio in the WAV, read from its header (a few KB, never the whole file).
@@ -111,6 +112,9 @@ export async function transcribeAudio(
       durationSeconds,
       detectedLanguage: 'auto',
       audioCtx,
+      // v0.31.31 (ADR-0054): the segments the transcript was made of, after the repeat
+      // filter, so the memo screen can play from a line.
+      segments: segmentsToStore(kept, durationSeconds),
     }
   } finally {
     await ctx.release()

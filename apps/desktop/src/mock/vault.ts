@@ -119,6 +119,17 @@ export const OBJECTS: CanvasObject[] = [
     title: "Walk-and-talk: what 0.12 is for",
     aiSummary:
       "Verification, not features. Work mobile_test.md from v0.24.5 down before anything new is planned.",
+    // v0.31.31: a transcript, so the Memo View has something to show and to edit.
+    content: doc(
+      "Okay so the point of point twelve is verification, not features.",
+      "Work through the mobile test file from v0.24.5 down before anything new gets planned.",
+    ),
+    transcriptBy: "desktop",
+    // v0.31.31 (ADR-0054): its Whisper segments, exactly its words, so its lines can be clicked.
+    transcriptSegments: [
+      { startMs: 0, endMs: 4200, text: "Okay so the point of point twelve is verification, not features." },
+      { startMs: 4200, endMs: 9800, text: "Work through the mobile test file from v0.24.5 down before anything new gets planned." },
+    ],
     source: "capture_stream",
     canvasId: INBOX_CANVAS_ID,
     canvasX: 80,

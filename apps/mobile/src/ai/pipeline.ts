@@ -307,7 +307,7 @@ export async function runPipelineQueue(): Promise<void> {
           const wavPath = row.wavPath ?? ''
           // A shared voice note reaches here too: `decode` wrote its WAV and moved it on
           // to this step, so it is drafted by the same rule.
-          const { transcript, audioCtx } = await transcribeAudio(wavPath, { memoId: row.id })
+          const { transcript, audioCtx, segments } = await transcribeAudio(wavPath, { memoId: row.id })
           // v0.31.1: "*phone rings*" is Whisper saying it heard no words. Fail the
           // step with the desktop's wording rather than save it as the transcript.
           if (!isSpeech(transcript)) {
@@ -326,7 +326,8 @@ export async function runPipelineQueue(): Promise<void> {
           // while this memo sat in the queue, and ADR-0050 says a mode change never
           // rewrites memos already captured.
           const transcriptBy = transcriptByAfterPhone(row.modeAtCapture, audioCtx)
-          await applyTranscript(db, row.id, wrapPlainText(transcript), transcriptBy)
+          // v0.31.31 (ADR-0054): with its segments, so its lines can be tapped.
+          await applyTranscript(db, row.id, wrapPlainText(transcript), transcriptBy, segments)
           try {
             // No `await`: expo-file-system's `File.delete()` is `(): void`, i.e.
             // synchronous. The await was on `undefined` and did nothing — the

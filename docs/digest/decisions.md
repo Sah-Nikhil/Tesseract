@@ -59,6 +59,7 @@ default was wrong.
 | 0050 | **Who transcribes a phone memo is a setting with three values.** `transcriptionMode` in the desktop's `config.json`, mirrored on the phone and changeable from either: `both` (0049's draft-then-final, the default), `phone` (the phone's transcript is final, short window included) or `desktop` (the phone transcribes nothing; the memo waits, labelled, for the desktop). The memo carries the decision (`transcript_by`), not the setting. Amends 0043: the user may choose that the phone transcribes nothing. (v0.31.11.) |
 | 0051 | **Pairing with another Vault asks what happens to the phone's notes.** The phone records its notes' Vault (`sync_meta` `tesseract.dataVaultId`, kept across Disconnect). A scanned code for another Vault, with notes on the phone, asks before the code is claimed, every time: bring the unsent captures (stripped of the old Vault's Collection, Canvas place, pins and tags) or start fresh; the rest, the old Vault's vocabulary and the sync state go, and the new Vault is pulled from the start. Same Vault, or an empty phone: no question. (v0.31.15.) |
 | 0052 | **AI tags: asked once per version, room for the exact tag, a word isn't proof.** Sync asks the model about an Object only when its text changed since it last asked (`objects.ai_tags_seen_hash`); existing tags need a higher margin and one of the 3 places is kept for a new tag (amended 2026-10-05: one new tag at most, and a new name close to an existing tag reuses it, gated); a tag whose name is in the note is judged with those words removed, short notes need a higher margin. |
+| 0054 | **A transcript's timings travel with its words.** A memo's Whisper segments (`objects.transcript_segments`, JSON `{startMs, endMs, text}`, both apps) are written with the transcript by whichever device made it, synced beside it under the same guard, cleared by an edit; their texts joined are the transcript, or no line is drawn. Older memos get them from a run the user starts in Settings: Whisper re-runs for timings only, kept if at least 90% of the words match, the stored words never change. (v0.31.31; 0053 is v0.31.30's.) |
 
 ## Reserved — do not reuse or renumber
 
@@ -73,4 +74,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0053.**
+**Next free number: 0055** (0053 is taken by v0.31.30, branch `v0.31.30-phone-tag-browse`; 0054 by v0.31.31).

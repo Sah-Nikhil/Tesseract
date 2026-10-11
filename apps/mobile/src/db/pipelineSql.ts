@@ -61,6 +61,52 @@ export const APPLY_MOLD_SQL =
   'pipeline_started_at = NULL, pipeline_priority = NULL ' +
   'WHERE id = ?';
 
+/**
+ * D3 step 1 (transcribe): writes the phone's transcript and moves the memo on to
+ * `mold` — **unless the memo's transcript is the user's** (v0.31.31, ADR-0049: "user
+ * edits win over both, and nothing automatic may overwrite it"). A user edit made on
+ * the desktop reaches the phone by the pull while this memo can still be queued here
+ * (a long queue, a phone offline for hours); then only the step's bookkeeping moves on
+ * and `content`, `content_text` and `transcript_by` keep the user's values. As in
+ * `APPLY_MOLD_SQL`, every CASE sees the row as it was before the UPDATE.
+ *
+ * `IS`, not `=`: `transcript_by` is NULL on most memos (a final phone transcript).
+ *
+ * Parameters: content JSON, content text, transcript_by (`'mobile_draft'` or NULL),
+ * segments JSON (or NULL; v0.31.31, ADR-0054 — kept with the user's words as they are), id.
+ */
+export const APPLY_TRANSCRIPT_SQL =
+  'UPDATE objects SET ' +
+  "content = CASE WHEN transcript_by IS 'user' THEN content ELSE ? END, " +
+  "content_text = CASE WHEN transcript_by IS 'user' THEN content_text ELSE ? END, " +
+  "transcript_by = CASE WHEN transcript_by IS 'user' THEN transcript_by ELSE ? END, " +
+  "transcript_segments = CASE WHEN transcript_by IS 'user' THEN transcript_segments ELSE ? END, " +
+  "wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, " +
+  // v0.26 (ADR-0030 Part 2, ADR-0041): success is the ONLY thing that clears the
+  // reason. Nothing else writes NULL to `pipeline_error` — not the retry, not the bulk
+  // retry — so a memo that finally transcribes is the only way the message goes away.
+  'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
+  'WHERE id = ?';
+
+/**
+ * v0.31.31 (1a, the user's decision): the user edits a memo's transcript on the phone.
+ * Writes the words and nothing they named — never `title` — marks them the user's
+ * (ADR-0049: nothing automatic writes over them on either device), clears the timings
+ * (ADR-0054: no line can be trusted after an edit) and queues the push. `modified_at`
+ * moves past whatever it was, so the desktop's last-write-wins takes the edit; there the
+ * AI title and summary are made again from the new words.
+ *
+ * Only a live voice memo with a transcript; anything else is left untouched (0 rows).
+ *
+ * Parameters: content JSON, content text, now, id.
+ */
+export const EDIT_TRANSCRIPT_SQL =
+  "UPDATE objects SET content = ?, content_text = ?, content_format = 'tiptap', " +
+  "transcript_by = 'user', transcript_segments = NULL, " +
+  'modified_at = MAX(?, modified_at + 1), needs_push = 1 ' +
+  "WHERE id = ? AND type = 'voice_memo' AND deleted_at IS NULL " +
+  "AND content IS NOT NULL AND TRIM(content) <> ''";
+
 /** The Vault's tag names for an Object, as last pulled, joined with the unit separator
  *  (a tag name is normalised kebab-case and can't contain it). A correlated subselect
  *  like `BOOKMARK_COMMENT_COL`, and for the same reason not part of `OBJECT_COLS`. */

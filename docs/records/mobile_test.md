@@ -3075,3 +3075,25 @@ swipe the app away so the queue drains later.
       memos (or sideload this build onto the test phone with work pending): they still transcribe,
       and a short one still gets the desktop's correction — the column is NULL for them, which
       reads as Both.
+
+## v0.31.31 — Edit a transcript, lines you can tap (phone)
+
+**What changed:** see ROADMAP § v0.31.31 and ADR-0054. Needs a phone build (`MIGRATION_15`);
+tests only so far — nothing here has run on a phone.
+
+- [ ] **Edit on the phone.** Open a memo (`/memo/[id]`) → Edit: a text box above the keyboard with
+      the transcript; Save stays off until a word changes; Save → "Transcript saved", "Edited"
+      shown, the memo's title unchanged. Cancel keeps the old words.
+- [ ] **The edit reaches the desktop** on the next sync: the desktop shows the edited words marked
+      "Edited", and after its queue drains a new AI title/summary that reaches the phone back.
+- [ ] **An edit made on the desktop reaches the phone**, no "Draft" label.
+- [ ] **The queue doesn't undo an edit.** Airplane mode, record a memo and let it reach the desktop
+      before the phone transcribes it; edit it on the desktop; bring the phone back so it pulls,
+      then let its queue transcribe the memo: the edited words stay on both devices.
+- [ ] **Lines you can tap.** A memo recorded on this build shows one line per sentence or so; a tap
+      plays from there and lights the line; the lit line follows playback. Another memo's Play
+      still keeps the first one's place.
+- [ ] **Timings from the desktop.** Run "Find timings…" on the desktop; after the next sync an older
+      memo on the phone has lines too.
+- [ ] **A memo with no edit** still transcribes, drafts and gets the desktop's correction as in
+      § v0.31.10 / v0.31.20, and its timings follow the desktop's transcript.

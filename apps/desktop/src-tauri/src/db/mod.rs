@@ -49,6 +49,8 @@ const MIGRATION_0018: &str = include_str!("migrations/0018_transcribe_job.sql");
 const MIGRATION_0019: &str = include_str!("migrations/0019_bookmark_page_description.sql");
 const MIGRATION_0020: &str = include_str!("migrations/0020_transcript_by.sql");
 const MIGRATION_0021: &str = include_str!("migrations/0021_ai_tags_seen_hash.sql");
+// v0.31.31: 23, not 22 — v0.31.30's branch adds 0022 (see the file's header for the merge order).
+const MIGRATION_0023: &str = include_str!("migrations/0023_transcript_segments.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -73,10 +75,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (19, MIGRATION_0019),
     (20, MIGRATION_0020),
     (21, MIGRATION_0021),
+    (23, MIGRATION_0023),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 21;
+pub(crate) const LATEST_VERSION: i64 = 23;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1142,6 +1145,52 @@ mod tests {
             .unwrap();
         assert_eq!(seen, None, "no backfill: the existing Object has not been asked yet");
         assert_eq!(hash, "hash-text", "and keeps its embedding hash");
+    }
+
+    /// v0.31.31 (ADR-0054): 0023 adds `objects.transcript_segments` (NULL on every
+    /// existing row) and the `segment_memo` job type, and its `sync_jobs` rebuild keeps
+    /// every job with its failure reason (ADR-0030).
+    #[test]
+    fn v0_31_31_migration_0023_adds_segments_and_keeps_every_job() {
+        let mut v = TestVault::at_version(21);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content) \
+                 VALUES ('m1', 'voice_memo', 'test', 1, 1, 'words')",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                 VALUES ('j1', 'm1', 'transcribe', 'failed', 3, 5, 'no audio slot', 6)",
+                [],
+            )
+            .unwrap();
+        let refused = v.conn.execute(
+            "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+             VALUES ('j0', 'm1', 'segment_memo', 'pending', 0, 7)",
+            [],
+        );
+        assert!(refused.is_err(), "the job type must not exist before 0023, or this test proves nothing");
+
+        v.migrate_to(23);
+
+        let segs: Option<String> =
+            v.conn.query_row("SELECT transcript_segments FROM objects WHERE id = 'm1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(segs, None, "no backfill: no timings until something makes them");
+        let (status, reason): (String, Option<String>) = v
+            .conn
+            .query_row("SELECT status, last_error FROM sync_jobs WHERE id = 'j1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("failed", Some("no audio slot")));
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
+                 VALUES ('j2', 'm1', 'segment_memo', 'pending', 0, 7)",
+                [],
+            )
+            .unwrap();
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

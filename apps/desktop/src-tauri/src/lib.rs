@@ -13,6 +13,7 @@ mod db;
 mod insights;
 mod jobs;
 mod link_preview;
+mod memo_timings;
 mod models;
 mod models_host;
 mod obsidian;
@@ -186,7 +187,8 @@ pub fn run() {
                     {
                         let st = bg.state::<AppState>();
                         let guard = st.db.lock().unwrap();
-                        if guard.as_ref().is_some_and(sync::retag::run_waiting) {
+                        // v0.31.31: a memo-timing run is a run the same way.
+                        if guard.as_ref().is_some_and(|c| sync::retag::run_waiting(c) || memo_timings::run_waiting(c)) {
                             pause = Duration::from_secs(sync::config::RETAG_LOOP_PAUSE_SECS);
                         }
                     }
@@ -285,6 +287,11 @@ pub fn run() {
             commands::canvas::set_task_status,
             commands::objects::set_pinned,
             commands::objects::set_bookmark_comment,
+            commands::objects::set_memo_transcript,
+            memo_timings::memo_timings_preview,
+            memo_timings::start_memo_timings,
+            memo_timings::memo_timings_progress,
+            memo_timings::cancel_memo_timings,
             commands::system::model_status,
             sync::run_sync,
             sync::retag::retag_preview,

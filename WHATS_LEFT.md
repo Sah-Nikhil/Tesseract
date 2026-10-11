@@ -152,9 +152,9 @@ needs a signed macOS build (ADR-0019). The autostart setting is already cross-pl
 |---|---|---|
 | v0.5 | Built-in Windows OCR before the image model | Not built. Only if v1.0's speed check shows the image model is too slow. |
 | v0.6 | Connector arrows on the Canvas | Postponed; comes with v0.17.1. |
-| v0.18 | Editing a memo's transcript | Postponed: it needs its own save path, or the editor overwrites the memo's title. |
-| v0.18 | Highlighting the search match in a transcript | Blocked: search doesn't return where the match is. |
-| v0.18 | Tap a transcript line to jump the audio there | Needs word timings stored — a phone and schema change. |
+| v0.18 | Editing a memo's transcript | **Built in v0.31.31, both apps** (own save path, title untouched, `'user'`, AI title/summary redone). Unchecked on the test desktop and a phone. |
+| v0.18 | Highlighting the search match in a transcript | **Built in v0.31.31 (desktop):** `run_search` returns the keyword half's words; the Memo View marks them when opened from Search. Unchecked on the test desktop. |
+| v0.18 | Tap a transcript line to jump the audio there | **Built in v0.31.31, both apps (ADR-0054):** segments stored with the transcript, synced, cleared by an edit; older memos via Settings → Memo timings. Unchecked on the test desktop and a phone; the desktop now transcribes with timestamps on (unmeasured on the long memo). |
 | v0.24.3 | Search compares vectors uncentred; Sync compares them centred | Unresolved. Check this first if phone search misses things. |
 
 **Open bugs** (details in `docs/records/KNOWN_ISSUES.md` under the version):

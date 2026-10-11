@@ -1,18 +1,38 @@
+import { useState } from 'react';
+import { KeyboardAvoidingView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  activeLineIndex,
+  canSaveTranscript,
+  editedParagraphs,
+  formatDuration,
+  transcriptDraft,
+  transcriptLines,
+} from '@tesseract/shared';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
+import { runSync } from '@/api/sync';
 import { AudioPlayer } from '@/components/ui/audio-player';
 import { Bloom } from '@/components/ui/bloom';
+import { Button } from '@/components/ui/button';
+import { playMemoFrom, useMemoPlayback } from '@/components/ui/memo-player';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
-import { flattenTiptap } from '@/db/flatten';
-import { getObject } from '@/db/queries';
+import { getObject, setMemoTranscript } from '@/db/queries';
+import { useTokens } from '@/hooks/use-tokens';
 import { isDraftTranscript, missingTranscriptLabel } from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
-import { ScrollView, View } from '@/tw';
+import { textSelectionColors } from '@/lib/text-selection';
+import { showToast } from '@/lib/toast';
+import { contentParagraphs } from '@/lib/transcript-segments';
+import { Pressable, ScrollView, TextInput, View } from '@/tw';
+
+/** Every list that shows a memo's transcript or its AI title (as `rename-title-dialog`'s
+ *  list for titles): an edit touches one row that several surfaces render. */
+const TRANSCRIPT_QUERY_KEYS = [['timeline'], ['captureStream'], ['notes'], ['collectionMembers'], ['search']];
 
 /**
  * v0.20.8 — a Voice Memo's detail screen: play the recording, read the transcript.
@@ -21,17 +41,23 @@ import { ScrollView, View } from '@/tw';
  * (`isOpenable` admitted only `note` and `custom_canvas`), and routing it to
  * `/note/[id]` instead would have been worse: that screen's `unsupportedContentReasons`
  * treats a memo's transcript as ordinary prose and hands it to **tentap as editable
- * content**, which is the same class of mistake v0.18.1 fixed for Bookmarks. A memo's
- * transcript is machine output; it has a player, and the desktop's own `MemoView`
- * settled that shape already.
+ * content**, which is the same class of mistake v0.18.1 fixed for Bookmarks.
  *
- * Read-only on purpose — the desktop's transcript isn't editable yet either
- * (KNOWN_ISSUES § v0.18), and adding an editor here would be the phone claiming an
- * affordance the Vault's other half doesn't have.
+ * v0.31.31: the transcript can be edited here too (the user's decision, 1a), through its
+ * own save path and never the note editor: Edit opens a plain text box (a blank line
+ * between paragraphs), Save writes the words — never the title — marks them the user's
+ * (`transcript_by = 'user'`, which nothing automatic overwrites on either device,
+ * ADR-0049), clears the timings and pushes. And a memo with timings (ADR-0054) shows one
+ * line per Whisper segment; a tap plays from that line, and the line playing is lit.
  */
 export default function MemoViewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const qc = useQueryClient();
+  const tokens = useTokens();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const playback = useMemoPlayback(id);
 
   const { data: memo } = useQuery({
     queryKey: ['note', id], // same key as the note screen — one cached row, not two
@@ -53,17 +79,50 @@ export default function MemoViewScreen() {
     refetchInterval: (query) => (query.state.data ? false : 4000),
   });
 
-  const transcript = memo ? flattenTiptap(memo.content).trim() : '';
+  const paragraphs = contentParagraphs(memo?.content);
+  const transcript = paragraphs.join('\n\n');
   const title = memo?.title ?? memo?.aiTitle ?? TYPE_META.voice_memo.label;
   // v0.31.10 (ADR-0049): the phone's short-window draft, until the desktop's arrives.
-  const draft = isDraftTranscript(memo?.transcriptBy, transcript.length > 0);
+  const draftLabel = isDraftTranscript(memo?.transcriptBy, transcript.length > 0);
+  const durationS = memo?.durationMs != null ? memo.durationMs / 1000 : null;
+  // v0.31.31: lines to tap only with the audio here and segments that are these words.
+  const lines = audioUri ? transcriptLines(paragraphs, memo?.transcriptSegments) : null;
+  const heard = playback.playing || playback.currentTime > 0;
+  const lit = lines && heard ? activeLineIndex(lines, playback.currentTime * 1000) : -1;
+
+  const editing = draft !== null;
+  const saveable = editing && canSaveTranscript(paragraphs, draft) && !saving;
+
+  const save = async () => {
+    if (draft === null || !saveable) return;
+    setSaving(true);
+    try {
+      const db = await getDb();
+      const written = await setMemoTranscript(db, id, editedParagraphs(draft));
+      if (!written) {
+        showToast('This memo has no transcript to edit any more.');
+        return;
+      }
+      setDraft(null);
+      void qc.invalidateQueries({ queryKey: ['note', id] });
+      TRANSCRIPT_QUERY_KEYS.forEach((key) => void qc.invalidateQueries({ queryKey: key }));
+      showToast('Transcript saved');
+      // Best-effort: the row is flagged for the push, so a failure here only means the
+      // next sync carries it (the rename dialog's rule).
+      void runSync().catch(() => {});
+    } catch (e) {
+      // The edit stays in the box, so nothing typed is lost to a failed save.
+      showToast(`Couldn't save the transcript: ${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <View className="flex-1 bg-background">
+    // v0.31.31: a text box now lives here, so the keyboard must not cover it
+    // (`behavior="padding"`, offset 0, as every screen with one — see apps/mobile/CLAUDE.md).
+    <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={0} style={{ flex: 1, backgroundColor: tokens.background }}>
       <Bloom />
-      {/* v0.24: was one of four hand-rolled `insets.top + 12` headers with a bare
-          `arrow-back` glyph and a hard bottom border. All four are `ScreenHeader`
-          now — the root Stack is still headerShown:false. */}
       <ScreenHeader
         eyebrow={TYPE_META.voice_memo.label}
         title={title}
@@ -71,7 +130,7 @@ export default function MemoViewScreen() {
         onBack={() => router.back()}
       />
 
-      <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16">
+      <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16" keyboardShouldPersistTaps="handled">
         <Surface className="mb-6">
           <View className="p-4">
             <AudioPlayer memoId={id} uri={audioUri} durationMs={memo?.durationMs ?? null} />
@@ -80,7 +139,7 @@ export default function MemoViewScreen() {
 
         <View className="mb-2 flex-row items-center gap-2">
           <Text variant="overline">Transcript</Text>
-          {draft && (
+          {draftLabel && !editing && (
             <Text
               variant="overline"
               className="text-accent-text"
@@ -89,18 +148,76 @@ export default function MemoViewScreen() {
               Draft
             </Text>
           )}
+          {memo?.transcriptBy === 'user' && !editing && (
+            <Text variant="overline" className="text-muted-foreground" accessibilityLabel="Edited by you">
+              Edited
+            </Text>
+          )}
+          <View className="flex-1" />
+          {editing ? (
+            <View className="flex-row gap-2">
+              <Button label="Cancel" variant="ghost" size="sm" onPress={() => setDraft(null)} disabled={saving} />
+              <Button label={saving ? 'Saving…' : 'Save'} size="sm" onPress={() => void save()} disabled={!saveable} />
+            </View>
+          ) : (
+            transcript.length > 0 && (
+              <Button
+                label="Edit"
+                icon="create-outline"
+                variant="ghost"
+                size="sm"
+                onPress={() => setDraft(transcriptDraft(paragraphs))}
+                accessibilityLabel="Edit the transcript. The memo's title stays as it is."
+              />
+            )
+          )}
         </View>
-        {/* Read-only on purpose — see the header comment. Selectable, because the
-            transcript is the one thing on this screen worth copying out. */}
-        <Text variant="body" className="leading-[23px]" selectable>
-          {transcript ||
-            // v0.31.11 (ADR-0050): a memo left for the desktop says so.
-            missingTranscriptLabel(
-              memo?.transcriptBy,
-              'No transcript yet — it appears once the memo has been transcribed.',
-            )}
-        </Text>
+
+        {editing ? (
+          // No vertical padding on a multi-line TextInput (the cursor gets cut off):
+          // the wrapper pads it (apps/mobile/CLAUDE.md § Recording voice memos).
+          <View className="rounded-2xl border border-hairline-top bg-surface-raised px-3 py-2.5">
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              multiline
+              autoFocus
+              accessibilityLabel="Transcript"
+              {...textSelectionColors(tokens.primary)}
+              className="p-0 text-[15px] text-foreground"
+              style={{ includeFontPadding: false, lineHeight: 23, minHeight: 160, textAlignVertical: 'top' }}
+            />
+          </View>
+        ) : lines ? (
+          <View className="gap-1">
+            {lines.map((line, i) => (
+              <Pressable
+                key={i}
+                onPress={() => void playMemoFrom(id, audioUri, durationS, line.startMs / 1000)}
+                accessibilityRole="button"
+                accessibilityLabel={`Play from ${formatDuration(line.startMs) ?? '0:00'}`}
+                accessibilityState={{ selected: i === lit }}
+                className={`rounded-lg px-2 py-1.5 ${i === lit ? 'bg-secondary' : ''}`}
+              >
+                <Text variant="body" className="leading-[23px]">
+                  {line.text}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : (
+          // Selectable, because the transcript is the one thing on this screen worth
+          // copying out.
+          <Text variant="body" className="leading-[23px]" selectable>
+            {transcript ||
+              // v0.31.11 (ADR-0050): a memo left for the desktop says so.
+              missingTranscriptLabel(
+                memo?.transcriptBy,
+                'No transcript yet — it appears once the memo has been transcribed.',
+              )}
+          </Text>
+        )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }

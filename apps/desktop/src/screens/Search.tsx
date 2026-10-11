@@ -13,7 +13,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type { FilterSpec, TesseractObject } from "@tesseract/shared";
+import type { FilterSpec, MatchTerm, TesseractObject } from "@tesseract/shared";
 import {
   useAddSearchHistory,
   useFileAsCollection,
@@ -149,8 +149,9 @@ export default function Search({
   /** v0.17: open a Custom Canvas found here (ADR-0020). */
   onOpenCanvas: (id: string) => void;
   onOpenDrawing: (id: string) => void;
-  /** v0.18: open a Voice Memo's transcript + player. */
-  onOpenMemo: (id: string) => void;
+  /** v0.18: open a Voice Memo's transcript + player. v0.31.31: with the words the keyword
+   *  half matched in it, which the Memo View marks. */
+  onOpenMemo: (id: string, highlight?: MatchTerm[]) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [ranQuery, setRanQuery] = useState("");
@@ -158,6 +159,8 @@ export default function Search({
   const [filter, setFilter] = useState<FilterSpec>({});
   const [results, setResults] = useState<TesseractObject[]>([]);
   const [vectorUsed, setVectorUsed] = useState(true);
+  // v0.31.31: per result id, the words the keyword half matched (none for meaning/tag hits).
+  const [keywordMatches, setKeywordMatches] = useState<Record<string, MatchTerm[]>>({});
   const [searching, setSearching] = useState(false);
   const [view, setView] = useState<"board" | "list">("board");
   const [included, setIncluded] = useState<Set<string>>(new Set());
@@ -221,6 +224,7 @@ export default function Search({
       if (seq !== searchSeq.current) return;
       setResults(r.results);
       setVectorUsed(r.vectorUsed);
+      setKeywordMatches(r.keywordMatches ?? {});
       setIncluded(new Set(r.results.slice(0, BOARD_CAP).map((o) => o.id)));
       const posMap = new Map<string, { x: number; y: number }>();
       r.results.slice(0, BOARD_CAP).forEach((o, i) => posMap.set(o.id, gridPos(i)));
@@ -278,7 +282,7 @@ export default function Search({
     if (o.type === "custom_canvas") onOpenCanvas(o.id);
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
-    else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
+    else if (o.type === "voice_memo") onOpenMemo(o.id, keywordMatches[o.id]); // v0.18, v0.31.31
     else setInspectorId(o.id);
   };
 

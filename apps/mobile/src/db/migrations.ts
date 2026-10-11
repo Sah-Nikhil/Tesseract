@@ -478,6 +478,13 @@ const MIGRATION_13: string[] = [
 // degraded text.
 const MIGRATION_14: string[] = [`ALTER TABLE objects ADD COLUMN transcription_mode_at_capture TEXT`];
 
+// v0.31.31 (ADR-0054): a voice memo's Whisper segments, `[{startMs, endMs, text}]` as JSON —
+// the desktop's `objects.transcript_segments` (its migration 0023). Synced, unlike the column
+// above: written with the phone's own transcript and pushed with it, pulled with the desktop's,
+// cleared by an edit. Nullable, no CHECK, no backfill (an older memo's timings come from the
+// desktop's timing run, by the pull).
+const MIGRATION_15: string[] = [`ALTER TABLE objects ADD COLUMN transcript_segments TEXT`];
+
 export const MIGRATIONS: Array<[number, string[]]> = [
   [1, MIGRATION_1],
   [2, MIGRATION_2],
@@ -493,4 +500,5 @@ export const MIGRATIONS: Array<[number, string[]]> = [
   [12, MIGRATION_12],
   [13, MIGRATION_13],
   [14, MIGRATION_14],
+  [15, MIGRATION_15],
 ];

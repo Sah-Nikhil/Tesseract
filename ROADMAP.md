@@ -283,7 +283,7 @@ Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and
 - [x] `lib/tiptap.ts` exports `contentBlocks` (the flattening `summarize` already did privately) + 3 unit tests — `summarize` now calls it rather than walking the doc a second way
 - [x] Route `{ kind: "memo"; memoId }` on v0.17's nav stack — pushes, so Back returns to whichever surface you opened the memo from
 - [x] Every open-an-Object path routes a `voice_memo` here: Inbox and Custom Canvas double-click + card context menu ("Open memo"), Timeline row, Search result, Folders/Tags member, Ctrl+K popup
-- [ ] Editable transcript — deferred deliberately, not forgotten. `content` is the embedding/FTS input and the enrichment pass's input, and NoteEditor's autosave would additionally run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`) and overwrite the memo's title with its first transcript line 600ms after opening. It needs a save path of its own, not a prop
+- [x] Editable transcript — *built in v0.31.31 (desktop), see that section; the other two below are still open there.* Deferred deliberately, not forgotten. `content` is the embedding/FTS input and the enrichment pass's input, and NoteEditor's autosave would additionally run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`) and overwrite the memo's title with its first transcript line 600ms after opening. It needs a save path of its own, not a prop
 - [ ] Transcript search-hit highlighting (needs the matched span from `run_search`, which the API doesn't return today)
 - [ ] Word-level timestamps → tap-a-line-to-seek. `whisper.rn` can emit them; nothing stores them, so it's a mobile pipeline + schema change, not a UI one
 
@@ -5750,3 +5750,72 @@ succeeded. `docs/ops/releases-master.md` § 0.15.0.
 
 **Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
 workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.
+
+## v0.31.31 — The memo view's extras: edit, search marks, tap a line (2026-10-11, both apps)
+
+**Built; checked by tests and the desktop browser mock only — not on the test desktop, not on a
+phone.** The three extras v0.18 postponed (`docs/plans/v0.18-memo-view.md` § 7). Built in a worktree
+(branch `v0.31.31-memo-view-extras`) by a subagent. The first pass (2026-10-09) built the desktop
+edit and stopped on the rest with options; the user decided them (2026-10-11): 1a yes, 1b yes,
+2a–2c as recommended, 3a–3e and 3g as recommended, 3f changed (older memos do get timings, by a
+run the user starts). ADR-0054. **Merge after `v0.31.30-phone-tag-browse`**: that branch's desktop
+migration is 0022, this one's is 0023 (`IMPLEMENTATION_PLAN.md` § v0.31.31).
+
+### 1. Edit a memo's transcript (both apps)
+
+- [x] **Desktop: `set_memo_transcript`** — one paragraph per non-empty line, `transcript_by =
+      'user'`, `modified_at` newer than any phone push, **never the title**; the same words write
+      nothing; pending `transcribe`/`segment_memo` jobs dropped; search text and embedding at once.
+      Memo View: Edit / Save / Cancel, an "Edited" mark, Escape cancels, Ctrl+Enter saves.
+- [x] **Phone (1a): Edit on `/memo/[id]`** — a text box, Save / Cancel, "Edited" mark;
+      `EDIT_TRANSCRIPT_SQL` writes the words, `'user'`, never the title, and queues the push,
+      which now carries `transcriptBy: 'user'`.
+- [x] **An edit re-makes the AI title and summary (1b)** on either app's edit: the desktop queues
+      `title_summary` (never `title`); tags follow the new embedding at the next Sync, as before.
+- [x] **Nothing automatic writes over a `'user'` transcript** (ADR-0049) on either device: the
+      desktop's transcribe job and push guard (already), the phone's transcribe step
+      (`APPLY_TRANSCRIPT_SQL`), and a push answer carrying the user's row is taken back.
+- [ ] **Checked** on the test desktop (`user_test.md` § v0.31.31) and a test APK
+      (`mobile_test.md` § v0.31.31).
+
+### 2. Highlight the search match (desktop)
+
+- [x] `run_search` returns `keywordMatches`: per result the keyword half found, the words FTS5
+      matched (`match_terms`, the prefix rule included). Meaning- or tag-only hits get none.
+- [x] Opened from the Search screen, the Memo View marks those words (`markTerms`, accent- and
+      case-blind) and scrolls to the first. Opened from anywhere else: no marks.
+- [ ] **Checked** on the test desktop.
+
+### 3. Tap a transcript line to jump the audio there (both apps, ADR-0054)
+
+- [x] **Timings stored with the transcript** — `objects.transcript_segments` (JSON
+      `[{startMs, endMs, text}]`; desktop migration 0023, phone `MIGRATION_15`), written by
+      whichever device made the transcript (desktop: `verbose_json` with timestamps on for the
+      request; phone: whisper.rn's kept segments, clamped to the audio), synced beside it under
+      the same guard, cleared by an edit.
+- [x] **Desktop Memo View:** one line per segment when they are exactly the transcript's words; a
+      click plays from its start; the line playing is lit.
+- [x] **Phone memo screen:** the same, through the app's one memo player (`playMemoFrom`).
+- [x] **Older memos (3f): Settings → AI models → Memo timings → Find timings…** shows how many
+      memos, how much audio and about how long; Start queues one `segment_memo` job each (a run
+      like a re-tag run: bar and Cancel there and in Insights → Background work, survives a
+      restart, never automatic). Each job re-runs Whisper on the stored audio for the timings
+      only; the transcript never changes; kept only if ≥ 90% of the words match in order
+      (`MIN_SIMILARITY`, pinned by a test), else skipped with the reason. The phone gets them by
+      the pull.
+- [ ] **Checked** on the test desktop (a run over the test Vault's memos; the 28:30 memo
+      transcribed again with timestamps on) and a test APK.
+
+**Known, not decided here:** the desktop now decodes with timestamps on for every transcription
+(`no_timestamps=false` per request; the measured `-mc 0` result was with them off) — unmeasured on
+the long memo, a box in `user_test.md`. The run's estimate assumes 10× realtime, slower than the
+one desktop measurement.
+
+**Tests: 44 new** (18 cargo, 17 bun, 9 jest), counted against v0.31.28's 584 / 339 / 572. Cargo:
+the desktop edit 5, push segments / phone edit / re-title 3, `verbose_json` 2, search terms 2, memo
+timings 5, migration 0023 1. Bun: shared `transcript.test.ts` 10 (the first pass's desktop edit
+tests moved here), `memoTimingsRun` 3, the phone's SQL 4. Jest: segments 5, push 2, `MIGRATION_15`
+2 (+1 changed: `pushedTranscriptBy` now sends `'user'`; `MIGRATION_14` is no longer the highest).
+Every one proven red by breaking the code it covers, files restored and touched. Playwright: 6
+specs in `memo.spec.ts`; Save, lines, search marks and the timings run each proven red; the whole
+visual suite passes. **Suite: 1539** (602 cargo / 356 bun / 581 jest), all passing.

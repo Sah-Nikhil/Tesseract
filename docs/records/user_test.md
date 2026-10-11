@@ -3762,3 +3762,59 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
       *2026-10-04 (TesseractTest desktop rebuilt with the fix, over CDP): rail → start page,
       Alt+3 → start page, Back from "example-v031.com is down" → "Rust Exploration". Before the fix
       the rail left "Rust Exploration" open.*
+
+## v0.31.31 — The memo view's extras: edit, search marks, tap a line (desktop)
+
+**What changed:** see ROADMAP § v0.31.31 and ADR-0054. Use the test desktop (a copy of the Vault,
+never the real one), with the audio slot installed. Note a memo's title, AI title and summary
+first.
+
+**Edit**
+
+- [ ] **Edit and Save.** Open a memo → Edit: a text box with the transcript, a blank line between
+      paragraphs, the caret in it; Save is off. Change a word → Save: "Transcript saved", the new
+      words, "Edited" beside "Transcript".
+      *2026-10-09/11, browser mock (Playwright `memo.spec.ts`): pass. Not yet on the test desktop.*
+- [ ] **The title stays; the AI title and summary are redone.** After the Save, and after a restart,
+      the memo's own title is the one noted. Once the queue has drained, the AI title and summary
+      describe the corrected words (Insights → Background work shows a "Titles & summaries" job).
+- [ ] **Cancel, Escape, an empty box, Ctrl+Enter.** Cancel and Escape keep the old transcript; an
+      emptied box can't be saved; Ctrl+Enter saves.
+      *2026-10-09, browser mock: all four pass.*
+- [ ] **Search finds the new words at once** (keyword mode); a word the edit removed no longer finds it.
+- [ ] **Nothing automatic writes over it.** Edit a short memo the phone drafted before the desktop
+      transcribed it: no `transcribe` job runs for it, and the edit survives the queue and a phone
+      sync.
+- [ ] **The phone gets the edit** (`mobile_test.md` § v0.31.31), and **an edit made on the phone
+      arrives here** marked "Edited", re-titled once.
+
+**Search marks**
+
+- [ ] Search (Ctrl+K, Enter) for a word in a memo's transcript, open the memo from the results: the
+      word is marked and scrolled into view; a prefix ("verif") marks "verification".
+      *2026-10-11, browser mock: pass (one mark, in view).*
+- [ ] A memo the search found only by meaning or a tag shows no marks; the same memo opened from the
+      Inbox shows none. *Mock: the Inbox half passes.*
+
+**Lines you can click**
+
+- [ ] **A new memo has lines.** Record a memo on the phone in `desktop` mode (or let the desktop
+      re-transcribe a draft): its Memo View shows one line per sentence or so; clicking a line plays
+      from there and lights it; the lit line follows playback. *Mock: click lights the line (the
+      mock's audio can't play).*
+- [ ] **An edit removes them**: after Save the transcript is paragraphs again, nothing to click.
+- [ ] **The long memo still transcribes cleanly with timestamps on.** Re-transcribe the 28:30 memo
+      (or the longest on the test Vault): no repeated tail ("I am telling you…"), about as long as
+      before (v0.28 measured 10,514 characters with `-mc 0`).
+
+**Timings for older memos (Settings → AI models → Background work → Memo timings)**
+
+- [ ] **Find timings…** shows a count, minutes of audio and an estimate; Start → a toast, a bar
+      "Finding timings · N%" with Cancel, the same in Insights → Background work.
+      *2026-10-11, browser mock: dialog, Start, bar, Cancel from Background work: pass.*
+- [ ] **A run on the test Vault**: when it ends, the toast counts timed / skipped / failed; timed
+      memos have clickable lines whose words are exactly the stored transcript (unchanged — compare
+      a memo's text before and after); a skipped memo's job row says why. Restart mid-run: the bar
+      comes back and the run continues. Cancel: the rest are left untouched.
+- [ ] **Edited memos and memos without audio are not counted** in the dialog.
+- [ ] **The phone gets the timings** by its next sync (`mobile_test.md` § v0.31.31).

@@ -257,6 +257,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `request` would start another walk. A change made here stays pending until the desktop
   took it, and a pending change wins over the desktop's value. A probe asked before the
   change was confirmed is ignored (`epoch`), or its older answer would undo the change.
+- **A transcript the user edited is theirs** (v0.31.31, ADR-0049/0054): `EDIT_TRANSCRIPT_SQL`
+  (never the title, `'user'`, timings cleared) is the only writer, and `APPLY_TRANSCRIPT_SQL`
+  never writes over it. Segments are pushed only when there are some, never `null`.
 
 ## Small rules from the 2026-09-29 phone run (v0.31.1)
 
