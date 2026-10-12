@@ -19,7 +19,7 @@ of truth.
 - Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
   two or three sections at the start of a session. Don't copy that history into this file.
 - What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-10-05: newest phase **v0.31.28** (the Mac `.dmg` and its updater files reach the release; CI only). Before it, **v0.31.26** (AI tags: asked once per version of a note, a higher bar and room for a new tag, a word in the note isn't proof; ADR-0052; tag test partly met: real notes 28% → 18% unrelated, `KNOWN_ISSUES.md` § "2026-10-05 tag test"). Before it, **v0.31.25** (Cancel stops a re-tag run, and its toast counts that run; the rail's Folders opens the start page even from inside a Collection; found and checked on the test desktop by the run of v0.31.23, whose 10 boxes all pass). Before it, **v0.31.24** (Back to the open Collection, a stalled upload gives up, a restart refusal says so and the phone resends, a new or pasted card never lands inside a box; from the 2026-10-04 desktop run of v0.31.16–22, where 15 of 21 boxes passed; its own desktop boxes pass on the test desktop, the phone's resend is unchecked). Before that, **v0.31.23** (re-tag what you choose, in the background: one `suggest_tags` job per Object, a range picker with an estimate, Re-tag on Search/Timeline/a card, a filling bar with Cancel; plan `v0.31.23-retag-what-you-choose.md`; checked on the test desktop 2026-10-04, `user_test.md` § v0.31.23). Before that, **v0.31.19–v0.31.22**, merged from PR 33 (review fixes, built in another session, not checked): **v0.31.20** (a memo's transcription mode is fixed when it is captured, `MIGRATION_14`; built, not checked), after **v0.31.22** (the newer transcription-mode change wins, ADR-0050 amended; built, not checked) and **v0.31.21** (the desktop streams an attachment upload to disk, closing the v0.10 §7 revisit; built, not checked). Before those, **v0.31.19** (five fixes from a review of this branch: a stale sync run can't mark an unsent edit as synced, the pull's repair point is written before its cursor, one lock and an atomic write for `config.json`, the phone's route check refreshes the desktop's cleartext-fallback flag, and a multi-file share is capped; built, not yet checked; the two findings left to the user then became v0.31.20 and v0.31.22); and before them, built in this session, **v0.31.18** (AI tags that fit: a picked tag must fit the Object better than its average tag, at most 3 AI tags, a box's hint from the tags people chose, one spelling per tag; plan `v0.31.4-tags-that-fit.md`, changes 5–7 left for later; unchecked on the test desktop), after **v0.31.17** (fixes from the 2026-10-02 run of every open checklist box: desktop titles reach the phone, a cleared link comment stays cleared, the note editor toolbar, list refresh, Back in Browse, comment search, memo length, readable selection, a Settings field flush right; tests only, phone and test desktop checks pending), after **v0.31.16** (a note opened from a Custom Canvas, Folders or Search has a Back; browser mock checked, test desktop pending), after **v0.31.15** (Disconnect warns on both apps while a phone is working; pairing with another Vault asks first what happens to the phone's notes, ADR-0051; checked on a test phone and the test desktop 2026-10-01/02), after **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; checked on a test phone 2026-10-01; the 4-minute offline hang's likely cause, a download blocking every Expo call, was fixed in v0.31.15), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
+- As of 2026-10-08: newest phase **v0.31.29** (from the 2026-10-08 phone run of 0.15.0: the note editor's toolbar themed on every surface, a title that opens at its start, the transcription queue traced to logcat; needs a phone build). Before it, **v0.31.28** (the Mac `.dmg` and its updater files reach the release; CI only). Before it, **v0.31.26** (AI tags: asked once per version of a note, a higher bar and room for a new tag, a word in the note isn't proof; ADR-0052; tag test partly met: real notes 28% → 18% unrelated, `KNOWN_ISSUES.md` § "2026-10-05 tag test"). Before it, **v0.31.25** (Cancel stops a re-tag run, and its toast counts that run; the rail's Folders opens the start page even from inside a Collection; found and checked on the test desktop by the run of v0.31.23, whose 10 boxes all pass). Before it, **v0.31.24** (Back to the open Collection, a stalled upload gives up, a restart refusal says so and the phone resends, a new or pasted card never lands inside a box; from the 2026-10-04 desktop run of v0.31.16–22, where 15 of 21 boxes passed; its own desktop boxes pass on the test desktop, the phone's resend is unchecked). Before that, **v0.31.23** (re-tag what you choose, in the background: one `suggest_tags` job per Object, a range picker with an estimate, Re-tag on Search/Timeline/a card, a filling bar with Cancel; plan `v0.31.23-retag-what-you-choose.md`; checked on the test desktop 2026-10-04, `user_test.md` § v0.31.23). Before that, **v0.31.19–v0.31.22**, merged from PR 33 (review fixes, built in another session, not checked): **v0.31.20** (a memo's transcription mode is fixed when it is captured, `MIGRATION_14`; built, not checked), after **v0.31.22** (the newer transcription-mode change wins, ADR-0050 amended; built, not checked) and **v0.31.21** (the desktop streams an attachment upload to disk, closing the v0.10 §7 revisit; built, not checked). Before those, **v0.31.19** (five fixes from a review of this branch: a stale sync run can't mark an unsent edit as synced, the pull's repair point is written before its cursor, one lock and an atomic write for `config.json`, the phone's route check refreshes the desktop's cleartext-fallback flag, and a multi-file share is capped; built, not yet checked; the two findings left to the user then became v0.31.20 and v0.31.22); and before them, built in this session, **v0.31.18** (AI tags that fit: a picked tag must fit the Object better than its average tag, at most 3 AI tags, a box's hint from the tags people chose, one spelling per tag; plan `v0.31.4-tags-that-fit.md`, changes 5–7 left for later; unchecked on the test desktop), after **v0.31.17** (fixes from the 2026-10-02 run of every open checklist box: desktop titles reach the phone, a cleared link comment stays cleared, the note editor toolbar, list refresh, Back in Browse, comment search, memo length, readable selection, a Settings field flush right; tests only, phone and test desktop checks pending), after **v0.31.16** (a note opened from a Custom Canvas, Folders or Search has a Back; browser mock checked, test desktop pending), after **v0.31.15** (Disconnect warns on both apps while a phone is working; pairing with another Vault asks first what happens to the phone's notes, ADR-0051; checked on a test phone and the test desktop 2026-10-01/02), after **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; checked on a test phone 2026-10-01; the 4-minute offline hang's likely cause, a download blocking every Expo call, was fixed in v0.31.15), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
   them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
   phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
   phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
@@ -31,8 +31,10 @@ of truth.
   v0.31.10 answers. Before those, **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
   on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
   newest release **0.15.0** (published 2026-10-05 by CI;
-  carries every phase through v0.31.26; the Mac `.dmg` was attached by hand). Planned but unbuilt: v0.17.1, v0.21.5, v0.22, v0.23,
-  v0.29, v0.31.27 (a project's sub-tags, options not yet chosen).
+  carries every phase through v0.31.26; the Mac `.dmg` was attached by hand). Unbuilt (audited against the code 2026-10-09): v0.17.1,
+  v0.22, v0.23, v0.29, v0.31.5, v0.31.6, v0.31.4's changes 5–7, v0.31.27 (options not yet chosen) and
+  more; v0.21.5 (AI calls two at a time) is merged, 1.28× accepted 2026-10-12. The full list, each with a **Build?** column
+  for the user's yes/no: `WHATS_LEFT.md` § "Left to build".
 
 **Two version numbers — don't mix them up.**
 
@@ -74,7 +76,7 @@ of truth.
     no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
 - **Before touching phone pairing (ADR-0032):** tokens are stored hashed, which protects the
   database file, not the network. The local-Wi-Fi fallback is unencrypted while
-  `allowLanFallback` is on (off by default since v0.24.11, `vault.rs:281`); v0.22 fixes that.
+  `allowLanFallback` is on (off by default since v0.24.11, `vault.rs:146`, default at `:470`); v0.22 fixes that.
   **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
 
 ## Documents
@@ -95,12 +97,12 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 49 written, numbered 0001–0052. **ADR-0050 carries a dated amendment (2026-10-03)**: the
+- ADRs: 51 written, numbered 0001–0054 (0053: a tag-link writer moves the pull clock; 0054: a transcript's timings travel with its words). **ADR-0050 carries a dated amendment (2026-10-03)**: the
   conflict rule for the transcription mode is now "the newer change wins", tracked by a stored
   timestamp, because its original reasoning ("the latest thing the user did") was not true of a
   phone change made before a newer desktop one. **0021, 0033 and 0034 are reserved** for unbuilt work
   (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0053.** One-line summaries of every ADR:
+  reuse or renumber them. **Next free number: 0055.** One-line summaries of every ADR:
   `docs/digest/decisions.md`.
 
 ## Rules for working here
@@ -139,8 +141,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - The logo gradient (`MARK_GRADIENT`) is for the app icon only. The tray icon is one flat
   colour, Android's monochrome icon keeps only transparency, and the splash images must match
   `tokens.primary` exactly or the screen flashes at startup.
-- `board.css`, `editor.css`, `folders.css` and `rail.css` use extra colour names (`--warn`,
-  `--success`, `--accent-subtle`, `--box-fill`, …). Don't drop one when restyling.
+- `board.css`, `editor.css` and `folders.css` use extra colour names (`--warn`, `--success`,
+  `--accent-subtle`, `--box-fill`, …). Don't drop one when restyling. (`rail.css` is commented
+  out since the Tailwind clean-up and imported by nothing.)
 
 ## Per-app notes (loaded when you work in that folder)
 
@@ -163,7 +166,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-10-05: **1495 tests** (584 Rust, 339 bun, 572 jest), all passing. One known
+- Size on 2026-10-08: **1501 tests** (584 Rust, 345 bun, 572 jest), all passing. One known
   flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
   records what its phase added.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests

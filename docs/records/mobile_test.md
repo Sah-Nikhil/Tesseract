@@ -2126,6 +2126,12 @@ Phone sync on.
 - [ ] **Diagnostics:** a memo whose desktop title arrived before its drafting step started
       adds a `transcribe` timing and no `mold` timing. (If the title lands mid-draft, the draft
       still runs to the end and is then discarded; a `mold` timing is expected then.)
+      *2026-10-08: not produced. The phone starts drafting the moment Whisper ends, and the
+      desktop's title is at least one sync away, so it never lands first by itself. How to set it
+      up: Clear timings, record a memo, and while it transcribes press **Stop** on the queue's
+      notification. The step finishes, the queue ends, and the memo waits before drafting. Wait for
+      the desktop's title to reach the phone (a minute or two), then leave and reopen the app so
+      the queue runs again.*
 
 ## v0.30.10 — Send's glow is round (mobile)
 
@@ -3075,6 +3081,104 @@ swipe the app away so the queue drains later.
       memos (or sideload this build onto the test phone with work pending): they still transcribe,
       and a short one still gets the desktop's correction — the column is NULL for them, which
       reads as Both.
+
+## v0.31.29 — Fixes from the 2026-10-08 phone run (phone)
+
+Needs a test APK built from this branch.
+
+- [ ] **The editor toolbar in dark mode**: open a note in dark mode and tap into the text. The
+      bar above the keyboard is the app's card colour, buttons included, and its icons are clearly
+      readable. The same in light mode. Tap the link button: the link bar matches too.
+- [ ] **A long title opens at its start**: open a note whose title is wider than the screen. It
+      shows the first words, not the last. Tap it, edit, tap away: it shows the start again.
+- [ ] **The queue's log**: share two voice notes while one is transcribing. `adb logcat -s
+      TesseractShare` shows `pipeline:` lines for every pass and step, with times.
+
+## Run log, 2026-10-08 (partial; Claude over ADB, test APK 0.15.0)
+
+Test app `com.v3sper.tesseract.test` upgraded from 0.14.2 to 0.15.0 (`adb install -r`), paired to
+the TesseractTest desktop (built from code identical to 0.15.0). Stopped at 02:13 when the phone's
+screen timed out (it slept; the rules don't let a script wake it). Full notes and screenshots:
+the job folder's `checks/phone1008/`.
+
+- **Upgrade (phone migrations 13 and 14): passed.** No crash, Settings reads "Tesseract 0.15.0",
+  still paired, first sync ok in 978 ms, every Browse count the same as before.
+- **Passed:** v0.31.17 link title, photo title, editor toolbar position and Bold, readable
+  selection (composer, Search, note title, both themes); v0.31.20 Both → Phone, Phone → Both, a
+  long memo, a shared voice note.
+- **Partly:** v0.31.17 lists refresh (a new capture showed in Notes at once; the rest not
+  reached); v0.31.20 memos from the previous build (the queued memo re-ran under 0.15.0 but
+  failed on room noise, "no speech", so the desktop's correction is unchecked).
+- **Not produced:** v0.30.6 Diagnostics (see the note under that box).
+- **Needs the user or another setup:** v0.31.14 hang (a QR re-pair), v0.31.19 abandoned run (a
+  slow link), pull repair (a fresh pairing), a provider with no size, v0.31.22 an older desktop.
+- **Not reached:** v0.31 "Copying…"; v0.31.14 "Sync first", "Transfers are untouched"; the rest of
+  v0.31.17; v0.31.19 edit during push, 25 files, byte cap, one file, the phone's search gate;
+  v0.31.20 Desktop mode; v0.31.22 on the phone; v0.31.24 the resend.
+- **Found:** the dark toolbar, the title scrolled to its end, the 2-minute queue gap (v0.31.29).
+
+## v0.31.30 — A Tag in Browse opens its Objects; tag changes reach the phone (phone)
+
+**What changed:** Browse → Tags lists every Tag with a count and a chevron, and a tap opens that
+Tag's Objects, newest edit first, the list the desktop's Folders → Tags shows for a selected Tag.
+Each Object opens as it does from a Collection. And the desktop now moves an Object's pull clock
+whenever its tags change (ADR-0053), with a one-time re-pull of every tagged Object after the
+desktop upgrade (migration 0022). No phone schema or API change. Pair the phone with a desktop
+running this build; have its Folders → Tags open beside the phone to compare.
+
+- [ ] **The repair arrives.** On the first sync after the desktop upgrade, the sync trace
+      (`adb logcat -s TesseractShare`, `sync:` lines) shows `pull page …, N stored` marks
+      reaching about as many Objects as the Vault has tagged ones; the next sync shows none.
+- [ ] **The Tags list.** Every Tag the desktop lists is here, in the same (name) order, each
+      with a count and a chevron, and after that first sync each count equals the desktop's
+      (a lower one only for an Object not yet on the phone).
+- [ ] **A tap opens the Tag.** The header reads "Tag" over the Tag's name; the rows are the
+      desktop's for that Tag, in the same order (newest edit first). Pick a Tag with at least
+      three Objects of different types.
+- [ ] **A row opens its Object**: a note into the editor, a memo into the memo screen, a photo
+      into the viewer; long-press renames a note, as in a Collection.
+- [ ] **Back returns to the Tags list**, both the header's back button and Android's Back, and
+      the Segmented control still says Tags. Back from an Object opened inside a Tag returns to
+      that Tag.
+- [ ] **A trashed Object leaves.** Trash one of a Tag's Objects on the desktop, sync: the phone's
+      count drops by one and the row is gone.
+- [ ] **A Tag with nothing on the phone** opens to "Nothing on this phone carries this Tag",
+      not a blank card.
+- [ ] **The list refreshes after a sync** without leaving the screen (`['tagMembers']` joined
+      the refresh list): edit the title of one of an open Tag's Objects on the desktop, sync,
+      and the row's title changes in place.
+- [ ] **A tag added on the desktop arrives, on a hand-filed Object.** Add a Tag by hand on the
+      desktop to an Object you filed into a Collection yourself, sync the phone: it is listed
+      under that Tag and the Tag's count went up by one. Before v0.31.30 it never arrived.
+- [ ] **A tag removed on the desktop leaves, on a pinned Object.** Pin an Object on the desktop,
+      remove one of its Tags there, sync: it is gone from that Tag on the phone.
+- [ ] **A merge.** Merge two Tags on the desktop (Folders → Tags → Select → Merge), sync: the
+      loser is gone from the phone's list and the survivor lists every Object of both, the same
+      count as the desktop.
+- [ ] **A re-tag.** Re-tag one Object on the desktop (right-click its card → Re-tag), wait for the
+      job, sync: the phone's Tags for that Object match the desktop's.
+
+## v0.31.31 — Edit a transcript, lines you can tap (phone)
+
+**What changed:** see ROADMAP § v0.31.31 and ADR-0054. Needs a phone build (`MIGRATION_15`);
+tests only so far — nothing here has run on a phone.
+
+- [ ] **Edit on the phone.** Open a memo (`/memo/[id]`) → Edit: a text box above the keyboard with
+      the transcript; Save stays off until a word changes; Save → "Transcript saved", "Edited"
+      shown, the memo's title unchanged. Cancel keeps the old words.
+- [ ] **The edit reaches the desktop** on the next sync: the desktop shows the edited words marked
+      "Edited", and after its queue drains a new AI title/summary that reaches the phone back.
+- [ ] **An edit made on the desktop reaches the phone**, no "Draft" label.
+- [ ] **The queue doesn't undo an edit.** Airplane mode, record a memo and let it reach the desktop
+      before the phone transcribes it; edit it on the desktop; bring the phone back so it pulls,
+      then let its queue transcribe the memo: the edited words stay on both devices.
+- [ ] **Lines you can tap.** A memo recorded on this build shows one line per sentence or so; a tap
+      plays from there and lights the line; the lit line follows playback. Another memo's Play
+      still keeps the first one's place.
+- [ ] **Timings from the desktop.** Run "Find timings…" on the desktop; after the next sync an older
+      memo on the phone has lines too.
+- [ ] **A memo with no edit** still transcribes, drafts and gets the desktop's correction as in
+      § v0.31.10 / v0.31.20, and its timings follow the desktop's transcript.
 
 ## v0.31.32 — The phone's last glows are drawn round (phone)
 

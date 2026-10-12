@@ -104,7 +104,14 @@ impl Transcriber {
 
     /// Transcribe already-decoded audio. Takes [`crate::ai::audio::Pcm`] rather than
     /// a path so the decode stays a pure function testable without a model.
-    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm) -> Result<String, String> {
+    ///
+    /// v0.31.31 (ADR-0054): asks for `verbose_json` with timestamps on for this request
+    /// (`no_timestamps=false`; the server is still spawned with `-nt`, whose measured
+    /// reason was prose output), so each segment comes back with its start and end.
+    /// When the reply carries timed segments, the transcript's text is those segments
+    /// joined (`Transcript::from_reply`), so the lines the Memo View draws are exactly
+    /// the text stored.
+    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm) -> Result<Transcript, String> {
         if pcm.samples.is_empty() {
             return Err("the recording decoded to no audio".to_string());
         }
@@ -118,7 +125,8 @@ impl Transcriber {
             .map_err(|e| e.to_string())?;
         let form = reqwest::multipart::Form::new()
             .part("file", part)
-            .text("response_format", "json")
+            .text("response_format", "verbose_json")
+            .text("no_timestamps", "false")
             .text("temperature", "0.0");
 
         let url = format!("{base}/inference");
@@ -146,7 +154,7 @@ impl Transcriber {
             .text()
             .await
             .map_err(|e| format!("could not read whisper-server's reply: {e}"))?;
-        parse_transcript(&body)
+        Transcript::from_reply(&body)
     }
 
     pub async fn kill_if_idle(&self) {
@@ -198,6 +206,64 @@ pub fn parse_transcript(body: &str) -> Result<String, String> {
 
     // Not JSON — an older build answering in plain text.
     Ok(trimmed.to_string())
+}
+
+/// v0.31.31 (ADR-0054): one transcription's text and its timed segments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transcript {
+    pub text: String,
+    /// Empty when the reply carried no usable timings (an older build, plain text).
+    pub segments: Vec<crate::models::TranscriptSegment>,
+}
+
+impl Transcript {
+    /// Read whisper-server's reply. With timed segments, `text` is the segments' texts
+    /// joined by single spaces — the invariant the Memo View's line view relies on —
+    /// otherwise it is `parse_transcript`'s text and there are no segments.
+    pub fn from_reply(body: &str) -> Result<Transcript, String> {
+        let segments = parse_segments(body);
+        if segments.is_empty() {
+            return Ok(Transcript { text: parse_transcript(body)?, segments });
+        }
+        let text = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        Ok(Transcript { text, segments })
+    }
+}
+
+/// v0.31.31: the timed segments of a `verbose_json` reply, in milliseconds. whisper-server
+/// gives `start`/`end` in seconds (floats). A segment without both numbers, or with no
+/// words, is left out, and if any segment lacks timings none are returned: a partial set
+/// would seek to the wrong line. Times are made non-decreasing and `end >= start`, because
+/// a short audio window can stamp a segment past the audio's end or out of order.
+pub fn parse_segments(body: &str) -> Vec<crate::models::TranscriptSegment> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.get("segments").and_then(|s| s.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut floor = 0i64;
+    for s in arr {
+        let text = s
+            .get("text")
+            .and_then(|t| t.as_str())
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        let (Some(start), Some(end)) =
+            (s.get("start").and_then(|v| v.as_f64()), s.get("end").and_then(|v| v.as_f64()))
+        else {
+            return Vec::new();
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let start_ms = ((start * 1000.0).round() as i64).max(floor);
+        let end_ms = ((end * 1000.0).round() as i64).max(start_ms);
+        floor = start_ms;
+        out.push(crate::models::TranscriptSegment { start_ms, end_ms, text });
+    }
+    out
 }
 
 /// Does a transcript contain any speech? (v0.31.1)
@@ -272,6 +338,42 @@ mod tests {
             joined.contains("-mc 0"),
             "max-context must be 0 or long memos degenerate: {joined}"
         );
+    }
+
+    /// v0.31.31 (ADR-0054): a `verbose_json` reply gives timed segments in ms, and the
+    /// text is exactly those segments joined, so the line view matches what is stored.
+    #[test]
+    fn v0_31_31_verbose_json_gives_timed_segments_and_the_text_they_make() {
+        let body = r#"{"text":" Queue growth test.  Water the fern.","segments":[
+            {"id":0,"text":" Queue growth test.","start":0.0,"end":1.84},
+            {"id":1,"text":"  Water   the fern. ","start":1.84,"end":3.2},
+            {"id":2,"text":"  ","start":3.2,"end":3.3}]}"#;
+        let t = Transcript::from_reply(body).unwrap();
+        assert_eq!(t.text, "Queue growth test. Water the fern.");
+        assert_eq!(
+            t.segments,
+            vec![
+                crate::models::TranscriptSegment { start_ms: 0, end_ms: 1840, text: "Queue growth test.".into() },
+                crate::models::TranscriptSegment { start_ms: 1840, end_ms: 3200, text: "Water the fern.".into() },
+            ]
+        );
+    }
+
+    /// No timings, or only some, means no segments — never a partial set — and the
+    /// text still comes through as before. Times out of order are made monotonic.
+    #[test]
+    fn v0_31_31_segments_without_timings_are_dropped_whole() {
+        let partial = r#"{"text":"a b","segments":[{"text":"a","start":0.0,"end":1.0},{"text":"b"}]}"#;
+        let t = Transcript::from_reply(partial).unwrap();
+        assert!(t.segments.is_empty());
+        assert_eq!(t.text, "a b");
+        assert!(parse_segments("plain text").is_empty());
+        assert!(parse_segments(r#"{"text":"only text"}"#).is_empty());
+
+        let backwards = r#"{"segments":[{"text":"one","start":2.0,"end":1.0},{"text":"two","start":1.5,"end":3.0}]}"#;
+        let s = parse_segments(backwards);
+        assert_eq!((s[0].start_ms, s[0].end_ms), (2000, 2000));
+        assert_eq!((s[1].start_ms, s[1].end_ms), (2000, 3000));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
@@ -48,6 +48,12 @@ const SKIP_MS = 10_000;
  */
 let activeEl: HTMLAudioElement | null = null;
 
+/** v0.31.31: what the Memo View's transcript lines drive (ADR-0054). */
+export interface AudioPlayerHandle {
+  /** Jump to `ms` and play from there. */
+  playFrom: (ms: number) => void;
+}
+
 export default function AudioPlayer({
   filePath,
   /**
@@ -56,9 +62,15 @@ export default function AudioPlayer({
    * beat to arrive, and a total that pops in late reads as a broken recording.
    */
   fallbackMs = null,
+  handle,
+  onPosition,
 }: {
   filePath: string;
   fallbackMs?: number | null;
+  /** v0.31.31: lets a tapped transcript line move the playhead. */
+  handle?: Ref<AudioPlayerHandle>;
+  /** v0.31.31: the playhead, so the Memo View can light the line being played. */
+  onPosition?: (ms: number) => void;
 }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -116,6 +128,25 @@ export default function AudioPlayer({
     setPositionMs(clamped);
   };
 
+  // v0.31.31: a tapped line plays from its start. Not clamped to `totalMs`: the line's
+  // time comes from the same recording, and an unknown total must not stop the jump.
+  useImperativeHandle(
+    handle,
+    () => ({
+      playFrom: (ms: number) => {
+        const el = ref.current;
+        const at = Math.max(0, ms);
+        // The playhead (and the lit line) move at once, before the media catches up.
+        setPositionMs(at);
+        onPosition?.(at);
+        if (!el || failed) return;
+        el.currentTime = at / 1000;
+        void el.play().catch(() => setFailed(true));
+      },
+    }),
+    [failed, onPosition],
+  );
+
   const cycleSpeed = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
   return (
@@ -132,7 +163,11 @@ export default function AudioPlayer({
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) setMediaMs(d * 1000);
         }}
-        onTimeUpdate={(e) => setPositionMs(e.currentTarget.currentTime * 1000)}
+        onTimeUpdate={(e) => {
+          const ms = e.currentTarget.currentTime * 1000;
+          setPositionMs(ms);
+          onPosition?.(ms);
+        }}
         onPlay={(e) => {
           if (activeEl && activeEl !== e.currentTarget) activeEl.pause();
           activeEl = e.currentTarget;

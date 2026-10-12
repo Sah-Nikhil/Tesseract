@@ -1,5 +1,5 @@
 // v0.12 D4: transcript → draft title/summary/tags. Flat JSON shape (small-model-
-// friendly, same lesson as extractionPrompt.ts).
+// friendly, same lesson as the old extraction prompt, removed 2026-10-09).
 //
 // v0.21.2: the summary spec is 1-2 sentences, down from 1-3. Every generated token
 // is decoded serially on the phone's CPU at single-digit tokens/second, so the

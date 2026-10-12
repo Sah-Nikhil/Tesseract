@@ -1,13 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { type ComponentProps, useCallback, useMemo, useState } from 'react';
 import { BackHandler, FlatList, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import type { TesseractObject } from '@tesseract/shared';
+import type { TagCount, TesseractObject } from '@tesseract/shared';
 
 import { View } from '@/tw';
 import { EmptyState, useIconMuted } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
+import { PressableSurface } from '@/components/ui/pressable-surface';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
 import { Surface } from '@/components/ui/surface';
@@ -25,7 +26,8 @@ import {
   type CollectionWithCount,
   listCollectionMembers,
   listCollectionsWithCounts,
-  listTags,
+  listTagMembers,
+  listTagsWithCounts,
   unfiledCount,
   unfiledTypeCounts,
 } from '@/db/queries';
@@ -44,7 +46,25 @@ const GRID_GUTTER = 16;
 const GRID_GAP = 12;
 const GRID_COLUMNS = 2;
 
-function MemberList({ objects }: { objects: TesseractObject[] }) {
+type Empty = { icon: ComponentProps<typeof Ionicons>['name']; message: string; hint: string };
+
+const EMPTY_COLLECTION: Empty = {
+  icon: 'folder-open-outline',
+  message: 'Nothing filed here yet',
+  hint: 'Objects land in a Collection when you file them, or when Sync proposes it on the desktop.',
+};
+
+// v0.31.30: a Tag whose Objects are all trashed, or haven't reached this phone yet,
+// opens to this rather than to a blank card.
+const EMPTY_TAG: Empty = {
+  icon: 'pricetag-outline',
+  message: 'Nothing on this phone carries this Tag',
+  hint: 'Tags are added on the desktop, and reach the phone with the Objects they are on.',
+};
+
+// v0.31.30: a Collection's and a Tag's Objects are the same list, as on the desktop
+// (both render `ContentRow`); only the empty state says which one this is.
+function MemberList({ objects, empty }: { objects: TesseractObject[]; empty: Empty }) {
   const router = useRouter();
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   return (
@@ -70,13 +90,7 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
               onLongPress={() => isRenamable(item.type) && setRenameTarget(renameTargetFor(item))}
             />
           )}
-          ListEmptyComponent={
-            <EmptyState
-              icon="folder-open-outline"
-              message="Nothing filed here yet"
-              hint="Objects land in a Collection when you file them, or when Sync proposes it on the desktop."
-            />
-          }
+          ListEmptyComponent={<EmptyState icon={empty.icon} message={empty.message} hint={empty.hint} />}
         />
       </Surface>
       <RenameTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)} />
@@ -84,34 +98,56 @@ function MemberList({ objects }: { objects: TesseractObject[] }) {
   );
 }
 
-// v0.11 D9/§5.5: Folder view works fully (Collections + counts are synced). Tag
-// view is vocabulary-only this phase — no bulk tag↔object membership sync exists
-// yet (see docs/records/KNOWN_ISSUES.md §v0.11), so tapping a tag has nowhere to go.
-//
-// v0.24: that inertness is now *stated* rather than merely true. A tag row used to
-// be styled identically to a folder row — same padding, same divider, same weight —
-// while doing nothing on tap, which made it read as a broken button. It now has no
-// chevron, no press feedback, sits at reduced emphasis, and the list carries a
-// footnote saying where tags do work. Nothing about the data changed; this is the
-// screen no longer lying about what it can do.
-export default function BrowseScreen() {
+/** v0.31.30: one Tag in the Tags list: its name, how many live Objects carry it, and a
+ *  chevron, because a tap opens them. The desktop's Tags tab shows the same two facts. */
+function TagRow({ tag, divider, onPress }: { tag: TagCount; divider: boolean; onPress: () => void }) {
   const iconMuted = useIconMuted();
+  return (
+    <View>
+      {divider ? <View className="ml-4 h-px bg-hairline-bottom" /> : null}
+      <PressableSurface
+        onPress={onPress}
+        accessibilityLabel={`Tag ${tag.name}, ${tag.count} ${tag.count === 1 ? 'Object' : 'Objects'}`}
+        scaleTo={0.98}
+        className="flex-row items-center gap-2.5 px-4 py-3"
+      >
+        <Ionicons name="pricetag-outline" size={16} color={iconMuted} />
+        <Text variant="body" className="flex-1" numberOfLines={1}>
+          {tag.name}
+        </Text>
+        <Text variant="caption">{tag.count}</Text>
+        <Ionicons name="chevron-forward" size={16} color={iconMuted} />
+      </PressableSurface>
+    </View>
+  );
+}
+
+// v0.11 D9/§5.5: Folder view works fully (Collections + counts are synced).
+//
+// v0.31.30: so does the Tag view. Tapping a Tag opens its Objects, newest edit first,
+// the list the desktop's Tags tab shows for a selected Tag. The links had been on the
+// phone since v0.15 Part A2 (the pull writes `object_tags`); until now the row was a
+// deliberately inert View (v0.24) with a footnote sending you to the desktop.
+export default function BrowseScreen() {
   const [mode, setMode] = useState<Mode>('folders');
   const [openCollection, setOpenCollection] = useState<{ id: string | null; name: string } | null>(null);
+  const [openTag, setOpenTag] = useState<{ id: string; name: string } | null>(null);
   // v0.31.17: Android's Back inside a folder goes back to the grid, like the header's
   // own back button. The folder is this screen's state, not a route, so Back used to
   // reach the tab navigator, whose `firstRoute` rule sends it to the Stream (2026-10-02
   // phone run). Only while Browse is focused: the screen stays mounted under the other
-  // tabs, and a handler left behind would swallow their Back too.
+  // tabs, and a handler left behind would swallow their Back too. v0.31.30: an open
+  // Tag is the same kind of state, and Back leaves it the same way.
   useFocusEffect(
     useCallback(() => {
-      if (!openCollection) return;
+      if (!openCollection && !openTag) return;
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
         setOpenCollection(null);
+        setOpenTag(null);
         return true;
       });
       return () => sub.remove();
-    }, [openCollection]),
+    }, [openCollection, openTag]),
   );
 
   const { data: collections = [] } = useQuery({
@@ -144,7 +180,7 @@ export default function BrowseScreen() {
     queryKey: ['tags'],
     queryFn: async () => {
       const db = await getDb();
-      return listTags(db);
+      return listTagsWithCounts(db);
     },
   });
   // Two columns of whatever the screen is wide, minus the gutters and the one gap
@@ -183,6 +219,24 @@ export default function BrowseScreen() {
     },
     enabled: openCollection !== null,
   });
+  const { data: tagMembers = [] } = useQuery({
+    queryKey: ['tagMembers', openTag?.id ?? null],
+    queryFn: async () => {
+      const db = await getDb();
+      return openTag ? listTagMembers(db, openTag.id) : [];
+    },
+    enabled: openTag !== null,
+  });
+
+  if (openTag) {
+    return (
+      <View className="flex-1 bg-background">
+        <Bloom />
+        <ScreenHeader eyebrow="Tag" title={openTag.name} onBack={() => setOpenTag(null)} />
+        <MemberList objects={tagMembers} empty={EMPTY_TAG} />
+      </View>
+    );
+  }
 
   if (openCollection) {
     return (
@@ -196,7 +250,7 @@ export default function BrowseScreen() {
           title={openCollection.name}
           onBack={() => setOpenCollection(null)}
         />
-        <MemberList objects={members} />
+        <MemberList objects={members} empty={EMPTY_COLLECTION} />
       </View>
     );
   }
@@ -259,19 +313,13 @@ export default function BrowseScreen() {
               contentContainerStyle={
                 tags.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
               }
+              keyboardShouldPersistTaps="handled"
               renderItem={({ item, index }) => (
-                <View>
-                  {index > 0 ? <View className="ml-4 h-px bg-hairline-bottom" /> : null}
-                  {/* Deliberately a View, not a Pressable: there is nothing to
-                      navigate to. No chevron and no press feedback, so the row
-                      does not offer an interaction it cannot honour. */}
-                  <View className="flex-row items-center gap-2.5 px-4 py-3">
-                    <Ionicons name="pricetag-outline" size={16} color={iconMuted} />
-                    <Text variant="body" className="text-muted-foreground">
-                      {item.name}
-                    </Text>
-                  </View>
-                </View>
+                <TagRow
+                  tag={item}
+                  divider={index > 0}
+                  onPress={() => setOpenTag({ id: item.id, name: item.name })}
+                />
               )}
               ListEmptyComponent={
                 <EmptyState
@@ -282,11 +330,6 @@ export default function BrowseScreen() {
               }
             />
           </Surface>
-          {tags.length > 0 ? (
-            <Text variant="caption" className="ml-1 mt-2">
-              Your Tag vocabulary. Filtering by Tag lives on the desktop for now.
-            </Text>
-          ) : null}
         </View>
       )}
     </View>

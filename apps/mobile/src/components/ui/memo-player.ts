@@ -148,6 +148,28 @@ export async function toggleMemo(memoId: string, uri: string | null, durationS: 
   p.play()
 }
 
+/**
+ * v0.31.31 (ADR-0054): play this memo from `seconds` — a tapped transcript line. Loads it
+ * if another memo is in the player (that one keeps its place, as with Play), seeks, then
+ * plays, awaiting the seek for the reason `toggleMemo` gives.
+ */
+export async function playMemoFrom(
+  memoId: string,
+  uri: string | null,
+  durationS: number | null,
+  seconds: number,
+): Promise<void> {
+  if (!uri) return
+  const p = ensurePlayer()
+  if (!(loaded?.memoId === memoId && loaded.uri === uri)) load(memoId, uri, durationS)
+  const at = Math.max(0, seconds)
+  pendingSeek = 0
+  await p.seekTo(at)
+  live = { ...live, currentTime: at, finished: false }
+  changed(memoId)
+  p.play()
+}
+
 /** Stop any memo playing (a recording is starting). Keeps its place. */
 export function pauseMemoPlayback(): void {
   if (player && live.playing) player.pause()

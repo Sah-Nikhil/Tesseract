@@ -45,6 +45,43 @@ export const listObjects = (objectType?: string) =>
 export const updateObject = (id: string, patch: ObjectPatch) =>
   invoke<TesseractObject>("update_object", { id, patch });
 
+// v0.31.31: save a voice memo's transcript as the user edited it. One paragraph per
+// non-empty line; the memo's title is never touched, and the transcript becomes the
+// user's (`transcriptBy: 'user'`), which nothing automatic overwrites (ADR-0049).
+export const setMemoTranscript = (id: string, text: string) =>
+  invoke<TesseractObject>("set_memo_transcript", { id, text });
+
+// --- Timings for older memos (v0.31.31, ADR-0054, `memo_timings`) ---
+
+/** Before a run: how many memos, how much audio, about how long. */
+export interface TimingsPreview {
+  memos: number;
+  audioSeconds: number;
+  estimatedSeconds: number;
+}
+
+/** One run, counted from its `segment_memo` jobs. */
+export interface TimingsProgress {
+  startedAt: number;
+  total: number;
+  /** Memos that got timings. */
+  timed: number;
+  /** Done without timings; each job row keeps the reason. */
+  skipped: number;
+  failed: number;
+  active: boolean;
+}
+
+export interface TimingsCancelled {
+  removed: number;
+  timed: number;
+}
+
+export const memoTimingsPreview = () => invoke<TimingsPreview>("memo_timings_preview");
+export const startMemoTimings = () => invoke<{ memos: number }>("start_memo_timings");
+export const memoTimingsProgress = () => invoke<TimingsProgress | null>("memo_timings_progress");
+export const cancelMemoTimings = () => invoke<TimingsCancelled>("cancel_memo_timings");
+
 // v0.8.5: soft delete (moves to Trash, 15-day window) — same command, same
 // signature, since v0.1; only the server-side behavior changed (ADR-0014 D1/D2).
 export const deleteObject = (id: string) =>

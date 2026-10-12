@@ -6,6 +6,7 @@ import {
   chooseMode,
   createTranscriptionModeStore,
   desktopKeptItsTranscript,
+  pushedTranscriptSegments,
   INITIAL_MODE_STATE,
   parseStoredModeState,
   parseTranscriptionMode,
@@ -244,7 +245,8 @@ describe('v0_31_11 the push', () => {
     expect(pushedTranscriptBy('voice_memo', null)).toEqual({});
     expect(pushedTranscriptBy('voice_memo', undefined)).toEqual({});
     expect(pushedTranscriptBy('voice_memo', 'desktop')).toEqual({});
-    expect(pushedTranscriptBy('voice_memo', 'user')).toEqual({});
+    // v0.31.31 (1a): an edit made on the phone is sent as the user's (see the v0_31_31 test).
+    expect(pushedTranscriptBy('voice_memo', 'user')).toEqual({ transcriptBy: 'user' });
     expect(pushedTranscriptBy('note', 'desktop_pending')).toEqual({});
   });
 
@@ -256,6 +258,15 @@ describe('v0_31_11 the push', () => {
     expect(desktopKeptItsTranscript('desktop_pending', 'desktop_pending')).toBe(false);
     expect(desktopKeptItsTranscript('mobile_draft', undefined)).toBe(false);
     expect(desktopKeptItsTranscript(undefined, 'desktop')).toBe(false);
+  });
+
+  test('v0_31_31 a user transcript the desktop kept is taken even after an unmarked push', () => {
+    // A final phone transcript goes up unmarked; the desktop keeps the user's edit.
+    expect(desktopKeptItsTranscript(undefined, 'user')).toBe(true);
+    expect(desktopKeptItsTranscript(null, 'user')).toBe(true);
+    expect(desktopKeptItsTranscript('desktop_pending', 'user')).toBe(true);
+    // The phone never sends 'user' today; if it did, the desktop stored what was sent.
+    expect(desktopKeptItsTranscript('user', 'user')).toBe(false);
   });
 });
 
@@ -471,5 +482,16 @@ describe('v0_31_11 the mode store', () => {
       await jest.advanceTimersByTimeAsync(0);
       expect(store.get()).toEqual({ mode: 'desktop', pending: true, changedAt: FIXED_NOW });
     });
+  });
+
+  test("v0_31_31 a phone edit is pushed as the user's, and segments only when there are some", () => {
+    expect(pushedTranscriptBy('voice_memo', 'user')).toEqual({ transcriptBy: 'user' });
+    expect(pushedTranscriptBy('note', 'user')).toEqual({});
+    const segs = [{ startMs: 0, endMs: 900, text: 'Water the fern.' }];
+    expect(pushedTranscriptSegments('voice_memo', segs)).toEqual({ transcriptSegments: segs });
+    // Never null: a phone that hasn't pulled the desktop's timings must not clear them.
+    expect(pushedTranscriptSegments('voice_memo', null)).toEqual({});
+    expect(pushedTranscriptSegments('voice_memo', [])).toEqual({});
+    expect(pushedTranscriptSegments('note', segs)).toEqual({});
   });
 });

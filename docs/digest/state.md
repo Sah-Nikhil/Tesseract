@@ -108,7 +108,7 @@ drafting step.
 6. **v0.22 — encrypted transport** (ADR-0033 reserved). The LAN fallback is still cleartext
    whenever it is on.
 7. **v0.23 — a mobile draft is a title** (ADR-0034 reserved).
-8. **v0.21.5 — generative concurrency.** The cheapest: `-np` plus releasing a mutex.
+8. **v0.21.5 — generative concurrency.** Built and merged 2026-10-12 (1.28× on the tag pass, accepted).
 9. **v1.0 — polish.** Five open items, a soak test, and no tests by definition.
 
 The full audit is [`WHATS_LEFT.md`](../../WHATS_LEFT.md).

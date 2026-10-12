@@ -8,6 +8,7 @@ use crate::commands::objects::now_ms;
 use crate::models_host::{llama_server_path, text_model_path, TextEmbedder};
 use crate::sync::config;
 use crate::vault::AppState;
+use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
@@ -292,7 +293,7 @@ pub fn embed_input_for(conn: &Connection, object_id: &str) -> rusqlite::Result<O
     Ok(if s.is_empty() { None } else { Some(s) })
 }
 
-fn insert_job(conn: &Connection, object_id: &str, job_type: &str) -> rusqlite::Result<()> {
+pub(crate) fn insert_job(conn: &Connection, object_id: &str, job_type: &str) -> rusqlite::Result<()> {
     // UNIQUE(object_id, job_type) WHERE pending ⇒ OR IGNORE dedupes storms.
     conn.execute(
         "INSERT OR IGNORE INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
@@ -472,6 +473,62 @@ pub(crate) fn wrap_plain_text(text: &str) -> String {
     .to_string()
 }
 
+/// v0.31.31: a Tiptap document with one paragraph per entry, for a transcript the user
+/// edited. Built the same way as `wrap_plain_text` (same `json!` shape, so the same key
+/// order), and **one entry gives exactly `wrap_plain_text`'s document** (a test pins
+/// it): an edited one-paragraph transcript is indistinguishable by its JSON from one a
+/// machine wrote. Entries are trimmed and empty ones dropped; none at all gives the
+/// empty paragraph `wrap_plain_text("")` gives.
+pub(crate) fn wrap_paragraphs(paragraphs: &[&str]) -> String {
+    let blocks: Vec<serde_json::Value> = paragraphs
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(|p| serde_json::json!({ "type": "paragraph", "content": [{ "type": "text", "text": p }] }))
+        .collect();
+    if blocks.is_empty() {
+        return wrap_plain_text("");
+    }
+    serde_json::json!({ "type": "doc", "content": blocks }).to_string()
+}
+
+/// v0.31.31: the text of each top-level block of a Tiptap document, the way the memo
+/// screen shows them (`contentBlocks` on the desktop: one paragraph per block, empty
+/// ones dropped). Text nodes inside a block are joined with nothing between them,
+/// because marks split one run of words into several nodes. Not `flatten_tiptap`,
+/// which puts a space after every node and joins the blocks. Content that isn't JSON
+/// is one block, as `flatten_tiptap` treats it.
+pub(crate) fn doc_paragraphs(content: &str) -> Vec<String> {
+    fn text_of(v: &serde_json::Value, out: &mut String) {
+        if let Some(t) = v.get("text").and_then(|t| t.as_str()) {
+            out.push_str(t);
+        }
+        if let Some(arr) = v.get("content").and_then(|c| c.as_array()) {
+            for c in arr {
+                text_of(c, out);
+            }
+        }
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(content) else {
+        let t = content.trim();
+        return if t.is_empty() { Vec::new() } else { vec![t.to_string()] };
+    };
+    v.get("content")
+        .and_then(|c| c.as_array())
+        .map(|blocks| {
+            blocks
+                .iter()
+                .map(|b| {
+                    let mut s = String::new();
+                    text_of(b, &mut s);
+                    s.trim().to_string()
+                })
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// v0.28 (ADR-0043): enqueue `transcribe` for voice memos the phone cannot do.
 ///
 /// The desktop cannot see `wav_path` or `pending_pipeline` — both are mobile-local
@@ -567,12 +624,31 @@ pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> ru
 /// - Same words ⇒ not a content edit, but phone-visible, so `synced_at` moves via
 ///   `next_watermark` and `modified_at` stays (the memo is not re-dated). "Same" is
 ///   compared on the flattened text, so a JSON shape difference is not a change.
+/// v0.31.31: the untimed form, kept for the tests written against it; the app writes
+/// through write_desktop_transcript_timed.
+#[cfg(test)]
 pub(crate) fn write_desktop_transcript(
     conn: &Connection,
     obj_id: &str,
     text: &str,
     now: i64,
 ) -> Result<(), String> {
+    write_desktop_transcript_timed(conn, obj_id, text, &[], now)
+}
+
+/// v0.31.31 (ADR-0054): `write_desktop_transcript` with the transcript's segments, which
+/// are written with it and under the same rules (never over `'user'`). Changed words:
+/// the segments replace whatever was stored (NULL when there are none, because the old
+/// ones timed other words). Same words: segments the desktop got replace the stored
+/// ones, and none keeps them.
+pub(crate) fn write_desktop_transcript_timed(
+    conn: &Connection,
+    obj_id: &str,
+    text: &str,
+    segments: &[crate::models::TranscriptSegment],
+    now: i64,
+) -> Result<(), String> {
+    let segments_json = segments_json(segments)?;
     let row: Option<(Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT content, transcript_by FROM objects WHERE id = ?1",
@@ -591,20 +667,30 @@ pub(crate) fn write_desktop_transcript(
     if unchanged {
         let watermark = crate::commands::objects::next_watermark(conn)?;
         conn.execute(
-            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1 \
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, \
+               transcript_segments = COALESCE(?3, transcript_segments) \
              WHERE id = ?2 AND transcript_by IS NOT 'user'",
-            params![watermark, obj_id],
+            params![watermark, obj_id, segments_json],
         )
     } else {
         conn.execute(
-            "UPDATE objects SET content = ?1, transcript_by = 'desktop', \
+            "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = ?4, \
                modified_at = MAX(?2, modified_at + 1) \
              WHERE id = ?3 AND transcript_by IS NOT 'user'",
-            params![wrap_plain_text(text), now, obj_id],
+            params![wrap_plain_text(text), now, obj_id, segments_json],
         )
     }
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// v0.31.31: segments as stored in `objects.transcript_segments` — a JSON array, or NULL
+/// for none (never `[]`, so "has timings" is one test everywhere: `IS NOT NULL`).
+pub(crate) fn segments_json(segments: &[crate::models::TranscriptSegment]) -> Result<Option<String>, String> {
+    if segments.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(segments).map(Some).map_err(|e| e.to_string())
 }
 
 /// v0.31.12: give a memo the length the desktop just decoded, when it has none.
@@ -1363,6 +1449,11 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // and enrichment to that.
     let _ = drain_transcriptions(app).await;
 
+    // Phase 1d — memo timings (v0.31.31, ADR-0054): a run the user started from
+    // Settings. Right after transcription, while the audio slot is loaded; time-boxed,
+    // best-effort like the phase above.
+    let _ = drain_memo_timings(app).await;
+
     // Phase 2 — title_summary (generative slot).
     drain_title_summary(app).await?;
 
@@ -1591,17 +1682,27 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
         if batch.is_empty() {
             break;
         }
-        for (job_id, obj_id, input) in batch {
-            let result = {
-                let g = state.generative.lock().await;
-                let chat = g.as_ref().ok_or("generative gone")?;
-                chat.complete_json(
-                    crate::ai::prompts::TITLE_SUMMARY_SYSTEM,
-                    &input,
-                    crate::ai::prompts::TITLE_SUMMARY_SCHEMA,
-                )
-                .await
-            };
+        // v0.21.5: the batch's calls run `GENERATIVE_PARALLEL` at a time under one guard
+        // (the guard protects the `Option`, not the request: `complete_json` takes
+        // `&self`). Each answer is written as it lands, under the database lock and
+        // never across an await, so a drain cut short loses only the calls in flight;
+        // their jobs were never marked and stay `pending`.
+        let g = state.generative.lock().await;
+        let chat = g.as_ref().ok_or("generative gone")?;
+        let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(
+            batch,
+            |(job_id, obj_id, input)| async move {
+                let result = chat
+                    .complete_json(
+                        crate::ai::prompts::TITLE_SUMMARY_SYSTEM,
+                        &input,
+                        crate::ai::prompts::TITLE_SUMMARY_SCHEMA,
+                    )
+                    .await;
+                (job_id, obj_id, result)
+            }
+        ));
+        while let Some((job_id, obj_id, result)) = answers.next().await {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
             match result {
@@ -1696,8 +1797,79 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// v0.31.31 (ADR-0054): run memo-timing jobs one at a time, read fresh each time (so a
+/// Cancel is never outrun), until none are left or `TIMING_PHASE_BUDGET_MS` is spent.
+/// A missing audio slot fails each waiting job with the reason (ADR-0030).
+async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
+    use crate::memo_timings;
+    let state = app.state::<AppState>();
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        if !memo_timings::run_waiting(conn) {
+            return Ok(());
+        }
+    }
+    let unavailable = match crate::models_host::audio_slot_paths(app) {
+        Err(reason) => Some(reason),
+        Ok(_) => {
+            let mut t = state.transcriber.lock().await;
+            if t.is_none() {
+                *t = crate::ai::make_transcriber(app);
+            }
+            t.is_none().then(|| "the transcription engine could not be started".to_string())
+        }
+    };
+    if let Some(reason) = unavailable {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let mut seen = std::collections::HashSet::new();
+        while let Some((job_id, _)) = memo_timings::next_job(conn, &seen)? {
+            seen.insert(job_id.clone());
+            mark(conn, &job_id, Err(reason.clone()));
+        }
+        return Ok(());
+    }
+    make_room_for(app, "transcription").await;
+
+    let started = std::time::Instant::now();
+    let budget = Duration::from_millis(config::TIMING_PHASE_BUDGET_MS);
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    while started.elapsed() < budget {
+        let next = {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            memo_timings::next_job(conn, &seen)?
+        };
+        let Some((job_id, obj_id)) = next else { break };
+        seen.insert(job_id.clone());
+        let outcome = memo_timings::time_one(app, &obj_id).await;
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        memo_timings::finish(conn, &job_id, &obj_id, outcome);
+    }
+    Ok(())
+}
+
 /// Decode one memo's audio and write its transcript.
 async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let pcm = decode_memo_audio(app, obj_id).await?;
+
+    // v0.31.12: a shared voice note captured in `desktop` mode has no length yet.
+    // Before transcribing, so a recording with no speech still gets one. Its own
+    // block: the database guard must be gone before the `await` below.
+    {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("no Vault is open")?;
+        fill_missing_duration(conn, obj_id, pcm.duration_secs())?;
+    }
+    transcribe_decoded(app, obj_id, pcm).await
+}
+
+/// v0.31.31: read and decode a memo's first audio attachment to 16 kHz mono — the input
+/// both the transcribe job and the timing job (`memo_timings`) give whisper-server.
+pub(crate) async fn decode_memo_audio(app: &AppHandle, obj_id: &str) -> Result<crate::ai::audio::Pcm, String> {
     let state = app.state::<AppState>();
 
     let (abs_path, ext) = {
@@ -1733,22 +1905,15 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
 
     // Decoding is CPU-bound and can run for seconds on a long memo, so it goes to a
     // blocking thread rather than stalling the async runtime the whole app shares.
-    let pcm = tokio::task::spawn_blocking(move || {
-        crate::ai::audio::decode_to_mono_16k(bytes, ext.as_deref())
-    })
-    .await
-    .map_err(|e| format!("the decoder panicked: {e}"))??;
+    tokio::task::spawn_blocking(move || crate::ai::audio::decode_to_mono_16k(bytes, ext.as_deref()))
+        .await
+        .map_err(|e| format!("the decoder panicked: {e}"))?
+}
 
-    // v0.31.12: a shared voice note captured in `desktop` mode has no length yet.
-    // Before transcribing, so a recording with no speech still gets one. Its own
-    // block: the database guard must be gone before the `await` below.
-    {
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("no Vault is open")?;
-        fill_missing_duration(conn, obj_id, pcm.duration_secs())?;
-    }
-
-    let transcript = {
+/// The rest of `transcribe_one`, once the audio is decoded.
+async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio::Pcm) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let crate::ai::transcribe::Transcript { text: transcript, segments } = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
         t.transcribe(&pcm).await?
@@ -1782,7 +1947,8 @@ async fn transcribe_one(app: &AppHandle, obj_id: &str) -> Result<(), String> {
     // writes the final transcript and `transcript_by = 'desktop'`, never over `'user'`.
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("no Vault is open")?;
-    write_desktop_transcript(conn, obj_id, &transcript, now_ms())
+    // v0.31.31 (ADR-0054): with the segments it was made from.
+    write_desktop_transcript_timed(conn, obj_id, &transcript, &segments, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {

@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import * as api from "@/lib/api";
 import { JobQueueView } from "@/components/JobQueueView";
 import { RetagPanelBlock } from "@/components/RetagProgress";
+import { MemoTimingsPanelBlock } from "@/components/MemoTimings";
 import { useFailedJobs, useQueueSummary } from "@/lib/queries";
 
 export function BackgroundWorkPanel() {
@@ -62,6 +63,7 @@ export function BackgroundWorkPanel() {
       </p>
       {/* v0.31.23: a re-tag run, while one is going: its bar and Cancel. */}
       <RetagPanelBlock />
+      <MemoTimingsPanelBlock />
       <JobQueueView
         rows={summary.data ?? []}
         failed={failed.data ?? []}

@@ -4,17 +4,22 @@ import type {
   ObjectSource,
   ObjectType,
   Tag,
+  TagCount,
   TesseractObject,
   TranscriptBy,
   TranscriptionMode,
+  TranscriptSegment,
   TypeCount,
 } from '@tesseract/shared';
+import { paragraphsDoc } from '@tesseract/shared';
 import type { DB, Scalar, Transaction } from '@op-engineering/op-sqlite';
 
 import { groupTypeCounts } from './collectionCounts';
 import {
   APPLY_MOLD_SQL,
+  APPLY_TRANSCRIPT_SQL,
   DRAFT_SUPERSEDED,
+  EDIT_TRANSCRIPT_SQL,
   QUEUE_SHARED_CAPTURE_SQL,
   SUPERSEDE_DRAFTS_SQL,
   SYNCED_TAG_NAMES_COL,
@@ -28,10 +33,12 @@ import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, keywordSearchSql, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
+import { TAGS_WITH_COUNTS_SQL, tagMembersSql } from './tagSql';
 import type { DeletedCapture } from '../lib/stream-entries';
 import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
 import { desktopTranscriptTiming } from '../ai/pipelineTimings';
 import { recordTiming } from '../ai/timingLog';
+import { parseSegmentsColumn, segmentsColumn } from '../lib/transcript-segments';
 
 const OBJECT_COLS =
   'id, type, title, ai_title, ai_summary, content, source, created_at, modified_at, ' +
@@ -43,7 +50,9 @@ const OBJECT_COLS =
   // that knows a memo failed but not why is the state this phase exists to end.
   'pipeline_error, ' +
   // v0.31.10 (ADR-0049): who wrote the transcript. Synced, unlike the column above.
-  'transcript_by';
+  'transcript_by, ' +
+  // v0.31.31 (ADR-0054): the transcript's Whisper segments (JSON), synced with it.
+  'transcript_segments';
 
 // v0.18.2: a link's comment lives in its own table, so it rides along as a
 // correlated subselect on the queries that render or push one. Deliberately NOT
@@ -89,6 +98,8 @@ function rowToObject(row: Record<string, Scalar>): TesseractObject & {
     durationMs: (row.duration_ms as number) ?? null,
     // v0.31.10 (ADR-0049): NULL on every row from before migration 12, which is final.
     transcriptBy: (row.transcript_by as TranscriptBy | null) ?? null,
+    // v0.31.31 (ADR-0054): null when none, or when the column doesn't parse.
+    transcriptSegments: parseSegmentsColumn(row.transcript_segments),
     // v0.18.2: present only on the queries that select BOOKMARK_COMMENT_COL. Left
     // `undefined` (not null) elsewhere, matching the desktop's `skip_serializing_if`
     // semantics — "this payload says nothing about the comment", never "there is none".
@@ -448,8 +459,9 @@ async function upsertFromServerInTx(
     `INSERT INTO objects (
         id, type, title, ai_title, ai_summary, content, source, created_at, modified_at,
         primary_collection_id, pinned, list_pinned, canvas_id, canvas_x, canvas_y, deleted_at,
-        ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
+        ai_enriched_by, needs_push, content_text, content_format, duration_ms, transcript_by,
+        transcript_segments
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ` +
       'ON CONFLICT(id) DO UPDATE SET ' +
       'type=excluded.type, title=excluded.title, ai_title=excluded.ai_title, ai_summary=excluded.ai_summary, ' +
       'content=excluded.content, source=excluded.source, created_at=excluded.created_at, ' +
@@ -467,7 +479,10 @@ async function upsertFromServerInTx(
       // v0.31.10 (ADR-0049): COALESCE for the same reason. An older desktop never
       // sends `transcriptBy`, and by the contract no desktop replaces a draft with
       // NULL, so a missing value keeps the local one (a draft stays labelled).
-      'transcript_by=COALESCE(excluded.transcript_by, objects.transcript_by)',
+      'transcript_by=COALESCE(excluded.transcript_by, objects.transcript_by), ' +
+      // v0.31.31 (ADR-0054): taken when the desktop sent the field (null clears: an edit,
+      // or other words); an older desktop sends none, and the phone's own stay.
+      'transcript_segments=CASE WHEN ? THEN excluded.transcript_segments ELSE objects.transcript_segments END',
     [
       obj.id,
       obj.type,
@@ -491,6 +506,8 @@ async function upsertFromServerInTx(
       obj.contentFormat,
       obj.durationMs ?? null,
       obj.transcriptBy ?? null,
+      segmentsColumn(obj.transcriptSegments),
+      obj.transcriptSegments !== undefined ? 1 : 0,
     ],
   );
 
@@ -795,24 +812,27 @@ export async function setPipelineStage(db: DB, id: string, stage: string | null)
  *
  * v0.31.10 (ADR-0049): and who wrote it — `'mobile_draft'` for a short-window
  * transcript the desktop will replace, NULL for a final one. v0.31.11: the caller
- * decides with `transcriptByAfterPhone`, which also asks the transcription mode. */
+ * decides with `transcriptByAfterPhone`, which also asks the transcription mode.
+ * v0.31.31: never over a transcript the user edited (`APPLY_TRANSCRIPT_SQL`). */
 export async function applyTranscript(
   db: DB,
   id: string,
   contentJson: string,
   transcriptBy: 'mobile_draft' | null,
+  segments: readonly TranscriptSegment[] = [],
 ): Promise<void> {
   const contentText = flattenTiptap(contentJson);
-  await db.execute(
-    `UPDATE objects SET content = ?, content_text = ?, transcript_by = ?, wav_path = NULL, pending_pipeline = 'mold', needs_push = 1, ` +
-      // v0.26 (ADR-0030 Part 2, ADR-0041): success is the ONLY thing that clears
-      // the reason. Nothing else in this file writes NULL to `pipeline_error` —
-      // not the retry, not the bulk retry — so a memo that finally transcribes is
-      // the only way the message goes away.
-      'pipeline_error = NULL, pipeline_next_at = NULL, pipeline_started_at = NULL ' +
-      'WHERE id = ?',
-    [contentJson, contentText, transcriptBy, id],
-  );
+  await db.execute(APPLY_TRANSCRIPT_SQL, [contentJson, contentText, transcriptBy, segmentsColumn(segments), id]);
+}
+
+/** v0.31.31 (1a): save the user's edit of a memo's transcript — one paragraph per
+ *  non-empty line, never the title (`EDIT_TRANSCRIPT_SQL`). Returns whether a row was
+ *  written (false for a memo with no transcript, trashed, or not a memo). */
+export async function setMemoTranscript(db: DB, id: string, paragraphs: readonly string[]): Promise<boolean> {
+  if (paragraphs.length === 0) return false;
+  const contentJson = paragraphsDoc(paragraphs);
+  const res = await db.execute(EDIT_TRANSCRIPT_SQL, [contentJson, flattenTiptap(contentJson), nowMs(), id]);
+  return (res.rowsAffected ?? 0) > 0;
 }
 
 /** v0.31 step 0 (decode, shared audio only): the shared file is now a 16 kHz WAV at
@@ -1060,16 +1080,29 @@ export async function listPrimaryAttachmentPaths(db: DB, objectIds: string[]): P
   return out;
 }
 
-// --- Tags. D11: vocabulary (`listTags`/`replaceTags`) plus Browse's per-object
+// --- Tags. D11: vocabulary (`listTagsWithCounts`/`replaceTags`) plus Browse's per-object
 // on-demand fetch (`GET /objects/:id/tags`) for the Tag detail view. v0.15 Part A2
 // closed the bulk-membership gap docs/records/KNOWN_ISSUES.md §v0.11 flagged — `GET /objects`'s
 // enriched pull payload now carries each object's tags, reconciled into
 // `object_tags` by `upsertFromServer` above, so a desktop-tagged note arrives
 // pre-tagged on the phone without a per-object round trip. ---
 
-export async function listTags(db: DB): Promise<Tag[]> {
-  const r = await db.execute('SELECT id, name FROM tags ORDER BY name');
-  return r.rows.map((row) => ({ id: row.id as string, name: row.name as string }));
+/** v0.31.30: Browse's Tag list — every Tag with its count of live Objects, by name,
+ *  the desktop's `list_tags_with_counts` (`db/tagSql.ts`). */
+export async function listTagsWithCounts(db: DB): Promise<TagCount[]> {
+  const r = await db.execute(TAGS_WITH_COUNTS_SQL);
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    name: row.name as string,
+    count: row.count as number,
+  }));
+}
+
+/** v0.31.30: one Tag's live Objects, newest edit first — what the desktop lists when a
+ *  Tag is opened (`list_tag_members_core`). */
+export async function listTagMembers(db: DB, tagId: string): Promise<TesseractObject[]> {
+  const r = await db.execute(tagMembersSql(OBJECT_COLS), [tagId]);
+  return r.rows.map(rowToObject);
 }
 
 /**
@@ -1097,6 +1130,8 @@ export async function listTags(db: DB): Promise<Tag[]> {
  * the new id, and only then is it deleted. Re-pointing rather than letting the
  * stale-delete cascade matters: the desktop does not bump `objects.modified_at`
  * when it re-tags, so a cascaded-away membership would never come back on the pull.
+ * (v0.31.30, ADR-0053: a desktop tag change now moves `synced_at`, so the Object is
+ * re-pulled; the re-pointing stays, since the phone may be paired to an older desktop.)
  */
 export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
   await db.transaction(async (tx) => {

@@ -60,6 +60,7 @@ import { ApplyButton, PageHeader, SettingRow, SettingsGroup, settingsCard } from
 import { draftChanged } from "../lib/settingsDraft";
 import { RetagBar, RetagCancelButton, useRetagBar } from "../components/RetagProgress";
 import { RetagDialog } from "../components/RetagDialog";
+import { MemoTimingsBar, MemoTimingsCancelButton, MemoTimingsDialog, useMemoTimingsBar } from "../components/MemoTimings";
 import { bulkDownloadLabel, bulkDownloadSize, fmtMb, isAbortedDownload, isActiveDownload } from "../lib/modelDownloads";
 import {
   TRANSCRIPTION_MODE_OPTIONS,
@@ -418,6 +419,9 @@ function ModelsSection() {
   // goes on in the background; while it does, this row shows its bar and a Cancel.
   const retag = useRetagBar();
   const [retagDialog, setRetagDialog] = useState(false);
+  // v0.31.31 (ADR-0054): timings for memos transcribed before they were kept.
+  const timings = useMemoTimingsBar({ announce: true });
+  const [timingsDialog, setTimingsDialog] = useState(false);
 
   useEffect(() => {
     const un = listen<DownloadProgress>("model-download-progress", (e) => {
@@ -770,6 +774,24 @@ function ModelsSection() {
           {retag.shown && <RetagBar progress={retag.shown} className="mt-2.5" />}
         </SettingRow>
         <RetagDialog open={retagDialog} onOpenChange={setRetagDialog} />
+        <SettingRow
+          label="Memo timings"
+          hint="Lets you click a line of an older memo to play from there."
+          control={
+            timings.shown ? (
+              timings.active && (
+                <MemoTimingsCancelButton onClick={() => void timings.cancel()} disabled={timings.cancelling} />
+              )
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setTimingsDialog(true)}>
+                Find timings…
+              </Button>
+            )
+          }
+        >
+          {timings.shown && <MemoTimingsBar progress={timings.shown} className="mt-2.5" />}
+        </SettingRow>
+        <MemoTimingsDialog open={timingsDialog} onOpenChange={setTimingsDialog} />
         {/* A system notification when a job gives up for good — only while the
             window is hidden; a visible window gets a toast instead, never both
             (ADR-0030). The Insights badge shows either way. */}

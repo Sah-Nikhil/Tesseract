@@ -297,6 +297,7 @@ pub(crate) fn import_obsidian_core(
         }
 
         // D13: direct write, never add_tag_core (which pins).
+        let mut linked = false;
         for raw_tag in &raw_tags {
             let name = crate::commands::tags::normalize(raw_tag);
             if name.is_empty() {
@@ -312,7 +313,13 @@ pub(crate) fn import_obsidian_core(
                 .map_err(|e| e.to_string())?;
             if changed > 0 {
                 tags_applied += 1;
+                linked = true;
             }
+        }
+        // v0.31.30 (ADR-0053): a new row's `modified_at` already covers it, inside this
+        // transaction; the touch keeps the one rule true for every tag-link writer.
+        if linked {
+            crate::commands::objects::touch_tag_links(&tx, &[&object_id]).map_err(|e| e.to_string())?;
         }
 
         notes_for_index.push((object_id.clone(), entry.rel_no_ext.clone()));

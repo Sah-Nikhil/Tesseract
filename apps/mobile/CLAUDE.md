@@ -37,6 +37,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   Its type-count chips sort `count desc, type asc`, the same as Rust — a test pins it.
 - A list row is `components/ui/object-row.tsx`. Don't write a new one. (`TimelineRow` stays
   separate on purpose.)
+- **The note editor's native theme is `lib/editor-theme.ts`** (v0.31.29). tentap keeps every
+  colour it is not given, and its defaults are white: set a surface there, never inline.
+  `scripts/lib/mobile-editor-theme.test.ts` walks tentap's own default theme.
 - `EmptyState` must pass `style` through to its root, or an inverted list shows it upside
   down.
 
@@ -213,6 +216,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   shutdown paths), and without a deadline that parked the drain with the service up for
   80+ min. A timed-out step ends the drain rather than moving on, so two models are never
   loaded at once. Keep every deadline under the wake lock's 2 hours.
+- **The queue logs to logcat** (v0.31.29): `pipeline:` lines next to `sync:` ones, for every
+  drain, pass, wait and step. A new decision in the loop gets a `trace` line.
 - **The service is declared twice** — in the committed `android/` manifest and in
   `plugins/withPipelineService.ts` — and a test keeps them equal.
 - **A failed step saves its reason** in `pipeline_error`. Only success clears it — not
@@ -261,6 +266,9 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   `request` would start another walk. A change made here stays pending until the desktop
   took it, and a pending change wins over the desktop's value. A probe asked before the
   change was confirmed is ignored (`epoch`), or its older answer would undo the change.
+- **A transcript the user edited is theirs** (v0.31.31, ADR-0049/0054): `EDIT_TRANSCRIPT_SQL`
+  (never the title, `'user'`, timings cleared) is the only writer, and `APPLY_TRANSCRIPT_SQL`
+  never writes over it. Segments are pushed only when there are some, never `null`.
 
 ## Small rules from the 2026-09-29 phone run (v0.31.1)
 

@@ -283,7 +283,7 @@ Sub-phase (a) is **code complete** (`bun run typecheck`/`lint`/`test` green) and
 - [x] `lib/tiptap.ts` exports `contentBlocks` (the flattening `summarize` already did privately) + 3 unit tests — `summarize` now calls it rather than walking the doc a second way
 - [x] Route `{ kind: "memo"; memoId }` on v0.17's nav stack — pushes, so Back returns to whichever surface you opened the memo from
 - [x] Every open-an-Object path routes a `voice_memo` here: Inbox and Custom Canvas double-click + card context menu ("Open memo"), Timeline row, Search result, Folders/Tags member, Ctrl+K popup
-- [ ] Editable transcript — deferred deliberately, not forgotten. `content` is the embedding/FTS input and the enrichment pass's input, and NoteEditor's autosave would additionally run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`) and overwrite the memo's title with its first transcript line 600ms after opening. It needs a save path of its own, not a prop
+- [x] Editable transcript — *built in v0.31.31 (desktop), see that section; the other two below are still open there.* Deferred deliberately, not forgotten. `content` is the embedding/FTS input and the enrichment pass's input, and NoteEditor's autosave would additionally run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`) and overwrite the memo's title with its first transcript line 600ms after opening. It needs a save path of its own, not a prop
 - [ ] Transcript search-hit highlighting (needs the matched span from `run_search`, which the API doesn't return today)
 - [ ] Word-level timestamps → tap-a-line-to-seek. `whisper.rn` can emit them; nothing stores them, so it's a mobile pipeline + schema change, not a UI one
 
@@ -5750,6 +5750,186 @@ succeeded. `docs/ops/releases-master.md` § 0.15.0.
 
 **Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
 workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.
+
+## v0.31.29 — Fixes from the 2026-10-08 phone run (phone)
+
+**Built; needs a phone build to check.** From the first phone run of release 0.15.0 (a test APK
+upgraded over 0.14.2; partial, `mobile_test.md` § "Run log, 2026-10-08").
+`KNOWN_ISSUES.md` § "2026-10-08 phone run".
+
+- [x] **The note editor's toolbar follows the theme on every surface.** Only its body was themed;
+      tentap paints each button and icon box white by default, so in dark mode the bar was a
+      white strip with near-invisible icons. The theme moved to `apps/mobile/src/lib/editor-theme.ts`
+      and now sets the buttons, icon boxes and the link bar too. A test walks tentap's own
+      default theme, so a colour a later tentap adds fails the suite, not the phone.
+- [x] **A note's title opens at its start.** Android scrolled the one-line field to its caret,
+      at the end, so a long title showed its last words cut on the left. `setSelection(0, 0)`
+      when the note loads and on blur (the `tw` `TextInput` now declares `ref`).
+- [x] **The transcription queue logs to logcat** (`pipeline:` lines beside `sync:`): each
+      drain's start and end, each pass's choice, waits, skips, and each step's time and outcome.
+      Two shared memos sat at "Queued for transcription" for about 2 minutes in the run and
+      nothing in the log could say why.
+- [ ] **Checked on a phone**: `mobile_test.md` § v0.31.29.
+
+**Tests: 6 new** (bun, `scripts/lib/mobile-editor-theme.test.ts`), proven red by putting back
+the body-only theme. **Suite: 1501** (584 cargo / 345 bun / 572 jest), all passing.
+
+## v0.21.5 — AI title, naming and tag calls run two at a time (2026-10-08, desktop)
+
+**Built; run on the test desktop 2026-10-11; merged 2026-10-12.** Plan: `docs/plans/v0.21.5-generative-concurrency.md`
+(D1–D10 followed, differences below). No schema, config, API or UI change; the phone is
+unaffected. Built after v0.31.28, so it ships in the next release whatever its number.
+
+- [x] **Two slots, twice the context** (D1–D3): `ai::chat::chat_args` (a pure function now) gives
+      the generative server `-np 2 -c 8192` from `GENERATIVE_PARALLEL = 2` and `SLOT_CTX = 4096`;
+      the captioning server keeps `-c 4096` and no `-np`. Checked against the test desktop's
+      llama-server (b10068) `--help`: with `-np` given, the KV cache is per slot (`-c / -np`); with
+      none, `-np` is auto with one unified cache. The plan assumed a default of one slot
+      (`KNOWN_ISSUES.md` § v0.21.5).
+- [x] **One stream for every model call** (D4, D7): `ai::chat::generative_stream` runs
+      `GENERATIVE_PARALLEL` calls at once (`buffer_unordered`) and yields each answer as it lands.
+- [x] **`drain_title_summary`** (D5, D8, D10): the claim of 4 is unchanged; its calls go through
+      the stream under one generative guard, and each answer is marked with its own `Ok`/`Err`.
+- [x] **Sync's tag pass** (`suggest_tags_pass_scoped`): every prompt is built first from the
+      vocabulary as loaded (D9), the calls run two at a time, and each answer goes through the same
+      gating and `apply_tag_picks` as before (the phone draft's replace is already inside
+      `apply_tag_picks` since v0.31.23, so step 3's "wrinkle" was gone).
+- [x] **Collection naming** (step 4): the sample reads hoisted into one lock; converted. The
+      "(2)" collision check now re-reads the names when it writes, so a sibling named in the same
+      batch still counts.
+- [x] **Different from the plan:** answers are written as they land (database lock per answer,
+      never across an await) rather than collected and written in one pass after the batch. Same
+      failure isolation (D8), and a drain or Sync cut short loses only the two calls in flight,
+      not the tag pass's whole batch of up to 40.
+- [ ] **Not parallel: Rebuild AI tags.** Re-tag jobs (v0.31.23) call the tag pass for one Object
+      each and `drain_retags` reads the next job fresh before each (v0.31.25, so Cancel stops it).
+      Two at a time would need a decision about Cancel; left for the user.
+- [ ] **Checked on real hardware** (`user_test.md` § v0.21.5): `/slots` shows two slots of 4096,
+      a ≥ 20-candidate tag pass at most 70% of release 0.15.0's time, peak VRAM under 7.0 GB with
+      no shared-memory spill, a 12,000-character note still titled, captioning unchanged. The
+      throughput floor (criterion 4) can't be read in the app: llama-server's timing output goes
+      only to the 8-line error tail.
+      **Run 2026-10-11 on the TesseractTest desktop: 5 pass, 1 fail, 1 partial.** The tag pass
+      was 1.28× faster (78% of 0.15.0's time, box said 70%); the user accepted that and merged
+      on 2026-10-12. Memory partial: the server uses ~0.44 GB more shared memory than 0.15.0
+      (`KNOWN_ISSUES.md` § v0.21.5).
+
+**Tests: 3 new** (cargo: the argv arithmetic; the stream's limit and failure isolation; a scan that
+each of the three passes calls through the stream and takes no guard per item), each proven red by
+breaking the code it covers. **Suite: 1498** (587 cargo / 339 bun / 572 jest), all passing.
+
+## v0.31.30 — A Tag in Browse opens its Objects; tag changes reach the phone (2026-10-11, both apps)
+
+**Built; needs a phone build and a desktop build to check.** From `KNOWN_ISSUES.md` "Tapping a
+Tag in Browse still does nothing" (v0.20.8). The phone has had every Object's tag links since
+v0.15 Part A2 (the pull writes `object_tags`); only the reads were missing. Building them showed
+the links went stale on the phone, because no desktop tag writer moved a pull clock; the user
+chose to fix that and repair what was already stale (ADR-0053, migration 0022). No API change,
+no phone schema change.
+
+- [x] **A tap on a Tag opens its Objects**, newest edit first, the list the desktop shows for a
+      selected Tag (`list_tag_members_core`): live Objects only. Same screen as a Collection's
+      (eyebrow "Tag", the shared `ObjectRow`, `openRouteFor`, long-press rename); Android's Back
+      and the header's back button return to the Tags list.
+- [x] **Each Tag row shows its count** of live Objects, by name, as the desktop's
+      `list_tags_with_counts`, with a chevron; the "Filtering by Tag lives on the desktop"
+      footnote is gone. Both reads are `apps/mobile/src/db/tagSql.ts`.
+- [x] An open Tag's list is read again after a sync and on tab focus (`['tagMembers']` in
+      `LOCAL_LIST_QUERY_KEYS`).
+- [x] **Tag links the desktop changes reach the phone** (ADR-0053): every function that inserts
+      or deletes `object_tags` rows moves `synced_at` for the Objects whose links changed
+      (`commands::objects::touch_tag_links` / `touch_tag_members`): Sync's tag pass and the
+      re-tag jobs (`insert_ai_tag`, `apply_tag_picks`, and a phone draft's flip to `'desktop'`),
+      a tag added or removed by hand, a Collection Tag stamped or removed, a tag deleted or
+      merged (a rename into an existing name too), an Object merge, a phone draft's tags and the
+      Obsidian import. Before, a pinned or hand-filed Object kept its old tags on the phone for
+      good, and Sync-managed ones arrived a Sync run late.
+- [x] **Links already stale are repaired once** (migration 0022): every live Object with a tag or
+      an opt-out gets a unique watermark above every other and at or above now, so each paired
+      phone re-pulls them on its next sync, whatever build it runs. ADR-0028 gets a dated note.
+- [ ] **Checked on a phone and the test desktop**: `mobile_test.md` and `user_test.md` § v0.31.30.
+
+**Tests: 10 new**, each proven red by breaking the code it covers. 4 bun
+(`scripts/lib/tag-members-sql.test.ts`, the phone's real schema in SQLite), red under five breaks
+of `tagSql.ts` (trashed kept, oldest first, trashed counted, an inner join dropping a Tag with no
+links, ordered by count); the existing refresh-keys scan went red with `['tagMembers']` removed.
+6 cargo: a scan of the crate that fails on a tag-link writer without the bump (red with the bump
+taken out of `remove_tag_core`, `upsert_object_core` and `merge_tags`), a table of eleven writer
+cases with no-change controls (red without `remove_tag_core`'s or `merge_tags`'s bump), the tag
+pass (red without the replace step's or the draft flip's bump), a pushed draft riding the next
+pull (red without its bump), and migration 0022 on a crafted Vault and on 5000 tagged Objects (red
+with one shared value, without the opt-out clause, and without the clock).
+**Suite: 1511** (590 cargo / 349 bun / 572 jest) with v0.31.29's tests; this branch, without
+them, ran 590 cargo, 343 bun and 572 jest, all passing.
+
+## v0.31.31 — The memo view's extras: edit, search marks, tap a line (2026-10-11, both apps)
+
+**Built; checked by tests and the desktop browser mock only — not on the test desktop, not on a
+phone.** The three extras v0.18 postponed (`docs/plans/v0.18-memo-view.md` § 7). Built in a worktree
+(branch `v0.31.31-memo-view-extras`) by a subagent. The first pass (2026-10-09) built the desktop
+edit and stopped on the rest with options; the user decided them (2026-10-11): 1a yes, 1b yes,
+2a–2c as recommended, 3a–3e and 3g as recommended, 3f changed (older memos do get timings, by a
+run the user starts). ADR-0054. **Merge after `v0.31.30-phone-tag-browse`**: that branch's desktop
+migration is 0022, this one's is 0023 (`IMPLEMENTATION_PLAN.md` § v0.31.31).
+
+### 1. Edit a memo's transcript (both apps)
+
+- [x] **Desktop: `set_memo_transcript`** — one paragraph per non-empty line, `transcript_by =
+      'user'`, `modified_at` newer than any phone push, **never the title**; the same words write
+      nothing; pending `transcribe`/`segment_memo` jobs dropped; search text and embedding at once.
+      Memo View: Edit / Save / Cancel, an "Edited" mark, Escape cancels, Ctrl+Enter saves.
+- [x] **Phone (1a): Edit on `/memo/[id]`** — a text box, Save / Cancel, "Edited" mark;
+      `EDIT_TRANSCRIPT_SQL` writes the words, `'user'`, never the title, and queues the push,
+      which now carries `transcriptBy: 'user'`.
+- [x] **An edit re-makes the AI title and summary (1b)** on either app's edit: the desktop queues
+      `title_summary` (never `title`); tags follow the new embedding at the next Sync, as before.
+- [x] **Nothing automatic writes over a `'user'` transcript** (ADR-0049) on either device: the
+      desktop's transcribe job and push guard (already), the phone's transcribe step
+      (`APPLY_TRANSCRIPT_SQL`), and a push answer carrying the user's row is taken back.
+- [ ] **Checked** on the test desktop (`user_test.md` § v0.31.31) and a test APK
+      (`mobile_test.md` § v0.31.31).
+
+### 2. Highlight the search match (desktop)
+
+- [x] `run_search` returns `keywordMatches`: per result the keyword half found, the words FTS5
+      matched (`match_terms`, the prefix rule included). Meaning- or tag-only hits get none.
+- [x] Opened from the Search screen, the Memo View marks those words (`markTerms`, accent- and
+      case-blind) and scrolls to the first. Opened from anywhere else: no marks.
+- [ ] **Checked** on the test desktop.
+
+### 3. Tap a transcript line to jump the audio there (both apps, ADR-0054)
+
+- [x] **Timings stored with the transcript** — `objects.transcript_segments` (JSON
+      `[{startMs, endMs, text}]`; desktop migration 0023, phone `MIGRATION_15`), written by
+      whichever device made the transcript (desktop: `verbose_json` with timestamps on for the
+      request; phone: whisper.rn's kept segments, clamped to the audio), synced beside it under
+      the same guard, cleared by an edit.
+- [x] **Desktop Memo View:** one line per segment when they are exactly the transcript's words; a
+      click plays from its start; the line playing is lit.
+- [x] **Phone memo screen:** the same, through the app's one memo player (`playMemoFrom`).
+- [x] **Older memos (3f): Settings → AI models → Memo timings → Find timings…** shows how many
+      memos, how much audio and about how long; Start queues one `segment_memo` job each (a run
+      like a re-tag run: bar and Cancel there and in Insights → Background work, survives a
+      restart, never automatic). Each job re-runs Whisper on the stored audio for the timings
+      only; the transcript never changes; kept only if ≥ 90% of the words match in order
+      (`MIN_SIMILARITY`, pinned by a test), else skipped with the reason. The phone gets them by
+      the pull.
+- [ ] **Checked** on the test desktop (a run over the test Vault's memos; the 28:30 memo
+      transcribed again with timestamps on) and a test APK.
+
+**Known, not decided here:** the desktop now decodes with timestamps on for every transcription
+(`no_timestamps=false` per request; the measured `-mc 0` result was with them off) — unmeasured on
+the long memo, a box in `user_test.md`. The run's estimate assumes 10× realtime, slower than the
+one desktop measurement.
+
+**Tests: 44 new** (18 cargo, 17 bun, 9 jest), counted against v0.31.28's 584 / 339 / 572. Cargo:
+the desktop edit 5, push segments / phone edit / re-title 3, `verbose_json` 2, search terms 2, memo
+timings 5, migration 0023 1. Bun: shared `transcript.test.ts` 10 (the first pass's desktop edit
+tests moved here), `memoTimingsRun` 3, the phone's SQL 4. Jest: segments 5, push 2, `MIGRATION_15`
+2 (+1 changed: `pushedTranscriptBy` now sends `'user'`; `MIGRATION_14` is no longer the highest).
+Every one proven red by breaking the code it covers, files restored and touched. Playwright: 6
+specs in `memo.spec.ts`; Save, lines, search marks and the timings run each proven red; the whole
+visual suite passes. **Suite: 1539** (602 cargo / 356 bun / 581 jest), all passing.
 
 ## v0.31.32 — The phone's last glows are drawn round (2026-10-09, mobile)
 

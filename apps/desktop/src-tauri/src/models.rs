@@ -11,6 +11,16 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
+/// v0.31.31 (ADR-0054): one Whisper segment of a memo's transcript, in milliseconds
+/// from the start of the recording. Mirrors `@tesseract/shared` `TranscriptSegment`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSegment {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
 /// Mirrors `@tesseract/shared` `TesseractObject`. snake_case in Rust/SQL,
 /// camelCase over IPC (D8).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +66,10 @@ pub struct TesseractObject {
     /// v0.31.11 (ADR-0050): also `'desktop_pending'`, a memo the phone captured in
     /// `desktop` mode and left for the desktop to transcribe.
     pub transcript_by: Option<String>,
+    /// v0.31.31 (ADR-0054): a voice memo's Whisper segments (`objects.transcript_segments`,
+    /// JSON in the column, an array over IPC and the pull). `None` when there are none:
+    /// an edited transcript, an older memo the timing job hasn't reached, any other type.
+    pub transcript_segments: Option<Vec<TranscriptSegment>>,
     /// v0.15 Part A2: this Object's tags, attached only by the `GET /objects` sync
     /// pull (`list_since_core`'s post-processing pass) — every other caller
     /// (desktop UI list/get/create/update, canvas listing, `with_tags`'s own
@@ -225,8 +239,14 @@ pub struct IncomingObject {
     /// `'desktop'`/`'user'` transcript, whatever `modifiedAt` says.
     /// v0.31.11 (ADR-0050): or `'desktop_pending'` on a memo the phone did not
     /// transcribe (`desktop` mode); guarded the same way.
+    /// v0.31.31: or `'user'`, a transcript the user edited on the phone.
     #[serde(default)]
     pub transcript_by: Option<String>,
+    /// v0.31.31 (ADR-0054): the transcript's segments. Absent (`None`) keeps what the
+    /// desktop has; `null` (`Some(None)`) clears them; a list sets them. Applied only
+    /// where the push's `content` is applied, and a `'user'` push clears them anyway.
+    #[serde(default, deserialize_with = "double_option")]
+    pub transcript_segments: Option<Option<Vec<TranscriptSegment>>>,
 }
 
 /// Mirrors `@tesseract/shared` `Tombstone` (v0.10, ADR-0014): `GET /tombstones` —
