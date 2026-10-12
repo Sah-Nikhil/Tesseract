@@ -18,7 +18,7 @@ and they are currently far apart:
 | | Value now | Lives in | Moved by |
 |---|---|---|---|
 | **Release version** | **0.15.0** (2026-10-05, **published** by CI from `daf881c`: installer, APK, and the Mac `.dmg` attached by hand afterwards; 0.14.2 and 0.14.1 were never published) | `apps/desktop/package.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `apps/mobile/package.json`, `app.json`, `android/app/build.gradle`'s `versionCode`/`versionName`, `AndroidManifest.xml`'s `EXPO_RUNTIME_VERSION`, `releases/` | `bun run bump <version>` |
-| **Working-tree version** | **v0.31.29** (0.15.0 carries every phase through v0.31.26; what is unbuilt, with a Build? column, is `WHATS_LEFT.md` § "Left to build"; v0.21.5 is built in a worktree, not merged) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
+| **Working-tree version** | **v0.31.29** (0.15.0 carries every phase through v0.31.26; what is unbuilt, with a Build? column, is `WHATS_LEFT.md` § "Left to build"; v0.21.5 is merged, unreleased) | `ROADMAP.md`, `docs/records/KNOWN_ISSUES.md`, `docs/plans/`, `docs/records/user_test.md`, `docs/records/mobile_test.md` | written by hand when a phase lands |
 
 The release version is what a user installs and what the updater compares. The
 working-tree version is the build-plan phase — `ROADMAP.md` §v0.9 is "Search & Timeline",

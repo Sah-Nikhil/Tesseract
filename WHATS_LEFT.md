@@ -14,7 +14,7 @@ when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Left to build** | 22 rows | the table below; each has a Build? (yes / no / ?) |
+| **Left to build** | 21 rows | the table below; each has a Build? (yes / no / ?) |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
@@ -97,7 +97,6 @@ when deciding, and record a "no" in the plan's Status line in the same session.
 
 | Item | Plan | State in the code (2026-10-09) | Build? | Recommendation |
 |---|---|---|---|---|
-| **v0.21.5** AI title/tag calls run 2 at a time | `v0.21.5-generative-concurrency.md` | **Built in a worktree, not merged** (`.claude/worktrees/agent-ae0c92efc710074ca`, branch `worktree-agent-ae0c92efc710074ca`): `-np 2 -c 8192`, `generative_stream`; 3 cargo tests; unchecked in the app (`user_test.md` § v0.21.5 on that branch). Rebuild AI tags stays serial so Cancel keeps working (needs a decision to change). | ? (merge) | Merge after committing v0.31.29 on main; doc conflicts in `ROADMAP.md`, `WHATS_LEFT.md`, `KNOWN_ISSUES.md`. |
 | **v0.31.5** summaries say only what was written | `v0.31.5-summaries-from-what-was-written.md` | **Not built**, none of its 4 changes: `drain_title_summary` sends any input (`jobs/mod.rs` ~1575), `TITLE_SUMMARY_SYSTEM` still "1-3 sentences" and the schema still requires `summary` (`ai/prompts.rs:37–51`), `apply_title_summary` writes unchecked (`jobs/mod.rs:443`), drawings still embed raw JSON (`embed_input_for`, `jobs/mod.rs:286`). No branch or commit has it. | ? | Yes, as one phase with v0.31.4 changes 5–6: invented summaries become invented tags. |
 | **v0.31.4 changes 5–6** tag from the note's own text; a floor for short notes | `v0.31.4-tags-that-fit.md` (changes 1–4 shipped as v0.31.18) | **Not built**: `TAG_CANDIDATE_BODY` is still `COALESCE(o.ai_summary, …)` (`sync/mod.rs:1204`); no word-count floor in the tag pass (v0.31.26's `TAG_MASK_MIN_WORDS` is a different rule). | ? | Yes, with v0.31.5. |
 | **v0.31.4 change 7** Rebuild AI tags on the real Vault | same | The user's own step; not recorded as done. v0.31.23's range picker is the tool. | ? | After v0.31.5 lands, so the rebuild uses the better input. |
@@ -215,6 +214,7 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.26** AI tags asked once per version, room for the exact tag, a word isn't proof (ADR-0052) | 11 cargo tests, each proven red. Tag test on the TesseractTest copy 2026-10-04: real notes 23% → 12% unrelated; a second Sync 3.5 s with 0 asked. | The target (under 10%, 80% kept) isn't met: 18% on real notes after the 2026-10-05 re-run, mostly a project's sub-tags on its other notes (`KNOWN_ISSUES.md` § "2026-10-04 tag test"); the real Vault's rebuild (the user). |
 | **v0.31.29** fixes from the 2026-10-08 phone run (the dark editor toolbar, a title opening at its end, queue trace lines) | 6 bun tests, proven red. | On a phone (`mobile_test.md` § v0.31.29), after a test APK build. |
 | **v0.31.27** a project's sub-tags stay on the notes they describe (plan only) | Planned 2026-10-05 from the v0.31.26 tag test: 4 of the 6 unrelated tags on real notes are HackerHut sub-tags on other HackerHut notes. | Not decided: three options in `docs/plans/v0.31.27-a-sub-tag-must-beat-its-parent.md`; simulate before building. |
+| **v0.21.5** AI title, naming and tag calls run two at a time (`-np 2`, `-c 8192`) | Built 2026-10-08: 3 cargo tests, each proven red (the argv, the client's limit and failure isolation, every pass calling through the shared stream). | Everything on real hardware (`user_test.md` § v0.21.5): the speed-up (plan target: a ≥ 20-candidate tag pass in at most 70% of the old time), peak VRAM under 7.0 GB, tokens/second not below the old figure. Rebuild AI tags (re-tag jobs) still runs one at a time. |
 
 ## ADR numbers
 

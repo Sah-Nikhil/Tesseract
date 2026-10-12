@@ -33,7 +33,7 @@ of truth.
   newest release **0.15.0** (published 2026-10-05 by CI;
   carries every phase through v0.31.26; the Mac `.dmg` was attached by hand). Unbuilt (audited against the code 2026-10-09): v0.17.1,
   v0.22, v0.23, v0.29, v0.31.5, v0.31.6, v0.31.4's changes 5–7, v0.31.27 (options not yet chosen) and
-  more; v0.21.5 is built in a worktree, not merged. The full list, each with a **Build?** column
+  more; v0.21.5 (AI calls two at a time) is merged, 1.28× accepted 2026-10-12. The full list, each with a **Build?** column
   for the user's yes/no: `WHATS_LEFT.md` § "Left to build".
 
 **Two version numbers — don't mix them up.**

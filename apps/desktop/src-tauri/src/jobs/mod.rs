@@ -8,6 +8,7 @@ use crate::commands::objects::now_ms;
 use crate::models_host::{llama_server_path, text_model_path, TextEmbedder};
 use crate::sync::config;
 use crate::vault::AppState;
+use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
@@ -1591,17 +1592,27 @@ async fn drain_title_summary(app: &AppHandle) -> Result<(), String> {
         if batch.is_empty() {
             break;
         }
-        for (job_id, obj_id, input) in batch {
-            let result = {
-                let g = state.generative.lock().await;
-                let chat = g.as_ref().ok_or("generative gone")?;
-                chat.complete_json(
-                    crate::ai::prompts::TITLE_SUMMARY_SYSTEM,
-                    &input,
-                    crate::ai::prompts::TITLE_SUMMARY_SCHEMA,
-                )
-                .await
-            };
+        // v0.21.5: the batch's calls run `GENERATIVE_PARALLEL` at a time under one guard
+        // (the guard protects the `Option`, not the request: `complete_json` takes
+        // `&self`). Each answer is written as it lands, under the database lock and
+        // never across an await, so a drain cut short loses only the calls in flight;
+        // their jobs were never marked and stay `pending`.
+        let g = state.generative.lock().await;
+        let chat = g.as_ref().ok_or("generative gone")?;
+        let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(
+            batch,
+            |(job_id, obj_id, input)| async move {
+                let result = chat
+                    .complete_json(
+                        crate::ai::prompts::TITLE_SUMMARY_SYSTEM,
+                        &input,
+                        crate::ai::prompts::TITLE_SUMMARY_SCHEMA,
+                    )
+                    .await;
+                (job_id, obj_id, result)
+            }
+        ));
+        while let Some((job_id, obj_id, result)) = answers.next().await {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
             match result {
