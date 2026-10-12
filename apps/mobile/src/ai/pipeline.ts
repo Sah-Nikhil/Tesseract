@@ -24,7 +24,7 @@ import {
   stopPipelineService,
   updatePipelineService,
 } from '@modules/pipeline-service'
-import { decodeToWav } from '@modules/share-intent'
+import { decodeToWav, shareLog } from '@modules/share-intent'
 
 import { isModelDownloaded, MODELS } from './modelManager'
 import { moldTranscript } from './molding'
@@ -187,8 +187,19 @@ async function sharedAudioPath(db: DB, id: string): Promise<string | null> {
  * together. The service changes *when* the queue runs, never how many things run at
  * once — the phone's version of the desktop's `make_room_for` (ADR-0009 D5).
  */
+/**
+ * v0.31.29: one line per drain decision to logcat (`adb logcat -s TesseractShare`,
+ * lines starting `pipeline:`), like `api/sync-trace.ts` for sync. Release builds strip
+ * `console`; the 2026-10-08 phone run saw two shared memos sit at "Queued" for about
+ * 2 minutes and the log had nothing to say why.
+ */
+function trace(message: string): void {
+  shareLog(`pipeline: ${message}`)
+}
+
 export async function runPipelineQueue(): Promise<void> {
   if (running) {
+    trace('trigger: already running')
     // v0.31.1: every capture calls this, and mid-drain it used to no-op — so the
     // notification kept "· 2 more queued" while a third memo sat behind it. Recount
     // and relabel instead; the drain itself picks the new memo up on its next pass.
@@ -199,6 +210,7 @@ export async function runPipelineQueue(): Promise<void> {
   cancelled = false
   armStopListener()
   emitActivity()
+  trace('drain: start')
 
   let serviceStarted = false
   try {
@@ -219,6 +231,7 @@ export async function runPipelineQueue(): Promise<void> {
 
       const pending = (await listPendingPipeline(db)).filter((r) => !modelMissingFor.has(r.id))
       const row = pending[0]
+      trace(row ? `pass: ${pending.length} pending, next ${row.id} ${row.stage}` : 'pass: nothing workable now')
       if (!row) {
         // Nothing workable *now*. Something may still be inside its backoff window,
         // and the service is already holding the process open — so wait for it
@@ -228,7 +241,11 @@ export async function runPipelineQueue(): Promise<void> {
         if (wakeAt === null) break
         const waitMs = wakeAt - nowMs()
         if (waitMs <= 0) continue
-        if (waitMs > MAX_SLEEP_MS) break
+        if (waitMs > MAX_SLEEP_MS) {
+          trace(`drain: next retry in ${Math.round(waitMs / 1000)} s, past the wait limit`)
+          break
+        }
+        trace(`wait: next retry in ${Math.round(waitMs / 1000)} s`)
         // **Waited in slices, not in one go**, and the slice length is the whole
         // point. `running` is true for as long as this drain is alive, so every
         // other trigger — the post-recording one especially — no-ops while it is
@@ -248,6 +265,7 @@ export async function runPipelineQueue(): Promise<void> {
         ? isModelDownloaded(MODELS.whisperTurbo)
         : isModelDownloaded(MODELS.qwen3)
       if (!modelReady) {
+        trace(`skip ${row.id}: model not downloaded`)
         modelMissingFor.add(row.id)
         continue
       }
@@ -343,10 +361,14 @@ export async function runPipelineQueue(): Promise<void> {
         }
       }
 
+      const stepStarted = nowMs()
+      trace(`${step} ${row.id}: start`)
       try {
         await withDeadline(work(), deadlineMs, stepTimeoutReason(step, deadlineMs))
+        trace(`${step} ${row.id}: done after ${nowMs() - stepStarted} ms`)
       } catch (e) {
         timedOut = e instanceof StepTimeoutError
+        trace(`${step} ${row.id}: failed after ${nowMs() - stepStarted} ms: ${describeFailure(e)}`)
         const stage = nextStageOnFailure(row.stage)
         const delayMs = nextRetryDelayMs(parseStage(stage).attempts)
         await recordPipelineFailure(
@@ -371,6 +393,7 @@ export async function runPipelineQueue(): Promise<void> {
     // is the one defect here that costs the user something whether or not they
     // notice it.
     if (serviceStarted) stopPipelineService()
+    trace(cancelled ? 'drain: end (stopped)' : 'drain: end')
     notificationStep = null
     running = false
     currentMemoId = null

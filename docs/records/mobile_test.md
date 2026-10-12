@@ -2126,6 +2126,12 @@ Phone sync on.
 - [ ] **Diagnostics:** a memo whose desktop title arrived before its drafting step started
       adds a `transcribe` timing and no `mold` timing. (If the title lands mid-draft, the draft
       still runs to the end and is then discarded; a `mold` timing is expected then.)
+      *2026-10-08: not produced. The phone starts drafting the moment Whisper ends, and the
+      desktop's title is at least one sync away, so it never lands first by itself. How to set it
+      up: Clear timings, record a memo, and while it transcribes press **Stop** on the queue's
+      notification. The step finishes, the queue ends, and the memo waits before drafting. Wait for
+      the desktop's title to reach the phone (a minute or two), then leave and reopen the app so
+      the queue runs again.*
 
 ## v0.30.10 — Send's glow is round (mobile)
 
@@ -3075,3 +3081,38 @@ swipe the app away so the queue drains later.
       memos (or sideload this build onto the test phone with work pending): they still transcribe,
       and a short one still gets the desktop's correction — the column is NULL for them, which
       reads as Both.
+
+## v0.31.29 — Fixes from the 2026-10-08 phone run (phone)
+
+Needs a test APK built from this branch.
+
+- [ ] **The editor toolbar in dark mode**: open a note in dark mode and tap into the text. The
+      bar above the keyboard is the app's card colour, buttons included, and its icons are clearly
+      readable. The same in light mode. Tap the link button: the link bar matches too.
+- [ ] **A long title opens at its start**: open a note whose title is wider than the screen. It
+      shows the first words, not the last. Tap it, edit, tap away: it shows the start again.
+- [ ] **The queue's log**: share two voice notes while one is transcribing. `adb logcat -s
+      TesseractShare` shows `pipeline:` lines for every pass and step, with times.
+
+## Run log, 2026-10-08 (partial; Claude over ADB, test APK 0.15.0)
+
+Test app `com.v3sper.tesseract.test` upgraded from 0.14.2 to 0.15.0 (`adb install -r`), paired to
+the TesseractTest desktop (built from code identical to 0.15.0). Stopped at 02:13 when the phone's
+screen timed out (it slept; the rules don't let a script wake it). Full notes and screenshots:
+the job folder's `checks/phone1008/`.
+
+- **Upgrade (phone migrations 13 and 14): passed.** No crash, Settings reads "Tesseract 0.15.0",
+  still paired, first sync ok in 978 ms, every Browse count the same as before.
+- **Passed:** v0.31.17 link title, photo title, editor toolbar position and Bold, readable
+  selection (composer, Search, note title, both themes); v0.31.20 Both → Phone, Phone → Both, a
+  long memo, a shared voice note.
+- **Partly:** v0.31.17 lists refresh (a new capture showed in Notes at once; the rest not
+  reached); v0.31.20 memos from the previous build (the queued memo re-ran under 0.15.0 but
+  failed on room noise, "no speech", so the desktop's correction is unchecked).
+- **Not produced:** v0.30.6 Diagnostics (see the note under that box).
+- **Needs the user or another setup:** v0.31.14 hang (a QR re-pair), v0.31.19 abandoned run (a
+  slow link), pull repair (a fresh pairing), a provider with no size, v0.31.22 an older desktop.
+- **Not reached:** v0.31 "Copying…"; v0.31.14 "Sync first", "Transfers are untouched"; the rest of
+  v0.31.17; v0.31.19 edit during push, 25 files, byte cap, one file, the phone's search gate;
+  v0.31.20 Desktop mode; v0.31.22 on the phone; v0.31.24 the resend.
+- **Found:** the dark toolbar, the title scrolled to its end, the 2-minute queue gap (v0.31.29).

@@ -5751,9 +5751,32 @@ succeeded. `docs/ops/releases-master.md` § 0.15.0.
 **Tests: 2 new** (bun, `scripts/lib/release-mac-assets.test.ts`), each proven red by breaking the
 workflow or the config it reads. **Suite: 1495** (584 cargo / 339 bun / 572 jest), all passing.
 
+## v0.31.29 — Fixes from the 2026-10-08 phone run (phone)
+
+**Built; needs a phone build to check.** From the first phone run of release 0.15.0 (a test APK
+upgraded over 0.14.2; partial, `mobile_test.md` § "Run log, 2026-10-08").
+`KNOWN_ISSUES.md` § "2026-10-08 phone run".
+
+- [x] **The note editor's toolbar follows the theme on every surface.** Only its body was themed;
+      tentap paints each button and icon box white by default, so in dark mode the bar was a
+      white strip with near-invisible icons. The theme moved to `apps/mobile/src/lib/editor-theme.ts`
+      and now sets the buttons, icon boxes and the link bar too. A test walks tentap's own
+      default theme, so a colour a later tentap adds fails the suite, not the phone.
+- [x] **A note's title opens at its start.** Android scrolled the one-line field to its caret,
+      at the end, so a long title showed its last words cut on the left. `setSelection(0, 0)`
+      when the note loads and on blur (the `tw` `TextInput` now declares `ref`).
+- [x] **The transcription queue logs to logcat** (`pipeline:` lines beside `sync:`): each
+      drain's start and end, each pass's choice, waits, skips, and each step's time and outcome.
+      Two shared memos sat at "Queued for transcription" for about 2 minutes in the run and
+      nothing in the log could say why.
+- [ ] **Checked on a phone**: `mobile_test.md` § v0.31.29.
+
+**Tests: 6 new** (bun, `scripts/lib/mobile-editor-theme.test.ts`), proven red by putting back
+the body-only theme. **Suite: 1501** (584 cargo / 345 bun / 572 jest), all passing.
+
 ## v0.21.5 — AI title, naming and tag calls run two at a time (2026-10-08, desktop)
 
-**Built; nothing checked on real hardware.** Plan: `docs/plans/v0.21.5-generative-concurrency.md`
+**Built; run on the test desktop 2026-10-11; merged 2026-10-12.** Plan: `docs/plans/v0.21.5-generative-concurrency.md`
 (D1–D10 followed, differences below). No schema, config, API or UI change; the phone is
 unaffected. Built after v0.31.28, so it ships in the next release whatever its number.
 
@@ -5786,6 +5809,10 @@ unaffected. Built after v0.31.28, so it ships in the next release whatever its n
       no shared-memory spill, a 12,000-character note still titled, captioning unchanged. The
       throughput floor (criterion 4) can't be read in the app: llama-server's timing output goes
       only to the 8-line error tail.
+      **Run 2026-10-11 on the TesseractTest desktop: 5 pass, 1 fail, 1 partial.** The tag pass
+      was 1.28× faster (78% of 0.15.0's time, box said 70%); the user accepted that and merged
+      on 2026-10-12. Memory partial: the server uses ~0.44 GB more shared memory than 0.15.0
+      (`KNOWN_ISSUES.md` § v0.21.5).
 
 **Tests: 3 new** (cargo: the argv arithmetic; the stream's limit and failure isolation; a scan that
 each of the three passes calls through the stream and takes no guard per item), each proven red by

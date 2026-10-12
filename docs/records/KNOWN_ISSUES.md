@@ -2721,6 +2721,32 @@ to the first and 28% to the second, so compare within one judge.
 | **The main checkout's packages can lag main** | — | ✅ Worked around | Release preflight failed on the phone typecheck (`audioCtx` not in `TranscribeFileOptions`) because the main checkout still had whisper.rn 0.6.0 after PR #32 moved to 0.7.4 + patch. `bun install --frozen-lockfile` in the main checkout fixed it. The handoff called this error "worktree-only"; it is stale `node_modules`. |
 | **release.ts's "uncommitted changes" message drops the first letter** | — | 🟡 Cosmetic | It printed `pps/desktop/package.json` for `apps/desktop/package.json` when a previous run had left the bump uncommitted. |
 
+## 2026-10-06 desktop run: v0.31.17, .19, .21, .22 leftovers
+
+A Claude subagent over CDP on the TesseractTest desktop built from f0d47c6, with a fake device
+(`v1006chk-phone`, revoked after) for the HTTP routes (`user_test.md` § v0.31.17–22). Every
+v0.31.17 box was already ticked. Of the five open boxes: 3 passed (the unplugged-drive save,
+simulated by removing a `subst` letter; a cancelled upload, both closed and silent; the smoke
+script), 1 partly (the search gate: desktop half passes, the phone's refusal needs the phone),
+1 not run (v0.31.22 "The phone stops trying" is the phone's own screen). No new bugs. One thing
+seen once:
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **A stalled upload's `.part` looked gone at 14 s, not 60 s** | v0.31.24 | 🟡 Not reproduced; likely the check script | In the first of two silent-client runs the check script's listing stopped showing the `.part` 14 s after the client went silent, though the server only answered 408 at 60.0 s. That script dropped any file it couldn't `stat`, so it would also hide a file Windows still lists but can't open (e.g. delete-pending, or held by a scanner). The second run printed `stat` errors instead: the `.part` was there, readable, until 60.2 s. Nothing in the server removes a live upload's file early (`sweep_stale_parts` needs 120 s of no writes and runs only when the server binds). |
+
+## 2026-10-08 phone run
+
+First phone run of release 0.15.0 (test APK over 0.14.2), partial: `mobile_test.md` § "Run log,
+2026-10-08".
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **The note editor's toolbar is a white strip in dark mode** | v0.30-era editor | ✅ Fixed in code (v0.31.29), unchecked on a phone | Only `toolbarBody` was themed. tentap 1.0.1's `defaultToolbarTheme` paints `toolbarButton` and `iconWrapper` white, and `mergeThemes` keeps whatever ours leaves out, so each button kept a white box and the cream icons nearly vanished. |
+| **A note's title opens scrolled to its end** | — | ✅ Fixed in code (v0.31.29), unchecked on a phone | Android puts a one-line `EditText`'s caret at the end of its text and scrolls to it, even unfocused: "v1008chk editor note…" showed as "8chk editor note…". |
+| **Two shared memos sat at "Queued for transcription" for about 2 minutes** | v0.26 queue | 🟡 Open, cause unknown; trace added (v0.31.29) | Shared 01:51:40 (one about 3 min long) while another memo transcribed; that memo finished drafting about 01:53:50, the next ran at about 01:56:00. The drain re-reads the queue each pass, so a running drain should have taken them at once. Possibly the 3-minute memo was decoding and transcribing all along and the screen didn't show it as working; the log had no pipeline lines to tell. Look at the `pipeline:` lines on the next run. |
+| **A phone run stops when the screen times out** | test method | 🟡 Method | A script may not wake the phone, and `uiautomator dump` isn't input. The next run needs a long screen timeout set by the user, or a harmless input every few minutes. |
+
 ## v0.21.5 — Generative calls two at a time (built 2026-10-08)
 
 | Issue | Status | Detail / resolution |
@@ -2729,7 +2755,7 @@ to the first and 28% to the second, so compare within one judge.
 | **The plan's premise about the server's default was out of date** | ✅ (doc) | The plan says llama-server defaults to one slot. The test desktop's build (b10068, `571d0d540`) defaults `-np` to auto (`--help`: "-1 = auto"; 4 slots in llama.cpp's server, from memory, not measured) with one *unified* KV cache when no `-np` is given, so the old `-c 4096` was one pool shared by those slots. With an explicit `-np` the cache is not unified and each slot gets `-c / -np`, which is what `SLOT_CTX × GENERATIVE_PARALLEL` assumes. The client's lock was what kept calls one at a time. The downloader takes the newest release, so another install may run an older or newer build. |
 | **Rebuild AI tags is not faster** | ⚪ Deferred | Re-tag jobs (v0.31.23) run one Object each through `drain_retags`, which reads the next job fresh before each one so Cancel stops it (v0.31.25). Running two at once means two jobs in flight past a Cancel; not decided, so they stay one at a time. The plan's step 4 ("time Rebuild AI tags") no longer measures this phase; `user_test.md` § v0.21.5 times a Sync instead. |
 | **Answers are written in the order they arrive** | ⚪ By design (plan D9) | A tag minted by one candidate was already invisible to the others' prompts (it has no embedding until the next pass), so the order changes nothing a later candidate is shown. Collection naming re-reads the names when it writes, so two new Collections named alike still get "(2)". |
-| **The tag pass is 1.28× faster, not 1.5×** | 🔴 Open (2026-10-11 run) | `user_test.md` § v0.21.5 box 2: 30 candidates, the same database each time, two Syncs per build. 0.15.0 52.5 / 50.2 s, this build 39.5 / 40.6 s: 78% against the box's 70%. Both include ~6 s of loading the 8B model. Not measured: tokens per second per slot (llama-server's timings reach only the 8-line error tail), so whether the two slots decode more slowly than one, or the remaining serial work (the model load, the embedder, gating each answer) caps it, is not known. Needs a decision: accept 1.28×, or look into it before merging. |
+| **The tag pass is 1.28× faster, not 1.5×** | ✅ Accepted by the user 2026-10-12 (merged as is) | `user_test.md` § v0.21.5 box 2: 30 candidates, the same database each time, two Syncs per build. 0.15.0 52.5 / 50.2 s, this build 39.5 / 40.6 s: 78% against the box's 70%. Both include ~6 s of loading the 8B model. Not measured: tokens per second per slot (llama-server's timings reach only the 8-line error tail), so whether the two slots decode more slowly than one, or the remaining serial work (the model load, the embedder, gating each answer) caps it, is not known. The user accepted 1.28× on 2026-10-12: no VRAM is left for a third slot (peak 7.6 of 8 GB). |
 | **The generative server holds ~0.44 GB more shared GPU memory** | 🔍 Open (2026-10-11 run) | Windows' per-process counter: the 8B `llama-server` uses 1.06–1.10 GB "Shared" with `-np 2 -c 8192`, 0.65 GB on 0.15.0, while dedicated is close (4.82–4.93 vs 4.73–4.80 GB). The same with ~1.2 GB of VRAM free, so probably host buffers for the second slot rather than the driver moving VRAM out, but the counter can't tell. Runs were faster, not slower. A llama-server log at startup (buffer sizes per device) would settle it. |
 | **A trashed Object still gets the title its call was making** | ⚪ Minor (2026-10-11 run) | Trashing a note whose `title_summary` call is in flight: the call finishes and `apply_title_summary` writes the title to the trashed Object, job `done`. Harmless (restoring it shows the title); the drain goes on. Unchanged from 0.15.0 in kind, since a claimed batch was never re-read. |
 | **A pasted article with one link in it becomes a Bookmark** | 🟡 Open question (found in the 2026-10-11 run, not this phase) | `parseLinkCapture` (v0.31.1): text with exactly one URL is a link capture. A 14,000-character pasted document with one URL became a Bookmark named by that URL, with the other 13,474 characters as its comment. Nothing is lost, but it gets no AI title or summary (Bookmarks get none). Whether long text should stay a Note is for the user. |

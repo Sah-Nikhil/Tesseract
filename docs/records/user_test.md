@@ -3579,9 +3579,10 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
 - [x] **No temp files left.** After a few Settings saves, the app config directory and the Vault
       hold no `config.tmp` or `tesseract.config.tmp`.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): after ~105 writes, no `*.tmp` in the config folder, the Vault pointer folder or the Vault.*
-- [ ] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
+- [x] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
       the change still saves (the mirror is best effort, ADR-0046) and no error dialog appears.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): not run: the test Vault is on C: and no removable drive is attached. Code read only (`vault.rs:630-633`).*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, over CDP): simulated with a drive letter, not a USB drive: the test Vault mapped as `T:` (`subst`), the app started with `vaultPath` `T:\`, then `subst T: /d` while it ran. With `T:` present, flipping Settings → "Notify job failures" wrote `config.json` and the mirror 3 ms apart. With `T:` gone, the next flip saved to `config.json` (and read back after leaving and reopening Settings), the mirror kept its old value and time, the pointer was not rewritten, no dialog, no toast, the app kept running. The Inbox's images then 404'd (their files were on `T:`), which is expected. A real unplug also cuts the open database, which `subst` doesn't. Restored afterwards.*
 - [ ] **The search gate follows the switch.** Phone paired and connected over the LAN with the
       fallback **off**: a semantic search works. Turn Settings → Phone sync → local-network
       fallback **on**, leave the phone connected, wait for its next sync (up to 60 s), then search
@@ -3589,6 +3590,7 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
       the query reaching the desktop. Before v0.31.19 the phone kept searching for the rest of
       its session. Turning the switch back off must restore semantic search the same way.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial, desktop half: `/health` and `/search` (200, then 403 `lan-fallback-is-cleartext`, then 200) follow the switch both ways. The phone refusing before it sends needs the real phone. Once, a reused keep-alive connection right after the rebind got 503 "phone sync is off" with sync on.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, over CDP; a fake device `v1006chk-phone` over HTTP): partial again, desktop half passes: fallback off, `/search` 200 hybrid; on, 403 `lan-fallback-is-cleartext` and `/health` says `lanFallbackEnabled: true`; off again, 200 hybrid. A keep-alive connection opened before each flip and reused after it got `503 phone sync restarted on this desktop; try again` with `x-tesseract-restarted: 1` (both directions), and the next request on a new connection 200. The phone refusing before it sends still needs the real phone.*
 - [x] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
       second device) all still work — they share the new lock.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): sync off/on, port 7415 → 7416 → 7415, and pairing a second device all fine.*
@@ -3606,17 +3608,19 @@ while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
 - [x] **Nothing is left behind.** After that upload the Vault's `attachments/` holds the file and
       no `*.part` file.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): the `.mp4` and no `*.part`.*
-- [ ] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
+- [x] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
       half way: no `.part` file survives in `attachments/`, the Object has no broken attachment,
       and the next sync uploads it properly.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial. A connection closed half way (71 of 181 MB): the `.part` gone within 200 ms, no attachment row, the retry byte-identical. **A client that just goes silent kept a 40 MB `.part` for 183 s**, until it closed: no read timeout or keepalive (`server/mod.rs`), the read at `handlers.rs:657` waits for ever, and nothing sweeps `*.part` at startup. Airplane mode looks like that.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, which has v0.31.24's idle limit, over CDP; a fake device `v1006chk-phone` over HTTP, not a phone in airplane mode): pass, both ways. Closed at 70 of 181 MB: the `.part` gone 6 ms later. Silent at 40 MB with the socket open: `408 the upload stalled: nothing arrived for 60 s` at 60.0 s, the `.part` gone at 60.2 s. Each time no attachment row, and the retry uploaded all 180.8 MB, read back byte-identical, no `*.part` left in `attachments/`. A real phone's own retry is not covered here.*
 - [x] **Photos and memos are unchanged.** A photo, a voice memo and a PDF all still arrive, and a
       phone memo still gets its desktop transcript (the `transcribe` job is queued by
       `record_attachment` now).
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: photo, PDF and memo arrived; the memo's `transcribe` job queued on its audio and the desktop transcript landed 26 s later.*
-- [ ] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
+- [x] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
       attachment steps pass (a real file up and back, a traversal id refused).
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): **fail, in the script:** 37 steps passed, both new attachment steps among them, then `expected 204, got 200` at the transcription-mode step, which v0.31.22 changed to answer 200 with the winner. Script fixed 2026-10-04 (expects 200 and checks `mode`); not re-run.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6): pass. `pwsh scripts/api-smoke.ps1 -Port 7415 -HostName 100.102.140.112` with `$env:TESSERACT_TOKEN` from a device paired as `v1006chk-phone`, so the script's three pairing steps were skipped (pairing itself went through `POST /pair` and the approval dialog; reusing that code got 409). The other 33 steps passed ("All scripted checks passed"), the two attachment steps and the mode PUT among them; the script revoked the device itself at the end.*
 
 ## v0.31.22 — The newer transcription-mode change wins (desktop)
 

@@ -100,9 +100,13 @@ export const Pressable = (
 };
 Pressable.displayName = "CSS(Pressable)";
 
-// TextInput
+// TextInput. `ref` is declared because React 19 passes it as a plain prop, which
+// reaches RNTextInput with the rest (v0.31.29: the note title's `setSelection`).
 export const TextInput = (
-  props: React.ComponentProps<typeof RNTextInput> & { className?: string }
+  props: React.ComponentProps<typeof RNTextInput> & {
+    className?: string;
+    ref?: React.Ref<RNTextInput>;
+  }
 ) => {
   return useCssElementLoose(RNTextInput, props, { className: "style" });
 };
