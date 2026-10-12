@@ -24,6 +24,8 @@ export const LOCAL_LIST_QUERY_KEYS: readonly (readonly string[])[] = [
   ['unfiledTypeCounts'],
   ['tags'],
   ['collectionMembers'],
+  // v0.31.30: an open Tag's Objects in Browse, every Tag.
+  ['tagMembers'],
   ['search', 'keyword'],
 ];
 

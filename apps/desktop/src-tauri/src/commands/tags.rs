@@ -1,4 +1,4 @@
-use crate::commands::objects::{row_to_object, COLS};
+use crate::commands::objects::{row_to_object, touch_tag_links, touch_tag_members, COLS};
 use crate::models::{ObjectWithTags, Tag, TagCount, TesseractObject};
 use crate::vault::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -163,6 +163,9 @@ pub fn merge_tags(state: State<AppState>, loser_id: String, survivor_id: String)
 /// does NOT pin (this isn't a per-object classification edit, D6 only covers those) —
 /// flagged in the plan as worth revisiting if it surprises in use.
 pub(crate) fn delete_tag_core(conn: &Connection, id: &str) -> Result<(), String> {
+    // v0.31.30 (ADR-0053): while the links still say who carried it. The phone would
+    // drop them anyway once the tag leaves `GET /tags`; the re-pull makes it certain.
+    touch_tag_members(conn, id).map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM object_tags WHERE tag_id = ?1", [id]).map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM tag_embeddings WHERE tag_id = ?1", [id]).map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM tags WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
@@ -202,11 +205,15 @@ pub(crate) fn add_tag_core(conn: &Connection, object_id: &str, name: &str) -> Re
         }
     };
     // v0.14 D7: a manual add is always user-sourced provenance.
-    conn.execute(
-        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
-        params![object_id, tag_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let linked = conn
+        .execute(
+            "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
+            params![object_id, tag_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if linked > 0 {
+        touch_tag_links(conn, &[object_id]).map_err(|e| e.to_string())?; // ADR-0053
+    }
     conn.execute(
         "DELETE FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2",
         params![object_id, tag_id],
@@ -289,11 +296,17 @@ pub(crate) fn apply_collection_tag(
         return Ok(None);
     }
 
-    conn.execute(
-        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
-        params![object_id, tag.id],
-    )
-    .map_err(|e| e.to_string())?;
+    let linked = conn
+        .execute(
+            "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) VALUES (?1, ?2, 'user')",
+            params![object_id, tag.id],
+        )
+        .map_err(|e| e.to_string())?;
+    // ADR-0053. Filing has already moved `synced_at`; a second, later watermark keeps the
+    // rule "a tag-link writer moves `synced_at`" true without trusting every caller.
+    if linked > 0 {
+        touch_tag_links(conn, &[object_id]).map_err(|e| e.to_string())?;
+    }
     Ok(Some(tag))
 }
 
@@ -322,11 +335,15 @@ pub(crate) fn remove_collection_tag(
     let Some(name) = name else { return Ok(()) };
     let Some(tag) = tag_for_name(conn, &name)? else { return Ok(()) };
 
-    conn.execute(
-        "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
-        params![object_id, tag.id],
-    )
-    .map_err(|e| e.to_string())?;
+    let unlinked = conn
+        .execute(
+            "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+            params![object_id, tag.id],
+        )
+        .map_err(|e| e.to_string())?;
+    if unlinked > 0 {
+        touch_tag_links(conn, &[object_id]).map_err(|e| e.to_string())?; // ADR-0053
+    }
     // The stamp may have been this tag's only membership; leaving it behind would keep
     // dead vocabulary in the tag-suggestion grounding set (v0.15 Part C's lesson).
     crate::sync::sweep_orphaned_tags(conn, &[tag.id])?;
@@ -343,11 +360,15 @@ pub(crate) fn remove_collection_tag(
 /// Scoped to this (object, tag) pair on purpose: taking `#ferrari` off one note says
 /// nothing about the next one.
 pub(crate) fn remove_tag_core(conn: &Connection, object_id: &str, tag_id: &str) -> Result<(), String> {
-    conn.execute(
-        "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
-        params![object_id, tag_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let unlinked = conn
+        .execute(
+            "DELETE FROM object_tags WHERE object_id = ?1 AND tag_id = ?2",
+            params![object_id, tag_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if unlinked > 0 {
+        touch_tag_links(conn, &[object_id]).map_err(|e| e.to_string())?; // ADR-0053
+    }
     conn.execute(
         "INSERT OR IGNORE INTO object_tag_optouts (object_id, tag_id, created_at) \
          VALUES (?1, ?2, ?3)",
@@ -613,5 +634,130 @@ mod tests {
         assert_eq!(membership, 0);
         let after = crate::commands::objects::fetch_one(&v.conn, &obj).unwrap();
         assert!(!after.pinned, "vocabulary-wide delete deliberately does not pin (v0.8 §5.3)");
+    }
+
+    // --- v0.31.30 (ADR-0053): a tag-link writer moves `synced_at` ---
+
+    /// Every Object's pull watermark back to 1000, as if the phone had pulled them all.
+    fn pulled(conn: &Connection) {
+        conn.execute("UPDATE objects SET modified_at = 1000, synced_at = 0", []).unwrap();
+    }
+
+    fn moved(conn: &Connection, id: &str) -> bool {
+        crate::commands::objects::watermark_of(conn, id).unwrap() > 1000
+    }
+
+    fn tag_id(conn: &Connection, name: &str) -> String {
+        conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0)).unwrap()
+    }
+
+    /// A case sets up a Vault, calls `pulled`, makes one write, and names the Objects
+    /// whose watermark must move and those whose must not.
+    type Case = fn(&TestVault) -> (Vec<String>, Vec<String>);
+
+    #[test]
+    fn v0_31_30_every_tag_link_write_reaches_the_phone() {
+        let cases: Vec<(&str, Case)> = vec![
+            ("add_tag_core", |v| {
+                let (a, b) = (make_object(&v.conn, "note", "A"), make_object(&v.conn, "note", "B"));
+                pulled(&v.conn);
+                add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                (vec![a], vec![b])
+            }),
+            ("add_tag_core, already there", |v| {
+                let a = make_object(&v.conn, "note", "A");
+                add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                pulled(&v.conn);
+                add_tag_core(&v.conn, &a, "Ferrari").unwrap();
+                (vec![], vec![a])
+            }),
+            ("remove_tag_core", |v| {
+                let a = make_object(&v.conn, "note", "A");
+                let t = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                pulled(&v.conn);
+                remove_tag_core(&v.conn, &a, &t.id).unwrap();
+                (vec![a], vec![])
+            }),
+            ("remove_tag_core, not there", |v| {
+                let (a, b) = (make_object(&v.conn, "note", "A"), make_object(&v.conn, "note", "B"));
+                let t = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                pulled(&v.conn);
+                remove_tag_core(&v.conn, &b, &t.id).unwrap();
+                (vec![], vec![a, b])
+            }),
+            ("delete_tag_core", |v| {
+                let (a, b, c) =
+                    (make_object(&v.conn, "note", "A"), make_object(&v.conn, "note", "B"), make_object(&v.conn, "note", "C"));
+                let t = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                add_tag_core(&v.conn, &b, "ferrari").unwrap();
+                add_tag_core(&v.conn, &c, "other").unwrap();
+                pulled(&v.conn);
+                delete_tag_core(&v.conn, &t.id).unwrap();
+                (vec![a, b], vec![c])
+            }),
+            ("apply_collection_tag", |v| {
+                let a = make_object(&v.conn, "note", "A");
+                make_collection(&v.conn, "c1", "Racing");
+                pulled(&v.conn);
+                apply_collection_tag(&v.conn, &a, "c1").unwrap().expect("a tag");
+                (vec![a], vec![])
+            }),
+            ("remove_collection_tag", |v| {
+                let a = make_object(&v.conn, "note", "A");
+                make_collection(&v.conn, "c1", "Racing");
+                apply_collection_tag(&v.conn, &a, "c1").unwrap();
+                pulled(&v.conn);
+                remove_collection_tag(&v.conn, &a, "c1").unwrap();
+                (vec![a], vec![])
+            }),
+            ("insights::actions::merge_tags", |v| {
+                let (a, b) = (make_object(&v.conn, "note", "A"), make_object(&v.conn, "note", "B"));
+                add_tag_core(&v.conn, &a, "f1").unwrap();
+                add_tag_core(&v.conn, &b, "formula 1").unwrap();
+                let (loser, survivor) = (tag_id(&v.conn, "f1"), tag_id(&v.conn, "formula 1"));
+                pulled(&v.conn);
+                crate::insights::actions::merge_tags(&v.conn, &loser, &survivor).unwrap();
+                // B already carried the survivor; nothing about B changed.
+                (vec![a], vec![b])
+            }),
+            ("rename_tag_core into an existing name (a merge)", |v| {
+                let (a, b) = (make_object(&v.conn, "note", "A"), make_object(&v.conn, "note", "B"));
+                let t = add_tag_core(&v.conn, &a, "f1").unwrap();
+                add_tag_core(&v.conn, &b, "formula 1").unwrap();
+                pulled(&v.conn);
+                rename_tag_core(&v.conn, &t.id, "Formula 1").unwrap();
+                (vec![a], vec![b])
+            }),
+            ("insights::actions::merge_objects", |v| {
+                let (loser, survivor) = (make_object(&v.conn, "note", "L"), make_object(&v.conn, "note", "S"));
+                add_tag_core(&v.conn, &loser, "ferrari").unwrap();
+                pulled(&v.conn);
+                crate::insights::actions::merge_objects(&v.conn, &loser, &survivor).unwrap();
+                (vec![survivor], vec![])
+            }),
+            ("sync::insert_ai_tag", |v| {
+                let a = make_object(&v.conn, "note", "A");
+                let t = add_tag_core(&v.conn, &a, "ferrari").unwrap();
+                remove_tag_core(&v.conn, &a, &t.id).unwrap(); // opted out
+                let b = make_object(&v.conn, "note", "B");
+                pulled(&v.conn);
+                assert!(crate::sync::insert_ai_tag(&v.conn, &b, &t.id).unwrap());
+                assert!(!crate::sync::insert_ai_tag(&v.conn, &a, &t.id).unwrap());
+                (vec![b], vec![a])
+            }),
+        ];
+        for (name, case) in cases {
+            let v = TestVault::new();
+            let (must, must_not) = case(&v);
+            for id in &must {
+                assert!(moved(&v.conn, id), "{name}: the Object's watermark must move, or the phone keeps its old tags");
+                let modified: i64 =
+                    v.conn.query_row("SELECT modified_at FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+                assert_eq!(modified, 1000, "{name}: a tag is not a content edit (ADR-0028)");
+            }
+            for id in &must_not {
+                assert!(!moved(&v.conn, id), "{name}: an Object whose tags didn't change stays put");
+            }
+        }
     }
 }

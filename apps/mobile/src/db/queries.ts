@@ -4,6 +4,7 @@ import type {
   ObjectSource,
   ObjectType,
   Tag,
+  TagCount,
   TesseractObject,
   TranscriptBy,
   TranscriptionMode,
@@ -32,6 +33,7 @@ import { flattenTiptap } from './flatten';
 import { nowMs } from './index';
 import { ftsMatchQuery, keywordSearchSql, orderByIds } from './searchQuery';
 import { staleIds, supersededTags } from './syncDiff';
+import { TAGS_WITH_COUNTS_SQL, tagMembersSql } from './tagSql';
 import type { DeletedCapture } from '../lib/stream-entries';
 import { desktopFinalisesDraft, wordsChanged } from '../lib/transcript-diff';
 import { desktopTranscriptTiming } from '../ai/pipelineTimings';
@@ -1078,16 +1080,29 @@ export async function listPrimaryAttachmentPaths(db: DB, objectIds: string[]): P
   return out;
 }
 
-// --- Tags. D11: vocabulary (`listTags`/`replaceTags`) plus Browse's per-object
+// --- Tags. D11: vocabulary (`listTagsWithCounts`/`replaceTags`) plus Browse's per-object
 // on-demand fetch (`GET /objects/:id/tags`) for the Tag detail view. v0.15 Part A2
 // closed the bulk-membership gap docs/records/KNOWN_ISSUES.md §v0.11 flagged — `GET /objects`'s
 // enriched pull payload now carries each object's tags, reconciled into
 // `object_tags` by `upsertFromServer` above, so a desktop-tagged note arrives
 // pre-tagged on the phone without a per-object round trip. ---
 
-export async function listTags(db: DB): Promise<Tag[]> {
-  const r = await db.execute('SELECT id, name FROM tags ORDER BY name');
-  return r.rows.map((row) => ({ id: row.id as string, name: row.name as string }));
+/** v0.31.30: Browse's Tag list — every Tag with its count of live Objects, by name,
+ *  the desktop's `list_tags_with_counts` (`db/tagSql.ts`). */
+export async function listTagsWithCounts(db: DB): Promise<TagCount[]> {
+  const r = await db.execute(TAGS_WITH_COUNTS_SQL);
+  return r.rows.map((row) => ({
+    id: row.id as string,
+    name: row.name as string,
+    count: row.count as number,
+  }));
+}
+
+/** v0.31.30: one Tag's live Objects, newest edit first — what the desktop lists when a
+ *  Tag is opened (`list_tag_members_core`). */
+export async function listTagMembers(db: DB, tagId: string): Promise<TesseractObject[]> {
+  const r = await db.execute(tagMembersSql(OBJECT_COLS), [tagId]);
+  return r.rows.map(rowToObject);
 }
 
 /**
@@ -1115,6 +1130,8 @@ export async function listTags(db: DB): Promise<Tag[]> {
  * the new id, and only then is it deleted. Re-pointing rather than letting the
  * stale-delete cascade matters: the desktop does not bump `objects.modified_at`
  * when it re-tags, so a cascaded-away membership would never come back on the pull.
+ * (v0.31.30, ADR-0053: a desktop tag change now moves `synced_at`, so the Object is
+ * re-pulled; the re-pointing stays, since the phone may be paired to an older desktop.)
  */
 export async function replaceTags(db: DB, tags: Tag[]): Promise<void> {
   await db.transaction(async (tx) => {

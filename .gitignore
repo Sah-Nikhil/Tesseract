@@ -78,3 +78,6 @@ apps/desktop/playwright-report/
 # Hyperframes compositions — none of it is repo content, and re-running /brag
 # rebuilds all of it from the screenshots and the palette.
 brag-output/
+
+# scratch: test builds, patches, APKs
+tmp/

@@ -1,4 +1,4 @@
-// Shared types for the on-device AI pipeline (transcription + extraction + embeddings).
+// Shared types for the on-device AI pipeline (transcription + molding).
 
 export type ModelKey = 'whisperTurbo' | 'qwen3' | 'embeddingGemma'
 export type ModelRuntime = 'whisper' | 'llama'
@@ -39,55 +39,4 @@ export type TranscriptResult = {
   /** v0.31.31 (ADR-0054): the kept segments, in ms, stored with the transcript so its
    *  lines can be tapped (`segmentsToStore`). */
   segments: import('@tesseract/shared').TranscriptSegment[]
-}
-
-// --- Stage 2: extraction ---
-
-export type FieldSource = 'local' | 'cloud'
-
-/** An AI-inferred field carrying its own confidence and a traceable source snippet. */
-export type InferredField<T> = {
-  value: T
-  /** 0..1 */
-  confidence: number
-  /** Short quote from the transcript supporting this value. */
-  sourceSnippet: string
-  source: FieldSource
-}
-
-export type ClosenessTier = 'inner_circle' | 'good_friends' | 'acquaintances'
-
-export type ContactDetails = {
-  phone?: string
-  email?: string
-  instagram?: string
-}
-
-/** The full field bag for one person the memo talks about. */
-export type ExtractionPerson = {
-  name?: InferredField<string>
-  dateOfBirth?: InferredField<string>
-  bio?: InferredField<string>
-  whereYouKnowThemFrom?: InferredField<string>
-  quickbits?: InferredField<string[]>
-  worldview?: InferredField<string>
-  /** School, address, and other basic factual details. */
-  basicDetails?: InferredField<string>
-  tags?: InferredField<string[]>
-  closeness?: InferredField<ClosenessTier>
-  contactDetails?: InferredField<ContactDetails>
-}
-
-/** @deprecated alias kept for callers that flatten a single person. */
-export type ExtractionPrimaryPerson = ExtractionPerson
-
-export type ExtractionResult = {
-  /**
-   * Every person the memo talks about, each carrying their OWN attributed fields.
-   * Ordered: people[0] is the primary subject. A memo that mentions several people
-   * yields one populated entry per person (no more empty name-only drafts).
-   */
-  people: ExtractionPerson[]
-  /** 0..1 overall confidence in the extraction. */
-  overallConfidence: number
 }
