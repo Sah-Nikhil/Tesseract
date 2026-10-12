@@ -97,12 +97,12 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 49 written, numbered 0001–0052. **ADR-0050 carries a dated amendment (2026-10-03)**: the
+- ADRs: 50 written, numbered 0001–0053 (0053, 2026-10-11: a tag-link writer moves the pull clock). **ADR-0050 carries a dated amendment (2026-10-03)**: the
   conflict rule for the transcription mode is now "the newer change wins", tracked by a stored
   timestamp, because its original reasoning ("the latest thing the user did") was not true of a
   phone change made before a newer desktop one. **0021, 0033 and 0034 are reserved** for unbuilt work
   (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0053.** One-line summaries of every ADR:
+  reuse or renumber them. **Next free number: 0054.** One-line summaries of every ADR:
   `docs/digest/decisions.md`.
 
 ## Rules for working here

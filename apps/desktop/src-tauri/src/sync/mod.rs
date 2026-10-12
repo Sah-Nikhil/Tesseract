@@ -741,6 +741,10 @@ pub(crate) fn insert_ai_tag(
             SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
         params![object_id, tag_id],
     )?;
+    // v0.31.30 (ADR-0053): the phone shows this Object's tags.
+    if n > 0 {
+        crate::commands::objects::touch_tag_links(conn, &[object_id])?;
+    }
     Ok(n > 0)
 }
 
@@ -1714,10 +1718,14 @@ fn apply_tag_picks(
                     .collect::<rusqlite::Result<Vec<String>>>()
             })
             .unwrap_or_default();
-        let _ = conn.execute(
-            &format!("DELETE FROM object_tags WHERE object_id = ?1 AND {which}"),
-            params![cand.id],
-        );
+        let removed = conn
+            .execute(&format!("DELETE FROM object_tags WHERE object_id = ?1 AND {which}"), params![cand.id])
+            .unwrap_or(0);
+        // v0.31.30 (ADR-0053): a pass that only takes tags away must reach the phone too;
+        // `insert_ai_tag` touches the Object for every tag it adds.
+        if removed > 0 {
+            let _ = crate::commands::objects::touch_tag_links(conn, &[&cand.id]);
+        }
     }
 
     // 2026-08-10: the cap is on the Object's **total** tags, not on this pass's
@@ -1807,6 +1815,9 @@ fn apply_tag_picks(
             "UPDATE objects SET ai_enriched_by = 'desktop' WHERE id = ?1",
             params![cand.id],
         );
+        // v0.31.30 (ADR-0053): the phone's memo bubble swaps its draft tags for these on
+        // that flag (v0.30.6), so the flag must reach it even when no tag changed.
+        let _ = crate::commands::objects::touch_tag_links(conn, &[&cand.id]);
     }
     // v0.31.26 (ADR-0052): the model has answered for this version of the Object's text,
     // whatever it picked, so Sync leaves it alone until an edit changes `embedded_hash`
@@ -3864,5 +3875,36 @@ mod tests {
         let joined = pass.find("picks.extend(reused)").expect("…adds them to the picks");
         let checked = pass.find("word_match_checks(").unwrap();
         assert!(reuse < checked && joined < checked, "…before the word-match checks");
+    }
+
+    /// v0.31.30 (ADR-0053): Sync's tag pass and the re-tag jobs (both `apply_tag_picks`)
+    /// move the Object's pull watermark whenever its tags change: a tag added, a re-tag
+    /// that only takes tags away, and a phone draft whose flag flips to `'desktop'` (the
+    /// memo bubble swaps tags on it). A pass that changes nothing moves nothing.
+    #[test]
+    fn v0_31_30_the_tag_pass_moves_synced_at_when_tags_change() {
+        let v = TestVault::new();
+        let added = tagged_object(&v, "Added", &[]);
+        let stripped = tagged_object(&v, "Stripped", &[("stale", "ai"), ("mine", "user")]);
+        let draft = tagged_object(&v, "Draft", &[]);
+        let unchanged = tagged_object(&v, "Unchanged", &[("mine", "user")]);
+        v.conn.execute("UPDATE objects SET ai_enriched_by = 'mobile_draft' WHERE id = ?1", [&draft]).unwrap();
+        v.conn.execute("UPDATE objects SET modified_at = 1000, synced_at = 0", []).unwrap();
+        let moved = |id: &str| crate::commands::objects::watermark_of(&v.conn, id).unwrap() > 1000;
+        let mut vocab = vocab_of(&v.conn);
+
+        let mine = vec!["mine".to_string()];
+        assert_eq!(apply_tag_picks(&v.conn, &sync_candidate(&added, None), &mine, &[], &mut vocab), 1);
+        let retag = TagCandidate { retag: true, ..sync_candidate(&stripped, None) };
+        assert_eq!(apply_tag_picks(&v.conn, &retag, &[], &[], &mut vocab), 0);
+        assert_eq!(ai_tag_names(&v.conn, &stripped), Vec::<String>::new());
+        let phone = TagCandidate { mobile_draft: true, ..sync_candidate(&draft, None) };
+        apply_tag_picks(&v.conn, &phone, &[], &[], &mut vocab);
+        apply_tag_picks(&v.conn, &sync_candidate(&unchanged, None), &[], &[], &mut vocab);
+
+        assert!(moved(&added), "a tag added");
+        assert!(moved(&stripped), "a re-tag that only removed one");
+        assert!(moved(&draft), "a phone draft finished by the desktop");
+        assert!(!moved(&unchanged), "no change, no re-pull");
     }
 }

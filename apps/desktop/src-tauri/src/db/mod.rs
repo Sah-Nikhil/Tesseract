@@ -49,6 +49,7 @@ const MIGRATION_0018: &str = include_str!("migrations/0018_transcribe_job.sql");
 const MIGRATION_0019: &str = include_str!("migrations/0019_bookmark_page_description.sql");
 const MIGRATION_0020: &str = include_str!("migrations/0020_transcript_by.sql");
 const MIGRATION_0021: &str = include_str!("migrations/0021_ai_tags_seen_hash.sql");
+const MIGRATION_0022: &str = include_str!("migrations/0022_tag_links_repull.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -73,10 +74,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (19, MIGRATION_0019),
     (20, MIGRATION_0020),
     (21, MIGRATION_0021),
+    (22, MIGRATION_0022),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 21;
+pub(crate) const LATEST_VERSION: i64 = 22;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1142,6 +1144,113 @@ mod tests {
             .unwrap();
         assert_eq!(seen, None, "no backfill: the existing Object has not been asked yet");
         assert_eq!(hash, "hash-text", "and keeps its embedding hash");
+    }
+
+    /// v0.31.30 (ADR-0053): 0022 moves the pull watermark of every live Object that carries
+    /// a tag (or had one removed by hand), once, so every paired phone re-pulls its links.
+    /// Each value is above every existing watermark, at or above now, and unique, so a
+    /// phone whose cursor is the newest watermark still sees every repaired row, and no
+    /// pull has a tie to page through. Untagged and trashed Objects, and every
+    /// `modified_at`, are left alone.
+    #[test]
+    fn v0_31_30_migration_0022_puts_every_tagged_object_on_the_next_pull() {
+        let mut v = TestVault::at_version(21);
+        let insert = |id: &str, modified: i64, synced: i64, deleted: Option<i64>| {
+            v.conn
+                .execute(
+                    "INSERT INTO objects (id, type, source, created_at, modified_at, synced_at, deleted_at) \
+                     VALUES (?1, 'note', 'test', 1, ?2, ?3, ?4)",
+                    rusqlite::params![id, modified, synced, deleted],
+                )
+                .unwrap();
+        };
+        let ahead = crate::commands::objects::now_ms() + 60_000; // a filing burst ran ahead
+        insert("tagged-b", 100, 0, None);
+        insert("tagged-a", 200, 0, None);
+        insert("opted-out", 300, 0, None);
+        insert("plain", 400, 0, None);
+        insert("trashed", 500, 0, Some(500));
+        insert("newest", 600, ahead, None);
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        for id in ["tagged-a", "tagged-b", "trashed"] {
+            v.conn.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [id]).unwrap();
+        }
+        v.conn
+            .execute("INSERT INTO object_tag_optouts (object_id, tag_id, created_at) VALUES ('opted-out', 't1', 1)", [])
+            .unwrap();
+        let before = crate::commands::objects::now_ms();
+
+        v.migrate_to(22);
+
+        let row = |id: &str| -> (i64, i64) {
+            v.conn
+                .query_row("SELECT modified_at, synced_at FROM objects WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap()
+        };
+        let repaired: Vec<i64> = ["tagged-a", "tagged-b", "opted-out"].iter().map(|id| row(id).1).collect();
+        for w in &repaired {
+            assert!(*w > ahead, "above every existing watermark, even one ahead of the clock");
+            assert!(*w >= before, "at or above now");
+        }
+        let mut unique = repaired.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 3, "one value per Object, no tie: {repaired:?}");
+        assert_eq!(row("tagged-a").0, 200, "modified_at untouched");
+        assert_eq!(row("plain"), (400, 0), "an untagged Object stays put");
+        assert_eq!(row("trashed"), (500, 0), "a trashed one too");
+        assert_eq!(row("newest"), (600, ahead));
+
+        // A phone that pulled everything (its cursor is the newest watermark) gets exactly
+        // the repaired rows, and paging one row at a time without the tiebreaker (an old
+        // phone build) still reaches all three.
+        let pulled = crate::commands::objects::list_since_core(&v.conn, ahead, "", 500).unwrap();
+        let mut ids: Vec<&str> = pulled.iter().map(|o| o.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["opted-out", "tagged-a", "tagged-b"]);
+        let mut cursor = ahead;
+        let mut paged = 0;
+        while let Some(o) = crate::commands::objects::list_since_core(&v.conn, cursor, "", 1).unwrap().pop() {
+            cursor = crate::commands::objects::watermark_of(&v.conn, &o.id).unwrap();
+            paged += 1;
+        }
+        assert_eq!(paged, 3);
+    }
+
+    /// v0.31.30: 0022 is one statement over the tagged rows; a Vault 25 times the real
+    /// one's size (the test copy has about 200 Objects) migrates inside the bound.
+    #[test]
+    fn v0_31_30_migration_0022_is_cheap() {
+        let mut v = TestVault::at_version(21);
+        v.conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'ferrari')", []).unwrap();
+        let tx = v.conn.transaction().unwrap();
+        for i in 0..5000 {
+            let id = format!("o{i:05}");
+            tx.execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at) VALUES (?1, 'note', 'test', 1, ?2)",
+                rusqlite::params![id, i],
+            )
+            .unwrap();
+            tx.execute("INSERT INTO object_tags (object_id, tag_id) VALUES (?1, 't1')", [&id]).unwrap();
+        }
+        tx.commit().unwrap();
+        let before = crate::commands::objects::now_ms();
+        let start = std::time::Instant::now();
+        v.migrate_to(22);
+        let took = start.elapsed();
+        let (distinct, lowest): (i64, i64) = v
+            .conn
+            .query_row("SELECT COUNT(DISTINCT synced_at), MIN(synced_at) FROM objects", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(distinct, 5000);
+        // Every watermark here is tiny (modified_at 0..5000), so only the clock keeps the
+        // new values above a phone's cursor, which is a `serverTime` near now.
+        assert!(lowest >= before, "at or above now ({lowest} < {before})");
+        assert!(took < std::time::Duration::from_secs(3), "0022 took {took:?} for 5000 tagged Objects");
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

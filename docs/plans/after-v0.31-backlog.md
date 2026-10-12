@@ -81,7 +81,7 @@ be committed.
 | Android 7 (API 24–25) still shows the old green launcher icon | KNOWN_ISSUES "API 24–25 still shows the green launcher icon" | Drop API 24–25, or add a webp encoder to `bun run brand` |
 | A paused recording (and a recording) has no time limit | KNOWN_ISSUES "Pause has no time limit, and neither does recording" | Warn, then finalise after a long pause |
 | X on a recording deletes it with no confirmation or toast | KNOWN_ISSUES "A discarded recording is silent" | Confirm above a length (e.g. 30 s), or an undo toast |
-| Tapping a Tag in the phone's Browse does nothing | KNOWN_ISSUES "Tapping a Tag in Browse still does nothing" | Needs tag membership on the phone; decide if it matters |
+| Tapping a Tag in the phone's Browse does nothing | KNOWN_ISSUES "Tapping a Tag in Browse still does nothing" | Built in v0.31.30 (the membership was already there; desktop tag changes now reach the phone, ADR-0053); the phone and desktop checks remain, KNOWN_ISSUES § v0.31.30 |
 | A new card placed from the Inbox toolbar can land inside a box and be filed into it (seen 2026-09-29: two test bookmarks filed into "Takyon") | `apps/desktop/CLAUDE.md` § Canvases (the TypeScript spiral ignores boxes) | Make `useSpawnPoint` avoid box frames, as `freeBoxSpot` and the Rust spiral do |
 | Fetch descriptions for bookmarks saved before v0.31.3 | v0.31.3 plan § Out | Only with the user's OK: it re-sends every saved URL to the network |
 | Run "Rebuild AI tags" on the real Vault after v0.31.18 (plan v0.31.4) | v0.31.4 plan | The user does it by hand, after reading the test Vault's result |

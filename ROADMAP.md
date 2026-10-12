@@ -5817,3 +5817,47 @@ unaffected. Built after v0.31.28, so it ships in the next release whatever its n
 **Tests: 3 new** (cargo: the argv arithmetic; the stream's limit and failure isolation; a scan that
 each of the three passes calls through the stream and takes no guard per item), each proven red by
 breaking the code it covers. **Suite: 1498** (587 cargo / 339 bun / 572 jest), all passing.
+
+## v0.31.30 — A Tag in Browse opens its Objects; tag changes reach the phone (2026-10-11, both apps)
+
+**Built; needs a phone build and a desktop build to check.** From `KNOWN_ISSUES.md` "Tapping a
+Tag in Browse still does nothing" (v0.20.8). The phone has had every Object's tag links since
+v0.15 Part A2 (the pull writes `object_tags`); only the reads were missing. Building them showed
+the links went stale on the phone, because no desktop tag writer moved a pull clock; the user
+chose to fix that and repair what was already stale (ADR-0053, migration 0022). No API change,
+no phone schema change.
+
+- [x] **A tap on a Tag opens its Objects**, newest edit first, the list the desktop shows for a
+      selected Tag (`list_tag_members_core`): live Objects only. Same screen as a Collection's
+      (eyebrow "Tag", the shared `ObjectRow`, `openRouteFor`, long-press rename); Android's Back
+      and the header's back button return to the Tags list.
+- [x] **Each Tag row shows its count** of live Objects, by name, as the desktop's
+      `list_tags_with_counts`, with a chevron; the "Filtering by Tag lives on the desktop"
+      footnote is gone. Both reads are `apps/mobile/src/db/tagSql.ts`.
+- [x] An open Tag's list is read again after a sync and on tab focus (`['tagMembers']` in
+      `LOCAL_LIST_QUERY_KEYS`).
+- [x] **Tag links the desktop changes reach the phone** (ADR-0053): every function that inserts
+      or deletes `object_tags` rows moves `synced_at` for the Objects whose links changed
+      (`commands::objects::touch_tag_links` / `touch_tag_members`): Sync's tag pass and the
+      re-tag jobs (`insert_ai_tag`, `apply_tag_picks`, and a phone draft's flip to `'desktop'`),
+      a tag added or removed by hand, a Collection Tag stamped or removed, a tag deleted or
+      merged (a rename into an existing name too), an Object merge, a phone draft's tags and the
+      Obsidian import. Before, a pinned or hand-filed Object kept its old tags on the phone for
+      good, and Sync-managed ones arrived a Sync run late.
+- [x] **Links already stale are repaired once** (migration 0022): every live Object with a tag or
+      an opt-out gets a unique watermark above every other and at or above now, so each paired
+      phone re-pulls them on its next sync, whatever build it runs. ADR-0028 gets a dated note.
+- [ ] **Checked on a phone and the test desktop**: `mobile_test.md` and `user_test.md` § v0.31.30.
+
+**Tests: 10 new**, each proven red by breaking the code it covers. 4 bun
+(`scripts/lib/tag-members-sql.test.ts`, the phone's real schema in SQLite), red under five breaks
+of `tagSql.ts` (trashed kept, oldest first, trashed counted, an inner join dropping a Tag with no
+links, ordered by count); the existing refresh-keys scan went red with `['tagMembers']` removed.
+6 cargo: a scan of the crate that fails on a tag-link writer without the bump (red with the bump
+taken out of `remove_tag_core`, `upsert_object_core` and `merge_tags`), a table of eleven writer
+cases with no-change controls (red without `remove_tag_core`'s or `merge_tags`'s bump), the tag
+pass (red without the replace step's or the draft flip's bump), a pushed draft riding the next
+pull (red without its bump), and migration 0022 on a crafted Vault and on 5000 tagged Objects (red
+with one shared value, without the opt-out clause, and without the clock).
+**Suite: 1511** (590 cargo / 349 bun / 572 jest) with v0.31.29's tests; this branch, without
+them, ran 590 cargo, 343 bun and 572 jest, all passing.

@@ -56,14 +56,50 @@ pub(crate) fn watermark_of(conn: &Connection, id: &str) -> Result<i64, String> {
 }
 
 pub(crate) fn next_watermark(conn: &Connection) -> Result<i64, String> {
-    let current: i64 = conn
-        .query_row(
-            &format!("SELECT IFNULL(MAX({SYNC_WATERMARK}), 0) FROM objects"),
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
+    next_watermark_sql(conn).map_err(|e| e.to_string())
+}
+
+/// `next_watermark` for callers that return `rusqlite::Result` (the tag-link writers).
+fn next_watermark_sql(conn: &Connection) -> rusqlite::Result<i64> {
+    let current: i64 = conn.query_row(
+        &format!("SELECT IFNULL(MAX({SYNC_WATERMARK}), 0) FROM objects"),
+        [],
+        |r| r.get(0),
+    )?;
     Ok(std::cmp::max(now_ms(), current + 1))
+}
+
+/// v0.31.30 (ADR-0053): **a tag-link writer moves `synced_at`.**
+///
+/// The phone renders an Object's tags (the memo bubble since v0.30.6, Browse's Tags
+/// since v0.31.30) and learns them only from the pull, which carries each row's
+/// current `object_tags`. A write to `object_tags` that moved no clock left the phone
+/// with the tags the row had when it was last pulled, for good on a pinned or
+/// hand-filed Object (Sync re-stamps only the Objects it manages). So every function
+/// that inserts or deletes `object_tags` rows calls one of these two for the Objects
+/// it touched; `v0_31_30_every_tag_link_writer_moves_synced_at` scans the crate for a
+/// writer that doesn't. Never `modified_at`: a tag is not a content edit (ADR-0028).
+///
+/// One watermark per Object, so the pull never sees a tie it has to page through.
+pub(crate) fn touch_tag_links(conn: &Connection, object_ids: &[&str]) -> rusqlite::Result<()> {
+    for id in object_ids {
+        conn.execute(
+            "UPDATE objects SET synced_at = ?1 WHERE id = ?2",
+            params![next_watermark_sql(conn)?, id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Every Object carrying `tag_id` (a merge or a vocabulary-wide delete). One watermark
+/// for the batch, as `merge_collections_core` does: the pull's `(watermark, id)`
+/// cursor resumes inside a tied group. Call it while the links still exist.
+pub(crate) fn touch_tag_members(conn: &Connection, tag_id: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE objects SET synced_at = ?1 \
+         WHERE id IN (SELECT object_id FROM object_tags WHERE tag_id = ?2)",
+        params![next_watermark_sql(conn)?, tag_id],
+    )
 }
 
 /// ADR-0004's fixed Object Type enum. **This list is the enforcement point.**
@@ -746,6 +782,7 @@ pub(crate) fn upsert_object_core(
             .map_err(|e| e.to_string())?
             .flatten();
         if current_state.as_deref() == Some("mobile_draft") {
+            let mut linked = 0usize;
             for raw in names {
                 let name = crate::sync::normalize_tag(raw);
                 if name.is_empty() {
@@ -770,13 +807,19 @@ pub(crate) fn upsert_object_core(
                 // v0.19.4 (ADR-0024): skipped if the user has removed this exact tag
                 // from this Object before — an AI write never overrides a human's
                 // deletion, on any path.
-                conn.execute(
-                    "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
-                     SELECT ?1, ?2, 'ai' WHERE NOT EXISTS ( \
-                        SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
-                    params![input.id, tag_id],
-                )
-                .map_err(|e| e.to_string())?;
+                linked += conn
+                    .execute(
+                        "INSERT OR IGNORE INTO object_tags (object_id, tag_id, source) \
+                         SELECT ?1, ?2, 'ai' WHERE NOT EXISTS ( \
+                            SELECT 1 FROM object_tag_optouts WHERE object_id = ?1 AND tag_id = ?2)",
+                        params![input.id, tag_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            // v0.31.30 (ADR-0053): the phone that pushed this has the drafts only in its
+            // own `draft_tags`; the re-pull puts them in its `object_tags` too.
+            if linked > 0 {
+                touch_tag_links(conn, &[&input.id]).map_err(|e| e.to_string())?;
             }
         }
     }
@@ -2090,5 +2133,99 @@ mod tests {
         let names_b: Vec<&str> = obj_b.tags.as_ref().unwrap().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names_a, vec!["alpha"]);
         assert_eq!(names_b, vec!["beta"]);
+    }
+
+    /// v0.31.30 (ADR-0053): a phone push whose draft tags the desktop links comes back
+    /// on the next pull, so the phone's `object_tags` holds them too. A cursor taken just
+    /// before the push must see the row.
+    #[test]
+    fn v0_31_30_a_pushed_draft_with_tags_rides_the_next_pull() {
+        let v = TestVault::new();
+        let cursor = now_ms();
+        let incoming = IncomingObject {
+            id: uuid::Uuid::now_v7().to_string(),
+            r#type: "voice_memo".to_string(),
+            source: "capture_stream".to_string(),
+            created_at: 100,
+            modified_at: 100,
+            ai_enriched_by: Some("mobile_draft".to_string()),
+            draft_tags: Some(vec!["F1".to_string()]),
+            ..Default::default()
+        };
+        upsert_object_core(&v.conn, &incoming).unwrap();
+        let pulled = list_since_core(&v.conn, cursor, "", 10).unwrap();
+        let row = pulled.iter().find(|o| o.id == incoming.id).expect("the pushed draft rides the pull");
+        let names: Vec<&str> = row.tags.as_ref().unwrap().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["f1"]);
+
+        // Pushed again unchanged: nothing new is linked, so nothing moves.
+        let before = watermark_of(&v.conn, &incoming.id).unwrap();
+        upsert_object_core(&v.conn, &incoming).unwrap();
+        assert_eq!(watermark_of(&v.conn, &incoming.id).unwrap(), before);
+    }
+
+    /// v0.31.30 (ADR-0053): **every function that inserts or deletes `object_tags` rows
+    /// calls `touch_tag_links` or `touch_tag_members`.** Read from the source, so a new
+    /// tag-link writer that forgets the bump fails here instead of leaving phones with
+    /// old tags. Test modules and comment lines are skipped.
+    #[test]
+    fn v0_31_30_every_tag_link_writer_moves_synced_at() {
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        fn is_fn_header(line: &str) -> bool {
+            let t = line.trim_start();
+            let t = ["pub(crate) ", "pub(super) ", "pub "].iter().fold(t, |t, p| t.strip_prefix(p).unwrap_or(t));
+            let t = t.strip_prefix("async ").unwrap_or(t);
+            t.starts_with("fn ")
+        }
+        const WRITES: [&str; 4] =
+            ["INTO object_tags", "DELETE FROM object_tags", "UPDATE object_tags", "UPDATE OR IGNORE object_tags"];
+
+        let mut files = Vec::new();
+        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut writers = Vec::new();
+        let mut missing = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            // Up to the test module, not the first `#[cfg(test)]`: `db/mod.rs` puts one on a
+            // single helper near the top and has live code after it.
+            let test_mod = text
+                .match_indices("#[cfg(test)]")
+                .find(|(i, m)| text[i + m.len()..].trim_start().starts_with("mod "))
+                .map(|(i, _)| i);
+            let live = &text[..test_mod.unwrap_or(text.len())];
+            let mut chunks: Vec<(String, String)> = vec![(String::new(), String::new())];
+            for line in live.lines() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if is_fn_header(line) {
+                    chunks.push((line.trim().to_string(), String::new()));
+                }
+                let body = &mut chunks.last_mut().unwrap().1;
+                body.push_str(line);
+                body.push('\n');
+            }
+            for (header, body) in chunks {
+                if WRITES.iter().any(|w| body.contains(w)) {
+                    let name = format!("{}: {header}", file.file_name().unwrap().to_string_lossy());
+                    if !body.contains("touch_tag_links(") && !body.contains("touch_tag_members(") {
+                        missing.push(name.clone());
+                    }
+                    writers.push(name);
+                }
+            }
+        }
+        // The scan must be finding the writers it exists for, or it proves nothing.
+        assert!(writers.len() >= 11, "found only {} tag-link writers: {writers:#?}", writers.len());
+        assert!(missing.is_empty(), "tag-link writers that don't move `synced_at` (ADR-0053): {missing:#?}");
     }
 }

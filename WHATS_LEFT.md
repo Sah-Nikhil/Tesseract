@@ -14,7 +14,7 @@ when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Left to build** | 21 rows | the table below; each has a Build? (yes / no / ?) |
+| **Left to build** | 20 rows | the table below; each has a Build? (yes / no / ?) |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
@@ -108,7 +108,6 @@ when deciding, and record a "no" in the plan's Status line in the same session.
 | **v0.22** encrypt the local-Wi-Fi fallback | `v0.22-encrypted-transport.md` (ADR-0033 reserved) | **Not built**: `app.config.ts:48–52` `usesCleartextTraffic: true`; the desktop serves plain HTTP (`server/mod.rs:540–555`); `apps/mobile/modules/` has only `pipeline-service` and `share-intent`. The fallback is off by default since v0.24.11. | ? | Needed only before anyone turns the fallback on. |
 | **v0.7 `collection_suggestion`** Insight ("this belongs to Startup X", the v0.7 plan's example) | `v0.7-insights.md` (deferred there) | **Not built, and was listed nowhere until this audit**: the kind is in the schema (`0001_init.sql:126`), `insights/scan.rs` never emits it, `Insights.tsx:485` returns null for it. | **no** (2026-10-09) | Deprecated in the v0.7 plan: Sync already files unfiled Objects; `collection_tag` covers the Collection Tag. |
 | **v0.11 phone Insights feed** | `v0.11-mobile.md` (deferred there) | **Not built**: `api.listInsights` exists (`api/client.ts:856`), no screen calls it. | ? | — |
-| **Phone: tapping a Tag in Browse** | `KNOWN_ISSUES.md` "Tapping a Tag in Browse still does nothing" | Not built (`(tabs)/browse.tsx:87`); needs tag membership on the phone. | ? | — |
 | **v0.18 memo extras** (3) | `v0.18-memo-view.md` | Not built: editing a transcript (`MemoView.tsx:28`; needs its own save path or the editor overwrites the title); highlighting the search match (search returns no position); tap a line to seek (no word-timing column; a phone and schema change). | ? | — |
 | **v0.5 Windows OCR** before the image model | `v0.5-generative-layer.md` | Not built: no `OcrEngine`; `extract_text` reads only a PDF's text layer (`jobs/mod.rs:1162`). | ? | Only if v1.0's speed check shows the image model is too slow. |
 | **Attach menu** ("Photo or video" / "File") and other file types | none (`after-v0.31-backlog.md` §3) | Not built; deferred by the user 2026-09-30. Other file types need a "File" Object type and an ADR. | ? | — |
@@ -215,6 +214,8 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.29** fixes from the 2026-10-08 phone run (the dark editor toolbar, a title opening at its end, queue trace lines) | 6 bun tests, proven red. | On a phone (`mobile_test.md` § v0.31.29), after a test APK build. |
 | **v0.31.27** a project's sub-tags stay on the notes they describe (plan only) | Planned 2026-10-05 from the v0.31.26 tag test: 4 of the 6 unrelated tags on real notes are HackerHut sub-tags on other HackerHut notes. | Not decided: three options in `docs/plans/v0.31.27-a-sub-tag-must-beat-its-parent.md`; simulate before building. |
 | **v0.21.5** AI title, naming and tag calls run two at a time (`-np 2`, `-c 8192`) | Built 2026-10-08: 3 cargo tests, each proven red (the argv, the client's limit and failure isolation, every pass calling through the shared stream). | Everything on real hardware (`user_test.md` § v0.21.5): the speed-up (plan target: a ≥ 20-candidate tag pass in at most 70% of the old time), peak VRAM under 7.0 GB, tokens/second not below the old figure. Rebuild AI tags (re-tag jobs) still runs one at a time. |
+
+| **v0.31.30** a Tag in the phone's Browse opens its Objects, with counts on the Tags list; every desktop tag change reaches the phone, and migration 0022 repairs links already stale (ADR-0053) | Built 2026-10-09 → 11. 4 bun tests on the phone's schema in SQLite and 6 cargo tests (a scan for tag-link writers without the bump, eleven writer cases, the tag pass, a pushed draft, migration 0022 twice), each proven red. | Everything on a phone and the test desktop (`mobile_test.md` / `user_test.md` § v0.31.30). Known leftover: an Object whose last tag went before the upgrade by a re-tag or a phone draft stays stale (`KNOWN_ISSUES.md` § v0.31.30). |
 
 ## ADR numbers
 
