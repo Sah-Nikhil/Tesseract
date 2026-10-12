@@ -13,12 +13,12 @@ const MAX_TRANSCRIPT_CHARS = 12_000
 /**
  * v0.12 D3/D4 — mold a transcript into a draft title/summary/tags. Loads Qwen3-1.7B
  * fresh and releases it immediately after (transcription.ts's per-call discipline),
- * unlike extraction.ts's warm-session cache — D3 wants strict load-per-task/release
- * here (tighter phone RAM budget, one memo processed at a time).
+ * unlike the old extraction.ts's warm-session cache (removed 2026-10-09, unused) — D3
+ * wants strict load-per-task/release here (tighter phone RAM budget, one memo at a time).
  *
- * Prompt/parse shape mirrors extraction.ts exactly: llama.rn's `response_format`/
- * grammar constraint threw a native std::exception with this GGUF (see extraction.ts's
- * own note), so this uses the same proven manual ChatML prompt + defensive JSON
+ * Prompt/parse shape mirrors that old extraction.ts: llama.rn's `response_format`/
+ * grammar constraint threw a native std::exception with this GGUF, so this uses the
+ * same proven manual ChatML prompt + defensive JSON
  * extraction (`moldParse.ts`) instead of a JSON-schema constraint (plan §7 risk item,
  * resolved this way).
  *

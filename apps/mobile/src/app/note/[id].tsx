@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking } from 'react-native';
+import { KeyboardAvoidingView, Linking, type TextInput as RNTextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +16,7 @@ import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
 import { editorCss } from '@/lib/editor-css';
+import { editorTheme } from '@/lib/editor-theme';
 import { textSelectionColors } from '@/lib/text-selection';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
@@ -128,17 +129,7 @@ function EditableNote({ id, content }: { id: string; content: string | null }) {
     // this is tentap's documented way to restyle the WebView's contents.
     bridgeExtensions: [...TenTapStartKit, CoreBridge.configureCSS(editorCss(tokens))],
     initialContent: parseInitialContent(content),
-    theme: {
-      webview: { backgroundColor: tokens.background },
-      webviewContainer: { backgroundColor: tokens.background },
-      toolbar: {
-        toolbarBody: { backgroundColor: tokens.card, borderTopColor: tokens.border, borderBottomColor: tokens.border },
-        icon: { tintColor: tokens.foreground },
-        iconActive: { tintColor: tokens.primary },
-        iconDisabled: { tintColor: tokens['muted-foreground'] },
-        iconWrapperActive: { backgroundColor: tokens.accent },
-      },
-    },
+    theme: editorTheme(tokens),
     autofocus: false,
     // tentap fires this per-keystroke; debounce to match desktop's autosave
     // cadence (v0.2) rather than writing SQLite on every character.
@@ -189,6 +180,7 @@ export default function NoteDetailScreen() {
   const qc = useQueryClient();
   const tokens = useTokens();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const titleRef = useRef<RNTextInput>(null);
 
   const { data: note } = useQuery({
     queryKey: ['note', id],
@@ -197,6 +189,14 @@ export default function NoteDetailScreen() {
       return getObject(db, id);
     },
   });
+
+  // v0.31.29: Android puts a one-line field's caret at the end of its text and scrolls
+  // to it, so a long title opened showing its last words, cut on the left ("8chk editor
+  // note…", 2026-10-08 phone run). Show the start until it is tapped, and again after.
+  const noteLoaded = !!note;
+  useEffect(() => {
+    if (noteLoaded) titleRef.current?.setSelection(0, 0);
+  }, [noteLoaded]);
 
   if (!note) {
     return (
@@ -266,9 +266,13 @@ export default function NoteDetailScreen() {
           <Text variant="title">{title || UNTITLED_LABEL[note.type]}</Text>
         ) : (
           <TextInput
+            ref={titleRef}
             value={title}
             onChangeText={setTitleDraft}
-            onBlur={() => void onTitleBlur()}
+            onBlur={() => {
+              titleRef.current?.setSelection(0, 0);
+              void onTitleBlur();
+            }}
             placeholder="Untitled"
             placeholderTextColor={tokens['muted-foreground']}
             {...textSelectionColors(tokens.primary)}

@@ -1,22 +1,21 @@
 # What's left
 
-Checked against the code on 2026-09-24 (phase v0.30.4, commit `740675f`). Re-checked on
-2026-09-25 at `79ae857`: the five unbuilt phases and every line reference below still hold.
-Release and phase status updated 2026-09-28 (phase v0.30.12, release commit `261924e`), the v0.31 rows on 2026-10-04 (phase v0.31.23); line
-references not re-checked then. Newest release **0.14.2**, built locally, not tagged or
-published. 0.14.1 is tagged but not published: GitHub has refused every Actions job since
-2026-09-25 12:15 UTC over billing, CI included. Newest published **0.14.0**, GitHub's "Latest". Each "not built" row names what you would find in the code if it were built,
-so it can be re-checked quickly. Delete a row when it's done.
+**Audited against the code on 2026-10-09** (phase v0.31.29, main at `c3f266b` plus the
+uncommitted v0.31.29 edits): four read-only passes covered every plan in `docs/plans/` and
+every ROADMAP section from v0.1 to v0.31.29. **Every phase the docs call built has code behind
+it**; everything unbuilt is in [§ Left to build](#left-to-build-audited-2026-10-09) below,
+with its evidence and a **Build?** column for the user's call. Newest release **0.15.0**
+(published 2026-10-05, carries every phase through v0.31.26). Each "not built" row names what
+you would find in the code if it were built, so it can be re-checked quickly. Delete a row
+when it's done.
 
 ## Summary
 
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Planned, not started** | 5 | v0.17.1, v0.21.5, v0.22, v0.23, v0.29 |
-| **Partly built** | 3 | Tailwind clean-up (phases 5–7), launch at startup on macOS, v1.0 polish |
+| **Left to build** | 20 rows | the table below; each has a Build? (yes / no / ?) |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
-| **Loose ends in finished phases** | 6 | desktop OCR, connector arrows, three memo-view items, the search-space question |
 | **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
 ## First: check what's already built
@@ -89,46 +88,42 @@ Daily use doesn't count as checking.
   the real app and driven over ADB (how v0.30.2 and v0.30.3 were checked).
 - Either way: **Tauri's installer closes any running `desktop.exe`**, including the real app.
 
-## Planned, not started
+## Left to build (audited 2026-10-09)
 
-| Phase | Plan | ADR | Evidence it isn't built |
-|---|---|---|---|
-| **v0.17.1** ink overlay (pen, eraser, connector arrows) | `docs/plans/v0.17-custom-canvas.md` §(b) | 0021 reserved | `CanvasSurface.tsx:104` has an empty slot for it; no pen or arrow code in `apps/desktop/src`. |
-| **v0.21.5** run AI title/tag calls in parallel | `docs/plans/v0.21.5-generative-concurrency.md` | none | `ai/chat.rs` starts `llama-server` without `-np`; the three callers (`jobs/mod.rs:1223`, `sync/mod.rs:673`, `sync/mod.rs:1085`) hold a lock across each request. |
-| **v0.22** encrypt the local-Wi-Fi connection | `docs/plans/v0.22-encrypted-transport.md` | 0033 reserved | `app.config.ts:44` still allows plain HTTP; `apps/mobile/modules/` has no HTTPS module. |
-| **v0.23** the phone drafts only a title | `docs/plans/v0.23-mobile-draft-is-a-title.md` | 0034 reserved | `ai/modelManager.ts:33` still loads the 1.83 GB model; `ai/moldParse.ts` still parses title, summary and tags. |
-| **v0.29** hand a memo to the desktop | `docs/plans/v0.29-the-handoff.md` | none (0043 applies) | No hand-off state, "Now transcribing" section or "Transcribing on the desktop" text in `apps/mobile/src`; the desktop still picks memos by the six-hour rule. |
-| **v0.31.4** AI tags that fit (proposed) | `docs/plans/v0.31.4-tags-that-fit.md` | none | Applied tags are checked by name only (`sync/mod.rs` ~1187); cap still 5. |
-| **v0.31.5** summaries say only what was written (proposed) | `docs/plans/v0.31.5-summaries-from-what-was-written.md` | none | `TITLE_SUMMARY_SCHEMA` still requires a summary for any input. |
-| **v0.31.6** long memos transcribed in pieces cut at pauses (proposed) | `docs/plans/v0.31.6-whisper-in-pieces.md` | none | `transcription.ts` makes one `transcribe` call per memo. |
+**Build?** is the user's call: **yes** (build it), **no** (drop it; mark the plan superseded or
+parked and delete the row), **?** (not decided yet). Every row starts at **?**; the
+Recommendation column is Claude's suggestion from the audit, not a decision. Change the column
+when deciding, and record a "no" in the plan's Status line in the same session.
 
-v0.31.3 (bookmark page details) and v0.31.7 (three search fixes) were built on 2026-09-30; see
-`ROADMAP.md`. Their phone checks are pending with the rest of the test APK's list.
+| Item | Plan | State in the code (2026-10-09) | Build? | Recommendation |
+|---|---|---|---|---|
+| **v0.31.5** summaries say only what was written | `v0.31.5-summaries-from-what-was-written.md` | **Not built**, none of its 4 changes: `drain_title_summary` sends any input (`jobs/mod.rs` ~1575), `TITLE_SUMMARY_SYSTEM` still "1-3 sentences" and the schema still requires `summary` (`ai/prompts.rs:37–51`), `apply_title_summary` writes unchecked (`jobs/mod.rs:443`), drawings still embed raw JSON (`embed_input_for`, `jobs/mod.rs:286`). No branch or commit has it. | ? | Yes, as one phase with v0.31.4 changes 5–6: invented summaries become invented tags. |
+| **v0.31.4 changes 5–6** tag from the note's own text; a floor for short notes | `v0.31.4-tags-that-fit.md` (changes 1–4 shipped as v0.31.18) | **Not built**: `TAG_CANDIDATE_BODY` is still `COALESCE(o.ai_summary, …)` (`sync/mod.rs:1204`); no word-count floor in the tag pass (v0.31.26's `TAG_MASK_MIN_WORDS` is a different rule). | ? | Yes, with v0.31.5. |
+| **v0.31.4 change 7** Rebuild AI tags on the real Vault | same | The user's own step; not recorded as done. v0.31.23's range picker is the tool. | ? | After v0.31.5 lands, so the rebuild uses the better input. |
+| **v0.31.6** long phone memos transcribed in pieces cut at pauses | `v0.31.6-whisper-in-pieces.md` | **Not built**, none of its 7 changes: one `ctx.transcribe` per memo (`transcription.ts:71`); the only WAV read is the 4 KB header. | ? | No for now: `desktop` mode (v0.31.11) sends long memos to the GPU. Worth it only if long memos are often transcribed away from the desktop. |
+| **v0.31.27** a project's sub-tags stay on their own notes | `v0.31.27-a-sub-tag-must-beat-its-parent.md` | Plan only; three options, none chosen; no code. | ? | Choose an option and simulate before building; it is the main reason the tag test is at 18%, not under 10%. |
+| **v0.23** the phone drafts only a title | `v0.23-mobile-draft-is-a-title.md` (ADR-0034 reserved) | **Not built**: `modelManager.ts:31–34` still loads `Qwen3-1.7B-Q8_0.gguf` (1.83 GB); `moldParse.ts` still parses title, summary and tags. v0.30.6 stops the draft once the desktop's title arrives; v0.31.11's `desktop` mode skips it. In `phone` and `both` mode the 1.83 GB model still runs (three low-memory kills, 2026-09-29). | ? | No to the plan (the mode setting is the better answer), but switch the file to Q4_K_M (~1.1 GB) as a small phase: the plan itself calls Q8_0 unintended. |
+| **v0.29** hand a memo to the desktop | `v0.29-the-handoff.md` (ADR-0043) | **Not built.** `desktop` mode meets exit criteria 4, 5 and 9, only for memos captured in that mode. Unmet: 1 "Now transcribing" with elapsed time (`queue-row-state.ts:37` only labels the row), 2 Pause, 3 per-row hand-over, 6 take back, 7 reclaim timeout, 8 the six-hour rule (`TRANSCRIBE_ABANDONED_AFTER_MS`, `sync/config.rs:154`, applied at `jobs/mod.rs:486`). | ? | No: mark superseded by v0.31.11; the six-hour rule stays as the safety net. |
+| **v0.17.1** ink overlay: pen, eraser, connector arrows (also v0.6's arrows) | `v0.17-custom-canvas.md` §(b) (ADR-0021 reserved) | **Not built**: `CanvasSurface.tsx` has an `overlay` prop (lines ~116, ~702) no screen passes; `save_canvas_scene` (`commands/canvas.rs:522`) has no UI caller; `manual_canvas_arrow` exists only in the schema. | ? | — |
+| **v0.22** encrypt the local-Wi-Fi fallback | `v0.22-encrypted-transport.md` (ADR-0033 reserved) | **Not built**: `app.config.ts:48–52` `usesCleartextTraffic: true`; the desktop serves plain HTTP (`server/mod.rs:540–555`); `apps/mobile/modules/` has only `pipeline-service` and `share-intent`. The fallback is off by default since v0.24.11. | ? | Needed only before anyone turns the fallback on. |
+| **v0.7 `collection_suggestion`** Insight ("this belongs to Startup X", the v0.7 plan's example) | `v0.7-insights.md` (deferred there) | **Not built, and was listed nowhere until this audit**: the kind is in the schema (`0001_init.sql:126`), `insights/scan.rs` never emits it, `Insights.tsx:485` returns null for it. | **no** (2026-10-09) | Deprecated in the v0.7 plan: Sync already files unfiled Objects; `collection_tag` covers the Collection Tag. |
+| **v0.11 phone Insights feed** | `v0.11-mobile.md` (deferred there) | **Not built**: `api.listInsights` exists (`api/client.ts:856`), no screen calls it. | ? | — |
+| **v0.18 memo extras** (3) | `v0.18-memo-view.md` | Not built: editing a transcript (`MemoView.tsx:28`; needs its own save path or the editor overwrites the title); highlighting the search match (search returns no position); tap a line to seek (no word-timing column; a phone and schema change). | ? | — |
+| **v0.5 Windows OCR** before the image model | `v0.5-generative-layer.md` | Not built: no `OcrEngine`; `extract_text` reads only a PDF's text layer (`jobs/mod.rs:1162`). | ? | Only if v1.0's speed check shows the image model is too slow. |
+| **Attach menu** ("Photo or video" / "File") and other file types | none (`after-v0.31-backlog.md` §3) | Not built; deferred by the user 2026-09-30. Other file types need a "File" Object type and an ADR. | ? | — |
+| **Tailwind clean-up, phases 6–7** | `tailwind-consolidation-desktop.md` | Phases 1–4 converted, never clicked through; `rail.css`, `bookmark-card.css`, `audio-player.css` still on disk, commented out (deleting needs permission). Phase 6: `ctx-menu.css` is 53 lines with **four** live users (`BoxContextMenu`, `CardContextMenu`, `ImageLightbox`, `TextContextMenu`) and a stale import in `Folders.tsx:89`, so the plan's 45–60 min estimate is low. Phase 7: no `--text-*` in `global.css`; 49 inline `fontSize:` and 109 `text-[Npx]`. | ? | — |
+| **Launch at startup, phase 3 (macOS)** | `launch-at-startup.md` | Wired (`MacosLauncher::LaunchAgent`, `lib.rs:67`), never run on a Mac; the macOS tray behaviour (D17) never decided. Needs a signed build (ADR-0019). | ? | — |
+| **v1.0 polish** | `v1.0-polish.md` | 5 open items, listed below. The text slot has no embedding fallback (`ai/slots.rs`). | ? | — |
+| **Six `elevation` glows on the phone** | `KNOWN_ISSUES.md` "Six other views still glow with `elevation`" | Still there: `search.tsx:168`, `timeline.tsx:145`, `pairing.tsx:230/392`, `segmented.tsx:105`. | ? | Look on a phone first; switch any square glow to `boxShadow: glow(...)`. |
+| **Dependency CVEs** brace-expansion, image-size | `docs/ops/security_findings.md` | No override in the root `package.json`. | ? | — |
+| **Phone stubs from the app it was copied from** | none | `apps/mobile/src/ai/embeddings.ts` (`embedText` always throws "implemented in M5") and `ai/extraction.ts` (imported by nothing). Look like real code; no phase uses them. | ? | Delete both (needs the user's yes). |
+
+Not a gap: v0.24.3's "search compares vectors uncentred, Sync centred" is still true
+(`mean_center` only at `sync/mod.rs:352`), and was kept on purpose on 2026-09-29 (v0.31.1).
 
 Everything else raised in the 2026-09-28 → 30 test runs (decisions waiting on the user, watch
 items, unchecked steps, cleanup waiting for permission) is collected in
 `docs/plans/after-v0.31-backlog.md`.
-
-- **Cheapest:** v0.21.5 — no migration, no ADR, no UI.
-- v0.17.1 also delivers the connector arrows v0.6 postponed.
-- v0.23 doesn't depend on v0.22 and can ship first.
-- The local-Wi-Fi fallback is off by default since v0.24.11, but still unencrypted whenever
-  someone turns it on — which is why v0.22 still matters.
-
-## Partly built
-
-**Tailwind clean-up** (`docs/plans/tailwind-consolidation-desktop.md`)
-
-| Phase | State |
-|---|---|
-| 1–4 | Done, never checked in the app. Three old CSS files are kept until someone clicks through. |
-| 5 — docs | Done except the `user_test.md` ticks from phases 1–4. |
-| 6 — `ctx-menu.css` (53 lines) | Not started; waits for the phase 1–4 click-through. |
-| 7 — a type scale | Not started. `styles/global.css` has no `--text-*` sizes; 48 inline `fontSize:` values remain. The only phase allowed to change how the app looks. |
-
-**Launch at startup, phase 3 (macOS)** (`docs/plans/launch-at-startup.md`): not started;
-needs a signed macOS build (ADR-0019). The autostart setting is already cross-platform
-(`lib.rs:67`); the tray part isn't.
 
 **v1.0 polish** (`docs/plans/v1.0-polish.md`): five open items.
 
@@ -146,16 +141,10 @@ needs a signed macOS build (ADR-0019). The autostart setting is already cross-pl
 | `docs/plans/ios-eas-lane.md` | 2026-07-20 | Android isn't soak-tested, there's no Mac for debugging, and it's for one tester. Revisit after v1.0. |
 | `docs/plans/tags-as-a-clustering-signal.md` | 2026-07-30 | Too few tags in the real Vault to help. Would need its own ADR. |
 
-## Loose ends in finished phases
+## Open bugs and security
 
-| From | What | State |
-|---|---|---|
-| v0.5 | Built-in Windows OCR before the image model | Not built. Only if v1.0's speed check shows the image model is too slow. |
-| v0.6 | Connector arrows on the Canvas | Postponed; comes with v0.17.1. |
-| v0.18 | Editing a memo's transcript | Postponed: it needs its own save path, or the editor overwrites the memo's title. |
-| v0.18 | Highlighting the search match in a transcript | Blocked: search doesn't return where the match is. |
-| v0.18 | Tap a transcript line to jump the audio there | Needs word timings stored — a phone and schema change. |
-| v0.24.3 | Search compares vectors uncentred; Sync compares them centred | Unresolved. Check this first if phone search misses things. |
+The loose ends of finished phases (v0.5 OCR, v0.6 arrows, the three v0.18 memo items) moved
+into § Left to build on 2026-10-09.
 
 **Open bugs** (details in `docs/records/KNOWN_ISSUES.md` under the version):
 
@@ -222,10 +211,13 @@ v0.30.12 changes only the release scripts and is in no build. v0.30.5 is CI-only
 | **v0.31.24** Back to the open Collection; a stalled upload gives up; restart refusals say so | 7 tests plus 2 Playwright specs, each proven red; Back checked in the browser mock. | A test APK for the resend (`mobile_test.md` § v0.31.24). The test desktop passed all six boxes 2026-10-04. |
 | **v0.31.25** Cancel stops a re-tag run; its toast counts that run; the Folders rail opens the start page | 4 cargo tests and 1 Playwright spec, each proven red; checked on the test desktop 2026-10-04 (`user_test.md` § v0.31.25). | Nothing. |
 | **v0.31.26** AI tags asked once per version, room for the exact tag, a word isn't proof (ADR-0052) | 11 cargo tests, each proven red. Tag test on the TesseractTest copy 2026-10-04: real notes 23% → 12% unrelated; a second Sync 3.5 s with 0 asked. | The target (under 10%, 80% kept) isn't met: 18% on real notes after the 2026-10-05 re-run, mostly a project's sub-tags on its other notes (`KNOWN_ISSUES.md` § "2026-10-04 tag test"); the real Vault's rebuild (the user). |
+| **v0.31.29** fixes from the 2026-10-08 phone run (the dark editor toolbar, a title opening at its end, queue trace lines) | 6 bun tests, proven red. | On a phone (`mobile_test.md` § v0.31.29), after a test APK build. |
 | **v0.31.27** a project's sub-tags stay on the notes they describe (plan only) | Planned 2026-10-05 from the v0.31.26 tag test: 4 of the 6 unrelated tags on real notes are HackerHut sub-tags on other HackerHut notes. | Not decided: three options in `docs/plans/v0.31.27-a-sub-tag-must-beat-its-parent.md`; simulate before building. |
+| **v0.21.5** AI title, naming and tag calls run two at a time (`-np 2`, `-c 8192`) | Built 2026-10-08: 3 cargo tests, each proven red (the argv, the client's limit and failure isolation, every pass calling through the shared stream). | Everything on real hardware (`user_test.md` § v0.21.5): the speed-up (plan target: a ≥ 20-candidate tag pass in at most 70% of the old time), peak VRAM under 7.0 GB, tokens/second not below the old figure. Rebuild AI tags (re-tag jobs) still runs one at a time. |
+
 | **v0.31.30** a Tag in the phone's Browse opens its Objects, with counts on the Tags list; every desktop tag change reaches the phone, and migration 0022 repairs links already stale (ADR-0053) | Built 2026-10-09 → 11. 4 bun tests on the phone's schema in SQLite and 6 cargo tests (a scan for tag-link writers without the bump, eleven writer cases, the tag pass, a pushed draft, migration 0022 twice), each proven red. | Everything on a phone and the test desktop (`mobile_test.md` / `user_test.md` § v0.31.30). Known leftover: an Object whose last tag went before the upgrade by a re-tag or a phone draft stays stale (`KNOWN_ISSUES.md` § v0.31.30). |
 
 ## ADR numbers
 
-48 written (0001–0051). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
-never reuse them. **Next free: 0052.**
+49 written (0001–0052). **0021, 0033 and 0034 are reserved** for v0.17.1, v0.22 and v0.23 —
+never reuse them. **Next free: 0053.**

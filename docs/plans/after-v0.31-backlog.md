@@ -6,6 +6,14 @@ stay where they are: bugs in `docs/records/KNOWN_ISSUES.md`, unbuilt work in `WH
 progress in `ROADMAP.md`. This page points into them; when an item is done or decided, update the
 source and strike it here.
 
+## 0a. Audit, 2026-10-09
+
+Four read-only passes checked every plan and ROADMAP section against the code. Everything the
+docs call built is in the code. What is unbuilt, including §3's v0.31.5, v0.31.6 and v0.31.4
+changes 5–7 (none built, on no branch), and three items listed nowhere before (v0.7's
+`collection_suggestion` Insight, the phone's Insights feed, two leftover phone stubs), is now one
+table in `WHATS_LEFT.md` § "Left to build", with a **Build?** column for the user's yes/no.
+
 ## 0. Update, 2026-10-02
 
 Since this note: v0.31.8 to v0.31.15 were built and checked on a test phone and the test

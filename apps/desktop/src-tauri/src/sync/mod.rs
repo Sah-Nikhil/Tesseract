@@ -9,6 +9,7 @@ pub mod retag;
 use crate::commands::canvas::ensure_inbox;
 use crate::commands::objects::now_ms;
 use crate::vault::AppState;
+use futures_util::StreamExt;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -619,61 +620,50 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
     let state = app.state::<AppState>();
     let mut named = 0usize;
 
-    for cid in ids {
-        // Gather samples + existing names under the lock, then release for the call.
-        let (samples, existing): (Vec<String>, Vec<String>) = {
-            let guard = state.db.lock().unwrap();
-            let conn = guard.as_ref().ok_or("vault not initialized")?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT COALESCE(NULLIF(title,''), NULLIF(ai_title,''), substr(COALESCE(content,''),1,100)) \
-                     FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL LIMIT ?2",
-                )
-                .map_err(|e| e.to_string())?;
-            let samples = stmt
-                .query_map(params![cid, config::NAME_SAMPLE_MEMBERS as i64], |r| {
-                    r.get::<_, String>(0)
-                })
-                .map_err(|e| e.to_string())?
-                .filter_map(|r| r.ok())
-                .filter(|s| !s.trim().is_empty())
-                .collect();
-            let mut stmt2 = conn
-                .prepare("SELECT name FROM collections WHERE id != ?1")
-                .map_err(|e| e.to_string())?;
-            let existing = stmt2
-                .query_map([cid], |r| r.get::<_, String>(0))
-                .map_err(|e| e.to_string())?
-                .filter_map(|r| r.ok())
-                .collect();
-            (samples, existing)
-        };
-        if samples.is_empty() {
-            continue;
+    // v0.21.5: every prompt is built first, under one database lock; the calls then run
+    // `GENERATIVE_PARALLEL` at a time and each name is written as it lands. The prompts'
+    // "existing names" can't include a sibling named in this same batch, so the
+    // collision check below reads the names again at write time instead.
+    let prompts: Vec<(String, String)> = {
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        let mut prompts = Vec::new();
+        for cid in ids {
+            let samples = collection_name_samples(conn, cid)?;
+            if samples.is_empty() {
+                continue;
+            }
+            let existing = other_collection_names(conn, cid)?;
+            let user = format!(
+                "Existing collection names (do not duplicate): {}\nGroup members:\n{}",
+                existing.join(", "),
+                samples
+                    .iter()
+                    .map(|s| format!("- {s}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            prompts.push((cid.clone(), user));
         }
+        prompts
+    };
+    if prompts.is_empty() {
+        return Ok(0);
+    }
 
-        let user = format!(
-            "Existing collection names (do not duplicate): {}\nGroup members:\n{}",
-            existing.join(", "),
-            samples
-                .iter()
-                .map(|s| format!("- {s}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        let result = {
-            let g = state.generative.lock().await;
-            let chat = match g.as_ref() {
-                Some(c) => c,
-                None => return Ok(named),
-            };
-            chat.complete_json(
+    let g = state.generative.lock().await;
+    let Some(chat) = g.as_ref() else { return Ok(0) };
+    let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(prompts, |(cid, user)| async move {
+        let result = chat
+            .complete_json(
                 crate::ai::prompts::NAME_CLUSTER_SYSTEM,
                 &user,
                 crate::ai::prompts::NAME_CLUSTER_SCHEMA,
             )
-            .await
-        };
+            .await;
+        (cid, result)
+    }));
+    while let Some((cid, result)) = answers.next().await {
         let Ok(v) = result else { continue };
         let Some(mut name) = v.get("name").and_then(|n| n.as_str()).map(str::to_string) else {
             continue;
@@ -682,12 +672,14 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
         if name.is_empty() {
             continue;
         }
-        // Collision → suffix rather than re-prompt (plan §5.3).
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        // Collision → suffix rather than re-prompt (plan §5.3), against the names as
+        // they are now, which include any sibling named earlier in this batch.
+        let existing = other_collection_names(conn, &cid)?;
         if existing.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
             name = format!("{name} (2)");
         }
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
         if conn
             .execute("UPDATE collections SET name = ?1 WHERE id = ?2", params![name, cid])
             .is_ok()
@@ -696,6 +688,36 @@ async fn name_new_clusters(app: &AppHandle, ids: &[String]) -> Result<usize, Str
         }
     }
     Ok(named)
+}
+
+/// Up to `NAME_SAMPLE_MEMBERS` member labels of a Collection, for its naming prompt.
+fn collection_name_samples(conn: &Connection, cid: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT COALESCE(NULLIF(title,''), NULLIF(ai_title,''), substr(COALESCE(content,''),1,100)) \
+             FROM objects WHERE primary_collection_id = ?1 AND deleted_at IS NULL LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let samples = stmt
+        .query_map(params![cid, config::NAME_SAMPLE_MEMBERS as i64], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    Ok(samples)
+}
+
+/// Every Collection name but this one's.
+fn other_collection_names(conn: &Connection, cid: &str) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM collections WHERE id != ?1")
+        .map_err(|e| e.to_string())?;
+    let names = stmt
+        .query_map([cid], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(names)
 }
 
 /// v0.19.4 (ADR-0024): the single write path for an AI-sourced tag.
@@ -1520,12 +1542,15 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
     // Embed any tags missing embeddings (D7 grounding needs the whole vocabulary).
     embed_missing_tags(app, &mut tags).await;
 
-    let mut tagged = 0usize;
-    for cand in &candidates {
+    // v0.21.5: every candidate's prompt is built before any model call, from the
+    // vocabulary as loaded above (plan D9: a tag minted during this pass was never
+    // offered to a later candidate anyway; it has no embedding until the next pass).
+    let mut asks: Vec<(usize, Vec<(String, f32)>, String)> = Vec::with_capacity(candidates.len());
+    for (i, cand) in candidates.iter().enumerate() {
         // Top-K nearest existing tags by cosine (brute force, D5-of-v0.4 spirit).
-        let mut scored: Vec<(&str, f32)> = tags
+        let mut scored: Vec<(String, f32)> = tags
             .iter()
-            .filter_map(|(_, name, v)| v.as_ref().map(|v| (name.as_str(), dot(&cand.vec, v))))
+            .filter_map(|(_, name, v)| v.as_ref().map(|v| (name.clone(), dot(&cand.vec, v))))
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         // v0.19.6: a shortlist, not the vocabulary. Capped relative to how many tags
@@ -1536,7 +1561,7 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             .iter()
             .take(keep)
             .filter(|(_, sim)| *sim >= config::TAG_MIN_SIM)
-            .map(|(n, _)| *n)
+            .map(|(n, _)| n.as_str())
             .collect();
 
         // v0.14 D8: Collection prefix, only when the candidate belongs to one.
@@ -1565,62 +1590,81 @@ async fn suggest_tags_pass_scoped(app: &AppHandle, scope: TagScope<'_>) -> Resul
             nearest.join(", "),
             cand.text.chars().take(2000).collect::<String>()
         );
-        let result = {
-            let g = state.generative.lock().await;
-            let chat = match g.as_ref() {
-                Some(c) => c,
-                // v0.31.23: a re-tag job must not read "the model went away" as done.
-                None if retag => return Err("the generative model is not loaded".to_string()),
-                None => return Ok(TagPass { considered, tagged }),
+        asks.push((i, scored, user));
+    }
+
+    // v0.21.5: the calls run `GENERATIVE_PARALLEL` at a time under one guard, and each
+    // answer is gated and written as it lands (in completion order, plan D9). The
+    // database lock is taken per answer and never held across an await (D6). A pass cut
+    // short loses only the calls in flight; their Objects were never written.
+    let mut tagged = 0usize;
+    {
+        let g = state.generative.lock().await;
+        let Some(chat) = g.as_ref() else {
+            // v0.31.23: a re-tag job must not read "the model went away" as done.
+            if retag {
+                return Err("the generative model is not loaded".to_string());
+            }
+            return Ok(TagPass { considered, tagged });
+        };
+        let mut answers = std::pin::pin!(crate::ai::chat::generative_stream(
+            asks,
+            |(i, scored, user)| async move {
+                let result = chat
+                    .complete_json(
+                        crate::ai::prompts::SUGGEST_TAGS_SYSTEM,
+                        &user,
+                        crate::ai::prompts::SUGGEST_TAGS_SCHEMA,
+                    )
+                    .await;
+                (i, scored, result)
+            }
+        ));
+        while let Some((i, scored, result)) = answers.next().await {
+            let cand = &candidates[i];
+            let scored: Vec<(&str, f32)> = scored.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+            let v = match result {
+                Ok(v) => v,
+                // v0.31.23: a re-tag job fails with the reason (ADR-0030) and its Object keeps
+                // the tags it had; Sync's pass skips the Object, as it always has.
+                Err(e) if retag => return Err(format!("the generative model failed: {e}")),
+                Err(_) => continue,
             };
-            chat.complete_json(
-                crate::ai::prompts::SUGGEST_TAGS_SYSTEM,
-                &user,
-                crate::ai::prompts::SUGGEST_TAGS_SCHEMA,
-            )
-            .await
-        };
-        let v = match result {
-            Ok(v) => v,
-            // v0.31.23: a re-tag job fails with the reason (ADR-0030) and its Object keeps
-            // the tags it had; Sync's pass skips the Object, as it always has.
-            Err(e) if retag => return Err(format!("the generative model failed: {e}")),
-            Err(_) => continue,
-        };
 
-        let existing_out: Vec<String> = v
-            .get("existing")
-            .and_then(|a| a.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-            .unwrap_or_default();
-        let new_out: Vec<String> = v
-            .get("new")
-            .and_then(|a| a.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-            .unwrap_or_default();
-        // v0.31.26 (2C): a "new" name the vocabulary already has is an existing pick.
-        let (renamed, new_names) = split_new_names(&scored, &new_out);
-        // Amended 2026-10-05: a new name close to an existing tag is that tag. The name is
-        // embedded as tag names are (`embed_missing_tags`); if that fails it stays new.
-        let name_vecs = embed_documents(app, &new_names).await;
-        let (reused, new_names) = reuse_near_names(&new_names, name_vecs.as_deref(), &tags);
-        let mut picks = existing_out;
-        picks.extend(renamed);
-        picks.extend(reused);
-        // v0.31.26 (3A, 3B): a pick whose name is a word in the note is judged on the note
-        // without that word. Only those picks' masked texts are embedded, in one batch,
-        // with the embedder that sits beside the generative model (`make_room_for` leaves
-        // it loaded). If that fails they fall back to the short-note rule.
-        let (checks, masked_texts) = word_match_checks(&scored, &picks, &cand.text);
-        let masked_vecs = embed_documents(app, &masked_texts).await;
-        let gates = word_match_gates(&checks, &masked_texts, masked_vecs.as_deref(), &tags);
-        // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
-        let gated = gate_existing_picks(&scored, &picks, &gates);
+            let existing_out: Vec<String> = v
+                .get("existing")
+                .and_then(|a| a.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let new_out: Vec<String> = v
+                .get("new")
+                .and_then(|a| a.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            // v0.31.26 (2C): a "new" name the vocabulary already has is an existing pick.
+            let (renamed, new_names) = split_new_names(&scored, &new_out);
+            // Amended 2026-10-05: a new name close to an existing tag is that tag. The name is
+            // embedded as tag names are (`embed_missing_tags`); if that fails it stays new.
+            let name_vecs = embed_documents(app, &new_names).await;
+            let (reused, new_names) = reuse_near_names(&new_names, name_vecs.as_deref(), &tags);
+            let mut picks = existing_out;
+            picks.extend(renamed);
+            picks.extend(reused);
+            // v0.31.26 (3A, 3B): a pick whose name is a word in the note is judged on the note
+            // without that word. Only those picks' masked texts are embedded, in one batch,
+            // with the embedder that sits beside the generative model (`make_room_for` leaves
+            // it loaded). If that fails they fall back to the short-note rule.
+            let (checks, masked_texts) = word_match_checks(&scored, &picks, &cand.text);
+            let masked_vecs = embed_documents(app, &masked_texts).await;
+            let gates = word_match_gates(&checks, &masked_texts, masked_vecs.as_deref(), &tags);
+            // v0.31.18: only picks that fit this Object pass (`gate_existing_picks`).
+            let gated = gate_existing_picks(&scored, &picks, &gates);
 
-        let guard = state.db.lock().unwrap();
-        let conn = guard.as_ref().ok_or("vault not initialized")?;
-        if apply_tag_picks(conn, cand, &gated, &new_names, &mut tags) > 0 {
-            tagged += 1;
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().ok_or("vault not initialized")?;
+            if apply_tag_picks(conn, cand, &gated, &new_names, &mut tags) > 0 {
+                tagged += 1;
+            }
         }
     }
 

@@ -98,7 +98,7 @@ See [`WHATS_LEFT.md`](../../WHATS_LEFT.md) for the audited version, with the fil
 that would exist if each were built.
 
 - **v0.17 sub-phase (b)** — the ink overlay (ADR-0021 reserved). Also blocks v0.6's deferred connector arrows.
-- **v0.21.5** — generative concurrency. `llama-server` still starts without `-np` and all three callers still hold the mutex across the request.
+- **v0.21.5** — generative concurrency. **Built 2026-10-08, merged 2026-10-12** (`-np 2 -c 8192`, 1.28× on the tag pass, accepted). Older note: `llama-server` still starts without `-np` and all three callers still hold the mutex across the request.
 - **v0.22** — encrypted transport (ADR-0033 reserved), planned in full.
 - **v0.23** — a mobile draft is a title, not an enrichment (ADR-0034 reserved), planned in full.
 - **v0.29** — the hand-off, planned in full. Replaces v0.28's six-hour age rule with an explicit owner per memo, and gives the queue a "Now transcribing" section and a pause.

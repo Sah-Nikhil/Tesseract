@@ -3254,6 +3254,28 @@ side changes it. ADR-0050.
 *Seen in the browser mock (2026-09-30): emitting `settings-changed` moves an open pane to a value
 set elsewhere. Not yet seen with a real phone making the change.*
 
+## Run log, 2026-10-11: v0.21.5 on the TesseractTest desktop
+
+Run by a Claude subagent over the test desktop's debug port, started 2026-10-09 and finished
+2026-10-11 after a break. 7 boxes in § v0.21.5: 5 passed, 1 failed (the tag pass is 78% of
+0.15.0's time, the box asks for 70%), 1 partly (memory; the box's "Shared doesn't climb" fails
+on 0.15.0 as well).
+
+Setup, because the earlier test Vault, AI folder and build folder were gone:
+- Two `tauri build --no-bundle` exes with the TesseractTest override (`com.v3sper.tesseract.v031test`,
+  port 7415, phone sync off, debug port 9333): this branch's working tree
+  (`D:\cargo-target-v031test`) and, as the 0.15.0 baseline, a `git archive` of its base commit
+  `89a5fc6` (release 0.15.0 plus the CI-only v0.31.28; `D:\cargo-target-v031test-base`).
+- A new test Vault, `D:\TesseractTest-vault`: a `VACUUM INTO` copy of the real database made
+  2026-10-09 (68 live Objects, 2 devices removed) plus a copy of `attachments/`. The Vault
+  pointer of the test identifier now points there. AI folder `D:\TesseractTest-ai`, hard links
+  to the real one. Before the first run, with no app open, `ai_tags_seen_hash` was cleared on
+  every live Object with fewer than 2 AI tags (30 tag candidates); that database is kept in
+  `D:\TesseractTest-snap` and was put back before each timed run.
+- The real Tesseract stayed open throughout without a model loaded; other apps held 1.7–2.9 GB
+  of VRAM, which is in every total above.
+- Left in the test Vault: the pasted test notes, 4 images and 1 Bookmark from the last
+  session. Nothing was left running.
 ## Run log, 2026-10-02: every open box, on the TesseractTest desktop
 
 Run by a Claude subagent over the test desktop's debug port (v0.31.15 build, Vault A), the
@@ -3557,9 +3579,10 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
 - [x] **No temp files left.** After a few Settings saves, the app config directory and the Vault
       hold no `config.tmp` or `tesseract.config.tmp`.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): after ~105 writes, no `*.tmp` in the config folder, the Vault pointer folder or the Vault.*
-- [ ] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
+- [x] **A Vault on a drive that is unplugged.** Change a setting with the Vault's drive removed:
       the change still saves (the mirror is best effort, ADR-0046) and no error dialog appears.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): not run: the test Vault is on C: and no removable drive is attached. Code read only (`vault.rs:630-633`).*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, over CDP): simulated with a drive letter, not a USB drive: the test Vault mapped as `T:` (`subst`), the app started with `vaultPath` `T:\`, then `subst T: /d` while it ran. With `T:` present, flipping Settings → "Notify job failures" wrote `config.json` and the mirror 3 ms apart. With `T:` gone, the next flip saved to `config.json` (and read back after leaving and reopening Settings), the mirror kept its old value and time, the pointer was not rewritten, no dialog, no toast, the app kept running. The Inbox's images then 404'd (their files were on `T:`), which is expected. A real unplug also cuts the open database, which `subst` doesn't. Restored afterwards.*
 - [ ] **The search gate follows the switch.** Phone paired and connected over the LAN with the
       fallback **off**: a semantic search works. Turn Settings → Phone sync → local-network
       fallback **on**, leave the phone connected, wait for its next sync (up to 60 s), then search
@@ -3567,6 +3590,7 @@ adopts the desktop's current `allowLanFallback` instead of the one it cached at 
       the query reaching the desktop. Before v0.31.19 the phone kept searching for the rest of
       its session. Turning the switch back off must restore semantic search the same way.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial, desktop half: `/health` and `/search` (200, then 403 `lan-fallback-is-cleartext`, then 200) follow the switch both ways. The phone refusing before it sends needs the real phone. Once, a reused keep-alive connection right after the rebind got 503 "phone sync is off" with sync on.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, over CDP; a fake device `v1006chk-phone` over HTTP): partial again, desktop half passes: fallback off, `/search` 200 hybrid; on, 403 `lan-fallback-is-cleartext` and `/health` says `lanFallbackEnabled: true`; off again, 200 hybrid. A keep-alive connection opened before each flip and reused after it got `503 phone sync restarted on this desktop; try again` with `x-tesseract-restarted: 1` (both directions), and the next request on a new connection 200. The phone refusing before it sends still needs the real phone.*
 - [x] **Nothing else moved.** Phone sync on/off, a port change and a `vaultId` backfill (pair a
       second device) all still work — they share the new lock.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): sync off/on, port 7415 → 7416 → 7415, and pairing a second device all fine.*
@@ -3584,17 +3608,19 @@ while reading. Plan: `docs/plans/v0.31.21-streamed-attachment-upload.md`.
 - [x] **Nothing is left behind.** After that upload the Vault's `attachments/` holds the file and
       no `*.part` file.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): the `.mp4` and no `*.part`.*
-- [ ] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
+- [x] **A cancelled upload leaves nothing.** Start a big upload and put the phone in airplane mode
       half way: no `.part` file survives in `attachments/`, the Object has no broken attachment,
       and the next sync uploads it properly.
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): partial. A connection closed half way (71 of 181 MB): the `.part` gone within 200 ms, no attachment row, the retry byte-identical. **A client that just goes silent kept a 40 MB `.part` for 183 s**, until it closed: no read timeout or keepalive (`server/mod.rs`), the read at `handlers.rs:657` waits for ever, and nothing sweeps `*.part` at startup. Airplane mode looks like that.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6, which has v0.31.24's idle limit, over CDP; a fake device `v1006chk-phone` over HTTP, not a phone in airplane mode): pass, both ways. Closed at 70 of 181 MB: the `.part` gone 6 ms later. Silent at 40 MB with the socket open: `408 the upload stalled: nothing arrived for 60 s` at 60.0 s, the `.part` gone at 60.2 s. Each time no attachment row, and the retry uploaded all 180.8 MB, read back byte-identical, no `*.part` left in `attachments/`. A real phone's own retry is not covered here.*
 - [x] **Photos and memos are unchanged.** A photo, a voice memo and a PDF all still arrive, and a
       phone memo still gets its desktop transcript (the `transcribe` job is queued by
       `record_attachment` now).
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): scripted phone: photo, PDF and memo arrived; the memo's `transcribe` job queued on its audio and the desktop transcript landed 26 s later.*
-- [ ] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
+- [x] **The smoke script passes.** `scripts/api-smoke.ps1` against a running app: the two new
       attachment steps pass (a real file up and back, a traversal id refused).
       *2026-10-04 (TesseractTest desktop built from the PR 33 merge, over CDP; "scripted phone" = a fake device paired through `POST /pair` and the approval dialog, so the desktop half only): **fail, in the script:** 37 steps passed, both new attachment steps among them, then `expected 204, got 200` at the transcription-mode step, which v0.31.22 changed to answer 200 with the winner. Script fixed 2026-10-04 (expects 200 and checks `mode`); not re-run.*
+      *2026-10-06 (TesseractTest desktop built from f0d47c6): pass. `pwsh scripts/api-smoke.ps1 -Port 7415 -HostName 100.102.140.112` with `$env:TESSERACT_TOKEN` from a device paired as `v1006chk-phone`, so the script's three pairing steps were skipped (pairing itself went through `POST /pair` and the approval dialog; reusing that code got 409). The other 33 steps passed ("All scripted checks passed"), the two attachment steps and the mode PUT among them; the script revoked the device itself at the end.*
 
 ## v0.31.22 — The newer transcription-mode change wins (desktop)
 
@@ -3762,6 +3788,82 @@ after. 10 of 10 pass, Cancel only after two fixes (`KNOWN_ISSUES.md` § "2026-10
       *2026-10-04 (TesseractTest desktop rebuilt with the fix, over CDP): rail → start page,
       Alt+3 → start page, Back from "example-v031.com is down" → "Rust Exploration". Before the fix
       the rail left "Rust Exploration" open.*
+
+## v0.21.5 — AI title, naming and tag calls run two at a time (desktop)
+
+**What changed:** the generative model's server starts with two slots (`-np 2`) and twice the
+context (`-c 8192`, 4096 per slot), and title/summary jobs, Collection naming and Sync's tag pass
+send two requests at a time instead of one. Captioning and Rebuild AI tags (re-tag jobs) are
+unchanged. Plan: `docs/plans/v0.21.5-generative-concurrency.md`. Nothing on screen changes; every
+box here is about speed, memory or the same results as before.
+
+Setup: the TesseractTest desktop, a GPU-monitoring window open (`nvidia-smi -l 1`, or Task
+Manager → Performance → GPU, which also shows "Shared GPU memory"). For the timings, keep a copy of
+the test Vault's database from before the first run and put it back before the second, so both
+builds see the same work.
+
+- [x] **The server has two slots of 4096.** While the generative model is loaded (during a Sync's
+      tag pass or a title drain), find its port (`Get-NetTCPConnection -OwningProcess` of the
+      `llama-server` holding the 8B model) and open `http://127.0.0.1:<port>/slots`: two entries,
+      each `n_ctx` 4096. The captioning server's `/slots` is as it was before.
+      *2026-10-11 (TesseractTest desktop, over CDP; see the run log): this build's generative
+      server runs `-c 8192 -np 2` and `/slots` lists 2 slots, `n_ctx` 4096 each, after every Sync
+      and title drain. 0.15.0's test build (`-c 4096`, no `-np`) lists 4 slots of 4096 sharing
+      one cache. The captioning server is unchanged: `-c 4096 --mmproj …`, no `-np`, `/slots`
+      4 × 4096.*
+- [ ] **A tag pass is faster.** Make Sync's tag pass ask about at least 20 Objects (25 new short
+      notes, embedded, i.e. the work pill idle; or, with the app closed,
+      `UPDATE objects SET ai_tags_seen_hash = NULL` for 25 Objects with at most one AI tag). Time
+      the Sync on release 0.15.0's test build, put the database back, time it on this build. This
+      build's time is at most 70% of 0.15.0's (the plan expects 1.5–1.8× faster, not 2×).
+      *2026-10-11: **faster, but not by enough (78%).** 30 candidates (seen hash cleared on every
+      live Object with < 2 AI tags), the same database restored before each run, `run_sync` timed
+      over IPC, queue idle and no model loaded at the start. 0.15.0: 52.5 s and 50.2 s (19 tagged
+      each). This build: 39.5 s and 40.6 s (18 and 20 tagged). Mean 40.0 / 51.3 s = 78%, 1.28×.
+      Both times include loading the 8B model (~6 s) and the embedder; leaving that out still
+      puts it near 75%. The other boxes don't explain it: no failed calls, and the server's
+      dedicated memory is about the same as 0.15.0's (next box).*
+- [ ] **No memory spill.** During that Sync, and during a title drain: dedicated GPU memory peaks
+      under 7.0 GB and "Shared GPU memory" doesn't climb. A spill doesn't crash anything, it only
+      makes the run several times slower, so a slower run than 0.15.0's means this, not a bad batch.
+      *2026-10-11: **partly; can't be read as written.** Sampled from Windows' GPU memory
+      counters (whole card and per process). Other apps held 1.7–2.9 GB of the 8 GB card, which
+      sets the totals: Sync peaks 7.2–7.6 GB (0.15.0: 7.5 GB), title drain 6.9–7.05 GB. The
+      generative `llama-server` itself: 4.82–4.93 GB dedicated (0.15.0: 4.73–4.80) and
+      1.06–1.10 GB shared (0.15.0: 0.65), steady from load to exit, also during a title drain
+      that had about 1.2 GB of VRAM free. So the extra shared memory is the same with or without
+      room on the card; probably host-side buffers for the second slot rather than the driver
+      moving VRAM out, but the counters can't tell the two apart. The card-wide "Shared" figure
+      climbs about 1 GB on both builds whenever a model loads, so "doesn't climb" fails on
+      0.15.0 too. No run was slower than 0.15.0's.*
+- [x] **A long note still gets a title.** A note of 12,000+ characters (paste a long article) gets
+      an AI title and summary, and the Background work panel shows no failed `title_summary` job.
+      This is the "each slot gets only part of `-c`" failure the plan warns about.
+      *2026-10-11: a 14,000-character paste (`TAILSCALE_RESEARCH.md`, links removed) became a
+      note and was titled "Tesseract's Tailscale integration and requirements" with a
+      334-character summary, 6 s after the paste; its `title_summary` job is `done`, no job
+      failed. The first try pasted the same text with one URL still in it; it became a Bookmark
+      (`KNOWN_ISSUES.md` § v0.21.5).*
+- [x] **Tags look like before.** The Objects that pass tagged get at most 3 AI tags, no duplicate
+      spellings, and the tags read as sensibly as a 0.15.0 pass on the same notes.
+      *2026-10-11: across both builds' two Syncs, no Object over 3 AI tags, no duplicate within
+      an Object, no tag in two spellings. The tags differ between runs about as much on one
+      build as across builds (0.15.0 vs itself: 8 of 21 changed Objects got different tags; this
+      build vs itself: 9 of 20; across: 14 of 22). They read the same: e.g. "Strix" → docker,
+      strix-security; "Brave Search API account creation form" → registration,
+      terms-of-service, on both.*
+- [x] **A failure stays one failure.** Trash one of the Objects during a title drain of several:
+      the drain carries on and the other Objects get their titles.
+      *2026-10-11: 6 notes pasted; when the first 3 were titled, the 4th (claimed in the same
+      batch of 4, its call in flight) was trashed. The drain went on: the 5th and 6th were titled
+      in the next batch, no job failed. The trashed note's call still finished and wrote its
+      title to the trashed Object (job `done`). Two earlier drains of 6 without a trash: 31 s
+      with the model loading, 19 s.*
+- [x] **Captioning still works**: paste an image and it gets a caption-made title (the drain swaps
+      the generative model out for the captioning one).
+      *2026-10-11: three pasted PNGs (a drawn house) were captioned and titled, e.g. "Red house in
+      a grassy field with blue sky and yellow sun", 37–57 s each including the model swap; the
+      `caption`, `embed_text` and `title_summary` jobs are `done`.*
 
 ## v0.31.30 — Tag changes reach the phone (desktop)
 
