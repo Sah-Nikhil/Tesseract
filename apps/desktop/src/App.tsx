@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { TesseractObject } from "@tesseract/shared";
+import type { MatchTerm, TesseractObject } from "@tesseract/shared";
 import { formatBadgeCount } from "@tesseract/shared";
 import {
   useVaultStatus,
@@ -91,7 +91,9 @@ export type Route =
   | { kind: "canvas"; canvasObjectId: string; focusId?: string } // v0.17, ADR-0020; focusId v0.31.1
   | { kind: "notes"; noteId: string | null }
   | { kind: "drawing"; drawingId: string }
-  | { kind: "memo"; memoId: string } // v0.18: a Voice Memo's transcript + player
+  // v0.18: a Voice Memo's transcript + player. v0.31.31: `highlight` = the words a
+  // Search result matched, when opened from there.
+  | { kind: "memo"; memoId: string; highlight?: MatchTerm[] }
   | { kind: "folders"; view?: FoldersView } // v0.31.24: what was open, for Back
   | { kind: "insights"; filterObjectId: string | null }
   // v0.27: `page` is optional and defaults to Appearance, so every existing
@@ -261,7 +263,7 @@ export default function App() {
   const openCanvas = (canvasObjectId: string) => push({ kind: "canvas", canvasObjectId });
   // v0.18: a voice memo opens like a note rather than falling through to the OS
   // default audio player, which is where a double-click used to land.
-  const openMemo = (id: string) => push({ kind: "memo", memoId: id });
+  const openMemo = (id: string, highlight?: MatchTerm[]) => push({ kind: "memo", memoId: id, highlight });
 
   const submitSearch = (query: string) => {
     setSearchOpen(false);
@@ -630,6 +632,7 @@ export default function App() {
           <MemoView
             key={route.memoId}
             memoId={route.memoId}
+            highlight={route.highlight}
             onBack={pop}
             onOpenInsights={openInsightsFor}
           />

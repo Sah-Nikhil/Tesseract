@@ -342,12 +342,12 @@ describe('v0_31_17 MIGRATION_13 (a bookmark comment is searchable)', () => {
 const m14 = MIGRATIONS.find((m) => m[0] === 14)?.[1];
 
 describe('v0_31_20 MIGRATION_14 (the mode a memo was captured under)', () => {
-  it('v0_31_20 is registered at key 14, exactly once, and is now the highest', () => {
+  it('v0_31_20 is registered at key 14, exactly once, in order', () => {
     expect(m14).toBeDefined();
     const keys = MIGRATIONS.map((m) => m[0]);
     expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
     expect(keys.filter((n) => n === 14)).toHaveLength(1);
-    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(14);
+    // v0.31.31: no longer the highest (MIGRATION_15 follows); that check moved there.
   });
 
   it('v0_31_20 only adds one nullable column: no rebuild, no CHECK, no backfill', () => {
@@ -362,5 +362,23 @@ describe('v0_31_20 MIGRATION_14 (the mode a memo was captured under)', () => {
     // not appear there, or a fresh database and an upgraded one disagree.
     const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
     expect(m7).not.toContain('transcription_mode_at_capture');
+  });
+});
+
+const m15 = MIGRATIONS.find((m) => m[0] === 15)?.[1];
+
+describe("v0_31_31 MIGRATION_15 (a memo's transcript timings, ADR-0054)", () => {
+  it('v0_31_31 is registered at key 15, exactly once, and is now the highest', () => {
+    expect(m15).toBeDefined();
+    const keys = MIGRATIONS.map((m) => m[0]);
+    expect(keys).toEqual(keys.slice().sort((a, b) => a - b));
+    expect(keys.filter((n) => n === 15)).toHaveLength(1);
+    expect(keys.reduce((a, b) => (b > a ? b : a), 0)).toBe(15);
+  });
+
+  it('v0_31_31 only adds one nullable column, named as on the desktop', () => {
+    expect(m15).toEqual(['ALTER TABLE objects ADD COLUMN transcript_segments TEXT']);
+    const m7 = MIGRATIONS.find((m) => m[0] === 7)?.[1]?.join(' ') ?? '';
+    expect(m7).not.toContain('transcript_segments');
   });
 });

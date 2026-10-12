@@ -200,6 +200,64 @@ pub struct SearchResults {
     /// False when the embedding slot isn't installed — keyword-only mode (D3's
     /// graceful-degradation house style). Frontend can hint this to the user.
     pub vector_used: bool,
+    /// v0.31.31: for each result the keyword half found, the words it matched — every
+    /// term of the query, since the half ANDs them (`match_terms`). A result found only
+    /// by meaning or by a tag has no entry, so the Memo View marks nothing for it.
+    pub keyword_matches: HashMap<String, Vec<MatchTerm>>,
+}
+
+/// v0.31.31: one word the keyword half matched, as FTS5 matched it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchTerm {
+    /// Lowercase letters and digits, one run of them (the tokenizer's unit).
+    pub text: String,
+    /// `"meet"*`: any word starting with `text` matched. Otherwise the whole word.
+    pub prefix: bool,
+}
+
+/// v0.31.31: the words `sanitize_fts_query(q)` asks FTS5 for, as FTS5 sees them. A quoted
+/// token is a phrase of its letter/digit runs ("ferrari's" is `ferrari` then `s`), and
+/// only its last run carries the wildcard, under the same 3-letter rule — so this marks
+/// exactly what matched, not a looser guess. Lowercased; the Memo View also ignores
+/// accents, as the `unicode61` tokenizer does.
+pub(crate) fn match_terms(q: &str) -> Vec<MatchTerm> {
+    let mut out: Vec<MatchTerm> = Vec::new();
+    for tok in q.split_whitespace() {
+        let runs: Vec<String> = tok
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|r| !r.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let last = runs.len().saturating_sub(1);
+        for (i, run) in runs.into_iter().enumerate() {
+            let prefix = i == last && run.chars().count() >= FTS_PREFIX_MIN_CHARS;
+            let term = MatchTerm { text: run, prefix };
+            if !out.contains(&term) {
+                out.push(term);
+            }
+        }
+    }
+    out
+}
+
+/// v0.31.31: `SearchResults::keyword_matches` — the query's terms for each result the
+/// keyword half returned, none for the rest.
+pub(crate) fn keyword_matches_for(
+    results: &[TesseractObject],
+    keyword_ids: &[String],
+    query: &str,
+) -> HashMap<String, Vec<MatchTerm>> {
+    let terms = match_terms(query);
+    if terms.is_empty() {
+        return HashMap::new();
+    }
+    let hits: std::collections::HashSet<&str> = keyword_ids.iter().map(String::as_str).collect();
+    results
+        .iter()
+        .filter(|o| hits.contains(o.id.as_str()))
+        .map(|o| (o.id.clone(), terms.clone()))
+        .collect()
 }
 
 /// v0.31.7: the shortest word that gets a prefix wildcard in the keyword half.
@@ -617,7 +675,7 @@ pub(crate) async fn run_search_core(
             .map_err(|e| e.to_string())?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
-        return Ok(SearchResults { results: rows, vector_used: false });
+        return Ok(SearchResults { results: rows, vector_used: false, keyword_matches: HashMap::new() });
     }
 
     // Keyword + tag halves — sync DB work, one lock acquisition for both.
@@ -689,7 +747,8 @@ pub(crate) async fn run_search_core(
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("vault not initialized")?;
     let results = materialize_in_order(conn, &fused, filter, limit)?;
-    Ok(SearchResults { results, vector_used })
+    let keyword_matches = keyword_matches_for(&results, &keyword_ids, trimmed);
+    Ok(SearchResults { results, vector_used, keyword_matches })
 }
 
 // ---------------------------------------------------------------------------
@@ -1226,6 +1285,37 @@ mod tests {
         let sanitized = sanitize_fts_query("ferrari");
         let ids = keyword_search(&v.conn, &sanitized, 10).unwrap();
         assert_eq!(ids, vec![id]);
+    }
+
+    /// v0.31.31: the terms are what `sanitize_fts_query` asks FTS5 for — punctuation
+    /// splits a token into runs, only the last run of 3+ characters is a prefix, and a
+    /// repeated word is listed once.
+    #[test]
+    fn v0_31_31_match_terms_follow_the_fts_query() {
+        let t = |text: &str, prefix: bool| MatchTerm { text: text.to_string(), prefix };
+        assert_eq!(match_terms("Meet fern"), vec![t("meet", true), t("fern", true)]);
+        assert_eq!(match_terms("ferrari's go"), vec![t("ferrari", false), t("s", false), t("go", false)]);
+        assert_eq!(match_terms("c++ notes, notes"), vec![t("c", false), t("notes", true)]);
+        assert!(match_terms("  -- ").is_empty());
+    }
+
+    /// v0.31.31: only results the keyword half returned carry terms; a result found by
+    /// meaning or a tag alone has no entry (and so no marks).
+    #[test]
+    fn v0_31_31_only_keyword_hits_carry_match_terms() {
+        let v = TestVault::new();
+        let hit = make_note(&v.conn, "Fern", "water the fern on Tuesday");
+        let other = make_note(&v.conn, "Unrelated", "nothing to see");
+        let keyword_ids = keyword_search(&v.conn, &sanitize_fts_query("water"), 10).unwrap();
+        assert_eq!(keyword_ids, vec![hit.clone()]);
+        let results =
+            materialize_in_order(&v.conn, &[other.clone(), hit.clone()], &FilterSpec::default(), 10).unwrap();
+        let m = keyword_matches_for(&results, &keyword_ids, "water");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[&hit], vec![MatchTerm { text: "water".into(), prefix: true }]);
+        assert!(!m.contains_key(&other));
+        let json = serde_json::to_value(&m[&hit][0]).unwrap();
+        assert_eq!(json["prefix"], true, "camelCase over IPC");
     }
 
     #[test]

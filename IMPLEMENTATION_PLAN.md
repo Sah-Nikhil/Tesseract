@@ -92,6 +92,7 @@ CREATE TABLE objects (
   duration_ms           INTEGER,            -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
   synced_at             INTEGER NOT NULL DEFAULT 0, -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered. **v0.31.30 (migration 0022, ADR-0053):** also set by every writer of `object_tags` for the Objects whose links changed (`commands::objects::touch_tag_links` / `touch_tag_members`), and, once, by migration 0022 on every live Object with a tag or an opt-out (one value each, above every watermark and at or above now), so paired phones re-pull those Objects' links; the only backfill this column has had
   transcript_by         TEXT,               -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12). **v0.31.11 (ADR-0050) adds a value, no migration:** 'desktop_pending' = the phone captured the memo in `desktop` mode and did not transcribe it; the desktop treats it like a draft (one `transcribe` job once the audio has arrived, held enrichment, and a 'desktop_pending' push never replaces a stored 'desktop'/'user' transcript), `write_desktop_transcript` makes it 'desktop', and a failed job leaves it 'desktop_pending' with the reason on the job
+  transcript_segments   TEXT,               -- v0.31.31 (migration 0023, ADR-0054): a Voice Memo's Whisper segments as JSON `[{"startMs","endMs","text"}]` (ms from the recording's start). NULL = none (never `[]`): an edited transcript, a memo transcribed before v0.31.31 that the timing run hasn't reached, any other type. INVARIANT: the texts joined by spaces are the transcript's words (whitespace aside); screens draw tappable lines only when that holds (`transcriptLines`). Written with the transcript by whichever device made it (`write_desktop_transcript_timed`; the phone's `APPLY_TRANSCRIPT_SQL`), cleared by a user edit on either app and by a `'user'` push, filled for older memos by a `segment_memo` job (`memo_timings::apply`, only over the content the job read, on `synced_at`). In `COLS`, the pull and the push. On both apps (mobile `MIGRATION_15`)
   ai_tags_seen_hash     TEXT                -- v0.31.26 (migration 0021, ADR-0052): the `embedded_hash` the tag pass last asked the model about. Written by `sync::apply_tag_picks` whenever the model answered for the Object (any picks, none included; the hash the candidate query read), never on a model error. Sync's tag pass takes an Object only while this is NULL or differs from `embedded_hash` (`TAG_SKIP_SEEN`; a phone draft always qualifies), so an Object is asked once per version of its text and again after an edit re-embeds it; re-tag jobs ignore it and write it. Nullable, no backfill: after the upgrade every sparse Object is asked once more. Desktop-only: not in `commands::objects::COLS`, the HTTP API or the phone's schema
 );
 
@@ -289,7 +290,7 @@ CREATE VIRTUAL TABLE object_embeddings_image USING vec0(
 CREATE TABLE sync_jobs (
   id         TEXT PRIMARY KEY,
   object_id  TEXT REFERENCES objects(id) ON DELETE CASCADE,
-  job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash','fetch_link_preview','transcribe')),  -- v0.17: 'fetch_link_preview' was pre-declared by 0007_custom_canvas.sql so v0.17.2 (locally cached link previews, ADR-0022) needed no second rebuild of this table; v0.17.2 is its consumer and has shipped. v0.31.23: 'suggest_tags' (allowed since 0007, unused until then) is a re-tag job — redo one Object's AI tags; see the v0.31.23 amendment under the API. v0.28 (0018_transcribe_job.sql, ADR-0044): 'transcribe' — the desktop's audio slot transcribing a memo the phone cannot, which DID need a rebuild, because SQLite cannot ALTER a CHECK. CHECK kept: job types never cross a network boundary, so this catches a typo'd enqueue without any of the wedge risk that removed objects.type's CHECK.
+  job_type   TEXT NOT NULL CHECK (job_type IN ('embed_text','embed_image','classify','caption','title_summary','suggest_tags','extract_text','insight_scan','mold_transcript','name_cluster','purge_trash','fetch_link_preview','transcribe','segment_memo')),  -- v0.31.31 (0023_transcript_segments.sql, ADR-0054): 'segment_memo' — the timing run for older memos, one job per memo (`memo_timings`), a run being its jobs' shared `created_at` exactly like 'suggest_tags'; a skipped memo is a `done` row with its reason in `last_error`. v0.17: 'fetch_link_preview' was pre-declared by 0007_custom_canvas.sql so v0.17.2 (locally cached link previews, ADR-0022) needed no second rebuild of this table; v0.17.2 is its consumer and has shipped. v0.31.23: 'suggest_tags' (allowed since 0007, unused until then) is a re-tag job — redo one Object's AI tags; see the v0.31.23 amendment under the API. v0.28 (0018_transcribe_job.sql, ADR-0044): 'transcribe' — the desktop's audio slot transcribing a memo the phone cannot, which DID need a rebuild, because SQLite cannot ALTER a CHECK. CHECK kept: job types never cross a network boundary, so this catches a typo'd enqueue without any of the wedge risk that removed objects.type's CHECK.
   status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
   attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
   created_at INTEGER NOT NULL,             -- v0.31.23: for 'suggest_tags' this is the re-tag RUN's start, not the row's insert time: every job of one run carries it, and anything queued while that run still has jobs waiting joins it (`sync::retag::enqueue_retag`). A run's total/done/failed are a COUNT over one created_at, which is what makes the progress bar survive a restart with nothing stored elsewhere
@@ -408,7 +409,8 @@ export interface TesseractObject {
   aiEnrichedBy: 'mobile_draft' | 'desktop' | null;   // v0.12: which pass produced ai_title/ai_summary/draft tags
   contentFormat: ContentFormat;   // v0.13, ADR-0016: how `content` is encoded — 'tiptap' JSON or raw markdown
   durationMs: number | null;      // v0.16.1: Voice Memo recorded length; also on IncomingObject (the phone is its only writer — the upsert COALESCEs, so an omitted value never clears it)
-  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'. v0.31.11 (ADR-0050): 'desktop_pending' = not transcribed by the phone, waiting for the desktop
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'desktop' | 'user' | null;  // v0.31.10 (ADR-0049): who made a Voice Memo's transcript (`objects.transcript_by`). Sent by the desktop on every read path (null when unset); optional so a row from an older desktop parses. The phone shows "Draft" while it is 'mobile_draft'. v0.31.11 (ADR-0050): 'desktop_pending' = not transcribed by the phone, waiting for the desktop. v0.31.31: 'user' is written by an edit on either app
+  transcriptSegments?: TranscriptSegment[] | null;  // v0.31.31 (ADR-0054): `objects.transcript_segments` parsed (`{ startMs, endMs, text }`); null when none; optional so an older desktop's row parses. Also on IncomingObject (below)
   // v0.15 Part A2: present only on the `GET /objects` sync-pull payload (absent —
   // not just `undefined`, the key itself is omitted — on every other response:
   // desktop UI IPC, PATCH/POST 409's `current` row). `tags` is the object's full
@@ -593,6 +595,17 @@ POST /objects                          <- IncomingObject (id/type/title/content/
                                             is absent). Handled like a draft in every respect above: never
                                             replaces a stored 'desktop'/'user' transcript, and gets its
                                             `transcribe` job here or on the audio upload.
+                                            v0.31.31 amendments (ADR-0054, the user's 1a/1b): `transcriptBy: 'user'`
+                                            on a memo whose transcript the user edited on the phone. It replaces
+                                            a stored 'desktop' transcript and, under last-write-wins, a stored
+                                            'user' one; when it changed the stored words the desktop queues
+                                            `title_summary` (AI title/summary from the edit, never `title`) and
+                                            drops a pending `transcribe`. Optional `transcriptSegments`
+                                            (`TranscriptSegment[] | null`): applied only where the push's content
+                                            is applied (kept with a kept 'desktop'/'user' transcript); absent keeps
+                                            the stored ones, `null` clears, a `'user'` push clears whatever it
+                                            carries. The phone sends them only when it has some, never `null`.
+                                            `GET /objects?since=` rows carry `transcriptSegments` (null when none).
 PATCH /objects/:id                     <- PatchRequest { title?, content?, listPinned?, pinned?, deleted?,
                                             modifiedAt } -> TesseractObject | 409 { error } with the current row
                                             Only these five fields are phone-writable this phase (not
@@ -1007,3 +1020,54 @@ Each entry below assumes the ROADMAP.md checklist for that version is open along
   newer server is running the body is "phone sync restarted on this desktop; try again" and the
   response carries **`x-tesseract-restarted: 1`** (`RESTARTED_HEADER`, mirrored in
   `packages/shared/src/api.ts`). The phone's `request` sends such a request once more.
+
+### v0.31.31 — The memo view's extras: edit, search marks, tap a line (both apps, ADR-0054)
+**Merge after `v0.31.30-phone-tag-browse`:** its desktop migration is 0022; this branch's is 0023,
+and the runner applies a migration only while `user_version` is below its number.
+Schema: desktop `0023_transcript_segments.sql` (`user_version` 22 → 23: `objects.transcript_segments`,
+and the `sync_jobs` rebuild that adds `'segment_memo'`); phone `MIGRATION_15` (the same column).
+HTTP: the `POST /objects` amendment above (`transcriptBy: 'user'`, `transcriptSegments`), and the
+pull's rows carry `transcriptSegments`. No new route.
+- **Edit (desktop): Tauri `set_memo_transcript(id, text) -> TesseractObject`**
+  (`commands::objects::set_memo_transcript_core`). Refused (an error, nothing written) unless the
+  Object is a live `voice_memo` and `text` has a non-empty line. Writes `content` as a Tiptap doc
+  with one paragraph per non-empty trimmed line (`jobs::wrap_paragraphs`; one line is exactly
+  `wrap_plain_text`'s doc), `content_format = 'tiptap'`, `transcript_by = 'user'`,
+  `transcript_segments = NULL`, and `modified_at = MAX(now, modified_at + 1)`. **Never `title`.**
+  The same paragraphs as stored (`jobs::doc_paragraphs`) write nothing at all. Drops pending
+  `transcribe`/`segment_memo` jobs, then `enqueue_embed` (which writes `content_text`, so search
+  sees the edit at once), `enqueue_enrichment`, and **always a `title_summary` job** (the user's
+  1b: the AI title and summary are made from the edit; `apply_title_summary` writes `ai_*` only).
+- **Edit (phone):** `/memo/[id]` Edit / Save / Cancel; `setMemoTranscript` runs
+  `EDIT_TRANSCRIPT_SQL` (`db/pipelineSql.ts`): the words, `'user'`, NULL segments,
+  `modified_at = MAX(now, modified_at + 1)`, `needs_push = 1`, never `title`; only a live memo with
+  a transcript. The push sends `transcriptBy: 'user'` (`pushedTranscriptBy`), and the desktop
+  re-titles as above. The phone's transcribe step (`APPLY_TRANSCRIPT_SQL`) never writes over a
+  `'user'` transcript or its (absent) segments; `desktopKeptItsTranscript` takes the desktop's
+  `'user'` row back from a push answer even after an unmarked push.
+- **Search marks:** Tauri `run_search` → `SearchResults` gains `keywordMatches:
+  Record<id, MatchTerm[]>` (`search::keyword_matches_for`): for each result the keyword half
+  returned, the query's terms as FTS5 matched them (`match_terms`: each token's letter/digit runs,
+  the last run of 3+ a prefix). A result found only by meaning or a tag has no entry. Search passes
+  them on the memo route (`{ kind: "memo", memoId, highlight? }`); the Memo View marks matching
+  words in `<mark>` (`markTerms`, accent- and case-blind like `unicode61`) and scrolls to the
+  first. `quick_search` (Ctrl+K) and `GET /search` are unchanged.
+- **Timings (ADR-0054):** written with the transcript — desktop `transcribe_one` asks
+  whisper-server for `response_format=verbose_json` with `no_timestamps=false`
+  (`ai::transcribe::Transcript::from_reply`, `parse_segments`: seconds → ms, monotonic, all or
+  none), and then the transcript's text is the segments joined; phone `segmentsToStore` (whisper.rn
+  centiseconds → ms, clamped to the audio's length) after the repeat filter. Screens draw lines
+  only when `transcriptLines` confirms the invariant; a click/tap plays from `startMs`
+  (`AudioPlayerHandle.playFrom` on the desktop, `playMemoFrom` on the phone).
+- **Timings for older memos (the user's 3f):** Tauri `memo_timings_preview() -> { memos,
+  audioSeconds, estimatedSeconds }`, `start_memo_timings() -> { memos }` (refused without the audio
+  slot), `memo_timings_progress() -> { startedAt, total, timed, skipped, failed, active } | null`,
+  `cancel_memo_timings() -> { removed, timed }` (`memo_timings.rs`). Eligible: a live memo with a
+  transcript and audio, no segments, not `'user'`, no pending/running `transcribe`. One
+  `segment_memo` job each, stamped with the run's start (as re-tag runs). The drain (phase 1d,
+  after transcription, `TIMING_PHASE_BUDGET_MS`) runs Whisper on the stored audio and keeps the
+  timings only if `align` matches at least `MIN_SIMILARITY` (0.9) of the words in order; kept
+  segments carry the **stored** words. A skip is `done` with the reason in `last_error`. Estimate:
+  `TIMING_SECONDS_PER_MEMO` (2 s) per memo + `TIMING_SECONDS_PER_AUDIO_SECOND` (0.1) per second
+  of audio (`TIMING_ASSUMED_MEMO_SECONDS` = 30 for a memo with no length). Settings → AI models →
+  Background work → Memo timings; the bar and Cancel also in Insights → Background work.

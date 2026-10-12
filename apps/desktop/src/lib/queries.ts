@@ -167,6 +167,16 @@ export const useUpdateObject = () => {
   });
 };
 
+/** v0.31.31: a memo's transcript as the user edited it — its own save path, never
+ *  `useUpdateObject` (whose caller, the note editor, would re-derive the title). */
+export const useSetMemoTranscript = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) => api.setMemoTranscript(id, text),
+    onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
 export const useDeleteObject = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -617,6 +627,28 @@ export const useFileAsCollection = () => {
       return collection;
     },
     onSuccess: () => invalidateObjectViews(qc),
+  });
+};
+
+// --- Timings for older memos (v0.31.31, ADR-0054) ---
+
+/** The current (or last) memo-timing run, polled like the re-tag run. */
+export const useMemoTimingsProgress = () =>
+  useQuery({
+    queryKey: ["memoTimingsProgress"],
+    queryFn: api.memoTimingsProgress,
+    refetchInterval: (q) => (q.state.data?.active ? 1500 : 5000),
+  });
+
+export const useStartMemoTimings = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.startMemoTimings(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["memoTimingsProgress"] });
+      void qc.invalidateQueries({ queryKey: ["memoTimingsPreview"] });
+      void qc.invalidateQueries({ queryKey: ["queueSummary"] });
+    },
   });
 };
 

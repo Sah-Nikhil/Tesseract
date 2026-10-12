@@ -36,4 +36,7 @@ export type TranscriptResult = {
   /** v0.31.10: the `audioCtx` Whisper ran with (0 = the full window). A shortened one
    *  makes the transcript a draft (`isDraftWindow`, ADR-0049). */
   audioCtx: number
+  /** v0.31.31 (ADR-0054): the kept segments, in ms, stored with the transcript so its
+   *  lines can be tapped (`segmentsToStore`). */
+  segments: import('@tesseract/shared').TranscriptSegment[]
 }

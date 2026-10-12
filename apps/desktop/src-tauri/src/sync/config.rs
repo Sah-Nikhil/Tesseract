@@ -347,7 +347,25 @@ pub const RETAG_SECONDS_PER_OBJECT: f64 = 3.6;
 pub const RETAG_PHASE_BUDGET_MS: u64 = 120_000;
 
 /// v0.31.23: the background loop's pause between drains while re-tag jobs are waiting.
+/// v0.31.31: and while memo-timing jobs are.
 pub const RETAG_LOOP_PAUSE_SECS: u64 = 2;
+
+/// v0.31.31 (ADR-0054): the memo-timing run's estimate, per memo — reading and decoding
+/// the m4a and one request to whisper-server, which is already loaded after the first.
+pub const TIMING_SECONDS_PER_MEMO: f64 = 2.0;
+
+/// v0.31.31: … plus this per second of audio. The only desktop measurement is the 28:30
+/// memo in 12.3 s on an RTX 4060 (`whisper_args`), about 140× realtime; 0.1 (10×) is
+/// deliberately slower than that, so a laptop without that GPU isn't promised too little.
+/// An estimate, labelled "about" in the dialog.
+pub const TIMING_SECONDS_PER_AUDIO_SECOND: f64 = 0.1;
+
+/// v0.31.31: a memo with no stored length counts as this many seconds in the estimate.
+pub const TIMING_ASSUMED_MEMO_SECONDS: f64 = 30.0;
+
+/// v0.31.31: how long one drain spends on memo-timing jobs before handing the loop back,
+/// as `RETAG_PHASE_BUDGET_MS` does for re-tags.
+pub const TIMING_PHASE_BUDGET_MS: u64 = 120_000;
 
 /// v0.31.23: a drain's timing is stored for the next estimate only from this many
 /// Objects; one card's re-tag includes the model's start-up and would read as 10 s each.

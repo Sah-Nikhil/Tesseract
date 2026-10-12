@@ -2,7 +2,7 @@
 // Tailscale-or-LAN (ADR-0009); mirrors `apps/desktop/src-tauri/src/server/handlers.rs`
 // 1:1. See IMPLEMENTATION_PLAN.md §"Sync API contract" for the endpoint list and D7/D8's
 // pull-cursor / LWW semantics.
-import type { TesseractObject, TranscriptionMode } from './schema';
+import type { TesseractObject, TranscriptionMode, TranscriptSegment } from './schema';
 
 // Every route requires `Authorization: Bearer <token>` (D1/D2) — `/health` included.
 export const AUTH_HEADER = 'Authorization';
@@ -65,7 +65,13 @@ export type IncomingObject = Pick<
   // push overwrite a 'desktop' or 'user' transcript. Omitted means final.
   // v0.31.11 (ADR-0050): also 'desktop_pending', for a memo the phone captured in
   // `desktop` mode and did not transcribe. Guarded on the desktop like a draft.
-  transcriptBy?: 'mobile_draft' | 'desktop_pending' | null;
+  // v0.31.31: also 'user', for a transcript the user edited on the phone. It replaces a
+  // 'desktop' one, and a stored 'user' one under last-write-wins.
+  transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' | null;
+  // v0.31.31 (ADR-0054): the transcript's Whisper segments, sent with the transcript they
+  // belong to (the phone's own, or the desktop's it pulled). Omitted keeps what the desktop
+  // has; a 'user' push clears them on the desktop whatever this says.
+  transcriptSegments?: TranscriptSegment[] | null;
 };
 
 // --- PATCH /objects/:id (D8) ---

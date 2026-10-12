@@ -134,6 +134,19 @@ interface RetagScopeArg {
   ids?: string[];
 }
 let retagRun: { startedAt: number; total: number; done: number; failed: number; active: boolean } | null = null;
+/** v0.31.31: a memo-timing run, the same way (`memo_timings_progress`). */
+let timingsRun: { startedAt: number; total: number; timed: number; skipped: number; failed: number; active: boolean } | null = null;
+
+/** v0.31.31: what `match_terms` returns for a query — its letter/digit runs, the last one of 3+ a prefix. */
+function matchTermsOf(query: string): { text: string; prefix: boolean }[] {
+  return query
+    .split(/\s+/)
+    .filter(Boolean)
+    .flatMap((tok) => {
+      const runs = tok.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      return runs.map((text, i) => ({ text, prefix: i === runs.length - 1 && text.length >= 3 }));
+    });
+}
 
 /**
  * What Rust's `retag_scope_ids` would pick, roughly: live, unpinned, not a canvas. The
@@ -223,6 +236,25 @@ const COMMANDS: Record<string, Handler> = {
     const row = find(a.id as string);
     if (!row) return null;
     Object.assign(row, a.patch as ObjectPatch, { modifiedAt: vault.FIXED_NOW });
+    return row;
+  },
+  // v0.31.31: what `set_memo_transcript_core` does, minus the jobs: one paragraph per
+  // non-empty line, the title untouched, the transcript the user's.
+  set_memo_transcript: (a) => {
+    const row = find(a.id as string);
+    if (!row) throw new Error("this memo no longer exists");
+    const paragraphs = (a.text as string)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (paragraphs.length === 0) throw new Error("a transcript can't be empty");
+    row.content = JSON.stringify({
+      type: "doc",
+      content: paragraphs.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
+    });
+    row.transcriptBy = "user";
+    row.transcriptSegments = null;
+    row.modifiedAt = vault.FIXED_NOW;
     return row;
   },
   delete_object: (a) => {
@@ -395,6 +427,18 @@ const COMMANDS: Record<string, Handler> = {
     return { objects: ids.length, skipped: Math.max(0, asked - ids.length) };
   },
   retag_progress: () => retagRun,
+  // v0.31.31: memo timings. Two memos in the fixture could have them; a run starts at 0%.
+  memo_timings_preview: () => ({ memos: 2, audioSeconds: 274, estimatedSeconds: 31.4 }),
+  start_memo_timings: () => {
+    timingsRun = { startedAt: vault.FIXED_NOW, total: 2, timed: 0, skipped: 0, failed: 0, active: true };
+    return { memos: 2 };
+  },
+  memo_timings_progress: () => timingsRun,
+  cancel_memo_timings: () => {
+    const run = timingsRun;
+    timingsRun = run ? { ...run, total: run.timed + run.skipped + run.failed, active: false } : null;
+    return { removed: run ? run.total - run.timed - run.skipped - run.failed : 0, timed: run?.timed ?? 0 };
+  },
   cancel_retag: () => {
     const run = retagRun;
     retagRun = run ? { ...run, total: run.done + run.failed, active: false } : null;
@@ -470,10 +514,16 @@ const COMMANDS: Record<string, Handler> = {
 
   // --- Search + Timeline ---
   quick_search: (a) => matchTitle(a.query as string).slice(0, a.limit as number),
-  run_search: (a) => ({
-    results: matchTitle(a.query as string).slice(0, a.limit as number),
-    vectorUsed: true,
-  }),
+  // v0.31.31: every mock hit counts as a keyword hit, so its terms ride along.
+  run_search: (a) => {
+    const results = matchTitle(a.query as string).slice(0, a.limit as number);
+    const terms = matchTermsOf(a.query as string);
+    return {
+      results,
+      vectorUsed: true,
+      keywordMatches: Object.fromEntries(results.map((o) => [o.id, terms])),
+    };
+  },
   list_timeline: (a) => {
     const rows = [...active()].sort((x, y) => y.createdAt - x.createdAt);
     return rows.slice(0, a.limit as number);

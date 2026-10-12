@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const COLS: &str = "id, type, title, ai_title, ai_summary, content, source, \
     created_at, modified_at, primary_collection_id, pinned, list_pinned, \
     canvas_id, canvas_x, canvas_y, deleted_at, ai_enriched_by, content_format, duration_ms, \
-    box_placed, filed_by_user, transcript_by";
+    box_placed, filed_by_user, transcript_by, transcript_segments";
 
 /// v0.20.2 (ADR-0028, migration 0012): **the mobile pull cursor, and it is not
 /// `modified_at`.**
@@ -189,6 +189,11 @@ pub(crate) fn row_to_object(row: &Row) -> rusqlite::Result<TesseractObject> {
         // v0.31.10 (ADR-0049): who made a voice memo's transcript. The phone reads it
         // on the pull to drop its "Draft" label once the desktop's transcript lands.
         transcript_by: row.get(21)?,
+        // v0.31.31 (ADR-0054): JSON in the column. A value that doesn't parse reads as
+        // no segments rather than failing the whole read: the line view is a convenience.
+        transcript_segments: row
+            .get::<_, Option<String>>(22)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
         // v0.15 Part A2: only `list_since_core`'s post-processing pass populates
         // these — every other caller through this row mapper gets `None`.
         tags: None,
@@ -547,6 +552,87 @@ pub fn set_bookmark_comment(
     with_conn!(state, c => { set_bookmark_comment_core(c, &object_id, comment.as_deref()) })
 }
 
+/// v0.31.31: save a voice memo's transcript as the user edited it — v0.18's postponed
+/// "own save path" (plan D4). Not `update_object`: that path is fine on its own, but
+/// the note editor that feeds it re-derives the title from the first line, and a
+/// memo's title must survive an edit. This writes `content` (one paragraph per
+/// non-empty line of `text`) and nothing the user named.
+///
+/// - **`transcript_by` becomes `'user'`** (ADR-0049: user edits win over both devices).
+///   From then on `write_desktop_transcript` writes nothing over it and the push's
+///   `KEEP_TRANSCRIPT` keeps it against any phone push, whatever `modifiedAt` says.
+/// - A content edit, so `modified_at` moves, as `MAX(now, modified_at + 1)` for the
+///   same reason `write_desktop_transcript` gives: the phone's last-write-wins must see
+///   the edit as newer than whatever the phone last pushed on its own clock.
+/// - Same paragraphs as stored ⇒ no write at all: saving without a change must not claim
+///   the machine's words as the user's.
+/// - A pending `transcribe` (or `segment_memo`) job for the memo is dropped: its result
+///   could only be thrown away now. A running one finishes and writes nothing.
+/// - `content_text` (search) and the embedding follow at once through `enqueue_embed`,
+///   and enrichment is asked as for any content edit (`patch_object_core`'s pair). A
+///   draft memo's held title and tags are released by this too: the user's text is final.
+/// - v0.31.31 (the user's 1b): `title_summary` runs again, so the AI title and summary
+///   describe the corrected words; and the timings are cleared (ADR-0054).
+pub(crate) fn set_memo_transcript_core(
+    conn: &Connection,
+    id: &str,
+    text: &str,
+    now: i64,
+) -> Result<TesseractObject, String> {
+    let row: Option<(String, Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT type, content, deleted_at FROM objects WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, stored, deleted_at)) = row else {
+        return Err("this memo no longer exists".to_string());
+    };
+    if kind != "voice_memo" {
+        return Err("only a voice memo's transcript can be edited here".to_string());
+    }
+    if deleted_at.is_some() {
+        return Err("this memo is in the Trash".to_string());
+    }
+    let paragraphs: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if paragraphs.is_empty() {
+        return Err("a transcript can't be empty".to_string());
+    }
+    let unchanged = stored.as_deref().map(crate::jobs::doc_paragraphs).unwrap_or_default() == paragraphs;
+    if unchanged {
+        return fetch_one(conn, id);
+    }
+    // v0.31.31 (ADR-0054): an edit clears the timings — no line can be trusted to match
+    // the audio after it.
+    conn.execute(
+        "UPDATE objects SET content = ?1, content_format = 'tiptap', transcript_by = 'user', \
+           transcript_segments = NULL, modified_at = MAX(?2, modified_at + 1) \
+         WHERE id = ?3",
+        params![crate::jobs::wrap_paragraphs(&paragraphs), now, id],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM sync_jobs WHERE object_id = ?1 AND job_type IN ('transcribe', 'segment_memo') \
+         AND status = 'pending'",
+        [id],
+    )
+    .map_err(|e| e.to_string())?;
+    crate::jobs::enqueue_embed(conn, id).map_err(|e| e.to_string())?;
+    crate::jobs::enqueue_enrichment(conn, id).map_err(|e| e.to_string())?;
+    // v0.31.31 (1b, the user's decision): the AI title and summary are made again from
+    // the edited words, even when the desktop already wrote them (`enqueue_enrichment`
+    // alone wouldn't). `title` is never touched (`apply_title_summary` writes `ai_*`).
+    crate::jobs::insert_job(conn, id, "title_summary").map_err(|e| e.to_string())?;
+    fetch_one(conn, id)
+}
+
+#[tauri::command]
+pub fn set_memo_transcript(state: State<AppState>, id: String, text: String) -> Result<TesseractObject, String> {
+    with_conn!(state, c => { set_memo_transcript_core(c, &id, &text, now_ms()) })
+}
+
 /// v0.15 Part A2: batched `object_ext_contact` lookup, keyed by object id. Only
 /// called with `type = 'contact'` ids.
 pub(crate) fn ext_contacts_for_objects(
@@ -697,14 +783,34 @@ pub(crate) fn upsert_object_core(
     const KEEP_TRANSCRIPT: &str = "((objects.transcript_by = 'desktop' \
            AND COALESCE(excluded.transcript_by, 'mobile_draft') IN ('mobile_draft', 'desktop_pending')) \
          OR (objects.transcript_by = 'user' AND COALESCE(excluded.transcript_by, '') <> 'user'))";
+    // v0.31.31 (ADR-0054): the segments go with the content they time. Kept wherever the
+    // content is kept; cleared by a `'user'` push (an edit has no timings); set from the
+    // push when it carried the field (`null` clears); otherwise left as they were (an
+    // older phone never sends them).
+    let segments_sent = input.transcript_segments.is_some();
+    let segments_json = match &input.transcript_segments {
+        Some(Some(segs)) => crate::jobs::segments_json(segs)?,
+        _ => None,
+    };
+    // v0.31.31: what the push replaces, to tell an applied phone edit (1b below).
+    let prior_content: Option<String> = conn
+        .query_row("SELECT content FROM objects WHERE id = ?1", [&input.id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
     let sql = format!(
         "INSERT INTO objects (id, type, title, content, source, created_at, modified_at, \
          canvas_id, canvas_x, canvas_y, ai_title, ai_summary, ai_enriched_by, content_format, duration_ms, \
-         transcript_by) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+         transcript_by, transcript_segments) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+                 CASE WHEN ?16 IS 'user' THEN NULL ELSE ?17 END) \
          ON CONFLICT(id) DO UPDATE SET \
          type = excluded.type, title = excluded.title, \
          content = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.content ELSE excluded.content END, \
+         transcript_segments = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_segments \
+                                    WHEN excluded.transcript_by IS 'user' THEN NULL \
+                                    WHEN ?18 THEN excluded.transcript_segments \
+                                    ELSE objects.transcript_segments END, \
          transcript_by = CASE WHEN {KEEP_TRANSCRIPT} THEN objects.transcript_by \
                               ELSE COALESCE(excluded.transcript_by, objects.transcript_by) END, \
          source = excluded.source, modified_at = excluded.modified_at, \
@@ -739,9 +845,33 @@ pub(crate) fn upsert_object_core(
             content_format,
             input.duration_ms,
             input.transcript_by,
+            segments_json,
+            segments_sent,
         ],
     )
     .map_err(|e| e.to_string())?;
+    // v0.31.31 (1b): a transcript the user edited on the phone, applied here, is
+    // re-titled and re-summarised like a desktop edit (`set_memo_transcript_core`), so the
+    // AI title and summary describe the corrected words. Only when the push changed the
+    // stored words: a rename of an edited memo re-sends `'user'` with the same content.
+    if input.transcript_by.as_deref() == Some("user") {
+        let (by, content): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT transcript_by, content FROM objects WHERE id = ?1",
+                [&input.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        if by.as_deref() == Some("user") && content != prior_content && content == input.content {
+            crate::jobs::insert_job(conn, &input.id, "title_summary").map_err(|e| e.to_string())?;
+            // As on a desktop edit: a pending desktop transcribe could only be thrown away.
+            conn.execute(
+                "DELETE FROM sync_jobs WHERE object_id = ?1 AND job_type = 'transcribe' AND status = 'pending'",
+                [&input.id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     // v0.31.10 (ADR-0049): a draft memo's title, tags and embedding wait for the
     // desktop's own transcript; the `transcribe` job enqueues them when it ends, on
     // success or failure. Decided on the row as stored, so a draft push the guard above
@@ -2022,6 +2152,198 @@ mod tests {
         let after = upsert_object_core(&v.conn, &renamed).unwrap();
         assert_eq!(after.title.as_deref(), Some("Voice memo (0:07)"));
         assert_eq!(after.transcript_by.as_deref(), Some("desktop_pending"));
+    }
+
+    // --- v0.31.31: the user edits a memo's transcript (v0.18 D4's own save path) ---
+
+    fn content_text_of(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row("SELECT content_text FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// The edit is the user's: one paragraph per line, `'user'`, a newer `modified_at`,
+    /// search text refreshed at once, and the memo's title untouched (the bug that kept
+    /// the transcript read-only in v0.18). A pending desktop transcribe is dropped.
+    #[test]
+    fn v0_31_31_an_edited_transcript_is_the_users_and_keeps_the_title() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        let mut push = memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"));
+        push.title = Some("Fern reminder".to_string());
+        upsert_object_core(&v.conn, &push).unwrap();
+        upload_audio(&v, &id);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1);
+
+        let edited =
+            set_memo_transcript_core(&v.conn, &id, "Queue growth test.\n\n  Water the fern.  \n", 50).unwrap();
+        assert_eq!(
+            edited.content.as_deref(),
+            Some(crate::jobs::wrap_paragraphs(&["Queue growth test.", "Water the fern."]).as_str())
+        );
+        assert_eq!(edited.transcript_by.as_deref(), Some("user"));
+        assert_eq!(edited.title.as_deref(), Some("Fern reminder"), "the title is never touched");
+        assert_eq!(edited.modified_at, 101, "newer than the phone's push even with a clock behind it");
+        assert!(content_text_of(&v.conn, &id).unwrap_or_default().contains("Water the fern."));
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0, "a transcribe could only be thrown away now");
+        assert_eq!(jobs_of(&v.conn, &id, "embed_text"), 1, "the held embedding is released");
+    }
+
+    /// v0.31.31 (1b): an edit re-makes the AI title and summary even when the desktop
+    /// already wrote them, and clears the timings (ADR-0054).
+    #[test]
+    fn v0_31_31_a_desktop_edit_retitles_and_clears_the_timings() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "Water the firm.", None)).unwrap();
+        v.conn
+            .execute(
+                "UPDATE objects SET ai_title = 'Firm watering', ai_enriched_by = 'desktop', \
+                   transcript_segments = '[{\"startMs\":0,\"endMs\":900,\"text\":\"Water the firm.\"}]' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        v.conn.execute("DELETE FROM sync_jobs WHERE object_id = ?1", [&id]).unwrap();
+        let edited = set_memo_transcript_core(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1, "titled again from the corrected words");
+        assert_eq!(edited.transcript_segments, None, "an edit has no timings");
+        assert_eq!(edited.title.as_deref(), Some("Voice memo (0:05)"), "the title stays");
+    }
+
+    fn timed(words: &str) -> Option<Option<Vec<crate::models::TranscriptSegment>>> {
+        Some(Some(vec![crate::models::TranscriptSegment { start_ms: 0, end_ms: 900, text: words.to_string() }]))
+    }
+
+    /// v0.31.31 (ADR-0054): segments travel with the transcript they time — set by a push
+    /// that sends them, kept by one that doesn't, cleared by `null` or by a `'user'` push,
+    /// and kept with the desktop's transcript when a draft push is refused.
+    #[test]
+    fn v0_31_31_a_push_carries_segments_with_its_transcript() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        let segs = |o: &TesseractObject| o.transcript_segments.clone().map(|s| s.len());
+        let first = IncomingObject { transcript_segments: timed("Water the fern."), ..memo_push(&id, 100, "Water the fern.", None) };
+        assert_eq!(segs(&upsert_object_core(&v.conn, &first).unwrap()), Some(1));
+        let rename = memo_push(&id, 200, "Water the fern.", None);
+        assert_eq!(segs(&upsert_object_core(&v.conn, &rename).unwrap()), Some(1), "an older phone sends none: kept");
+        let cleared = IncomingObject { transcript_segments: Some(None), ..memo_push(&id, 300, "Water the fern.", None) };
+        assert_eq!(segs(&upsert_object_core(&v.conn, &cleared).unwrap()), None, "null clears");
+
+        let draft_id = uuid::Uuid::now_v7().to_string();
+        let draft = IncomingObject { transcript_segments: timed("draft"), ..memo_push(&draft_id, 100, "draft", Some("mobile_draft")) };
+        upsert_object_core(&v.conn, &draft).unwrap();
+        crate::jobs::write_desktop_transcript_timed(
+            &v.conn,
+            &draft_id,
+            "Water the fern.",
+            &[crate::models::TranscriptSegment { start_ms: 0, end_ms: 1200, text: "Water the fern.".into() }],
+            now_ms(),
+        )
+        .unwrap();
+        let late = IncomingObject {
+            transcript_segments: timed("draft"),
+            ..memo_push(&draft_id, now_ms() + 60_000, "draft", Some("mobile_draft"))
+        };
+        let kept = upsert_object_core(&v.conn, &late).unwrap();
+        assert_eq!(kept.transcript_segments.unwrap()[0].end_ms, 1200, "the desktop's timings stay with its words");
+
+        let user = IncomingObject { transcript_segments: timed("x"), ..memo_push(&draft_id, now_ms() + 120_000, "Edited.", Some("user")) };
+        let after = upsert_object_core(&v.conn, &user).unwrap();
+        assert_eq!(after.transcript_by.as_deref(), Some("user"), "a phone edit replaces a desktop transcript");
+        assert_eq!(after.transcript_segments, None, "and has no timings");
+    }
+
+    /// v0.31.31 (1a, 1b): a transcript the user edited on the phone is applied, re-titled
+    /// once and its pending transcribe dropped; a later rename that re-sends the same
+    /// words asks for nothing.
+    #[test]
+    fn v0_31_31_a_phone_edit_is_applied_and_retitled_once() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"))).unwrap();
+        upload_audio(&v, &id);
+        v.conn.execute("UPDATE objects SET ai_title = 'Going', ai_enriched_by = 'desktop' WHERE id = ?1", [&id]).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 1);
+
+        let edit = memo_push(&id, 200, "Water the fern.", Some("user"));
+        let after = upsert_object_core(&v.conn, &edit).unwrap();
+        assert_eq!(after.content.as_deref(), Some(crate::jobs::wrap_plain_text("Water the fern.").as_str()));
+        assert_eq!(after.title.as_deref(), Some("Voice memo (0:05)"), "the push's own title, not one made from the words");
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 1);
+        assert_eq!(jobs_of(&v.conn, &id, "transcribe"), 0);
+
+        v.conn.execute("UPDATE sync_jobs SET status = 'done' WHERE object_id = ?1", [&id]).unwrap();
+        let rename = IncomingObject { title: Some("Fern".into()), ..memo_push(&id, 300, "Water the fern.", Some("user")) };
+        upsert_object_core(&v.conn, &rename).unwrap();
+        assert_eq!(jobs_of(&v.conn, &id, "title_summary"), 0, "same words: nothing to re-title");
+    }
+
+    /// ADR-0049: nothing automatic overwrites a user transcript — not the desktop's own
+    /// transcribe job, not a draft push, not a push from an older build, whatever their
+    /// `modifiedAt`.
+    #[test]
+    fn v0_31_31_nothing_automatic_overwrites_an_edited_transcript() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "I'm going to go.", Some("mobile_draft"))).unwrap();
+        let edited = set_memo_transcript_core(&v.conn, &id, "Water the fern.", now_ms()).unwrap();
+
+        crate::jobs::write_desktop_transcript(&v.conn, &id, "Water the firm.", now_ms() + 1).unwrap();
+        let after = fetch_one(&v.conn, &id).unwrap();
+        assert_eq!(after.content, edited.content, "the desktop's transcript job writes nothing");
+        assert_eq!(after.transcript_by.as_deref(), Some("user"));
+
+        for by in [Some("mobile_draft"), Some("desktop_pending"), None] {
+            let push = memo_push(&id, after.modified_at + 60_000, "I'm going to go.", by);
+            let after = upsert_object_core(&v.conn, &push).unwrap();
+            assert_eq!(after.content, edited.content, "a {by:?} push keeps the user's words");
+            assert_eq!(after.transcript_by.as_deref(), Some("user"));
+        }
+    }
+
+    /// Saving the words already stored writes nothing: the machine's transcript must not
+    /// become the user's, and the memo isn't re-dated.
+    #[test]
+    fn v0_31_31_saving_the_same_words_writes_nothing() {
+        let v = TestVault::new();
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "Water the fern.", None)).unwrap();
+        let same = set_memo_transcript_core(&v.conn, &id, "  Water the fern.\n\n", now_ms()).unwrap();
+        assert_eq!(same.transcript_by, None);
+        assert_eq!(same.modified_at, 100);
+        assert_eq!(same.content.as_deref(), Some(crate::jobs::wrap_plain_text("Water the fern.").as_str()));
+    }
+
+    /// Only a live voice memo takes an edit, and never an empty one.
+    #[test]
+    fn v0_31_31_only_a_live_memo_takes_a_non_empty_edit() {
+        let v = TestVault::new();
+        let note = make_object(&v.conn, "note", "plain");
+        assert!(set_memo_transcript_core(&v.conn, &note, "words", now_ms()).is_err());
+        assert!(set_memo_transcript_core(&v.conn, "no-such-id", "words", now_ms()).is_err());
+
+        let id = uuid::Uuid::now_v7().to_string();
+        upsert_object_core(&v.conn, &memo_push(&id, 100, "Water the fern.", None)).unwrap();
+        assert!(set_memo_transcript_core(&v.conn, &id, " \n\n  ", now_ms()).is_err());
+        assert_eq!(fetch_one(&v.conn, &id).unwrap().transcript_by, None, "a refused edit writes nothing");
+
+        delete_object_core(&v.conn, &id).unwrap();
+        assert!(set_memo_transcript_core(&v.conn, &id, "words", now_ms()).is_err());
+    }
+
+    /// One paragraph is byte-for-byte `wrap_plain_text`'s document, and `doc_paragraphs`
+    /// reads back what `wrap_paragraphs` wrote (marks split into several text nodes
+    /// read as one run of words; empty blocks are dropped).
+    #[test]
+    fn v0_31_31_paragraph_docs_match_the_plain_text_shape() {
+        use crate::jobs::{doc_paragraphs, wrap_paragraphs, wrap_plain_text};
+        assert_eq!(wrap_paragraphs(&["Water the fern."]), wrap_plain_text("Water the fern."));
+        assert_eq!(wrap_paragraphs(&["", "  "]), wrap_plain_text(""));
+        let two = wrap_paragraphs(&[" One. ", "", "Two."]);
+        assert_eq!(doc_paragraphs(&two), vec!["One.", "Two."]);
+        let marked = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+            {"type":"text","text":"Water the "},{"type":"text","marks":[{"type":"bold"}],"text":"fern"},
+            {"type":"text","text":"."}]},{"type":"paragraph","content":[]}]}"#;
+        assert_eq!(doc_paragraphs(marked), vec!["Water the fern."]);
+        assert_eq!(doc_paragraphs("not json"), vec!["not json"]);
     }
 
     #[test]

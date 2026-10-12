@@ -25,6 +25,23 @@ export type ContentFormat = 'tiptap' | 'markdown';
  *  transcribe; the desktop transcribes it once its audio arrives. */
 export type TranscriptBy = 'mobile_draft' | 'desktop' | 'user' | 'desktop_pending';
 
+/** v0.31.31 (ADR-0054): one Whisper segment of a voice memo's transcript — about a
+ *  sentence, with where it starts and ends in the recording. Stored as JSON in
+ *  `objects.transcript_segments` on both apps; their texts, in order, are the
+ *  transcript's text. */
+export interface TranscriptSegment {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+/** v0.31.31: a word the keyword half of a search matched. `prefix` is the FTS5 prefix
+ *  rule (`"meet"*` also finds "meeting"); otherwise the word must match whole. */
+export interface MatchTerm {
+  text: string;
+  prefix: boolean;
+}
+
 /** v0.31.11 (ADR-0050): who transcribes a memo recorded on the phone. Stored in the
  *  desktop's `config.json` (`transcriptionMode`), served on `/health`, mirrored on the
  *  phone. An unknown or missing value reads as `'both'`. */
@@ -73,7 +90,13 @@ export interface TesseractObject {
   // is final: a transcript from before v0.31.10, the phone's full window, or none.
   // v0.31.11 (ADR-0050): 'desktop_pending' is a memo the phone left for the desktop.
   // Optional so a row from an older desktop, which never sends it, still parses.
+  // v0.31.31: 'user' is written by an edit on either app.
   transcriptBy?: TranscriptBy | null;
+  // v0.31.31 (ADR-0054): the transcript's Whisper segments, from whichever device made
+  // the transcript (or the desktop's timing job for an older memo). null when there are
+  // none: an edited transcript, a memo from before v0.31.31, any other Object Type.
+  // Optional so a row from an older desktop still parses.
+  transcriptSegments?: TranscriptSegment[] | null;
   // v0.15 Part A2: present only on `GET /objects` sync-pull payloads
   // (`list_since_core`'s enriched response) — absent (not present as a key at all,
   // `serde`'s `skip_serializing_if`) on every other TesseractObject-returning
@@ -326,6 +349,10 @@ export interface FilterSpec {
 export interface SearchResults {
   results: TesseractObject[];
   vectorUsed: boolean; // false = keyword-only mode (embedding slot not installed)
+  /** v0.31.31: for each result the keyword half found, the words it matched (by id).
+   *  A result found only by meaning or by a tag has no entry. Optional so an older
+   *  desktop's answer still parses. */
+  keywordMatches?: Record<string, MatchTerm[]>;
 }
 
 // v0.13: emitted as the "obsidian-import-progress" Tauri event, throttled ~250ms.

@@ -1,11 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Copy, PanelRight } from "lucide-react";
+import { ArrowLeft, Copy, PanelRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatDuration } from "@tesseract/shared";
-import { useAttachments, useObject } from "../lib/queries";
+import {
+  activeLineIndex,
+  canSaveTranscript,
+  formatDuration,
+  markTerms,
+  transcriptDraft,
+  transcriptLines,
+  type MatchTerm,
+} from "@tesseract/shared";
+import { useAttachments, useObject, useSetMemoTranscript } from "../lib/queries";
 import { contentBlocks } from "../lib/tiptap";
-import AudioPlayer from "../components/AudioPlayer";
+import { cn, nativeControl } from "../lib/utils";
+import AudioPlayer, { type AudioPlayerHandle } from "../components/AudioPlayer";
 import TypeIcon from "../components/TypeIcon";
 import { AnimatedInspector } from "../components/Inspector";
 
@@ -20,29 +29,61 @@ import { AnimatedInspector } from "../components/Inspector";
  * that was blank. Double-clicking a memo card fell through to `openPath`, handing
  * the file to the OS default player and leaving the app entirely.
  *
- * Deliberately read-only. The transcript is model output, so editing it is a real
- * want — but `content` is also what the embedding/FTS index is built from and what
- * the desktop enrichment pass reads, and NoteEditor's autosave would additionally
- * run `deriveTitle` over it (a memo's `source` is `capture_stream`, not `import`)
- * and overwrite the memo's title with its first transcript line 600ms after
- * opening. Making it editable is a phase, not a prop — see ROADMAP § v0.18.
+ * v0.18 kept it read-only: NoteEditor's autosave runs `deriveTitle` over any Object
+ * whose `source` isn't `import` (a memo's is `capture_stream`) and would overwrite the
+ * memo's title with its first transcript line 600ms after opening.
+ *
+ * v0.31.31: editable, through its own save path and never the note editor. Edit turns
+ * the transcript into a plain text box (a blank line between paragraphs), Save sends it
+ * to `set_memo_transcript`, which writes `content` only — the title is never touched —
+ * and marks the transcript the user's (`transcriptBy: 'user'`). Nothing automatic
+ * replaces that afterwards: not the desktop's own transcription, not a phone push
+ * (ADR-0049). Save stays off until the words would really change. The AI title and
+ * summary are made again from the edit, and its timings are cleared.
+ *
+ * v0.31.31 also: a memo with timings (ADR-0054) shows one line per Whisper segment — a
+ * click plays from its start, the line playing is lit — and a memo opened from Search's
+ * results marks the words its keyword half matched (`highlight`), scrolled into view.
  */
 export default function MemoView({
   memoId,
   onBack,
   onOpenInsights,
+  highlight,
 }: {
   memoId: string;
   onBack: () => void;
   onOpenInsights?: (id: string) => void;
+  /** v0.31.31: opened from Search's results, the words its keyword half matched here.
+   *  Absent from every other surface, and for a result found only by meaning or a tag. */
+  highlight?: MatchTerm[];
 }) {
   const objectQ = useObject(memoId);
   const attachmentsQ = useAttachments(memoId);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorId, setInspectorId] = useState<string>(memoId);
+  // v0.31.31: the edit in progress, or null while the transcript is only shown.
+  const [draft, setDraft] = useState<string | null>(null);
+  const saveTranscript = useSetMemoTranscript();
+  // v0.31.31 (ADR-0054): the player a tapped line drives, and where it is.
+  const player = useRef<AudioPlayerHandle>(null);
+  const [positionMs, setPositionMs] = useState(0);
+  // No line is lit until something has played or a line was clicked.
+  const [heard, setHeard] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const scrolledToMark = useRef(false);
 
   const memo = objectQ.data;
   const audio = (attachmentsQ.data ?? []).find((a) => a.mimeType?.startsWith("audio/"));
+
+  // v0.31.31: opened from Search, bring the first marked word into view once.
+  useEffect(() => {
+    if (scrolledToMark.current || !highlight?.length || !memo) return;
+    const first = transcriptRef.current?.querySelector("mark");
+    if (!first) return;
+    scrolledToMark.current = true;
+    first.scrollIntoView({ block: "center" });
+  }, [memo, highlight, attachmentsQ.data]);
 
   if (!memo) {
     return (
@@ -71,12 +112,29 @@ export default function MemoView({
   const duration = formatDuration(memo.durationMs);
   const paragraphs = contentBlocks(memo.content, memo.contentFormat);
   const transcript = paragraphs.join("\n\n");
+  // v0.31.31: lines to tap only with audio to play and segments that are these words.
+  const lines = audio ? transcriptLines(paragraphs, memo.transcriptSegments) : null;
+  const playing = lines && heard ? activeLineIndex(lines, positionMs) : -1;
 
   const copyTranscript = () => {
     navigator.clipboard
       .writeText(transcript)
       .then(() => toast("Transcript copied"))
       .catch((e) => toast.error(`Couldn't copy: ${e}`));
+  };
+
+  const editing = draft !== null;
+  const saveable = editing && canSaveTranscript(paragraphs, draft) && !saveTranscript.isPending;
+  const saveEdit = async () => {
+    if (draft === null || !saveable) return;
+    try {
+      await saveTranscript.mutateAsync({ id: memo.id, text: draft });
+      setDraft(null);
+      toast("Transcript saved");
+    } catch (e) {
+      // The edit stays in the box, so nothing typed is lost to a failed save.
+      toast.error(`Couldn't save the transcript: ${String(e)}`);
+    }
   };
 
   return (
@@ -145,7 +203,15 @@ export default function MemoView({
               }}
             >
               {audio ? (
-                <AudioPlayer filePath={audio.filePath} fallbackMs={memo.durationMs} />
+                <AudioPlayer
+                  filePath={audio.filePath}
+                  fallbackMs={memo.durationMs}
+                  handle={player}
+                  onPosition={(ms) => {
+                    setPositionMs(ms);
+                    setHeard(true);
+                  }}
+                />
               ) : (
                 <div style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
                   {attachmentsQ.isLoading
@@ -178,18 +244,91 @@ export default function MemoView({
                   marginBottom: 6,
                 }}
               >
-                <span className="section-label">Transcript</span>
-                {transcript && (
-                  <Button variant="ghost" size="sm" onClick={copyTranscript} title="Copy transcript">
-                    <Copy /> Copy
-                  </Button>
+                <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                  <span className="section-label">Transcript</span>
+                  {memo.transcriptBy === "user" && (
+                    <span
+                      className="text-[11px] text-muted-foreground"
+                      title="Your edit. Transcribing again on either device won't replace it."
+                    >
+                      Edited
+                    </span>
+                  )}
+                </span>
+                {editing ? (
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDraft(null)}
+                      disabled={saveTranscript.isPending}
+                    >
+                      Cancel
+                    </Button>
+                    <Button size="sm" onClick={() => void saveEdit()} disabled={!saveable}>
+                      {saveTranscript.isPending ? "Saving…" : "Save"}
+                    </Button>
+                  </span>
+                ) : (
+                  transcript && (
+                    <span style={{ display: "flex", gap: 6 }}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setDraft(transcriptDraft(paragraphs))}
+                        title="Correct the transcript. The memo's title stays as it is."
+                      >
+                        <Pencil /> Edit
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={copyTranscript} title="Copy transcript">
+                        <Copy /> Copy
+                      </Button>
+                    </span>
+                  )
                 )}
               </div>
-              {paragraphs.length > 0 ? (
-                <div style={{ fontSize: 14, lineHeight: 1.7 }}>
+              {editing ? (
+                <textarea
+                  aria-label="Transcript"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !saveTranscript.isPending) setDraft(null);
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void saveEdit();
+                  }}
+                  autoFocus
+                  rows={8}
+                  className={cn(
+                    nativeControl,
+                    "field-sizing-content min-h-40 w-full resize-y px-3 py-2 font-sans",
+                    "text-[14px] leading-relaxed",
+                  )}
+                />
+              ) : lines ? (
+                // v0.31.31 (ADR-0054): one line per Whisper segment; a click plays from
+                // there, and the line being played is lit.
+                <div ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7 }} data-testid="memo-lines">
+                  {lines.map((l, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => player.current?.playFrom(l.startMs)}
+                      title={`Play from ${formatDuration(l.startMs) ?? "0:00"}`}
+                      aria-current={i === playing ? "true" : undefined}
+                      className={cn(
+                        "block w-full cursor-pointer rounded-md px-2 py-0.5 text-left",
+                        i === playing ? "bg-accent-subtle" : "hover:bg-secondary",
+                      )}
+                    >
+                      <Marked text={l.text} terms={highlight} />
+                    </button>
+                  ))}
+                </div>
+              ) : paragraphs.length > 0 ? (
+                <div ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7 }}>
                   {paragraphs.map((p, i) => (
                     <p key={i} style={{ margin: "0 0 12px" }}>
-                      {p}
+                      <Marked text={p} terms={highlight} />
                     </p>
                   ))}
                 </div>
@@ -214,5 +353,23 @@ export default function MemoView({
         onOpenInsights={onOpenInsights}
       />
     </div>
+  );
+}
+
+/** v0.31.31: text with a search's matched words in `<mark>` (`markTerms`). */
+function Marked({ text, terms }: { text: string; terms?: MatchTerm[] }) {
+  if (!terms?.length) return <>{text}</>;
+  return (
+    <>
+      {markTerms(text, terms).map((p, i) =>
+        p.mark ? (
+          <mark key={i} className="rounded-sm bg-primary/30 text-foreground">
+            {p.text}
+          </mark>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
   );
 }

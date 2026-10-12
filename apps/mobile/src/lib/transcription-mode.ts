@@ -12,7 +12,13 @@
 // Pure, no native imports, so jest can reach it. The AsyncStorage half and the React
 // hook are `transcription-mode-store.ts`; the network half is `api/client.ts`.
 
-import { TRANSCRIPTION_MODES, type ObjectType, type TranscriptBy, type TranscriptionMode } from '@tesseract/shared';
+import {
+  TRANSCRIPTION_MODES,
+  type ObjectType,
+  type TranscriptBy,
+  type TranscriptionMode,
+  type TranscriptSegment,
+} from '@tesseract/shared';
 
 import { isDraftWindow } from '../ai/whisperWindow';
 
@@ -212,16 +218,32 @@ export function shouldDiscardWav(plan: CaptureTranscription, wavPath: string, au
 
 /**
  * The `transcriptBy` a push carries, as a fragment of `IncomingObject` (`api/sync.ts`'s
- * allowlist). Only the two marks the desktop acts on are sent: a draft to re-transcribe
- * and a memo waiting for the desktop. A final transcript omits the field.
+ * allowlist). Only the marks the desktop acts on are sent: a draft to re-transcribe, a
+ * memo waiting for the desktop, and (v0.31.31) a transcript the user edited, which the
+ * desktop takes over its own and re-titles. A final transcript omits the field.
  */
 export function pushedTranscriptBy(
   type: ObjectType,
   transcriptBy: TranscriptBy | null | undefined,
-): { transcriptBy?: 'mobile_draft' | 'desktop_pending' } {
+): { transcriptBy?: 'mobile_draft' | 'desktop_pending' | 'user' } {
   if (type !== 'voice_memo') return {};
-  if (transcriptBy === 'mobile_draft' || transcriptBy === 'desktop_pending') return { transcriptBy };
+  if (transcriptBy === 'mobile_draft' || transcriptBy === 'desktop_pending' || transcriptBy === 'user') {
+    return { transcriptBy };
+  }
   return {};
+}
+
+/**
+ * v0.31.31 (ADR-0054): the segments a push carries — a memo's, only when it has some.
+ * Never `null`: a phone that hasn't pulled the desktop's timings yet must not clear them;
+ * an edit clears them on the desktop by its `'user'` mark instead.
+ */
+export function pushedTranscriptSegments(
+  type: ObjectType,
+  segments: readonly TranscriptSegment[] | null | undefined,
+): { transcriptSegments?: TranscriptSegment[] } {
+  if (type !== 'voice_memo' || !segments || segments.length === 0) return {};
+  return { transcriptSegments: [...segments] };
 }
 
 /**
@@ -229,11 +251,18 @@ export function pushedTranscriptBy(
  * `'desktop'` or `'user'` transcript over a draft or a waiting memo and returns the row
  * it kept; the phone then takes that row, because the pull's cursor may already be past
  * it (`api/sync.ts`, step 3b).
+ *
+ * v0.31.31: and a **`'user'`** transcript whatever the push carried — an unmarked one
+ * too. The desktop keeps a user's edit against every push (ADR-0049), but a final phone
+ * transcript is pushed unmarked and with the memo's capture-time `modifiedAt`, older
+ * than the edit, so the desktop changes nothing, no later pull brings the edit back,
+ * and without this the phone would show its own words over the user's for good.
  */
 export function desktopKeptItsTranscript(
   sent: TranscriptBy | null | undefined,
   stored: TranscriptBy | null | undefined,
 ): boolean {
+  if (stored === 'user') return sent !== 'user';
   return sent != null && stored != null && stored !== sent;
 }
 
