@@ -27,7 +27,9 @@ const JOB_LABEL: Record<string, string> = {
   purge_trash: "Trash purge",
   fetch_link_preview: "Link previews",
   transcribe: "Voice transcripts",
-  segment_memo: "Memo timings", // v0.31.31 (ADR-0054): one job per older memo, from Settings
+  // v0.31.31 (ADR-0054): one job per older memo, from Settings; v0.31.33: and one after
+  // each desktop transcript, for its timings.
+  segment_memo: "Memo timings",
 };
 
 export function jobLabel(jobType: string): string {

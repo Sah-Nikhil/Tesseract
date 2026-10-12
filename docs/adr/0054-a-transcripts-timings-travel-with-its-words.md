@@ -67,3 +67,42 @@ either, and memos from before this phase have no timings at all.
 - A memo whose re-run hears less than 90% of the same words keeps no timings. A memo with no audio
   on the desktop, or an edited one, has none, honestly.
 - The desktop needs migration 0023 after v0.31.30's 0022: merge `v0.31.30-phone-tag-browse` first.
+
+## Amendment, 2026-10-12: the desktop's timings come from a second pass (v0.31.33)
+
+**What changed.** The desktop's transcript request is back to exactly what it was before
+v0.31.31: `response_format=json`, temperature 0, no `no_timestamps` field, so the server's `-nt`
+spawn flag holds (`ai::transcribe::inference_fields(false)`, with a test). The transcript arrives
+without timings: new desktop words set `transcript_segments` to NULL (the old ones timed other
+words) and same words keep theirs. After a successful desktop transcription,
+`jobs::finish_transcribe_job` queues **one `segment_memo` job** for that memo
+(`memo_timings::enqueue_after_transcript`), the same job the Settings run uses: Whisper re-runs
+with timestamps on for the timings only, aligned onto the stored words, kept only at 90% or more,
+otherwise a skip with its reason. The bullet "the desktop from `verbose_json` … the transcript's
+text is then the segments joined" above no longer holds; the phone's side is unchanged (it still
+writes its own segments with its transcript).
+
+**Why.** Measured on the test desktop on 2026-10-12: with timestamps on for the transcript, the
+28:30 memo came back at 14,938 characters against 10,460 before, the extra being junk quoted
+fragments, and the Settings timing run then skipped that memo at 63% of words in common. The
+`-mc 0` quality `whisper_args` documents was measured with timestamps off, so v0.31.31 had
+silently traded transcript quality for timings, the wrong way round. A second pass costs Whisper
+time; it never costs words.
+
+**How the automatic jobs behave.**
+- They are marked `sync_jobs.auto = 1` (desktop migration 0024) and are **no run's**: the Settings
+  bar neither shows one as a run nor counts it, and Cancel leaves them, since such a job is that
+  memo's only way to its timings. A run started while one waits adopts it (`auto = 0`, the run's
+  `created_at`), so the run counts every memo its preview counted.
+- At most one waits per memo (`idx_sync_jobs_dedup`), none for a `'user'` transcript or a memo
+  that kept its timings (`ELIGIBLE_FROM_WHERE`), none after a failed transcription.
+- The timing phase now runs after titles and captions (phase 5b, before re-tags), so the second
+  pass never holds a new memo's title back; it costs a reload of the audio slot when jobs wait.
+  Like re-tags it is skipped by a Sync's drain and stops at the next job once a Sync starts, and a
+  Sync waits for it to yield (`wait_for_retag_to_yield`).
+- "Never started automatically" above now means the Settings run only.
+
+**Consequences.** A desktop transcript's lines become tappable a drain or two after its words
+arrive, not with them. A memo whose second pass hears under 90% of the same words keeps no
+timings, as an older memo would; the 28:30 memo's 63% says long memos may often land there. That
+is the honest result, not a regression of the transcript.

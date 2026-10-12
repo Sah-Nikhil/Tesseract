@@ -1,17 +1,23 @@
-//! v0.31.31 (ADR-0054): timings for memos transcribed before v0.31.31.
+//! v0.31.31 (ADR-0054): a memo's timings, from a second Whisper pass.
 //!
-//! A memo transcribed from v0.31.31 on gets its Whisper segments with its transcript, on
-//! whichever device made it. Older memos have none, so their lines can't be tapped. The
-//! user can start a run from Settings → AI models: one `segment_memo` job per eligible
-//! memo, drained in the background like a re-tag run (`sync/retag.rs`: a run is its jobs'
-//! shared `created_at`, it survives a restart, Cancel deletes what is waiting).
+//! The phone writes its Whisper segments with its transcript. Older memos have none, so
+//! their lines can't be tapped. The user can start a run from Settings → AI models: one
+//! `segment_memo` job per eligible memo, drained in the background like a re-tag run
+//! (`sync/retag.rs`: a run is its jobs' shared `created_at`, it survives a restart,
+//! Cancel deletes what is waiting).
+//!
+//! v0.31.33 (ADR-0054, amended 2026-10-12): the desktop's own transcripts come the same
+//! way. Its transcript request has timestamps off again (they changed the words), so a
+//! successful desktop transcription queues one `segment_memo` job for the memo
+//! (`enqueue_after_transcript`, from `jobs::finish_transcribe_job`). Such a job is
+//! marked `sync_jobs.auto = 1` and is **not part of a run**: the Settings bar doesn't
+//! count it and Cancel leaves it. A run started while one waits adopts it (`enqueue`).
 //!
 //! A job runs Whisper on the memo's stored audio **only for the timings**. The stored
 //! transcript never changes: the re-run's words are aligned onto the stored words
 //! (`align`), and the timings are kept only when the two agree on at least
 //! `MIN_SIMILARITY` of their words. Otherwise the job is done with a reason
 //! (`last_error` on a `done` row, counted as "skipped") and the memo keeps no timings.
-//! Never started automatically.
 
 use crate::commands::objects::{next_watermark, now_ms};
 use crate::jobs::{mark, LIVE_JOB_SQL};
@@ -87,11 +93,12 @@ pub(crate) fn preview_core(conn: &Connection) -> Result<TimingsPreview, String> 
     Ok(TimingsPreview { memos, audio_seconds, estimated_seconds })
 }
 
-/// The start of the run with jobs still waiting, if any (the oldest live waiting job).
+/// The start of the run with jobs still waiting, if any (the oldest live waiting job the
+/// user queued; a job queued after a desktop transcript, `auto = 1`, is no run's).
 pub(crate) fn current_run_start(conn: &Connection) -> Result<Option<i64>, String> {
     conn.query_row(
         &format!(
-            "SELECT MIN(created_at) FROM sync_jobs WHERE job_type = '{TIMING_JOB}' \
+            "SELECT MIN(created_at) FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND auto = 0 \
              AND status IN ('pending', 'running') AND {LIVE_JOB_SQL}"
         ),
         [],
@@ -101,13 +108,15 @@ pub(crate) fn current_run_start(conn: &Connection) -> Result<Option<i64>, String
 }
 
 /// Queue one job per id, all stamped with the current run's start (or `now`). A memo
-/// that already has a job waiting keeps it (`idx_sync_jobs_dedup`).
+/// that already has a job waiting keeps it (`idx_sync_jobs_dedup`); if that job was
+/// queued after a desktop transcript (v0.31.33), the run adopts it, so the run counts
+/// every memo its preview counted.
 pub(crate) fn enqueue(conn: &Connection, ids: &[String], now: i64) -> Result<usize, String> {
     let start = current_run_start(conn)?.unwrap_or(now);
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut queued = 0usize;
     for id in ids {
-        queued += tx
+        let inserted = tx
             .execute(
                 &format!(
                     "INSERT OR IGNORE INTO sync_jobs (id, object_id, job_type, status, attempts, created_at) \
@@ -116,9 +125,42 @@ pub(crate) fn enqueue(conn: &Connection, ids: &[String], now: i64) -> Result<usi
                 params![Uuid::now_v7().to_string(), id, start],
             )
             .map_err(|e| e.to_string())?;
+        let adopted = if inserted == 0 {
+            tx.execute(
+                &format!(
+                    "UPDATE sync_jobs SET auto = 0, created_at = ?1 WHERE object_id = ?2 \
+                     AND job_type = '{TIMING_JOB}' AND status = 'pending' AND auto = 1"
+                ),
+                params![start, id],
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            0
+        };
+        queued += inserted + adopted;
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(queued)
+}
+
+/// v0.31.33 (ADR-0054, amended 2026-10-12): after the desktop wrote a memo's transcript
+/// (`jobs::finish_transcribe_job`, on success only), queue the one timing job that gives
+/// those words their timings. Only for a memo a run would cover (`ELIGIBLE_FROM_WHERE`:
+/// live, audio here, a transcript, no timings, not the user's, no `transcribe` waiting),
+/// so a `'user'` transcript or one whose timings stayed with the same words gets none.
+/// Marked `auto = 1`: no run's, never counted by the Settings bar. At most one waits per
+/// memo (`idx_sync_jobs_dedup`). Returns whether a job was queued.
+pub(crate) fn enqueue_after_transcript(conn: &Connection, id: &str, now: i64) -> Result<bool, String> {
+    let n = conn
+        .execute(
+            &format!(
+                "INSERT OR IGNORE INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, auto) \
+                 SELECT ?1, o.id, '{TIMING_JOB}', 'pending', 0, ?2, 1 {ELIGIBLE_FROM_WHERE} AND o.id = ?3"
+            ),
+            params![Uuid::now_v7().to_string(), now, id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
 }
 
 /// One run's progress, counted from its jobs.
@@ -142,7 +184,10 @@ pub(crate) fn progress_core(conn: &Connection) -> Result<Option<TimingsProgress>
         None => {
             let last: Option<i64> = conn
                 .query_row(
-                    &format!("SELECT MAX(created_at) FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND {LIVE_JOB_SQL}"),
+                    &format!(
+                        "SELECT MAX(created_at) FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND auto = 0 \
+                         AND {LIVE_JOB_SQL}"
+                    ),
                     [],
                     |r| r.get(0),
                 )
@@ -160,7 +205,8 @@ pub(crate) fn progress_core(conn: &Connection) -> Result<Option<TimingsProgress>
                         COALESCE(SUM(status = 'done' AND last_error IS NULL), 0), \
                         COALESCE(SUM(status = 'done' AND last_error IS NOT NULL), 0), \
                         COALESCE(SUM(status = 'failed'), 0) \
-                 FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND created_at = ?1 AND {LIVE_JOB_SQL}"
+                 FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND auto = 0 AND created_at = ?1 \
+                   AND {LIVE_JOB_SQL}"
             ),
             [start],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -177,21 +223,43 @@ pub struct TimingsCancelled {
     pub timed: i64,
 }
 
-/// Cancel: delete the waiting jobs; memos already timed keep their timings. Counted
-/// before the delete, as `cancel_retag_core` learned to (v0.31.25).
+/// Cancel: delete the run's waiting jobs; memos already timed keep their timings.
+/// Counted before the delete, as `cancel_retag_core` learned to (v0.31.25). A job queued
+/// after a desktop transcript (`auto = 1`, v0.31.33) is no run's and stays: it is that
+/// memo's only way to its timings.
 pub(crate) fn cancel_core(conn: &Connection) -> Result<TimingsCancelled, String> {
     let timed = progress_core(conn)?.filter(|p| p.active).map_or(0, |p| p.timed);
     let removed = conn
         .execute(
-            &format!("DELETE FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND status IN ('pending', 'running')"),
+            &format!(
+                "DELETE FROM sync_jobs WHERE job_type = '{TIMING_JOB}' AND auto = 0 \
+                 AND status IN ('pending', 'running')"
+            ),
             [],
         )
         .map_err(|e| e.to_string())?;
     Ok(TimingsCancelled { removed, timed })
 }
 
+/// A run the user started has jobs waiting (what the Settings bar shows). Only the tests
+/// ask since v0.31.33; the app goes by `jobs_waiting`.
+#[cfg(test)]
 pub(crate) fn run_waiting(conn: &Connection) -> bool {
     current_run_start(conn).ok().flatten().is_some()
+}
+
+/// Any timing job is waiting, a run's or one queued after a desktop transcript
+/// (v0.31.33): what the drain and the background loop go by.
+pub(crate) fn jobs_waiting(conn: &Connection) -> bool {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM sync_jobs WHERE job_type = '{TIMING_JOB}' \
+             AND status = 'pending' AND attempts < ?1 AND {LIVE_JOB_SQL})"
+        ),
+        [config::MAX_ATTEMPTS],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The next job to run, read fresh each time so a Cancel is never outrun (v0.31.25's
@@ -450,7 +518,7 @@ pub(crate) async fn time_one(app: &AppHandle, id: &str) -> Result<TimingOutcome,
     let reply = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
-        t.transcribe(&pcm).await?
+        t.transcribe_timed(&pcm).await?
     };
     let segments = match judge(&content, &reply.segments) {
         Ok(s) => s,
@@ -696,5 +764,53 @@ mod tests {
         assert!(!apply(&v.conn, &edited, &content, &[seg(0, 1, "x")]).unwrap());
         assert!(prepare(&v.conn, &edited).unwrap().is_err(), "and the job skips it before running Whisper");
         assert!(prepare(&v.conn, &id).unwrap().is_err(), "already timed");
+    }
+
+    /// v0.31.33: a job queued after a desktop transcript is no run's. The Settings bar
+    /// neither shows it as a run nor counts it in one; Cancel leaves it; a run started
+    /// while it waits adopts it, so the run counts every memo its preview counted. A
+    /// memo a run wouldn't cover (the user's words, timings already) gets none.
+    #[test]
+    fn v0_31_33_an_auto_job_is_no_runs_and_cancel_leaves_it() {
+        let v = TestVault::new();
+        let auto = memo(&v, "Water the fern.", true);
+        assert!(enqueue_after_transcript(&v.conn, &auto, 500).unwrap());
+        assert!(!enqueue_after_transcript(&v.conn, &auto, 600).unwrap(), "one waits per memo");
+        assert!(jobs_waiting(&v.conn), "the drain runs it");
+        assert!(!run_waiting(&v.conn), "but it is no run");
+        assert_eq!(progress_core(&v.conn).unwrap(), None, "the Settings bar shows nothing");
+
+        let edited = memo(&v, "Water the fern.", true);
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&edited]).unwrap();
+        assert!(!enqueue_after_transcript(&v.conn, &edited, 500).unwrap(), "not for the user's words");
+        let timed = memo(&v, "Water the fern.", true);
+        v.conn.execute("UPDATE objects SET transcript_segments = '[]' WHERE id = ?1", [&timed]).unwrap();
+        assert!(!enqueue_after_transcript(&v.conn, &timed, 500).unwrap(), "not when it has timings");
+
+        // A run of two memos, while a third memo's auto job waits outside it.
+        let a = memo(&v, "Water the fern.", true);
+        let b = memo(&v, "Water the fern.", true);
+        enqueue(&v.conn, &[a, b], 1000).unwrap();
+        let other = memo(&v, "Water the fern.", true);
+        enqueue_after_transcript(&v.conn, &other, 2000).unwrap();
+        let p = progress_core(&v.conn).unwrap().unwrap();
+        assert_eq!((p.started_at, p.total), (1000, 2), "the auto jobs are not counted");
+
+        let c = cancel_core(&v.conn).unwrap();
+        assert_eq!(c.removed, 2, "only the run's jobs");
+        assert!(jobs_waiting(&v.conn), "the auto jobs still wait");
+        assert!(!run_waiting(&v.conn));
+
+        // A run started now adopts both waiting auto jobs.
+        let ids = eligible_ids(&v.conn).unwrap();
+        assert!(ids.contains(&auto) && ids.contains(&other));
+        enqueue(&v.conn, &ids, 3000).unwrap();
+        let p = progress_core(&v.conn).unwrap().unwrap();
+        assert_eq!((p.started_at, p.total), (3000, ids.len() as i64), "every memo the preview counted");
+        let autos: i64 = v
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_jobs WHERE job_type = 'segment_memo' AND auto = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(autos, 0);
     }
 }

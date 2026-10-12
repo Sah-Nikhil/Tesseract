@@ -40,9 +40,17 @@ success while doing nothing. The rules below are the ones that have already caus
   `PUT /settings/transcription-mode`, which emits `settings-changed` when it writes.
 - **A memo's timings travel with its words** (v0.31.31, ADR-0054). Anything that writes a voice
   memo's `content` must set `transcript_segments` to the segments of those words or NULL — never
-  leave the old ones (`write_desktop_transcript_timed`, `set_memo_transcript_core`, the upsert).
+  leave the old ones (`write_desktop_transcript`, `set_memo_transcript_core`, the upsert).
   Their texts joined are the transcript; the screens check it and draw no lines otherwise. The
   timing run (`memo_timings`, job `segment_memo`) never changes `content`.
+- **The desktop's transcript request has timestamps off** (v0.31.33, ADR-0054 amended
+  2026-10-12): `ai::transcribe::inference_fields(false)` is the pre-v0.31.31 request, pinned by a
+  test. Timestamps on that request changed the words (the 28:30 memo grew 43% with junk). Timings
+  come only from `Transcriber::transcribe_timed`, inside a `segment_memo` job;
+  `finish_transcribe_job` queues one on success (`memo_timings::enqueue_after_transcript`,
+  `sync_jobs.auto = 1`). Such a job is **no run's**: every run query (`current_run_start`,
+  `progress_core`, `cancel_core`) filters `auto = 0`; the drain and the loop go by
+  `jobs_waiting`. A rebuild of `sync_jobs` must carry `auto`.
 - **A re-tag job (`suggest_tags`, v0.31.23, `sync/retag.rs`) replaces an Object's AI tags in the
   step that writes the new ones** (`apply_tag_picks`), never strip-first: a strip before the model
   answers leaves the Object bare when the model fails or the drain is cut short. The phase never

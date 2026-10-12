@@ -28,7 +28,7 @@ import { TYPE_META } from '@/lib/object-display';
 import { textSelectionColors } from '@/lib/text-selection';
 import { showToast } from '@/lib/toast';
 import { contentParagraphs } from '@/lib/transcript-segments';
-import { Pressable, ScrollView, TextInput, View } from '@/tw';
+import { ScrollView, TextInput, View } from '@/tw';
 
 /** Every list that shows a memo's transcript or its AI title (as `rename-title-dialog`'s
  *  list for titles): an edit touches one row that several surfaces render. */
@@ -189,22 +189,23 @@ export default function MemoViewScreen() {
             />
           </View>
         ) : lines ? (
-          <View className="gap-1">
+          // v0.31.35: the timed sentences run on as one paragraph (nested Text), so the
+          // transcript reads as prose; a tap on a sentence still plays from there.
+          <Text variant="body" className="leading-[23px]">
             {lines.map((line, i) => (
-              <Pressable
+              <Text
                 key={i}
                 onPress={() => void playMemoFrom(id, audioUri, durationS, line.startMs / 1000)}
                 accessibilityRole="button"
                 accessibilityLabel={`Play from ${formatDuration(line.startMs) ?? '0:00'}`}
                 accessibilityState={{ selected: i === lit }}
-                className={`rounded-lg px-2 py-1.5 ${i === lit ? 'bg-secondary' : ''}`}
+                style={i === lit ? { backgroundColor: tokens.secondary } : undefined}
               >
-                <Text variant="body" className="leading-[23px]">
-                  {line.text}
-                </Text>
-              </Pressable>
+                {i > 0 ? ' ' : ''}
+                {line.text}
+              </Text>
             ))}
-          </View>
+          </Text>
         ) : (
           // Selectable, because the transcript is the one thing on this screen worth
           // copying out.

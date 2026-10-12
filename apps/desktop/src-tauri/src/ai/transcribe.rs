@@ -105,13 +105,28 @@ impl Transcriber {
     /// Transcribe already-decoded audio. Takes [`crate::ai::audio::Pcm`] rather than
     /// a path so the decode stays a pure function testable without a model.
     ///
-    /// v0.31.31 (ADR-0054): asks for `verbose_json` with timestamps on for this request
-    /// (`no_timestamps=false`; the server is still spawned with `-nt`, whose measured
-    /// reason was prose output), so each segment comes back with its start and end.
-    /// When the reply carries timed segments, the transcript's text is those segments
-    /// joined (`Transcript::from_reply`), so the lines the Memo View draws are exactly
-    /// the text stored.
-    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm) -> Result<Transcript, String> {
+    /// v0.31.33 (ADR-0054, amended 2026-10-12): the transcript request is exactly the
+    /// pre-v0.31.31 one, `inference_fields(false)`: plain `json`, timestamps off (the
+    /// server's `-nt`). Asking for timestamps on this request changed the words: the
+    /// 28:30 memo grew from 10,460 to 14,938 characters of quoted fragments, while the
+    /// quality `-mc 0` was measured for had timestamps off. Timings come from a second
+    /// pass, [`Transcriber::transcribe_timed`], run by the `segment_memo` job.
+    pub async fn transcribe(&self, pcm: &crate::ai::audio::Pcm) -> Result<String, String> {
+        let body = self.infer(pcm, false).await?;
+        parse_transcript(&body)
+    }
+
+    /// v0.31.31 (ADR-0054): the timing pass only (`memo_timings`). Asks for
+    /// `verbose_json` with timestamps on, so each segment comes back with its start and
+    /// end. The words of this reply are never stored: the job aligns its timings onto
+    /// the stored transcript and keeps them only on a close match.
+    pub async fn transcribe_timed(&self, pcm: &crate::ai::audio::Pcm) -> Result<Transcript, String> {
+        let body = self.infer(pcm, true).await?;
+        Transcript::from_reply(&body)
+    }
+
+    /// One POST to `/inference`, returning the reply's body.
+    async fn infer(&self, pcm: &crate::ai::audio::Pcm, timed: bool) -> Result<String, String> {
         if pcm.samples.is_empty() {
             return Err("the recording decoded to no audio".to_string());
         }
@@ -123,11 +138,9 @@ impl Transcriber {
             .file_name("audio.wav")
             .mime_str("audio/wav")
             .map_err(|e| e.to_string())?;
-        let form = reqwest::multipart::Form::new()
-            .part("file", part)
-            .text("response_format", "verbose_json")
-            .text("no_timestamps", "false")
-            .text("temperature", "0.0");
+        let form = inference_fields(timed)
+            .into_iter()
+            .fold(reqwest::multipart::Form::new().part("file", part), |f, (k, v)| f.text(k, v));
 
         let url = format!("{base}/inference");
         let resp = self
@@ -150,11 +163,9 @@ impl Transcriber {
             ));
         }
 
-        let body = resp
-            .text()
+        resp.text()
             .await
-            .map_err(|e| format!("could not read whisper-server's reply: {e}"))?;
-        Transcript::from_reply(&body)
+            .map_err(|e| format!("could not read whisper-server's reply: {e}"))
     }
 
     pub async fn kill_if_idle(&self) {
@@ -167,6 +178,21 @@ impl Transcriber {
     // runs: the process ends through `process::exit`).
     pub async fn shutdown(&self) {
         self.server.shutdown().await;
+    }
+}
+
+/// The text fields of an `/inference` request, after the audio file, in order. A pure
+/// function so the request's shape has a test.
+///
+/// - `timed = false`, the transcript (v0.31.33): byte-for-byte the pre-v0.31.31 request,
+///   `json` and temperature 0. No `no_timestamps` field, so the server's `-nt` holds.
+/// - `timed = true`, the timing pass only (v0.31.31): `verbose_json` with
+///   `no_timestamps=false`, so the reply carries each segment's start and end.
+pub fn inference_fields(timed: bool) -> Vec<(&'static str, &'static str)> {
+    if timed {
+        vec![("response_format", "verbose_json"), ("no_timestamps", "false"), ("temperature", "0.0")]
+    } else {
+        vec![("response_format", "json"), ("temperature", "0.0")]
     }
 }
 
@@ -208,7 +234,8 @@ pub fn parse_transcript(body: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-/// v0.31.31 (ADR-0054): one transcription's text and its timed segments.
+/// v0.31.31 (ADR-0054): one timing pass's text and its timed segments
+/// ([`Transcriber::transcribe_timed`]; the transcript itself is a plain `String`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transcript {
     pub text: String,
@@ -337,6 +364,28 @@ mod tests {
         assert!(
             joined.contains("-mc 0"),
             "max-context must be 0 or long memos degenerate: {joined}"
+        );
+    }
+
+    /// v0.31.33 (ADR-0054, amended 2026-10-12): the transcript request is the one from
+    /// before v0.31.31 — `json`, temperature 0, nothing that turns timestamps back on —
+    /// because timestamps on that request changed the words (the 28:30 memo grew by 43%
+    /// of junk). Only the timing pass asks for `verbose_json` with timestamps.
+    #[test]
+    fn v0_31_33_the_transcript_request_has_timestamps_off_as_before_v0_31_31() {
+        assert_eq!(
+            inference_fields(false),
+            vec![("response_format", "json"), ("temperature", "0.0")],
+            "the pre-v0.31.31 request, exactly"
+        );
+        assert!(
+            !inference_fields(false).iter().any(|(k, _)| *k == "no_timestamps"),
+            "the server's -nt must hold for the transcript"
+        );
+        assert_eq!(
+            inference_fields(true),
+            vec![("response_format", "verbose_json"), ("no_timestamps", "false"), ("temperature", "0.0")],
+            "the timing pass asks for timestamps"
         );
     }
 

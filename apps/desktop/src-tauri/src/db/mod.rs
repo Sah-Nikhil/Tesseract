@@ -52,6 +52,7 @@ const MIGRATION_0021: &str = include_str!("migrations/0021_ai_tags_seen_hash.sql
 const MIGRATION_0022: &str = include_str!("migrations/0022_tag_links_repull.sql");
 // v0.31.31: 23, not 22 — v0.31.30's branch adds 0022 (see the file's header for the merge order).
 const MIGRATION_0023: &str = include_str!("migrations/0023_transcript_segments.sql");
+const MIGRATION_0024: &str = include_str!("migrations/0024_auto_timing_jobs.sql");
 
 /// Ordered migrations. `PRAGMA user_version` tracks the applied version (ADR/D3).
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -78,10 +79,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (21, MIGRATION_0021),
     (22, MIGRATION_0022),
     (23, MIGRATION_0023),
+    (24, MIGRATION_0024),
 ];
 
 /// The newest schema version this build knows how to produce.
-pub(crate) const LATEST_VERSION: i64 = 23;
+pub(crate) const LATEST_VERSION: i64 = 24;
 
 /// Open (or create) the Vault DB, set pragmas, register vec0, run migrations, and
 /// sanity-check that sqlite-vec actually loaded (fail loudly now, not in v0.4).
@@ -1304,6 +1306,41 @@ mod tests {
                 [],
             )
             .unwrap();
+    }
+
+    /// v0.31.33 (ADR-0054 amended): 0024 adds `sync_jobs.auto`, 0 on every existing job
+    /// (none of them was queued after a desktop transcript), and refuses anything but 0/1.
+    #[test]
+    fn v0_31_33_migration_0024_marks_no_existing_job_auto() {
+        let mut v = TestVault::at_version(23);
+        v.conn
+            .execute(
+                "INSERT INTO objects (id, type, source, created_at, modified_at, content) \
+                 VALUES ('m1', 'voice_memo', 'test', 1, 1, 'words')",
+                [],
+            )
+            .unwrap();
+        v.conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, last_error, last_failed_at) \
+                 VALUES ('j1', 'm1', 'segment_memo', 'failed', 3, 5, 'heard different words', 6)",
+                [],
+            )
+            .unwrap();
+        v.migrate_to(24);
+        let (auto, reason): (i64, Option<String>) = v
+            .conn
+            .query_row("SELECT auto, last_error FROM sync_jobs WHERE id = 'j1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((auto, reason.as_deref()), (0, Some("heard different words")));
+        assert!(v
+            .conn
+            .execute(
+                "INSERT INTO sync_jobs (id, object_id, job_type, status, attempts, created_at, auto) \
+                 VALUES ('j2', 'm1', 'segment_memo', 'pending', 0, 7, 2)",
+                [],
+            )
+            .is_err());
     }
 
     /// `token_hash` is what the auth middleware looks a request up by, so two

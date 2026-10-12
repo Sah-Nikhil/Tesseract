@@ -187,8 +187,9 @@ pub fn run() {
                     {
                         let st = bg.state::<AppState>();
                         let guard = st.db.lock().unwrap();
-                        // v0.31.31: a memo-timing run is a run the same way.
-                        if guard.as_ref().is_some_and(|c| sync::retag::run_waiting(c) || memo_timings::run_waiting(c)) {
+                        // v0.31.31: a memo-timing run is a run the same way; v0.31.33: so
+                        // are the timing jobs queued after a desktop transcript.
+                        if guard.as_ref().is_some_and(|c| sync::retag::run_waiting(c) || memo_timings::jobs_waiting(c)) {
                             pause = Duration::from_secs(sync::config::RETAG_LOOP_PAUSE_SECS);
                         }
                     }
