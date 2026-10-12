@@ -14,7 +14,7 @@ when it's done.
 | | Count | What |
 |---|---|---|
 | **Built but never checked in the app** | many | the biggest item — see the next section |
-| **Left to build** | 19 rows | the table below; each has a Build? (yes / no / ?) |
+| **Left to build** | 18 rows | the table below; each has a Build? (yes / no / ?) |
 | **Parked on purpose** | 2 | iOS, tags as a clustering signal |
 | **Open bugs** | 3 + 4 | installer kills any `desktop.exe` (needs a decision), recording service left running when notifications are off; plus what v0.31.1 left of the 2026-09-28 run's list: Sync's eps and search's distance ceiling (re-tune on real data), the ~55 s transcription floor, AI output on thin input (`KNOWN_ISSUES.md` § "2026-09-28 test run: older phases") |
 
@@ -113,7 +113,6 @@ when deciding, and record a "no" in the plan's Status line in the same session.
 | **Tailwind clean-up, phases 6–7** | `tailwind-consolidation-desktop.md` | Phases 1–4 converted, never clicked through; `rail.css`, `bookmark-card.css`, `audio-player.css` still on disk, commented out (deleting needs permission). Phase 6: `ctx-menu.css` is 53 lines with **four** live users (`BoxContextMenu`, `CardContextMenu`, `ImageLightbox`, `TextContextMenu`) and a stale import in `Folders.tsx:89`, so the plan's 45–60 min estimate is low. Phase 7: no `--text-*` in `global.css`; 49 inline `fontSize:` and 109 `text-[Npx]`. | ? | — |
 | **Launch at startup, phase 3 (macOS)** | `launch-at-startup.md` | Wired (`MacosLauncher::LaunchAgent`, `lib.rs:67`), never run on a Mac; the macOS tray behaviour (D17) never decided. Needs a signed build (ADR-0019). | ? | — |
 | **v1.0 polish** | `v1.0-polish.md` | 5 open items, listed below. The text slot has no embedding fallback (`ai/slots.rs`). | ? | — |
-| **Six `elevation` glows on the phone** | `KNOWN_ISSUES.md` "Six other views still glow with `elevation`" | Still there: `search.tsx:168`, `timeline.tsx:145`, `pairing.tsx:230/392`, `segmented.tsx:105`. | ? | Look on a phone first; switch any square glow to `boxShadow: glow(...)`. |
 | **Dependency CVEs** brace-expansion, image-size | `docs/ops/security_findings.md` | No override in the root `package.json`. | ? | — |
 | **Phone stubs from the app it was copied from** | none | `apps/mobile/src/ai/embeddings.ts` (`embedText` always throws "implemented in M5") and `ai/extraction.ts` (imported by nothing). Look like real code; no phase uses them. | ? | Delete both (needs the user's yes). |
 

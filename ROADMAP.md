@@ -5930,3 +5930,45 @@ tests moved here), `memoTimingsRun` 3, the phone's SQL 4. Jest: segments 5, push
 Every one proven red by breaking the code it covers, files restored and touched. Playwright: 6
 specs in `memo.spec.ts`; Save, lines, search marks and the timings run each proven red; the whole
 visual suite passes. **Suite: 1539** (602 cargo / 356 bun / 581 jest), all passing.
+
+## v0.31.32 — The phone's last glows are drawn round (2026-10-09, mobile)
+
+**Built; nothing has run on a phone.** v0.30.10 turned the Send disc, the recording strip and the
+sync dot from `elevation` into `boxShadow` and left six other views for later
+(`KNOWN_ISSUES.md` § v0.30.10). Same mechanism: Android draws `elevation` from the view's outline,
+which stayed a rectangle on the phone, so any of them could show a pale square. This phase
+converts the rest and makes the rule a failing test.
+
+- [x] **Search field focus glow** (`(tabs)/search.tsx`): `elevation: 6` plus `shadow*` (radius 12)
+      is `glow(glow-primary, 0.28, 24)` while focused, none otherwise.
+- [x] **Timeline node** (`(tabs)/timeline.tsx`): `elevation: 6` (radius 8) is
+      `glow(tint, 0.55, 16)`.
+- [x] **Pairing** (`app/pairing.tsx`): the scan frame's `elevation: 10` (radius 18) is
+      `glow(glow-primary, 0.55, 36)`; the waiting disc's `elevation: 10` (radius 20) is
+      `glow(glow-primary, 0.5, 40)`.
+- [x] **Segmented control indicator** (`ui/segmented.tsx`): `elevation: 4` (offset 2, radius 6,
+      `hairline-bottom` at 0.6) is `castShadow(hairline-bottom, 0.6, 12, 2)`.
+- [x] **Tab bar indicator** (`ui/tab-plate.tsx`): `elevation: 4` (radius 10, 0.22) is
+      `glow(glow-primary, 0.22, 20)`. It was on the v0.30.10 list but not on the task's, and had
+      the same `elevation`.
+- [x] **Floating `Surface`** (`ui/surface.tsx`, `shadowFor`): `elevation: 12` (offset 6, radius 16)
+      is `castShadow(…, 32, 6)`, dark `hairline-bottom` at 0.5, light `glow-primary` at 0.14.
+- [x] **`castShadow(hex, factor, blur, offsetY)`** in `lib/color.ts`: a downward `boxShadow` that
+      *scales* the token's own alpha. `glow` replaces it, which would turn `hairline-bottom`
+      (black at 10% light / 40% dark) into a flat colour and lose the fainter light shadow.
+- [x] **`<Surface elevation="…">`** is a variant name, not a style, and stays. Surface's comment no
+      longer says "`elevation` is set only on floating".
+- [x] **The rule is a test** (`scripts/lib/mobile-no-elevation.test.ts`): no `elevation:` or
+      `shadow{Color,Offset,Opacity,Radius}:` style key in `apps/mobile/src` (comments, variant
+      props, types and defaults are not matched; `// elevation-ok: <why>` is the escape, unused).
+      Lone `shadow*` keys are included because they draw nothing on Android once `elevation` is gone.
+- [x] `apps/mobile/CLAUDE.md`'s glow rule now names the test and `castShadow`.
+- [ ] **Checked on a phone**, light and dark: `mobile_test.md` § v0.31.32, one box per site. The
+      glows are stronger than the faint Android `elevation` they replace (it drew at Android's own
+      alphas); expect to tune alphas on the device.
+
+**Tests: 8 new** (5 bun in `scripts/lib/mobile-no-elevation.test.ts`: the detector's cases, and the
+scan over `apps/mobile/src`; 3 jest in `lib/color.test.ts`, `v0_31_32 castShadow`). The scan was
+proven red by putting `elevation: 4` back in `segmented.tsx` (it names the file and line).
+**Suite: 1503** (584 cargo / 344 bun / 575 jest), all passing; the cargo count is from the base
+commit, Rust untouched. Mobile and the other typechecks clean; lint 0 errors (13 older warnings).

@@ -3179,3 +3179,35 @@ tests only so far — nothing here has run on a phone.
       memo on the phone has lines too.
 - [ ] **A memo with no edit** still transcribes, drafts and gets the desktop's correction as in
       § v0.31.10 / v0.31.20, and its timings follow the desktop's transcript.
+
+## v0.31.32 — The phone's last glows are drawn round (phone)
+
+**Nothing here has run.** Needs an APK built from this branch. Each glow was an `elevation`
+shadow (cast from the view's outline, a rectangle on the phone, see § v0.30.10); it is now a
+`boxShadow` drawn from the view's own radius. Look at each in **light and dark**, and zoom into
+screenshots at the corners: a square is faint. These glows are **stronger than before**
+(elevation's faint Android alphas are gone), so each box also asks whether the strength is right;
+if not, lower the alpha at that site, not the blur.
+
+- [ ] **Search field focus** (`(tabs)/search.tsx`): tap the field. A warm round-ended glow
+      appears around the pill (cream-ish in dark, a soft shadow in light); no square at either
+      end. Tap away: the glow goes completely, no residue. Light and dark.
+- [ ] **Timeline nodes** (`(tabs)/timeline.tsx`): each bead on the thread has a round glow in
+      its own type colour, no square behind it. Scroll a few types (note, image, memo, link).
+      Light and dark.
+- [ ] **Pairing scan frame** (`app/pairing.tsx`, on an unpaired phone or after Disconnect): the
+      camera view's rounded frame glows warm along its rounded corners, with no square patch
+      at the corners. Light and dark.
+- [ ] **Pairing "Waiting for approval" disc** (same screen, after scanning): the 80dp round
+      disc glows round and pulses with its breathing; no square. Light and dark.
+- [ ] **Segmented control indicator** (Settings → Theme, and Browse → Folders/Tags): the sliding
+      pill has a faint dark shadow just below it, round-ended; slide it between options and the
+      shadow travels with it. Light and dark.
+- [ ] **Tab bar indicator** (bottom tabs): the active tab's rounded chip has a soft warm glow,
+      no square; switch tabs and it moves with the chip. Light and dark.
+- [ ] **Floating `Surface`** (a sheet or card that uses `elevation="floating"`: e.g. the sheets
+      and menus): a soft shadow falls below it, following its rounded corners, not a rectangle.
+      In dark it is a deeper shade, in light a faint warm one.
+- [ ] **No regressions on Send, the recording strip and the sync dot** (v0.30.10's three still
+      glow round).
+- [ ] **A long list of plain `Surface` rows still scrolls smoothly** (only `floating` casts).

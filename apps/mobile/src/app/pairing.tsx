@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { glow, withAlpha } from '@/lib/color';
 import { savePairing } from '@/lib/pairing-store';
 import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
 import {
@@ -223,11 +223,8 @@ export default function PairingScreen() {
                 borderRadius: RADIUS.xl,
                 borderWidth: 2,
                 borderColor: withAlpha(tokens.primary, 0.9),
-                shadowColor: tokens['glow-primary'],
-                shadowOffset: { width: 0, height: 0 },
-                shadowOpacity: 0.55,
-                shadowRadius: 18,
-                elevation: 10,
+                // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
+                boxShadow: glow(tokens['glow-primary'], 0.55, 36),
               }}
             />
           </View>
@@ -385,11 +382,8 @@ function WaitingPulse() {
       style={[
         style,
         {
-          shadowColor: tokens['glow-primary'],
-          shadowOffset: { width: 0, height: 0 },
-          shadowOpacity: 0.5,
-          shadowRadius: 20,
-          elevation: 10,
+          // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the disc is round.
+          boxShadow: glow(tokens['glow-primary'], 0.5, 40),
         },
       ]}
     >

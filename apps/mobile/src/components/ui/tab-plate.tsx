@@ -57,6 +57,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { useTokens } from '@/hooks/use-tokens';
+import { glow } from '@/lib/color';
 import type { IoniconName } from './primitives';
 import { RADIUS } from './surface';
 import { Text } from './text';
@@ -173,11 +174,8 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
                   // A small warm glow behind the active item. Legitimate use of
                   // cream-as-light: the chip is ~70px wide, far below the surface
                   // area at which a cream fill would dominate the screen.
-                  shadowColor: tokens['glow-primary'],
-                  shadowOffset: { width: 0, height: 0 },
-                  shadowOpacity: 0.22,
-                  shadowRadius: 10,
-                  elevation: 4,
+                  // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
+                  boxShadow: glow(tokens['glow-primary'], 0.22, 20),
                 },
                 indicatorStyle,
               ]}

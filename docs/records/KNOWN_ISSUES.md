@@ -2410,7 +2410,7 @@ v0.15.2 row above that called the `.cxx` cache fix "speculative": it never resto
 | Bug | Status | Notes |
 |---|---|---|
 | **Mobile: a pale square behind the Send button, again** | ✅ Fixed, 🔍 on a phone | Seen in a screenshot (dark mode, four lines typed) of a build that has v0.30.4. The glow was Android's elevation shadow cast from a rectangular outline, with a hard square cut out where the disc sits. v0.30.4's numeric radius didn't change it. All three round glows (Send, the recording strip, the sync dot) now use `boxShadow` through `glow()` in `lib/color.ts`, which RN draws from the view's current border radius. Why the outline stayed a rectangle is unproven; the two suspects are in ROADMAP § v0.30.10. |
-| **Six other views still glow with `elevation`** | 🔍 Open | The search field, the Timeline, pairing (two), `segmented.tsx`, `surface.tsx`, `tab-plate.tsx`. Same mechanism as the Send button, not changed here. Look at each on the phone before converting it. |
+| **Six other views still glow with `elevation`** | ✅ Fixed in code (v0.31.32, see § v0.31.32 below); phone check pending. Was: 🔍 Open | The search field, the Timeline, pairing (two), `segmented.tsx`, `surface.tsx`, `tab-plate.tsx`. Same mechanism as the Send button, not changed here. Look at each on the phone before converting it. |
 
 ## v0.31 — Share to Tesseract (mobile)
 
@@ -2771,3 +2771,10 @@ First phone run of release 0.15.0 (test APK over 0.14.2), partial: `mobile_test.
 | An Object whose last tag went before v0.31.30 can stay stale | 🟡 Known, small | Migration 0022 finds Objects by a tag or an opt-out row. One whose every tag was removed before the upgrade by something other than a hand removal (a re-tag or a phone draft that ended with no tag) has neither, and keeps its old links on the phone until it changes again. A tag deleted from the vocabulary is not affected: the phone drops its links when it leaves `GET /tags`. |
 | A tag change makes the phone re-pull the Object | ⚪ Deliberate (ADR-0053) | Each changed Object rides the next pull once; a Rebuild of every AI tag or a merge of a big tag re-pulls those rows once. ADR-0028 D3: re-pulling a row costs nothing, skipping one is the bug. |
 | The desktop's Tags tab extras are not on the phone | ⚪ Deliberate | Sort by count, the "Less used" fold (v0.31.1), rename, delete, merge and multi-select stay desktop-only. The phone shows what is listed and what a tap opens, not the Tag management. |
+
+## v0.31.32 — The phone's last `elevation` glows (mobile)
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **Six more views glowed with `elevation`, not `boxShadow`** | v0.30.10 (left open there) | ✅ Fixed in code (v0.31.32); phone check pending (`mobile_test.md` § v0.31.32) | The search field's focus glow, the Timeline node, pairing's scan frame and waiting disc, the segmented control's indicator, the tab bar's indicator and a floating `Surface`. All now `boxShadow` (`glow()` / the new `castShadow()` in `lib/color.ts`), the way Send was fixed in v0.30.10; the iOS `shadow*` props are gone with `elevation`. Blur is twice the old `shadowRadius`, alpha is the old `shadowOpacity`. **Android's elevation drew at its own faint alphas, so these will look stronger than before**: tune the alphas on the device. |
+| **The rule was only written down** | v0.30.10 | ✅ Fixed (v0.31.32) | `scripts/lib/mobile-no-elevation.test.ts` fails on any `elevation:` or `shadow*:` style key in `apps/mobile/src`. A variant prop (`<Surface elevation="floating">`) is not a style key and passes. A real exception takes `// elevation-ok: <why>`; there are none. |

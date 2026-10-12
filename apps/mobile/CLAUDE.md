@@ -21,7 +21,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **A glow is `boxShadow: glow(...)` (`lib/color.ts`), never `elevation`.** Elevation casts
   from the view's outline, which stayed a rectangle on the phone even with a numeric
   `borderRadius` (v0.30.10): a pale square behind the round Send button. RN draws
-  `boxShadow` itself, from the current border radius.
+  `boxShadow` itself, from the current border radius. A drop shadow that scales a token's own
+  alpha is `castShadow(...)` in the same file. Since v0.31.32 a test
+  (`scripts/lib/mobile-no-elevation.test.ts`) fails on any `elevation:` or `shadow*:` style key
+  under `src/` (`<Surface elevation="floating">` is a variant name and passes; a real exception
+  takes `// elevation-ok: <why>`).
 - **Combine classes with `lib/cn.ts`**, never string templates — otherwise a caller's override
   can silently lose.
 - **The look is `components/ui/` (ADR-0036).** Use a `text.tsx` variant, never a hand-picked

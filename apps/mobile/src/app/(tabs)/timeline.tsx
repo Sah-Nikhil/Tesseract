@@ -21,7 +21,7 @@ import {
   type RenameTarget,
 } from '@/components/ui/rename-title-dialog';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { glow, withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
 import { listTimeline } from '@/db/queries';
 import { bucketTimeline } from '@/lib/timeline-buckets';
@@ -138,11 +138,8 @@ function TimelineRow({
             // The node glows in its own tint. This is the Timeline's one piece of
             // colour-as-light, and it is what makes the thread read as lit from
             // the beads rather than uniformly tinted.
-            shadowColor: tint,
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 0.55,
-            shadowRadius: 8,
-            elevation: 6,
+            // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the node is a disc.
+            boxShadow: glow(tint, 0.55, 16),
             borderTopWidth: 1,
             borderColor: withAlpha(tokens['tint-foreground'], 0.22),
           }}

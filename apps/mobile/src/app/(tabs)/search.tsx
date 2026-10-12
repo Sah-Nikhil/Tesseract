@@ -13,7 +13,7 @@ import { Segmented } from '@/components/ui/segmented';
 import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
+import { glow, withAlpha } from '@/lib/color';
 import { getDb } from '@/db';
 import { objectsByIds, searchObjects } from '@/db/queries';
 import { searchEmptyState } from '@/db/searchQuery';
@@ -161,11 +161,9 @@ export default function SearchScreen() {
             // Focus is a warm glow, not a blue system ring. This is the app's
             // focus treatment and the only place the field changes state.
             borderColor: focused ? withAlpha(tokens.primary, 0.45) : tokens['hairline-top'],
-            shadowColor: tokens['glow-primary'],
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: focused ? 0.28 : 0,
-            shadowRadius: 12,
-            elevation: focused ? 6 : 0,
+            // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the field is a
+            // pill, and elevation would cast from a rectangular outline.
+            boxShadow: focused ? glow(tokens['glow-primary'], 0.28, 24) : undefined,
           }}
         >
           <Ionicons

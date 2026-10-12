@@ -65,3 +65,20 @@ export function scaleAlpha(hex: string, factor: number): string {
 export function glow(hex: string, alpha: number, blur: number): string {
   return `0 0 ${blur}px ${withAlpha(hex, alpha)}`;
 }
+
+/**
+ * A soft shadow cast `offsetY` px below the view, as a `boxShadow` string, for the
+ * places that were a drop shadow rather than a glow (a floating `Surface`, the
+ * segmented control's indicator).
+ *
+ * v0.31.32: like `glow`, and for the same reason, never `elevation`. Unlike `glow`
+ * it *scales* the token's own alpha by `factor` instead of replacing it: the colour
+ * here is `hairline-bottom` (black at 10% in light, 40% in dark), and the shadow was
+ * meant to stay fainter in light. iOS's old `shadowOpacity` multiplied the colour's
+ * alpha the same way. A 6-digit token counts as opaque, so `factor` is then the alpha.
+ *
+ * `blur` follows `glow`: twice the old iOS `shadowRadius`.
+ */
+export function castShadow(hex: string, factor: number, blur: number, offsetY: number): string {
+  return `0 ${offsetY}px ${blur}px ${scaleAlpha(hex, factor)}`;
+}

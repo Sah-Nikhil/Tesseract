@@ -23,6 +23,7 @@ import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { useTokens } from '@/hooks/use-tokens';
+import { castShadow } from '@/lib/color';
 import { Text } from './text';
 import { RADIUS } from './surface';
 
@@ -98,12 +99,9 @@ export function Segmented<T extends string>({
               borderRadius: RADIUS.pill,
               borderTopWidth: 1,
               borderColor: tokens['hairline-top'],
-              shadowColor: tokens['hairline-bottom'],
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.6,
-              shadowRadius: 6,
-              elevation: 4,
-            },
+              // `boxShadow`, never `elevation` (v0.31.32, see `castShadow`): the
+              // indicator is a pill.
+              boxShadow: castShadow(tokens['hairline-bottom'], 0.6, 12, 2),            },
             indicatorStyle,
           ]}
         />

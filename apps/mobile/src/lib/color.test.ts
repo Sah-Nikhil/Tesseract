@@ -3,7 +3,7 @@
 // apps/mobile, so either construct makes babel emit a helper import that fails
 // the whole suite at load (see apps/mobile/CLAUDE.md § Testing).
 
-import { withAlpha, scaleAlpha, glow } from './color';
+import { withAlpha, scaleAlpha, glow, castShadow } from './color';
 
 describe('v0_24 withAlpha', () => {
   it('appends alpha to a 6-digit token', () => {
@@ -75,5 +75,20 @@ describe('v0_30_10 glow', () => {
 
   it('throws on anything that is not a hex color', () => {
     expect(() => glow('oklch(0.92 0.05 66)', 0.4, 20)).toThrow(/not a 6- or 8-digit hex/);
+  });
+});
+
+describe('v0_31_32 castShadow', () => {
+  it('is a boxShadow offset down, in the token at the given alpha', () => {
+    expect(castShadow('#ffe0c2', 0.5, 32, 6)).toBe('0 6px 32px #ffe0c280');
+  });
+
+  it('scales the alpha a token already carries instead of replacing it', () => {
+    // hairline-bottom in dark is black at 40%; 0.6 of that is 24% (0x3d), not 60%.
+    expect(castShadow('#00000066', 0.6, 12, 2)).toBe('0 2px 12px #0000003d');
+  });
+
+  it('throws on anything that is not a hex color', () => {
+    expect(() => castShadow('oklch(0 0 0 / 0.4)', 0.6, 12, 2)).toThrow(/not a 6- or 8-digit hex/);
   });
 });
