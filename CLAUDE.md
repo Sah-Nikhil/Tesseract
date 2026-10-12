@@ -2,7 +2,9 @@
 
 Guidance for Claude Code in this repository.
 
-Always use the /homonid skill in every chat of this repository (for all responses).
+Always use the /homonid skill at max in every chat of this repository, for every response,
+and pass it on: every subagent prompt says "Invoke homonid max". Code, commits, PRs and docs
+stay in normal prose.
 
 ## What this is
 
@@ -14,27 +16,58 @@ capture.
 `CONTEXT.md`, `docs/adr/` and `IMPLEMENTATION_PLAN.md` were written first and are the source
 of truth.
 
+## Stack (locked — don't substitute without a decision)
+
+- Package manager: **bun** — `bun install`, `bun add`, `bun run <script>`, `bunx`. Never
+  npm/npx/yarn/pnpm; translate `npx` in third-party docs to `bunx`. Never `bun install` inside
+  a `.claude/worktrees/*` checkout: junction the main checkout's `node_modules` instead.
+- Desktop: Tauri 2 + React + TypeScript + Tailwind v4 + shadcn/ui (`apps/desktop`), Rust core
+  in `apps/desktop/src-tauri` (SQLite + sqlite-vec, `llama-server` and `whisper-server` as
+  local model servers). The desktop is also the Vault's server for the phone.
+- Mobile: Expo / React Native, Android only (`apps/mobile`), NativeWind, op-sqlite,
+  whisper.rn and llama.rn on device. iOS is parked (`docs/plans/ios-eas-lane.md`).
+- No cloud backend, no accounts: the phone talks only to the paired desktop (Tailscale, then
+  local Wi-Fi). Releases: GitHub Actions (`release.yml`) builds the Windows installer, the
+  APK and the Mac `.dmg`.
+
+## Commands
+
+- dev (desktop app): `bun run dev`. Phone: `bun --cwd=apps/mobile run android`.
+- check before "done": `bun run typecheck && bun run lint` (lint includes clippy
+  `-D warnings`).
+- test: `bun run test` — **never bare `bun test`, `cargo test` or `jest`** (see § Testing).
+- generated files: `bun run tokens` (colours), `bun run brand` (icons); `bun run bump` only
+  for release numbers.
+
+## Structure
+
+- `apps/desktop/` — React UI; `src-tauri/` the Rust core (jobs, search, sync, HTTP server).
+- `apps/mobile/` — the Android app; `modules/` holds its two native modules.
+- `packages/shared/` — code and tokens both apps import. `brand/` — the logo generator.
+- `scripts/` — test runner, generators, and folder-scanning rule tests (`scripts/lib/`).
+- `docs/` — see § Documents. `releases/` — local release artifacts. `tmp/` — gitignored scratch.
+
+## Git
+
+- Commit or push only when the user explicitly asks. Commit messages are one short line,
+  never a `Co-Authored-By` trailer. Merge to `main` through PRs.
+- Secrets live in `.env.local` (gitignored) and platform dashboards; never commit them and
+  never overwrite an existing `.env*` file.
+- Never delete files or run destructive commands without asking. Never leave a dev server or
+  background process running without saying so and how to stop it.
+
 ## Where things stand
 
-- Build progress lives in `ROADMAP.md`, one section per version, newest last. Read the last
-  two or three sections at the start of a session. Don't copy that history into this file.
-- What is unbuilt, half-built or unchecked lives in `WHATS_LEFT.md`.
-- As of 2026-10-12: newest phase **v0.31.32** (the phone's last `elevation` glows are `boxShadow`, with a scan test), after **v0.31.31** (memo view: edit a transcript on both apps, search marks, tap a line to play, older memos' timings from Settings; ADR-0054), **v0.31.30** (a Tag in the phone's Browse opens its Objects; every desktop tag-link writer moves `synced_at`, migration 0022 re-pulls tagged Objects once; ADR-0053) and **v0.21.5** (AI calls two at a time, 1.28× on the tag pass, accepted); all merged 2026-10-12 by PRs 34–38; only v0.21.5 was run on the test desktop (2026-10-11), the rest are unchecked on a phone and the test desktop. Before them, **v0.31.29** (from the 2026-10-08 phone run of 0.15.0: the note editor's toolbar themed on every surface, a title that opens at its start, the transcription queue traced to logcat; needs a phone build). Before it, **v0.31.28** (the Mac `.dmg` and its updater files reach the release; CI only). Before it, **v0.31.26** (AI tags: asked once per version of a note, a higher bar and room for a new tag, a word in the note isn't proof; ADR-0052; tag test partly met: real notes 28% → 18% unrelated, `KNOWN_ISSUES.md` § "2026-10-05 tag test"). Before it, **v0.31.25** (Cancel stops a re-tag run, and its toast counts that run; the rail's Folders opens the start page even from inside a Collection; found and checked on the test desktop by the run of v0.31.23, whose 10 boxes all pass). Before it, **v0.31.24** (Back to the open Collection, a stalled upload gives up, a restart refusal says so and the phone resends, a new or pasted card never lands inside a box; from the 2026-10-04 desktop run of v0.31.16–22, where 15 of 21 boxes passed; its own desktop boxes pass on the test desktop, the phone's resend is unchecked). Before that, **v0.31.23** (re-tag what you choose, in the background: one `suggest_tags` job per Object, a range picker with an estimate, Re-tag on Search/Timeline/a card, a filling bar with Cancel; plan `v0.31.23-retag-what-you-choose.md`; checked on the test desktop 2026-10-04, `user_test.md` § v0.31.23). Before that, **v0.31.19–v0.31.22**, merged from PR 33 (review fixes, built in another session, not checked): **v0.31.20** (a memo's transcription mode is fixed when it is captured, `MIGRATION_14`; built, not checked), after **v0.31.22** (the newer transcription-mode change wins, ADR-0050 amended; built, not checked) and **v0.31.21** (the desktop streams an attachment upload to disk, closing the v0.10 §7 revisit; built, not checked). Before those, **v0.31.19** (five fixes from a review of this branch: a stale sync run can't mark an unsent edit as synced, the pull's repair point is written before its cursor, one lock and an atomic write for `config.json`, the phone's route check refreshes the desktop's cleartext-fallback flag, and a multi-file share is capped; built, not yet checked; the two findings left to the user then became v0.31.20 and v0.31.22); and before them, built in this session, **v0.31.18** (AI tags that fit: a picked tag must fit the Object better than its average tag, at most 3 AI tags, a box's hint from the tags people chose, one spelling per tag; plan `v0.31.4-tags-that-fit.md`, changes 5–7 left for later; unchecked on the test desktop), after **v0.31.17** (fixes from the 2026-10-02 run of every open checklist box: desktop titles reach the phone, a cleared link comment stays cleared, the note editor toolbar, list refresh, Back in Browse, comment search, memo length, readable selection, a Settings field flush right; tests only, phone and test desktop checks pending), after **v0.31.16** (a note opened from a Custom Canvas, Folders or Search has a Back; browser mock checked, test desktop pending), after **v0.31.15** (Disconnect warns on both apps while a phone is working; pairing with another Vault asks first what happens to the phone's notes, ADR-0051; checked on a test phone and the test desktop 2026-10-01/02), after **v0.31.14** (a sync run with no progress for 90 s is abandoned, every sync step traced to logcat, one walk of the transports at a time, mDNS's missing permission; checked on a test phone 2026-10-01; the 4-minute offline hang's likely cause, a download blocking every Expo call, was fixed in v0.31.15), after **v0.31.13** (the composer's Attach button: Android's file picker, several files at once, the share path; checked on a test phone 2026-10-01, `mobile_test.md` § v0.31.13), after **v0.31.12** (five fixes from that evening's phone run, among
-  them attachments sent from disk and the Rename sheet above the keyboard; checked on a test
-  phone except the orphaned-recording recovery), after **v0.31.11** (who transcribes a phone memo is a setting: both,
-  phone or desktop, ADR-0050), after **v0.31.10** (a short memo's phone transcript is a draft the
-  desktop re-transcribes on the full window, ADR-0049), **v0.31.9** (one shared memo player) and
-  **v0.31.8** (offline sync fails fast). All four were checked on a test APK and the test
-  desktop on 2026-09-30 (`mobile_test.md` / `user_test.md` § v0.31.8–11); a fresh pairing and a
-  re-pair were checked by QR on 2026-10-01. **v0.31.2** (the phone's Whisper encodes a shorter window for memos up to 14 s; whisper.rn
-  0.7.4 plus a patch) was checked on a test phone 2026-09-30; its 10 s window can loop, which
-  v0.31.10 answers. Before those, **v0.31.1** (fixes from the v0.31 test run; desktop checked live, phone half mostly checked
-  on a test APK) and **v0.31** (share to Tesseract; built, run paired on a test phone);
-  newest release **0.15.0** (published 2026-10-05 by CI;
-  carries every phase through v0.31.26; the Mac `.dmg` was attached by hand). Unbuilt (audited against the code 2026-10-09): v0.17.1,
-  v0.22, v0.23, v0.29, v0.31.5, v0.31.6, v0.31.4's changes 5–7, v0.31.27 (options not yet chosen) and
-  more; v0.21.5 (AI calls two at a time) is merged, 1.28× accepted 2026-10-12. The full list, each with a **Build?** column
-  for the user's yes/no: `WHATS_LEFT.md` § "Left to build".
+- **Progress:** `ROADMAP.md`, one section per phase, newest last. Read the last two or three
+  sections at the start of a session. Don't copy that history into this file.
+- **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
+  **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
+  yet checked on a device).
+- **Snapshot, 2026-10-12:** newest phase **v0.31.32**; `main` carries everything built.
+  Newest release **0.15.0** (2026-10-05, phases through v0.31.26), so v0.31.28–v0.31.32 and
+  v0.21.5 are unreleased. Waiting on a phone check: v0.31.29–v0.31.32; on the test desktop:
+  v0.31.30–v0.31.31. Update this line when a phase lands or a release ships; leave the detail
+  to `ROADMAP.md`.
 
 **Two version numbers — don't mix them up.**
 
@@ -53,31 +86,20 @@ of truth.
 - A feature counts as checked only when its section in `docs/records/user_test.md` (desktop)
   or `docs/records/mobile_test.md` (phone) has been worked through. Add a section there for
   each version. Daily use doesn't count: it only exercises what you happen to use.
-- Current state (details in `WHATS_LEFT.md`, "First: check what's already built"):
-  - **2026-09-28 run** (Claude, over ADB and the desktop's debug port): a "Tesseract Test"
-    phone app paired to a TesseractTest desktop (a copy of the real Vault). v0.31 was worked
-    through on the phone (four bugs found and fixed there), and so were most of the phone's
-    v0.26, v0.28, v0.30.1, v0.30.4, v0.30.6 and v0.30.10 lines (a memo did transcribe with the
-    app swiped away), and most desktop sections from v0.30.9 back to v0.1 that a script can
-    reach. Results: the dated run logs at the end of `user_test.md` and `mobile_test.md`; the
-    ~25 bugs found in older phases: `KNOWN_ISSUES.md` § "2026-09-28 test run: older phases".
-    v0.31.1 (2026-09-29) fixed most of them; the desktop fixes were re-checked on the test
-    desktop (`user_test.md` § v0.31.1), 6 of 7 phone fixes on a test APK (`mobile_test.md`
-    § v0.31.1). The tray, native tooltips, the Windows theme and pairing a second device were
-    then checked with the real mouse and keyboard (`user_test.md` § "Run log, 2026-09-29").
-    A second phone run the same day (85 `mobile_test.md` boxes, 63 passed) found ~10 more;
-    two are fixed in code but not yet on a phone (the queue's step deadline, the sync
-    sheet's double count), the rest are open in `KNOWN_ISSUES.md`.
-    Still unchecked: the installer, login items, a phone scanning a fresh pairing code.
-  - v0.30.2 and v0.30.3 were checked on test builds of both apps earlier.
-  - v0.30.11 (backup sees a USB SSD) was checked by calling the Rust directly on the user's
-    machine and in the browser mock, not in the app.
-  - There is no Android emulator in CI, and the phone's database, network and sync code has
-    no automated tests. "It works on the phone" is always a person (or an ADB run) saying so.
-- **Before touching phone pairing (ADR-0032):** tokens are stored hashed, which protects the
-  database file, not the network. The local-Wi-Fi fallback is unencrypted while
-  `allowLanFallback` is on (off by default since v0.24.11, `vault.rs:146`, default at `:470`); v0.22 fixes that.
-  **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
+- There is no Android emulator in CI, and the phone's database, network and sync code has no
+  automated tests. "It works on the phone" is always a person (or an ADB run) saying so. What
+  has and hasn't been checked: `WHATS_LEFT.md` § "Built recently".
+
+## Test builds (never the real install)
+
+- Desktop: run a `TesseractTest` build's `desktop.exe` directly (`tauri build --no-bundle`
+  with an override config: test identifier, port 7415, its own `CARGO_TARGET_DIR`, a copy of
+  the Vault, an AI folder of hard links). **Never run an installer or uninstaller**: Tauri's
+  kill every running `desktop.exe`, the real app included.
+- Phone: the "Tesseract Test" app (`com.v3sper.tesseract.test`, OTA off), built in WSL and
+  installed beside the real app over ADB. Check the foreground app before every tap; stop if
+  the phone is locked or in use.
+- Full recipe and the traps already hit: `docs/ops/paired-test-runs.md`.
 
 ## Documents
 
@@ -97,13 +119,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 51 written, numbered 0001–0054 (0053: a tag-link writer moves the pull clock; 0054: a transcript's timings travel with its words). **ADR-0050 carries a dated amendment (2026-10-03)**: the
-  conflict rule for the transcription mode is now "the newer change wins", tracked by a stored
-  timestamp, because its original reasoning ("the latest thing the user did") was not true of a
-  phone change made before a newer desktop one. **0021, 0033 and 0034 are reserved** for unbuilt work
-  (v0.17.1 ink overlay, v0.22 encrypted transport, v0.23 mobile draft is a title) — never
-  reuse or renumber them. **Next free number: 0055.** One-line summaries of every ADR:
-  `docs/digest/decisions.md`.
+- ADRs: 51 written (0001–0054); one-line summaries and amendments in
+  `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0055.**
 
 ## Rules for working here
 
@@ -113,7 +131,13 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - New version plans follow the template in `docs/plans/`. Put the user's decisions into one
   AskUserQuestion, recommended option first.
 - Tick `ROADMAP.md` checkboxes when items are done.
-- **Never** create worktrees without explicit instructions or permissions.
+- **Never** create worktrees without explicit instructions or permissions. A worktree branch
+  gets a readable name (`v0.31.30-phone-tag-browse`, not `worktree-agent-…`) and reaches
+  `main` through a PR, in phase order when two branches touch migrations.
+- **Phone pairing (ADR-0032):** tokens are stored hashed, which protects the database file,
+  not the network. The local-Wi-Fi fallback is unencrypted while `allowLanFallback`
+  (`VaultConfig::allow_lan_fallback`, off by default since v0.24.11) is on; v0.22 fixes that.
+  **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
 
 ## Colours, fonts and icons (ADR-0017, ADR-0040)
 
@@ -166,9 +190,8 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   folder silently drops out of the suite.
 - Name each test after the phase it checks: Rust `v0_30_3_...`, TypeScript `'v0_30 ...'`
   (space, not underscore). Then `cargo test --lib v0_30_` runs one phase.
-- Size on 2026-10-12: **1566 tests** (611 Rust, 371 bun, 584 jest), all passing. One known
-  flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`. Each ROADMAP section
-  records what its phase added.
+- The suite's size is the newest ROADMAP section's **Suite:** line; don't copy it here. One
+  known flaky test: `v0_19_4_dragging_a_card_out_of_a_box_returns_it_to_sync`.
 - **Prove a new test can fail:** break the code it covers and watch it go red. Several tests
   here passed no matter what the code did, until someone tried. When you put the file back
   from a backup, touch it (or edit it): `Copy-Item` keeps the backup's old timestamp, cargo
@@ -180,9 +203,9 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   message box in the desktop app, the Android service manifest matching its plugin, the same Whisper model on
   both apps, the whisper.rn patch registered for the exact pinned version (v0.31.2), and `release.yml` never saving a CI cache (a tag can't read another tag's cache;
   v0.30.5). A rule written only in a CLAUDE.md gets broken; prefer a test like these.
-- **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders 41 desktop
+- **Screenshots** (`docs/ops/visual-tests.md`): `bun run test:visual` renders the desktop's
   screens in a browser with fake data (`apps/desktop/src/mock/`, which fakes
-  `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures 15 screens from the phone
+  `window.__TAURI_INTERNALS__`); `bun run screens:mobile` captures the phone's screens
   over ADB. Both write to the gitignored `screenshots/`. The desktop mock can't see a bug
   where the screen is right and the Rust behind it is wrong, and because the reference images
   aren't committed it compares nothing — it only proves each screen renders.
