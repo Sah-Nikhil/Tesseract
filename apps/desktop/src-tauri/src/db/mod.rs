@@ -1206,6 +1206,10 @@ mod tests {
         assert_eq!(row("trashed"), (500, 0), "a trashed one too");
         assert_eq!(row("newest"), (600, ahead));
 
+        // The pull reads today's columns (0023 adds `transcript_segments`), so bring the
+        // schema up to date first; no later migration moves `synced_at`.
+        v.migrate_to(LATEST_VERSION);
+
         // A phone that pulled everything (its cursor is the newest watermark) gets exactly
         // the repaired rows, and paging one row at a time without the tiebreaker (an old
         // phone build) still reaches all three.
