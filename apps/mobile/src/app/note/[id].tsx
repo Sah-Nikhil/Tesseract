@@ -18,6 +18,7 @@ import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
 import { editorCss } from '@/lib/editor-css';
 import { editorTheme } from '@/lib/editor-theme';
 import { textSelectionColors } from '@/lib/text-selection';
+import { cn } from '@/lib/cn';
 import { parseInitialContent, unsupportedContentReasons } from '@/lib/tiptap-mobile-compat';
 
 const AUTOSAVE_DEBOUNCE_MS = 600; // matches desktop's autosave cadence (v0.2)
@@ -181,6 +182,10 @@ export default function NoteDetailScreen() {
   const tokens = useTokens();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const titleRef = useRef<RNTextInput>(null);
+  // v0.31.34: the title shows as at most two lines ending in "…" until it is tapped;
+  // the field exists only while editing. A long press shows the whole title.
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [showFullTitle, setShowFullTitle] = useState(false);
 
   const { data: note } = useQuery({
     queryKey: ['note', id],
@@ -189,14 +194,6 @@ export default function NoteDetailScreen() {
       return getObject(db, id);
     },
   });
-
-  // v0.31.29: Android puts a one-line field's caret at the end of its text and scrolls
-  // to it, so a long title opened showing its last words, cut on the left ("8chk editor
-  // note…", 2026-10-08 phone run). Show the start until it is tapped, and again after.
-  const noteLoaded = !!note;
-  useEffect(() => {
-    if (noteLoaded) titleRef.current?.setSelection(0, 0);
-  }, [noteLoaded]);
 
   if (!note) {
     return (
@@ -265,20 +262,65 @@ export default function NoteDetailScreen() {
         {isCanvas ? (
           <Text variant="title">{title || UNTITLED_LABEL[note.type]}</Text>
         ) : (
-          <TextInput
-            ref={titleRef}
-            value={title}
-            onChangeText={setTitleDraft}
-            onBlur={() => {
-              titleRef.current?.setSelection(0, 0);
-              void onTitleBlur();
-            }}
-            placeholder="Untitled"
-            placeholderTextColor={tokens['muted-foreground']}
-            {...textSelectionColors(tokens.primary)}
-            className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
-            style={{ includeFontPadding: false }}
-          />
+          <View>
+            {editingTitle ? (
+              <TextInput
+                ref={titleRef}
+                value={title}
+                autoFocus
+                // Wraps while editing; still one line of text: Enter closes the
+                // keyboard and a pasted line break becomes a space.
+                onChangeText={(text) => setTitleDraft(text.replace(/\s*\n\s*/g, ' '))}
+                multiline
+                scrollEnabled={false}
+                submitBehavior="blurAndSubmit"
+                returnKeyType="done"
+                onBlur={() => {
+                  setEditingTitle(false);
+                  void onTitleBlur();
+                }}
+                placeholder="Untitled"
+                placeholderTextColor={tokens['muted-foreground']}
+                {...textSelectionColors(tokens.primary)}
+                className="p-0 text-[22px] font-semibold leading-[27px] text-foreground"
+                style={{ includeFontPadding: false }}
+              />
+            ) : (
+              <Pressable
+                onPress={() => {
+                  setShowFullTitle(false);
+                  setEditingTitle(true);
+                }}
+                onLongPress={() => setShowFullTitle((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={title ? `Title: ${title}. Tap to edit` : 'Untitled. Tap to add a title'}
+              >
+                <Text
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  className={cn(
+                    'text-[22px] font-semibold leading-[27px]',
+                    title ? 'text-foreground' : 'text-muted-foreground',
+                  )}
+                  style={{ includeFontPadding: false }}
+                >
+                  {title || 'Untitled'}
+                </Text>
+              </Pressable>
+            )}
+            {showFullTitle && !editingTitle && title ? (
+              <Pressable
+                onPress={() => setShowFullTitle(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Hide full title"
+                className="mt-2 rounded-lg bg-muted px-3 py-2"
+              >
+                <Text variant="caption" className="text-foreground">
+                  {title}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         )}
       </View>
       {isLink ? (

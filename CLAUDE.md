@@ -63,10 +63,14 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-12:** newest phase **v0.31.32**; `main` carries everything built.
-  Newest release **0.15.0** (2026-10-05, phases through v0.31.26), so v0.31.28–v0.31.32 and
-  v0.21.5 are unreleased. Waiting on a phone check: v0.31.29–v0.31.32; on the test desktop:
-  v0.31.30–v0.31.31. Update this line when a phase lands or a release ships; leave the detail
+- **Snapshot, 2026-10-12:** newest phase **v0.31.35**. Newest release **0.15.0** (2026-10-05,
+  phases through v0.31.26); v0.21.5 and v0.31.28–v0.31.35 are unreleased, headed for 0.16.0.
+  Pre-release run 2026-10-12: v0.31.30 checked on both apps; late that night v0.31.35 passed on
+  both apps, v0.31.34 6 of 7 (paste not run), v0.31.33 6 of 9 (the 28:30 memo's transcript is
+  clean again, migration 0024 ran; a short memo and Cancel-during-a-run not reached); no release
+  blocker found. 2026-10-13: the 2:44 test recording was deleted from the test Vault and the
+  phone. The pairing screen's glows pass, except the waiting disc in dark. Still open for v0.31.32:
+  the recording strip in dark, which needs a recording that agent runs don't start. Update this line when a phase lands or a release ships; leave the detail
   to `ROADMAP.md`.
 
 **Two version numbers — don't mix them up.**

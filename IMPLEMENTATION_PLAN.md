@@ -92,7 +92,7 @@ CREATE TABLE objects (
   duration_ms           INTEGER,            -- v0.16.1: recorded length of a Voice Memo, written by the phone at capture and carried on its push. NULL for every other Object Type and for memos recorded before the column existed (not backfilled — the recording that knew the length is gone). On `objects`, not `attachments`: it describes the Object every surface renders, and the attachment row is a generic file record shared with images/PDFs
   synced_at             INTEGER NOT NULL DEFAULT 0, -- v0.20.2 (migration 0012, ADR-0028): the SECOND clock. "Mobile-visible state changed here, without the content changing" — set only by the four writers of `primary_collection_id` (`assign_to_collection_core`, Sync's apply loop, `merge_collections_core`, `delete_collection_core`). `modified_at` stays the CONTENT clock, and the desktop's four `modified_at DESC` surfaces (Timeline, Notes, Recent, Search) are why: bumping it on a filing would let one Sync run reshuffle and re-date all of them. The mobile pull watermark is `MAX(modified_at, synced_at)` — never either column alone. 0 on every pre-existing row and deliberately never backfilled, because `MAX(modified_at, 0)` is exactly `modified_at`, so no phone re-downloads the Vault on upgrade. Written via `next_watermark` (`max(now_ms(), current_max + 1)`), so it is STRICTLY INCREASING and can lead wall clock during a filing burst — it is a cursor, not a timestamp, and must never be rendered. **v0.31.30 (migration 0022, ADR-0053):** also set by every writer of `object_tags` for the Objects whose links changed (`commands::objects::touch_tag_links` / `touch_tag_members`), and, once, by migration 0022 on every live Object with a tag or an opt-out (one value each, above every watermark and at or above now), so paired phones re-pull those Objects' links; the only backfill this column has had
   transcript_by         TEXT,               -- v0.31.10 (migration 0020, ADR-0049): who made a Voice Memo's transcript. NULL = final (from before v0.31.10, the phone's full Whisper window, or no transcript); 'mobile_draft' = the phone's short-window draft, which the desktop re-transcribes on the full window once the memo's audio has arrived (`jobs::queue_desktop_transcript`); 'desktop' = the desktop's transcript, written whether or not the words changed (changed ⇒ `modified_at`, same ⇒ `synced_at` via `next_watermark`); 'user' = reserved for an edited transcript, which nothing automatic may overwrite. No CHECK, no backfill. On a conflict the upsert keeps a stored 'desktop'/'user' transcript (`content` and this column) against a draft or a push without the field, whatever `modified_at` says. A draft memo's title, summary and embedding wait for its `transcribe` job to end (success or failure). On both apps (mobile migration 12). **v0.31.11 (ADR-0050) adds a value, no migration:** 'desktop_pending' = the phone captured the memo in `desktop` mode and did not transcribe it; the desktop treats it like a draft (one `transcribe` job once the audio has arrived, held enrichment, and a 'desktop_pending' push never replaces a stored 'desktop'/'user' transcript), `write_desktop_transcript` makes it 'desktop', and a failed job leaves it 'desktop_pending' with the reason on the job
-  transcript_segments   TEXT,               -- v0.31.31 (migration 0023, ADR-0054): a Voice Memo's Whisper segments as JSON `[{"startMs","endMs","text"}]` (ms from the recording's start). NULL = none (never `[]`): an edited transcript, a memo transcribed before v0.31.31 that the timing run hasn't reached, any other type. INVARIANT: the texts joined by spaces are the transcript's words (whitespace aside); screens draw tappable lines only when that holds (`transcriptLines`). Written with the transcript by whichever device made it (`write_desktop_transcript_timed`; the phone's `APPLY_TRANSCRIPT_SQL`), cleared by a user edit on either app and by a `'user'` push, filled for older memos by a `segment_memo` job (`memo_timings::apply`, only over the content the job read, on `synced_at`). In `COLS`, the pull and the push. On both apps (mobile `MIGRATION_15`)
+  transcript_segments   TEXT,               -- v0.31.31 (migration 0023, ADR-0054): a Voice Memo's Whisper segments as JSON `[{"startMs","endMs","text"}]` (ms from the recording's start). NULL = none (never `[]`): an edited transcript, a memo transcribed before v0.31.31 that the timing run hasn't reached, any other type. INVARIANT: the texts joined by spaces are the transcript's words (whitespace aside); screens draw tappable lines only when that holds (`transcriptLines`). Written with the transcript by the phone (`APPLY_TRANSCRIPT_SQL`); since v0.31.33 the desktop writes its transcript with NULL here (`write_desktop_transcript`, timestamps off; same words keep theirs) and its timings come from the `segment_memo` job queued after it (ADR-0054 amended 2026-10-12), cleared by a user edit on either app and by a `'user'` push, filled for older memos by a `segment_memo` job (`memo_timings::apply`, only over the content the job read, on `synced_at`). In `COLS`, the pull and the push. On both apps (mobile `MIGRATION_15`)
   ai_tags_seen_hash     TEXT                -- v0.31.26 (migration 0021, ADR-0052): the `embedded_hash` the tag pass last asked the model about. Written by `sync::apply_tag_picks` whenever the model answered for the Object (any picks, none included; the hash the candidate query read), never on a model error. Sync's tag pass takes an Object only while this is NULL or differs from `embedded_hash` (`TAG_SKIP_SEEN`; a phone draft always qualifies), so an Object is asked once per version of its text and again after an edit re-embeds it; re-tag jobs ignore it and write it. Nullable, no backfill: after the upgrade every sparse Object is asked once more. Desktop-only: not in `commands::objects::COLS`, the HTTP API or the phone's schema
 );
 
@@ -295,7 +295,8 @@ CREATE TABLE sync_jobs (
   attempts   INTEGER NOT NULL DEFAULT 0,   -- v0.4: failed jobs retry on next wake, max 3 attempts
   created_at INTEGER NOT NULL,             -- v0.31.23: for 'suggest_tags' this is the re-tag RUN's start, not the row's insert time: every job of one run carries it, and anything queued while that run still has jobs waiting joins it (`sync::retag::enqueue_retag`). A run's total/done/failed are a COUNT over one created_at, which is what makes the progress bar survive a restart with nothing stored elsewhere
   last_error     TEXT,                     -- v0.20.5 (migration 0013, ADR-0030): why the last attempt failed, capped at `jobs::ERROR_MAX_CHARS`. Written ONLY by `jobs::mark`, which takes a `Result` rather than a `bool` so a failure cannot be recorded without one. Cleared by SUCCESS ONLY — it deliberately survives the move back to `pending` that "Retry failed" and the launch auto-retry perform, because wiping it there blanks the rail badge and leaves the failed-jobs list describing a job it can no longer explain. NULL on a job that failed before v0.20.5: not backfilled, because the reason genuinely was not kept
-  last_failed_at INTEGER                   -- v0.20.5: epoch ms of the most recent failure. Distinguishes "failed ten minutes ago" from "failed in March and nobody looked", and orders the failed-jobs list (Settings until v0.30; Insights → Background work since, ADR-0045)
+  last_failed_at INTEGER,                  -- v0.20.5: epoch ms of the most recent failure. Distinguishes "failed ten minutes ago" from "failed in March and nobody looked", and orders the failed-jobs list (Settings until v0.30; Insights → Background work since, ADR-0045)
+  auto           INTEGER NOT NULL DEFAULT 0 CHECK (auto IN (0, 1))  -- v0.31.33 (migration 0024, ADR-0054 amended 2026-10-12): 1 = a 'segment_memo' job the desktop queued after its own transcript (`memo_timings::enqueue_after_transcript`); 0 = everything else. An auto job is no timing run's: `current_run_start`, `progress_core` and `cancel_core` filter `auto = 0`; a run started while one waits adopts it (`auto = 0`, the run's `created_at`). A later rebuild of this table must carry the column
 );
 
 -- v0.20.5: the failed-jobs list (Insights → Background work since v0.30) and the rail
@@ -1052,7 +1053,7 @@ pull's rows carry `transcriptSegments`. No new route.
   them on the memo route (`{ kind: "memo", memoId, highlight? }`); the Memo View marks matching
   words in `<mark>` (`markTerms`, accent- and case-blind like `unicode61`) and scrolls to the
   first. `quick_search` (Ctrl+K) and `GET /search` are unchanged.
-- **Timings (ADR-0054):** written with the transcript — desktop `transcribe_one` asks
+- **Timings (ADR-0054):** written with the transcript (desktop half superseded by v0.31.33 below: timestamps off, timings from a second pass) — desktop `transcribe_one` asks
   whisper-server for `response_format=verbose_json` with `no_timestamps=false`
   (`ai::transcribe::Transcript::from_reply`, `parse_segments`: seconds → ms, monotonic, all or
   none), and then the transcript's text is the segments joined; phone `segmentsToStore` (whisper.rn
@@ -1065,9 +1066,31 @@ pull's rows carry `transcriptSegments`. No new route.
   `cancel_memo_timings() -> { removed, timed }` (`memo_timings.rs`). Eligible: a live memo with a
   transcript and audio, no segments, not `'user'`, no pending/running `transcribe`. One
   `segment_memo` job each, stamped with the run's start (as re-tag runs). The drain (phase 1d,
-  after transcription, `TIMING_PHASE_BUDGET_MS`) runs Whisper on the stored audio and keeps the
+  after transcription, `TIMING_PHASE_BUDGET_MS`; phase 5b since v0.31.33) runs Whisper on the stored audio and keeps the
   timings only if `align` matches at least `MIN_SIMILARITY` (0.9) of the words in order; kept
   segments carry the **stored** words. A skip is `done` with the reason in `last_error`. Estimate:
   `TIMING_SECONDS_PER_MEMO` (2 s) per memo + `TIMING_SECONDS_PER_AUDIO_SECOND` (0.1) per second
   of audio (`TIMING_ASSUMED_MEMO_SECONDS` = 30 for a memo with no length). Settings → AI models →
   Background work → Memo timings; the bar and Cancel also in Insights → Background work.
+
+### v0.31.33 — Desktop transcripts with timestamps off; timings from a second pass (desktop, ADR-0054 amended)
+
+- **Transcript request:** `Transcriber::transcribe` posts `inference_fields(false)` =
+  `response_format=json`, `temperature=0.0` after the file, exactly the pre-v0.31.31 request
+  (no `no_timestamps`, so the spawn flag `-nt` holds), and returns `parse_transcript`'s text.
+  `Transcriber::transcribe_timed` posts `inference_fields(true)` (`verbose_json`,
+  `no_timestamps=false`) and is used only by `memo_timings::time_one`.
+- **Write:** `jobs::write_desktop_transcript` — changed words set `transcript_segments = NULL`;
+  same words keep the stored segments.
+- **Queue:** `finish_transcribe_job`, on `Ok` only, calls
+  `memo_timings::enqueue_after_transcript(conn, id, now)`: `INSERT OR IGNORE … SELECT …
+  ELIGIBLE_FROM_WHERE AND o.id = ?` with `auto = 1`, so none for `'user'`, a memo with timings,
+  no audio, or a waiting `transcribe`; `idx_sync_jobs_dedup` keeps one pending.
+- **Drain:** the timing phase moved from 1d (after transcription) to 5b (after titles, captions,
+  insight scan and purge; before re-tags). It runs when `memo_timings::jobs_waiting` (any pending
+  `segment_memo`), returns at once under `sync_running` and stops at the next job once a Sync
+  starts; `wait_for_retag_to_yield` also waits for it. The background loop's short pause
+  (`RETAG_LOOP_PAUSE_SECS`) applies while any timing job waits.
+- **Schema:** desktop migration 0024 (`0024_auto_timing_jobs.sql`) adds `sync_jobs.auto`; user_version 24.
+  No API change: `memo_timings_progress` and `cancel_memo_timings` keep their shapes and now
+  ignore auto jobs.

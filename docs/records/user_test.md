@@ -3254,6 +3254,62 @@ side changes it. ADR-0050.
 *Seen in the browser mock (2026-09-30): emitting `settings-changed` moves an open pane to a value
 set elsewhere. Not yet seen with a real phone making the change.*
 
+## Run log, 2026-10-12 (late): v0.31.33 and v0.31.35 before release 0.16.0
+
+Run by a Claude subagent over the test desktop's debug port, paired with a test APK of the same
+tree (`mobile_test.md` § "Run log, 2026-10-12 (late)"). Built from main `a25ba52` plus the
+uncommitted v0.31.33–v0.31.35 working tree, same override, target folder and AI folder as the
+run below. The test Vault was **not** restored this time (the pairing was kept). The real
+Tesseract stayed open and untouched.
+
+- **Migration 0024: pass.** `user_version` 23 → 24 on first open; `sync_jobs.auto` present, all 778
+  existing rows `auto = 0`.
+- **§ v0.31.33: 6 pass, 1 partly, 2 not reached.** The 28:30 memo re-transcribed is byte-identical
+  to its pre-v0.31.31 text (10,514 characters, no quote marks); one automatic timing job per
+  transcript, skipped honestly on the 28:30 memo (63%) and timed on the 2:28 one; Settings shows no
+  run for it; a run adopts it; a `'user'` memo gets none. Partly: Sync with one timing job. Not
+  reached: a short memo (no speech memo could be put on the phone) and Cancel during a run (one
+  eligible memo on the test Vault). Re-transcriptions were started by adding `transcribe` rows to
+  the test Vault with the app closed; there is no button for it.
+- **§ v0.31.31 leftovers:** "A new memo has lines" now passes; the timestamps-on box is
+  superseded by v0.31.33; the phone-draft edit and memos without audio are still not run.
+- **v0.31.35 desktop look: pass.** The Memo View's timed transcript is one paragraph
+  (`<p data-testid="memo-lines">`, 32 inline `role="button"` spans on the 2:28 memo); a click on
+  "Play from 0:23" played from 0:23, lit that sentence (`aria-current`, `bg-accent-subtle`), and a
+  sentence that wraps stays lit on both lines; 6 s later the light had moved to the next sentence.
+  Readable in light and in dark (dark checked by adding the `dark` class for the screenshot).
+  While a sentence plays its `title` is dropped, so "Play from …" tooltips skip the lit one.
+- Data left on the test Vault: the 2:28 memo's transcript replaced by the desktop's new one (and
+  its timings), a 2:44 phone memo of TV audio, an empty phone note, a Sync's filing (13 filed, 18
+  tagged). Nothing left running.
+
+## Run log, 2026-10-12: v0.31.30 and v0.31.31 before release 0.16.0
+
+Run by a Claude subagent over the test desktop's debug port, paired with a test APK of the same
+commit (`mobile_test.md` § "Run log, 2026-10-12"). Main at `a25ba52` (v0.31.32), built with
+`tauri build --no-bundle` and the TesseractTest override (`com.v3sper.tesseract.v031test`, port
+7415, debug port 9333) into `D:\cargo-target-v031test`; AI folder `D:\TesseractTest-ai` (hard
+links). The test Vault was put back to `D:\TesseractTest-snap` (the 2026-10-09 copy at
+`user_version` 21) so migrations 0022 and 0023 ran on it; the database it replaced was moved to
+`D:\TesseractTest-vault-pre-v016\`. The real Tesseract stayed open and untouched.
+
+- **Migration: pass.** 21 → 23; 66 tagged or opted-out Objects re-stamped, unique, above every
+  older watermark; no `modified_at` changed.
+- **§ v0.31.30: 6 of 6 pass** (the tag edits through the IPC commands the screens call).
+- **§ v0.31.31: 11 pass, 2 partly, 1 fail, 1 not run.** Fail, and a release blocker: the 28:30
+  memo transcribed with timestamps on is 14,938 characters of partly garbled text against
+  10,460 with them off (fix chosen by the user: v0.31.33, the desktop transcribes with
+  timestamps off, then times the memo with `segment_memo`). Partly: a new memo's lines (only
+  older timed memos were seen), and "memos without audio are not counted" (none on the test
+  Vault). Not run: an edit on a phone-drafted memo surviving the queue.
+- Also found: a killed app's `whisper-server` survives the restart's sweep; a skipped timing
+  job's reason is only in the database; the test desktop exited on its own once between 21:34
+  and 22:17 (no crash event; restarted). `KNOWN_ISSUES.md` § v0.31.31 and § "2026-10-12
+  pre-release run".
+- Left on the test Vault: three edited memo transcripts, a renamed image ("ThinkPad vs Colab
+  v016 rename"), one trashed image, the tag changes above, and timings on 13 memos. Nothing
+  left running.
+
 ## Run log, 2026-10-11: v0.21.5 on the TesseractTest desktop
 
 Run by a Claude subagent over the test desktop's debug port, started 2026-10-09 and finished
@@ -3873,20 +3929,38 @@ Browse Tag view itself, is `mobile_test.md` § v0.31.30. Use the TesseractTest d
 row's clock without a phone, read `GET /objects?since=<a recent serverTime>` with a paired
 token, as `scripts/api-smoke.ps1` does, or the database copy.
 
-- [ ] **The upgrade.** Open a copy of a Vault from before v0.31.30: it opens normally, at
+- [x] **The upgrade.** Open a copy of a Vault from before v0.31.30: it opens normally, at
       `user_version` 22, and `SELECT COUNT(*) FROM objects WHERE synced_at > 0` grew by about the
       number of live tagged Objects. Nothing on the Timeline, Notes or Search moved or changed
       its date.
-- [ ] **A tag added by hand on a pinned Object** (Inspector → Tags → add): that Object is in the
+      *2026-10-12, test desktop built from main `a25ba52`, on `D:\TesseractTest-snap` (a
+      `user_version` 21 copy): opened normally at 23 (0022 and 0023 both ran). All 66 live
+      Objects with a tag or an opt-out got a unique `synced_at` above the old highest watermark
+      and at or above the start time; no `modified_at` or `created_at` changed and no untagged
+      Object moved. The count of `synced_at > 0` grew by only 2 (85 → 87), because 63 of the 66
+      already had a non-zero `synced_at`: the box's count is the wrong measure, the values are
+      what matters.*
+- [x] **A tag added by hand on a pinned Object** (Inspector → Tags → add): that Object is in the
       next `GET /objects?since=` page; its date on the Timeline is unchanged and it did not jump
       to the top.
-- [ ] **A tag removed by hand on an Object you filed yourself**: the same.
-- [ ] **A merge** (Folders → Tags → Select two → Merge): every Object that carried the loser is
+      *2026-10-12: "I was Bearish on AI" (pinned) + `goal-setting`: `synced_at` became the
+      Vault's highest watermark, `modified_at` unchanged. Driven through `add_tag`, the command
+      the Inspector calls, not the Inspector itself. The phone then listed it under the Tag.*
+- [x] **A tag removed by hand on an Object you filed yourself**: the same.
+      *2026-10-12: `docker` removed from "tesseract container lock on desktop" (hand-filed), and
+      `iso` from the pinned note: both moved `synced_at` only.*
+- [x] **A merge** (Folders → Tags → Select two → Merge): every Object that carried the loser is
       in the next pull; Objects that only carried the survivor are not.
-- [ ] **A re-tag** (right-click a card → Re-tag): once its job is done, that Object is in the
+      *2026-10-12: `claude-loops` into `claude code` (`merge_tags`): the loser's one Object moved,
+      the survivor's other two did not.*
+- [x] **A re-tag** (right-click a card → Re-tag): once its job is done, that Object is in the
       next pull. (Don't judge this by a Sync run: Sync re-stamps every Object it files anyway,
       ADR-0028.)
-- [ ] **Adding a tag the Object already has** (same name, other case): nothing new in the pull.
+      *2026-10-12: `start_retag` on one note; when the job finished its `synced_at` had moved
+      (the model picked the same two tags).*
+- [x] **Adding a tag the Object already has** (same name, other case): nothing new in the pull.
+      *2026-10-12: `TESSERACT` on an image tagged `tesseract`: returned the existing tag,
+      `synced_at` unchanged.*
 
 ## v0.31.31 — The memo view's extras: edit, search marks, tap a line (desktop)
 
@@ -3896,50 +3970,171 @@ first.
 
 **Edit**
 
-- [ ] **Edit and Save.** Open a memo → Edit: a text box with the transcript, a blank line between
+- [x] **Edit and Save.** Open a memo → Edit: a text box with the transcript, a blank line between
       paragraphs, the caret in it; Save is off. Change a word → Save: "Transcript saved", the new
       words, "Edited" beside "Transcript".
       *2026-10-09/11, browser mock (Playwright `memo.spec.ts`): pass. Not yet on the test desktop.*
-- [ ] **The title stays; the AI title and summary are redone.** After the Save, and after a restart,
+      *2026-10-12, test desktop (`a25ba52`): pass on "Reel idea - dust on an outdated app"
+      ("make a wheel" → "make a reel"): the caret in the box, Save off until the change, the
+      toast, the words, "Edited". Every memo on the test Vault is one paragraph, so the blank
+      line between paragraphs wasn't seen.*
+- [x] **The title stays; the AI title and summary are redone.** After the Save, and after a restart,
       the memo's own title is the one noted. Once the queue has drained, the AI title and summary
       describe the corrected words (Insights → Background work shows a "Titles & summaries" job).
-- [ ] **Cancel, Escape, an empty box, Ctrl+Enter.** Cancel and Escape keep the old transcript; an
+      *2026-10-12: `title` stayed "Reel idea - dust on an outdated app" after the Save and after a
+      restart; `transcript_by` `'user'`; a `title_summary` job (no `title` job) rewrote the AI
+      title from "Outdated app with dust and cloth animation" to "Outdated VS Code app reveal in
+      a reel".*
+- [x] **Cancel, Escape, an empty box, Ctrl+Enter.** Cancel and Escape keep the old transcript; an
       emptied box can't be saved; Ctrl+Enter saves.
-      *2026-10-09, browser mock: all four pass.*
-- [ ] **Search finds the new words at once** (keyword mode); a word the edit removed no longer finds it.
+      *2026-10-09, browser mock: all four pass.* *2026-10-12, test desktop: all four pass.*
+- [x] **Search finds the new words at once** (keyword mode); a word the edit removed no longer finds it.
+      *2026-10-12: a new word added by an edit ("zanzibarquux", and the prefix "zanzibar") found
+      the memo at once; "wheel", which the edit removed, found nothing.*
 - [ ] **Nothing automatic writes over it.** Edit a short memo the phone drafted before the desktop
       transcribed it: no `transcribe` job runs for it, and the edit survives the queue and a phone
       sync.
-- [ ] **The phone gets the edit** (`mobile_test.md` § v0.31.31), and **an edit made on the phone
+      *2026-10-12: not run (needs a memo the phone drafted, i.e. a recording).*
+- [x] **The phone gets the edit** (`mobile_test.md` § v0.31.31), and **an edit made on the phone
       arrives here** marked "Edited", re-titled once.
+      *2026-10-12: pass both ways. The desktop's edits reached the test APK marked "Edited"; an edit
+      made on the phone arrived as `'user'` with its timings cleared, showed "Edited" here, got
+      one `title_summary` job (AI title "Mobile memo editing in stream chat"), and that title went
+      back to the phone.*
 
 **Search marks**
 
-- [ ] Search (Ctrl+K, Enter) for a word in a memo's transcript, open the memo from the results: the
+- [x] Search (Ctrl+K, Enter) for a word in a memo's transcript, open the memo from the results: the
       word is marked and scrolled into view; a prefix ("verif") marks "verification".
       *2026-10-11, browser mock: pass (one mark, in view).*
-- [ ] A memo the search found only by meaning or a tag shows no marks; the same memo opened from the
+      *2026-10-12, test desktop: "pellicular" marked in a 0:16 memo; the prefix "industr" marked
+      "industries" in the last lines of the 28:30 memo, scrolled into view. The mark is a faint
+      grey, readable in the light theme.*
+- [x] A memo the search found only by meaning or a tag shows no marks; the same memo opened from the
       Inbox shows none. *Mock: the Inbox half passes.*
+      *2026-10-12, test desktop: "orthography errors" found the spelling memo by meaning only: no
+      marks. The same memo opened from the Timeline: no marks.*
 
 **Lines you can click**
 
-- [ ] **A new memo has lines.** Record a memo on the phone in `desktop` mode (or let the desktop
+- [x] **A new memo has lines.** Record a memo on the phone in `desktop` mode (or let the desktop
       re-transcribe a draft): its Memo View shows one line per sentence or so; clicking a line plays
       from there and lights it; the lit line follows playback. *Mock: click lights the line (the
       mock's audio can't play).*
-- [ ] **An edit removes them**: after Save the transcript is paragraphs again, nothing to click.
+      *2026-10-12, test desktop, partly: no new memo was recorded. On an older memo given timings
+      by the run below ("Building a physical alarm system…", 21 lines), a click on line 11 played
+      from 0:45 (muted) and lit it; 6 s later line 13 was lit. The header says 1:29 and the player
+      1:31 for that memo (the stored length is shorter than the file).*
+      *2026-10-12 (later), test desktop with v0.31.33–35: pass. A 2:44 memo recorded on the test APK
+      (phone transcript and timings, `both` mode) showed 53 clickable sentences here; a click played
+      from its start and lit it. The 2:28 memo re-transcribed by the desktop got its lines from
+      the v0.31.33 timing job (32 sentences). Lines are now sentences in one paragraph (v0.31.35).*
+- [x] **An edit removes them**: after Save the transcript is paragraphs again, nothing to click.
+      *2026-10-12: a 3-line memo edited and saved: 0 lines, one paragraph, `transcript_segments`
+      NULL.*
 - [ ] **The long memo still transcribes cleanly with timestamps on.** Re-transcribe the 28:30 memo
       (or the longest on the test Vault): no repeated tail ("I am telling you…"), about as long as
       before (v0.28 measured 10,514 characters with `-mc 0`).
+      ***2026-10-12: fails; a release blocker, to be fixed in v0.31.33.*** The test desktop's own
+      `whisper-server` (same flags, `-nt -mc 0`), given the 28:30 memo's audio the way
+      `transcribe` sends it (`verbose_json`, `no_timestamps=false`): no repeated tail, but
+      **14,938 characters** in 462 segments, against **10,460** with timestamps off (the same
+      server, `json`). The extra text is garbled quoted fragments ("You can say, "I" "Sign"
+      "Redness""). The timings run skipped this memo for the same reason (63% of the words the
+      same). Per-request `no_timestamps` itself works: the 2:28 memo gave 34 timed segments with it
+      false and 5 untimed blocks with it true. `KNOWN_ISSUES.md` § v0.31.31.*
+      *Superseded by v0.31.33: the transcript request has timestamps off again, and the 28:30 memo
+      re-transcribed on 2026-10-12 is byte-identical to its pre-v0.31.31 text (§ v0.31.33).*
 
 **Timings for older memos (Settings → AI models → Background work → Memo timings)**
 
-- [ ] **Find timings…** shows a count, minutes of audio and an estimate; Start → a toast, a bar
+- [x] **Find timings…** shows a count, minutes of audio and an estimate; Start → a toast, a bar
       "Finding timings · N%" with Cancel, the same in Insights → Background work.
       *2026-10-11, browser mock: dialog, Start, bar, Cancel from Background work: pass.*
-- [ ] **A run on the test Vault**: when it ends, the toast counts timed / skipped / failed; timed
+      *2026-10-12, test desktop: "15 memos · 42 min of audio · about 5 min"; Start → "Finding
+      timings for 15 memos in the background.", the bar in Settings and in Insights → Background
+      work; Cancel from the bar: pass.*
+- [x] **A run on the test Vault**: when it ends, the toast counts timed / skipped / failed; timed
       memos have clickable lines whose words are exactly the stored transcript (unchanged — compare
       a memo's text before and after); a skipped memo's job row says why. Restart mid-run: the bar
       comes back and the run continues. Cancel: the rest are left untouched.
+      *2026-10-12: 13 timed, 2 skipped, 0 failed, in about 2 minutes. Every memo's `content`,
+      `content_text` and title are byte-identical before and after; segments are real (median
+      2.5–5 s, longest 12.6 s, last end = the memo's length). Restarted (process killed) at 6 of
+      15: the bar came back at 40% and the run went on. A second run over the 2 skipped,
+      cancelled at once: "Stopped. 0 memos got timings; 2 not reached.", neither touched; run to
+      the end: "Timings found for 0 memos. 2 memos left without: the words didn't match closely
+      enough." The reason per memo ("the re-run heard different words (63% the same, 90%
+      needed)…") is in the job row's `last_error`, but no screen shows it: the job is `done`, and
+      only failed jobs list their errors. Also found: the killed app's `whisper-server` outlived
+      it (`KNOWN_ISSUES.md` § v0.31.31).*
 - [ ] **Edited memos and memos without audio are not counted** in the dialog.
-- [ ] **The phone gets the timings** by its next sync (`mobile_test.md` § v0.31.31).
+      *2026-10-12, partly: 16 memos, 1 edited → 15; after two edits and the run, 2 (only the
+      untimed ones). The test Vault has no memo without audio, so that half wasn't seen.*
+- [x] **The phone gets the timings** by its next sync (`mobile_test.md` § v0.31.31).
+      *2026-10-12: pass: the phone showed one line per segment on a memo timed by the run.*
+
+## v0.31.33 — Desktop transcripts with timestamps off; timings from a second pass
+
+Test desktop, a build of this branch. Background work is Insights → Background work; memo
+timings are Settings → AI models → Background work → Memo timings.
+
+- [x] **The long memo's transcript is clean again.** Re-transcribe the 28:30 memo (or a copy). The
+      transcript is close to 10,460 characters (not ~14,900), with no runs of quoted fragments.
+      *2026-10-12, test desktop from `a25ba52` + the v0.31.33–35 working tree: pass. There is no
+      button to re-transcribe, so a `transcribe` job was added to the test Vault's `sync_jobs` with
+      the app closed (twice, for the 28:30 and the 2:28 memo). The 28:30 memo's new transcript is
+      **byte-identical to the stored pre-v0.31.31 one: 10,514 characters of `content_text`, no
+      quote marks** (whisper-server's raw reply was 10,460 in the 2026-10-12 measurement; the
+      stored text adds paragraph breaks). It took about 14 s with the slot warm, about 30 s from
+      a cold start. The request shape itself was not captured on the wire; the result matches the
+      timestamps-off reply and the code path is `inference_fields(false)`.*
+- [x] **One timing job follows it.** Right after, Background work shows one "Memo timings" job for
+      that memo, and no second one however often the drain runs. It runs after the memo's title
+      appears, not before.
+      *2026-10-12: pass. Each re-transcribed memo got exactly one `segment_memo` row with `auto = 1`
+      (Background work's "Memo timings" count went 17 → 19), none later through several drains.
+      Both memos already had AI titles, so "after the title" was only seen as the phase order:
+      the `title_summary` job waiting at start finished before the timing job ran.*
+- [x] **Its result is honest.** The job either gives the memo tappable lines (Memo View: one line
+      per segment, a click plays from there) or is "skipped" with a reason such as "the re-run heard
+      different words (NN% the same, 90% needed)". The transcript text is unchanged either way.
+      *2026-10-12: pass both ways. The 2:28 memo (its words changed by the re-transcription, 1,666 →
+      1,477 characters, close to the 1,485 of the timestamps-off measurement) got 32 timed
+      sentences; a click on "Play from 0:23" played from 0:23 and lit that sentence. The 28:30 memo
+      was skipped, `last_error` "the re-run heard different words (63% the same, 90% needed), so
+      its timings would not fit", its text unchanged. So the 28:30 memo never gets timings; see
+      `KNOWN_ISSUES.md` § "2026-10-12 pre-release run".*
+- [ ] **A short memo gets lines.** Record or share a 10–30 s memo, let the desktop transcribe it;
+      within a drain or two its lines are tappable and the transcript did not change.
+      *2026-10-12, not reached: a short speech memo could not be put on the phone (sharing a file
+      needs the Files app in front, which the run's permission check refused; the one recording
+      made was 2:44 and transcribed by the phone, timings included). The desktop half was seen on
+      the 2:28 memo above.*
+- [x] **Settings doesn't show it as a run.** While an automatic timing job waits (or just after
+      one ran), Settings → Memo timings shows no progress bar and no "last run" from it.
+      *2026-10-12: pass. `memo_timings_progress` read while the 28:30 memo's automatic job waited,
+      and again after both automatic jobs ran, returned the earlier user run (2 memos, inactive);
+      Settings → AI models showed "Find timings…" with no bar.*
+- [ ] **Cancel leaves it.** Start a Memo timings run, let a desktop transcription finish during it,
+      press Cancel: the run's jobs go, the automatic one still runs.
+      *2026-10-12, not reached: needs a run with jobs left while a new memo is transcribed; the test
+      Vault had one memo eligible for a run (the 28:30 one) and no new memo could be shared.*
+- [x] **A run adopts a waiting one.** With an automatic job waiting, start a run: the run's total
+      equals the number the dialog promised.
+      *2026-10-12: pass, through the dialog's own IPC calls fired by a script the moment the 28:30
+      memo's automatic job appeared: `memo_timings_preview` 1 memo, `start_memo_timings` 1,
+      progress total 1; the job's `auto` went 1 → 0 and its `created_at` to the run's start. The run
+      then ended "skipped 1" with the same reason.*
+- [x] **An edited transcript gets no timings.** Edit a memo's transcript, then make the desktop
+      transcribe it again (or push a `'user'` transcript from the phone): no timing job appears.
+      *2026-10-12: pass. A `transcribe` job on an 18 s `'user'` memo (edited in the 2026-10-12 run)
+      finished `done`, wrote nothing (282 characters, same `modified_at`) and queued no
+      `segment_memo` job.*
+- [ ] **Sync isn't held up.** Press Sync while timing jobs wait: the Sync finishes without waiting
+      for every timing job (one in progress may finish first).
+      *2026-10-12, partly: with one timing job (the 28:30 memo, about 24 s) queued, Sync was pressed
+      (`run_sync`) 4 s later; the timing job finished at 24 s and the Sync at 60 s (it filed 13 and
+      tagged 18), with no error. Only one timing job existed, so "doesn't wait for every job" wasn't
+      seen. The job's row stayed `pending` until it was `done`; no `running` state was observed.*
+

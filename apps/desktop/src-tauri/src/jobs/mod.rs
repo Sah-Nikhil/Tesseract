@@ -624,31 +624,18 @@ pub(crate) fn queue_desktop_transcript(conn: &Connection, object_id: &str) -> ru
 /// - Same words ⇒ not a content edit, but phone-visible, so `synced_at` moves via
 ///   `next_watermark` and `modified_at` stays (the memo is not re-dated). "Same" is
 ///   compared on the flattened text, so a JSON shape difference is not a change.
-/// v0.31.31: the untimed form, kept for the tests written against it; the app writes
-/// through write_desktop_transcript_timed.
-#[cfg(test)]
+///
+/// v0.31.31 (ADR-0054): a memo's timings travel with its words. v0.31.33 (amended
+/// 2026-10-12): the desktop's transcript comes without timings (its request has
+/// timestamps off), so changed words clear `transcript_segments` (the old ones timed
+/// other words) and `finish_transcribe_job` queues the `segment_memo` job that times the
+/// new ones. Same words keep the stored segments, which still time them.
 pub(crate) fn write_desktop_transcript(
     conn: &Connection,
     obj_id: &str,
     text: &str,
     now: i64,
 ) -> Result<(), String> {
-    write_desktop_transcript_timed(conn, obj_id, text, &[], now)
-}
-
-/// v0.31.31 (ADR-0054): `write_desktop_transcript` with the transcript's segments, which
-/// are written with it and under the same rules (never over `'user'`). Changed words:
-/// the segments replace whatever was stored (NULL when there are none, because the old
-/// ones timed other words). Same words: segments the desktop got replace the stored
-/// ones, and none keeps them.
-pub(crate) fn write_desktop_transcript_timed(
-    conn: &Connection,
-    obj_id: &str,
-    text: &str,
-    segments: &[crate::models::TranscriptSegment],
-    now: i64,
-) -> Result<(), String> {
-    let segments_json = segments_json(segments)?;
     let row: Option<(Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT content, transcript_by FROM objects WHERE id = ?1",
@@ -667,17 +654,16 @@ pub(crate) fn write_desktop_transcript_timed(
     if unchanged {
         let watermark = crate::commands::objects::next_watermark(conn)?;
         conn.execute(
-            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1, \
-               transcript_segments = COALESCE(?3, transcript_segments) \
+            "UPDATE objects SET transcript_by = 'desktop', synced_at = ?1 \
              WHERE id = ?2 AND transcript_by IS NOT 'user'",
-            params![watermark, obj_id, segments_json],
+            params![watermark, obj_id],
         )
     } else {
         conn.execute(
-            "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = ?4, \
+            "UPDATE objects SET content = ?1, transcript_by = 'desktop', transcript_segments = NULL, \
                modified_at = MAX(?2, modified_at + 1) \
              WHERE id = ?3 AND transcript_by IS NOT 'user'",
-            params![wrap_plain_text(text), now, obj_id, segments_json],
+            params![wrap_plain_text(text), now, obj_id],
         )
     }
     .map_err(|e| e.to_string())?;
@@ -730,13 +716,24 @@ pub(crate) fn fill_missing_duration(conn: &Connection, obj_id: &str, decoded_sec
 /// than leave the memo untitled because the desktop couldn't transcribe it (no audio
 /// slot, no speech found). On a memo with no transcript at all they find no content
 /// and enqueue nothing new. Never `?`: a drain marks and moves on.
+///
+/// v0.31.33 (ADR-0054, amended 2026-10-12): on success, also one `segment_memo` job for
+/// the memo's timings (`memo_timings::enqueue_after_transcript`), which skips a `'user'`
+/// transcript and one that kept its timings. It runs after titles and captions
+/// (`drain_inner`'s phase 5b), so the second Whisper pass never delays them.
 fn finish_transcribe_job(conn: &Connection, job_id: &str, obj_id: &str, outcome: Result<(), String>) {
+    let succeeded = outcome.is_ok();
     mark(conn, job_id, outcome);
     // v0.28: the transcript is the thing `enqueue_enrichment`'s `has_content` gate
     // was waiting for. ADR-0041 was explicit that the gate must not be loosened;
     // giving it real content is the legitimate way past it.
     let _ = enqueue_enrichment(conn, obj_id);
     let _ = enqueue_embed(conn, obj_id);
+    if succeeded {
+        if let Err(e) = crate::memo_timings::enqueue_after_transcript(conn, obj_id, now_ms()) {
+            eprintln!("[memo timings] {obj_id}: could not queue the timing job: {e}");
+        }
+    }
 }
 
 /// First-launch (v0.5) backlog: enqueue enrichment for the whole corpus (§5.7).
@@ -1449,11 +1446,6 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // and enrichment to that.
     let _ = drain_transcriptions(app).await;
 
-    // Phase 1d — memo timings (v0.31.31, ADR-0054): a run the user started from
-    // Settings. Right after transcription, while the audio slot is loaded; time-boxed,
-    // best-effort like the phase above.
-    let _ = drain_memo_timings(app).await;
-
     // Phase 2 — title_summary (generative slot).
     drain_title_summary(app).await?;
 
@@ -1467,6 +1459,14 @@ async fn drain_inner(app: &AppHandle) -> Result<usize, String> {
     // Phase 5 — purge_trash (v0.8.5, ADR-0009 opportunistic cadence). Best-effort,
     // same treatment as the insight scan above.
     let _ = crate::trash::drain_pending_purge(app).await;
+
+    // Phase 5b — memo timings (v0.31.31, ADR-0054): a run the user started from
+    // Settings, and since v0.31.33 the one job queued after each desktop transcript.
+    // After titles and captions, so a second Whisper pass never holds a new memo's
+    // title back (it costs a reload of the audio slot when jobs wait); before re-tags,
+    // because a new memo's timings are its own work. Time-boxed, skipped by a Sync's
+    // drain, best-effort like the phases around it.
+    let _ = drain_memo_timings(app).await;
 
     // Phase 6 — suggest_tags: re-tag runs the user started (v0.31.23). Last, so a new
     // capture's own work comes first on every pass, and time-boxed, so a long run hands
@@ -1556,11 +1556,14 @@ async fn drain_retags(app: &AppHandle) -> Result<(), String> {
 /// set), up to `RETAG_SYNC_WAIT_MS`. Without it the Sync's drain found the flag taken
 /// and returned at once, and a capture made during a long run was clustered unembedded.
 /// Only while a re-tag run is waiting; otherwise a Sync starts exactly as before.
+/// v0.31.33: and while memo-timing jobs wait, which stop at the next job the same way.
 pub(crate) async fn wait_for_retag_to_yield(app: &AppHandle) {
     let state = app.state::<AppState>();
     let waiting = {
         let guard = state.db.lock().unwrap();
-        guard.as_ref().is_some_and(crate::sync::retag::run_waiting)
+        guard
+            .as_ref()
+            .is_some_and(|c| crate::sync::retag::run_waiting(c) || crate::memo_timings::jobs_waiting(c))
     };
     if !waiting {
         return;
@@ -1800,13 +1803,20 @@ async fn drain_transcriptions(app: &AppHandle) -> Result<(), String> {
 /// v0.31.31 (ADR-0054): run memo-timing jobs one at a time, read fresh each time (so a
 /// Cancel is never outrun), until none are left or `TIMING_PHASE_BUDGET_MS` is spent.
 /// A missing audio slot fails each waiting job with the reason (ADR-0030).
+///
+/// v0.31.33: runs a run's jobs and those queued after a desktop transcript alike, and,
+/// like `drain_retags`, never while `sync_running` is set: a Sync's drain skips it and a
+/// background drain stops at the next job once a Sync starts.
 async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
     use crate::memo_timings;
     let state = app.state::<AppState>();
+    if state.sync_running.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     {
         let guard = state.db.lock().unwrap();
         let conn = guard.as_ref().ok_or("vault not initialized")?;
-        if !memo_timings::run_waiting(conn) {
+        if !memo_timings::jobs_waiting(conn) {
             return Ok(());
         }
     }
@@ -1835,7 +1845,7 @@ async fn drain_memo_timings(app: &AppHandle) -> Result<(), String> {
     let started = std::time::Instant::now();
     let budget = Duration::from_millis(config::TIMING_PHASE_BUDGET_MS);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while started.elapsed() < budget {
+    while started.elapsed() < budget && !state.sync_running.load(Ordering::SeqCst) {
         let next = {
             let guard = state.db.lock().unwrap();
             let conn = guard.as_ref().ok_or("vault not initialized")?;
@@ -1913,7 +1923,8 @@ pub(crate) async fn decode_memo_audio(app: &AppHandle, obj_id: &str) -> Result<c
 /// The rest of `transcribe_one`, once the audio is decoded.
 async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio::Pcm) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let crate::ai::transcribe::Transcript { text: transcript, segments } = {
+    // v0.31.33: the plain transcript, timestamps off (`Transcriber::transcribe`).
+    let transcript = {
         let guard = state.transcriber.lock().await;
         let t = guard.as_ref().ok_or("the transcription slot is not loaded")?;
         t.transcribe(&pcm).await?
@@ -1947,8 +1958,9 @@ async fn transcribe_decoded(app: &AppHandle, obj_id: &str, pcm: crate::ai::audio
     // writes the final transcript and `transcript_by = 'desktop'`, never over `'user'`.
     let guard = state.db.lock().unwrap();
     let conn = guard.as_ref().ok_or("no Vault is open")?;
-    // v0.31.31 (ADR-0054): with the segments it was made from.
-    write_desktop_transcript_timed(conn, obj_id, &transcript, &segments, now_ms())
+    // v0.31.33 (ADR-0054 amended): no segments; `finish_transcribe_job` queues the job
+    // that finds them.
+    write_desktop_transcript(conn, obj_id, &transcript, now_ms())
 }
 
 async fn drain_captions(app: &AppHandle) -> Result<(), String> {
@@ -3517,5 +3529,122 @@ mod tests {
         assert!(!fill_missing_duration(&v.conn, &empty, f64::NAN).unwrap());
         assert_eq!(duration_of(&v.conn, &empty), None, "no samples decoded: still unknown");
         assert_eq!(clocks(&v.conn, &empty), before);
+    }
+
+    // ── v0.31.33 (ADR-0054 amended 2026-10-12): desktop timings from a second pass ──
+
+    fn timing_jobs(conn: &Connection, id: &str) -> Vec<(String, i64)> {
+        let mut stmt = conn
+            .prepare("SELECT status, auto FROM sync_jobs WHERE object_id = ?1 AND job_type = 'segment_memo'")
+            .unwrap();
+        stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn segments_of(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row("SELECT transcript_segments FROM objects WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// A transcribe job that ends with the desktop's words queues exactly one timing job
+    /// for the memo, marked `auto` (no run's). Finishing again, a re-push asking again, or
+    /// a failed transcription adds none.
+    #[test]
+    fn v0_31_33_a_desktop_transcript_queues_exactly_one_timing_job() {
+        let v = TestVault::new();
+        let id = pending_memo(&v.conn);
+        queue_desktop_transcript(&v.conn, &id).unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+        assert!(timing_jobs(&v.conn, &id).is_empty(), "none before the transcript");
+
+        let outcome = write_desktop_transcript(&v.conn, &id, "Water the fern.", 2000);
+        finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+        assert_eq!(timing_jobs(&v.conn, &id), vec![("pending".to_string(), 1)], "one job, the app's own");
+
+        // The same job finishing twice, or a second transcription while it waits: still one.
+        finish_transcribe_job(&v.conn, &job_id, &id, Ok(()));
+        insert_job(&v.conn, &id, "transcribe").unwrap();
+        let second: String = v
+            .conn
+            .query_row(
+                "SELECT id FROM sync_jobs WHERE object_id = ?1 AND job_type = 'transcribe' AND status = 'pending'",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        finish_transcribe_job(&v.conn, &second, &id, Ok(()));
+        assert_eq!(timing_jobs(&v.conn, &id).len(), 1, "idx_sync_jobs_dedup keeps one waiting");
+
+        // A transcription that failed queues nothing.
+        let failed = pending_memo(&v.conn);
+        insert_job(&v.conn, &failed, "transcribe").unwrap();
+        let fj: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&failed], |r| r.get(0))
+            .unwrap();
+        finish_transcribe_job(&v.conn, &fj, &failed, Err("no speech found".to_string()));
+        assert!(timing_jobs(&v.conn, &failed).is_empty());
+    }
+
+    /// A `'user'` transcript is never written by the desktop and never gets a timing job:
+    /// an edit has no timings on purpose (ADR-0054).
+    #[test]
+    fn v0_31_33_no_timing_job_for_a_user_transcript() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "My own words.");
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at)                  VALUES (?1, ?2, 'attachments/u.m4a', 'audio/mp4', 1)",
+                params![Uuid::now_v7().to_string(), id],
+            )
+            .unwrap();
+        v.conn.execute("UPDATE objects SET transcript_by = 'user' WHERE id = ?1", [&id]).unwrap();
+        insert_job(&v.conn, &id, "transcribe").unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&id], |r| r.get(0))
+            .unwrap();
+
+        let outcome = write_desktop_transcript(&v.conn, &id, "Whisper's words.", 2000);
+        finish_transcribe_job(&v.conn, &job_id, &id, outcome);
+        assert!(timing_jobs(&v.conn, &id).is_empty(), "no timings for the user's words");
+        let (_, _, content, by) = clocks(&v.conn, &id);
+        assert_eq!(by.as_deref(), Some("user"));
+        assert_eq!(content.as_deref(), Some(wrap_plain_text("My own words.").as_str()));
+    }
+
+    /// New desktop words clear the timings the old words had (a phone draft's), so no
+    /// screen draws lines that time other words; the timing job fills them later. The
+    /// same words keep theirs, and then no timing job is needed.
+    #[test]
+    fn v0_31_33_new_desktop_words_leave_no_timings_until_the_job_finds_them() {
+        let v = TestVault::new();
+        let id = draft_memo(&v.conn, "I'm going to go.");
+        let draft_timings = r#"[{"startMs":0,"endMs":900,"text":"I'm going to go."}]"#;
+        v.conn
+            .execute("UPDATE objects SET transcript_segments = ?1 WHERE id = ?2", params![draft_timings, id])
+            .unwrap();
+        write_desktop_transcript(&v.conn, &id, "Queue growth test. Water the fern.", 2000).unwrap();
+        assert_eq!(segments_of(&v.conn, &id), None, "the draft's timings left with its words");
+
+        let same = draft_memo(&v.conn, "Water the fern.");
+        v.conn
+            .execute(
+                "INSERT INTO attachments (id, object_id, file_path, mime_type, created_at)                  VALUES (?1, ?2, 'attachments/s.m4a', 'audio/mp4', 1)",
+                params![Uuid::now_v7().to_string(), same],
+            )
+            .unwrap();
+        let kept = r#"[{"startMs":0,"endMs":1200,"text":"Water the fern."}]"#;
+        v.conn.execute("UPDATE objects SET transcript_segments = ?1 WHERE id = ?2", params![kept, same]).unwrap();
+        insert_job(&v.conn, &same, "transcribe").unwrap();
+        let job_id: String = v
+            .conn
+            .query_row("SELECT id FROM sync_jobs WHERE object_id = ?1", [&same], |r| r.get(0))
+            .unwrap();
+        let outcome = write_desktop_transcript(&v.conn, &same, "Water the fern.", 2000);
+        finish_transcribe_job(&v.conn, &job_id, &same, outcome);
+        assert_eq!(segments_of(&v.conn, &same).as_deref(), Some(kept), "same words, same timings");
+        assert!(timing_jobs(&v.conn, &same).is_empty(), "nothing left to time");
     }
 }

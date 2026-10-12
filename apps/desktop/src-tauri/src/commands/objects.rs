@@ -2230,14 +2230,18 @@ mod tests {
         let draft_id = uuid::Uuid::now_v7().to_string();
         let draft = IncomingObject { transcript_segments: timed("draft"), ..memo_push(&draft_id, 100, "draft", Some("mobile_draft")) };
         upsert_object_core(&v.conn, &draft).unwrap();
-        crate::jobs::write_desktop_transcript_timed(
+        // v0.31.33: the desktop's transcript comes without timings; its timing job adds
+        // them later (`memo_timings::apply`, over the words it read).
+        crate::jobs::write_desktop_transcript(&v.conn, &draft_id, "Water the fern.", now_ms()).unwrap();
+        assert_eq!(fetch_one(&v.conn, &draft_id).unwrap().transcript_segments, None, "the draft's timings left with its words");
+        let words = fetch_one(&v.conn, &draft_id).unwrap().content.unwrap();
+        assert!(crate::memo_timings::apply(
             &v.conn,
             &draft_id,
-            "Water the fern.",
+            &words,
             &[crate::models::TranscriptSegment { start_ms: 0, end_ms: 1200, text: "Water the fern.".into() }],
-            now_ms(),
         )
-        .unwrap();
+        .unwrap());
         let late = IncomingObject {
             transcript_segments: timed("draft"),
             ..memo_push(&draft_id, now_ms() + 60_000, "draft", Some("mobile_draft"))

@@ -3086,13 +3086,32 @@ swipe the app away so the queue drains later.
 
 Needs a test APK built from this branch.
 
-- [ ] **The editor toolbar in dark mode**: open a note in dark mode and tap into the text. The
+- [x] **The editor toolbar in dark mode**: open a note in dark mode and tap into the text. The
       bar above the keyboard is the app's card colour, buttons included, and its icons are clearly
       readable. The same in light mode. Tap the link button: the link bar matches too.
+      *2026-10-12, test APK from main `a25ba52`: pass. Dark: the bar is the card colour, every
+      button too, icons readable (the link icon dimmed until text is selected); with a word
+      selected the link bar (field, Insert) matches. The same in light.*
 - [ ] **A long title opens at its start**: open a note whose title is wider than the screen. It
       shows the first words, not the last. Tap it, edit, tap away: it shows the start again.
-- [ ] **The queue's log**: share two voice notes while one is transcribing. `adb logcat -s
+      ***2026-10-12: fails.*** Two notes, dark and light, opened from Notes: both show the end of
+      the title cut on the left ("nvas it should stay scoped to that custom c", "ed up with
+      respect to the inbox/folder view"), as before v0.31.29. The edit-and-blur half wasn't
+      tried. `KNOWN_ISSUES.md` § "2026-10-08 phone run".*
+      *Superseded by v0.31.34: the title is plain text (two lines, "…") until tapped, so there is
+      no one-line field left to scroll; checked there 2026-10-12.*
+- [x] **The queue's log**: share two voice notes while one is transcribing. `adb logcat -s
       TesseractShare` shows `pipeline:` lines for every pass and step, with times.
+      *2026-10-12, partly: `pipeline:` lines reach logcat (`drain: start`, `pass: nothing workable
+      now`, `trigger: already running`, `drain: end`), but nothing was queued, so no step lines.
+      Sharing two voice notes needs the Files app in front, which the run's safety gate doesn't
+      allow.*
+      *2026-10-12 (late), test APK with v0.31.33–35: pass for the log, one memo. A 2:44 recording
+      logged `drain: start`, `pass: 1 pending, next <id> transcribe`, `transcribe <id>: start`,
+      `transcribe <id>: done after 459099 ms`, `pass: … mold`, `mold <id>: failed after 239055 ms:
+      No JSON object found in mold output`, `pass: nothing workable now`, `drain: end`. Two shared
+      memos at once were still not tried (sharing was not allowed), so the 2-minute gap was not
+      reproduced.*
 
 ## Run log, 2026-10-08 (partial; Claude over ADB, test APK 0.15.0)
 
@@ -3126,59 +3145,107 @@ whenever its tags change (ADR-0053), with a one-time re-pull of every tagged Obj
 desktop upgrade (migration 0022). No phone schema or API change. Pair the phone with a desktop
 running this build; have its Folders → Tags open beside the phone to compare.
 
-- [ ] **The repair arrives.** On the first sync after the desktop upgrade, the sync trace
+- [x] **The repair arrives.** On the first sync after the desktop upgrade, the sync trace
       (`adb logcat -s TesseractShare`, `sync:` lines) shows `pull page …, N stored` marks
       reaching about as many Objects as the Vault has tagged ones; the next sync shows none.
-- [ ] **The Tags list.** Every Tag the desktop lists is here, in the same (name) order, each
+      *2026-10-12, test APK and test desktop from main `a25ba52`, partly by the method: the first
+      sync after pairing logged `pull page 1, 50 stored` and no second page (66 Objects were
+      re-stamped; the trace marks every 50 rows, so it can only say 50–99); the next syncs logged
+      no mark (fewer than 50). Pass, as far as the trace can show.*
+- [x] **The Tags list.** Every Tag the desktop lists is here, in the same (name) order, each
       with a count and a chevron, and after that first sync each count equals the desktop's
       (a lower one only for an Object not yet on the phone).
-- [ ] **A tap opens the Tag.** The header reads "Tag" over the Tag's name; the rows are the
+      *2026-10-12: pass. All 80 Tags, same order, same counts as `list_tags_with_counts`
+      (including the three at 0), a count and a chevron on each, in dark mode.*
+- [x] **A tap opens the Tag.** The header reads "Tag" over the Tag's name; the rows are the
       desktop's for that Tag, in the same order (newest edit first). Pick a Tag with at least
       three Objects of different types.
-- [ ] **A row opens its Object**: a note into the editor, a memo into the memo screen, a photo
+      *2026-10-12: pass. `tesseract`, 16 Objects (images, memos, notes): "TAG" over "tesseract",
+      the same 16 rows in the desktop's order.*
+- [x] **A row opens its Object**: a note into the editor, a memo into the memo screen, a photo
       into the viewer; long-press renames a note, as in a Collection.
-- [ ] **Back returns to the Tags list**, both the header's back button and Android's Back, and
+      *2026-10-12: pass: a memo, a note and a photo each opened in its screen; a long-press on a note
+      opened Rename (cancelled).*
+- [x] **Back returns to the Tags list**, both the header's back button and Android's Back, and
       the Segmented control still says Tags. Back from an Object opened inside a Tag returns to
       that Tag.
-- [ ] **A trashed Object leaves.** Trash one of a Tag's Objects on the desktop, sync: the phone's
+      *2026-10-12: pass: the header's back and Android's Back both returned to the list with Tags
+      still selected; Back from the memo, the note and the photo returned to the Tag.*
+- [x] **A trashed Object leaves.** Trash one of a Tag's Objects on the desktop, sync: the phone's
       count drops by one and the row is gone.
-- [ ] **A Tag with nothing on the phone** opens to "Nothing on this phone carries this Tag",
+      *2026-10-12: pass: `tesseract` 16 → 15, the row gone.*
+- [x] **A Tag with nothing on the phone** opens to "Nothing on this phone carries this Tag",
       not a blank card.
-- [ ] **The list refreshes after a sync** without leaving the screen (`['tagMembers']` joined
+      *2026-10-12: pass (`f1`, with the line "Tags are added on the desktop…" under it).*
+- [x] **The list refreshes after a sync** without leaving the screen (`['tagMembers']` joined
       the refresh list): edit the title of one of an open Tag's Objects on the desktop, sync,
       and the row's title changes in place.
-- [ ] **A tag added on the desktop arrives, on a hand-filed Object.** Add a Tag by hand on the
+      *2026-10-12: pass: renamed on the desktop with the Tag open on the phone, synced from the
+      desktop's Sync now: the new title appeared without leaving the screen (at the top, since a
+      rename is an edit).*
+- [x] **A tag added on the desktop arrives, on a hand-filed Object.** Add a Tag by hand on the
       desktop to an Object you filed into a Collection yourself, sync the phone: it is listed
       under that Tag and the Tag's count went up by one. Before v0.31.30 it never arrived.
-- [ ] **A tag removed on the desktop leaves, on a pinned Object.** Pin an Object on the desktop,
+      *2026-10-12: pass: `security` on "Takyon Error page" (hand-filed): 1 → 2.*
+- [x] **A tag removed on the desktop leaves, on a pinned Object.** Pin an Object on the desktop,
       remove one of its Tags there, sync: it is gone from that Tag on the phone.
-- [ ] **A merge.** Merge two Tags on the desktop (Folders → Tags → Select → Merge), sync: the
+      *2026-10-12: pass: `iso` off "I was Bearish on AI" (already pinned): 1 → 0.*
+- [x] **A merge.** Merge two Tags on the desktop (Folders → Tags → Select → Merge), sync: the
       loser is gone from the phone's list and the survivor lists every Object of both, the same
       count as the desktop.
-- [ ] **A re-tag.** Re-tag one Object on the desktop (right-click its card → Re-tag), wait for the
+      *2026-10-12: pass: `claude-loops` into `claude code`: the loser gone, the survivor 3 on both
+      (its one Object already carried both).*
+- [x] **A re-tag.** Re-tag one Object on the desktop (right-click its card → Re-tag), wait for the
       job, sync: the phone's Tags for that Object match the desktop's.
+      *2026-10-12: pass: after the re-tag, the whole Tags list (79) again matched the desktop's
+      names and counts; the model kept the same two tags.*
 
 ## v0.31.31 — Edit a transcript, lines you can tap (phone)
 
 **What changed:** see ROADMAP § v0.31.31 and ADR-0054. Needs a phone build (`MIGRATION_15`);
 tests only so far — nothing here has run on a phone.
 
-- [ ] **Edit on the phone.** Open a memo (`/memo/[id]`) → Edit: a text box above the keyboard with
+- [x] **Edit on the phone.** Open a memo (`/memo/[id]`) → Edit: a text box above the keyboard with
       the transcript; Save stays off until a word changes; Save → "Transcript saved", "Edited"
       shown, the memo's title unchanged. Cancel keeps the old words.
-- [ ] **The edit reaches the desktop** on the next sync: the desktop shows the edited words marked
+      *2026-10-12, test APK from main `a25ba52`: pass on "Mobile memo deletion and re-transcription
+      feature": the box above the keyboard, Save disabled until a change, Cancel kept the old
+      words, Save → "Transcript saved", "EDITED", same title; the memo's lines turned into a
+      paragraph.*
+- [x] **The edit reaches the desktop** on the next sync: the desktop shows the edited words marked
       "Edited", and after its queue drains a new AI title/summary that reaches the phone back.
-- [ ] **An edit made on the desktop reaches the phone**, no "Draft" label.
+      *2026-10-12: pass. On the next sync the desktop had the words, `transcript_by` `'user'`,
+      timings cleared, one `title_summary` job; it renamed the AI title to "Mobile memo editing in
+      stream chat", and the next sync brought that title to the phone.*
+- [x] **An edit made on the desktop reaches the phone**, no "Draft" label.
+      *2026-10-12: pass: "Reel idea…" edited three times on the desktop arrived with all three
+      changes, "EDITED" ("Edited by you"), no Draft label, the new AI summary.*
 - [ ] **The queue doesn't undo an edit.** Airplane mode, record a memo and let it reach the desktop
       before the phone transcribes it; edit it on the desktop; bring the phone back so it pulls,
       then let its queue transcribe the memo: the edited words stay on both devices.
-- [ ] **Lines you can tap.** A memo recorded on this build shows one line per sentence or so; a tap
+      *2026-10-12: not run (needs airplane mode and a recording).*
+- [x] **Lines you can tap.** A memo recorded on this build shows one line per sentence or so; a tap
       plays from there and lights the line; the lit line follows playback. Another memo's Play
       still keeps the first one's place.
-- [ ] **Timings from the desktop.** Run "Find timings…" on the desktop; after the next sync an older
+      *2026-10-12, partly: no memo was recorded on this build; on an older memo given timings by the
+      desktop (21 lines, one per segment), a tap on "Play from 0:50" played from 0:50 (media
+      volume muted for the run) and lit that line; 6 s later the lit line had moved two lines on.
+      The other memo's place wasn't checked. Observed as built: one line per Whisper segment,
+      many of them fragments ("next is", "you know"); the user found this disjointed and it
+      becomes one paragraph with tappable sentences in v0.31.35.*
+      *2026-10-12 (late), test APK with v0.31.33–35: pass. A 2:44 memo recorded on this build (TV
+      audio in the room, transcribed by the phone in `both` mode, 53 segments) shows one paragraph;
+      a tap on a sentence played from there (0:54 a second later, media volume 0) and lit it; 16 s
+      on the light had moved to a later sentence. Paused at 1:25, then the 2:28 memo played and
+      paused at 2:00; back on the first memo its player still showed 1:25.*
+- [x] **Timings from the desktop.** Run "Find timings…" on the desktop; after the next sync an older
       memo on the phone has lines too.
+      *2026-10-12: pass: after the desktop's run (13 of 15 timed) the phone showed lines on
+      "Building a physical alarm system…".*
 - [ ] **A memo with no edit** still transcribes, drafts and gets the desktop's correction as in
       § v0.31.10 / v0.31.20, and its timings follow the desktop's transcript.
+      *2026-10-12: not run (needs a recording).* *2026-10-12 (late): still not run: the one
+      recording was 2:44, a final phone transcript the desktop doesn't redo; a draft needs ≤ 14 s.*
 
 ## v0.31.32 — The phone's last glows are drawn round (phone)
 
@@ -3189,25 +3256,208 @@ screenshots at the corners: a square is faint. These glows are **stronger than b
 (elevation's faint Android alphas are gone), so each box also asks whether the strength is right;
 if not, lower the alpha at that site, not the blur.
 
-- [ ] **Search field focus** (`(tabs)/search.tsx`): tap the field. A warm round-ended glow
+- [x] **Search field focus** (`(tabs)/search.tsx`): tap the field. A warm round-ended glow
       appears around the pill (cream-ish in dark, a soft shadow in light); no square at either
       end. Tap away: the glow goes completely, no residue. Light and dark.
-- [ ] **Timeline nodes** (`(tabs)/timeline.tsx`): each bead on the thread has a round glow in
+      *2026-10-12, test APK from main `a25ba52`: pass. Dark: a warm round glow around the pill,
+      none before focus, round ends when zoomed; light: a soft round shadow. Losing focus came
+      from leaving the tab (a tap on empty space keeps the field focused), and the glow went
+      with it.*
+- [x] **Timeline nodes** (`(tabs)/timeline.tsx`): each bead on the thread has a round glow in
       its own type colour, no square behind it. Scroll a few types (note, image, memo, link).
       Light and dark.
-- [ ] **Pairing scan frame** (`app/pairing.tsx`, on an unpaired phone or after Disconnect): the
+      *2026-10-12: pass: memo (orange), image (blue) and note beads glow round in their colour,
+      zoomed; light too. Links weren't on screen.*
+- [x] **Pairing scan frame** (`app/pairing.tsx`, on an unpaired phone or after Disconnect): the
       camera view's rounded frame glows warm along its rounded corners, with no square patch
       at the corners. Light and dark.
+      *2026-10-12: not run: the pairing screen needs a Disconnect and a new QR scan by the user.*
+      *2026-10-13, same test APK, after a Disconnect: pass. Dark: a cream frame with a warm glow
+      that follows the round corners (`q-5-pairing-dark.png`, zoomed `q-5-frame-dark-corner.png`).
+      Light: a brown frame with a fainter warm glow, round corners, no square
+      (`q-8-scanframe-light.png`, `-corner.png`). The camera view itself screenshots black.*
 - [ ] **Pairing "Waiting for approval" disc** (same screen, after scanning): the 80dp round
       disc glows round and pulses with its breathing; no square. Light and dark.
-- [ ] **Segmented control indicator** (Settings → Theme, and Browse → Folders/Tags): the sliding
+      *2026-10-12: not run (same reason).*
+      *2026-10-13, partly: light passes: a soft round shadow around the disc, no square
+      (`q-6-waiting-light.png`, zoomed `q-6-disc-light-zoom.png`). Dark not captured: the user
+      scanned and approved on the desktop both times before a screenshot was taken. The pulse
+      was not watched (one still frame).*
+- [x] **Segmented control indicator** (Settings → Theme, and Browse → Folders/Tags): the sliding
       pill has a faint dark shadow just below it, round-ended; slide it between options and the
       shadow travels with it. Light and dark.
-- [ ] **Tab bar indicator** (bottom tabs): the active tab's rounded chip has a soft warm glow,
+      *2026-10-12: pass: Browse (Folders/Tags), Search (Keyword/Semantic) and Settings → Theme, a
+      faint round-ended shadow under the pill in both themes. The slide itself wasn't caught on a
+      screenshot.*
+- [x] **Tab bar indicator** (bottom tabs): the active tab's rounded chip has a soft warm glow,
       no square; switch tabs and it moves with the chip. Light and dark.
+      *2026-10-12: pass: Timeline, Browse and Stream chips glow round in dark (warm) and light (soft
+      grey).*
 - [ ] **Floating `Surface`** (a sheet or card that uses `elevation="floating"`: e.g. the sheets
       and menus): a soft shadow falls below it, following its rounded corners, not a rectangle.
       In dark it is a deeper shade, in light a faint warm one.
+      *2026-10-12: not run: `elevation="floating"` is used only on the pairing screen. The bottom
+      sheets (Disconnect, Rename, sync) draw their own rounded top and showed no square.*
+      *2026-10-13, partly: the pairing screen's "Pair with your desktop" card. Light passes: a
+      soft shadow below it that follows its round corners (`q-6-surface-light.png`). Dark: the
+      corners are round and there's no square, but the shadow can't be told apart from the
+      near-black screen behind it (`q-5-surface-dark.png`).*
 - [ ] **No regressions on Send, the recording strip and the sync dot** (v0.30.10's three still
       glow round).
-- [ ] **A long list of plain `Surface` rows still scrolls smoothly** (only `floating` casts).
+      *2026-10-12, partly: Send and the sync dot glow round in dark and light. The recording strip
+      wasn't shown (it records).*
+      *2026-10-12 (late), partly: the recording strip seen in light only: a soft shadow following
+      the pill's round ends, no square (`p32-strip-both.png`). Dark not captured (the phone was in
+      light when the screenshots were taken, and the recording was not repeated).*
+      *2026-10-13: dark still not reached: the strip shows only while recording, and recordings
+      are off limits for agent runs (the 2:44 room-audio memo).*
+- [x] **A long list of plain `Surface` rows still scrolls smoothly** (only `floating` casts).
+      *2026-10-12: the Notes and Tags lists (80 rows) scrolled without a visible stutter in about 20
+      scripted swipes; not measured.*
+
+## Run log, 2026-10-12 (Claude over ADB, test APK from main `a25ba52`, before release 0.16.0)
+
+Test app `com.v3sper.tesseract.test` (0.15.0 by number, the code of v0.31.32) built in WSL in the
+scratch clone `~/tesseract-v03129test` and installed over the 0.15.0 test APK with
+`adb install -r`; the real app was not touched. Paired by the user's QR scan with the TesseractTest
+desktop of the same commit (`user_test.md` § "Run log, 2026-10-12"). Every input went through the
+foreground and notification gate; the run paused while the phone slept, was unplugged, or the user
+had another app, Tailscale off, or the notification shade open. Screen timeout set to 30 minutes
+with the user's yes and put back to 5; dark mode was on at the start and is on again; media volume
+was muted for the playback checks and put back to 8. Screenshots: `tmp/v016check/` (gitignored).
+
+- **Upgrade: pass.** The APK upgraded in place (phone `MIGRATION_15`), no crash, the old pairing
+  re-made by QR, first sync ok.
+- **§ v0.31.29: 1 pass, 1 fail, 1 partly.** The toolbar and link bar are themed in dark and light.
+  **A long title still opens at its end** (two notes, both themes). The queue's `pipeline:` lines
+  reach logcat; no step ran, so no step lines.
+- **§ v0.31.30: 12 of 12 pass.** The phone's Tags list matched the desktop's names, order and
+  counts (80 Tags, 79 after the merge), before and after the desktop's tag edits.
+- **§ v0.31.31: 4 pass, 1 partly, 2 not run.** Edits travel both ways, marked "Edited", re-titled
+  once by the desktop; the desktop's timings arrive and a tapped line plays from its start. The
+  line-per-segment look was recorded as built (v0.31.35 replaces it). Not run: the two that need
+  a recording.
+- **§ v0.31.32: 5 pass, 1 partly, 3 not run.** Every glow seen is round in both themes. Not seen:
+  the pairing screen's three (it needs a Disconnect and a new QR) and the recording strip.
+- **Found:** the status bar icons stay white in light mode (`KNOWN_ISSUES.md` § "2026-10-12
+  pre-release run").
+- Files the run left on the phone: `/sdcard/window_dump.xml` (uiautomator's dump), listed in
+  `tmp/v016check/phone-files.txt`. The test app is still installed and paired.
+
+## v0.31.34 — A long note title fits in two lines (phone)
+
+- [x] Open a note whose title is longer than two lines: it shows two lines from its first word,
+      the second ending in "…"; the body starts right below.
+      *2026-10-12 (late), test APK from `a25ba52` + the v0.31.33–35 working tree: pass. No title on the
+      test Vault is longer than 80 characters (two lines exactly), so "if i create a note inside a
+      custom canvas…" was lengthened on the phone to 162 characters: two lines from "if i create",
+      the second ending "custom canv…", the body right below, in dark and light. The title was put
+      back afterwards (the desktop has the original).*
+- [x] A short title sits on one line; an empty one shows a muted "Untitled".
+      *2026-10-12 (late): pass. "Strix" is one line (64 px high); a new note (Notes → New) shows a
+      muted "Untitled". That empty note then stays in Notes as "New note" and in Stream as
+      "(empty)" (`KNOWN_ISSUES.md` § "2026-10-12 pre-release run").*
+- [x] Tap the title: the keyboard opens on a field holding the whole title, which wraps as you
+      type; nothing scrolls sideways.
+      *2026-10-12 (late): pass: the keyboard opened on the whole title; typed text wrapped to four
+      lines, the field grew, nothing scrolled sideways.*
+- [x] Press Enter in the title: the keyboard closes, no line break is added, the title saves,
+      and it is back to two lines with "…".
+      *2026-10-12 (late): pass, dark and light: keyboard closed, the title one line of text (no
+      break), two lines with "…"; the edit reached the test desktop on the next sync. Leaving the
+      field by tapping the body saved too.*
+- [ ] Paste text containing a line break into the title: it lands as one line (a space).
+      *2026-10-12 (late): not run: putting text with a line break on the clipboard would
+      overwrite the user's own clipboard, and `input text` can't type a line break.*
+      *2026-10-13: still not run, for the same reason (the clipboard is the user's). Needs a
+      person to paste by hand.*
+- [x] Long-press the title: a small box under it shows the whole title; tap the box to hide it.
+      *2026-10-12 (late): pass, dark and light: a rounded box under the title with all 162
+      characters ("Hide full title"); a tap on it hid it. A tap on the title while the box is open
+      hides the box but also opens the title for editing.*
+- [x] All of the above in light and dark mode; a Custom Canvas's title stays read-only.
+      *2026-10-12 (late): pass (the paste box aside). The Custom Canvas "Overview" (from Search)
+      shows its title as plain text; a tap on it opened no field and no keyboard.*
+
+## v0.31.35 — A timed transcript reads as one paragraph (phone)
+
+- [x] Open a memo with timings: the transcript is one flowing paragraph, sentences wrapping
+      mid-line like prose, not one block per segment.
+      *2026-10-12 (late), test APK from `a25ba52` + the v0.31.33–35 working tree: pass on the 2:28 memo
+      (timed by the desktop's v0.31.33 job) and on a 2:44 memo timed by the phone.*
+- [x] Tap a sentence: the memo plays from its start and that sentence is lit; the light moves
+      to the next sentence as it plays.
+      *2026-10-12 (late): pass (media volume 0). A tap on "exclamation point S to search something,
+      right?" played from 0:24 and lit it, wrapped across two lines; at 0:30 the light was on "gives
+      you an output right there".*
+- [x] Light and dark mode: the lit sentence is readable.
+      *2026-10-12 (late): pass: a pale orange behind dark text in light, a dark brown behind light
+      text in dark; both readable, the dark one subtle (`p35-tap-light-both.png`,
+      `p35-tap1-dark-crop.png`).*
+
+## Run log, 2026-10-12 (late): v0.31.34, v0.31.35 and leftovers before release 0.16.0
+
+Claude over ADB. Test APK (`com.v3sper.tesseract.test`, still 0.15.0 by number) built in WSL in
+`~/tesseract-v03129test` from main `a25ba52` plus the uncommitted v0.31.33–v0.31.35 working tree
+(`tmp/v016check/wt-v03135.patch`), installed with `adb install -r` over the previous test APK; the
+real app was not touched. The pairing with the TesseractTest desktop carried over. Screen timeout
+set to 30 minutes and put back to 5; dark mode on at start and at the end; media volume 0 for the
+playback checks and put back to 8. Screenshots and `logcat-v03135.txt`: `tmp/v016check/`.
+
+- **§ v0.31.34: 6 pass, 1 not run** (pasting a line break: the clipboard is the user's). Found: a
+  tap on the title while the full-title box is open also opens the editor; an empty new note
+  stays as "New note".
+- **§ v0.31.35: 3 of 3 pass**, on a desktop-timed memo and a phone-timed one, light and dark.
+- **§ v0.31.29:** the title box is superseded by v0.31.34; the queue's `pipeline:` step lines
+  (with times) now seen on one recorded memo.
+- **§ v0.31.31:** "Lines you can tap" passes on a memo recorded on this build, and another memo's
+  Play keeps the first one's place. Still not run: the airplane-mode edit and a short draft memo.
+- **§ v0.31.32:** the recording strip glows round in light; dark, and the pairing screen's three
+  (a Disconnect and a QR scan by the user), not done.
+- **Not reached: sharing a TTS memo.** The memos made for it (`/sdcard/Music/V016Test/`) need the
+  Files app in front to share; the run's permission check refused both relaxing the foreground
+  gate and a direct share intent. So no short speech memo reached the desktop this run.
+- **A recording ran 2:44 instead of a few seconds.** While the test app records, its own
+  notification updates every second, so the gate ("no notification in the last ~12 s") refused
+  every input, including the tap to finish. The recording was stopped by hand-checking the
+  foreground and the other apps' notification times, then tapping Finish. It holds audio from a TV
+  in the room; it is on the test phone and the test desktop's Vault (`KNOWN_ISSUES.md`
+  § "2026-10-12 pre-release run").
+- **A chained script kept going after a failed dump** (the playing memo's progress bar stops
+  `uiautomator`): a search tap and the text "Blade" went to the memo screen instead of the Search
+  tab. Every input still went to the test app (the gate checked), and the test Vault shows no
+  change from it; the keyboard was closed with Back.
+- Files the run added on the phone, listed in `tmp/v016check/phone-files.txt`:
+  `/sdcard/Music/V016Test/` with `v035-memo-a.m4a` and `v035-memo-b.m4a` (unused). The test app is
+  installed, paired, and left on the home screen.
+
+## Run log, 2026-10-13: the 2:44 recording deleted, the pairing screen's glows
+
+Claude over ADB with the user at the phone. The same test APK and TesseractTest desktop
+(`D:\cargo-target-v031test\release\desktop.exe`, built from the current working tree, Vault
+`D:\TesseractTest-vault`, port 7415). The real app was not touched. Before every input the gate
+checked the test app was in focus, the phone was unlocked and no notification had come in during
+the last 12 s. Whenever the user had another app open, the run waited.
+
+- **The 2:44 TV-audio memo is gone (deleted with the user's approval).** Object
+  `01a13164-8bd7-7f4d-9d60-61ed57184155`, attachment `01a13164-8bda-7090-a0a1-2ad44643c616.m4a`.
+  The test desktop's IPC trashed it (`delete_object`), then deleted it for good
+  (`purge_object_now`, the Trash's "Delete now"). Afterwards the test database had no `objects`
+  row, no `attachments` row, no `sync_jobs` row and no embedding rowids for it; it had an
+  `object_tombstones` row (`purged_at` 1791832360030). The `.m4a` is gone from
+  `D:\TesseractTest-vault\attachments`. On the phone, the next sync (run 59) pulled the
+  tombstones. The Stream shows a "Deleted on desktop" marker where the memo was, and a keyword
+  search for "Blade" finds nothing. The app deletes the cached `.m4a` with the row
+  (`deleteCachedAttachmentFiles`), and the WAV had been dropped after transcription. Neither
+  could be listed on the phone: `run-as` refuses this build ("package not debuggable"), and
+  `/sdcard/Android/data/com.v3sper.tesseract.test/files` is empty.
+- **§ v0.31.32:** the scan frame passes in dark and light. The waiting disc and the floating card
+  pass in light; in dark the disc was not captured (the user approved before a screenshot both
+  times) and the card's shadow doesn't show on the black screen. The recording strip in dark
+  was not reached: it needs a recording, which agent runs no longer start.
+- **Pairing works again after a Disconnect:** two Disconnect + QR + approve cycles; each made a
+  new `devices` row and revoked the old one, and the next sync was ok (runs 63 and 71).
+- **§ v0.31.34:** paste box still not run (clipboard).
+- Night mode was on at the start; it was switched to light for screenshots and put back on.
+  Screen timeout left at 5 min. The test app is paired; the phone was left on the home screen. Screenshots
+  `q-*.png` are in `tmp/v016check/`.

@@ -305,25 +305,35 @@ export default function MemoView({
                   )}
                 />
               ) : lines ? (
-                // v0.31.31 (ADR-0054): one line per Whisper segment; a click plays from
-                // there, and the line being played is lit.
-                <div ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7 }} data-testid="memo-lines">
+                // v0.31.31 (ADR-0054): a click on a sentence plays from there, and the
+                // one being played is lit. v0.31.35: the sentences run on as one paragraph,
+                // not one block each, so the transcript still reads as prose.
+                <p ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }} data-testid="memo-lines">
                   {lines.map((l, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => player.current?.playFrom(l.startMs)}
-                      title={`Play from ${formatDuration(l.startMs) ?? "0:00"}`}
-                      aria-current={i === playing ? "true" : undefined}
-                      className={cn(
-                        "block w-full cursor-pointer rounded-md px-2 py-0.5 text-left",
-                        i === playing ? "bg-accent-subtle" : "hover:bg-secondary",
-                      )}
-                    >
-                      <Marked text={l.text} terms={highlight} />
-                    </button>
+                    <span key={i}>
+                      {i > 0 ? " " : null}
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => player.current?.playFrom(l.startMs)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            player.current?.playFrom(l.startMs);
+                          }
+                        }}
+                        title={`Play from ${formatDuration(l.startMs) ?? "0:00"}`}
+                        aria-current={i === playing ? "true" : undefined}
+                        className={cn(
+                          "cursor-pointer rounded-sm box-decoration-clone",
+                          i === playing ? "bg-accent-subtle" : "hover:bg-secondary",
+                        )}
+                      >
+                        <Marked text={l.text} terms={highlight} />
+                      </span>
+                    </span>
                   ))}
-                </div>
+                </p>
               ) : paragraphs.length > 0 ? (
                 <div ref={transcriptRef} style={{ fontSize: 14, lineHeight: 1.7 }}>
                   {paragraphs.map((p, i) => (

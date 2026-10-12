@@ -5847,7 +5847,9 @@ no phone schema change.
 - [x] **Links already stale are repaired once** (migration 0022): every live Object with a tag or
       an opt-out gets a unique watermark above every other and at or above now, so each paired
       phone re-pulls them on its next sync, whatever build it runs. ADR-0028 gets a dated note.
-- [ ] **Checked on a phone and the test desktop**: `mobile_test.md` and `user_test.md` § v0.31.30.
+- [x] **Checked on a phone and the test desktop**: `mobile_test.md` and `user_test.md` § v0.31.30.
+      2026-10-12, test APK and test desktop from main `a25ba52`: all 18 boxes pass (12 phone, 6
+      desktop), migration 0022 included.
 
 **Tests: 10 new**, each proven red by breaking the code it covers. 4 bun
 (`scripts/lib/tag-members-sql.test.ts`, the phone's real schema in SQLite), red under five breaks
@@ -5972,3 +5974,99 @@ scan over `apps/mobile/src`; 3 jest in `lib/color.test.ts`, `v0_31_32 castShadow
 proven red by putting `elevation: 4` back in `segmented.tsx` (it names the file and line).
 **Suite: 1503** (584 cargo / 344 bun / 575 jest), all passing; the cargo count is from the base
 commit, Rust untouched. Mobile and the other typechecks clean; lint 0 errors (13 older warnings).
+
+## v0.31.33 — Desktop transcripts with timestamps off; timings from a second pass (2026-10-12, desktop)
+
+**Built; not run on the test desktop.** Found 2026-10-12 on the test desktop (release blocker):
+v0.31.31 made every desktop transcription ask whisper-server for `verbose_json` with
+`no_timestamps=false`. On the 28:30 memo the transcript grew from 10,460 to 14,938 characters
+of junk quoted fragments, and the Settings timing run then skipped it at 63% of words in common.
+The `-mc 0` quality was measured with timestamps off. The user chose fix A: the transcript goes
+back to the pre-v0.31.31 request, and timings come from a second pass. ADR-0054 has a dated
+amendment (2026-10-12).
+
+- [x] **The transcript request is the pre-v0.31.31 one** (`ai::transcribe::inference_fields(false)`:
+      `response_format=json`, `temperature=0.0`, no `no_timestamps`, so the spawn flag `-nt`
+      holds; identical to commit 89a5fc6). `Transcriber::transcribe` returns the plain text again.
+      `Transcriber::transcribe_timed` (`verbose_json`, timestamps on) is used only by the
+      `segment_memo` job.
+- [x] **New desktop words leave no timings** (`jobs::write_desktop_transcript`, replacing
+      `write_desktop_transcript_timed`): changed words set `transcript_segments` to NULL (a phone
+      draft's timings timed other words); the same words keep theirs.
+- [x] **One timing job after each successful desktop transcript** (`finish_transcribe_job` →
+      `memo_timings::enqueue_after_transcript`): the same `segment_memo` job as the Settings run,
+      so the stored words never change, timings are kept only at 90% match, otherwise a skip with
+      its reason. Only for a memo a run would cover (`ELIGIBLE_FROM_WHERE`): none for `'user'`, none
+      when the memo kept its timings, none after a failed transcription; one waiting per memo
+      (`idx_sync_jobs_dedup`).
+- [x] **Automatic jobs are no run's** (migration 0024, `sync_jobs.auto`): the Settings bar neither
+      shows one as a run nor counts it, Cancel leaves it (it is that memo's only way to its
+      timings), and a run started while one waits adopts it so the run counts what its preview
+      counted. `current_run_start`, `progress_core` and `cancel_core` filter `auto = 0`; the drain,
+      the background loop's short pause and `wait_for_retag_to_yield` go by `jobs_waiting`.
+- [x] **The timing phase runs after titles and captions** (phase 1d → 5b, before re-tags), so the
+      second Whisper pass never holds a new memo's title back. It costs a reload of the audio slot
+      when timing jobs wait. Like re-tags it is skipped by a Sync's drain and stops at the next job
+      once a Sync starts.
+- [x] Docs: ADR-0054 amendment, `IMPLEMENTATION_PLAN.md` (`sync_jobs.auto`, the
+      `transcript_segments` note, a v0.31.33 section), `apps/desktop/src-tauri/CLAUDE.md` (new
+      rule), `docs/digest/decisions.md`, `WHATS_LEFT.md` (row, and ADR count fixed to 0054 / next
+      0055).
+- [ ] **Checked on the test desktop** (`user_test.md` § v0.31.33). 2026-10-12 (late): 6 of 9 pass
+      (migration 0024 23 → 24; the 28:30 memo's transcript byte-identical to its pre-v0.31.31
+      text), Sync partly, a short memo and Cancel during a run not reached.
+
+**Tests:** 6 new cargo tests, each proven red by breaking the code it covers (files restored and
+touched): `v0_31_33_the_transcript_request_has_timestamps_off_as_before_v0_31_31` (request →
+`verbose_json`), `v0_31_33_a_desktop_transcript_queues_exactly_one_timing_job` (no enqueue),
+`v0_31_33_no_timing_job_for_a_user_transcript` (`'user'` filter dropped),
+`v0_31_33_new_desktop_words_leave_no_timings_until_the_job_finds_them` (segments kept on new
+words), `v0_31_33_an_auto_job_is_no_runs_and_cancel_leaves_it` (`auto = 0` dropped from the run
+start), `v0_31_33_migration_0024_marks_no_existing_job_auto` (default 1). One v0.31.31 test changed:
+`v0_31_31_a_push_carries_segments_with_its_transcript` now writes the desktop transcript untimed,
+asserts the draft's timings are gone, and adds the job's timings with `memo_timings::apply`.
+Suite: 617 Rust (611 + 6), 371 bun, all passing; typecheck and lint (clippy `-D warnings`) clean.
+Jest not run (no mobile change).
+
+**Not checked:** anything in the app. Whether the 28:30 memo's transcript is back near 10,460
+characters, and what its timing job does (the 63% suggests a skip); that a short memo's lines
+become tappable a drain after its words arrive.
+
+
+## v0.31.34 — A long note title fits in two lines on the phone (2026-10-12, mobile)
+
+**Built; needs a phone build to check.** Reported by the user during the 0.16.0 pre-release
+check: a long note title ran off the right edge of the note editor. The user chose the design.
+
+- [x] **The title shows as at most two lines, ending in "…"** (`app/note/[id].tsx`): plain
+      text, not a field, until it is tapped. An Android text field can't ellipsize, which is
+      why the field exists only while editing.
+- [x] **Tap to edit:** the field appears with the keyboard and wraps while you type; Enter
+      closes the keyboard (title only; the body keeps Enter for new lines) and a pasted line
+      break becomes a space. Leaving the field saves and goes back to two lines.
+- [x] **Long press shows the whole title** in a small box under it; tapping the box, or the
+      title, hides it.
+- [x] v0.31.29's `setSelection(0, 0)` workaround is gone (it failed on the 2026-10-12 phone run: a long title still opened at its end): the title no longer is a one-line
+      field when not being edited, so there is nothing to scroll.
+- [ ] **Checked on a phone**: `mobile_test.md` § v0.31.34. 2026-10-12 (late): 6 of 7 pass; pasting
+      a line break not run (it would overwrite the user's clipboard).
+
+No new tests (native text layout; jest can't render it). Mobile typecheck, lint and `test:ts`
+pass.
+
+## v0.31.35 — A timed transcript reads as one paragraph (2026-10-12, both apps)
+
+**Built; desktop checked in the browser mock, phone needs a build.** The user found v0.31.31's
+one-block-per-segment transcript "disjointed and cut off at random points in the paragraph".
+
+- [x] **Desktop Memo View:** the timed sentences are inline spans in one paragraph
+      (`data-testid="memo-lines"`), each still a button (click or Enter/Space plays from its
+      start, `title` "Play from m:ss"), the one playing lit with `bg-accent-subtle`
+      (`box-decoration-clone`, so a lit sentence that wraps stays lit on both lines). The six
+      `memo.spec.ts` Playwright specs pass unchanged.
+- [x] **Phone memo screen:** one `Text` holding a nested `Text` per sentence, each with
+      `onPress` (plays from there) and the lit one on `tokens.secondary`.
+- [x] **Checked on a phone**: `mobile_test.md` § v0.31.35. 2026-10-12 (late), test APK and test
+      desktop from `a25ba52` + the working tree: all 3 phone boxes pass (a desktop-timed and a
+      phone-timed memo, light and dark), and the desktop look passes (`user_test.md` § "Run log,
+      2026-10-12 (late)").
