@@ -2720,3 +2720,29 @@ to the first and 28% to the second, so compare within one judge.
 | **The OTA update fails** | release.yml publish-ota | 🔴 Open | `eas update`: "You're currently using the bare workflow, where runtime version policies are not supported. You must set your runtime version manually." The release itself is unaffected (the job is last and non-blocking). Needs a fixed `runtimeVersion` in the mobile app config, kept in step with `EXPO_RUNTIME_VERSION`. |
 | **The main checkout's packages can lag main** | — | ✅ Worked around | Release preflight failed on the phone typecheck (`audioCtx` not in `TranscribeFileOptions`) because the main checkout still had whisper.rn 0.6.0 after PR #32 moved to 0.7.4 + patch. `bun install --frozen-lockfile` in the main checkout fixed it. The handoff called this error "worktree-only"; it is stale `node_modules`. |
 | **release.ts's "uncommitted changes" message drops the first letter** | — | 🟡 Cosmetic | It printed `pps/desktop/package.json` for `apps/desktop/package.json` when a previous run had left the bump uncommitted. |
+
+## 2026-10-06 desktop run: v0.31.17, .19, .21, .22 leftovers
+
+A Claude subagent over CDP on the TesseractTest desktop built from f0d47c6, with a fake device
+(`v1006chk-phone`, revoked after) for the HTTP routes (`user_test.md` § v0.31.17–22). Every
+v0.31.17 box was already ticked. Of the five open boxes: 3 passed (the unplugged-drive save,
+simulated by removing a `subst` letter; a cancelled upload, both closed and silent; the smoke
+script), 1 partly (the search gate: desktop half passes, the phone's refusal needs the phone),
+1 not run (v0.31.22 "The phone stops trying" is the phone's own screen). No new bugs. One thing
+seen once:
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **A stalled upload's `.part` looked gone at 14 s, not 60 s** | v0.31.24 | 🟡 Not reproduced; likely the check script | In the first of two silent-client runs the check script's listing stopped showing the `.part` 14 s after the client went silent, though the server only answered 408 at 60.0 s. That script dropped any file it couldn't `stat`, so it would also hide a file Windows still lists but can't open (e.g. delete-pending, or held by a scanner). The second run printed `stat` errors instead: the `.part` was there, readable, until 60.2 s. Nothing in the server removes a live upload's file early (`sweep_stale_parts` needs 120 s of no writes and runs only when the server binds). |
+
+## 2026-10-08 phone run
+
+First phone run of release 0.15.0 (test APK over 0.14.2), partial: `mobile_test.md` § "Run log,
+2026-10-08".
+
+| Bug | Phase | Status | Notes |
+|---|---|---|---|
+| **The note editor's toolbar is a white strip in dark mode** | v0.30-era editor | ✅ Fixed in code (v0.31.29), unchecked on a phone | Only `toolbarBody` was themed. tentap 1.0.1's `defaultToolbarTheme` paints `toolbarButton` and `iconWrapper` white, and `mergeThemes` keeps whatever ours leaves out, so each button kept a white box and the cream icons nearly vanished. |
+| **A note's title opens scrolled to its end** | — | ✅ Fixed in code (v0.31.29), unchecked on a phone | Android puts a one-line `EditText`'s caret at the end of its text and scrolls to it, even unfocused: "v1008chk editor note…" showed as "8chk editor note…". |
+| **Two shared memos sat at "Queued for transcription" for about 2 minutes** | v0.26 queue | 🟡 Open, cause unknown; trace added (v0.31.29) | Shared 01:51:40 (one about 3 min long) while another memo transcribed; that memo finished drafting about 01:53:50, the next ran at about 01:56:00. The drain re-reads the queue each pass, so a running drain should have taken them at once. Possibly the 3-minute memo was decoding and transcribing all along and the screen didn't show it as working; the log had no pipeline lines to tell. Look at the `pipeline:` lines on the next run. |
+| **A phone run stops when the screen times out** | test method | 🟡 Method | A script may not wake the phone, and `uiautomator dump` isn't input. The next run needs a long screen timeout set by the user, or a harmless input every few minutes. |
