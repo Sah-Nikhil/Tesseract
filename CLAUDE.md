@@ -66,7 +66,7 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-15:** newest phase **v0.31.37** (v0.31.36–37 not yet checked on the test
+- **Snapshot, 2026-10-15:** newest phase **v0.31.38** (v0.31.36–37 not yet checked on the test
   desktop); newest release **0.16.1** (published locally 2026-10-15; carries v0.21.5 and every
   phase through v0.31.37; no Mac build). Checked before release on the
   test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`

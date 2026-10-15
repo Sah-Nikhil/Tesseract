@@ -6117,3 +6117,23 @@ and selection mode ending after a run; two new specs (Timeline Cancel starts not
 Board view keeps its ticks without Select). The "no checkboxes until asked" checks were proven
 red by forcing the checkboxes on. Visual suite 74/74. Suite: 371 bun, all passing; typecheck and
 eslint clean (no Rust or mobile change, so cargo and jest were not run).
+
+## v0.31.38 — A local release copies the APK's checksum back (2026-10-15, release scripts)
+
+**Built; in no build yet.** The first build to use it is the next local release. Releasing
+0.16.1 locally, `bun run release:android` wrote the APK and `SHA256SUMS-android.txt` into the
+WSL checkout, but `local-android.ps1` copied only the APK back to Windows. The log said the
+checksum was "recorded in releases/v0.16.1/SHA256SUMS-android.txt" and `release.ts` listed it
+as an artifact, yet the Windows `releases\v0.16.1\` had no such file; it was copied by hand.
+
+- [x] **The WSL script copies `SHA256SUMS-android.txt` back** beside the APK, and
+      `local-android.ps1` fails if it did not land, as it already did for the APK. Both entry
+      points get it: `bun run release --local --android` and `local-release.ps1`.
+- [x] **`release --all` is unchanged:** it already recomputed the checksum from the APK after
+      `local-release.ps1`; that is now a same-content rewrite, kept, and its comment updated.
+- [x] **No `user_test.md` section:** a release-script change, with nothing to check in the app.
+
+`scripts/lib/local-android-checksum.test.ts` reads `local-android.ps1` and checks the WSL block
+copies the checksum to `__RELEASE_DIR_WIN__` and the PowerShell side checks it landed; proven
+red against the old script (2 fail), green after restoring the fix. Suite: 373 bun, all
+passing; typecheck:scripts and eslint clean; cargo and jest not run (no Rust or mobile change).

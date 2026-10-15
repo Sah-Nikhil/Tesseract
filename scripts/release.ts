@@ -247,9 +247,10 @@ function localRehearsal(version: string) {
     );
   }
 
-  // The WSL half copies the APK back to Windows but not its checksum file, which
-  // is written inside the WSL checkout. Recompute it here so a local `--all` and a
-  // CI release put the same pair of files in releases/v<version>/.
+  // The WSL half copies the APK and (since v0.31.38) its checksum file back to
+  // Windows. Recomputing it here is now a same-content rewrite from the APK on disk,
+  // kept so a local `--all` and a CI release always put a matching pair of files in
+  // releases/v<version>/.
   const releaseDir = join(ROOT, "releases", `v${version}`);
   const apkName = `Tesseract_${version}_android.apk`;
   const apk = join(releaseDir, apkName);

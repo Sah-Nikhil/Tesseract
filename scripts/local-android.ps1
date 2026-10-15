@@ -116,6 +116,9 @@ fi
 
 echo "Copying APK back to Windows..."
 cp "releases/v__VERSION__/__APK_NAME__" "__RELEASE_DIR_WIN__"
+# v0.31.38: release:android writes the checksum beside the APK in THIS checkout, so it
+# comes back too — 0.16.1's releases folder had the APK and no SHA256SUMS-android.txt.
+cp "releases/v__VERSION__/SHA256SUMS-android.txt" "__RELEASE_DIR_WIN__"
 '@
 $androidScript = $androidScript -replace "`r`n", "`n"
 $androidScript = $androidScript.Replace("__WSL_REPO_PATH__", $WslRepoPath)
@@ -144,4 +147,7 @@ switch ($androidExit) {
 
 if (-not (Test-Path (Join-Path $releaseDir "Tesseract_${Version}_android.apk"))) {
   Fail "APK did not land in $releaseDir"
+}
+if (-not (Test-Path (Join-Path $releaseDir "SHA256SUMS-android.txt"))) {
+  Fail "SHA256SUMS-android.txt did not land in $releaseDir"
 }
