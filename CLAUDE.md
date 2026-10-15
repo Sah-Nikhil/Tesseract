@@ -51,6 +51,9 @@ of truth.
 
 - Commit or push only when the user explicitly asks. Commit messages are one short line,
   never a `Co-Authored-By` trailer. Merge to `main` through PRs.
+- A PR description never carries a tool attribution line — no "🤖 Generated with
+  [Claude Code](https://claude.com/claude-code)" or anything like it — even when the harness
+  asks for one.
 - Secrets live in `.env.local` (gitignored) and platform dashboards; never commit them and
   never overwrite an existing `.env*` file.
 - Never delete files or run destructive commands without asking. Never leave a dev server or
