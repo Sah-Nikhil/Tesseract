@@ -6,6 +6,7 @@ import {
   FolderPlus,
   LayoutGrid,
   List,
+  ListChecks,
   Loader2,
   Search as SearchIcon,
   SearchX,
@@ -164,6 +165,12 @@ export default function Search({
   const [searching, setSearching] = useState(false);
   const [view, setView] = useState<"board" | "list">("board");
   const [included, setIncluded] = useState<Set<string>>(new Set());
+  // List view hides its checkboxes until Select, like Timeline's Re-tag… and the Tags
+  // tab's Select: always on, a long list read as a ticked-off checklist. Board view keeps
+  // its card ticks, which are how you stage the board. File as Collection and Re-tag live
+  // inside the mode in List view, so neither acts on a selection you can't see.
+  const [listSelecting, setListSelecting] = useState(false);
+  const showListPicks = view === "board" || listSelecting;
   const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -374,6 +381,7 @@ export default function Search({
         onSuccess: () => {
           toast(`Filed ${filingCount} into “${name}”`);
           setSaveDialog(false);
+          setListSelecting(false);
         },
       },
     );
@@ -431,6 +439,7 @@ export default function Search({
                     setRanQuery("");
                     setResults([]);
                     setIncluded(new Set());
+                    setListSelecting(false);
                     setPositions(new Map());
                     setInspectorId(null);
                     setHistoryOpen(true);
@@ -507,36 +516,58 @@ export default function Search({
                 </ToggleGroupItem>
               </ToggleGroup>
               <Separator orientation="vertical" className="h-5" />
-              {/* v0.31.23: the same ticked set as File as Collection — untick a card or
-                  a row to leave it out. Says how many can be re-tagged before it runs. */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void retagObjects(filingIds, { confirm: true })}
-                disabled={filingCount === 0}
-                title={`Re-tag these ${filingCount} ${filingCount === 1 ? "result" : "results"}`}
-              >
-                <Tags className="size-3.5" /> Re-tag these
-                {filingCount > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+              {view === "list" && !listSelecting ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setListSelecting(true)}
+                  disabled={results.length === 0}
+                  title="Choose results to re-tag or file as a Collection"
+                >
+                  <ListChecks className="size-3.5" /> Select
+                </Button>
+              ) : (
+                <>
+                  {view === "list" && (
+                    <Button variant="ghost" size="sm" onClick={() => setListSelecting(false)}>
+                      Done
+                    </Button>
+                  )}
+                  {/* v0.31.23: the same ticked set as File as Collection — untick a card
+                      or a row to leave it out. Says how many can be re-tagged before it
+                      runs. */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      if (await retagObjects(filingIds, { confirm: true })) setListSelecting(false);
+                    }}
+                    disabled={filingCount === 0}
+                    title={`Re-tag these ${filingCount} ${filingCount === 1 ? "result" : "results"}`}
                   >
-                    {filingCount}
-                  </Badge>
-                )}
-              </Button>
-              <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
-                <FolderPlus className="size-3.5" /> File as Collection
-                {filingCount > 0 && (
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
-                  >
-                    {filingCount}
-                  </Badge>
-                )}
-              </Button>
+                    <Tags className="size-3.5" /> Re-tag these
+                    {filingCount > 0 && (
+                      <Badge
+                        variant="secondary"
+                        className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                      >
+                        {filingCount}
+                      </Badge>
+                    )}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={openSaveDialog} disabled={filingCount === 0}>
+                    <FolderPlus className="size-3.5" /> File as Collection
+                    {filingCount > 0 && (
+                      <Badge
+                        variant="secondary"
+                        className="ml-0.5 h-5 rounded-sm px-1.5 font-mono text-[11px]"
+                      >
+                        {filingCount}
+                      </Badge>
+                    )}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
 
@@ -562,7 +593,7 @@ export default function Search({
                   <span>top {BOARD_CAP} staged</span>
                 </>
               )}
-              {results.length > 0 && (
+              {results.length > 0 && showListPicks && (
                 <>
                   <span aria-hidden>·</span>
                   <span>{filingCount} selected</span>
@@ -719,20 +750,23 @@ export default function Search({
                       key={o.id}
                       className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-secondary/60"
                     >
-                      <input
-                        type="checkbox"
-                        checked={included.has(o.id)}
-                        onChange={() => toggleIncluded(o.id)}
-                        aria-label={`Keep ${title}`}
-                        className="size-3.5 shrink-0 cursor-pointer"
-                      />
+                      {listSelecting && (
+                        <input
+                          type="checkbox"
+                          checked={included.has(o.id)}
+                          onChange={() => toggleIncluded(o.id)}
+                          aria-label={`Keep ${title}`}
+                          className="size-3.5 shrink-0 cursor-pointer"
+                        />
+                      )}
                       <span className="w-7 shrink-0 font-mono text-[11px] text-muted-foreground">
                         #{i + 1}
                       </span>
                       <TypeIcon type={o.type} size={15} />
+                      {/* While selecting, the row's label ticks it, as Timeline's rows do. */}
                       <button
                         type="button"
-                        onClick={() => openObject(o)}
+                        onClick={() => (listSelecting ? toggleIncluded(o.id) : openObject(o))}
                         className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left"
                       >
                         <span className="w-full truncate text-[13px] font-medium">{title}</span>

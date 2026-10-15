@@ -157,19 +157,21 @@ export function useRetagRunWatcher() {
 /**
  * Re-tag named Objects (Search's and Timeline's ticked rows, a card). With `confirm`,
  * it first says how many can be re-tagged and how long that takes; a card's "Re-tag" is
- * one Object and asks nothing (the plan: "same job, no dialog").
+ * one Object and asks nothing (the plan: "same job, no dialog"). Resolves `true` once
+ * the jobs are queued, so a caller can leave its selection mode; `false` when nothing
+ * started (cancelled, nothing eligible, or an error, which it has already reported).
  */
 export function useRetagObjects() {
   const start = useStartRetag();
-  return async (ids: string[], { confirm }: { confirm: boolean }) => {
-    if (ids.length === 0) return;
+  return async (ids: string[], { confirm }: { confirm: boolean }): Promise<boolean> => {
+    if (ids.length === 0) return false;
     const scope: api.RetagScope = { kind: "objects", ids };
     try {
       if (confirm) {
         const p = await api.retagPreview(scope);
         if (p.objects === 0) {
           toast(startedMessage({ objects: 0, skipped: ids.length }));
-          return;
+          return false;
         }
         const n = p.objects;
         const ok = await confirmAction({
@@ -177,11 +179,13 @@ export function useRetagObjects() {
           description: `Redoes the tags Tesseract added, in the background (${fmtEstimate(n, p.secondsPerObject)}). Tags you added or imported stay.`,
           okLabel: "Re-tag",
         });
-        if (!ok) return;
+        if (!ok) return false;
       }
       toast(startedMessage(await start.mutateAsync(scope)));
+      return true;
     } catch (e) {
       toast.error(startFailedMessage(e));
+      return false;
     }
   };
 }

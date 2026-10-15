@@ -4138,3 +4138,38 @@ timings are Settings → AI models → Background work → Memo timings.
       tagged 18), with no error. Only one timing job existed, so "doesn't wait for every job" wasn't
       seen. The job's row stayed `pending` until it was `done`; no `running` state was observed.*
 
+
+## v0.31.36 — A double-click in the Tags tab opens images and links
+
+Test desktop, a build of this branch. Folders → Tags, pick a tag that has an image, a bookmark,
+a note and a memo.
+
+- [ ] **An image opens in the preview.** Double-click an image row: the same full-size preview as
+      the Inbox's appears; Escape closes it and the tag's list is still there.
+- [ ] **A bookmark opens in the browser.** Double-click a bookmark row: its page opens in the
+      default browser; the app stays on the tag.
+- [ ] **The others still open.** A note opens in the editor, a memo on its memo page; Back returns
+      to the same tag.
+- [ ] **A single click still inspects.** One click on any row opens the Inspector, not the Object.
+
+## v0.31.37 — Re-tag checkboxes only when you choose
+
+Test desktop, a build of this branch, in light and dark.
+
+- [ ] **Timeline has no checkboxes.** Open Timeline: no checkboxes on any row, and one "Re-tag…"
+      button in the header. A click on a row opens it as before.
+- [ ] **Re-tag… lets you choose.** Press Re-tag…: every row shows a ticked checkbox; the header
+      shows Cancel and "Re-tag N results". Untick a few by the box and one by clicking its row (it
+      does not open); the count drops to match.
+- [ ] **Re-tag runs and leaves the mode.** Press "Re-tag N results", confirm: the run starts (its
+      bar in Settings / Background work counts N) and the checkboxes go away.
+- [ ] **Backing out keeps the choice.** Press Re-tag… again, then "Re-tag N results", then cancel
+      the confirm: still in the mode, ticks unchanged. Cancel in the header leaves it with
+      nothing started.
+- [ ] **Search's list has no checkboxes.** Search for something, List view: no checkboxes, no
+      Re-tag or File as Collection, a "Select" button. A click on a row opens it.
+- [ ] **Select lets you choose.** Press Select: checkboxes, "N selected", Re-tag these, File as
+      Collection and Done appear. A click on a row ticks it. File as Collection files only the
+      ticked ones and leaves the mode; Done leaves it too.
+- [ ] **Board view is unchanged.** Switch Search to Board view: the cards keep their ticks and
+      both actions show without pressing Select.

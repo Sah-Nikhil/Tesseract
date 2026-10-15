@@ -184,9 +184,17 @@ test("v0_31_23 Search: untick two rows, Re-tag these, and exactly the ticked one
   await page.keyboard.press("Enter");
   await page.getByRole("radio", { name: "List view" }).click();
   const boxes = page.getByRole("checkbox", { name: /^Keep / });
+  // List view shows no checkboxes, and neither action, until Select.
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeEnabled();
+  await expect(boxes).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Re-tag these/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^File as Collection/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
   await expect(boxes).toHaveCount(6);
   await boxes.nth(1).uncheck();
-  await boxes.nth(2).uncheck();
+  // Clicking a row's label while selecting ticks it rather than opening it.
+  await page.getByRole("listitem").nth(2).getByRole("button").click();
+  await expect(boxes.nth(2)).not.toBeChecked();
 
   const button = page.getByRole("button", { name: /^Re-tag these 4$/ });
   await expect(button).toHaveAttribute("title", "Re-tag these 4 results");
@@ -201,22 +209,48 @@ test("v0_31_23 Search: untick two rows, Re-tag these, and exactly the ticked one
   expect(await calls(page, "retag_preview")).toEqual([{ kind: "objects", ids: [ids[0], ids[3], ids[4], ids[5]] }]);
   expect(await calls(page, "start_retag")).toEqual([{ kind: "objects", ids: [ids[0], ids[3], ids[4], ids[5]] }]);
   await expect(page.getByText("Re-tagging 4 Objects in the background.")).toBeVisible();
+  // A started run leaves selection mode.
+  await expect(boxes).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
 });
 
-test("v0_31_23 Timeline: a checkbox per row, and Re-tag these sends the ticked rows", async ({ page }) => {
+test("v0_31_23 Search: Board view keeps its card ticks and both actions without Select", async ({ page }) => {
+  await stubRetag(page, null, { objects: 6, secondsPerObject: 3.6 });
+  await open(page);
+  await pinResults(page, "run_search", 6);
+  await page.locator("body").press("Control+k");
+  await page.waitForTimeout(300);
+  await page.keyboard.type("note");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Drop .* from the selection$/ })).toHaveCount(6);
+  await expect(page.getByRole("button", { name: /^Re-tag these 6$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^File as Collection 6$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveCount(0);
+});
+
+test("v0_31_23 Timeline: Re-tag… shows a checkbox per row, and Re-tag sends the ticked rows", async ({ page }) => {
   await stubRetag(page, null, { objects: 6, secondsPerObject: 3.6 });
   await open(page);
   const ids = await pinResults(page, "list_timeline", 8);
   await rail(page, "Timeline");
   const boxes = page.getByRole("checkbox", { name: /^Re-tag / });
+  // No checkboxes until you choose to re-tag: always on, the list read as a checklist.
+  await expect(page.getByRole("button", { name: "Re-tag…" })).toBeEnabled();
+  await expect(boxes).toHaveCount(0);
+  await page.getByRole("button", { name: "Re-tag…" }).click();
   await expect(boxes).toHaveCount(8);
-  await expect(page.getByRole("button", { name: "Re-tag these 8 results" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Re-tag 8 results" })).toBeVisible();
 
-  // Unticking doesn't open the row.
+  // Unticking doesn't open the row; neither does clicking the row, which ticks it.
   await boxes.nth(0).uncheck();
   await boxes.nth(3).uncheck();
+  await boxes.nth(5).locator("xpath=..").click();
+  await expect(boxes.nth(5)).not.toBeChecked();
+  await boxes.nth(5).locator("xpath=..").click();
+  await expect(boxes.nth(5)).toBeChecked();
   await expect(page.getByRole("heading", { name: "Timeline" })).toBeVisible();
-  const button = page.getByRole("button", { name: "Re-tag these 6 results" });
+  const button = page.getByRole("button", { name: "Re-tag 6 results" });
   await expect(button).toBeVisible();
   await page.waitForTimeout(300);
   await expect(page).toHaveScreenshot("retag-timeline.png");
@@ -226,6 +260,21 @@ test("v0_31_23 Timeline: a checkbox per row, and Re-tag these sends the ticked r
   expect(await calls(page, "start_retag")).toEqual([
     { kind: "objects", ids: [ids[1], ids[2], ids[4], ids[5], ids[6], ids[7]] },
   ]);
+  // A started run leaves selection mode.
+  await expect(boxes).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Re-tag…" })).toBeVisible();
+});
+
+test("v0_31_23 Timeline: Cancel leaves selection mode and starts nothing", async ({ page }) => {
+  await stubRetag(page, null, { objects: 6, secondsPerObject: 3.6 });
+  await open(page);
+  await pinResults(page, "list_timeline", 4);
+  await rail(page, "Timeline");
+  await page.getByRole("button", { name: "Re-tag…" }).click();
+  await expect(page.getByRole("checkbox", { name: /^Re-tag / })).toHaveCount(4);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("checkbox", { name: /^Re-tag / })).toHaveCount(0);
+  expect(await calls(page, "start_retag")).toEqual([]);
 });
 test("v0_31_23 a card's Re-tag re-tags that one card, with no dialog", async ({ page }) => {
   await stubRetag(page, null);
