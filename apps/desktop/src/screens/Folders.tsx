@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -48,6 +49,7 @@ import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
 import { startFailedMessage, startedMessage } from "../lib/retagRun";
 import { AnimatedInspector } from "../components/Inspector";
+import ImageLightbox, { type ImagePreview } from "../components/ImageLightbox";
 import TypeIcon from "../components/TypeIcon";
 import CollectionCard, { type CollectionCardActions } from "../components/CollectionCard";
 import { Input } from "@/components/ui/input";
@@ -361,6 +363,7 @@ export default function Folders({
   }, [tab, selection, onViewChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null); // null-id sentinel = "unfiled"
   const [dragOverUnfiled, setDragOverUnfiled] = useState(false);
 
@@ -472,6 +475,14 @@ export default function Folders({
     else if (o.type === "note") onOpenNote(o.id);
     else if (o.type === "canvas_drawing") onOpenDrawing(o.id);
     else if (o.type === "voice_memo") onOpenMemo(o.id); // v0.18
+    // Bookmarks and images open the way they do on the Inbox (`Board.tsx`'s
+    // `openObject`): the link in the default browser, the picture in the preview.
+    // `thumbnailPath` is the image attachment's absolute path (`attach_thumbnails`),
+    // the same file the Inbox previews — this screen's rows carry no `attachmentPath`.
+    else if (o.type === "bookmark" && o.content)
+      openUrl(o.content).catch((e) => toast.error(`Couldn't open link: ${String(e)}`));
+    else if (o.type === "image" && o.thumbnailPath)
+      setPreview({ src: convertFileSrc(o.thumbnailPath), path: o.thumbnailPath });
     else setInspectorId(o.id);
   };
 
@@ -1038,6 +1049,8 @@ export default function Folders({
       </div>
 
       <AnimatedInspector open={inspectorId !== null} objectId={inspectorId} onClose={() => setInspectorId(null)} onNavigate={(peer) => setInspectorId(peer.id)} />
+
+      {preview && <ImageLightbox preview={preview} onClose={() => setPreview(null)} />}
 
       {/* Merge Collection dialog */}
       <Dialog open={!!mergeCollDialog} onOpenChange={(o) => !o && setMergeCollDialog(null)}>

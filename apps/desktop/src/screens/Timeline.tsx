@@ -41,32 +41,38 @@ function bucketLabel(ts: number, now: Date): string {
 function Row({
   o,
   onOpen,
+  selecting,
   ticked,
   onTick,
 }: {
   o: TesseractObject;
   onOpen: () => void;
-  /** v0.31.23: whether "Re-tag these" includes this row. */
+  /** Re-tag selection mode: the row shows its checkbox, and a click ticks rather than opens. */
+  selecting: boolean;
+  /** v0.31.23: whether "Re-tag" includes this row. */
   ticked: boolean;
   onTick: () => void;
 }) {
   const title = titleFor(o);
   return (
     <div
-      onClick={onOpen}
+      onClick={selecting ? onTick : onOpen}
       style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 8, cursor: "pointer" }}
       onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
-      {/* Same control as Search's List view. Its click must not open the row. */}
-      <input
-        type="checkbox"
-        checked={ticked}
-        onChange={onTick}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={`Re-tag ${title}`}
-        className="size-3.5 shrink-0 cursor-pointer"
-      />
+      {/* Only while choosing what to re-tag: always on, every row read as a ticked-off
+          checklist. Its own click must not reach the row, which would tick it twice. */}
+      {selecting && (
+        <input
+          type="checkbox"
+          checked={ticked}
+          onChange={onTick}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Re-tag ${title}`}
+          className="size-3.5 shrink-0 cursor-pointer"
+        />
+      )}
       <TypeIcon type={o.type} size={15} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -102,9 +108,11 @@ export default function Timeline({
   // comment; this feeds the `buckets` useMemo below and was re-running every
   // render otherwise.
   const items = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
-  // v0.31.23: "Re-tag these N results" covers the rows shown under the current
-  // filters, minus the ones unticked. Kept as the unticked set, so rows that arrive
-  // with "Load more" or a new filter start ticked.
+  // v0.31.23: "Re-tag N results" covers the rows shown under the current filters,
+  // minus the ones unticked. Kept as the unticked set, so rows that arrive with
+  // "Load more" or a new filter start ticked. The checkboxes show only in selection
+  // mode ("Re-tag…"), like the Tags tab's Select; entering it ticks every row again.
+  const [selecting, setSelecting] = useState(false);
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const retagObjects = useRetagObjects();
   const retagIds = items.filter((o) => !unticked.has(o.id)).map((o) => o.id);
@@ -145,15 +153,36 @@ export default function Timeline({
             three were 20px semibold, 18px regular and 18px regular. */}
         <div className="mb-3 flex items-center gap-3">
           <h1 className="m-0 flex-1 text-xl font-semibold">Timeline</h1>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={retagIds.length === 0}
-            onClick={() => void retagObjects(retagIds, { confirm: true })}
-          >
-            <Tags className="size-3.5" /> Re-tag these {retagIds.length}{" "}
-            {retagIds.length === 1 ? "result" : "results"}
-          </Button>
+          {selecting ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setSelecting(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={retagIds.length === 0}
+                onClick={async () => {
+                  if (await retagObjects(retagIds, { confirm: true })) setSelecting(false);
+                }}
+              >
+                <Tags className="size-3.5" /> Re-tag {retagIds.length}{" "}
+                {retagIds.length === 1 ? "result" : "results"}
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={items.length === 0}
+              title="Choose which of these results to re-tag"
+              onClick={() => {
+                setUnticked(new Set());
+                setSelecting(true);
+              }}
+            >
+              <Tags className="size-3.5" /> Re-tag…
+            </Button>
+          )}
         </div>
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
@@ -169,6 +198,7 @@ export default function Timeline({
                   key={o.id}
                   o={o}
                   onOpen={() => openObject(o)}
+                  selecting={selecting}
                   ticked={!unticked.has(o.id)}
                   onTick={() => toggle(o.id)}
                 />
