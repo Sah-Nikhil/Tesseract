@@ -6070,3 +6070,50 @@ one-block-per-segment transcript "disjointed and cut off at random points in the
       desktop from `a25ba52` + the working tree: all 3 phone boxes pass (a desktop-timed and a
       phone-timed memo, light and dark), and the desktop look passes (`user_test.md` § "Run log,
       2026-10-12 (late)").
+
+## v0.31.36 — A double-click in the Tags tab opens images and links (2026-10-15, desktop)
+
+**Built; checked in the browser mock, not on the test desktop.** In Folders → Tags, a
+double-click on a note, drawing, Custom Canvas or Voice Memo already opened it; an image or a
+bookmark only opened the Inspector. The user asked for the Inbox's behaviour.
+
+- [x] **An image opens in the preview** (`ImageLightbox`, the one the Inbox uses), from the row's
+      `thumbnailPath`: the image attachment's absolute path (`attach_thumbnails`). This screen's
+      rows carry no `attachmentPath`.
+- [x] **A bookmark opens in the default browser** (`openUrl` from `@tauri-apps/plugin-opener`,
+      as `Board.tsx`'s `openObject`); a failure is a toast.
+- [x] **Everything else is unchanged:** notes, drawings, Custom Canvases and memos open as before;
+      a text Object, or an image with no file, still opens the Inspector.
+- [ ] **Checked on the test desktop:** `user_test.md` § v0.31.36.
+
+Checked by hand in the browser mock: image → the preview (Escape closes it), bookmark →
+`plugin:opener|open_url` called with its URL, note → the editor, memo → the memo page, and Back
+returns to the tag. No automated test was added. Suite: 371 bun, all passing; typecheck and
+eslint clean (no Rust or mobile change, so cargo and jest were not run).
+
+## v0.31.37 — Re-tag checkboxes only when you choose (2026-10-15, desktop)
+
+**Built; checked in the browser mock, not on the test desktop.** The user asked why Timeline
+looked "like a checklist": v0.31.23's "Re-tag N results" put a ticked checkbox on every row,
+always. The user chose a selection mode, on both Timeline and Search; Search's Board view keeps
+its card ticks, since they choose what File as Collection files.
+
+- [x] **Timeline:** no checkboxes by default; the header has one **Re-tag…** button. It shows a
+      ticked checkbox on every row and swaps the header to **Cancel** and **Re-tag N results**.
+      While choosing, a click on a row ticks it instead of opening it. Cancel, or a re-tag that
+      starts, leaves the mode; entering it again ticks every row.
+- [x] **Search, List view:** no checkboxes, and no Re-tag or File as Collection, by default; a
+      **Select** button shows the checkboxes, both actions and **Done**. While choosing, a click
+      on a row ticks it. Filing, a re-tag that starts, Done and clearing the search leave the
+      mode. "N selected" shows only while choosing.
+- [x] **Search, Board view:** unchanged (card ticks and both actions always shown).
+- [x] **`useRetagObjects` resolves `true` once jobs are queued** and `false` when nothing started
+      (cancelled at the confirm, nothing eligible, or an error), so a screen stays in its mode
+      when you back out. The card menu's Re-tag ignores the result.
+- [ ] **Checked on the test desktop:** `user_test.md` § v0.31.37.
+
+`retag.spec.ts`: the Timeline and Search specs now check no checkboxes until Re-tag…/Select,
+and selection mode ending after a run; two new specs (Timeline Cancel starts nothing; Search's
+Board view keeps its ticks without Select). The "no checkboxes until asked" checks were proven
+red by forcing the checkboxes on. Visual suite 74/74. Suite: 371 bun, all passing; typecheck and
+eslint clean (no Rust or mobile change, so cargo and jest were not run).

@@ -63,7 +63,8 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-13:** newest phase **v0.31.35**; newest release **0.16.0** (tagged
+- **Snapshot, 2026-10-15:** newest phase **v0.31.37** (v0.31.36–37 built, not in a release, not
+  checked on the test desktop); newest release **0.16.0** (tagged
   2026-10-13; carries v0.21.5 and every phase through v0.31.35). Checked before release on the
   test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`
   (v0.31.32's recording strip in dark, v0.31.33's short memo and mid-run Cancel, v0.31.34's
