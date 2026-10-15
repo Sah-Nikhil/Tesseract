@@ -211,3 +211,12 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
   aren't committed it compares nothing — it only proves each screen renders.
 - Per-app test details (migrations, `TestVault`, the untested HTTP handlers, mobile's jest
   setup) are in the per-app files.
+
+
+## Orchestration
+
+@orchestration.md
+
+Apply this project orchestration policy throughout the session. Send delegation
+prompts in Homonid ultra. Every subagent invokes Homonid max, using the embedded
+rules when the Homonid skill is unavailable.
