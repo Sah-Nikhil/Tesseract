@@ -6137,3 +6137,25 @@ as an artifact, yet the Windows `releases\v0.16.1\` had no such file; it was cop
 copies the checksum to `__RELEASE_DIR_WIN__` and the PowerShell side checks it landed; proven
 red against the old script (2 fail), green after restoring the fix. Suite: 373 bun, all
 passing; typecheck:scripts and eslint clean; cargo and jest not run (no Rust or mobile change).
+
+## v0.32.2 — The phone takes updates only as a signed APK (2026-10-17, mobile and releases)
+
+**Built on `v0.32.2-remove-ota`; release APK and phone checks pending.** OTA JavaScript bundles
+had no publisher signature. ADR-0018 now keeps only the signed APK path on the phone.
+
+- [x] **The updater is gone:** `expo-updates` and its unused dependencies are out of the package
+      and lockfile, and the app config and committed Android manifest no longer contain OTA
+      configuration.
+- [x] **Launch and Settings use the APK path only:** there is no silent update check at launch.
+      Settings compares the installed version with the latest GitHub release and offers its APK.
+- [x] **Release machinery no longer publishes OTA:** `release.yml` has no `publish-ota` job or
+      preflight ignore entry; `bun run bump` changes seven files and leaves the manifest alone.
+- [x] **The removal has a rule test:** five checks in `scripts/lib/no-ota-updates.test.ts` guard
+      the dependency, imports, native manifest, app config and publish commands; each was proven
+      red by restoring the forbidden item in a scratch check.
+- [ ] **Build and check the release APK:** verify the merged manifest and APK contain no
+      `expo.modules.updates` module or asset. Then work `mobile_test.md` § v0.32.2 on a phone,
+      including an in-place upgrade, Settings, pairing and data.
+
+Suite: 617 cargo, 378 bun, 584 jest; all passing. Typecheck and lint pass (13 existing mobile
+lint warnings). The signed release APK and device behavior are unverified in this branch.

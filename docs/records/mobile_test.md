@@ -3461,3 +3461,16 @@ the last 12 s. Whenever the user had another app open, the run waited.
 - Night mode was on at the start; it was switched to light for screenshots and put back on.
   Screen timeout left at 5 min. The test app is paired; the phone was left on the home screen. Screenshots
   `q-*.png` are in `tmp/v016check/`.
+
+## v0.32.2 — Updates arrive only as a signed APK (phone)
+
+Install the v0.32.2 test APK over a build that still has `expo-updates` (0.16.1 or earlier),
+in place, same keystore.
+
+- [ ] Cold start online with `adb logcat` running: no `expo-updates`, `UpdatesController` or
+      `u.expo.dev` lines, and the app opens normally past the splash.
+- [ ] Settings → About shows the right version number.
+- [ ] Settings has no OTA wording anywhere (no "patch", no "update downloaded, restart").
+- [ ] "Check for updates" on the newest release says "You're up to date"; against an older
+      version string it offers the release's APK.
+- [ ] The Stream, the memos and the pairing survive the upgrade; the next sync is ok.

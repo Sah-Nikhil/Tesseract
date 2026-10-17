@@ -423,7 +423,7 @@ function TranscriptionQueueSection() {
   );
 }
 
-// ADR-0018: manual update check — GitHub release (new APK) first, then OTA patch.
+// ADR-0018: manual update check against the latest GitHub release (a new APK).
 function AboutSection() {
   const router = useRouter();
   const [checking, setChecking] = useState(false);

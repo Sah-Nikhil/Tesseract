@@ -278,20 +278,9 @@ passes them into `tauri build`; `createUpdaterArtifacts` emits the `.sig`; the
 `publish` job assembles `latest.json` (the manifest the app polls at
 `releases/latest/download/latest.json`).
 
-### Mobile OTA — `EXPO_TOKEN` + one-time channel link
-JS-only changes ship over-the-air via EAS Update (`u.expo.dev`), so most releases
-don't need an APK reinstall. Native changes (llama.rn/whisper.rn) bump the
-`fingerprint` runtimeVersion automatically and are offered as a new APK instead.
-
-- `EXPO_TOKEN` — an Expo account access token (expo.dev → Account → Access tokens).
-- One-time channel setup (needs the token / an `eas login`):
-  ```
-  cd apps/mobile
-  bunx eas-cli@latest update:configure           # reconcile native config if needed
-  bunx eas-cli@latest channel:create production   # channel 'production' → branch 'production'
-  ```
-
-The OTA publish job (`publish-ota`) runs *after* the GitHub Release publishes and is
-**`continue-on-error`** — until `EXPO_TOKEN` + the channel exist it simply skips, and
-the core release (installer + APK) still ships. The mobile OTA native binding is
-**verified on the first real CI release + a device** — see `docs/records/KNOWN_ISSUES.md`.
+### Mobile OTA — removed in v0.32.2
+Until v0.32.2 a `publish-ota` job pushed the JS bundle to EAS Update (`u.expo.dev`)
+with an `EXPO_TOKEN` secret. Nothing verified who published a bundle, so `expo-updates`
+was uninstalled and the job deleted (ADR-0018, amended 2026-10-17). Every phone update
+is now the signed APK. The `EXPO_TOKEN` secret was deleted from GitHub on 2026-10-17;
+don't add it back.

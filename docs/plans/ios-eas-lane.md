@@ -153,30 +153,12 @@ addition:
   makes it available to internal TestFlight testers — still no App Store review
   involved for internal-only.
 
-## 4. The OTA `--platform` trap
+## 4. Update delivery when iOS ships
 
-`release.yml`'s `publish-ota` job (lines ~244-251) currently reads:
-
-```yaml
-# --platform android only: the app ships Android-only (iOS is far-future,
-# ADR-0011), and a `--platform all` export also bundles web/static rendering,
-# which drags in op-sqlite's Node fallback (better-sqlite3, not installed) and
-# fails the export. Scope to the one platform we actually deliver OTA to.
-- name: Publish OTA update (EAS Update)
-  run: cd apps/mobile && bunx eas-cli@latest update --branch production --platform android --message "${GITHUB_REF_NAME}" --non-interactive
-```
-
-**This is the one thing guaranteed to bite silently if iOS ships and this line isn't
-touched.** `--platform android` explicitly excludes iOS — add iOS support, forget to
-widen this, and every iOS install correctly builds/installs from TestFlight but then
-never receives an OTA JS update again: no error, no CI failure, just permanently stale
-JS on a runtime that matches. The fix is `--platform android,ios` (comma-separated,
-*not* switching to bare `--platform all`, which still drags in the web-export failure
-mode the current comment already documents — `web` was never configured for this app
-and isn't in scope now either). Grep for `--platform android` repo-wide when iOS lands
-to make sure this is the only place it needs updating (also check
-`docs/plans/auto-update.md` and `docs/adr/0018-auto-update.md` for prose that
-describes today's Android-only OTA scope and would go stale).
+v0.32.2 removed `expo-updates` and the `publish-ota` job. There is no OTA platform
+flag to widen. If iOS ships, distribute each iOS update as a newly signed build
+through the chosen TestFlight lane. Revisit ADR-0018 before adding another update
+path; the old Android OTA path accepted unsigned JavaScript bundles.
 
 ## 5. CI shape — a submit job, not a build job
 
@@ -195,7 +177,7 @@ build-ios:
     - run: bun install --frozen-lockfile
     - run: cd apps/mobile && bunx eas-cli@latest build --platform ios --profile production --non-interactive --wait
       env:
-        EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}   # same secret already gates publish-ota
+        EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}   # create for the iOS lane if adopted
     - run: cd apps/mobile && bunx eas-cli@latest submit --platform ios --latest --non-interactive
       env:
         EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -206,8 +188,8 @@ The `ubuntu-latest` runner here just proxies to EAS's cloud queue and polls
 the EAS account's build minutes (a separate quota from GitHub Actions minutes; Expo's
 free tier includes a small monthly allotment, check current pricing before relying on
 it — this is exactly the kind of number that goes stale in a parked doc). No new
-GitHub Actions secret beyond `EXPO_TOKEN`, which `publish-ota` already needs and
-already exists.
+GitHub Actions secret beyond `EXPO_TOKEN`. The old Android OTA secret was deleted
+in v0.32.2, so the iOS lane must provision its own token if adopted.
 
 Whether this becomes its own job or folds into the existing `build-mobile` job (which
 would then build+submit both platforms) is a call to make at implementation time based

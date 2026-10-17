@@ -106,7 +106,7 @@ jobs:
           # waits on. Unlisted, every release would wait out a whole Android
           # build, and a cancelled or failed warm-up would refuse the tag.
           # `scripts/lib/release-workflow-caches.test.ts` checks this list.
-          ignore-checks: Build Windows installer,Build macOS app (Apple Silicon ad-hoc signed),Build Android release APK,Publish the GitHub release,Publish the OTA update (EAS),Warm the Android build caches
+          ignore-checks: Build Windows installer,Build macOS app (Apple Silicon ad-hoc signed),Build Android release APK,Publish the GitHub release,Warm the Android build caches
           allowed-conclusions: success
 
   build-desktop:
@@ -385,26 +385,3 @@ jobs:
 
             `latest.json` and the `.sig` files are the in-app updater's manifest
             and signatures (ADR-0018), not something to download by hand.
-
-  # ADR-0018: publish the JS bundle as an EAS Update so existing installs on the
-  # SAME native runtime get the change without reinstalling the APK. Runs only
-  # after the GitHub Release publishes (both builds passed). Non-fatal — the core
-  # release is already out; a missing EXPO_TOKEN or channel just skips OTA.
-  publish-ota:
-    name: Publish the OTA update (EAS)
-    needs: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      # --platform android only: the app ships Android-only (iOS is far-future,
-      # ADR-0011), and a `--platform all` export also bundles web/static rendering,
-      # which drags in op-sqlite's Node fallback (better-sqlite3, not installed) and
-      # fails the export. Scope to the one platform we actually deliver OTA to.
-      - name: Publish OTA update (EAS Update)
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: cd apps/mobile && bunx eas-cli@latest update --branch production --platform android --message "${GITHUB_REF_NAME}" --non-interactive

@@ -66,8 +66,9 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-15:** newest phase **v0.31.38** (v0.31.36–37 not yet checked on the test
-  desktop); newest release **0.16.1** (published locally 2026-10-15; carries v0.21.5 and every
+- **Snapshot, 2026-10-17:** newest phase **v0.32.2** (OTA removed; APK and phone checks pending;
+  v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
+  2026-10-15; carries v0.21.5 and every
   phase through v0.31.37; no Mac build). Checked before release on the
   test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`
   (v0.31.32's recording strip in dark, v0.31.33's short memo and mid-run Cancel, v0.31.34's
@@ -100,7 +101,7 @@ of truth.
   with an override config: test identifier, port 7415, its own `CARGO_TARGET_DIR`, a copy of
   the Vault, an AI folder of hard links). **Never run an installer or uninstaller**: Tauri's
   kill every running `desktop.exe`, the real app included.
-- Phone: the "Tesseract Test" app (`com.v3sper.tesseract.test`, OTA off), built in WSL and
+- Phone: the "Tesseract Test" app (`com.v3sper.tesseract.test`), built in WSL and
   installed beside the real app over ADB. Check the foreground app before every tap; stop if
   the phone is locked or in use.
 - Full recipe and the traps already hit: `docs/ops/paired-test-runs.md`.

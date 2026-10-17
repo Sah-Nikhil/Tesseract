@@ -27,7 +27,7 @@ default was wrong.
 | 0015 | **Release and distribution** — one repo-wide version and one `vX.Y.Z` tag for both apps, never per-app tags. Local scripts were the first path; a 2026-07-15 revision makes CI the primary one for the APK. |
 | 0016 | **Markdown is a stored content format**, chosen per Note at creation, not a document type. |
 | 0017 | **One generated colour palette for both apps.** `tokens.ts` is the only source; `bun run tokens` writes the rest. |
-| 0018 | **Auto-update** — Tauri updater on desktop, OTA plus an APK check on mobile. |
+| 0018 | **Auto-update** — Tauri updater on desktop, OTA plus an APK check on mobile. **Amended 2026-10-17:** OTA updates are turned off (unsigned bundles would let anyone who can publish to EAS push code to every phone; signing needs a paid EAS plan or a self-hosted server). The phone updates only by the signed APK. Built in v0.32.2. |
 | 0019 | **macOS Apple Silicon is a CI-only, best-effort build.** Ad-hoc signed, not notarized; a Mac failure never blocks a release. |
 | 0020 | **A Custom Canvas is an Object**, hosted on the Inbox, and Sync never touches it. |
 | 0022 | **Link previews are cached, not embedded.** A thumbnail is an ordinary attachment row; never an `<iframe>`. |

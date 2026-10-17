@@ -76,10 +76,10 @@ One version drives both apps and the tag.
 bun run bump 0.4.0
 ```
 
-Syncs 8 files (desktop `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`;
-mobile `package.json`, `app.json`, `android/app/build.gradle`, and the manifest's
-`EXPO_RUNTIME_VERSION`, which decides which installs an OTA update reaches) —
-9 edits in all, since build.gradle takes two. That list is mirrored as
+Syncs 7 files (desktop `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`;
+mobile `package.json`, `app.json`, `android/app/build.gradle`) — 8 edits in all, since
+build.gradle takes two. (Until v0.32.2 it also rewrote the manifest's
+`EXPO_RUNTIME_VERSION`; OTA updates were removed then.) That list is mirrored as
 `BUMP_COMMIT_FILES` in `scripts/lib/release-utils.ts`, which is what
 `bun run release --git` stages; a test asserts the two stay equal.
 It also writes Android `versionName` + `versionCode`, where
@@ -266,34 +266,14 @@ contents are embedded in `latest.json`).
 The in-app Android update check matches **any** asset ending in `.apk`, so the
 `Tesseract_<ver>_android.apk` name is fine.
 
-### Optional — OTA JS bundle (mobile)
+### No OTA step (removed in v0.32.2)
 
-Ships JS-only changes to existing installs without a new APK.
-
-**Read this before running it — the policy changed on 2026-08-14 and the safety property
-changed with it.** `runtimeVersion` is now **`appVersion`**, not `fingerprint`. Two
-consequences:
-
-- **An update only reaches installs on the same version string.** Publishing for `0.4.0`
-  does nothing for anyone on `0.4.1`. That is the accepted cost of the policy.
-- **It no longer self-checks native compatibility.** The old note claimed fingerprint
-  "self-checks", which was doubly untrue: OTA was inert on every shipped APK until
-  2026-08-14 (no `EXPO_RUNTIME_VERSION` in the manifest at all — see `docs/records/KNOWN_ISSUES.md`),
-  and `appVersion` has no native-state check by construction. **So: never publish an OTA
-  for a version whose native code you changed without bumping.** Ship a new APK instead.
-  The version bump is the only thing separating compatible installs from incompatible
-  ones now.
-
-JS-only change, version already bumped and released → safe. Anything touching native
-deps, `app.json`, or `android/` → new APK.
-
-```bash
-cd apps/mobile
-bunx eas-cli update --branch production --platform android --message "v0.4.0"
-```
-
-`--platform android` deliberately — `--platform all` drags in a web export that fails on
-op-sqlite's Node fallback.
+Until v0.32.2 this section published a JS-only OTA update with `eas-cli update`. That
+path is gone: `expo-updates` is uninstalled and every phone update arrives as the signed
+APK above (ADR-0018, amended 2026-10-17). A JS-only phone fix now needs a release.
+Phones still on an APK that carries `expo-updates` (0.16.1 and earlier) keep asking
+`u.expo.dev` until they install a newer APK, so **don't publish an EAS update for them
+either**: nothing verifies who made it.
 
 ---
 

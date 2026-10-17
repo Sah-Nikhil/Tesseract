@@ -126,7 +126,7 @@ Two consequences worth holding onto:
   bump above committed, and a version argument is an error rather than being ignored
 - Run the `docs/ops/local_release.md` §6 verification checklist
 - `gh release create v<version> releases\v<version>\*.exe releases\v<version>\*.apk releases\v<version>\latest.json --generate-notes` (CI's auto-publish never ran, so this step is still manual)
-- Optional: `cd apps/mobile && bunx eas-cli update --branch production --platform android --message "v<version>"` (CI's `publish-ota` job also never ran)
+- No OTA step: `expo-updates` was removed in v0.32.2, so the APK is the only way a phone update ships
 
 ## B. Switch to git-only (CI), no local build
 
@@ -138,7 +138,7 @@ Two consequences worth holding onto:
   - **Wait for ci.yml to start on that commit.** `release.yml`'s preflight refuses a tag whose commit has no CI run at all (it no longer falls back to running a reduced set of checks inline, which could never cover the Rust core), and pushing commit and tag together can land the tag first
   - `git tag -a v<version> -m "Release v<version>"`
   - `git push origin v<version>` — this is the entire trigger
-- Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself) → `publish-ota` (auto EAS update, non-fatal if it fails)
+- Watch GitHub Actions: `preflight` → `build-desktop` + `build-mobile` + `build-desktop-mac` (parallel) → `publish` (auto-creates the GitHub Release + assembles `latest.json` itself). There is no OTA job since v0.32.2
 - The macOS (Apple Silicon `.dmg`) build runs here too, automatically — **best-effort only** (`continue-on-error`, ADR-0019): a Mac failure never blocks the Windows + Android release, and its artifact just doesn't appear if it failed. This is the **only** way to get a Mac build — there's no local-mode equivalent (mode A doesn't produce one)
 - The Mac `.dmg` is **ad-hoc-signed, not notarized** — a downloaded copy hits Gatekeeper; open it once per install with right-click → Open (see docs/records/KNOWN_ISSUES.md § "macOS (Apple Silicon)")
 - Nothing to run locally — no `scripts/release.secrets.ps1`, no WSL, no `local-release.ps1` involved; CI has its own copies of every secret
@@ -168,8 +168,8 @@ Two consequences worth holding onto:
 
 | Mode | Pros | Cons |
 |---|---|---|
-| **A — Local only** | Works with zero Actions minutes; full control/visibility over each step; fastest to iterate on a signing or packaging bug (no push-and-wait) | Every step manual, including publish + OTA; ties up your machine for the ~20-40 min Android build; WSL setup is a prerequisite; easy to forget a step that CI does for free (the `gh release create`, the OTA; the `.sig` copy and `latest.json` stopped being on that list when `release:desktop` learned them in v0.28.3) |
-| **B — Git only** | Fully automated (build, publish, OTA); matches what a future collaborator or CI-only setup expects; runner disk/RAM is GitHub's problem, not yours; `preflight` re-verifies tag == committed version before anything builds | Costs Actions minutes; a red run means waiting on GitHub before you learn about it; can't watch/interrupt a build as it happens; still requires manual sideload for phone verification |
+| **A — Local only** | Works with zero Actions minutes; full control/visibility over each step; fastest to iterate on a signing or packaging bug (no push-and-wait) | Every step manual, including publish; ties up your machine for the ~20-40 min Android build; WSL setup is a prerequisite; easy to forget `gh release create`. The `.sig` copy and `latest.json` stopped being manual in v0.28.3. |
+| **B — Git only** | Fully automated (build, publish); matches what a future collaborator or CI-only setup expects; runner disk/RAM is GitHub's problem, not yours; `preflight` re-verifies tag == committed version before anything builds | Costs Actions minutes; a red run means waiting on GitHub before you learn about it; can't watch/interrupt a build as it happens; still requires manual sideload for phone verification |
 | **C — Back to local** | Same as A — no extra cost to switching | Only real risk is muscle memory: pushing a stale local tag out of habit and triggering an unintended CI run |
 | **D — Both, local as rehearsal** | Catches signing/packaging problems before they're public; CI still ends up the canonical published artifact | Doing the build twice costs the most total time; must remember to skip `gh release create` locally or risk a confusing double-publish to the same tag |
 

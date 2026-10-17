@@ -8,8 +8,8 @@ is the shape.
 
 `bun run bump <version>` rewrites every copy of the version at once: desktop
 `package.json`, `tauri.conf.json`, `Cargo.toml`, mobile `package.json`, `app.json`,
-`build.gradle`'s `versionCode`/`versionName`, and `AndroidManifest.xml`'s
-`EXPO_RUNTIME_VERSION`. `versionCode = major*1e6 + minor*1e3 + patch` and is strictly
+and `build.gradle`'s `versionCode`/`versionName` (until v0.32.2 also the manifest's
+`EXPO_RUNTIME_VERSION`). `versionCode = major*1e6 + minor*1e3 + patch` and is strictly
 increasing, so a bump cannot be walked back.
 
 **Always the release version, never a working-tree phase number.**
@@ -20,13 +20,13 @@ increasing, so a bump cannot be walked back.
 **not** push a tag, run `bun run release --local --android` (or `.\scripts\local-release.ps1
 -Version <v>`), work the `docs/ops/local_release.md` §6 checklist, then `gh release create` by
 hand. Since v0.28.3 the local path signs the installer, writes the `.sig` and `latest.json`,
-and builds the APK in WSL itself. The OTA push is manual too. Costs no Actions minutes; ties
+and builds the APK in WSL itself. Costs no Actions minutes; ties
 up the machine for the 20–40 minute Android build; easy to forget the publish step — and a
 build that skips it reaches nobody through the updater.
 
 **B — CI.** Bump, commit, push `main`, then `git tag -a v<version>` and push the tag —
 that push is the entire trigger. CI runs preflight → desktop + mobile + mac in parallel →
-publish (creates the Release and assembles `latest.json`) → OTA. The **only** way to get
+publish (creates the Release and assembles `latest.json`). The **only** way to get
 the macOS build, which is best-effort and never blocks the release.
 
 Switching between them needs no version reservation. The one real collision is
@@ -62,10 +62,9 @@ or not at all.
 - **The local path must run `bun install --frozen-lockfile`.** It didn't until 2026-08-15,
   so the APK was built against whatever `node_modules` was lying around — and autolinking
   reads `node_modules`, so the result compiles clean and crashes at runtime.
-- **OTA needs `EXPO_RUNTIME_VERSION` in the manifest.** It was missing for roughly eight
-  releases; expo-updates fell through to `DisabledUpdatesController` with a `logger.warn`
-  and no other signal. Policy is `appVersion`, so an OTA reaches only installs on the same
-  version string — that cost was accepted deliberately.
+- **OTA was inert for roughly eight releases** (no `EXPO_RUNTIME_VERSION` in the manifest;
+  expo-updates fell through to `DisabledUpdatesController` with only a `logger.warn`), then
+  failed in CI from 0.15.0. v0.32.2 removed OTA altogether: no bundle was ever verified.
 - **The Mac `.dmg` is ad-hoc-signed, not notarized.** Right-click → Open, once per install.
 - **Android release signing regressed once** and shipped debug-signed builds. Verify the
   signature as part of the checklist, not by assumption.
