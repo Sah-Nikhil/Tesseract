@@ -1,7 +1,7 @@
 // Pure semver comparison for the APK update check (ADR-0018). Isolated in its own
-// no-native-imports file so it can be unit-tested — updates.ts imports expo-updates
-// (native) and can't run under jest, so the version-compare logic lives here where
-// it can. Same split rationale as ai/moldParse.ts.
+// no-native-imports file so it can be unit-tested — updates.ts calls react-native's
+// Alert and Linking and isn't run under jest, so the version-compare logic lives here
+// where it can. Same split rationale as ai/moldParse.ts.
 
 /** Parse "1.2.3" or "v1.2.3" into a [major, minor, patch] tuple; null if malformed. */
 export function parseVersion(v: string): [number, number, number] | null {

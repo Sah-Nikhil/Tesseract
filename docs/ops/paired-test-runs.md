@@ -39,15 +39,16 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
   `object_embeddings_text_rowids` (`id`, `chunk_id`, `chunk_offset`) and read vectors from
   `object_embeddings_text_vector_chunks00`.
 
-**Phone: "Tesseract Test" (`com.v3sper.tesseract.test`), debug-signed, OTA off.**
+**Phone: "Tesseract Test" (`com.v3sper.tesseract.test`), debug-signed, no OTA.**
 
 - The APK builds only in WSL (Ubuntu-24.04); an agent's sandbox can't call `wsl`, so the user runs
   the script in their own terminal. Build in a scratch clone (e.g. `~/tesseract-v031test`), never
   in `~/tesseract`: check out a base commit that exists in WSL, `git apply --binary` a patch made
   on Windows with `git diff --binary <base> HEAD`, then sed the identity: `applicationId`
-  `com.v3sper.tesseract.test`, `app_name` "Tesseract Test", `expo.modules.updates.ENABLED` false
-  (without it, OTA replaces the branch's JS with the production bundle). It installs beside the
-  real app. Check the patch applies first with a throwaway index:
+  `com.v3sper.tesseract.test` and `app_name` "Tesseract Test". Since v0.32.2 the app has no
+  `expo-updates`, so there is no OTA flag to turn off; a base older than v0.32.2 still needs
+  `expo.modules.updates.ENABLED` set false, or OTA replaces the branch's JS with the production
+  bundle. It installs beside the real app. Check the patch applies first with a throwaway index:
   `GIT_INDEX_FILE=<tmp> git read-tree <base>` then `git apply --check --cached <patch>`.
 - `git clean -fd` in the scratch clone keeps `node_modules` and the gradle caches (ignored), so a
   rebuild is minutes, but it also means a previous run's install is still there: verify installed

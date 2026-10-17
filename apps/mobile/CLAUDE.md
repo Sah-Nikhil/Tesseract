@@ -53,7 +53,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   switch.
 - `hideAsync()` belongs in the overlay's own `onLayout`, nowhere earlier.
 - **Nothing heavy runs at launch.** The transcription queue (`runPipelineQueue`), the first
-  sync (`useSyncTrigger`) and the update check (`checkOtaSilently`) all wait for `splashDone`.
+  sync (`useSyncTrigger`) and the command channel (`useCommandChannel`) all wait for `splashDone`.
   Anything new on that path does too. The splash has a 6-second fallback, so it can't hang.
 - **Nothing at launch may wait on an animation.** With Reduce motion on, the animation may
   never run; exits use timers. `FADE_MS.reduced` is 0 so an invisible overlay doesn't swallow

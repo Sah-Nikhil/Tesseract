@@ -5,7 +5,7 @@ they share every check:
 
 | | command | builds | publishes |
 |---|---|---|---|
-| **CI release** | `bun run release --git <version>` | GitHub Actions | a GitHub Release, the updater manifest and the OTA update |
+| **CI release** | `bun run release --git <version>` | GitHub Actions | a GitHub Release and the updater manifest |
 | **Local release** | `bun run release --local` | this machine | nothing |
 | **Both** | `bun run release --all <version>` | this machine *and* Actions | same as `--git` — the local build is a rehearsal |
 
@@ -144,7 +144,7 @@ and a test enforces that, but `--all` still pins `pwsh` and refuses without it.
 bun run bump 0.2.0
 ```
 
-`scripts/bump-version.ts` writes the new version into **all 9 places** it lives,
+`scripts/bump-version.ts` writes the new version into **all 8 places** it lives (7 files),
 so nothing drifts:
 
 - `apps/desktop/package.json`
@@ -155,9 +155,9 @@ so nothing drifts:
 - `apps/mobile/app.json`
 - `apps/mobile/android/app/build.gradle` (`versionName` **and** the derived
   `versionCode` = `major*1_000_000 + minor*1_000 + patch`, e.g. `0.2.0` → `2000`)
-- `apps/mobile/android/app/src/main/AndroidManifest.xml`
-  (`EXPO_RUNTIME_VERSION` — load-bearing: it decides which installs an OTA update
-  reaches)
+
+Until v0.32.2 the list also had `AndroidManifest.xml` (`EXPO_RUNTIME_VERSION`, which
+decided which installs an OTA update reached). OTA updates were removed then.
 
 That same list is `BUMP_COMMIT_FILES` in `scripts/lib/release-utils.ts`, which is
 what `release --git` stages and what it allows to be dirty. A test asserts the two

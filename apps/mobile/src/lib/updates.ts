@@ -1,21 +1,17 @@
-// Mobile auto-update (ADR-0018). Two layers, mirroring the desktop split:
+// Mobile auto-update (ADR-0018). One layer: a new APK from GitHub Releases. We
+// compare the installed version to the latest GitHub release tag and open the
+// release APK so Android's installer takes over. No FileProvider / install-intent
+// native surface — just a URL.
 //
-//   1. OTA (expo-updates / EAS Update) — JS-bundle-only patches for the SAME native
-//      runtime. Delivered silently: expo-updates auto-fetches on launch (manifest
-//      CHECK_ON_LAUNCH=ALWAYS) and applies on the next cold start. checkOtaSilently()
-//      is a belt-and-braces fetch; applyOta() is used by the manual Settings check.
+// Until v0.32.2 there was a second layer, OTA JavaScript updates through
+// expo-updates / EAS Update. Nothing verified who published those bundles, so the
+// package was removed (ADR-0018's 2026-10-17 amendment). Every update now arrives
+// as an APK signed with the release keystore.
 //
-//   2. APK (GitHub Releases) — a NEW native build (llama.rn/whisper.rn bump, new
-//      permission, SDK bump). The fingerprint runtimeVersion changes, so OTA
-//      deliberately WON'T offer it; instead we compare the installed version to the
-//      latest GitHub release tag and open the release APK so Android's installer
-//      takes over. No FileProvider / install-intent native surface — just a URL.
-//
-// This file imports expo-updates (native) so it isn't unit-tested; the pure
-// version-compare logic lives in ./semver.ts, which is.
+// This file calls Alert/Linking, so it isn't unit-tested; the pure version-compare
+// logic lives in ./semver.ts, which is.
 import { Alert, Linking } from 'react-native';
 import Constants from 'expo-constants';
-import * as Updates from 'expo-updates';
 
 import { isNewerVersion } from './semver';
 
@@ -24,31 +20,6 @@ const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases
 
 function installedVersion(): string {
   return Constants.expoConfig?.version ?? '0.0.0';
-}
-
-// --- OTA (expo-updates) ------------------------------------------------------
-
-/** Silent launch fetch. No-op in dev / Expo Go (updates disabled there). Applies
- *  on the next cold start — never reloads mid-session (the "silent OTA" decision). */
-export async function checkOtaSilently(): Promise<void> {
-  if (__DEV__ || !Updates.isEnabled) return;
-  try {
-    const res = await Updates.checkForUpdateAsync();
-    if (res.isAvailable) await Updates.fetchUpdateAsync();
-  } catch {
-    // Offline or no matching update for this runtime — stay quiet.
-  }
-}
-
-/** Fetch + reload an OTA update if one exists. Returns true if it applied (the app
- *  is reloading). Used by the manual Settings check, which prompts before reload. */
-async function applyOtaIfAvailable(): Promise<boolean> {
-  if (__DEV__ || !Updates.isEnabled) return false;
-  const res = await Updates.checkForUpdateAsync();
-  if (!res.isAvailable) return false;
-  await Updates.fetchUpdateAsync();
-  await Updates.reloadAsync();
-  return true;
 }
 
 // --- APK (GitHub Releases) ---------------------------------------------------
@@ -80,13 +51,17 @@ function apkUrl(release: GithubRelease): string {
 
 // --- Manual "Check for updates" (Settings) -----------------------------------
 
-// Order matters: a newer GitHub release means the NATIVE app changed, which OTA
-// can't deliver — offer that first. Only if the installed version is already the
-// latest release do we check for an OTA patch on top of it.
+// A newer GitHub release offers its APK. A failed lookup cannot establish whether
+// the installed version is current, so it reports an error instead.
 export async function checkForUpdatesManual(): Promise<void> {
   const release = await latestRelease();
 
-  if (release && isNewerVersion(release.tag_name, installedVersion())) {
+  if (!release) {
+    Alert.alert('Update check failed', 'Could not check for updates. Try again later.');
+    return;
+  }
+
+  if (isNewerVersion(release.tag_name, installedVersion())) {
     Alert.alert(
       `Update available: ${release.tag_name}`,
       'A new version of Tesseract is available. This one updates the app itself — ' +
@@ -96,14 +71,6 @@ export async function checkForUpdatesManual(): Promise<void> {
         { text: 'Download', onPress: () => void Linking.openURL(apkUrl(release)) },
       ],
     );
-    return;
-  }
-
-  try {
-    const applied = await applyOtaIfAvailable();
-    if (applied) return; // app is reloading into the new bundle
-  } catch {
-    Alert.alert('Update check failed', 'Could not check for updates. Try again later.');
     return;
   }
 

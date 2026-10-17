@@ -19,7 +19,6 @@ import { Splash } from '@/components/splash';
 import { runPipelineQueue } from '@/ai/pipeline';
 import { useCommandChannel } from '@/api/use-command-channel';
 import { useSyncTrigger } from '@/api/use-sync-trigger';
-import { checkOtaSilently } from '@/lib/updates';
 
 // v0.11: no auth (CONTEXT.md — single-user, one Vault; device pairing is the gate,
 // not identity, ADR-0011/v0.10 D2). `PairingGate` redirects to /pairing until the
@@ -62,7 +61,7 @@ const FONTS = {
 // which put on-device model work in contention with font loading, the first screen's
 // queries and the splash's own entrance. It has no deadline — the memo is already
 // saved, and D3 makes the whole thing resumable by construction — so it waits for the
-// launch to finish. Same argument for `useSyncTrigger` and `checkOtaSilently` below.
+// launch to finish. Same argument for `useSyncTrigger` and `useCommandChannel` below.
 function usePipelineForegroundTrigger(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
@@ -96,9 +95,8 @@ export default function RootLayout() {
 
   // v0.24.4 — nothing heavy starts until the launch is over.
   //
-  // These three all used to fire on mount: on-device transcription/molding, a full
-  // sync round-trip, and an OTA manifest fetch. None of them has a deadline and all
-  // three competed with the work that does — fonts, the theme read, the first
+  // On-device transcription/molding and a full sync round-trip used to fire on
+  // mount. Neither has a deadline, and both competed with font loading, the theme read, the first
   // screen's queries, and the splash's own entrance, whose `setLit` and hold timer
   // are JS-thread work and so are exactly what a busy launch starves. Reanimated runs
   // the animation itself on the UI thread, so a stalled JS thread would not have
@@ -116,12 +114,6 @@ export default function RootLayout() {
   // `splashDone` for the same reason as the two triggers above — it is a held socket,
   // not a deadline, and nothing about it can matter before the app is on screen.
   useCommandChannel(splashDone);
-  // ADR-0018: silent OTA fetch on launch — applies on next cold start, no prompt.
-  // "On launch" tolerates a second: the update it fetches is for the *next* start.
-  useEffect(() => {
-    if (!splashDone) return;
-    void checkOtaSilently();
-  }, [splashDone]);
 
   // v0.24.4: this used to `return null` until ready, which kept the bare native
   // splash on screen and — now that readiness includes the theme — would have

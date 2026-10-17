@@ -26,7 +26,6 @@ export const BUMP_COMMIT_FILES = [
   "apps/mobile/package.json",
   "apps/mobile/app.json",
   "apps/mobile/android/app/build.gradle",
-  "apps/mobile/android/app/src/main/AndroidManifest.xml",
 ];
 
 export type ReleaseArgs =
