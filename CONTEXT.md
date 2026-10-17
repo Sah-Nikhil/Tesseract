@@ -204,6 +204,14 @@ grants nothing by itself — only approving on the desktop creates a Device's cr
 _Avoid_: token (the long-lived credential — never the same value), PIN, OTP, one-time
 password, invite code, pairing key
 
+**Device Key**:
+A Device's own key, made on the phone when it pairs and never leaving it. The desktop records
+it at approval and checks it on every connection, so a Device is its credential **and** its
+key: a copied credential is useless on another phone (ADR-0055). Both screens show its first 8
+characters as a short code during approval. Disconnect retires it with the credential.
+The desktop has a key of its own, the **desktop key**, which the phone checks in turn.
+_Avoid_: endpoint id (the code name), node id, certificate, fingerprint, pairing key
+
 **Sync Report**:
 What a Device last said about itself: when it last synced, whether that worked, and how much
 it still has to send. Only the phone knows this.
