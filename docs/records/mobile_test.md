@@ -3489,3 +3489,30 @@ this once releases are served from a public endpoint:
 
 - [ ] On the newest release it says "You're up to date"; against an older version string it
       offers the release's APK.
+
+## v0.32.1 — The phone's data stays out of Android backups (phone)
+
+Needs a new Tesseract Test APK (`com.v3sper.tesseract.test`) from this branch: the manifest only
+changes with a reinstall. Install it in place over the current test build.
+
+- [ ] The merged manifest in the APK carries both attributes:
+      `aapt2 dump xmltree <apk> --file AndroidManifest.xml | grep -i -E "allowBackup|dataExtractionRules"`
+      shows `allowBackup` false and `dataExtractionRules` pointing at `@xml/data_extraction_rules`.
+- [ ] `adb shell dumpsys package com.v3sper.tesseract.test | grep -i backup`: the package's
+      `flags=[ … ]` line no longer contains `ALLOW_BACKUP`.
+- [ ] `adb shell bmgr backupnow com.v3sper.tesseract.test` reports that backup isn't allowed for
+      the package (if `bmgr enabled` says backup is off on the phone, note that and skip).
+- [ ] The app opens past the splash, the Stream and memos are still there, and the next sync is
+      ok, both ways (a note made on the phone reaches the desktop, and one from the desktop
+      arrives).
+- [ ] The compiled rules file in the APK excludes every domain from both sections:
+      `aapt2 dump xmltree <apk> --file res/xml/data_extraction_rules.xml` shows a `cloud-backup`
+      and a `device-transfer` element, each with an `exclude` for `root`, `file`, `database`,
+      `sharedpref`, `external` and `device_root` (all `path="."`), and no `include`.
+- [ ] Device-to-device transfer, required before a release when a test device allows it:
+      Android's D2D test transport
+      (https://developer.android.com/identity/data/testingbackup#test-d2d-transfer) on the test
+      app, or a real transfer to a second Android 12+ phone during setup, brings Tesseract over
+      empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
+      on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
+      rules file stops it. If neither can run, write down that D2D is unverified.
