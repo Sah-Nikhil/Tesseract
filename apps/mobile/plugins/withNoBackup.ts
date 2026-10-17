@@ -14,8 +14,9 @@ import { AndroidConfig, withAndroidManifest, withDangerousMod, XML, type ConfigP
 // so what ships is the committed manifest and
 // `android/app/src/main/res/xml/data_extraction_rules.xml`. This plugin exists so a
 // future `expo prebuild --clean` writes the same file and attribute instead of
-// silently dropping them. `scripts/lib/no-android-backup.test.ts` keeps the
-// committed file equal to `DATA_EXTRACTION_RULES_XML`. Change one, change the other.
+// silently dropping them. `scripts/lib/no-android-backup.test.ts` checks that the
+// committed file holds the same XML as `DATA_EXTRACTION_RULES_XML` (line endings and
+// surrounding whitespace aside). Change one, change the other.
 //
 // Everything lives in this one file because Expo loads a plugin by transpiling it on
 // its own: a relative import of a sibling `.ts` fails with "Cannot find module".

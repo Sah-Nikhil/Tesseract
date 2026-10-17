@@ -3505,5 +3505,14 @@ changes with a reinstall. Install it in place over the current test build.
 - [ ] The app opens past the splash, the Stream and memos are still there, and the next sync is
       ok, both ways (a note made on the phone reaches the desktop, and one from the desktop
       arrives).
-- [ ] Optional, only with a second Android 12+ phone: a device-to-device transfer during setup
-      brings Tesseract over empty (no notes, not paired).
+- [ ] The compiled rules file in the APK excludes every domain from both sections:
+      `aapt2 dump xmltree <apk> --file res/xml/data_extraction_rules.xml` shows a `cloud-backup`
+      and a `device-transfer` element, each with an `exclude` for `root`, `file`, `database`,
+      `sharedpref`, `external` and `device_root` (all `path="."`), and no `include`.
+- [ ] Device-to-device transfer, required before a release when a test device allows it:
+      Android's D2D test transport
+      (https://developer.android.com/identity/data/testingbackup#test-d2d-transfer) on the test
+      app, or a real transfer to a second Android 12+ phone during setup, brings Tesseract over
+      empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
+      on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
+      rules file stops it. If neither can run, write down that D2D is unverified.

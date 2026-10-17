@@ -26,8 +26,13 @@ const MOBILE = join(import.meta.dir, "..", "..", "apps", "mobile");
 const SRC = join(MOBILE, "android", "app", "src");
 const read = (path: string) => readFileSync(path, "utf8");
 
-/** The domains whose exclusion is the point: everything under the app's data dir. */
-const REQUIRED_DOMAINS = ["root", "file", "database", "sharedpref"];
+/**
+ * The domains each section must exclude, written out here rather than imported from the
+ * plugin, so dropping one from both the plugin and the committed file still fails.
+ * `external` (getExternalFilesDir) and `device_root` (device-protected storage) sit
+ * outside `root`, so `root` alone doesn't cover them.
+ */
+const REQUIRED_DOMAINS = ["root", "file", "database", "sharedpref", "external", "device_root"];
 
 /** The opening `<application …>` tag of a manifest, as raw text. */
 function applicationTag(manifest: string): string {
@@ -52,6 +57,11 @@ function wholeDomainExcludes(body: string): string[] {
   return domains;
 }
 
+/**
+ * The same XML, ignoring line endings and surrounding whitespace. Not byte equality:
+ * Expo's `XML.writeXMLAsync` writes the host's newline and drops the final one, which
+ * Android's parser doesn't care about.
+ */
 const normalise = (xml: string) => xml.replace(/\r\n/g, "\n").trim();
 
 describe("v0_32_1 the phone's data stays out of Android backups", () => {
@@ -94,9 +104,10 @@ describe("v0_32_1 the phone's data stays out of Android backups", () => {
       const body = section(rules, name);
       // An `<include>` turns the section into an allow-list, so none belongs here.
       expect(body).not.toMatch(/<include\b/);
-      // Compared as a list so a failure names the section and the missing domain.
-      const missing = REQUIRED_DOMAINS.filter((domain) => !wholeDomainExcludes(body).includes(domain));
-      expect({ section: name, missing }).toEqual({ section: name, missing: [] });
+      // Compared as a sorted list so a failure names the section and the domain that is
+      // missing or extra.
+      const excluded = [...new Set(wholeDomainExcludes(body))].sort();
+      expect({ section: name, excluded }).toEqual({ section: name, excluded: [...REQUIRED_DOMAINS].sort() });
     }
   });
 
