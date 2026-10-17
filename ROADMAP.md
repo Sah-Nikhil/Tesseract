@@ -6163,3 +6163,34 @@ had no publisher signature. ADR-0018 now keeps only the signed APK path on the p
 
 Suite: 617 cargo, 379 bun, 584 jest; all passing. Typecheck and lint pass (13 existing mobile
 lint warnings). The signed release APK and device behavior are unverified in this branch.
+
+## v0.32.1 — The phone's data stays out of Android backups (2026-10-18, mobile)
+
+**Built on `v0.32.1-no-android-auto-backup`; test APK and phone checks pending.** Android
+Auto Backup could copy the phone's private storage, including the unencrypted `tesseract.db`,
+memos, attachments and the share spool, to Google Drive, encrypted to the user's Google account
+rather than to the paired devices (`docs/ops/security_findings.md` § 4). Plan:
+`docs/plans/v0.32.1-no-android-auto-backup.md`.
+
+- [x] **Backup is off:** `android.allowBackup: false` in `app.config.ts` and
+      `android:allowBackup="false"` in the committed manifest.
+- [x] **Device-to-device transfer is off too (Android 12+):** the manifest points
+      `android:dataExtractionRules` at `res/xml/data_extraction_rules.xml`, whose
+      `<cloud-backup>` and `<device-transfer>` sections exclude the whole of `root`, `file`,
+      `database`, `sharedpref`, `external` and `device_root`, with no `<include>`.
+- [x] **A prebuild keeps it:** `plugins/withNoBackup.ts`, registered in `app.config.ts`, writes
+      the same rules file and attribute; `expo config --type introspect` shows both on the
+      generated manifest without writing any file.
+- [x] **The rule has a test:** `scripts/lib/no-android-backup.test.ts` (9 tests) checks the
+      config, the committed manifest and every build-type manifest, the rules file's sections and
+      domains, the committed file against the plugin's text, the plugin's registration, and the
+      plugin's two mods run against a scratch folder. Every assertion was proven red by breaking
+      what it guards, then restored and touched.
+- [x] **`security_findings.md`** marks the backup item fixed in v0.32.1.
+- [ ] **Build a test APK and work `mobile_test.md` § v0.32.1:** the merged manifest's two
+      attributes, `ALLOW_BACKUP` gone from `dumpsys package`, `bmgr backupnow` refused, the app
+      opening and syncing as before.
+
+Suite: 617 cargo, 388 bun (9 new), 584 jest; all passing. Typecheck and lint pass (the 13
+existing mobile lint warnings, none in the new files). No APK was built and nothing ran on a
+phone.

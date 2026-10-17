@@ -16,6 +16,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // scan never started on Android and every later stop threw "MulticastLock
     // under-locked". The committed manifest carries it too; a test keeps them equal.
     permissions: [...(config.android?.permissions ?? []), 'android.permission.CHANGE_WIFI_MULTICAST_STATE'],
+    // v0.32.1 — no Google Drive copy of the phone's plaintext database, memos and
+    // attachments. Expo's `withAllowBackup` writes this into the manifest on prebuild;
+    // the committed manifest says the same, and `./plugins/withNoBackup` below adds the
+    // Android 12+ rules that also cover device-to-device transfer. A test keeps all
+    // three in step (scripts/lib/no-android-backup.test.ts).
+    allowBackup: false,
   },
   plugins: [
     ...(config.plugins ?? []),
@@ -73,6 +79,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // `expo prebuild --clean` from silently dropping them. Change one, change the
     // other.
     './plugins/withPipelineService',
+    // v0.32.1 — `android:dataExtractionRules` and its res/xml file, so a future
+    // `expo prebuild --clean` keeps device-to-device transfer excluded as well. Same
+    // standing as the entry above: the committed `android/` already carries both.
+    './plugins/withNoBackup',
     // QR pairing scan (v0.10 D3 payload).
     [
       'expo-camera',

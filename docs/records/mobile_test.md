@@ -3489,3 +3489,21 @@ this once releases are served from a public endpoint:
 
 - [ ] On the newest release it says "You're up to date"; against an older version string it
       offers the release's APK.
+
+## v0.32.1 — The phone's data stays out of Android backups (phone)
+
+Needs a new Tesseract Test APK (`com.v3sper.tesseract.test`) from this branch: the manifest only
+changes with a reinstall. Install it in place over the current test build.
+
+- [ ] The merged manifest in the APK carries both attributes:
+      `aapt2 dump xmltree <apk> --file AndroidManifest.xml | grep -i -E "allowBackup|dataExtractionRules"`
+      shows `allowBackup` false and `dataExtractionRules` pointing at `@xml/data_extraction_rules`.
+- [ ] `adb shell dumpsys package com.v3sper.tesseract.test | grep -i backup`: the package's
+      `flags=[ … ]` line no longer contains `ALLOW_BACKUP`.
+- [ ] `adb shell bmgr backupnow com.v3sper.tesseract.test` reports that backup isn't allowed for
+      the package (if `bmgr enabled` says backup is off on the phone, note that and skip).
+- [ ] The app opens past the splash, the Stream and memos are still there, and the next sync is
+      ok, both ways (a note made on the phone reaches the desktop, and one from the desktop
+      arrives).
+- [ ] Optional, only with a second Android 12+ phone: a device-to-device transfer during setup
+      brings Tesseract over empty (no notes, not paired).

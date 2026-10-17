@@ -144,7 +144,7 @@ For image-size (no upstream fix): track releases and bump metro/react-native whe
 
 - `tauri.conf.json` sets `"csp": null` while exposing ~100 IPC commands — add a strict CSP; scope `opener:allow-open-url`/`allow-open-path` permissions; add vault-root/dialog-provenance checks to path-taking commands (`import_files_to_vault`, `backup_now`, `set_ai_data_dir`, `copy_image_to_clipboard`, …).
 - Model/runtime downloads lack integrity pinning: desktop model registry sha256 pins are all `None`; llama-server release zip is executed without digest verification; mobile model downloads check size only. Pin hashes (llama.rn's manifest pattern is the in-repo precedent).
-- Mobile: `allowBackup="true"` includes the unencrypted vault DB in auto-backups; expo-updates OTA has no code signing configured (**fixed in v0.32.2 by removal**: `expo-updates` is uninstalled and every update is the signed APK, ADR-0018 amended 2026-10-17); the `tesseract://` deep-link scheme is registered but unconsumed (keep inert or remove).
+- Mobile: `allowBackup="true"` includes the unencrypted vault DB in auto-backups (**fixed in v0.32.1**: `allowBackup="false"` plus Android 12+ `dataExtractionRules` that exclude every app storage domain from cloud backup and device-to-device transfer, guarded by `scripts/lib/no-android-backup.test.ts`); expo-updates OTA has no code signing configured (**fixed in v0.32.2 by removal**: `expo-updates` is uninstalled and every update is the signed APK, ADR-0018 amended 2026-10-17); the `tesseract://` deep-link scheme is registered but unconsumed (keep inert or remove).
 - Attachment responses reflect stored Content-Type without `X-Content-Type-Options: nosniff`.
 - Windows filename edges: reserved stems (`CON`, `NUL`) and trailing dots survive the attachment filename allowlist; preserved extensions can produce NTFS alternate-data-stream names.
 - `resolve_attachment` trusts stored paths without canonicalize-and-contain — safe today because writers mint UUID names, but worth a containment check before reads/deletes.
@@ -158,7 +158,7 @@ For image-size (no upstream fix): track releases and bump metro/react-native whe
 4. Bun overrides block + lockfile regeneration (15/17 dependency CVEs gone).
 5. Token expiry/renewal; probeHealth vaultId check.
 6. CSP + opener scoping + IPC path validation.
-7. Download integrity pinning; mobile backup/OTA hardening (OTA: done in v0.32.2, removed).
+7. Download integrity pinning; mobile backup/OTA hardening (OTA: done in v0.32.2, removed; backup: done in v0.32.1).
 
 ## 6. Method notes & limitations
 
