@@ -3905,3 +3905,58 @@ Ctrl+C afterwards.
       capture (`a3-pairing-20261017-154604.log`) already shows `via direct 100.102.140.112:61169`
       and `192.168.1.4:61169` at 15:50:04, then back to relay at 15:50:29; whether the rule
       existed by 15:50 isn't recorded, so that capture says nothing about direct without a rule.
+
+## v0.32.2 — Updates arrive only as a signed APK (phone)
+
+Two upgrade runs, because the "Tesseract Test" app has its own application id and debug key:
+it can only upgrade an older Tesseract Test build, never the real app.
+
+**Run 1, the test app (data and pairing).** Install the v0.32.2 Tesseract Test APK over an
+older Tesseract Test build that still has `expo-updates`, in place.
+
+- [ ] Cold start online with `adb logcat` running: no `expo-updates`, `UpdatesController` or
+      `u.expo.dev` lines, and the app opens normally past the splash.
+- [ ] Settings → About shows the right version number.
+- [ ] Settings has no OTA wording anywhere (no "patch", no "update downloaded, restart").
+- [ ] The Stream, the memos and the pairing survive the upgrade; the next sync is ok.
+
+**Run 2, the release signature.** Install a release-signed v0.32.2 APK (the release
+keystore) over a release-signed 0.16.1 on a phone or profile that isn't the user's daily
+install, in place.
+
+- [ ] Android accepts it as an update (no "App not installed", no signature conflict), and the
+      app opens past the splash.
+
+**"Check for updates" is blocked for now.** The repo is private, so the anonymous
+`api.github.com/.../releases/latest` request gets a 404 (`KNOWN_ISSUES.md`, 2026-10-17). Tick
+this once releases are served from a public endpoint:
+
+- [ ] On the newest release it says "You're up to date"; against an older version string it
+      offers the release's APK.
+
+## v0.32.1 — The phone's data stays out of Android backups (phone)
+
+Needs a new Tesseract Test APK (`com.v3sper.tesseract.test`) from this branch: the manifest only
+changes with a reinstall. Install it in place over the current test build.
+
+- [ ] The merged manifest in the APK carries both attributes:
+      `aapt2 dump xmltree <apk> --file AndroidManifest.xml | grep -i -E "allowBackup|dataExtractionRules"`
+      shows `allowBackup` false and `dataExtractionRules` pointing at `@xml/data_extraction_rules`.
+- [ ] `adb shell dumpsys package com.v3sper.tesseract.test | grep -i backup`: the package's
+      `flags=[ … ]` line no longer contains `ALLOW_BACKUP`.
+- [ ] `adb shell bmgr backupnow com.v3sper.tesseract.test` reports that backup isn't allowed for
+      the package (if `bmgr enabled` says backup is off on the phone, note that and skip).
+- [ ] The app opens past the splash, the Stream and memos are still there, and the next sync is
+      ok, both ways (a note made on the phone reaches the desktop, and one from the desktop
+      arrives).
+- [ ] The compiled rules file in the APK excludes every domain from both sections:
+      `aapt2 dump xmltree <apk> --file res/xml/data_extraction_rules.xml` shows a `cloud-backup`
+      and a `device-transfer` element, each with an `exclude` for `root`, `file`, `database`,
+      `sharedpref`, `external` and `device_root` (all `path="."`), and no `include`.
+- [ ] Device-to-device transfer, required before a release when a test device allows it:
+      Android's D2D test transport
+      (https://developer.android.com/identity/data/testingbackup#test-d2d-transfer) on the test
+      app, or a real transfer to a second Android 12+ phone during setup, brings Tesseract over
+      empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
+      on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
+      rules file stops it. If neither can run, write down that D2D is unverified.

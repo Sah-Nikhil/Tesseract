@@ -55,8 +55,9 @@ Three mechanisms, all reading the existing tag → CI → GitHub Release pipelin
 
 **Decision.** Mobile layer 1 above (OTA through EAS Update and `expo-updates`) is removed. Layer 2,
 the APK check against GitHub Releases, becomes the phone's only update path. The desktop's Tauri
-updater is unchanged. Built in [v0.32.2](../plans/v0.32.2-signed-ota-updates.md); until then this
-is a decision, not code.
+updater is unchanged. Built in [v0.32.2](../plans/v0.32.2-signed-ota-updates.md): `expo-updates`
+is uninstalled, the manifest's `expo.modules.updates.*` entries and app.json's `updates` /
+`runtimeVersion` are gone, and `release.yml` has no `publish-ota` job.
 
 **Why.**
 
@@ -65,9 +66,8 @@ is a decision, not code.
   publish to the EAS project (the Expo account, the `EXPO_TOKEN` secret, or a change to
   `release.yml`'s `publish-ota` job) can push JavaScript to every installed phone on that runtime
   version. That JavaScript is what pairs, encrypts and decides which desktop key to trust, so it
-  would undo v0.32's goal that only the paired keys can read the sync
-  ([ADR-0055](0055-phone-traffic-rides-iroh-to-paired-keys.md)). `docs/ops/security_findings.md`
-  already lists it.
+  would undo the planned v0.32 goal that only the paired keys can read the sync.
+  `docs/ops/security_findings.md` already listed it.
 - **Signing them costs more than they are worth here.** EAS Update code signing needs a paid Expo
   plan (Production or Enterprise); the account is on the free tier and no upgrade is planned.
   Signing without EAS means running a self-hosted server that speaks the `expo-updates` protocol
@@ -84,10 +84,12 @@ is a decision, not code.
 - Every phone change, JS-only ones included, ships as a signed APK with a version bump, and
   reaches the phone through Settings' "Check for updates" (the GitHub release's `.apk` URL). A
   phone hotfix now costs a release.
-- The "Tesseract Test" app already runs with OTA off (`expo.modules.updates.ENABLED` false,
-  `docs/ops/paired-test-runs.md`), so test practice doesn't change.
-- The `EXPO_TOKEN` secret and the EAS `production` channel are no longer needed. The
-  `runtimeVersion` policy discussion above (fingerprint, then `appVersion`) and the "fourth
-  delivery path" consequence become history.
+- The "Tesseract Test" app already ran with OTA off (`expo.modules.updates.ENABLED` false,
+  `docs/ops/paired-test-runs.md`); from v0.32.2 on there is no flag to set.
+- The `EXPO_TOKEN` secret (deleted from GitHub 2026-10-17) and the EAS `production` channel are
+  no longer needed. The `runtimeVersion` policy discussion above (fingerprint, then
+  `appVersion`) and the "fourth delivery path" consequence become history.
 - Phones stop asking `u.expo.dev` only once they install an APK built without `expo-updates`.
   Until then, installed phones still accept an unsigned bundle published for their version.
+- `scripts/lib/no-ota-updates.test.ts` fails if the dependency, an import, a manifest entry,
+  app.json's keys or a publish step comes back.

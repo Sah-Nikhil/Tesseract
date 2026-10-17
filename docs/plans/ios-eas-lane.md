@@ -153,30 +153,12 @@ addition:
   makes it available to internal TestFlight testers — still no App Store review
   involved for internal-only.
 
-## 4. The OTA `--platform` trap
+## 4. Update delivery when iOS ships
 
-`release.yml`'s `publish-ota` job (lines ~244-251) currently reads:
-
-```yaml
-# --platform android only: the app ships Android-only (iOS is far-future,
-# ADR-0011), and a `--platform all` export also bundles web/static rendering,
-# which drags in op-sqlite's Node fallback (better-sqlite3, not installed) and
-# fails the export. Scope to the one platform we actually deliver OTA to.
-- name: Publish OTA update (EAS Update)
-  run: cd apps/mobile && bunx eas-cli@latest update --branch production --platform android --message "${GITHUB_REF_NAME}" --non-interactive
-```
-
-**This is the one thing guaranteed to bite silently if iOS ships and this line isn't
-touched.** `--platform android` explicitly excludes iOS — add iOS support, forget to
-widen this, and every iOS install correctly builds/installs from TestFlight but then
-never receives an OTA JS update again: no error, no CI failure, just permanently stale
-JS on a runtime that matches. The fix is `--platform android,ios` (comma-separated,
-*not* switching to bare `--platform all`, which still drags in the web-export failure
-mode the current comment already documents — `web` was never configured for this app
-and isn't in scope now either). Grep for `--platform android` repo-wide when iOS lands
-to make sure this is the only place it needs updating (also check
-`docs/plans/auto-update.md` and `docs/adr/0018-auto-update.md` for prose that
-describes today's Android-only OTA scope and would go stale).
+v0.32.2 removed `expo-updates` and the `publish-ota` job. There is no OTA platform
+flag to widen. If iOS ships, distribute each iOS update as a newly signed build
+through the chosen TestFlight lane. Revisit ADR-0018 before adding another update
+path; the old Android OTA path accepted unsigned JavaScript bundles.
 
 ## 5. CI shape — a submit job, not a build job
 
@@ -195,7 +177,7 @@ build-ios:
     - run: bun install --frozen-lockfile
     - run: cd apps/mobile && bunx eas-cli@latest build --platform ios --profile production --non-interactive --wait
       env:
-        EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}   # same secret already gates publish-ota
+        EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}   # create for the iOS lane if adopted
     - run: cd apps/mobile && bunx eas-cli@latest submit --platform ios --latest --non-interactive
       env:
         EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -206,8 +188,8 @@ The `ubuntu-latest` runner here just proxies to EAS's cloud queue and polls
 the EAS account's build minutes (a separate quota from GitHub Actions minutes; Expo's
 free tier includes a small monthly allotment, check current pricing before relying on
 it — this is exactly the kind of number that goes stale in a parked doc). No new
-GitHub Actions secret beyond `EXPO_TOKEN`, which `publish-ota` already needs and
-already exists.
+GitHub Actions secret beyond `EXPO_TOKEN`. The old Android OTA secret was deleted
+in v0.32.2, so the iOS lane must provision its own token if adopted.
 
 Whether this becomes its own job or folds into the existing `build-mobile` job (which
 would then build+submit both platforms) is a call to make at implementation time based
@@ -229,9 +211,9 @@ outline, to be fleshed out into a real checklist when iOS is actually built:
    phone can rediscover the desktop via `_tesseract._tcp` when the stored `lanAddr`
    is stale (the same scenario `pairing.rs`'s `start_mdns` doc comment describes for
    Android).
-3. **OTA delivery on iOS** — after a JS-only release, confirm the iOS TestFlight
-   install picks up the OTA update on next cold start (the `--platform` trap in §4,
-   verified for real).
+3. **Signed update on iOS** — a JS-only change still ships as a newly signed
+   TestFlight build (§4; there is no OTA path since v0.32.2). Install it over the
+   previous build and confirm the Vault data and the pairing survive.
 4. **Native-module parity** — `llama.rn`/`whisper.rn` voice-memo pipeline (transcribe →
    mold → extract) actually runs on iOS hardware, not just compiles; same for
    `op-sqlite` and `@siteed/audio-studio` recording. This is the highest-risk item —
@@ -270,10 +252,9 @@ necessarily a blocker.
    fastest way to find out, before writing a line of app.json config.
 2. Enroll in the Apple Developer Program ($99/year) if not already done.
 3. Wire `app.json`/`eas.json` per §2/§3.
-4. Widen the OTA publish step per §4 — do this *in the same PR* as the first iOS
-   build job, not as a follow-up, so it can't be forgotten.
-5. Add the CI submit job per §5.
-6. Write the real `ios_test.md` per §6, run it once against a real TestFlight build
+4. Add the CI submit job per §5. Don't add an OTA publish step: v0.32.2 removed OTA
+   (§4, ADR-0018).
+5. Write the real `ios_test.md` per §6, run it once against a real TestFlight build
    on the friend-tester's device.
-7. Resolve the Metal question from §7 before promising performance parity with
+6. Resolve the Metal question from §7 before promising performance parity with
    Android to the tester.

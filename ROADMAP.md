@@ -6137,3 +6137,60 @@ as an artifact, yet the Windows `releases\v0.16.1\` had no such file; it was cop
 copies the checksum to `__RELEASE_DIR_WIN__` and the PowerShell side checks it landed; proven
 red against the old script (2 fail), green after restoring the fix. Suite: 373 bun, all
 passing; typecheck:scripts and eslint clean; cargo and jest not run (no Rust or mobile change).
+
+## v0.32.2 — The phone takes updates only as a signed APK (2026-10-17, mobile and releases)
+
+**Built on `v0.32.2-remove-ota`; release APK and phone checks pending.** OTA JavaScript bundles
+had no publisher signature. ADR-0018 now keeps only the signed APK path on the phone.
+
+- [x] **The updater is gone:** `expo-updates` and its unused dependencies are out of the package
+      and lockfile, and the app config and committed Android manifest no longer contain OTA
+      configuration.
+- [x] **Launch and Settings use the APK path only:** there is no silent update check at launch.
+      Settings compares the installed version with the latest GitHub release and offers its APK.
+      That check can't see releases while the repo is private (`KNOWN_ISSUES.md`, 2026-10-17);
+      the user merged with it open, and the fix is the self-hosted release endpoint.
+- [x] **Release machinery no longer publishes OTA:** `release.yml` has no `publish-ota` job or
+      preflight ignore entry; `bun run bump` changes seven files and leaves the manifest alone.
+- [x] **The removal has a rule test:** six checks in `scripts/lib/no-ota-updates.test.ts` guard
+      the dependency, imports, native manifest, app config, and publish commands in workflows,
+      scripts and `package.json` scripts; each was proven red by restoring the forbidden item in
+      a scratch check.
+- [ ] **Build and check the release APK:** verify the merged manifest and APK contain no
+      `expo.modules.updates` module or asset. Then work `mobile_test.md` § v0.32.2 on a phone:
+      the test app over an older test build (pairing and data), and a release-signed APK over a
+      release-signed 0.16.1.
+
+Suite: 617 cargo, 379 bun, 584 jest; all passing. Typecheck and lint pass (13 existing mobile
+lint warnings). The signed release APK and device behavior are unverified in this branch.
+
+## v0.32.1 — The phone's data stays out of Android backups (2026-10-18, mobile)
+
+**Built on `v0.32.1-no-android-auto-backup`; test APK and phone checks pending.** Android
+Auto Backup could copy the phone's private storage, including the unencrypted `tesseract.db`,
+memos, attachments and the share spool, to Google Drive, encrypted to the user's Google account
+rather than to the paired devices (`docs/ops/security_findings.md` § 4). Plan:
+`docs/plans/v0.32.1-no-android-auto-backup.md`.
+
+- [x] **Backup is off:** `android.allowBackup: false` in `app.config.ts` and
+      `android:allowBackup="false"` in the committed manifest.
+- [x] **Device-to-device transfer is off too (Android 12+):** the manifest points
+      `android:dataExtractionRules` at `res/xml/data_extraction_rules.xml`, whose
+      `<cloud-backup>` and `<device-transfer>` sections exclude the whole of `root`, `file`,
+      `database`, `sharedpref`, `external` and `device_root`, with no `<include>`.
+- [x] **A prebuild keeps it:** `plugins/withNoBackup.ts`, registered in `app.config.ts`, writes
+      the same rules file and attribute; `expo config --type introspect` shows both on the
+      generated manifest without writing any file.
+- [x] **The rule has a test:** `scripts/lib/no-android-backup.test.ts` (9 tests) checks the
+      config, the committed manifest and every build-type manifest, the rules file's sections and
+      domains, the committed file against the plugin's text, the plugin's registration, and the
+      plugin's two mods run against a scratch folder. Every assertion was proven red by breaking
+      what it guards, then restored and touched.
+- [x] **`security_findings.md`** marks the backup item fixed in v0.32.1.
+- [ ] **Build a test APK and work `mobile_test.md` § v0.32.1:** the merged manifest's two
+      attributes, `ALLOW_BACKUP` gone from `dumpsys package`, `bmgr backupnow` refused, the app
+      opening and syncing as before.
+
+Suite: 617 cargo, 388 bun (9 new), 584 jest; all passing. Typecheck and lint pass (the 13
+existing mobile lint warnings, none in the new files). No APK was built and nothing ran on a
+phone.

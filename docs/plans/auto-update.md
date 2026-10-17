@@ -3,6 +3,10 @@
 Standalone infra plan (not a roadmap phase). Settles the two mechanisms ADR-0015
 deferred. Canonical decisions: [ADR-0018](../adr/0018-auto-update.md).
 
+**Historical plan.** v0.32.2 removed mobile OTA updates and the `EXPO_TOKEN` secret. The
+instructions below record the original build; follow
+[v0.32.2](v0.32.2-signed-ota-updates.md) for the current mobile update path.
+
 ## Goal
 
 Both apps detect and install their own updates from the existing GitHub Release,
