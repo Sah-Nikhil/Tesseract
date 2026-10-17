@@ -117,15 +117,15 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
-| `docs/research/` | six dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`) | decide nothing; an ADR wins |
+| `docs/research/` | dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `EMBEDDED_CONNECTIVITY_RESEARCH.md`, `REMOTE_CONNECTIVITY_RESEARCH.md`, `E2E_ENCRYPTION_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`) | decide nothing; an ADR wins |
 
 - `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
   Sync, Insights, …) and the words to avoid. Use them exactly.
 - `IMPLEMENTATION_PLAN.md` holds the SQLite schema, the HTTP API and `config.json`. Add to it;
   never contradict it.
-- ADRs: 51 written (0001–0054); one-line summaries and amendments in
+- ADRs: 52 written (0001–0055); one-line summaries and amendments in
   `docs/digest/decisions.md`. **0021, 0033 and 0034 are reserved** for unbuilt work (v0.17.1,
-  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0055.**
+  v0.22, v0.23) — never reuse or renumber them. **Next free number: 0056.**
 
 ## Rules for working here
 
@@ -224,3 +224,21 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 Apply this project orchestration policy throughout the session. Send delegation
 prompts in Homonid ultra. Every subagent invokes Homonid max, using the embedded
 rules when the Homonid skill is unavailable.
+
+**Standing permission to delegate (user, 2026-10-17).** You don't need to be asked to use
+subagents. Whenever `orchestration.md` routes work to a child, spawn it. **Always spawn
+through T3 (`delegate_task`), for Claude and Codex children alike, never the native Agent
+tool.** Set the provider instance, model and effort explicitly from `orchestrator_capabilities`,
+and track each child by its `taskId`. This overrides `orchestration.md`'s "prefer native
+subagents for same-provider work" and any harness default of "spawn agents only when the user
+asks". Typical cases:
+
+- independent review of a consequential change (Sol high);
+- research and source checks (Sol high/medium);
+- literal searches, inventories, and repeated test/build runs (Luna or Haiku);
+- separate components with distinct file ownership.
+
+The rule doesn't apply where delegation adds nothing: small edits, or work you already have the
+context for. It never extends permissions. Commits, pushes, worktrees, deletions, installers and
+phone input still need the user's say-so, exactly as above. Tell the user in one line when you
+start a child and what it is doing.

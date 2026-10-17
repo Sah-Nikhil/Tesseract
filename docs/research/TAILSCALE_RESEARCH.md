@@ -1,5 +1,8 @@
 # Tailscale and Tesseract: research notes
 
+Follow-up 2026-10-15: [remote connectivity research](REMOTE_CONNECTIVITY_RESEARCH.md) covers how
+T3 Code does remote access, iroh's new Android AAR and HTTP crates, relay hosting, and fallbacks.
+
 Follow-up 2026-10-02: [embedded connectivity feasibility and migration research](EMBEDDED_CONNECTIVITY_RESEARCH.md)
 updates the embedding recommendation, Windows library constraints, tailscale-rs status,
 Android build requirements, relay choices, and ADR numbering. This file retains its dated findings.

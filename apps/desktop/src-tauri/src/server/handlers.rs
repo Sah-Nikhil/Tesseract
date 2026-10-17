@@ -171,6 +171,7 @@ pub(crate) struct PairResponse {
 pub(crate) async fn pair(
     State(app): State<AppHandle>,
     axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    iroh_peer: Option<axum::Extension<crate::server::IrohPeer>>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<PairResponse>, ApiError> {
     let cfg = crate::vault::read_config(&app).ok_or("vault not initialized".to_string())?;
@@ -219,6 +220,14 @@ pub(crate) async fn pair(
         }
     }
 
+    // v0.32 Stage A: over iroh the address is a stand-in, so name the phone by the
+    // start of its key instead.
+    let from = match iroh_peer {
+        Some(axum::Extension(peer)) => {
+            format!("iroh key {}…", peer.0.chars().take(12).collect::<String>())
+        }
+        None => remote.ip().to_string(),
+    };
     let request_id = uuid::Uuid::now_v7().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
     let device_name = req.device_name.trim().to_string();
@@ -228,7 +237,7 @@ pub(crate) async fn pair(
             request_id: request_id.clone(),
             device_name: device_name.clone(),
             platform: req.platform.clone(),
-            remote_addr: remote.ip().to_string(),
+            remote_addr: from.clone(),
             responder: tx,
         });
     }
@@ -244,7 +253,7 @@ pub(crate) async fn pair(
             request_id: request_id.clone(),
             device_name: device_name.clone(),
             platform: req.platform.clone(),
-            remote_addr: remote.ip().to_string(),
+            remote_addr: from,
         },
     );
 

@@ -20,8 +20,16 @@ export interface UnreachableMark {
   at: number;
 }
 
-export function pairingKey(p: { tsAddr: string | null; lanAddr: string | null; port: number; vaultId: string }): string {
-  return `${p.tsAddr ?? ''}|${p.lanAddr ?? ''}|${p.port}|${p.vaultId}`;
+/** v0.32 Stage A: `irohId` is part of it, so a mark made for one desktop key is never
+ *  read as the verdict for another (a re-pair to a different desktop, same addresses). */
+export function pairingKey(p: {
+  tsAddr: string | null;
+  lanAddr: string | null;
+  port: number;
+  vaultId: string;
+  irohId?: string | null;
+}): string {
+  return `${p.tsAddr ?? ''}|${p.lanAddr ?? ''}|${p.port}|${p.vaultId}|${p.irohId ?? ''}`;
 }
 
 export function stillUnreachable(mark: UnreachableMark | null, key: string, now: number): boolean {

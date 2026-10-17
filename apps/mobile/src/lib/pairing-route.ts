@@ -22,13 +22,15 @@ export interface PairingSnapshot {
   /**
    * v0.30.3: why the last unpair happened, so the pairing screen says the right thing.
    * `revoked` covers everything the phone did not choose (the desktop revoked it, a
-   * token that no longer resolves); `disconnected` is this phone's own Disconnect.
+   * token that no longer resolves); `disconnected` is this phone's own Disconnect;
+   * `identity-reset` (v0.32 Stage A) is an iroh pairing whose phone key is gone from
+   * SecureStore, so the phone can no longer be the device the desktop paired with.
    * `null` while paired, and before any unpair this session.
    */
   reason: UnpairReason | null;
 }
 
-export type UnpairReason = 'revoked' | 'disconnected';
+export type UnpairReason = 'revoked' | 'disconnected' | 'identity-reset';
 
 export const INITIAL_PAIRING_SNAPSHOT: PairingSnapshot = {
   paired: null,

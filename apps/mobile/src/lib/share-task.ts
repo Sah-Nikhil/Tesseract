@@ -30,15 +30,23 @@ export async function shareDrainTask(data: { reason?: string } | undefined): Pro
   shareLog(`task: start (${data?.reason ?? 'unknown'})`);
   try {
     const drained = await drainShareInbox();
-    shareLog(`task: drain done after ${Date.now() - started} ms`);
+    const drainDone = Date.now();
+    shareLog(`task: drain done after ${drainDone - started} ms`);
     if (drained.drained > 0) {
       const outcome = await withDeadline(runSync(), SHARE_SYNC_DEADLINE_MS);
       if (!outcome.done) {
+        // A late finish still shows: the sync's own `sync: run N done after …` line.
         shareLog(`task: sync still running after ${SHARE_SYNC_DEADLINE_MS} ms; ending the task anyway`);
       } else {
         const sync = outcome.value;
+        // v0.32 Stage A gate A4: timed from the drain, where the deadline starts, so
+        // this number is the p95 deadline metric. Share intent → sync done is read from
+        // logcat timestamps instead: the share sheet's `share: onCreate` line to this
+        // one. (`share: saved` comes after the file copy and the user's tap, so time
+        // from it leaves those out; record that dwell separately.)
         shareLog(
-          `task: sync pushed ${sync.pushed}, attachments ${sync.attachmentsPushed}, pulled ${sync.pulled}` +
+          `task: sync done ${Date.now() - drainDone} ms after the drain (${Date.now() - started} ms after start), ` +
+            `pushed ${sync.pushed}, attachments ${sync.attachmentsPushed}, pulled ${sync.pulled}` +
             (sync.errors.length > 0 ? `, errors: ${sync.errors.join('; ')}` : ''),
         );
       }

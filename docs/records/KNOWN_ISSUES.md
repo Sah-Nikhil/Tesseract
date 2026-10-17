@@ -2824,3 +2824,37 @@ Still open: whether the second pass on long memos ever reaches 90%. 2026-10-12 (
 on the 28:30 memo (63%, twice, after a clean timestamps-off transcript), so long desktop memos
 keep no timings. Not a transcript regression; a possible follow-up
 is a looser threshold or chunked alignment, which would need the user's decision.
+
+## 2026-10-17 v0.32 Stage A run: the test desktop's UI stopped answering (WebView2 IPC)
+
+Found on the TesseractTest desktop (`D:\cargo-target-v032test\release\desktop.exe`, release,
+feature `iroh-proto`) during the Stage A phone gates. At about 18:22 IST the machine was out of
+RAM and CPU: parallel cargo builds on Windows and a Gradle `assembleRelease` in WSL. Just before,
+the desktop had imported a 200 MB `.png` (18:20:37), and one phone "Sync now" had answered. The
+next "Sync now" never returned, and from then on every Tauri call hung, `server_status` included,
+and so did a raw request to `ipc.localhost`. It stayed that way for about four hours, at idle too
+(re-checked at 22:03 with the CPU at 5% and 6.9 GB free). Throughout, the phone kept syncing over
+iroh, Windows reported the window as responding, and CDP `Runtime.evaluate` worked.
+
+**Not in the app's code.** A code reading found no lock or await that both `server_status` and the
+hung path share; `server_status` touches only `AppState.server_handle`
+(`tmp/research/v032-ipc-hang-diagnosis.md`). A full dump of `desktop.exe` read with cdb and
+the build's PDBs showed every thread idle: the UI thread in `GetMessageW`, Tokio and Rayon
+workers parked, no thread inside a Tauri command or Wry's `WebResourceRequested`, no lock held
+or waited on (`tmp/research/v032-ipc-hang-dump.md`; the dump is
+`tmp/stageA-tools/dumps/desktop-816-hung-20261017-2205.dmp`). So the reply was lost on the
+WebView2 side, in one of its helper processes or as a custom-protocol deferral never completed.
+The dump covers only `desktop.exe`, so which of the two is unknown. The Stage A iroh code is on no
+stack.
+
+**Recovery:** restart the desktop. After the restart (PID 46792) every call answered again,
+including after the 200 MB image's failed jobs re-ran. Next time, dump `desktop.exe` **and**
+every `msedgewebview2.exe` child before restarting. The stderr log of the hung session was
+lost: the restart redirected stderr onto the same file. Rename the old log only after the
+process has exited.
+
+The same pressure seems to have hit other apps: the user's Zen browser rebuilt its cookie
+database at 18:23:20 (restored from its own `cookies.sqlite.bak` on 2026-10-18).
+
+**Found alongside, separate:** `import_files_to_vault` holds the database lock for the whole
+file copy, which stalls the phone's requests during a large import (`WHATS_LEFT.md`, own phase).

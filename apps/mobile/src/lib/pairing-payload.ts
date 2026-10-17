@@ -15,6 +15,11 @@ export interface PairingPayload {
   port: number;
   vaultId: string;
   code: string;
+  /** v0.32 Stage A (ADR-0055), dev only: the desktop's iroh EndpointId, sent by a
+   *  desktop built with `iroh-proto`. Absent on every other QR. */
+  irohId?: string;
+  /** Its relay URLs and `ip:port` direct addresses, alongside `irohId`. */
+  irohAddrs?: string[];
 }
 
 /** What the phone keeps after a successful pair. The token here IS a credential. */
@@ -27,6 +32,32 @@ export interface StoredPairing {
   deviceId: string;
   /** v0.30.3: what Settings calls the desktop. `null` until a v0.30.3 desktop says. */
   desktopName: string | null;
+  /** v0.32 Stage A, dev only: kept from the QR so a prototype build dials iroh. */
+  irohId?: string;
+  irohAddrs?: string[];
+}
+
+/**
+ * v0.32 Stage A: which pairing this is, for the route cache in `api/client.ts`. Two
+ * stored pairings with the same identity are the same credential to the same desktop:
+ * the token (re-minted on every pair) and the iroh key it is dialled at. The addresses,
+ * the Vault id and the desktop's name are left out on purpose, because the walk itself
+ * updates them in place (`updateLanAddr`, `updateVaultId`, `updateDesktopName`) and that
+ * must not throw away the route it just found.
+ */
+export function pairingIdentity(p: StoredPairing | null): string | null {
+  if (!p) return null;
+  return JSON.stringify([p.deviceId, p.token, p.irohId ?? null, p.irohAddrs ?? []]);
+}
+
+/**
+ * v0.32 Stage A: the optional iroh fields, present only when the source had an id. Old
+ * QRs and stored pairings come back exactly as before, with no new keys at all.
+ */
+function irohFields(v: { irohId?: unknown; irohAddrs?: unknown }): { irohId?: string; irohAddrs?: string[] } {
+  if (typeof v.irohId !== 'string' || v.irohId.trim() === '') return {};
+  const addrs = Array.isArray(v.irohAddrs) ? v.irohAddrs.filter((a): a is string => typeof a === 'string') : [];
+  return { irohId: v.irohId.trim(), irohAddrs: addrs };
 }
 
 export function parsePairingPayload(raw: string): PairingPayload | null {
@@ -41,6 +72,7 @@ export function parsePairingPayload(raw: string): PairingPayload | null {
       port: v.port,
       vaultId: v.vaultId,
       code: v.code,
+      ...irohFields(v),
     };
   } catch {
     return null;
@@ -72,6 +104,7 @@ export function parseStoredPairing(raw: string | null): StoredPairing | null {
       // Optional on purpose: every pairing stored before v0.30.3 lacks it, and a
       // missing name must not un-pair a phone.
       desktopName: typeof v.desktopName === 'string' && v.desktopName.trim() !== '' ? v.desktopName : null,
+      ...irohFields(v),
     };
   } catch {
     return null;

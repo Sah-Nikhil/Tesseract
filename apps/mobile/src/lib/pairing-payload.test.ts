@@ -7,6 +7,10 @@ import {
   refusedByAnotherVault,
 } from './pairing-payload';
 
+/** v0.32: a real-looking iroh EndpointId (lowercase base32 of a 32-byte key, as
+ *  `iroh_http_core::base32_encode` writes it in the desktop's QR). */
+const IROH_ID = 'r5mn4yvyw2dnhnj3o2kbx3tvchn2gvd6mkeyhm3pfqxmftdcl3za';
+
 describe('v0_30_2 refusedByAnotherVault', () => {
   it('keeps the credential when a different Vault refuses it', () => {
     expect(refusedByAnotherVault('vault-new', 'vault-paired')).toBe(true);
@@ -63,6 +67,24 @@ describe('v0_21 parsePairingPayload', () => {
     expect(parsePairingPayload('not json at all')).toBeNull();
     expect(parsePairingPayload('{}')).toBeNull();
     expect(parsePairingPayload(JSON.stringify({ port: '7414', code: 'x', vaultId: 'v' }))).toBeNull();
+  });
+
+  // v0.32 Stage A: a desktop built with `iroh-proto` adds two fields. Old phones ignore
+  // them; this one keeps them, and an old QR still parses to exactly what it did.
+  it('v0_32 keeps the iroh fields when the QR has them, and adds none when it does not', () => {
+    const irohQr = JSON.stringify({
+      ...JSON.parse(valid),
+      irohId: IROH_ID,
+      irohAddrs: ['https://relay.example./', '192.168.1.9:51234', 42],
+    });
+    expect(parsePairingPayload(irohQr)).toMatchObject({
+      code: 'a'.repeat(32),
+      irohId: IROH_ID,
+      irohAddrs: ['https://relay.example./', '192.168.1.9:51234'],
+    });
+    const plain = parsePairingPayload(valid);
+    expect(plain && 'irohId' in plain).toBe(false);
+    expect(plain && 'irohAddrs' in plain).toBe(false);
   });
 
   // A desktop with the LAN fallback off sends `lanAddr: null` (v0.21 D14). That is a
@@ -126,6 +148,16 @@ describe('v0_30_3 the stored desktop name', () => {
   it('keeps a stored name, and treats a blank one as none', () => {
     expect(parseStoredPairing(JSON.stringify({ ...base, desktopName: 'NIKHIL-PC' }))?.desktopName).toBe('NIKHIL-PC');
     expect(parseStoredPairing(JSON.stringify({ ...base, desktopName: '  ' }))?.desktopName).toBeNull();
+  });
+
+  // v0.32 Stage A: the iroh fields survive SecureStore, so a prototype build keeps
+  // dialling iroh after a restart; a pairing without them gains no keys.
+  it('v0_32 keeps a stored irohId and its addresses', () => {
+    const p = parseStoredPairing(JSON.stringify({ ...base, irohId: IROH_ID, irohAddrs: ['10.0.0.2:4433'] }));
+    expect(p?.irohId).toBe(IROH_ID);
+    expect(p?.irohAddrs).toEqual(['10.0.0.2:4433']);
+    const old = parseStoredPairing(JSON.stringify(base));
+    expect(old && 'irohId' in old).toBe(false);
   });
 });
 

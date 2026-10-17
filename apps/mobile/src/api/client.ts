@@ -1,5 +1,6 @@
-import { File, UploadType, type UploadResult } from 'expo-file-system';
+import { File, UploadType } from 'expo-file-system';
 import Zeroconf, { type ZeroconfService } from 'react-native-zeroconf';
+import { isIrohAvailable } from '@modules/iroh-transport';
 import type {
   AddTagRequest,
   Attachment,
@@ -31,9 +32,22 @@ import {
   attachmentUploadRequest,
   downloadFailure,
   uploadOutcome,
+  type UploadAnswer,
 } from '@/lib/attachment-transfer';
 import {
+  IROH_PROTO_BUILD,
+  irohBase,
+  IrohIdentityLostError,
+  IrohUnavailableError,
+  isIrohBase,
+  pathOnBase,
+  routeIsCleartext,
+  transportFor,
+  type IrohPeer,
+} from '@/lib/iroh-route';
+import {
   clearPairing,
+  getPairingIdentityRevision,
   loadPairing,
   updateDesktopName,
   updateLanAddr,
@@ -57,10 +71,12 @@ import {
   refusedByAnotherVault,
   type ProbeResult,
 } from '@/lib/pairing-payload';
+import type { UnpairReason } from '@/lib/pairing-route';
 import { parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mode';
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
 import { followVaultIdChange } from '@/db/vault-switch';
 
+import { ensureIrohStarted, irohDownload, irohFetch, irohUpload, probeWrongKeyOnce } from './iroh-fetch';
 import { msSince, syncTrace } from './sync-trace';
 
 export class ApiError extends Error {
@@ -91,6 +107,54 @@ export class UnauthorizedError extends ApiError {
 }
 
 /**
+ * v0.32 Stage A (ADR-0055): the iroh peer behind each `iroh://<id>` base the walk has
+ * found. A TCP base has no entry. Emptied with the rest of the route state when the
+ * stored credential changes (`adoptGeneration`).
+ */
+const irohPeers = new Map<string, IrohPeer>();
+
+/** The iroh peer for `base`, or null when `base` is a TCP address. */
+function irohPeerFor(base: string): IrohPeer | null {
+  if (!isIrohBase(base)) return null;
+  const peer = irohPeers.get(base);
+  if (!peer) throw new Error(`no iroh peer recorded for ${base}`);
+  return peer;
+}
+
+/**
+ * v0.32 Stage A: `fetch(base + path)`, or the same request over iroh when the route is
+ * an iroh one. Every request this file makes to a stored route goes through here, so
+ * the dev toggle (`lib/iroh-route.ts`) reaches all of them and nothing else changes.
+ */
+function send(base: string, path: string, init: RequestInit): Promise<Response> {
+  const peer = irohPeerFor(base);
+  return peer ? irohFetch(peer, path, init) : fetch(`${base}${path}`, init);
+}
+
+/**
+ * The first `/health` over iroh may include binding the endpoint, reaching a relay and
+ * the QUIC handshake. 3 s (the TCP probe's limit) would fail a cold start that the
+ * share task could still finish inside its own deadline.
+ */
+const IROH_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * v0.32 Stage A: the stored credential changed (Disconnect and a new pairing) while a
+ * probe or walk for the previous one was out. Whatever that answer says describes a
+ * pairing that is gone, so it is dropped instead of being applied to the new one.
+ */
+class PairingChangedError extends Error {
+  constructor() {
+    super('the pairing changed while the desktop was being found');
+  }
+}
+
+/** Throws `PairingChangedError` once the credential `generation` names is no longer stored. */
+function assertGeneration(generation: number): void {
+  if (generation !== getPairingIdentityRevision()) throw new PairingChangedError();
+}
+
+/**
  * Reachability of one address. Three outcomes, not two — and that is the point.
  *
  * Until v0.21 this returned `false` for any non-ok response, so a phone whose token
@@ -98,11 +162,19 @@ export class UnauthorizedError extends ApiError {
  * "failed", `resolveBaseUrl` exhausted Tailscale, LAN and mDNS, and the user was told
  * **"desktop unreachable"** — sending them to debug a network that was working fine.
  * A 401 means we found the desktop and it doesn't know us.
+ *
+ * v0.32 Stage A: `generation` is the credential `token` belongs to. An answer that
+ * arrives after a Disconnect and a new pairing must not write the old desktop's Vault
+ * id or name into the new pairing, reconcile the old desktop's transcription mode, or
+ * send a pending mode to the old address (2026-10-17 review r2, S1). It is checked after
+ * every await and before every write; a stale answer throws `PairingChangedError`,
+ * which the walk passes on and `checkCachedRoute` swallows.
  */
 async function probeHealth(
   base: string,
   token: string,
   pairedVaultId: string,
+  generation: number,
   timeoutMs = 3000,
 ): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean; vaultId: string }> {
   const controller = new AbortController();
@@ -111,10 +183,11 @@ async function probeHealth(
   // the user changed the mode here is recognised as older than that change.
   const modeEpoch = transcriptionModeStore.epoch();
   try {
-    const res = await fetch(`${base}/health`, {
+    const res = await send(base, '/health', {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
+    assertGeneration(generation);
     // The classification is in `lib/pairing-payload` so it can be unit-tested — this
     // file imports react-native-zeroconf and can't be reached from jest.
     let result = classifyProbe(res.status);
@@ -133,23 +206,31 @@ async function probeHealth(
     // separate round trip at search time would be the same answer, later, on the slow
     // path the user is waiting on.
     const body = await readHealthBody(res);
+    assertGeneration(generation);
     // v0.30.2: our token was accepted, so this is the Vault we paired with even if
     // its id was re-minted since. Adopt the new id, so a later genuine revocation is
     // not mistaken for "another Vault answered".
     const vaultId = body?.vaultId || pairedVaultId;
     if (vaultId !== pairedVaultId) {
-      await updateVaultId(vaultId);
+      await updateVaultId(vaultId, generation);
+      assertGeneration(generation);
       // v0.31.15: the phone's notes belong to the same Vault under its new id.
       await followVaultIdChange(pairedVaultId, vaultId).catch(() => {});
+      assertGeneration(generation);
     }
     // v0.30.3: a phone paired before the desktop sent its name learns it here.
-    if (body?.desktopName) await updateDesktopName(body.desktopName);
+    if (body?.desktopName) {
+      await updateDesktopName(body.desktopName, generation);
+      assertGeneration(generation);
+    }
     // v0.31.11 (ADR-0050): the desktop's transcription mode rides the same answer.
     // Not awaited: the probe's caller is a request someone is waiting on. A body that
     // did not parse says nothing about the mode, so nothing is adopted from it.
-    if (body) syncTranscriptionMode(base, token, body, modeEpoch);
-    return { result, lanFallbackEnabled: body?.lanFallbackEnabled !== false, vaultId };
-  } catch {
+    if (body) syncTranscriptionMode(base, token, generation, body, modeEpoch);
+    // v0.32 Stage A: never "cleartext" over iroh, whatever the desktop's switch says.
+    return { result, lanFallbackEnabled: routeIsCleartext(base, body?.lanFallbackEnabled !== false), vaultId };
+  } catch (e) {
+    if (e instanceof PairingChangedError) throw e;
     // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
     // Fail closed on the privacy flag — see `readHealthBody`.
     return { result: 'unreachable', lanFallbackEnabled: true, vaultId: pairedVaultId };
@@ -182,17 +263,29 @@ async function readHealthBody(res: Response): Promise<HealthResponse | null> {
  * v0.31.11 (ADR-0050): adopt the desktop's transcription mode, or send this phone's
  * pending change to it. The rules are `lib/transcription-mode.ts`. Never throws and is
  * never awaited by a probe.
+ *
+ * v0.32 Stage A: only while `generation` is still the stored credential, both before the
+ * desktop's mode is learned and before anything is sent back to `base`.
  */
-function syncTranscriptionMode(base: string, token: string, body: HealthResponse, epoch: number): void {
+function syncTranscriptionMode(
+  base: string,
+  token: string,
+  generation: number,
+  body: HealthResponse,
+  epoch: number,
+): void {
+  if (generation !== getPairingIdentityRevision()) return;
   void transcriptionModeStore
     // v0.31.22: the desktop's mode and when it was chosen, so `reconcile` can order it
     // against a change this phone is holding.
     .learn(body.transcriptionMode, epoch, body.transcriptionModeChangedAt)
-    .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token)))
+    .then((send) => (send === null ? undefined : sendPendingTranscriptionMode(base, token, generation)))
     .catch(() => {});
 }
 
 let modeSendInFlight: Promise<void> | null = null;
+/** v0.32 Stage A: the credential generation `modeSendInFlight` is sending under. */
+let modeSendGeneration = -1;
 
 /**
  * `PUT` the pending mode to the address a probe just answered on. One send at a time:
@@ -203,13 +296,24 @@ let modeSendInFlight: Promise<void> | null = null;
  * cached, and `request` would start another walk to find one. It is also best effort,
  * so a failure here must not drop the cached route or unpair the phone; the next real
  * request finds either problem by itself.
+ *
+ * v0.32 Stage A: a send stops as soon as `generation` is no longer the stored
+ * credential, and an answer from the old desktop is not recorded: the change stays
+ * pending for the new pairing's first probe. A caller for a newer pairing waits for the
+ * old send to stop, then starts its own instead of joining it.
  */
-function sendPendingTranscriptionMode(base: string, token: string): Promise<void> {
+function sendPendingTranscriptionMode(base: string, token: string, generation: number): Promise<void> {
+  if (modeSendInFlight && modeSendGeneration !== generation) {
+    return modeSendInFlight.then(() => sendPendingTranscriptionMode(base, token, generation));
+  }
+  modeSendGeneration = generation;
   modeSendInFlight ??= (async () => {
     for (;;) {
+      if (generation !== getPairingIdentityRevision()) return;
       const { mode, pending } = transcriptionModeStore.get();
       if (!pending) return;
       const outcome = await putTranscriptionMode(base, token, mode, transcriptionModeStore.get().changedAt);
+      if (generation !== getPairingIdentityRevision()) return;
       transcriptionModeStore.sent(mode, outcome);
       if (!outcome.ok) return;
     }
@@ -237,7 +341,7 @@ async function putTranscriptionMode(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), requestTimeoutMs() ?? 0);
   try {
-    const res = await fetch(`${base}${TRANSCRIPTION_MODE_PATH}`, {
+    const res = await send(base, TRANSCRIPTION_MODE_PATH, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, changedAt } satisfies TranscriptionModeRequest),
@@ -272,8 +376,8 @@ async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; cha
  */
 export async function pushTranscriptionMode(): Promise<void> {
   try {
-    const { base, token } = await resolveBaseUrl();
-    await sendPendingTranscriptionMode(base, token);
+    const { base, token, generation } = await resolveBaseUrl();
+    await sendPendingTranscriptionMode(base, token, generation);
   } catch {
     // Not paired, unreachable, or unpaired by the walk: all of them leave it pending.
   }
@@ -343,35 +447,56 @@ interface Route {
   token: string;
   vaultId: string;
   lanFallbackEnabled: boolean;
+  /** v0.32 Stage A: `getPairingIdentityRevision()` when this route was found. A route
+   *  is only ever used under the credential it was found for. */
+  generation: number;
 }
 let cached: Route | null = null;
 
-async function resolveBaseUrl(): Promise<{
-  base: string;
-  token: string;
-  vaultId: string;
-  lanFallbackEnabled: boolean;
-}> {
-  if (cached) return cached;
+/**
+ * v0.32 Stage A: the credential generation the route state below belongs to. Before
+ * this, a Disconnect followed by a new pairing in the same process kept `cached`, so the
+ * first request after the re-pair sent the OLD token to the OLD desktop (over iroh, its
+ * old key), and the 401 it earned then cleared the NEW pairing (2026-10-17 review,
+ * finding 2). Everything that remembers a route is dropped when the generation moves.
+ */
+let routeGeneration = -1;
+
+function adoptGeneration(generation: number): void {
+  if (generation === routeGeneration) return;
+  routeGeneration = generation;
+  cached = null;
+  unreachable = null;
+  irohPeers.clear();
+}
+
+async function resolveBaseUrl(): Promise<Route> {
+  // Synchronous on purpose: the common case must not read SecureStore per request.
+  if (cached && cached.generation === getPairingIdentityRevision()) return cached;
   const pairing = await loadPairing();
+  const generation = getPairingIdentityRevision();
+  adoptGeneration(generation);
   if (!pairing) throw new Error('not paired');
+  if (cached && cached.generation === generation) return cached;
   // v0.31.1: a walk that just failed is believed for a few seconds (`lib/reachability.ts`),
   // or every request in an offline sync run walks again: ~90 s of "Syncing…" per run.
-  const key = pairingKey(pairing);
+  // v0.32 Stage A: the generation is in the key, so neither the mark nor a shared walk
+  // of a previous pairing is ever taken for this one.
+  const key = `${generation}|${pairingKey(pairing)}`;
   if (stillUnreachable(unreachable, key, Date.now())) throw new DesktopUnreachableError();
   // v0.31.14: a request arriving during a walk waits for it instead of starting its own.
-  return sharedWalk(key, () => walkTransports(pairing, key));
+  return sharedWalk(key, () => walkTransports(pairing, key, generation));
 }
 
 type StoredPairing = NonNullable<Awaited<ReturnType<typeof loadPairing>>>;
 
 const sharedWalk = createSharedWalk<Route>();
 
-async function walkTransports(pairing: StoredPairing, key: string): Promise<Route> {
+async function walkTransports(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
   const started = Date.now();
   syncTrace('walk start');
   try {
-    const route = await walkOnce(pairing, key);
+    const route = await walkOnce(pairing, key, generation);
     syncTrace(`walk found ${route.base} after ${msSince(started)}`);
     return route;
   } catch (e) {
@@ -380,7 +505,44 @@ async function walkTransports(pairing: StoredPairing, key: string): Promise<Rout
   }
 }
 
-async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
+async function walkOnce(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
+  // v0.32 Stage A: a prototype build paired from an iroh QR dials the desktop's key and
+  // nothing else. No Tailscale, LAN or mDNS fallback: it would hide iroh failures and
+  // send the token over cleartext. With the prototype on but its native half missing,
+  // nothing at all is sent (`transportFor`).
+  const transport = transportFor(IROH_PROTO_BUILD, isIrohAvailable(), pairing);
+  if (transport.kind === 'unavailable') {
+    syncTrace(`walk refused: ${transport.reason}`);
+    throw new IrohUnavailableError(transport.reason);
+  }
+  if (transport.kind === 'iroh') {
+    const { peer } = transport;
+    try {
+      await ensureIrohStarted();
+    } catch (e) {
+      // The phone's key is gone: it can't be the device this pairing names any more.
+      if (e instanceof IrohIdentityLostError) return unpaired(generation, 'identity-reset', e);
+      throw e;
+    }
+    const base = irohBase(peer);
+    irohPeers.set(base, peer);
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation, IROH_PROBE_TIMEOUT_MS);
+    if (probe.result === 'unauthorized') return unpaired(generation);
+    if (probe.result === 'ok') {
+      probeWrongKeyOnce(peer);
+      return found({
+        base,
+        token: pairing.token,
+        vaultId: probe.vaultId,
+        lanFallbackEnabled: probe.lanFallbackEnabled,
+        generation,
+      });
+    }
+    unreachable = { key, at: Date.now() };
+    recovery.failed();
+    throw new DesktopUnreachableError();
+  }
+
   // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
   // desktop was found; it rejected us. Continuing to the next address would spend
   // three timeouts to reach the same answer and then report the wrong one.
@@ -388,14 +550,15 @@ async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
   for (const addr of attempts) {
     if (!addr) continue;
     const base = `http://${addr}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
-    if (probe.result === 'unauthorized') return unpaired();
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation);
+    if (probe.result === 'unauthorized') return unpaired(generation);
     if (probe.result === 'ok') {
       return found({
         base,
         token: pairing.token,
         vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
+        generation,
       });
     }
   }
@@ -403,8 +566,8 @@ async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
   const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
   if (rediscovered) {
     const base = `http://${rediscovered}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId);
-    if (probe.result === 'unauthorized') return unpaired();
+    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation);
+    if (probe.result === 'unauthorized') return unpaired(generation);
     if (probe.result === 'ok') {
       await updateLanAddr(rediscovered);
       return found({
@@ -412,6 +575,7 @@ async function walkOnce(pairing: StoredPairing, key: string): Promise<Route> {
         token: pairing.token,
         vaultId: probe.vaultId,
         lanFallbackEnabled: probe.lanFallbackEnabled,
+        generation,
       });
     }
   }
@@ -437,6 +601,10 @@ export function onDesktopReachableAgain(listener: () => void): () => void {
 }
 
 function found(route: Route): Route {
+  // v0.32 Stage A: a walk that outlived its pairing (Disconnect and a new pair while it
+  // ran) found a desktop for a credential that is gone. Caching it would hand the old
+  // token to the next request.
+  assertGeneration(route.generation);
   unreachable = null;
   cached = route;
   if (recovery.found()) {
@@ -465,8 +633,16 @@ function found(route: Route): Route {
  */
 export async function checkCachedRoute(): Promise<void> {
   const route = cached;
-  if (!route) return;
-  const probe = await probeHealth(route.base, route.token, route.vaultId, ROUTE_CHECK_TIMEOUT_MS);
+  // v0.32 Stage A: a route of a previous pairing is dropped by the next resolve, unprobed.
+  if (!route || route.generation !== getPairingIdentityRevision()) return;
+  let probe: Awaited<ReturnType<typeof probeHealth>>;
+  try {
+    probe = await probeHealth(route.base, route.token, route.vaultId, route.generation, ROUTE_CHECK_TIMEOUT_MS);
+  } catch {
+    // `PairingChangedError`: the route belongs to a pairing that is gone; the next
+    // resolve drops it.
+    return;
+  }
   if (probe.result !== 'ok') syncTrace(`cached route ${route.base} ${probe.result}, dropped`);
   // A walk may have cached a newer route while this probe was out; the answer in hand
   // describes the route it replaced, so it says nothing about the one now cached.
@@ -486,11 +662,21 @@ export async function checkCachedRoute(): Promise<void> {
  * page of objects, a page of tombstones and an attachment fetch), and each will land
  * here. `clearPairing` deleting an already-deleted key is a no-op, and the extra
  * store notification just re-renders a gate that is already redirecting.
+ *
+ * v0.32 Stage A: `generation` is the credential the refused request carried. A refusal
+ * of a previous pairing's token (a request still in flight across a Disconnect and a
+ * new pair) says nothing about the pairing stored now, and must not clear it.
  */
-function unpaired(): never {
-  cached = null;
-  void clearPairing();
-  throw new UnauthorizedError('this device is no longer paired with the desktop');
+function unpaired(
+  generation: number,
+  reason: UnpairReason = 'revoked',
+  error: Error = new UnauthorizedError('this device is no longer paired with the desktop'),
+): never {
+  if (generation === getPairingIdentityRevision()) {
+    cached = null;
+    void clearPairing(reason);
+  }
+  throw error;
 }
 
 async function request<T>(
@@ -513,7 +699,7 @@ async function request<T>(
   /** v0.31.24: 1 on the one resend after a restart refusal (`retryAfterRestart`). */
   attempt = 0,
 ): Promise<T> {
-  const { base, token, vaultId } = await resolveBaseUrl();
+  const { base, token, vaultId, generation } = await resolveBaseUrl();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   let body: string | undefined;
   if (init?.body !== undefined) {
@@ -527,7 +713,7 @@ async function request<T>(
   let res: Response;
   const sentAt = Date.now();
   try {
-    res = await fetch(`${base}${path}`, {
+    res = await send(base, path, {
       method: init?.method ?? 'GET',
       headers,
       body,
@@ -565,7 +751,7 @@ async function request<T>(
       cached = null;
       throw new ApiError(res.status, 'a different Vault answered at this address');
     }
-    unpaired();
+    unpaired(generation);
   }
   // v0.31.24: a connection left over from before the desktop restarted phone sync.
   if (retryAfterRestart(res.status, res.headers.get(RESTARTED_HEADER), attempt)) {
@@ -588,6 +774,13 @@ async function request<T>(
     return (await res.json()) as T;
   }
   return (await res.arrayBuffer()) as unknown as T;
+}
+
+/** The path part of a transfer URL built on `base` (`lib/attachment-transfer.ts`). */
+function requirePath(url: string, base: string): string {
+  const path = pathOnBase(url, base);
+  if (path === null) throw new Error(`transfer URL ${url} is not on ${base}`);
+  return path;
 }
 
 /**
@@ -613,18 +806,22 @@ async function uploadAttachment(
   /** v0.31.14: called once the route is found, as the bytes start to go. */
   onTransferStart?: () => void,
 ): Promise<Attachment> {
-  const { base, token, vaultId } = await resolveBaseUrl();
+  const { base, token, vaultId, generation } = await resolveBaseUrl();
   const file = new File(localPath);
   // Said here rather than by the native call: a file that is gone is not a network
   // failure, and the catch below would drop a working route for it.
   if (!file.exists) throw new Error('the file is no longer on this phone');
   const { url, headers } = attachmentUploadRequest(base, token, { id, objectId, mimeType });
-  let answer: UploadResult;
+  const peer = irohPeerFor(base);
+  let answer: UploadAnswer;
   const sentAt = Date.now();
   syncTrace(`upload ${id} start (${file.size ?? '?'} bytes)`);
   onTransferStart?.();
   try {
-    answer = await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
+    // v0.32 Stage A: over iroh the file streams from disk in Rust, never through JS.
+    answer = peer
+      ? await irohUpload(peer, requirePath(url, base), headers, file.uri)
+      : await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
   } catch (e) {
     syncTrace(`upload ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
     // No answer, or the connection broke part-way. A desktop that refuses the token
@@ -639,7 +836,7 @@ async function uploadAttachment(
     case 'ok':
       return outcome.attachment;
     case 'unauthorized':
-      return unpaired();
+      return unpaired(generation);
     case 'unreachable':
       cached = null;
       throw new ApiError(outcome.status, 'a different Vault answered at this address');
@@ -661,8 +858,16 @@ async function uploadAttachment(
 async function downloadAttachment(id: string, dest: File): Promise<void> {
   const { base, token } = await resolveBaseUrl();
   const { url, headers } = attachmentDownloadRequest(base, token, id);
+  const peer = irohPeerFor(base);
   const sentAt = Date.now();
   try {
+    if (peer) {
+      // v0.32 Stage A: the body streams to `dest` in Rust. A non-2xx rejects with the
+      // same sentence as `File.downloadFileAsync`, so the catch below reads both alike.
+      await irohDownload(peer, requirePath(url, base), headers, dest.uri);
+      syncTrace(`download ${id} done after ${msSince(sentAt)}`);
+      return;
+    }
     // v0.31.15: the `signal` is here for where the bytes are copied, not to cancel. With
     // no signal (and no progress callback) expo-file-system 56 copies the response body
     // on `expo.modules.AsyncFunctionQueue`, the ONE thread every Expo async call shares
@@ -721,7 +926,7 @@ export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}/devices/me`, {
+    const res = await send(base, '/devices/me', {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
@@ -736,19 +941,33 @@ export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number
 }
 
 export async function pairWithDesktop(
-  addr: string,
-  port: number,
+  target: {
+    addr: string | null;
+    port: number;
+    /** v0.32 Stage A: set in a prototype build for an iroh QR; `addr` is then unused. */
+    iroh: IrohPeer | null;
+  },
   body: PairRequest,
 ): Promise<PairResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 100_000);
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: controller.signal,
+  };
   try {
-    const res = await fetch(`http://${addr}:${port}/pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    let res: Response;
+    if (target.iroh) {
+      // The one call allowed to create the phone's iroh key (`identityAction`).
+      await ensureIrohStarted(true);
+      res = await irohFetch(target.iroh, '/pair', init);
+    } else if (target.addr) {
+      res = await fetch(`http://${target.addr}:${target.port}/pair`, init);
+    } else {
+      throw new Error('the pairing code has no address to connect to');
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new ApiError(res.status, text);

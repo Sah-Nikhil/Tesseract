@@ -27,7 +27,7 @@ default was wrong.
 | 0015 | **Release and distribution** — one repo-wide version and one `vX.Y.Z` tag for both apps, never per-app tags. Local scripts were the first path; a 2026-07-15 revision makes CI the primary one for the APK. |
 | 0016 | **Markdown is a stored content format**, chosen per Note at creation, not a document type. |
 | 0017 | **One generated colour palette for both apps.** `tokens.ts` is the only source; `bun run tokens` writes the rest. |
-| 0018 | **Auto-update** — Tauri updater on desktop, OTA plus an APK check on mobile. |
+| 0018 | **Auto-update** — Tauri updater on desktop, OTA plus an APK check on mobile. **Amended 2026-10-17:** OTA updates are turned off (unsigned bundles would let anyone who can publish to EAS push code to every phone; signing needs a paid EAS plan or a self-hosted server). The phone updates only by the signed APK. Built in v0.32.2. |
 | 0019 | **macOS Apple Silicon is a CI-only, best-effort build.** Ad-hoc signed, not notarized; a Mac failure never blocks a release. |
 | 0020 | **A Custom Canvas is an Object**, hosted on the Inbox, and Sync never touches it. |
 | 0022 | **Link previews are cached, not embedded.** A thumbnail is an ordinary attachment row; never an `<iframe>`. |
@@ -61,6 +61,7 @@ default was wrong.
 | 0052 | **AI tags: asked once per version, room for the exact tag, a word isn't proof.** Sync asks the model about an Object only when its text changed since it last asked (`objects.ai_tags_seen_hash`); existing tags need a higher margin and one of the 3 places is kept for a new tag (amended 2026-10-05: one new tag at most, and a new name close to an existing tag reuses it, gated); a tag whose name is in the note is judged with those words removed, short notes need a higher margin. |
 | 0053 | **A tag-link writer moves the pull clock, and tagged Objects are re-pulled once.** Every function that inserts or deletes `object_tags` rows moves `synced_at` for the Objects whose links changed (`touch_tag_links` / `touch_tag_members`; a test scans for writers without it), so a desktop tag change reaches the phone on its next sync. Migration 0022 moves the watermark of every live tagged Object once, so paired phones repair links already stale. Applies 0028 to tags and sets its no-backfill stance aside for them. (v0.31.30.) |
 | 0054 | **A transcript's timings travel with its words.** A memo's Whisper segments (`objects.transcript_segments`, JSON `{startMs, endMs, text}`, both apps) are written with the transcript by whichever device made it, synced beside it under the same guard, cleared by an edit; their texts joined are the transcript, or no line is drawn. Older memos get them from a run the user starts in Settings: Whisper re-runs for timings only, kept if at least 90% of the words match, the stored words never change. (v0.31.31; 0053 is v0.31.30's.) **Amended 2026-10-12 (v0.31.33):** the desktop transcribes with timestamps off again (on, they added junk: 10,460 → 14,938 characters on the 28:30 memo), writes no segments, and queues one `segment_memo` job after each successful transcript (`sync_jobs.auto = 1`, migration 0024: no run's, not counted by the Settings bar, left by Cancel). |
+| 0055 | **Phone traffic rides iroh, encrypted to the paired keys.** All Vault traffic goes over iroh (QUIC + TLS 1.3, both sides prove an Ed25519 key); no plain HTTP listener; Tailscale is only a network iroh may dial. The QR's desktop key is the trust root and an account may never silently change it. A device is its token **and** its key (`devices.endpoint_id`, migration 0025); unknown keys are refused at the handshake except during pairing; revoke closes live connections. Relay: n0's for the prototype, our own `iroh-relay` before release (amends ADR-0009). Desktop identity under DPAPI/Keychain, never in `config.json`; a restore means re-pairing. Signal Protocol rejected. **Conditional** on v0.32's prototype gate; if it fails, ADR-0033 / v0.22 resume. (v0.32; amends 0009 and 0032.) |
 
 ## Reserved — do not reuse or renumber
 
@@ -75,4 +76,4 @@ All three are held for planned, unbuilt work. Read the plan rather than re-deriv
 **0035 is no longer reserved** — written 2026-09-15, a month after the v0.21.4 code it
 describes. Its being a gap is why v0.24 took 0036.
 
-**Next free number: 0055.**
+**Next free number: 0056.**

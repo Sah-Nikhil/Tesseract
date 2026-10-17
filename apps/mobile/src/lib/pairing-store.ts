@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 
 // Relative, not `@/lib/...`: jest resolves no path aliases, and `pairing-store.test.ts`
 // reaches this file.
-import { parseStoredPairing, type StoredPairing } from './pairing-payload';
+import { pairingIdentity, parseStoredPairing, type StoredPairing } from './pairing-payload';
 import {
   INITIAL_PAIRING_SNAPSHOT,
   nextPairingSnapshot,
@@ -51,6 +51,26 @@ export function getPairingRevision(): number {
   return revision;
 }
 
+// v0.32 Stage A: which credential is stored, as far as this module knows. Unlike
+// `revision`, this changes only when the token or the iroh key does: a Disconnect, a new
+// pairing, an unpair. `api/client.ts` keys its cached route, its shared walk and its
+// "unreachable" mark on it, so a re-pair in the same process never sends the old token
+// to the old desktop (2026-10-17 review). `updateLanAddr` and friends leave it alone.
+let identity: string | null | undefined;
+let identityRevision = 0;
+
+function noteIdentity(info: PairingInfo | null): void {
+  const next = pairingIdentity(info);
+  if (next === identity) return;
+  identity = next;
+  identityRevision += 1;
+}
+
+/** Changes whenever the stored credential does; synchronous, for the route cache. */
+export function getPairingIdentityRevision(): number {
+  return identityRevision;
+}
+
 /** v0.30.2: what is known right now, with no await. Stable identity between changes. */
 export function getPairingSnapshot(): PairingSnapshot {
   return snapshot;
@@ -70,6 +90,7 @@ export async function loadPairing(): Promise<PairingInfo | null> {
   // blob written before this release holds a token the desktop deleted, so it is
   // treated as absent rather than as a pairing that 401s on contact.
   const info = parseStoredPairing(await SecureStore.getItemAsync(KEY));
+  noteIdentity(info);
   // Only the first read of the session is news; after that every change arrives
   // through `savePairing`/`clearPairing`, which publish themselves.
   if (snapshot.paired === null) publish(info !== null);
@@ -87,16 +108,19 @@ export function markPairingUnreadable(): void {
 
 export async function savePairing(info: PairingInfo): Promise<void> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(info));
+  noteIdentity(info);
   publish(true);
 }
 
 /**
  * Forget this phone's credential. `reason` is what the pairing screen tells the user:
  * `revoked` (the default) for everything the phone did not choose, `disconnected` for
- * its own Disconnect (v0.30.3).
+ * its own Disconnect (v0.30.3), `identity-reset` for an iroh pairing whose phone key is
+ * gone (v0.32 Stage A).
  */
 export async function clearPairing(reason: UnpairReason = 'revoked'): Promise<void> {
   await SecureStore.deleteItemAsync(KEY);
+  noteIdentity(null);
   publish(false, reason);
 }
 
@@ -113,9 +137,14 @@ export async function updateLanAddr(lanAddr: string): Promise<void> {
  * Vault — its id was re-minted (a config wiped by an uninstall, before ADR-0046).
  * Adopting the new id keeps `refusedByAnotherVault` meaningful: a later genuine
  * revocation must not be mistaken for "another Vault answered".
+ *
+ * v0.32 Stage A: `onlyFor` is the `getPairingIdentityRevision()` the answer was earned
+ * under. If the stored credential changed since, the id belongs to another pairing and
+ * is not written.
  */
-export async function updateVaultId(vaultId: string): Promise<void> {
+export async function updateVaultId(vaultId: string, onlyFor?: number): Promise<void> {
   const current = await loadPairing();
+  if (onlyFor !== undefined && onlyFor !== identityRevision) return;
   if (!current || current.vaultId === vaultId) return;
   await savePairing({ ...current, vaultId });
 }
@@ -123,9 +152,11 @@ export async function updateVaultId(vaultId: string): Promise<void> {
 /**
  * v0.30.3: remember what the desktop calls itself, from an authenticated `/health`.
  * Only a real change is written, so a probe per resolve costs no SecureStore write.
+ * `onlyFor` as for `updateVaultId`.
  */
-export async function updateDesktopName(desktopName: string): Promise<void> {
+export async function updateDesktopName(desktopName: string, onlyFor?: number): Promise<void> {
   const current = await loadPairing();
+  if (onlyFor !== undefined && onlyFor !== identityRevision) return;
   if (!current || current.desktopName === desktopName) return;
   await savePairing({ ...current, desktopName });
 }

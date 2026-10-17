@@ -1,6 +1,6 @@
 # 0018 — In-app auto-update for both apps
 
-**Status:** accepted (2026-07-18). Extends [ADR-0015](0015-release-and-distribution.md), which deferred both mechanisms below; this settles them.
+**Status:** accepted (2026-07-18). Extends [ADR-0015](0015-release-and-distribution.md), which deferred both mechanisms below; this settles them. **Amended 2026-10-17:** mobile OTA updates are turned off (see the end of this file); the desktop updater and the mobile APK check stand.
 
 ## Context
 
@@ -50,3 +50,44 @@ Three mechanisms, all reading the existing tag → CI → GitHub Release pipelin
 - **A release still ships both apps together** (ADR-0015) — that's unchanged. OTA adds a *fourth* delivery path (JS-only, mobile) layered on top; it never replaces a full release, only rides along after one.
 - **EAS Update requires a one-time channel↔branch link** (`production` channel → `production` branch) and the `EXPO_TOKEN` secret before the first OTA can publish. Until that's done the `publish-ota` job no-ops. See `docs/ops/git-release.md`.
 - **The mobile OTA native binding is CI/device-verified only.** `expo-updates` config was wired by editing the committed native project (not a `prebuild --clean`); the fingerprint runtime handshake with `u.expo.dev` can only be confirmed on a real CI build + device. The APK checker and both desktop paths are verifiable without a release. See `docs/records/KNOWN_ISSUES.md`.
+
+## Amendment, 2026-10-17: OTA updates are turned off
+
+**Decision.** Mobile layer 1 above (OTA through EAS Update and `expo-updates`) is removed. Layer 2,
+the APK check against GitHub Releases, becomes the phone's only update path. The desktop's Tauri
+updater is unchanged. Built in [v0.32.2](../plans/v0.32.2-signed-ota-updates.md); until then this
+is a decision, not code.
+
+**Why.**
+
+- **OTA bundles are unsigned.** The only signature on the phone's update chain is the APK's
+  (the release keystore, ADR-0015). An OTA bundle is checked against nothing, so anyone who can
+  publish to the EAS project (the Expo account, the `EXPO_TOKEN` secret, or a change to
+  `release.yml`'s `publish-ota` job) can push JavaScript to every installed phone on that runtime
+  version. That JavaScript is what pairs, encrypts and decides which desktop key to trust, so it
+  would undo v0.32's goal that only the paired keys can read the sync
+  ([ADR-0055](0055-phone-traffic-rides-iroh-to-paired-keys.md)). `docs/ops/security_findings.md`
+  already lists it.
+- **Signing them costs more than they are worth here.** EAS Update code signing needs a paid Expo
+  plan (Production or Enterprise); the account is on the free tier and no upgrade is planned.
+  Signing without EAS means running a self-hosted server that speaks the `expo-updates` protocol
+  and keeping a code-signing certificate, which is the "self-hosted update server" this ADR
+  rejected, now for a sideloaded single-user app.
+- **The APK path already carries every release**, signed, and the in-app check finds it. OTA only
+  saved a reinstall for JS-only changes, and in practice it rarely delivered even that: it was
+  inert for 0.5.2 to 0.8.2 (`docs/records/KNOWN_ISSUES.md` § "OTA was inert from the day it was
+  'set up'"), the CI job has failed since 0.15.0 ("runtime version policies are not supported"),
+  and 0.16.0 and 0.16.1 shipped no OTA at all.
+
+**Consequences.**
+
+- Every phone change, JS-only ones included, ships as a signed APK with a version bump, and
+  reaches the phone through Settings' "Check for updates" (the GitHub release's `.apk` URL). A
+  phone hotfix now costs a release.
+- The "Tesseract Test" app already runs with OTA off (`expo.modules.updates.ENABLED` false,
+  `docs/ops/paired-test-runs.md`), so test practice doesn't change.
+- The `EXPO_TOKEN` secret and the EAS `production` channel are no longer needed. The
+  `runtimeVersion` policy discussion above (fingerprint, then `appVersion`) and the "fourth
+  delivery path" consequence become history.
+- Phones stop asking `u.expo.dev` only once they install an APK built without `expo-updates`.
+  Until then, installed phones still accept an unsigned bundle published for their version.

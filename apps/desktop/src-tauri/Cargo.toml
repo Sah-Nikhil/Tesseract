@@ -106,6 +106,14 @@ tauri-plugin-single-instance = "2"
 # rendered inside the app is invisible by construction.
 tauri-plugin-notification = "2"
 
+# v0.32 Stage A (ADR-0055, the iroh prototype): phone traffic over iroh's QUIC, end to
+# end encrypted to the paired keys. Optional and off by default: only a TesseractTest build
+# turns on `iroh-proto`. Exact pins because gate A1 checks that one iroh copy resolves.
+iroh = { version = "=1.3.0", optional = true }
+iroh-http-core = { version = "=0.6.2", optional = true }
+# `service_fn` + `oneshot`: the bridge from iroh-http-core's body type to the axum router.
+tower = { version = "0.5", features = ["util"], optional = true }
+
 
 [target.'cfg(windows)'.dependencies]
 # v0.24.12 (the brand pass): the tray glyph ships in two polarities and `tray.rs`
@@ -129,3 +137,6 @@ windows = { version = "0.61", features = [
     "Win32_System_Ioctl",
     "Win32_System_Registry",
 ] }
+
+[features]
+iroh-proto = ["dep:iroh", "dep:iroh-http-core", "dep:tower"]

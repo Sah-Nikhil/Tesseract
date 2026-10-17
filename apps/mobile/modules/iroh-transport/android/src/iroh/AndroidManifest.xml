@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.32 Stage A: merged only into a build with EXPO_PUBLIC_IROH_PROTO=1 (see build.gradle).
+     ACCESS_NETWORK_STATE: the default-network callback that tells iroh the phone moved
+     between Wi-Fi and mobile data, and iroh's DNS reader (LinkProperties.getDnsServers). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

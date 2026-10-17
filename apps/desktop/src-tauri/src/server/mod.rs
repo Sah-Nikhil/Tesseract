@@ -4,6 +4,8 @@
 //! each. Runs only while "Phone sync" is enabled in Settings (D1, off by default).
 
 mod handlers;
+#[cfg(feature = "iroh-proto")]
+pub mod iroh_proto;
 pub mod presence;
 
 use crate::vault::AppState;
@@ -140,6 +142,12 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
 /// else, so a handler that asks for it cannot be mounted without auth.
 #[derive(Debug, Clone)]
 pub(crate) struct CallerDevice(pub String);
+
+/// v0.32 Stage A: the phone's iroh key, on requests that arrived over iroh. Absent on
+/// TCP. Only the pairing approval reads it, to name the phone by key, because the
+/// iroh bridge's `ConnectInfo` is a stand-in address.
+#[derive(Debug, Clone)]
+pub(crate) struct IrohPeer(pub String);
 
 /// v0.30.2: sent on every 401, naming the Vault that refused. Mirrored as
 /// `VAULT_ID_HEADER` in `packages/shared/src/api.ts`.
@@ -547,6 +555,14 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let generation = SERVER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     SERVER_RUNNING.store(true, Ordering::SeqCst);
     let router = stop_guard(router(app.clone()), &SERVER_GENERATION, generation, &SERVER_RUNNING);
+    // v0.32 Stage A: the same guarded router over iroh, beside TCP. Only a test build
+    // has the feature, and there an iroh failure must fail the start: the status pill
+    // and the retry loop then see it, and no QR goes out without the iroh fields.
+    #[cfg(feature = "iroh-proto")]
+    if let Err(e) = iroh_proto::start(app, router.clone(), generation).await {
+        SERVER_RUNNING.store(false, Ordering::SeqCst);
+        return Err(e);
+    }
     // v0.21: `into_make_service_with_connect_info` is what gives `POST /pair` the
     // peer address. The approval dialog names where the request came from, and
     // "somewhere on your network" is not a thing a user can act on.
@@ -625,6 +641,9 @@ pub async fn stop(app: &AppHandle) {
     *state.server_error.lock().unwrap() = None;
     let _ = app.emit(SERVER_STATUS_EVENT, ());
     crate::pairing::stop_mdns(app);
+    // v0.32 Stage A: close every iroh connection, so a connected phone is cut (A6).
+    #[cfg(feature = "iroh-proto")]
+    iroh_proto::stop().await;
     // v0.27: aborting the accept loop does not cancel the per-connection tasks hyper
     // already spawned, so a parked long-poll can outlive the listener by up to its
     // 25s timeout — and its `Registration` would keep that phone marked connected

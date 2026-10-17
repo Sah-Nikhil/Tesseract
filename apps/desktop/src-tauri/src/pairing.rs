@@ -578,14 +578,22 @@ pub fn pairing_info(app: AppHandle) -> Result<PairingInfo, String> {
     // refuses it before falling through to Tailscale.
     let lan_addr = if cfg.allow_lan_fallback { lan_addr } else { None };
 
-    let payload = serde_json::json!({
+    #[allow(unused_mut)]
+    let mut payload = serde_json::json!({
         "tsAddr": ts_addr,
         "lanAddr": lan_addr,
         "port": cfg.server_port,
         "vaultId": vault_id,
         "code": code,
-    })
-    .to_string();
+    });
+    // v0.32 Stage A: the dev-only iroh fields. Phones that don't know them ignore them;
+    // the prototype phone dials the endpoint id instead of the addresses above.
+    #[cfg(feature = "iroh-proto")]
+    if let Some(iroh) = crate::server::iroh_proto::info() {
+        payload["irohId"] = serde_json::json!(iroh.endpoint_id);
+        payload["irohAddrs"] = serde_json::json!(iroh.addrs);
+    }
+    let payload = payload.to_string();
     let qr_svg = QrCode::new(payload.as_bytes())
         .map_err(|e| e.to_string())?
         .render::<svg::Color>()

@@ -22,6 +22,8 @@ import { RADIUS, Surface } from '@/components/ui/surface';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { glow, withAlpha } from '@/lib/color';
+import { isIrohAvailable } from '@modules/iroh-transport';
+import { IROH_PROTO_BUILD, transportFor } from '@/lib/iroh-route';
 import { savePairing } from '@/lib/pairing-store';
 import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
 import {
@@ -81,6 +83,10 @@ const REASON_BANNERS: Record<string, string> = {
   // revoked…") would be wrong for a user who just pressed the button.
   disconnected:
     'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.',
+  // v0.32 Stage A (iroh prototype builds only): the phone's iroh key vanished from
+  // SecureStore, so it can no longer prove it is the device the desktop approved.
+  'identity-reset':
+    "This phone lost the key it used to connect to your desktop, so it has to be paired again. Your notes are still on this phone. Scan a new code to reconnect.",
 };
 
 /** Scan reticle side. 68% of the narrow edge is the size at which a QR fills the
@@ -108,7 +114,16 @@ export default function PairingScreen() {
       // failed attempt on Tailscale followed by a retry on the LAN would burn the
       // code on the first and be refused as already-used on the second.
       const addr = payload.tsAddr ?? payload.lanAddr;
-      if (!addr) {
+      // v0.32 Stage A: a prototype build claims an iroh QR's code over iroh, never over
+      // the QR's TCP addresses; with its native half missing it claims nothing at all.
+      const transport = transportFor(IROH_PROTO_BUILD, isIrohAvailable(), payload);
+      if (transport.kind === 'unavailable') {
+        setState({ kind: 'error', message: transport.reason });
+        handledRef.current = false;
+        return;
+      }
+      const iroh = transport.kind === 'iroh' ? transport.peer : null;
+      if (!addr && !iroh) {
         setState({
           kind: 'error',
           message: 'That code has no address to connect to. Check Tailscale is running on the desktop.',
@@ -118,7 +133,7 @@ export default function PairingScreen() {
       }
 
       try {
-        const res = await pairWithDesktop(addr, payload.port, {
+        const res = await pairWithDesktop({ addr, port: payload.port, iroh }, {
           code: payload.code,
           deviceName: describeThisDevice(),
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
@@ -139,6 +154,9 @@ export default function PairingScreen() {
           token: res.token,
           deviceId: res.deviceId,
           desktopName: res.desktopName ?? null,
+          // v0.32 Stage A: absent unless the QR had them (JSON drops `undefined`).
+          irohId: payload.irohId,
+          irohAddrs: payload.irohAddrs,
         });
         router.replace('/(tabs)');
       } catch (e) {
