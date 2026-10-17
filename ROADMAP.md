@@ -6148,14 +6148,18 @@ had no publisher signature. ADR-0018 now keeps only the signed APK path on the p
       configuration.
 - [x] **Launch and Settings use the APK path only:** there is no silent update check at launch.
       Settings compares the installed version with the latest GitHub release and offers its APK.
+      That check can't see releases while the repo is private (`KNOWN_ISSUES.md`, 2026-10-17);
+      the user merged with it open, and the fix is the self-hosted release endpoint.
 - [x] **Release machinery no longer publishes OTA:** `release.yml` has no `publish-ota` job or
       preflight ignore entry; `bun run bump` changes seven files and leaves the manifest alone.
-- [x] **The removal has a rule test:** five checks in `scripts/lib/no-ota-updates.test.ts` guard
-      the dependency, imports, native manifest, app config and publish commands; each was proven
-      red by restoring the forbidden item in a scratch check.
+- [x] **The removal has a rule test:** six checks in `scripts/lib/no-ota-updates.test.ts` guard
+      the dependency, imports, native manifest, app config, and publish commands in workflows,
+      scripts and `package.json` scripts; each was proven red by restoring the forbidden item in
+      a scratch check.
 - [ ] **Build and check the release APK:** verify the merged manifest and APK contain no
-      `expo.modules.updates` module or asset. Then work `mobile_test.md` § v0.32.2 on a phone,
-      including an in-place upgrade, Settings, pairing and data.
+      `expo.modules.updates` module or asset. Then work `mobile_test.md` § v0.32.2 on a phone:
+      the test app over an older test build (pairing and data), and a release-signed APK over a
+      release-signed 0.16.1.
 
-Suite: 617 cargo, 378 bun, 584 jest; all passing. Typecheck and lint pass (13 existing mobile
+Suite: 617 cargo, 379 bun, 584 jest; all passing. Typecheck and lint pass (13 existing mobile
 lint warnings). The signed release APK and device behavior are unverified in this branch.

@@ -3464,13 +3464,28 @@ the last 12 s. Whenever the user had another app open, the run waited.
 
 ## v0.32.2 — Updates arrive only as a signed APK (phone)
 
-Install the v0.32.2 test APK over a build that still has `expo-updates` (0.16.1 or earlier),
-in place, same keystore.
+Two upgrade runs, because the "Tesseract Test" app has its own application id and debug key:
+it can only upgrade an older Tesseract Test build, never the real app.
+
+**Run 1, the test app (data and pairing).** Install the v0.32.2 Tesseract Test APK over an
+older Tesseract Test build that still has `expo-updates`, in place.
 
 - [ ] Cold start online with `adb logcat` running: no `expo-updates`, `UpdatesController` or
       `u.expo.dev` lines, and the app opens normally past the splash.
 - [ ] Settings → About shows the right version number.
 - [ ] Settings has no OTA wording anywhere (no "patch", no "update downloaded, restart").
-- [ ] "Check for updates" on the newest release says "You're up to date"; against an older
-      version string it offers the release's APK.
 - [ ] The Stream, the memos and the pairing survive the upgrade; the next sync is ok.
+
+**Run 2, the release signature.** Install a release-signed v0.32.2 APK (the release
+keystore) over a release-signed 0.16.1 on a phone or profile that isn't the user's daily
+install, in place.
+
+- [ ] Android accepts it as an update (no "App not installed", no signature conflict), and the
+      app opens past the splash.
+
+**"Check for updates" is blocked for now.** The repo is private, so the anonymous
+`api.github.com/.../releases/latest` request gets a 404 (`KNOWN_ISSUES.md`, 2026-10-17). Tick
+this once releases are served from a public endpoint:
+
+- [ ] On the newest release it says "You're up to date"; against an older version string it
+      offers the release's APK.

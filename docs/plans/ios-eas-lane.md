@@ -211,9 +211,9 @@ outline, to be fleshed out into a real checklist when iOS is actually built:
    phone can rediscover the desktop via `_tesseract._tcp` when the stored `lanAddr`
    is stale (the same scenario `pairing.rs`'s `start_mdns` doc comment describes for
    Android).
-3. **OTA delivery on iOS** — after a JS-only release, confirm the iOS TestFlight
-   install picks up the OTA update on next cold start (the `--platform` trap in §4,
-   verified for real).
+3. **Signed update on iOS** — a JS-only change still ships as a newly signed
+   TestFlight build (§4; there is no OTA path since v0.32.2). Install it over the
+   previous build and confirm the Vault data and the pairing survive.
 4. **Native-module parity** — `llama.rn`/`whisper.rn` voice-memo pipeline (transcribe →
    mold → extract) actually runs on iOS hardware, not just compiles; same for
    `op-sqlite` and `@siteed/audio-studio` recording. This is the highest-risk item —
@@ -252,10 +252,9 @@ necessarily a blocker.
    fastest way to find out, before writing a line of app.json config.
 2. Enroll in the Apple Developer Program ($99/year) if not already done.
 3. Wire `app.json`/`eas.json` per §2/§3.
-4. Widen the OTA publish step per §4 — do this *in the same PR* as the first iOS
-   build job, not as a follow-up, so it can't be forgotten.
-5. Add the CI submit job per §5.
-6. Write the real `ios_test.md` per §6, run it once against a real TestFlight build
+4. Add the CI submit job per §5. Don't add an OTA publish step: v0.32.2 removed OTA
+   (§4, ADR-0018).
+5. Write the real `ios_test.md` per §6, run it once against a real TestFlight build
    on the friend-tester's device.
-7. Resolve the Metal question from §7 before promising performance parity with
+6. Resolve the Metal question from §7 before promising performance parity with
    Android to the tester.

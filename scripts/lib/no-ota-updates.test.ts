@@ -70,4 +70,16 @@ describe("v0_32_2 the phone has no OTA updater", () => {
     const publishing = files.filter((path) => EAS_UPDATE.test(read(path)));
     expect(publishing).toEqual([]);
   });
+
+  test("v0_32_2 no package.json script publishes an EAS update", () => {
+    const packages = [ROOT, MOBILE, join(ROOT, "apps", "desktop"), join(ROOT, "packages", "shared"), join(ROOT, "brand")];
+    const publishing: string[] = [];
+    for (const dir of packages) {
+      const { scripts } = JSON.parse(read(join(dir, "package.json"))) as { scripts?: Record<string, string> };
+      for (const [name, command] of Object.entries(scripts ?? {})) {
+        if (EAS_UPDATE.test(command)) publishing.push(`${join(dir, "package.json")} scripts.${name}`);
+      }
+    }
+    expect(publishing).toEqual([]);
+  });
 });
