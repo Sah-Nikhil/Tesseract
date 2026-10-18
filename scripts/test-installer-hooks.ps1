@@ -98,6 +98,12 @@ try {
   if ($log.Count -ne 1 -or $log[0] -cne $installLine) { Write-Host "    expected: $installLine"; $log | ForEach-Object { Write-Host "    recorded: $_" } }
   Remove-Item $firewallLog -ErrorAction SilentlyContinue
 
+  Write-Host "Install with /UPDATE -> no firewall command (no UAC prompt on an in-app update)"
+  Reset
+  Run @("/POSTINSTALL", "/UPDATE")
+  Check "no elevated command" (@(FirewallLog).Count -eq 0)
+  Remove-Item $firewallLog -ErrorAction SilentlyContinue
+
   Write-Host "Uninstall -> the scoped delete"
   Reset
   Run @()

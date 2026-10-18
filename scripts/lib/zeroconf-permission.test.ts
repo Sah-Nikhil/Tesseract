@@ -25,10 +25,14 @@ describe("v0_31_14 mDNS rediscovery can take its multicast lock", () => {
     expect(config).toContain(`'${PERMISSION}'`);
   });
 
-  test("v0_31_14 the app still uses react-native-zeroconf, the reason for it", () => {
+  // v0.32 Stage B: react-native-zeroconf went with the plain-HTTP client, but the
+  // permission stays: v0.32.3 finds the desktop on the same Wi-Fi through iroh's own mDNS,
+  // which needs the same multicast lock. This test fails if the package comes back, so
+  // whoever re-adds it reads why the permission is here.
+  test("v0_32 react-native-zeroconf is gone and the permission stays for v0.32.3", () => {
     const pkg = JSON.parse(readFileSync(join(MOBILE, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(pkg.dependencies["react-native-zeroconf"]).toBeDefined();
+    expect(pkg.dependencies["react-native-zeroconf"]).toBeUndefined();
   });
 });

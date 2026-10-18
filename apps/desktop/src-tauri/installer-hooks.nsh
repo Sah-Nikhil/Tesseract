@@ -53,14 +53,20 @@
 ; Known gap: `%` can't be made literal inside `cmd`'s quotes. Settings refuses such a
 ; path; the installer has no way to refuse, so an install folder containing `%` may
 ; get a wrong or missing rule, and Settings then shows Allow with the "by hand" error.
+;
+; Skipped on an in-app update (`$UpdateMode` 1, set by the template's .onInit before
+; this hook runs; user, 2026-10-19): an update would otherwise ask for admin rights
+; every time. A rule removed since the install shows as Allow in Settings instead.
 !macro NSIS_HOOK_POSTINSTALL
-  Push $0
-  Push $1
-  StrCpy $0 "$SYSDIR\cmd.exe"
-  StrCpy $1 '/d /v:off /s /c $\"$\"$SYSDIR\netsh.exe$\" advfirewall firewall delete rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in program=$\"$INSTDIR\desktop.exe$\" protocol=UDP & $\"$SYSDIR\netsh.exe$\" advfirewall firewall add rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in action=allow program=$\"$INSTDIR\desktop.exe$\" enable=yes protocol=UDP profile=private$\"'
-  !insertmacro TESSERACT_FIREWALL_EXEC
-  Pop $1
-  Pop $0
+  ${If} $UpdateMode <> 1
+    Push $0
+    Push $1
+    StrCpy $0 "$SYSDIR\cmd.exe"
+    StrCpy $1 '/d /v:off /s /c $\"$\"$SYSDIR\netsh.exe$\" advfirewall firewall delete rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in program=$\"$INSTDIR\desktop.exe$\" protocol=UDP & $\"$SYSDIR\netsh.exe$\" advfirewall firewall add rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in action=allow program=$\"$INSTDIR\desktop.exe$\" enable=yes protocol=UDP profile=private$\"'
+    !insertmacro TESSERACT_FIREWALL_EXEC
+    Pop $1
+    Pop $0
+  ${EndIf}
 !macroend
 
 ; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.

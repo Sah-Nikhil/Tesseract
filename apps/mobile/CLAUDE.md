@@ -321,9 +321,10 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Sync logs to logcat**: `syncTrace` (`api/sync-trace.ts`) goes through the share module's
   native log, the only channel a release build keeps. `adb logcat -s TesseractShare`, lines
   starting `sync:`. Read it before guessing at a sync bug.
-- **One walk at a time** (`createSharedWalk`): a request arriving during a walk joins it, and
-  there is one `Zeroconf` for the app. mDNS needs `CHANGE_WIFI_MULTICAST_STATE` (manifest and
-  `app.config.ts`, `scripts/lib/zeroconf-permission.test.ts`); without it the scan never ran.
+- **One walk at a time** (`createSharedWalk`): a request arriving during a walk joins it.
+  `react-native-zeroconf` is gone (v0.32 Stage B), but `CHANGE_WIFI_MULTICAST_STATE` stays in
+  the manifest and `app.config.ts` (`scripts/lib/zeroconf-permission.test.ts`) for v0.32.3's
+  mDNS through iroh; without it a multicast scan never runs.
 - **Neighbouring touch targets give each other little slop** (`SLOP_TOWARD_QUEUE`): a 12 dp slop
   on both sides of a 7 dp gap put one dot's target over the other's centre.
 - **A list of media never prepares players up front**, and since v0.31.9 **never owns one**:
