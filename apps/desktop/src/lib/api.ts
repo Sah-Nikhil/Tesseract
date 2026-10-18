@@ -568,12 +568,11 @@ export interface VaultConfig {
   // v0.21 D11 (ADR-0032): how many phones may hold a live credential at once.
   // Checked before the approval prompt is raised. Lowering it revokes nothing.
   maxDevices: number;
-  // v0.21 D14: may a phone reach this Vault over the local network when Tailscale
-  // isn't available? Defaults ON, and while it is on that path is UNENCRYPTED —
-  // anyone able to intercept traffic on the network reads the sync and can lift a
-  // token. Off makes the server bind the Tailscale address alone and skip mDNS, so
-  // the port isn't present on the LAN at all. v0.22 encrypts it (see ADR-0033).
-  allowLanFallback: boolean;
+  // v0.32 (D8): the relay the phone connection uses. Null is iroh's default relays
+  // (n0's) until v0.32.4. Not a secret: the pairing QR carries the same URL. The
+  // v0.21 `allowLanFallback` switch is gone (ADR-0055): there is no plain listener
+  // left for it to open, and Rust no longer writes it.
+  relayUrl: string | null;
   // v0.30.7: how a canvas frames itself when it opens. "readable" fits everything
   // but never zooms out past `canvasReadableZoom` (centred); "all" is v0.19.8's
   // plain fit. Default "readable" at 0.75.
@@ -595,7 +594,6 @@ export interface SettingsPatch {
   serverEnabled?: boolean;
   serverPort?: number;
   maxDevices?: number; // v0.21 D11, ADR-0032
-  allowLanFallback?: boolean; // v0.21 D14 — changing this rebinds the server
   backupRetention?: number;
   theme?: "dark" | "light" | "system";
   fetchLinkPreviews?: boolean; // v0.17.2, ADR-0022
@@ -620,15 +618,52 @@ export const getSettings = () => invoke<VaultConfig>("get_settings");
  *  the phone setting the transcription mode). Re-read `getSettings` on it. */
 export const SETTINGS_CHANGED_EVENT = "settings-changed";
 
+/** v0.32 (D6): where the desktop key stands. Anything but `ready` means Phone sync
+ *  won't start, and Rust has stopped retrying until the user answers in Settings. */
+export type IdentityState = "ready" | "needsRepairConfirmation" | "unreadable";
+
 /** v0.30.2: whether the phone-sync listener is actually bound — `serverEnabled` is
  *  what was asked for, this is what happened. `error` is set while it keeps failing
- *  (Rust retries on its own; nothing here needs to). */
+ *  (Rust retries on its own; nothing here needs to), except in the two identity
+ *  states, where it waits for the user instead. */
 export interface ServerStatus {
   running: boolean;
   error: string | null;
+  /** v0.32 (D5): the desktop key's short code (8 hex characters, uppercase), the one
+   *  the phone checks. Null before the key has been read. */
+  desktopKeyShort: string | null;
+  /** v0.32: the endpoint's current home relay, else `config.json`'s `relayUrl`. */
+  relayUrl: string | null;
+  /** v0.32 (D7): the UDP port actually bound, while running. */
+  udpPort: number | null;
+  /** v0.32 (D7): `serverPort` was taken, so the endpoint bound a free port instead. */
+  portFallback: boolean;
+  identityState: IdentityState;
+  /** Why the key can't be read, in `unreadable`. */
+  identityError: string | null;
 }
 export const getServerStatus = () => invoke<ServerStatus>("server_status");
 export const SERVER_STATUS_EVENT = "server-status";
+
+/**
+ * v0.32 (D13): the Windows Firewall rule that lets phones connect directly. Read
+ * without admin rights. `notApplicable` off Windows; `unknown` carries the reason
+ * (`netsh` failed, or printed something the parser doesn't recognise, such as a
+ * localised Windows). Without the rule, phones still sync, through the relay.
+ */
+export type FirewallState = "allowed" | "disabled" | "missing" | "notApplicable" | { unknown: string };
+export const firewallState = () => invoke<FirewallState>("firewall_state");
+/** Adds the rule elevated — **one UAC prompt** — then reads the state again. Only ever
+ *  called from the Allow button; it rejects when the prompt is declined. */
+export const firewallAllow = () => invoke<FirewallState>("firewall_allow");
+
+/** v0.32 (D6): mint a new desktop key. Disconnects every phone first; each must
+ *  re-pair. Only behind `confirmAction`. */
+export const resetDesktopIdentity = () => invoke<void>("reset_desktop_identity");
+/** v0.32 (D6): the answer to "This Vault was paired from another computer". Disconnects
+ *  the phones the restored Vault arrived with, mints this machine's key and starts
+ *  Phone sync. Rejects unless the state is `needsRepairConfirmation`. */
+export const confirmRepairAfterRestore = () => invoke<void>("confirm_repair_after_restore");
 
 /** This machine's Tailscale address, or null when Tailscale isn't up. Its own command
  *  so Settings can show it without minting a pairing code. */
@@ -657,16 +692,23 @@ export const setAiDataDir = (path: string | null) =>
 
 // --- Pairing + devices (v0.21, ADR-0032) ---
 
-// D3 as amended by v0.21: one scan bootstraps both transports (Tailscale/LAN
-// addresses), a Vault-identity sanity check (vaultId), and a *claim on a code* —
-// deliberately NOT a credential. Addresses are re-detected server-side on every
-// call, not cached.
+// D3 as amended by v0.21 and v0.32 (D8, QR v2): one scan carries the desktop key
+// the phone will pin, address hints, a Vault-identity sanity check (vaultId), and a
+// *claim on a code* — deliberately NOT a credential. Addresses are re-detected
+// server-side on every call, not cached. Rejects with a sentence while Phone sync
+// isn't running: the QR needs the live endpoint's key.
 export interface PairingInfo {
+  // Detected now, for display. Each one that exists is also a hint in `addrs`.
   tsAddr: string | null;
-  // Null whenever the local-network fallback is off — the server isn't listening
-  // there, so offering the address would just make the phone probe a dead end.
   lanAddr: string | null;
-  port: number;
+  /** The UDP port the endpoint actually bound (D7). */
+  port: number | null;
+  /** The desktop key itself, and its short code for the user to compare. */
+  endpointId: string;
+  desktopKeyShort: string;
+  relayUrl: string | null;
+  /** The direct-address hints the QR carries: LAN first, then tailnet. */
+  addrs: string[];
   vaultId: string;
   // The short-lived Pairing Code. Never a token.
   code: string;
@@ -708,7 +750,16 @@ export interface Device {
    * decides whether "Sync now" can do anything at all.
    */
   connected: boolean;
+  /** v0.32 (D5): the first 8 characters of the phone's Device Key, as its pairing
+   *  screen showed them. Null for a row paired before v0.32. */
+  keyShort: string | null;
+  /** v0.32: how the phone's live connections reach this desktop right now. **Not a
+   *  column**; null when it has no live connection. */
+  path: DevicePath | null;
 }
+
+/** `mixed`: one connection direct and another through the relay, at the same time. */
+export type DevicePath = "direct" | "relay" | "mixed";
 
 export const listDevices = () => invoke<Device[]>("list_devices");
 export const revokeDevice = (id: string) => invoke<void>("revoke_device", { id });
@@ -734,7 +785,9 @@ export interface PairingRequest {
   requestId: string;
   deviceName: string;
   platform: string;
-  remoteAddr: string;
+  /** v0.32 (D5): the phone's Device Key short code, shown where the IP used to be.
+   *  The phone's waiting screen shows the same 8 characters. */
+  keyShort: string;
 }
 
 // D8: the recovery path for the approval dialog. The `pairing-request` event is the

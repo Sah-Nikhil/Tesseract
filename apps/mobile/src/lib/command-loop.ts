@@ -2,7 +2,7 @@
  * v0.27 (ADR-0042) — who owns the command channel, with the IO lifted out.
  *
  * This is the `moldParse.ts` split: `api/use-command-channel.ts` imports the API
- * client (and through it react-native-zeroconf), so it can never be reached from
+ * client and its native transport, so it can never be reached from
  * jest. The part worth testing is not the fetch, it is **the ownership rule** — and
  * that rule had a real bug before it was extracted here.
  *

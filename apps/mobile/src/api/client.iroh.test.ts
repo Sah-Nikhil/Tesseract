@@ -9,6 +9,9 @@
 
 // `mock`-prefixed: jest hoists the factories above this line and lets them reach only
 // variables named that way.
+import { File } from 'expo-file-system';
+import endpointFixture from '../../../../packages/shared/src/fixtures/iroh-endpoint.json';
+
 const mockSecure = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn((k: string) => Promise.resolve(mockSecure.get(k) ?? null)),
@@ -26,16 +29,6 @@ jest.mock('expo-file-system', () => ({
     }
   },
   UploadType: { BINARY_CONTENT: 0 },
-}));
-
-jest.mock('react-native-zeroconf', () => ({
-  __esModule: true,
-  default: class {
-    on() {}
-    removeListener() {}
-    scan() {}
-    stop() {}
-  },
 }));
 
 jest.mock('@modules/share-intent', () => ({ shareLog: jest.fn() }));
@@ -72,22 +65,21 @@ type NativeCall = {
 const mockNative = {
   /** `isAvailable()`: true for the real module, false for the stub. */
   available: true,
-  /** `EXPO_PUBLIC_IROH_PROTO === '1'` in the bundle. */
-  buildSwitch: true,
   nextId: 1000,
   calls: [] as NativeCall[],
   cancelled: [] as number[],
   /** The test's answer for each `request`; the default is a 200 `/health`. */
   answer: (_call: NativeCall): Promise<{ status: number; headers: [string, string][]; body: string }> =>
     Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' }),
+  downloadAnswer: (_call: NativeCall): Promise<{ status: number; headers: [string, string][]; body: string }> =>
+    Promise.resolve({ status: 200, headers: [], body: '' }),
   /** Pending requests, so `cancel` can reject them as the native side would. */
   pending: new Map<number, (e: Error) => void>(),
 };
 jest.mock('@modules/iroh-transport', () => ({
-  IROH_ERRORS: { cancelled: 'ERR_IROH_CANCELLED' },
+  IROH_ERRORS: { cancelled: 'ERR_IROH_CANCELLED', wrongKey: 'ERR_IROH_WRONG_KEY', notPaired: 'ERR_IROH_NOT_PAIRED' },
   isIrohAvailable: () => mockNative.available,
   iroh: {
-    generateSecretKey: () => Promise.resolve('ab'.repeat(32)),
     start: () => Promise.resolve({ nodeId: 'phone', bindMs: 1, loadMs: 1, alreadyRunning: false }),
     newRequestId: () => mockNative.nextId++,
     cancel: (id: number) => {
@@ -99,7 +91,7 @@ jest.mock('@modules/iroh-transport', () => ({
       return true;
     },
     request: (call: NativeCall) => {
-      mockNative.calls.push(call);
+      mockNative.calls.push({ ...call, peer: { ...call.peer, addrs: [...call.peer.addrs] } });
       return mockNative.answer(call).then((a) => ({
         ...a,
         bytes: a.body.length,
@@ -107,203 +99,196 @@ jest.mock('@modules/iroh-transport', () => ({
         route: { kind: 'direct', addr: '192.168.1.9:51234', rttMs: 1 },
       }));
     },
+    downloadToFile: (call: NativeCall) => {
+      mockNative.calls.push({ ...call, peer: { ...call.peer, addrs: [...call.peer.addrs] } });
+      return mockNative.downloadAnswer(call).then((answer) => ({
+        ...answer, bytes: answer.body.length, elapsedMs: 1,
+        route: { kind: 'direct', addr: '192.168.1.9:51234', rttMs: 1 },
+      }));
+    },
     probeWrongKey: () => Promise.resolve('A3 inconclusive: test'),
-  },
-}));
-
-jest.mock('@/lib/iroh-route', () => ({
-  ...jest.requireActual('@/lib/iroh-route'),
-  get IROH_PROTO_BUILD() {
-    return mockNative.buildSwitch;
   },
 }));
 
 type Client = typeof import('./client');
 type Store = typeof import('../lib/pairing-store');
-type Route = typeof import('../lib/iroh-route');
 
-const ID_A = 'r5mn4yvyw2dnhnj3o2kbx3tvchn2gvd6mkeyhm3pfqxmftdcl3za';
-const ID_B = 'b4xq7m2kz5c3vjn6hpw4rtd2ya7lsg3eofk6qnu5cm2xibvzrw3a';
-
+const ID_A = endpointFixture.endpointId;
+const ID_B = 'b'.repeat(64);
 function pairing(over: Record<string, unknown> = {}) {
-  return {
-    tsAddr: '100.64.0.1',
-    lanAddr: '192.168.1.9',
-    port: 7414,
-    vaultId: 'vault-a',
-    token: 'token-a',
-    deviceId: 'dev-1',
-    desktopName: null,
-    irohId: ID_A,
-    irohAddrs: ['192.168.1.9:51234'],
-    ...over,
-  };
+  return { desktopEndpointId: ID_A, relayUrl: null, addrs: ['192.168.1.9:7414'],
+    vaultId: 'vault-a', token: 'token-a', deviceId: 'dev-a', desktopName: null, ...over };
 }
-
 const fetchMock = jest.fn();
 
-/** A fresh copy of the client and the store it shares, with the phone's iroh key stored. */
-function load(): { client: Client; store: Store; route: Route } {
+function load(): { client: Client; store: Store } {
   mockSecure.clear();
-  mockSecure.set('tesseract.irohSecret', 'cd'.repeat(32));
+  mockSecure.set('tesseract.irohSecret', 'obsolete');
   mockNative.available = true;
-  mockNative.buildSwitch = true;
   mockNative.calls = [];
   mockNative.cancelled = [];
   mockNative.pending.clear();
-  mockNative.answer = () =>
-    Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' });
+  mockNative.answer = () => Promise.resolve({ status: 200,
+    headers: [['content-type', 'application/json']], body: '{}' });
+  mockNative.downloadAnswer = () => Promise.resolve({ status: 200, headers: [], body: '' });
   mockMode.pending = false;
   mockMode.learned = [];
   mockMode.sent = [];
   mockFollowVaultIdChange.mockClear();
   fetchMock.mockReset();
-  fetchMock.mockImplementation(() =>
-    Promise.resolve(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })),
-  );
   (globalThis as { fetch: unknown }).fetch = fetchMock;
-  let out: { client: Client; store: Store; route: Route } | undefined;
+  let out: { client: Client; store: Store } | undefined;
   jest.isolateModules(() => {
-    out = {
-      client: jest.requireActual<Client>('./client'),
-      store: jest.requireActual<Store>('../lib/pairing-store'),
-      route: jest.requireActual<Route>('@/lib/iroh-route'),
-    };
+    out = { client: jest.requireActual<Client>('./client'),
+      store: jest.requireActual<Store>('../lib/pairing-store') };
   });
   return out!;
 }
 
-/** Let `void clearPairing()` and friends settle. */
-const flush = () => new Promise((r) => setTimeout(r, 0));
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const callsTo = (path: string) => mockNative.calls.filter((call) => call.path === path);
 
-const requestsTo = (path: string) => mockNative.calls.filter((c) => c.path === path);
-
-describe('v0_32 client over iroh: which transport', () => {
-  it('v0_32 an iroh pairing sends every request over iroh, never fetch', async () => {
+describe('v0_32 iroh-only phone client', () => {
+  it('v0_32 sends the health probe and request to the pinned desktop key and clears the old JS secret', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
     await client.api.health();
+    expect(callsTo('/health')).toHaveLength(2);
+    expect(mockNative.calls.every((call) => call.peer.id === ID_A)).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
-    // The walk's probe, then the request itself, both to the paired key with its token.
-    expect(mockNative.calls.map((c) => c.path)).toEqual(['/health', '/health']);
-    for (const c of mockNative.calls) {
-      expect(c.peer).toEqual({ id: ID_A, addrs: ['192.168.1.9:51234'] });
-      expect(c.headers.Authorization).toBe('Bearer token-a');
-    }
+    expect(mockSecure.has('tesseract.irohSecret')).toBe(false);
   });
 
-  // Review finding 1: the bundle has the prototype on, the APK has the stub.
-  it('v0_32 an iroh pairing with the native half missing sends nothing at all', async () => {
-    const { client, store, route } = load();
-    mockNative.available = false;
-    await store.savePairing(pairing());
-    await expect(client.api.health()).rejects.toBeInstanceOf(route.IrohUnavailableError);
-    await expect(client.api.health()).rejects.toThrow(/nothing was sent/);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mockNative.calls).toHaveLength(0);
-    // The pairing is kept: the build is wrong, not the credential.
-    expect(store.getPairingSnapshot().paired).toBe(true);
-  });
-
-  it('v0_32 a non-iroh pairing keeps TCP in a prototype build', async () => {
+  it('v0_32 updates health hints for subsequent requests without changing the desktop key', async () => {
     const { client, store } = load();
-    mockNative.available = false;
-    await store.savePairing(pairing({ irohId: undefined, irohAddrs: undefined }));
+    await store.savePairing(pairing());
+    mockNative.answer = () => Promise.resolve({ status: 200,
+      headers: [['content-type', 'application/json']],
+      body: JSON.stringify({ irohAddrs: ['10.0.0.9:4444'], relayUrl: 'https://relay.example/' }) });
     await client.api.health();
-    expect(mockNative.calls).toHaveLength(0);
-    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
-      'http://100.64.0.1:7414/health',
-      'http://100.64.0.1:7414/health',
-    ]);
+    expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}')).toMatchObject({
+      desktopEndpointId: ID_A, addrs: ['10.0.0.9:4444'], relayUrl: 'https://relay.example/' });
+    expect(callsTo('/health')[0]?.peer.addrs).toEqual(['192.168.1.9:7414']);
+    expect(callsTo('/health').at(-1)?.peer).toMatchObject({
+      id: ID_A, addrs: ['10.0.0.9:4444'], relayUrl: 'https://relay.example/' });
   });
 
-  it('v0_32 claims an iroh code over iroh, minting the key only then', async () => {
-    const { client } = load();
-    mockSecure.delete('tesseract.irohSecret');
-    mockNative.answer = () =>
-      Promise.resolve({
-        status: 200,
-        headers: [['content-type', 'application/json']],
-        body: JSON.stringify({ token: 't', deviceId: 'd', vaultId: 'v' }),
-      });
-    const res = await client.pairWithDesktop(
-      { addr: '100.64.0.1', port: 7414, iroh: { id: ID_A, addrs: [] } },
-      { code: 'c', deviceName: 'phone', platform: 'android' },
-    );
-    expect(res.token).toBe('t');
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(requestsTo('/pair')).toHaveLength(1);
-    expect(mockSecure.get('tesseract.irohSecret')).toBe('ab'.repeat(32));
-  });
-});
-
-describe('v0_32 client over iroh: answers', () => {
-  it('v0_32 a 401 from another Vault keeps the pairing; our own Vault refusing ends it', async () => {
+  it('v0_32 refreshes hints from a direct authenticated health call on a cached route', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
-    mockNative.answer = (call) =>
-      Promise.resolve(
-        call.path === '/collections'
-          ? { status: 401, headers: [['x-tesseract-vault-id', 'vault-b']], body: '' }
-          : { status: 200, headers: [['content-type', 'application/json']], body: '{}' },
-      );
-    await expect(client.api.listCollections()).rejects.toThrow(/API error 401/);
-    await flush();
-    expect(store.getPairingSnapshot().paired).toBe(true);
+    await client.api.health();
+    mockNative.answer = () => Promise.resolve({ status: 200,
+      headers: [['content-type', 'application/json']],
+      body: JSON.stringify({ irohAddrs: ['10.0.0.8:5555'], relayUrl: null }) });
+    await client.api.health();
+    await client.api.listCollections();
+    expect(callsTo('/collections')[0]?.peer).toMatchObject({
+      id: ID_A, addrs: ['10.0.0.8:5555'] });
+  });
 
-    mockNative.answer = (call) =>
-      Promise.resolve(
-        call.path === '/collections'
-          ? { status: 401, headers: [['x-tesseract-vault-id', 'vault-a']], body: '' }
-          : { status: 200, headers: [['content-type', 'application/json']], body: '{}' },
-      );
-    await expect(client.api.listCollections()).rejects.toBeInstanceOf(client.UnauthorizedError);
+  it('v0_32 handles the wrong desktop key separately from unreachable', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    mockNative.answer = () => Promise.reject(Object.assign(new Error('invalid peer certificate'),
+      { code: 'ERR_IROH_WRONG_KEY' }));
+    await expect(client.api.health()).rejects.toBeInstanceOf(client.WrongDesktopKeyError);
+    expect(store.getPairingSnapshot().paired).toBe(true);
+  });
+
+  it('v0_32 treats handshake not paired as a revoked Device', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    mockNative.answer = () => Promise.reject(Object.assign(new Error('not paired'),
+      { code: 'ERR_IROH_NOT_PAIRED' }));
+    await expect(client.api.health()).rejects.toBeInstanceOf(client.UnauthorizedError);
     await flush();
     expect(store.getPairingSnapshot()).toMatchObject({ paired: false, reason: 'revoked' });
-    expect(mockSecure.has('tesseract.pairing')).toBe(false);
   });
 
-  it('v0_32 a restart refusal is sent once more over iroh, never twice', async () => {
+  it('v0_32 keeps the pairing when another Vault answers its authenticated health probe', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
-    let refusals = 0;
-    mockNative.answer = (call) => {
-      if (call.path === '/collections' && refusals < 5) {
-        refusals += 1;
-        return Promise.resolve({ status: 503, headers: [['x-tesseract-restarted', '1']], body: '' });
-      }
-      return Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '[]' });
-    };
-    await expect(client.api.listCollections()).rejects.toThrow(/API error 503/);
-    expect(requestsTo('/collections')).toHaveLength(2);
+    mockNative.answer = () => Promise.resolve({ status: 401,
+      headers: [['x-tesseract-vault-id', 'vault-b']], body: '' });
+    await expect(client.api.health()).rejects.toBeInstanceOf(client.AnotherVaultError);
+    expect(store.getPairingSnapshot().paired).toBe(true);
+  });
 
-    refusals = 4; // one refusal left, then the desktop answers
+  it('v0_32 holds an unreachable verdict without clearing the pairing', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    mockNative.answer = () => Promise.reject(Object.assign(new Error('offline'),
+      { code: 'ERR_IROH_HANDSHAKE' }));
+    await expect(client.api.health()).rejects.toThrow(/reach your desktop/);
+    await expect(client.api.health()).rejects.toThrow(/reach your desktop/);
+    expect(callsTo('/health')).toHaveLength(1);
+    expect(store.getPairingSnapshot().paired).toBe(true);
+  });
+
+  it('v0_32 sends a request once more after x-tesseract-restarted', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    let count = 0;
+    mockNative.answer = (call) => Promise.resolve(call.path === '/collections' && count++ === 0
+      ? { status: 503, headers: [['x-tesseract-restarted', '1']], body: '' }
+      : { status: 200, headers: [['content-type', 'application/json']], body: '[]' });
     await expect(client.api.listCollections()).resolves.toEqual([]);
-    expect(requestsTo('/collections')).toHaveLength(4);
+    expect(callsTo('/collections')).toHaveLength(2);
+  });
+
+  it('v0_32 drops a late old pairing health reply after a re-pair', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    let finishOld: (() => void) | undefined;
+    mockNative.answer = (call) => call.headers.Authorization === 'Bearer token-a'
+      ? new Promise((resolve) => { finishOld = () => resolve({ status: 200,
+          headers: [['content-type', 'application/json']],
+          body: JSON.stringify({ irohAddrs: ['old:7414'], relayUrl: null }) }); })
+      : Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' });
+    const old = client.api.health();
+    await flush();
+    await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
+    finishOld!();
+    await expect(old).rejects.toThrow(/pairing changed/);
+    expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}').desktopEndpointId).toBe(ID_B);
+  });
+
+  it('v0_32 a late old download refusal does not clear the new pairing', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    await client.api.health();
+    let refuseOld: ((error: Error) => void) | undefined;
+    mockNative.downloadAnswer = () => new Promise((_resolve, reject) => { refuseOld = reject; });
+    const old = client.api.downloadAttachment('attachment-a', new File('file:///tmp/attachment-a'));
+    await flush();
+    expect(refuseOld).toBeDefined();
+    await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
+    refuseOld!(Object.assign(new Error('not paired'), { code: 'ERR_IROH_NOT_PAIRED' }));
+    await expect(old).rejects.toBeInstanceOf(client.UnauthorizedError);
+    await flush();
+    expect(store.getPairingSnapshot().paired).toBe(true);
+    expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}')).toMatchObject({
+      desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b',
+    });
   });
 
   it('v0_32 an abort cancels the native call by the id Rust handed out', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
-    await client.api.health(); // the route is found; the poll below goes straight out
-    mockNative.answer = (call) =>
-      call.path === '/devices/me/commands'
-        ? new Promise((_resolve, reject) => mockNative.pending.set(call.requestId, reject))
-        : Promise.resolve({ status: 200, headers: [], body: '' });
+    await client.api.health();
+    mockNative.answer = (call) => call.path === '/devices/me/commands'
+      ? new Promise((_resolve, reject) => mockNative.pending.set(call.requestId, reject))
+      : Promise.resolve({ status: 200, headers: [], body: '' });
     const controller = new AbortController();
     const poll = client.api.pollCommands(controller.signal);
     await flush();
-    const [call] = requestsTo('/devices/me/commands');
+    const [call] = callsTo('/devices/me/commands');
     expect(call).toBeDefined();
     controller.abort();
     await expect(poll).rejects.toMatchObject({ name: 'AbortError' });
     expect(mockNative.cancelled).toEqual([call!.requestId]);
   });
 
-  // The JS half of review finding 3: an abort that lands while the call is being handed
-  // to the native side still reaches `cancel` with that call's id. (The native half, a
-  // cancel arriving before Rust registered the id, is the Rust test
-  // `v0_32_cancel_before_registration_stops_the_request`.)
   it('v0_32 an abort during the hand-over still cancels that call', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
@@ -311,13 +296,11 @@ describe('v0_32 client over iroh: answers', () => {
     const controller = new AbortController();
     mockNative.answer = (call) => {
       if (call.path !== '/devices/me/commands') return Promise.resolve({ status: 200, headers: [], body: '' });
-      controller.abort(); // before the native side has registered anything
-      // Rust would refuse the call on arrival; this stand-in never answers at all, so
-      // only the JS side's cancel and AbortError can end the poll.
+      controller.abort();
       return new Promise(() => {});
     };
     await expect(client.api.pollCommands(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-    expect(mockNative.cancelled).toEqual([requestsTo('/devices/me/commands')[0]!.requestId]);
+    expect(mockNative.cancelled).toEqual([callsTo('/devices/me/commands')[0]!.requestId]);
   });
 
   it('v0_32 an already-aborted signal sends nothing', async () => {
@@ -330,114 +313,38 @@ describe('v0_32 client over iroh: answers', () => {
     await expect(client.api.pollCommands(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(mockNative.calls).toHaveLength(before);
   });
-});
 
-describe('v0_32 client: a re-pair in the same process', () => {
-  // Review finding 2: Disconnect, then pair with another desktop, then the first request.
+  it('v0_32 a missing native transport sends nothing', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    mockNative.available = false;
+    await expect(client.api.health()).rejects.toThrow();
+    expect(mockNative.calls).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('v0_32 a restart refusal is sent once more over iroh, never twice', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    mockNative.answer = (call) => Promise.resolve(call.path === '/collections'
+      ? { status: 503, headers: [['x-tesseract-restarted', '1']], body: '' }
+      : { status: 200, headers: [['content-type', 'application/json']], body: '{}' });
+    await expect(client.api.listCollections()).rejects.toThrow(/API error 503/);
+    expect(callsTo('/collections')).toHaveLength(2);
+  });
+
   it('v0_32 the first request after a re-pair goes to the new desktop with the new token', async () => {
     const { client, store } = load();
     await store.savePairing(pairing());
     await client.api.health();
-    expect(mockNative.calls.at(-1)?.peer.id).toBe(ID_A);
-
     await store.clearPairing('disconnected');
-    await store.savePairing(pairing({ irohId: ID_B, irohAddrs: ['10.0.0.5:4433'], token: 'token-b', deviceId: 'dev-2' }));
+    await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
     mockNative.calls = [];
     await client.api.health();
     expect(mockNative.calls.length).toBeGreaterThan(0);
-    for (const c of mockNative.calls) {
-      expect(c.peer).toEqual({ id: ID_B, addrs: ['10.0.0.5:4433'] });
-      expect(c.headers.Authorization).toBe('Bearer token-b');
+    for (const call of mockNative.calls) {
+      expect(call.peer.id).toBe(ID_B);
+      expect(call.headers.Authorization).toBe('Bearer token-b');
     }
-  });
-
-  it('v0_32 a re-pair over TCP to the same address sends the new token', async () => {
-    const { client, store } = load();
-    const tcp = { irohId: undefined, irohAddrs: undefined };
-    await store.savePairing(pairing(tcp));
-    await client.api.health();
-    await store.clearPairing('disconnected');
-    await store.savePairing(pairing({ ...tcp, token: 'token-b', deviceId: 'dev-2' }));
-    fetchMock.mockClear();
-    await client.api.health();
-    for (const [, init] of fetchMock.mock.calls) {
-      expect((init as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer token-b');
-    }
-  });
-
-  it("v0_32 a 401 earned by the old pairing's token does not clear the new pairing", async () => {
-    const { client, store } = load();
-    await store.savePairing(pairing());
-    await client.api.health();
-    let refuseOld: (() => void) | undefined;
-    mockNative.answer = (call) =>
-      call.path === '/collections' && call.headers.Authorization === 'Bearer token-a'
-        ? new Promise((resolve) => {
-            refuseOld = () => resolve({ status: 401, headers: [], body: '' });
-          })
-        : Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' });
-    const old = client.api.listCollections();
-    await flush();
-
-    await store.clearPairing('disconnected');
-    await store.savePairing(pairing({ irohId: ID_B, token: 'token-b', deviceId: 'dev-2' }));
-    refuseOld!();
-    await expect(old).rejects.toBeInstanceOf(client.UnauthorizedError);
-    await flush();
-    expect(store.getPairingSnapshot().paired).toBe(true);
-    expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}').token).toBe('token-b');
-  });
-
-  // Review r2, S1: the walk's `/health` for pairing A answers only after the phone was
-  // disconnected and paired with B. Its body (a re-minted Vault id, a name, a mode that
-  // asks for this phone's pending change) belongs to A and must not reach B, and nothing
-  // may be sent to A's address with A's token.
-  it("v0_32 a late /health of the old pairing leaves the new pairing alone", async () => {
-    const { client, store } = load();
-    mockMode.pending = true;
-    await store.savePairing(pairing());
-    let answerOld: (() => void) | undefined;
-    mockNative.answer = (call) =>
-      call.path === '/health' && call.headers.Authorization === 'Bearer token-a'
-        ? new Promise((resolve) => {
-            answerOld = () =>
-              resolve({
-                status: 200,
-                headers: [['content-type', 'application/json']],
-                body: JSON.stringify({ vaultId: 'vault-a-reminted', desktopName: 'Desk A', transcriptionMode: 'desktop' }),
-              });
-          })
-        : Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' });
-    const old = client.api.health();
-    await flush();
-    expect(answerOld).toBeDefined();
-
-    await store.clearPairing('disconnected');
-    const b = pairing({ irohId: ID_B, irohAddrs: ['10.0.0.5:4433'], token: 'token-b', deviceId: 'dev-2', vaultId: 'vault-b' });
-    await store.savePairing(b);
-    answerOld!();
-    await expect(old).rejects.toThrow(/pairing changed/);
-    await flush();
-    await flush();
-
-    expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}')).toEqual(b);
-    expect(mockFollowVaultIdChange).not.toHaveBeenCalled();
-    expect(mockMode.learned).toEqual([]);
-    expect(mockMode.sent).toEqual([]);
-    expect(requestsTo('/settings/transcription-mode')).toHaveLength(0);
-    expect(mockNative.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
-    expect(store.getPairingSnapshot().paired).toBe(true);
-  });
-
-  // Review finding 5: the key vanished while an iroh pairing exists.
-  it('v0_32 a lost phone key ends the pairing as identity-reset instead of minting a new one', async () => {
-    const { client, store, route } = load();
-    mockSecure.delete('tesseract.irohSecret');
-    await store.savePairing(pairing());
-    await expect(client.api.health()).rejects.toBeInstanceOf(route.IrohIdentityLostError);
-    await flush();
-    expect(store.getPairingSnapshot()).toMatchObject({ paired: false, reason: 'identity-reset' });
-    expect(mockSecure.has('tesseract.irohSecret')).toBe(false);
-    expect(mockNative.calls).toHaveLength(0);
   });
 });

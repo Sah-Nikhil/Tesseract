@@ -1,15 +1,6 @@
 import type { ProbeResult } from './pairing-payload';
 
-// v0.31.1: how long "the desktop is unreachable" is believed before the next request
-// walks the transports again. Pure, for jest; `api/client.ts` holds the state.
-//
-// A sync run makes one request per pushed item, then tags, Collections and the pull.
-// Offline, each one re-walked Tailscale, the LAN address and a 5 s mDNS scan before
-// failing, so the 2026-09-29 phone spent ~90 s per attempt on "Syncing…" (nine walks,
-// nine identical errors) and the dot read blue for most of the time it was offline.
-// With this, the first request walks, the rest of the run fails at once, and the run
-// ends in about one walk's time with one clear error.
-
+// Reachability belief and shared dial for the pinned desktop key.
 /** Short, so a desktop that comes back is found by the next run (every 60 s) and the
  *  command channel's 15 s reconnect is barely delayed. */
 export const UNREACHABLE_HOLD_MS = 10_000;
@@ -20,16 +11,12 @@ export interface UnreachableMark {
   at: number;
 }
 
-/** v0.32 Stage A: `irohId` is part of it, so a mark made for one desktop key is never
- *  read as the verdict for another (a re-pair to a different desktop, same addresses). */
+/** Address hints can refresh without changing this pairing's reachability identity. */
 export function pairingKey(p: {
-  tsAddr: string | null;
-  lanAddr: string | null;
-  port: number;
+  desktopEndpointId: string;
   vaultId: string;
-  irohId?: string | null;
 }): string {
-  return `${p.tsAddr ?? ''}|${p.lanAddr ?? ''}|${p.port}|${p.vaultId}|${p.irohId ?? ''}`;
+  return `${p.desktopEndpointId}|${p.vaultId}`;
 }
 
 export function stillUnreachable(mark: UnreachableMark | null, key: string, now: number): boolean {
@@ -41,11 +28,9 @@ export function stillUnreachable(mark: UnreachableMark | null, key: string, now:
 // had no timeout at all (React Native's Android HTTP client sets none), so the first one
 // hung until Android gave up on the connect.
 
-/** A walk of every transport found no desktop. The one failure that ends a sync run
- *  early: every later step would fail the same way (`stillUnreachable`), and each would
- *  add the same sentence to Last error. */
+/** A failed dial ends the current sync run without repeated attempts. */
 export class DesktopUnreachableError extends Error {
-  constructor(message = 'desktop unreachable (tried Tailscale, LAN, and mDNS rediscovery)') {
+  constructor(message = 'Couldn’t reach your desktop. Open Tesseract there and try again.') {
     // No `name` of its own: Last error keeps reading "Error: desktop unreachable …".
     super(message);
   }
@@ -128,37 +113,17 @@ export function createRecoveryEdge(): { failed(): void; found(): boolean } {
 
 // v0.31.19: a route check refreshes what the route knows, not just whether it answers.
 
-/** What a cached route knows about the Vault beyond its address. */
+/** Facts retained by an authenticated route check. */
 export interface RouteFacts {
-  /** v0.25 D6: is the desktop reachable over the cleartext local-network fallback?
-   *  `remoteSearch` refuses to compose a query at all while this is true. */
-  lanFallbackEnabled: boolean;
   vaultId: string;
 }
 
-/**
- * The route cache after a `/health` check of the route it already holds: `null` to drop
- * it, the same object when the answer says nothing new, or a copy carrying the probe's
- * facts.
- *
- * v0.31.19: the facts are the whole point of re-probing. `checkCachedRoute` read
- * `probe.result` and threw `lanFallbackEnabled` and `vaultId` away, so a route that
- * keeps working keeps whatever privacy state it was cached with. `Route`'s own promise
- * — that flipping the switch on the desktop "takes effect on the phone's next
- * resolution rather than on a restart" — only holds for a route that got dropped, and a
- * working one never is. Turn the fallback on while the phone is connected and D6's gate
- * went on refusing nothing for the rest of the session: the query left the phone over
- * cleartext and the desktop's 403 arrived after the wire crossing, which is the one
- * thing that gate exists to prevent.
- *
- * Returns `route` itself when both agree, so the caller's `cached === route` identity
- * check still means what it says.
- */
+/** Drop a failed route; otherwise refresh its Vault id if it changed. */
 export function afterRouteCheck<R extends RouteFacts>(
   route: R,
   probe: { result: ProbeResult } & RouteFacts,
 ): R | null {
   if (probe.result !== 'ok') return null;
-  if (route.lanFallbackEnabled === probe.lanFallbackEnabled && route.vaultId === probe.vaultId) return route;
-  return { ...route, lanFallbackEnabled: probe.lanFallbackEnabled, vaultId: probe.vaultId };
+  if (route.vaultId === probe.vaultId) return route;
+  return { ...route, vaultId: probe.vaultId };
 }

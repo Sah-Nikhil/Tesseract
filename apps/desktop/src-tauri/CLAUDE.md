@@ -240,6 +240,51 @@ success while doing nothing. The rules below are the ones that have already caus
 - `layout_box` respects a locked box; `layout_box_core` doesn't and is only for the "Tidy up
   now" menu item. Automatic code must never call `_core`.
 
+## Phone transport (v0.32, ADR-0055)
+
+- `server/iroh_transport.rs` owns the iroh endpoint, `EndpointHooks::after_handshake`,
+  the accept loop, and the hyper HTTP/1.1 adapter. The hook admits paired Device Keys and
+  unknown keys only while a Pairing Code is live. The outer request gate then lets an unknown
+  key reach only `POST /pair` while that code remains live. It rejects other requests without
+  a Vault-id header. `PeerKey` carries the authenticated QUIC peer key into middleware.
+- Auth requires the token hash, the stored `devices.endpoint_id` matching `PeerKey`, and
+  `revoked_at IS NULL`. Migration `0025_device_keys.sql` adds that column and a partial unique
+  index for live keys, and revokes old devices so they re-pair. The connection registry closes
+  a Device's streams on Disconnect; per-Device cancellation stops work already in flight.
+  Handlers and phone-started Sync re-check pairing immediately before each Vault write.
+- `server/identity.rs` keeps the desktop key outside the Vault and `config.json`, under Windows
+  DPAPI or Mac Keychain. Mac compiles but has not been tested on a Mac. A missing key with live
+  Devices waits for re-pair confirmation; an unreadable key stops Phone sync. Reset desktop
+  identity revokes the Devices before minting a new key. `server/firewall.rs` reads and adds
+  the program-scoped, private-network UDP rule used by `installer-hooks.nsh`. The installer
+  path is unverified; test builds add a rule by hand.
+- The iroh endpoint prefers `serverPort` as its UDP port (7414 by default; 7415 for a test
+  desktop) and retries with port 0 when occupied. The QR uses the actual bound port. Tailscale
+  supplies an address hint inside iroh; n0 relays test traffic until v0.32.4. Use
+  `examples/iroh_smoke.rs` through `scripts/api-smoke.ps1` for a running test desktop; it
+  has not yet been run end to end. There is no TCP health listener.
+
+- **Lock order (v0.32):** `server::RevokeGate` → the transport's paired-key set →
+  `AppState::vault` → `AppState::db` → `vault::CONFIG_MUTATION`. Take a lock only while holding
+  nothing to its right. The order is written once, at `RevokeGate` in `server/mod.rs`.
+- **A phone write outside the database** (`config.json`, its mirror and the Vault pointer, or an
+  upload's `.part` file: its folder, the file, every batch of its bytes, the rename and the row)
+  goes through `handlers::write_while_paired`: the gate held shared, the DB lock only for the
+  paired check, no re-check inside, run in `spawn_blocking`. Never hold the DB lock across file
+  I/O on a phone path. The upload writes in `PART_WRITE_BATCH` (1 MiB) batches through
+  `handlers::write_part`, each its own `write_while_paired`, one at a time, never nested.
+- **The generative tail's writers are generic over `sync::TailHost`** (state, config, generative
+  model, embedder), so tests can pass stand-in models. A new tail writer takes `host: &H`, not
+  `&AppHandle`.
+- **Every revoke goes through `pairing::revoke_gated`:** it writes the row, trips the token and
+  closes the connections, then waits for the gate before returning. Call it off the main thread
+  and off the async runtime. A test scans for `revoked_at` writes outside it. Never revoke inside
+  `write_while_paired`, `Requester::write`, a `mutate_config` closure or a reload loader, and
+  never nest `phone_write`.
+- **The firewall Allow** is one elevated `cmd.exe /d /v:off /s /c` that deletes this program's
+  rule and adds the installer's rule (one UAC prompt, shown as Windows Command Processor).
+  `firewall::allow_command` is pure and tested against `installer-hooks.nsh`.
+
 ## Network safety (v0.24.11, ADR-0039)
 
 - **Link previews don't follow redirects automatically** (`Policy::none()`).
@@ -303,9 +348,10 @@ success while doing nothing. The rules below are the ones that have already caus
   total; a per-chunk check lets a 200 MB body through in 64 KB pieces, and a test fails on that.
 - **The temp file is `<id>.<uuid>.part`, never `<id>.part`.** Two uploads of the same attachment
   can overlap and would interleave their bytes into one file, which then renames into place.
-- **`attachment_dest` holds v0.18's path check and runs before anything is read**;
-  `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
-  are the whole write — there is no buffered `put_with_id_core` any more.
+- **`attachment_path` holds v0.18's path check and runs before anything is read** (pure; the
+  upload's first gated write creates the folder); `record_attachment` writes the row and queues
+  the desktop transcript. `attachment_path`, then the gated `.part` writes, then the gated rename
+  and `record_attachment`, in that order, are the whole write — there is no buffered `put_with_id_core` any more.
 
 ## The transcription mode's conflict rule (v0.31.22, ADR-0050 amended)
 

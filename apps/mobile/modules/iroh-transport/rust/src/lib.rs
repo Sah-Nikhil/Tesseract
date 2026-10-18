@@ -1,15 +1,20 @@
-//! v0.32 Stage A (ADR-0055): the phone's iroh transport.
+//! v0.32 (ADR-0055): the phone's iroh transport.
 //!
-//! One iroh endpoint per process, bound lazily by `start`, and an HTTP/1.1 client that
-//! speaks `iroh-http-core`'s wire format (ALPN `iroh-http/2`, one request per QUIC
-//! bidirectional stream) to the paired desktop. The desktop serves its normal axum
-//! router behind the same protocol, so every route and its bearer-token auth are the
-//! ones the TCP path uses.
+//! One iroh endpoint per process, bound lazily by the first call that needs it and
+//! closed after `IDLE_STOP` with nothing running (plan D10), and an HTTP/1.1 client
+//! that sends one request per QUIC bidirectional stream (ALPN `tesseract/1`, hyper's
+//! `http1` client; plan D1, `framing.rs`) to the paired desktop. The desktop serves its
+//! normal axum router behind the same framing.
 //!
-//! **The desktop's key is the address.** Every call dials the `EndpointId` from the
-//! pairing QR. iroh's QUIC/TLS handshake proves the peer holds that key before
-//! `fetch_request` opens a stream, so a different desktop fails at the handshake and
-//! no request bytes (token included) are ever written to it.
+//! **The desktop's key is the address.** Every call dials the pinned `EndpointId` from
+//! the pairing. iroh's QUIC/TLS handshake proves the peer holds that key before a
+//! stream is opened, so a different desktop fails at the handshake (`WrongKey`) and no
+//! request bytes (token included) are ever written to it. A desktop that does not know
+//! this phone's key closes the connection with code `0x7401` (`NotPaired`).
+//!
+//! **The phone's key never reaches JS.** Kotlin unwraps the Device Key from the Android
+//! Keystore (plan D9) and hands the 32 bytes to `configure`; this library keeps them for
+//! the life of the process so it can bind again after an idle stop.
 //!
 //! Bodies never cross the bridge as bytes for files: `upload_from_file` streams from
 //! disk and `download_to_file` streams to disk, 64 KiB at a time, so a 200 MB
@@ -19,16 +24,16 @@
 //! Everything async runs on this library's own Tokio runtime; the UniFFI future the
 //! caller awaits only waits on a `JoinHandle`, and dropping it (a cancelled Kotlin
 //! coroutine) aborts the work. `cancel(request_id)` does the same from JS.
-//!
-//! Stage B replaces the HTTP layer (D1) and moves the key into the Android Keystore;
-//! the exported surface (`request`, `upload_from_file`, `download_to_file`, `cancel`,
-//! `network_change`) is the part meant to survive.
 
+mod errors;
+mod framing;
 mod jni;
+mod probe;
+mod route;
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -36,10 +41,17 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures_util::TryStreamExt;
 use http_body_util::BodyExt;
-use iroh_http_core::{
-    fetch_request, Body, DiscoveryOptions, FetchError, IrohEndpoint, NodeOptions, StackConfig,
-};
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::io::AsyncWriteExt;
+use zeroize::{Zeroize, Zeroizing};
+
+pub use errors::IrohError;
+pub use framing::ALPN;
+pub use route::IrohRoute;
+
+use errors::{from_connect_error, from_established};
+use framing::{build_request, collect_small, empty_body, established_error, text_body, Exchange};
+use route::Window;
 
 uniffi::setup_scaffolding!();
 
@@ -48,7 +60,7 @@ uniffi::setup_scaffolding!();
 const MAX_SMALL_BODY: usize = 64 * 1024 * 1024;
 
 /// A file transfer that moves no bytes for this long is abandoned. The same order as
-/// the native HTTP client's own read/write stall limit on the TCP path.
+/// the native HTTP client's own read/write stall limit on the old TCP path.
 const TRANSFER_STALL: Duration = Duration::from_secs(60);
 
 /// Read size when streaming a file into a request body.
@@ -61,37 +73,15 @@ const CHUNK: usize = 64 * 1024;
 /// (`prune_early_cancels`), so they cannot outlive the next call by more than this.
 const EARLY_CANCEL_TTL: Duration = Duration::from_secs(300);
 
-// ── Types that cross the bridge ─────────────────────────────────────────────────
+/// The endpoint closes after this long with no call running (plan D10). The command
+/// channel's long poll counts as running, so a phone in the foreground keeps it.
+const IDLE_STOP: Duration = Duration::from_secs(5 * 60);
 
-/// Every failure, flattened to its message on the Kotlin side.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-#[uniffi(flat_error)]
-pub enum IrohError {
-    #[error("the iroh endpoint is not running; call start() first")]
-    NotStarted,
-    #[error("invalid input: {0}")]
-    InvalidInput(String),
-    /// No connection to the expected key: the QUIC/TLS handshake failed or never
-    /// completed. Nothing of the request was sent.
-    #[error("handshake failed, no request sent: {0}")]
-    Handshake(String),
-    /// `start` was given a different key from the one the process's endpoint is
-    /// already bound with. Only a process restart can change the identity.
-    #[error("the iroh endpoint is already running as {0}; a different key needs an app restart")]
-    IdentityMismatch(String),
-    #[error("connection failed: {0}")]
-    Connection(String),
-    #[error("timed out")]
-    Timeout,
-    #[error("transfer stalled: no bytes moved for {0} s")]
-    Stalled(u64),
-    #[error("cancelled")]
-    Cancelled,
-    #[error("file error: {0}")]
-    File(String),
-    #[error("internal error: {0}")]
-    Internal(String),
-}
+/// How often the idle check looks. The endpoint stops between `IDLE_STOP` and
+/// `IDLE_STOP + IDLE_CHECK` after the last call ended.
+const IDLE_CHECK: Duration = Duration::from_secs(30);
+
+// ── Types that cross the bridge ─────────────────────────────────────────────────
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct IrohHeader {
@@ -99,51 +89,14 @@ pub struct IrohHeader {
     pub value: String,
 }
 
-/// The desktop to dial: its `EndpointId` (lowercase base32, from the QR's `irohId`)
-/// and address hints (`irohAddrs`: relay URLs and `ip:port` direct addresses).
+/// The desktop to dial: its `EndpointId` (the pairing's `desktopEndpointId`), its home
+/// relay URL if the pairing has one, and direct address hints (`ip:port`; a relay URL
+/// in this list is accepted too).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct IrohPeer {
     pub id: String,
     pub addrs: Vec<String>,
-}
-
-/// How an exchange reached the desktop, for the gate logs (A5, A8).
-///
-/// For `request`, `upload_from_file` and `download_to_file` the kind comes from the
-/// bytes the endpoint moved on direct and relay paths while the exchange ran
-/// (`kind_from_bytes`), not from which paths happened to be open at the end. For
-/// `peer_route` it is still the open-path snapshot, and the byte fields are `None`.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct IrohRoute {
-    /// `direct`, `relay`, `mixed` or `unknown`.
-    pub kind: String,
-    /// For an exchange: the desktop's direct candidates (`ip:port`, joined with `,`) for
-    /// `direct` and `mixed`, or the relay URL for `relay`. The candidates are every direct
-    /// address open at either end of the exchange, not the one socket that carried the
-    /// bytes: the endpoint-wide counters can't tell those apart. For `peer_route`, the
-    /// one open path it reports.
-    pub addr: Option<String>,
-    pub rtt_ms: Option<f64>,
-    /// What the log prints after `via`: `direct candidates [<addrs>]`, `relay <url>`,
-    /// `mixed (direct candidates [<addrs>] N B, relay <url> N B)` or `unknown -`.
-    /// `peer_route` prints `<kind> <addr>`.
-    pub label: String,
-    /// UDP payload bytes, both directions, on direct (IP) paths during the exchange.
-    pub direct_bytes: Option<i64>,
-    /// The same on relay paths.
-    pub relay_bytes: Option<i64>,
-    /// Other exchanges that ran at some point during this one. The byte counters are
-    /// the endpoint's, so when this is not 0 they include those exchanges' bytes too.
-    pub shared: Option<i64>,
-    /// The exchange's number in this process (1, 2, …), also on its `paths:` and
-    /// `candidates:` lines, so lines that interleave in the log can be matched up.
-    /// `None` from `peer_route`.
-    pub seq: Option<i64>,
-    /// Per-transport counters, for transfers of at least `PATHS_LINE_MIN` bytes.
-    pub paths_line: Option<String>,
-    /// What the endpoint knows of the desktop's addresses (and its own), set on the
-    /// first exchange of the process and whenever the route changes.
-    pub candidates_line: Option<String>,
+    pub relay_url: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -157,6 +110,15 @@ pub struct IrohResponse {
     pub bytes: i64,
     pub elapsed_ms: i64,
     pub route: IrohRoute,
+}
+
+/// This phone's identity as the desktop sees it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IrohIdentity {
+    /// The Device Key's `EndpointId`, in iroh's `Display` form.
+    pub endpoint_id: String,
+    /// `short_code(endpoint_id)`, shown on the pairing screen (plan D5).
+    pub short_code: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -175,7 +137,7 @@ pub struct IrohStatus {
     pub direct_addrs: Vec<String>,
 }
 
-// ── Process-wide state ──────────────────────────────────────────────────────────
+// ── Runtime and cancellation ────────────────────────────────────────────────────
 
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -188,10 +150,6 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .expect("failed to build the iroh runtime")
     })
 }
-
-/// iroh recommends one endpoint per application. It lives as long as the process: the
-/// normal UI, the pipeline service and the headless share task share one process.
-static ENDPOINT: tokio::sync::OnceCell<IrohEndpoint> = tokio::sync::OnceCell::const_new();
 
 /// Work that `cancel(request_id)` can stop, and cancels that arrived first.
 #[derive(Default)]
@@ -210,13 +168,9 @@ static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
 static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
 
 /// Request ids, unique for the life of the process. JS asks for one per call
-/// (`next_request_id`) instead of counting itself: the JS runtime can reload (an OTA
-/// update, a dev reload) while this library, its endpoint and its running calls stay.
+/// (`next_request_id`) instead of counting itself: the JS runtime can reload (a dev
+/// reload) while this library, its endpoint and its running calls stay.
 static NEXT_REQUEST_ID: AtomicI64 = AtomicI64::new(1);
-
-fn endpoint() -> Result<IrohEndpoint, IrohError> {
-    ENDPOINT.get().cloned().ok_or(IrohError::NotStarted)
-}
 
 fn lock_registry() -> std::sync::MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
@@ -344,49 +298,283 @@ fn millis_since(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
 
-// ── Keys and addresses ──────────────────────────────────────────────────────────
+// ── The Device Key ──────────────────────────────────────────────────────────────
 
-/// A new 32-byte Ed25519 secret, hex-encoded. The phone calls this once and keeps the
-/// result (Stage A: expo-secure-store; Stage B: wrapped by an Android Keystore key).
+/// What `configure` stored: the Device Key's secret and the DNS servers to bind with.
+struct Config {
+    key: Zeroizing<[u8; 32]>,
+    dns_nameservers: Vec<String>,
+}
+
+static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+
+fn lock_config() -> std::sync::MutexGuard<'static, Option<Config>> {
+    CONFIG.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The short code both screens show for a key (plan D5, contract "Short code"): the
+/// first 8 characters of the `EndpointId`'s `Display` string, ASCII-uppercased. The
+/// desktop computes the same for its own key and for each phone's.
+pub fn short_code(id: &iroh::PublicKey) -> String {
+    id.to_string().chars().take(8).collect::<String>().to_ascii_uppercase()
+}
+
+fn identity_of(key: &[u8; 32]) -> IrohIdentity {
+    let id = iroh::SecretKey::from_bytes(key).public();
+    IrohIdentity { endpoint_id: id.to_string(), short_code: short_code(&id) }
+}
+
+/// Hand this library the Device Key (32 secret bytes, unwrapped from the Keystore by
+/// Kotlin) and the DNS servers to use; returns the key's public identity. Nothing is
+/// bound here: the first call that needs the network binds the endpoint.
+///
+/// Called again with the same key it only replaces the DNS servers (used from the next
+/// bind on). A different key while one is configured is refused: the endpoint, and the
+/// desktop's record of this phone, are tied to the first one.
 #[uniffi::export]
-pub fn generate_secret_key_hex() -> Result<String, IrohError> {
-    let key = iroh_http_core::generate_secret_key()
-        .map_err(|e| IrohError::Internal(format!("key generation: {e}")))?;
-    Ok(key.iter().map(|b| format!("{b:02x}")).collect())
+pub fn configure(secret_key: Vec<u8>, dns_nameservers: Vec<String>) -> Result<IrohIdentity, IrohError> {
+    let mut secret_key = secret_key;
+    let key: Result<[u8; 32], _> = secret_key.as_slice().try_into();
+    secret_key.zeroize();
+    let key = Zeroizing::new(
+        key.map_err(|_| IrohError::InvalidInput("the device key must be 32 bytes".into()))?,
+    );
+    let mut config = lock_config();
+    if let Some(current) = config.as_mut() {
+        if *current.key != *key {
+            return Err(IrohError::InvalidInput(
+                "a different device key is already configured in this process".into(),
+            ));
+        }
+        current.dns_nameservers = dns_nameservers;
+        return Ok(identity_of(&current.key));
+    }
+    let identity = identity_of(&key);
+    *config = Some(Config { key, dns_nameservers });
+    Ok(identity)
 }
 
-fn parse_secret_key(hex: &str) -> Result<[u8; 32], IrohError> {
-    let hex = hex.trim();
-    if hex.len() != 64 || !hex.is_ascii() {
-        return Err(IrohError::InvalidInput(
-            "the secret key must be 64 hex characters".into(),
-        ));
-    }
-    let mut key = [0u8; 32];
-    for (i, byte) in key.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| IrohError::InvalidInput("the secret key is not hex".into()))?;
-    }
-    Ok(key)
+fn configured_identity() -> Option<String> {
+    lock_config().as_ref().map(|c| identity_of(&c.key).endpoint_id)
 }
 
-/// The desktop as iroh dials it, plus its id in canonical form for logs and stats.
+/// DNS servers from `configure` (UDP, port 53). Anything that is not a plain IP is
+/// skipped, and so is a link-local IPv6 address (it needs an interface scope, which a
+/// plain IP parse drops). None left means the system resolver.
+fn nameservers(list: &[String]) -> Vec<IpAddr> {
+    list.iter()
+        .filter_map(|s| {
+            let ip: IpAddr = s.trim().parse().ok()?;
+            if let IpAddr::V6(v6) = ip {
+                if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                    return None;
+                }
+            }
+            Some(ip)
+        })
+        .collect()
+}
+
+// ── The process's endpoint ──────────────────────────────────────────────────────
+
+/// A bound endpoint and the QUIC connections it holds to desktops (one per key; the
+/// phone talks to one). Requests share the connection, one stream each.
+struct Live {
+    ep: iroh::Endpoint,
+    conns: tokio::sync::Mutex<HashMap<iroh::PublicKey, Connection>>,
+    serial: u64,
+}
+
+static NEXT_LIVE: AtomicU64 = AtomicU64::new(1);
+
+impl Live {
+    fn new(ep: iroh::Endpoint) -> Self {
+        Live {
+            ep,
+            conns: tokio::sync::Mutex::new(HashMap::new()),
+            serial: NEXT_LIVE.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+/// The endpoint shared by everything in the process (the UI, the pipeline service and
+/// the headless share task), and how many calls are using it.
+#[derive(Default)]
+struct Slot {
+    live: Option<Arc<Live>>,
+    active: usize,
+    /// When `active` last dropped to 0; `None` while something runs.
+    idle_since: Option<Instant>,
+}
+
+static SLOT: LazyLock<Mutex<Slot>> = LazyLock::new(Default::default);
+
+/// Only one bind at a time: two first calls at once share the endpoint the first binds.
+static BIND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn lock_slot(slot: &'static Mutex<Slot>) -> std::sync::MutexGuard<'static, Slot> {
+    slot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One call's hold on the endpoint. While any lease exists the idle stop waits.
+struct Lease {
+    live: Arc<Live>,
+    slot: &'static Mutex<Slot>,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut slot = lock_slot(self.slot);
+        slot.active = slot.active.saturating_sub(1);
+        if slot.active == 0 {
+            slot.idle_since = Some(Instant::now());
+        }
+    }
+}
+
+/// A lease on the running endpoint, if there is one that is not closed.
+fn try_lease(slot_ref: &'static Mutex<Slot>) -> Option<Lease> {
+    let mut slot = lock_slot(slot_ref);
+    let live = slot.live.clone()?;
+    if live.ep.is_closed() {
+        slot.live = None;
+        return None;
+    }
+    slot.active += 1;
+    slot.idle_since = None;
+    Some(Lease { live, slot: slot_ref })
+}
+
+/// Put a freshly bound endpoint in the slot and lease it.
+fn install(slot_ref: &'static Mutex<Slot>, live: Arc<Live>) -> Lease {
+    let mut slot = lock_slot(slot_ref);
+    slot.live = Some(live.clone());
+    slot.active += 1;
+    slot.idle_since = None;
+    Lease { live, slot: slot_ref }
+}
+
+/// Whether an endpoint with `active` calls, idle since `idle_since`, has been idle for
+/// at least `limit` at `now`.
+fn idle_expired(active: usize, idle_since: Option<Instant>, now: Instant, limit: Duration) -> bool {
+    active == 0 && idle_since.is_some_and(|since| now.saturating_duration_since(since) >= limit)
+}
+
+/// Take endpoint `serial` out of the slot if it has been idle long enough. Under the
+/// slot lock, so a call cannot lease it between the check and the take.
+fn take_if_idle(slot_ref: &'static Mutex<Slot>, serial: u64, now: Instant, limit: Duration) -> Option<Arc<Live>> {
+    let mut slot = lock_slot(slot_ref);
+    if slot.live.as_ref().is_some_and(|l| l.serial == serial)
+        && idle_expired(slot.active, slot.idle_since, now, limit)
+    {
+        slot.live.take()
+    } else {
+        None
+    }
+}
+
+/// Close endpoint `serial` once it has been idle for `IDLE_STOP`. Ends when it does, or
+/// when the slot holds another endpoint (an explicit `stop`, then a new bind).
+async fn idle_watch(serial: u64) {
+    let mut tick = tokio::time::interval(IDLE_CHECK);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        if !lock_slot(&SLOT).live.as_ref().is_some_and(|l| l.serial == serial) {
+            return;
+        }
+        if let Some(live) = take_if_idle(&SLOT, serial, Instant::now(), IDLE_STOP) {
+            live.ep.close().await;
+            return;
+        }
+    }
+}
+
+/// The running endpoint, leased, binding it first if needed. Returns how long the bind
+/// took when this call did it. Runs on the library's runtime.
+async fn lease() -> Result<(Lease, Option<i64>), IrohError> {
+    if let Some(lease) = try_lease(&SLOT) {
+        return Ok((lease, None));
+    }
+    let _bind = BIND.lock().await;
+    if let Some(lease) = try_lease(&SLOT) {
+        return Ok((lease, None));
+    }
+    let (key, dns) = {
+        let config = lock_config();
+        let config = config.as_ref().ok_or(IrohError::NotStarted)?;
+        (config.key.clone(), config.dns_nameservers.clone())
+    };
+    let started = Instant::now();
+    let ep = bind_endpoint(&key, &dns).await?;
+    let live = Arc::new(Live::new(ep));
+    let serial = live.serial;
+    let lease = install(&SLOT, live);
+    tokio::spawn(idle_watch(serial));
+    Ok((lease, Some(millis_since(started))))
+}
+
+/// The running endpoint without leasing it (status, network changes, logs).
+fn current_live() -> Option<Arc<Live>> {
+    lock_slot(&SLOT).live.clone().filter(|l| !l.ep.is_closed())
+}
+
+/// Bind the endpoint: n0's relays, address lookup over n0's DNS, the system resolver
+/// unless DNS servers were configured, and no incoming ALPNs (the phone only dials).
+/// Unlike gate A, the phone publishes nothing to n0's DNS: nobody ever dials the phone,
+/// so posting its address would only tell n0 its IP (decided 2026-10-18).
+async fn bind_endpoint(key: &[u8; 32], dns: &[String]) -> Result<iroh::Endpoint, IrohError> {
+    let transport = iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(128u32.into())
+        // Android kernels can advertise UDP segmentation offload and then reject the
+        // batched sends; Stage A ran with it off there.
+        .enable_segmentation_offload(!cfg!(target_os = "android"))
+        .build();
+    let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Default)
+        .address_lookup(iroh::address_lookup::DnsAddressLookup::n0_dns())
+        .secret_key(iroh::SecretKey::from_bytes(key))
+        .transport_config(transport);
+    let servers = nameservers(dns);
+    if !servers.is_empty() {
+        let mut resolver = iroh::dns::DnsResolver::builder();
+        for server in servers {
+            resolver = resolver.add_nameserver_config(iroh::dns::NameserverConfig::udp(server));
+        }
+        builder = builder.dns_resolver(resolver.build());
+    }
+    builder
+        .bind()
+        .await
+        .map_err(|e| IrohError::Connection(format!("bind: {e}")))
+}
+
+// ── The desktop and the connection to it ────────────────────────────────────────
+
+/// The desktop as iroh dials it, plus its id as text for logs and the Host header.
 struct Target {
     id: String,
     addr: iroh::EndpointAddr,
+    /// Every address hint the pairing gave, for the logs.
+    hints: Vec<String>,
 }
 
 fn target(peer: &IrohPeer) -> Result<Target, IrohError> {
-    let parsed = iroh_http_core::parse_node_addr(peer.id.trim())
+    let id: iroh::PublicKey = peer
+        .id
+        .trim()
+        .parse()
         .map_err(|e| IrohError::InvalidInput(format!("desktop id {:?}: {e}", peer.id)))?;
-    Ok(Target {
-        id: iroh_http_core::base32_encode(parsed.node_id.as_bytes()),
-        addr: endpoint_addr(parsed.node_id, &peer.addrs),
-    })
+    let mut hints = peer.addrs.clone();
+    if let Some(url) = peer.relay_url.as_deref().filter(|u| !u.trim().is_empty()) {
+        hints.push(url.to_string());
+    }
+    Ok(Target { id: id.to_string(), addr: endpoint_addr(id, &hints), hints })
 }
 
-/// `id` plus every address hint that parses. A hint that doesn't is skipped rather than
-/// failing the dial: the key is what matters, and discovery can still find the desktop.
+/// `id` plus every address hint that parses: relay URLs (`scheme://…`) and `ip:port`
+/// direct addresses. A hint that doesn't parse is skipped rather than failing the dial:
+/// the key is what matters, and address lookup can still find the desktop.
 fn endpoint_addr(id: iroh::PublicKey, hints: &[String]) -> iroh::EndpointAddr {
     let mut addr = iroh::EndpointAddr::new(id);
     for hint in hints {
@@ -404,467 +592,61 @@ fn endpoint_addr(id: iroh::PublicKey, hints: &[String]) -> iroh::EndpointAddr {
     addr
 }
 
-// ── HTTP over iroh ──────────────────────────────────────────────────────────────
-
-fn build_request(
-    target: &Target,
-    method: &str,
-    path: &str,
-    headers: &[IrohHeader],
-    body: Body,
-) -> Result<http::Request<Body>, IrohError> {
-    if !path.starts_with('/') {
-        return Err(IrohError::InvalidInput(format!(
-            "path must start with '/': {path:?}"
-        )));
+/// The open connection to the desktop, dialling one if there is none. `true` when it
+/// was already open. One dial at a time: calls that arrive during a dial wait for it
+/// and share the result.
+async fn connection(live: &Live, target: &Target) -> Result<(Connection, bool), IrohError> {
+    let mut conns = live.conns.lock().await;
+    if let Some(conn) = conns.get(&target.addr.id) {
+        if conn.close_reason().is_none() {
+            return Ok((conn.clone(), true));
+        }
     }
-    let method = http::Method::from_bytes(method.as_bytes())
-        .map_err(|_| IrohError::InvalidInput(format!("invalid method {method:?}")))?;
-    let mut builder = http::Request::builder()
-        .method(method)
-        .uri(path)
-        .header(http::header::HOST, target.id.as_str());
-    for h in headers {
-        builder = builder.header(h.name.as_str(), h.value.as_str());
-    }
-    builder
-        .body(body)
-        .map_err(|e| IrohError::InvalidInput(format!("request: {e}")))
-}
-
-async fn send(
-    ep: &IrohEndpoint,
-    addr: &iroh::EndpointAddr,
-    req: http::Request<Body>,
-) -> Result<http::Response<Body>, IrohError> {
-    // No response decompression: the desktop serves no compression, and the request
-    // carries no Accept-Encoding, so the layer would only add work.
-    let cfg = StackConfig::default().with_decompression(false);
-    fetch_request(ep, addr, req, &cfg)
+    conns.remove(&target.addr.id);
+    let conn = live
+        .ep
+        .connect(target.addr.clone(), ALPN)
         .await
-        .map_err(map_fetch_error)
+        .map_err(|e| from_connect_error(&e))?;
+    conns.insert(target.addr.id, conn.clone());
+    Ok((conn, false))
 }
 
-/// noq's wording for a QUIC close carrying a TLS alert (`TransportErrorCode`'s
-/// `Display` for codes 0x100..0x200). `fetch_request` only hands back the dial error as
-/// text, so this is the one way to tell a refused identity from a network failure here.
-const TLS_FAILURE_TEXT: &str = "the cryptographic handshake failed";
+/// Drop `conn` from the cache if it is still the one there.
+async fn forget(live: &Live, id: iroh::PublicKey, conn: &Connection) {
+    let mut conns = live.conns.lock().await;
+    if conns.get(&id).is_some_and(|c| c.stable_id() == conn.stable_id()) {
+        conns.remove(&id);
+    }
+}
 
-fn map_fetch_error(e: FetchError) -> IrohError {
-    match e {
-        // `fetch_request` names a failed dial `connect: …`. No stream (so no request)
-        // exists yet whatever the cause, but only a TLS alert means the key was refused;
-        // an unreachable relay or address fails here too and is a network failure.
-        FetchError::ConnectionFailed { detail, .. } if detail.starts_with("connect:") => {
-            if detail.contains(TLS_FAILURE_TEXT) {
-                IrohError::Handshake(detail)
-            } else if detail.contains("timed out") {
-                IrohError::Timeout
-            } else {
-                IrohError::Connection(format!("no connection, no request sent: {detail}"))
-            }
+/// A fresh stream to the desktop. A kept connection that can't open one (the desktop
+/// restarted, the network moved) is dialled again once; nothing has been sent yet, so
+/// the retry can't repeat a request.
+async fn open_stream(live: &Live, target: &Target) -> Result<(Connection, SendStream, RecvStream), IrohError> {
+    let (conn, reused) = connection(live, target).await?;
+    match conn.open_bi().await {
+        Ok((send, recv)) => Ok((conn, send, recv)),
+        Err(e) if reused => {
+            forget(live, target.addr.id, &conn).await;
+            let (conn, _) = connection(live, target).await?;
+            let (send, recv) = conn
+                .open_bi()
+                .await
+                .map_err(|e| from_established(Some(&e), "opening a stream".into()))?;
+            let _ = e;
+            Ok((conn, send, recv))
         }
-        FetchError::Timeout => IrohError::Timeout,
-        FetchError::Cancelled => IrohError::Cancelled,
-        other => IrohError::Connection(other.to_string()),
+        Err(e) => Err(from_established(Some(&e), "opening a stream".into())),
     }
 }
 
-async fn collect_small(body: Body) -> Result<Bytes, IrohError> {
-    http_body_util::Limited::new(body, MAX_SMALL_BODY)
-        .collect()
-        .await
-        .map(|c| c.to_bytes())
-        .map_err(|e| IrohError::Connection(format!("reading the response: {e}")))
+async fn exchange(live: &Live, target: &Target, req: http::Request<framing::RequestBody>) -> Result<Exchange, IrohError> {
+    let (conn, send, recv) = open_stream(live, target).await?;
+    framing::send(conn, send, recv, req).await
 }
 
-/// The open-path snapshot for `peer_route`: which of the desktop's paths iroh has open
-/// right now. An open relay path wins over an open direct one (`peer_stats` reports it
-/// that way), so this says nothing about where an exchange's bytes went, and it must not
-/// decide whether a direct path exists: gate A3 picks its socket with `probe_socket_for`.
-/// Exchanges are labelled from their bytes instead (`Window`).
-async fn route_to(ep: &IrohEndpoint, peer_id: &str) -> IrohRoute {
-    let (kind, addr, rtt_ms) = match ep.peer_stats(peer_id).await {
-        None => ("unknown", None, None),
-        Some(stats) if stats.relay => ("relay", stats.relay_url, stats.rtt_ms),
-        Some(stats) => {
-            let direct = stats.paths.iter().find(|p| p.active && !p.relay);
-            let kind = if direct.is_some() { "direct" } else { "unknown" };
-            (kind, direct.map(|p| p.addr.clone()), stats.rtt_ms)
-        }
-    };
-    IrohRoute {
-        kind: kind.into(),
-        label: format!("{kind} {}", addr.as_deref().unwrap_or("-")),
-        addr,
-        rtt_ms,
-        direct_bytes: None,
-        relay_bytes: None,
-        shared: None,
-        seq: None,
-        paths_line: None,
-        candidates_line: None,
-    }
-}
-
-// ── Which path carried an exchange's bytes ──────────────────────────────────────
-//
-// iroh-http-core keeps its pooled QUIC connection private, so the per-connection
-// `Connection::paths()` stats can't be read from here. iroh's endpoint-wide socket
-// metrics can: UDP payload bytes sent and received over IPv4, IPv6 and the relay
-// (`iroh::metrics::EndpointMetrics::socket`, on by iroh's default `metrics` feature).
-// The phone's endpoint talks to one desktop, so a before/after difference is that
-// desktop's traffic, plus whatever else the endpoint sent meanwhile: other exchanges
-// (counted in `shared`), relay address checks and hole-punching probes. A large
-// transfer drowns that out; a tiny request may not.
-
-/// A transfer at least this large also logs its per-transport counters (`paths:`).
-const PATHS_LINE_MIN: u64 = 1_000_000;
-
-/// The share of an exchange's bytes one kind of path must carry to name it alone.
-const SOLE_PATH_PERCENT: u128 = 95;
-
-/// iroh's endpoint-wide UDP payload byte counters.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Counters {
-    ipv4_rx: u64,
-    ipv4_tx: u64,
-    ipv6_rx: u64,
-    ipv6_tx: u64,
-    relay_rx: u64,
-    relay_tx: u64,
-}
-
-impl Counters {
-    fn read(ep: &iroh::Endpoint) -> Self {
-        let s = &ep.metrics().socket;
-        Self {
-            ipv4_rx: s.recv_data_ipv4.get(),
-            ipv4_tx: s.send_ipv4.get(),
-            ipv6_rx: s.recv_data_ipv6.get(),
-            ipv6_tx: s.send_ipv6.get(),
-            relay_rx: s.recv_data_relay.get(),
-            relay_tx: s.send_relay.get(),
-        }
-    }
-
-    /// What moved between `before` and `self`.
-    fn since(self, before: Counters) -> Counters {
-        Counters {
-            ipv4_rx: self.ipv4_rx.saturating_sub(before.ipv4_rx),
-            ipv4_tx: self.ipv4_tx.saturating_sub(before.ipv4_tx),
-            ipv6_rx: self.ipv6_rx.saturating_sub(before.ipv6_rx),
-            ipv6_tx: self.ipv6_tx.saturating_sub(before.ipv6_tx),
-            relay_rx: self.relay_rx.saturating_sub(before.relay_rx),
-            relay_tx: self.relay_tx.saturating_sub(before.relay_tx),
-        }
-    }
-
-    fn direct(&self) -> u64 {
-        self.ipv4_rx
-            .saturating_add(self.ipv4_tx)
-            .saturating_add(self.ipv6_rx)
-            .saturating_add(self.ipv6_tx)
-    }
-
-    fn relay(&self) -> u64 {
-        self.relay_rx.saturating_add(self.relay_tx)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum PathKind {
-    Direct,
-    Relay,
-    Mixed,
-    /// No bytes moved at all.
-    Unknown,
-}
-
-impl PathKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            PathKind::Direct => "direct",
-            PathKind::Relay => "relay",
-            PathKind::Mixed => "mixed",
-            PathKind::Unknown => "unknown",
-        }
-    }
-}
-
-/// `direct` when at least 95% of the bytes went over direct paths, `relay` when at
-/// least 95% went through the relay, `mixed` otherwise, `unknown` when nothing moved.
-fn kind_from_bytes(direct: u64, relay: u64) -> PathKind {
-    let (direct, relay) = (u128::from(direct), u128::from(relay));
-    let total = direct + relay;
-    if total == 0 {
-        PathKind::Unknown
-    } else if direct * 100 >= total * SOLE_PATH_PERCENT {
-        PathKind::Direct
-    } else if relay * 100 >= total * SOLE_PATH_PERCENT {
-        PathKind::Relay
-    } else {
-        PathKind::Mixed
-    }
-}
-
-/// The text after `via` in the exchange log line. `candidates` is the desktop's direct
-/// candidate list (`direct_candidates`, possibly empty); `relay_url` is `-` when unknown.
-/// The direct side is a candidate list on purpose: the counters say how many bytes went
-/// over direct paths, not which of the open addresses carried them.
-fn route_label(kind: PathKind, candidates: &str, relay_url: &str, direct: u64, relay: u64) -> String {
-    match kind {
-        PathKind::Direct => format!("direct candidates [{candidates}]"),
-        PathKind::Relay => format!("relay {relay_url}"),
-        PathKind::Mixed => {
-            format!("mixed (direct candidates [{candidates}] {direct} B, relay {relay_url} {relay} B)")
-        }
-        PathKind::Unknown => "unknown -".into(),
-    }
-}
-
-/// What the endpoint knows about the desktop's addresses at one moment.
-#[derive(Debug, Clone, Default)]
-struct RemoteView {
-    /// Every known address with `open` or `inactive` (iroh's `TransportAddrUsage`).
-    all: Vec<(String, bool)>,
-    open_ip: Vec<SocketAddr>,
-    open_relay: Vec<String>,
-}
-
-async fn remote_view(ep: &iroh::Endpoint, id: iroh::PublicKey) -> RemoteView {
-    let mut view = RemoteView::default();
-    let Some(info) = ep.remote_info(id).await else {
-        return view;
-    };
-    for a in info.addrs() {
-        let open = matches!(a.usage(), iroh::endpoint::TransportAddrUsage::Active);
-        let text = match a.addr() {
-            iroh::TransportAddr::Ip(sock) => {
-                if open {
-                    view.open_ip.push(*sock);
-                }
-                sock.to_string()
-            }
-            iroh::TransportAddr::Relay(url) => {
-                if open {
-                    view.open_relay.push(url.to_string());
-                }
-                url.to_string()
-            }
-            other => format!("{other:?}"),
-        };
-        view.all.push((text, open));
-    }
-    view
-}
-
-/// The desktop's direct candidates for an exchange: every direct address open at either
-/// end of it, keeping only the IP family that carried bytes when just one did. Joined
-/// with `,` (no spaces, so the list stays one token); empty when there are none. Which
-/// of them carried the bytes is unknown (see `route_label`).
-fn direct_candidates(before: &RemoteView, after: &RemoteView, moved: &Counters) -> String {
-    let v4 = moved.ipv4_rx + moved.ipv4_tx > 0;
-    let v6 = moved.ipv6_rx + moved.ipv6_tx > 0;
-    let mut addrs: Vec<SocketAddr> = Vec::new();
-    for a in after.open_ip.iter().chain(&before.open_ip) {
-        if !addrs.contains(a) {
-            addrs.push(*a);
-        }
-    }
-    if v4 != v6 {
-        let family: Vec<SocketAddr> = addrs.iter().copied().filter(|a| a.is_ipv4() == v4).collect();
-        if !family.is_empty() {
-            addrs = family;
-        }
-    }
-    addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(",")
-}
-
-fn relay_url_text(before: &RemoteView, after: &RemoteView) -> String {
-    after
-        .open_relay
-        .first()
-        .or(before.open_relay.first())
-        .cloned()
-        .unwrap_or_else(|| "-".into())
-}
-
-/// Which exchanges are running and how many others each has overlapped, for `shared`.
-/// One lock covers both, so two exchanges starting at once each count the other exactly
-/// once (separate atomics for "running" and "started" could miss or double-count it).
-#[derive(Debug, Default)]
-struct Overlaps {
-    /// The last sequence number handed out; the first exchange is 1.
-    last_seq: u64,
-    /// Running exchanges by sequence number, with how many others overlapped each so far.
-    running: HashMap<u64, u64>,
-}
-
-impl Overlaps {
-    /// Start an exchange: it overlaps every one running now, and each of those overlaps
-    /// it. Returns its sequence number.
-    fn enter(&mut self) -> u64 {
-        self.last_seq += 1;
-        let others = self.running.len() as u64;
-        for count in self.running.values_mut() {
-            *count += 1;
-        }
-        self.running.insert(self.last_seq, others);
-        self.last_seq
-    }
-
-    /// End an exchange. Returns how many others overlapped it at any point: those
-    /// running when it started plus those that started before it ended, each once.
-    fn leave(&mut self, seq: u64) -> u64 {
-        self.running.remove(&seq).unwrap_or(0)
-    }
-}
-
-static OVERLAPS: LazyLock<Mutex<Overlaps>> = LazyLock::new(Default::default);
-
-fn lock_overlaps() -> std::sync::MutexGuard<'static, Overlaps> {
-    OVERLAPS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The route key (`kind addr`, no byte counts) the last exchange reported, so the
-/// desktop's candidate addresses are logged once per process and on each change.
-static LAST_ROUTE: Mutex<Option<String>> = Mutex::new(None);
-
-/// An exchange's place in `OVERLAPS` until it ends, however it ends: `close` takes the
-/// count, and dropping it unclosed (an error, a cancel, a panic) still takes it out.
-struct OverlapSlot {
-    seq: u64,
-    open: bool,
-}
-
-impl OverlapSlot {
-    fn enter() -> Self {
-        OverlapSlot { seq: lock_overlaps().enter(), open: true }
-    }
-
-    /// How many other exchanges overlapped this one. Only the first call counts.
-    fn close(&mut self) -> u64 {
-        if !std::mem::replace(&mut self.open, false) {
-            return 0;
-        }
-        lock_overlaps().leave(self.seq)
-    }
-}
-
-impl Drop for OverlapSlot {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-/// The measurement around one exchange: counters and the desktop's paths when it
-/// started, compared with the same when it ends (`close`).
-struct Window {
-    slot: OverlapSlot,
-    counters: Counters,
-    remote: RemoteView,
-}
-
-impl Window {
-    async fn open(ep: &IrohEndpoint, id: iroh::PublicKey) -> Self {
-        Window {
-            slot: OverlapSlot::enter(),
-            counters: Counters::read(ep.raw()),
-            remote: remote_view(ep.raw(), id).await,
-        }
-    }
-
-    /// The route from the bytes moved since `open`, with its log lines.
-    async fn close(mut self, ep: &IrohEndpoint, target: &Target, hints: &[String]) -> IrohRoute {
-        let moved = Counters::read(ep.raw()).since(self.counters);
-        let shared = self.slot.close();
-        let seq = self.slot.seq;
-        let after = remote_view(ep.raw(), target.addr.id).await;
-
-        let (direct, relay) = (moved.direct(), moved.relay());
-        let kind = kind_from_bytes(direct, relay);
-        let candidates = direct_candidates(&self.remote, &after, &moved);
-        let relay_url = relay_url_text(&self.remote, &after);
-        let label = route_label(kind, &candidates, &relay_url, direct, relay);
-        let addr = match kind {
-            PathKind::Direct | PathKind::Mixed => Some(candidates),
-            PathKind::Relay => Some(relay_url),
-            PathKind::Unknown => None,
-        };
-        let peer = target.id.get(..10).unwrap_or(&target.id);
-
-        let paths_line = (direct.saturating_add(relay) >= PATHS_LINE_MIN)
-            .then(|| paths_line(seq, peer, &moved, &after, shared));
-
-        let key = format!("{} {}", kind.as_str(), addr.as_deref().unwrap_or("-"));
-        let changed = {
-            let mut last = LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = last.as_deref() != Some(key.as_str());
-            *last = Some(key);
-            changed
-        };
-        let candidates_line = changed.then(|| candidates_line(ep, seq, peer, &label, &after, hints));
-
-        let rtt_ms = match ep.peer_stats(&target.id).await {
-            Some(stats) => stats.rtt_ms,
-            None => None,
-        };
-        IrohRoute {
-            kind: kind.as_str().into(),
-            addr,
-            rtt_ms,
-            label,
-            direct_bytes: Some(i64::try_from(direct).unwrap_or(i64::MAX)),
-            relay_bytes: Some(i64::try_from(relay).unwrap_or(i64::MAX)),
-            shared: Some(i64::try_from(shared).unwrap_or(i64::MAX)),
-            seq: Some(i64::try_from(seq).unwrap_or(i64::MAX)),
-            paths_line,
-            candidates_line,
-        }
-    }
-}
-
-/// `#<seq> <id10>… ipv4 rx=<B> tx=<B> ipv6 rx=<B> tx=<B> relay rx=<B> tx=<B> open [..] shared=<n> …`
-fn paths_line(seq: u64, peer: &str, moved: &Counters, after: &RemoteView, shared: u64) -> String {
-    let open: Vec<&str> = after.all.iter().filter(|(_, open)| *open).map(|(a, _)| a.as_str()).collect();
-    format!(
-        "#{seq} {peer}… ipv4 rx={} tx={} ipv6 rx={} tx={} relay rx={} tx={} open [{}] shared={shared} (endpoint-wide counters)",
-        moved.ipv4_rx,
-        moved.ipv4_tx,
-        moved.ipv6_rx,
-        moved.ipv6_tx,
-        moved.relay_rx,
-        moved.relay_tx,
-        open.join(", ")
-    )
-}
-
-/// `#<seq> <id10>… route <label> desktop [<addr> open|inactive, …] hints [..] phone [..] relay <url>`:
-/// what iroh holds for the desktop now, the pairing's stored hints, and this endpoint's
-/// own direct addresses and home relay.
-fn candidates_line(
-    ep: &IrohEndpoint,
-    seq: u64,
-    peer: &str,
-    label: &str,
-    after: &RemoteView,
-    hints: &[String],
-) -> String {
-    let desktop: Vec<String> = after
-        .all
-        .iter()
-        .map(|(a, open)| format!("{a} {}", if *open { "open" } else { "inactive" }))
-        .collect();
-    let phone: Vec<String> = ep.direct_socket_addrs().iter().map(|a| a.to_string()).collect();
-    format!(
-        "#{seq} {peer}… route {label} desktop [{}] hints [{}] phone [{}] relay {}",
-        desktop.join(", "),
-        hints.join(", "),
-        phone.join(", "),
-        ep.home_relay().unwrap_or_else(|| "-".into())
-    )
-}
+// ── The three kinds of call ─────────────────────────────────────────────────────
 
 fn finish(
     parts: http::response::Parts,
@@ -895,60 +677,125 @@ fn file_error(path: &str) -> impl Fn(std::io::Error) -> IrohError + '_ {
     move |e| IrohError::File(format!("{path}: {e}"))
 }
 
+fn header_pairs(headers: Vec<IrohHeader>) -> Vec<(String, String)> {
+    headers.into_iter().map(|h| (h.name, h.value)).collect()
+}
+
+async fn run_request(
+    live: &Live,
+    target: &Target,
+    req: http::Request<framing::RequestBody>,
+) -> Result<IrohResponse, IrohError> {
+    let started = Instant::now();
+    let window = Window::open(&live.ep, target.addr.id).await;
+    let Exchange { parts, body, conn, driver: _driver } = exchange(live, target, req).await?;
+    let bytes = collect_small(&conn, body, MAX_SMALL_BODY).await?;
+    let len = bytes.len() as i64;
+    let elapsed = millis_since(started);
+    let route = window.close(&live.ep, target.addr.id, &target.id, &target.hints, Some(&conn)).await;
+    Ok(finish(parts, bytes, len, elapsed, route))
+}
+
+async fn run_upload(
+    live: &Live,
+    target: &Target,
+    method: &str,
+    path: &str,
+    headers: Vec<(String, String)>,
+    file_path: &str,
+) -> Result<IrohResponse, IrohError> {
+    let started = Instant::now();
+    let window = Window::open(&live.ep, target.addr.id).await;
+    let file = tokio::fs::File::open(file_path).await.map_err(file_error(file_path))?;
+    let len = file.metadata().await.map_err(file_error(file_path))?.len();
+
+    let progress = Arc::new(AtomicI64::new(0));
+    let on_chunk = progress.clone();
+    let stream = tokio_util::io::ReaderStream::with_capacity(file, CHUNK)
+        .inspect_ok(move |_| on_chunk.store(millis_since(started), Ordering::Relaxed))
+        .map_ok(http_body::Frame::data);
+    let body = http_body_util::StreamBody::new(stream).boxed_unsync();
+
+    let mut headers = headers;
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+        headers.push(("content-length".into(), len.to_string()));
+    }
+    let req = build_request(&target.id, method, path, &headers, body)?;
+
+    let sent = async {
+        let Exchange { parts, body, conn, driver: _driver } = exchange(live, target, req).await?;
+        let answer = collect_small(&conn, body, MAX_SMALL_BODY).await?;
+        Ok((parts, answer, conn))
+    };
+    let (parts, answer, conn) = stall_guard(sent, progress, started).await?;
+    let elapsed = millis_since(started);
+    let route = window.close(&live.ep, target.addr.id, &target.id, &target.hints, Some(&conn)).await;
+    Ok(finish(parts, answer, len as i64, elapsed, route))
+}
+
+async fn run_download(
+    live: &Live,
+    target: &Target,
+    req: http::Request<framing::RequestBody>,
+    dest_path: &str,
+) -> Result<IrohResponse, IrohError> {
+    let started = Instant::now();
+    let window = Window::open(&live.ep, target.addr.id).await;
+    let progress = Arc::new(AtomicI64::new(0));
+    let on_chunk = progress.clone();
+    let received = async {
+        let Exchange { parts, mut body, conn, driver: _driver } = exchange(live, target, req).await?;
+        if !parts.status.is_success() {
+            let answer = collect_small(&conn, body, MAX_SMALL_BODY).await?;
+            return Ok((parts, answer, 0i64, conn));
+        }
+        let mut file = tokio::fs::File::create(dest_path).await.map_err(file_error(dest_path))?;
+        let mut written = 0i64;
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|e| established_error(&conn, "reading the file", &e))?;
+            if let Ok(data) = frame.into_data() {
+                file.write_all(&data).await.map_err(file_error(dest_path))?;
+                written += data.len() as i64;
+                on_chunk.store(millis_since(started), Ordering::Relaxed);
+            }
+        }
+        file.flush().await.map_err(file_error(dest_path))?;
+        Ok((parts, Bytes::new(), written, conn))
+    };
+    let (parts, answer, written, conn) = stall_guard(received, progress, started).await?;
+    let elapsed = millis_since(started);
+    let route = window.close(&live.ep, target.addr.id, &target.id, &target.hints, Some(&conn)).await;
+    Ok(finish(parts, answer, written, elapsed, route))
+}
+
 // ── Exported surface ────────────────────────────────────────────────────────────
 
-/// Bind the process's endpoint with this phone's secret key. Idempotent for the same
-/// key: a second call returns the running endpoint's id. A *different* key fails with
-/// `IdentityMismatch` instead of silently keeping the old identity (a JS reload can
-/// hand over a newly stored key while the process's endpoint still holds the first).
-/// `dns_nameservers` empty = the system resolver (which needs `IrohJni.installContext`
-/// to have run first on Android).
+/// Bind the endpoint now, so the first request doesn't wait for it (optional: every
+/// call binds on demand). Idempotent: a running endpoint is reported, not rebound.
 #[uniffi::export]
-pub async fn start(
-    secret_key_hex: String,
-    dns_nameservers: Vec<String>,
-) -> Result<IrohStarted, IrohError> {
-    let key = parse_secret_key(&secret_key_hex)?;
-    on_runtime(None, async move {
-        if let Some(ep) = ENDPOINT.get() {
-            same_key(ep, &key)?;
-            return Ok(IrohStarted {
-                node_id: ep.node_id().to_string(),
-                bind_ms: 0,
-                already_running: true,
-            });
-        }
-        let started = Instant::now();
-        let ep = ENDPOINT
-            .get_or_try_init(|| async {
-                let mut discovery = DiscoveryOptions::default();
-                discovery.dns_nameservers = dns_nameservers;
-                IrohEndpoint::bind(NodeOptions {
-                    key: Some(key),
-                    discovery,
-                    ..Default::default()
-                })
-                .await
-                .map_err(|e| IrohError::Connection(format!("bind: {e}")))
-            })
-            .await?;
-        // Two first calls can race; the loser's key must match the winner's too.
-        same_key(ep, &key)?;
+pub async fn start() -> Result<IrohStarted, IrohError> {
+    on_runtime(None, async {
+        let (lease, bind_ms) = lease().await?;
         Ok(IrohStarted {
-            node_id: ep.node_id().to_string(),
-            bind_ms: millis_since(started),
-            already_running: false,
+            node_id: lease.live.ep.id().to_string(),
+            bind_ms: bind_ms.unwrap_or(0),
+            already_running: bind_ms.is_none(),
         })
     })
     .await
 }
 
-fn same_key(ep: &IrohEndpoint, key: &[u8; 32]) -> Result<(), IrohError> {
-    if ep.raw().secret_key().to_bytes() == *key {
+/// Close the endpoint now. The next call binds a new one with the same key.
+#[uniffi::export]
+pub async fn stop() -> Result<(), IrohError> {
+    on_runtime(None, async {
+        let live = lock_slot(&SLOT).live.take();
+        if let Some(live) = live {
+            live.ep.close().await;
+        }
         Ok(())
-    } else {
-        Err(IrohError::IdentityMismatch(ep.node_id().to_string()))
-    }
+    })
+    .await
 }
 
 /// A request id no other call in this process has used. JS asks for one before each
@@ -960,13 +807,14 @@ pub fn next_request_id() -> i64 {
 
 #[uniffi::export]
 pub fn status() -> IrohStatus {
-    match ENDPOINT.get() {
-        None => IrohStatus { running: false, node_id: None, home_relay: None, direct_addrs: vec![] },
-        Some(ep) => IrohStatus {
-            running: ep.transport_alive(),
-            node_id: Some(ep.node_id().to_string()),
-            home_relay: ep.home_relay(),
-            direct_addrs: ep.direct_socket_addrs().iter().map(|a| a.to_string()).collect(),
+    let node_id = configured_identity();
+    match current_live() {
+        None => IrohStatus { running: false, node_id, home_relay: None, direct_addrs: vec![] },
+        Some(live) => IrohStatus {
+            running: true,
+            node_id: Some(live.ep.id().to_string()),
+            home_relay: route::home_relay(&live.ep),
+            direct_addrs: route::own_direct_addrs(&live.ep),
         },
     }
 }
@@ -983,27 +831,16 @@ pub async fn request(
     body: Option<String>,
     timeout_ms: Option<i64>,
 ) -> Result<IrohResponse, IrohError> {
-    let ep = endpoint()?;
     let target = target(&peer)?;
-    let body = match body {
-        Some(text) => Body::full(text),
-        None => Body::empty(),
-    };
-    let req = build_request(&target, &method, &path, &headers, body)?;
-    on_runtime(Some(request_id), async move {
-        let started = Instant::now();
-        let window = Window::open(&ep, target.addr.id).await;
-        let (parts, bytes) = with_limit(timeout_ms, async {
-            let res = send(&ep, &target.addr, req).await?;
-            let (parts, body) = res.into_parts();
-            Ok((parts, collect_small(body).await?))
-        })
-        .await?;
-        let len = bytes.len() as i64;
-        let elapsed = millis_since(started);
-        let route = window.close(&ep, &target, &peer.addrs).await;
-        Ok(finish(parts, bytes, len, elapsed, route))
-    })
+    let body = body.map(text_body).unwrap_or_else(empty_body);
+    let req = build_request(&target.id, &method, &path, &header_pairs(headers), body)?;
+    on_runtime(
+        Some(request_id),
+        with_limit(timeout_ms, async move {
+            let (lease, _) = lease().await?;
+            run_request(&lease.live, &target, req).await
+        }),
+    )
     .await
 }
 
@@ -1020,38 +857,14 @@ pub async fn upload_from_file(
     file_path: String,
     timeout_ms: Option<i64>,
 ) -> Result<IrohResponse, IrohError> {
-    let ep = endpoint()?;
     let target = target(&peer)?;
-    on_runtime(Some(request_id), async move {
-        let started = Instant::now();
-        let window = Window::open(&ep, target.addr.id).await;
-        let file = tokio::fs::File::open(&file_path).await.map_err(file_error(&file_path))?;
-        let len = file.metadata().await.map_err(file_error(&file_path))?.len();
-
-        let progress = Arc::new(AtomicI64::new(0));
-        let on_chunk = progress.clone();
-        let stream = tokio_util::io::ReaderStream::with_capacity(file, CHUNK)
-            .inspect_ok(move |_| on_chunk.store(millis_since(started), Ordering::Relaxed))
-            .map_ok(http_body::Frame::data);
-        let body = Body::new(http_body_util::StreamBody::new(stream));
-
-        let mut headers = headers;
-        if !headers.iter().any(|h| h.name.eq_ignore_ascii_case("content-length")) {
-            headers.push(IrohHeader { name: "content-length".into(), value: len.to_string() });
-        }
-        let req = build_request(&target, &method, &path, &headers, body)?;
-
-        let exchange = async {
-            let res = send(&ep, &target.addr, req).await?;
-            let (parts, body) = res.into_parts();
-            Ok((parts, collect_small(body).await?))
-        };
-        let (parts, answer) =
-            with_limit(timeout_ms, stall_guard(exchange, progress, started)).await?;
-        let elapsed = millis_since(started);
-        let route = window.close(&ep, &target, &peer.addrs).await;
-        Ok(finish(parts, answer, len as i64, elapsed, route))
-    })
+    on_runtime(
+        Some(request_id),
+        with_limit(timeout_ms, async move {
+            let (lease, _) = lease().await?;
+            run_upload(&lease.live, &target, &method, &path, header_pairs(headers), &file_path).await
+        }),
+    )
     .await
 }
 
@@ -1067,42 +880,15 @@ pub async fn download_to_file(
     dest_path: String,
     timeout_ms: Option<i64>,
 ) -> Result<IrohResponse, IrohError> {
-    let ep = endpoint()?;
     let target = target(&peer)?;
-    let req = build_request(&target, "GET", &path, &headers, Body::empty())?;
-    on_runtime(Some(request_id), async move {
-        let started = Instant::now();
-        let window = Window::open(&ep, target.addr.id).await;
-        let progress = Arc::new(AtomicI64::new(0));
-        let on_chunk = progress.clone();
-        let exchange = async {
-            let res = send(&ep, &target.addr, req).await?;
-            let (parts, mut body) = res.into_parts();
-            if !parts.status.is_success() {
-                return Ok((parts, collect_small(body).await?, 0i64));
-            }
-            let mut file = tokio::fs::File::create(&dest_path)
-                .await
-                .map_err(file_error(&dest_path))?;
-            let mut written = 0i64;
-            while let Some(frame) = body.frame().await {
-                let frame =
-                    frame.map_err(|e| IrohError::Connection(format!("reading the file: {e}")))?;
-                if let Ok(data) = frame.into_data() {
-                    file.write_all(&data).await.map_err(file_error(&dest_path))?;
-                    written += data.len() as i64;
-                    on_chunk.store(millis_since(started), Ordering::Relaxed);
-                }
-            }
-            file.flush().await.map_err(file_error(&dest_path))?;
-            Ok((parts, Bytes::new(), written))
-        };
-        let (parts, answer, written) =
-            with_limit(timeout_ms, stall_guard(exchange, progress, started)).await?;
-        let elapsed = millis_since(started);
-        let route = window.close(&ep, &target, &peer.addrs).await;
-        Ok(finish(parts, answer, written, elapsed, route))
-    })
+    let req = build_request(&target.id, "GET", &path, &header_pairs(headers), empty_body())?;
+    on_runtime(
+        Some(request_id),
+        with_limit(timeout_ms, async move {
+            let (lease, _) = lease().await?;
+            run_download(&lease.live, &target, req, &dest_path).await
+        }),
+    )
     .await
 }
 
@@ -1123,197 +909,50 @@ pub fn cancel(request_id: i64) -> bool {
 }
 
 /// Tell iroh the network changed. Android doesn't expose route changes to native
-/// code, so Kotlin's `ConnectivityManager` callback calls this (iroh 1.3 docs on
-/// `Endpoint::network_change`).
+/// code, so Kotlin's `ConnectivityManager` callbacks call this (iroh 1.3 docs on
+/// `Endpoint::network_change`). A no-op while no endpoint is running: the next bind
+/// starts from the current network anyway.
 #[uniffi::export]
 pub async fn network_change() -> Result<(), IrohError> {
-    let ep = endpoint()?;
-    on_runtime(None, async move {
-        ep.raw().network_change().await;
+    on_runtime(None, async {
+        if let Some(live) = current_live() {
+            live.ep.network_change().await;
+        }
         Ok(())
     })
     .await
 }
 
-/// How the endpoint currently reaches `peer_id`, for logs.
+/// How the endpoint currently reaches `peer_id`, for logs. `unknown -` while no
+/// endpoint is running.
 #[uniffi::export]
 pub async fn peer_route(peer_id: String) -> Result<IrohRoute, IrohError> {
-    let ep = endpoint()?;
-    on_runtime(None, async move { Ok(route_to(&ep, peer_id.trim()).await) }).await
+    let id: iroh::PublicKey = peer_id
+        .trim()
+        .parse()
+        .map_err(|e| IrohError::InvalidInput(format!("desktop id {peer_id:?}: {e}")))?;
+    on_runtime(None, async move {
+        let Some(live) = current_live() else {
+            return Ok(route::not_measured("unknown", None, None));
+        };
+        let conn = live.conns.lock().await.get(&id).cloned();
+        Ok(route::route_to(&live.ep, id, conn.as_ref()).await)
+    })
+    .await
 }
 
-// ── Gate A3's negative half ─────────────────────────────────────────────────────
-
-/// How one wrong-key dial ended, before deciding what it proves.
-#[derive(Debug, Clone, PartialEq)]
-enum ProbeAttempt {
-    /// A connection completed although we asked for a key nobody holds: A3 fails.
-    Connected,
-    /// Our own TLS verifier refused the certificate the socket presented, because its key
-    /// is not the one we dialled. The one outcome that is an identity check.
-    IdentityRefused(String),
-    /// Some other TLS alert, ours or the peer's (a refused ALPN, a refused client
-    /// certificate, …). The handshake stopped, but not because the key was compared.
-    OtherTls(String),
-    /// No answer, a closed or reset connection: says nothing about keys.
-    Network(String),
-    Timeout,
-}
-
-/// The A3 verdict. `socket` is the one direct address the wrong-key dial was allowed to
-/// use (see `wrong_key_addr`), or `None` when the desktop has no open direct path right
-/// now and nothing was dialled.
-fn probe_verdict(attempt: Option<&ProbeAttempt>, socket: Option<SocketAddr>, detail: &str) -> String {
-    let (Some(attempt), Some(socket)) = (attempt, socket) else {
-        return format!(
-            "A3 inconclusive: the desktop has no open direct path right now, nothing dialled ({detail})"
-        );
-    };
-    match attempt {
-        ProbeAttempt::Connected => {
-            format!("A3 FAIL: a connection completed at {socket} for a key nobody holds ({detail})")
-        }
-        ProbeAttempt::IdentityRefused(why) => format!(
-            "A3 pass: the desktop's socket {socket} presented its own key and TLS refused it ({detail}): {why}"
-        ),
-        ProbeAttempt::OtherTls(why) => format!(
-            "A3 inconclusive: TLS stopped at {socket} for a reason other than the key ({detail}): {why}"
-        ),
-        ProbeAttempt::Network(why) => format!(
-            "A3 inconclusive: network failure at {socket}, not an identity check ({detail}): {why}"
-        ),
-        ProbeAttempt::Timeout => {
-            format!("A3 inconclusive: timed out at {socket}, not an identity check ({detail})")
-        }
-    }
-}
-
-/// QUIC carries a TLS alert as transport error code 0x100 + alert (RFC 9001 § 4.8).
-fn is_tls_alert(code: u64) -> bool {
-    (0x100..0x200).contains(&code)
-}
-
-/// The exact signal of a refused peer key, and nothing wider. In iroh 1.3.0 the dialling
-/// side checks the server's raw public key in `ServerCertificateVerifier::verify_server_cert`
-/// (`iroh-1.3.0/src/tls/verifier.rs`): a key that is not the dialled `EndpointId` returns
-/// `rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)`. rustls 0.23.46
-/// sends that as the `unknown_ca` alert (`From<CertificateError> for AlertDescription`,
-/// `rustls-0.23.46/src/error.rs`; `UnknownCA => 0x30` in `src/enums.rs`), and noq-proto
-/// 1.3.0 turns it into our own `TransportError { code: Code::crypto(alert), reason:
-/// e.to_string() }` (`noq-proto-1.3.0/src/crypto/rustls.rs`, `read_handshake`), where the
-/// reason is rustls's `Display`: `invalid peer certificate: UnknownIssuer`. Both the code
-/// and the reason have to match. A peer's alert (`ConnectionClosed`) is never this: it is
-/// the desktop judging us, not us judging the desktop's key.
-const KEY_REFUSED_CODE: u64 = 0x100 | 0x30;
-const KEY_REFUSED_REASON: &str = "invalid peer certificate: UnknownIssuer";
-
-fn classify_connection_error(e: &iroh::endpoint::ConnectionError) -> ProbeAttempt {
-    use iroh::endpoint::ConnectionError as C;
-    match e {
-        C::TransportError(t)
-            if u64::from(t.code) == KEY_REFUSED_CODE && t.reason == KEY_REFUSED_REASON =>
-        {
-            ProbeAttempt::IdentityRefused(format!("local TLS: {t}"))
-        }
-        C::TransportError(t) if is_tls_alert(u64::from(t.code)) => {
-            ProbeAttempt::OtherTls(format!("local TLS: {t}"))
-        }
-        C::ConnectionClosed(c) if is_tls_alert(u64::from(c.error_code)) => {
-            ProbeAttempt::OtherTls(format!("peer TLS: {c}"))
-        }
-        C::TimedOut => ProbeAttempt::Timeout,
-        other => ProbeAttempt::Network(other.to_string()),
-    }
-}
-
-fn classify_connect_error(e: &iroh::endpoint::ConnectError) -> ProbeAttempt {
-    use iroh::endpoint::{ConnectError, ConnectingError};
-    match e {
-        ConnectError::Connection { source, .. } => classify_connection_error(source),
-        ConnectError::Connecting {
-            source: ConnectingError::ConnectionError { source, .. },
-            ..
-        } => classify_connection_error(source),
-        // `HandshakeFailure` comes after TLS finished (no remote id or no ALPN in the
-        // handshake data), so the key was not what stopped it.
-        other => ProbeAttempt::Network(other.to_string()),
-    }
-}
-
-/// Dial `addr` and classify the outcome. The raw iroh dial, not `fetch_request`: that
-/// one returns its error as text and goes through the connection pool.
-async fn dial_attempt(
-    ep: &iroh::Endpoint,
-    addr: iroh::EndpointAddr,
-    timeout: Duration,
-) -> ProbeAttempt {
-    match tokio::time::timeout(timeout, ep.connect(addr, iroh_http_core::ALPN)).await {
-        Err(_) => ProbeAttempt::Timeout,
-        Ok(Ok(conn)) => {
-            conn.close(0u32.into(), b"a3 probe");
-            ProbeAttempt::Connected
-        }
-        Ok(Err(e)) => classify_connect_error(&e),
-    }
-}
-
-/// A key nobody holds, at `socket` and nowhere else: no relay URL and no other address.
-/// The key is fresh, so no address lookup (DNS, pkarr) knows it either, and the dial can
-/// only go to `socket`. Whatever certificate comes back was presented by that socket.
-fn wrong_key_addr(socket: SocketAddr) -> Result<(iroh::EndpointAddr, String), IrohError> {
-    let fake_secret = iroh_http_core::generate_secret_key()
-        .map_err(|e| IrohError::Internal(format!("key generation: {e}")))?;
-    let fake_id = iroh::SecretKey::from_bytes(&fake_secret).public();
-    let label = iroh_http_core::base32_encode(fake_id.as_bytes());
-    Ok((iroh::EndpointAddr::new(fake_id).with_ip_addr(socket), label))
-}
-
-/// The socket A3 dials: an open direct path to the desktop, whether or not a relay path
-/// is open too. iroh keeps the relay path open beside a direct one, so asking "is the
-/// route direct?" (`route_to`, relay first) would skip the probe exactly when both are up.
-fn probe_socket_for(view: &RemoteView) -> Option<SocketAddr> {
-    view.open_ip.first().copied()
-}
-
-/// Dial a wrong key at `socket` only, and classify what came back.
-async fn probe_socket(
-    ep: &iroh::Endpoint,
-    socket: SocketAddr,
-    timeout: Duration,
-) -> Result<(ProbeAttempt, String), IrohError> {
-    let (addr, label) = wrong_key_addr(socket)?;
-    Ok((dial_attempt(ep, addr, timeout).await, label))
-}
-
-/// Gate A3's negative half: dial a direct socket the real desktop has open right now
-/// (`probe_socket_for`), expecting a *different* key (a freshly generated one), and report what that
-/// proves. `A3 pass` only when our TLS verifier refused the key that socket presented;
-/// `A3 FAIL` if a connection completed; `A3 inconclusive: <why>` for everything else,
-/// including no direct route to dial. The positive half (the real `/health` and the
-/// desktop's request counter) is logged by the normal request path.
+/// Gate A3's negative half, kept as a diagnostic: dial a direct socket the real
+/// desktop has open right now, expecting a *different* key (a freshly generated one),
+/// and report what that proves. `A3 pass` only when our TLS verifier refused the key
+/// that socket presented; `A3 FAIL` if a connection completed; `A3 inconclusive: <why>`
+/// for everything else, including no direct route to dial.
 #[uniffi::export]
 pub async fn probe_wrong_key(peer: IrohPeer, timeout_ms: i64) -> Result<String, IrohError> {
-    let ep = endpoint()?;
     let real = target(&peer)?;
     let timeout = Duration::from_millis(timeout_ms.max(1) as u64);
     on_runtime(None, async move {
-        // The probe's handshake bytes go through the endpoint's counters too, so an
-        // exchange running meanwhile counts it in its `shared`.
-        let _slot = OverlapSlot::enter();
-        let view = remote_view(ep.raw(), real.addr.id).await;
-        let Some(socket) = probe_socket_for(&view) else {
-            let open: Vec<&str> = view.all.iter().filter(|(_, open)| *open).map(|(a, _)| a.as_str()).collect();
-            let detail = format!("open paths [{}]", open.join(", "));
-            return Ok(probe_verdict(None, None, &detail));
-        };
-        let started = Instant::now();
-        let (attempt, label) = probe_socket(ep.raw(), socket, timeout).await?;
-        let detail = format!(
-            "key {}… dialled at {socket} only, after {} ms",
-            label.get(..10).unwrap_or(&label),
-            millis_since(started)
-        );
-        Ok(probe_verdict(Some(&attempt), Some(socket), &detail))
+        let (lease, _) = lease().await?;
+        Ok(probe::probe(&lease.live.ep, real.addr.id, timeout).await)
     })
     .await
 }
@@ -1414,144 +1053,98 @@ mod tests {
         assert!(a > 0);
     }
 
+    // ── Keys ────────────────────────────────────────────────────────────────────
+
+    /// Contract "Short code": the first 8 characters of the EndpointId's Display
+    /// string, uppercased. Pinned against a fixed key so a change of either half (the
+    /// length, the case, or iroh's Display form) fails here.
     #[test]
-    fn v0_32_a3_passes_only_on_identity_refusal_at_a_dialled_socket() {
-        let socket: SocketAddr = "192.168.1.9:51234".parse().unwrap();
-        let refused = ProbeAttempt::IdentityRefused("unknown ca".into());
-        assert!(probe_verdict(Some(&refused), Some(socket), "d").starts_with("A3 pass"));
-        assert!(probe_verdict(Some(&refused), Some(socket), "d").contains("192.168.1.9:51234"));
-        assert!(probe_verdict(None, None, "d").starts_with("A3 inconclusive: the desktop has no open direct path"));
-        let tls = ProbeAttempt::OtherTls("no_application_protocol".into());
-        assert!(probe_verdict(Some(&tls), Some(socket), "d").starts_with("A3 inconclusive: TLS"));
-        let net = ProbeAttempt::Network("reset".into());
-        assert!(probe_verdict(Some(&net), Some(socket), "d").starts_with("A3 inconclusive: network"));
-        assert!(probe_verdict(Some(&ProbeAttempt::Timeout), Some(socket), "d").starts_with("A3 inconclusive: timed out"));
-        assert!(probe_verdict(Some(&ProbeAttempt::Connected), Some(socket), "d").starts_with("A3 FAIL"));
-        assert!(is_tls_alert(0x100 + 42));
-        assert!(!is_tls_alert(0x0a));
+    fn v0_32_short_code_is_the_first_8_display_characters_uppercased() {
+        let id = iroh::SecretKey::from_bytes(&[7u8; 32]).public();
+        let display = id.to_string();
+        let code = short_code(&id);
+        assert_eq!(code.len(), 8);
+        assert_eq!(code, display[..8].to_ascii_uppercase());
+        assert!(code.chars().all(|c| !c.is_ascii_lowercase()), "{code}");
+        // iroh 1.3's Display is lowercase hex; the desktop side shows the same 8.
+        assert!(display.chars().all(|c| c.is_ascii_hexdigit()), "{display}");
+        assert_eq!(identity_of(&[7u8; 32]).short_code, code);
+        assert_eq!(identity_of(&[7u8; 32]).endpoint_id, display);
     }
 
-    /// A response is labelled by where its bytes went, not by which paths were open:
-    /// 95% or more on one kind of path names it, anything in between is `mixed`.
     #[test]
-    fn v0_32_route_kind_comes_from_the_bytes_each_path_carried() {
-        use PathKind::*;
-        let cases: &[(u64, u64, PathKind)] = &[
-            (0, 0, Unknown),
-            (1, 0, Direct),
-            (200_000_000, 0, Direct),
-            (0, 1, Relay),
-            (0, 200_000_000, Relay),
-            // Exactly 95% is enough; just under is not.
-            (95, 5, Direct),
-            (9_499, 501, Mixed),
-            (5, 95, Relay),
-            (501, 9_499, Mixed),
-            (50, 50, Mixed),
-            // A large transfer with a little relay chatter (keepalives, the first
-            // packets before the direct path opened) is still direct.
-            (200_000_000, 300_000, Direct),
-            (300_000, 200_000_000, Relay),
-            // No overflow at the top of the range.
-            (u64::MAX, u64::MAX, Mixed),
-            (u64::MAX, 0, Direct),
-        ];
-        for &(direct, relay, want) in cases {
-            assert_eq!(kind_from_bytes(direct, relay), want, "direct {direct} B, relay {relay} B");
+    fn v0_32_a_peer_id_parses_in_display_and_base32_form() {
+        let id = iroh::SecretKey::from_bytes(&[9u8; 32]).public();
+        let peer = |text: String| IrohPeer { id: text, addrs: vec![], relay_url: None };
+        assert_eq!(target(&peer(id.to_string())).unwrap().addr.id, id);
+        // Stage A's pairings carried the lowercase base32 form; it still dials.
+        let b32 = iroh_base32(id.as_bytes());
+        assert_eq!(target(&peer(b32)).unwrap().addr.id, id);
+        assert!(matches!(target(&peer("not a key".into())), Err(IrohError::InvalidInput(_))));
+    }
+
+    fn iroh_base32(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+        let mut out = String::new();
+        let (mut buffer, mut bits) = (0u32, 0u32);
+        for &b in bytes {
+            buffer = (buffer << 8) | u32::from(b);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                out.push(ALPHABET[((buffer >> bits) & 31) as usize] as char);
+            }
         }
+        if bits > 0 {
+            out.push(ALPHABET[((buffer << (5 - bits)) & 31) as usize] as char);
+        }
+        out
     }
 
     #[test]
-    fn v0_32_route_label_keeps_the_log_format() {
-        let url = "https://euc1-1.relay.n0.iroh.link./";
-        let two = "100.102.140.112:57078,192.168.1.4:57078";
-        assert_eq!(route_label(PathKind::Direct, two, url, 10, 0), format!("direct candidates [{two}]"));
-        assert_eq!(route_label(PathKind::Direct, "", url, 10, 0), "direct candidates []");
-        assert_eq!(route_label(PathKind::Relay, "", url, 0, 10), format!("relay {url}"));
-        assert_eq!(
-            route_label(PathKind::Mixed, "192.168.1.4:57078", url, 600, 400),
-            format!("mixed (direct candidates [192.168.1.4:57078] 600 B, relay {url} 400 B)")
-        );
-        assert_eq!(route_label(PathKind::Unknown, "", "-", 0, 0), "unknown -");
+    fn v0_32_the_relay_url_and_addrs_reach_the_dialled_address() {
+        let id = iroh::SecretKey::from_bytes(&[3u8; 32]).public();
+        let peer = IrohPeer {
+            id: id.to_string(),
+            addrs: vec!["192.168.1.4:7414".into(), "100.64.0.2:7414".into(), "nonsense".into(), "10.0.0.1:0".into()],
+            relay_url: Some("https://relay.example.org./".into()),
+        };
+        let t = target(&peer).unwrap();
+        let ips: Vec<String> = t.addr.ip_addrs().map(|a| a.to_string()).collect();
+        assert_eq!(ips.len(), 2, "{ips:?}");
+        assert!(ips.contains(&"192.168.1.4:7414".to_string()));
+        assert!(ips.contains(&"100.64.0.2:7414".to_string()));
+        let relays: Vec<String> = t.addr.relay_urls().map(|u| u.to_string()).collect();
+        assert_eq!(relays, vec!["https://relay.example.org./".to_string()]);
+        // No relay URL, or an empty one, adds none.
+        let bare = IrohPeer { relay_url: Some("  ".into()), ..peer };
+        assert_eq!(target(&bare).unwrap().addr.relay_urls().count(), 0);
     }
 
     #[test]
-    fn v0_32_direct_candidates_keep_the_family_that_carried_bytes() {
-        let lan: SocketAddr = "192.168.1.4:57078".parse().unwrap();
-        let v6: SocketAddr = "[fd00::4]:57078".parse().unwrap();
-        let ts: SocketAddr = "100.102.140.112:57078".parse().unwrap();
-        let before = RemoteView { open_ip: vec![lan], ..Default::default() };
-        let after = RemoteView { open_ip: vec![v6, ts, lan], ..Default::default() };
-        let v4_only = Counters { ipv4_rx: 10, ..Default::default() };
-        // Both IPv4 addresses stay: the counters can't say which of them carried the bytes.
-        assert_eq!(direct_candidates(&before, &after, &v4_only), "100.102.140.112:57078,192.168.1.4:57078");
-        let v6_only = Counters { ipv6_tx: 10, ..Default::default() };
-        assert_eq!(direct_candidates(&before, &after, &v6_only), "[fd00::4]:57078");
-        assert_eq!(direct_candidates(&RemoteView::default(), &RemoteView::default(), &v4_only), "");
-        // The counters only ever grow; a reading taken across a restart can't go negative.
-        let later = Counters { relay_tx: 5, ..Default::default() };
-        assert_eq!(later.since(Counters { relay_tx: 9, ipv4_rx: 3, ..Default::default() }), Counters::default());
+    fn v0_32_nameservers_take_plain_ips_only() {
+        let list = vec![
+            "1.1.1.1".to_string(),
+            " 2001:4860:4860::8888 ".to_string(),
+            "fe80::1".to_string(),
+            "fe80::1%3".to_string(),
+            "dns.google".to_string(),
+        ];
+        let got: Vec<String> = nameservers(&list).iter().map(|s| s.to_string()).collect();
+        assert_eq!(got, vec!["1.1.1.1".to_string(), "2001:4860:4860::8888".to_string()]);
+        assert!(nameservers(&[]).is_empty());
     }
 
-    /// Review r3, should-fix 1: iroh keeps a relay path open beside a direct one, and A3
-    /// must still dial the direct one then. Only no open direct path skips the probe.
-    #[test]
-    fn v0_32_a3_dials_the_open_direct_path_even_with_a_relay_open() {
-        let lan: SocketAddr = "192.168.1.4:57078".parse().unwrap();
-        let url = "https://euc1-1.relay.n0.iroh.link./".to_string();
-        let both = RemoteView { open_ip: vec![lan], open_relay: vec![url.clone()], ..Default::default() };
-        assert_eq!(probe_socket_for(&both), Some(lan));
-        let direct_only = RemoteView { open_ip: vec![lan], ..Default::default() };
-        assert_eq!(probe_socket_for(&direct_only), Some(lan));
-        let relay_only = RemoteView { open_relay: vec![url], ..Default::default() };
-        assert_eq!(probe_socket_for(&relay_only), None);
-        assert_eq!(probe_socket_for(&RemoteView::default()), None);
-    }
-
-    /// Review r3, should-fix 2: exchanges that overlap each count the other exactly once,
-    /// however their starts and ends interleave.
-    #[test]
-    fn v0_32_shared_counts_each_overlapping_exchange_once() {
-        let mut o = Overlaps::default();
-        let a = o.enter(); // a alone
-        let b = o.enter(); // b starts while a runs
-        let c = o.enter(); // c starts while a and b run
-        assert_eq!(o.leave(b), 2, "b overlapped a (running at its start) and c (started after)");
-        let d = o.enter(); // d starts while a and c run
-        assert_eq!(o.leave(a), 3, "a overlapped b, c and d, each once");
-        assert_eq!(o.leave(c), 3, "c overlapped a, b and d");
-        assert_eq!(o.leave(d), 2, "d overlapped a and c");
-        let e = o.enter();
-        assert_eq!(o.leave(e), 0, "nothing else ran during e");
-        assert_eq!((a, b, c, d, e), (1, 2, 3, 4, 5), "sequence numbers count up from 1");
-        assert!(o.running.is_empty());
-        // Leaving twice (or with an unknown number) counts nothing.
-        assert_eq!(o.leave(a), 0);
-    }
-
-    /// An exchange that ends with an error, a cancel or a panic drops its slot unclosed;
-    /// it must not stay counted as running, or every later exchange would be `shared`.
-    #[test]
-    fn v0_32_a_dropped_exchange_stops_counting_as_running() {
-        let slot = OverlapSlot::enter();
-        let seq = slot.seq;
-        assert!(lock_overlaps().running.contains_key(&seq));
-        drop(slot);
-        assert!(!lock_overlaps().running.contains_key(&seq));
-
-        let mut closed = OverlapSlot::enter();
-        let seq = closed.seq;
-        closed.close();
-        assert!(!lock_overlaps().running.contains_key(&seq));
-        assert_eq!(closed.close(), 0, "a second close counts nothing");
-    }
+    // ── The idle stop ──────────────────────────────────────────────────────────
 
     #[test]
-    fn v0_32_a3_wrong_key_addr_names_only_the_socket() {
-        let socket: SocketAddr = "192.168.1.9:51234".parse().unwrap();
-        let (addr, _) = wrong_key_addr(socket).unwrap();
-        assert_eq!(addr.ip_addrs().copied().collect::<Vec<_>>(), vec![socket]);
-        assert_eq!(addr.relay_urls().count(), 0);
+    fn v0_32_the_endpoint_is_idle_only_with_nothing_running_for_the_whole_limit() {
+        let limit = Duration::from_secs(300);
+        let t0 = Instant::now();
+        assert!(!idle_expired(0, None, t0 + limit * 2, limit), "never idle: still the first call");
+        assert!(!idle_expired(0, Some(t0), t0 + limit - Duration::from_secs(1), limit));
+        assert!(idle_expired(0, Some(t0), t0 + limit, limit));
+        assert!(!idle_expired(1, Some(t0), t0 + limit * 2, limit), "a call is running");
     }
 
     async fn local_endpoint(alpns: Vec<Vec<u8>>) -> iroh::Endpoint {
@@ -1565,111 +1158,344 @@ mod tests {
             .unwrap()
     }
 
-    /// A stand-in desktop on loopback that accepts every handshake it can.
-    async fn desktop_on_loopback(
-        alpns: Vec<Vec<u8>>,
+    /// A lease holds the idle stop off; once the last lease is gone the endpoint is
+    /// taken out after the limit, and only that endpoint.
+    #[test]
+    fn v0_32_a_leased_endpoint_is_never_stopped_for_idleness() {
+        block(async {
+            let slot: &'static Mutex<Slot> = Box::leak(Box::default());
+            let live = Arc::new(Live::new(local_endpoint(vec![]).await));
+            let serial = live.serial;
+            let first = install(slot, live.clone());
+            let second = try_lease(slot).expect("the installed endpoint leases");
+            let later = Instant::now() + IDLE_STOP * 2;
+            assert!(take_if_idle(slot, serial, later, IDLE_STOP).is_none());
+            drop(first);
+            assert!(take_if_idle(slot, serial, later, IDLE_STOP).is_none(), "one call still runs");
+            drop(second);
+            assert!(take_if_idle(slot, serial + 1, later, IDLE_STOP).is_none(), "another endpoint's watcher");
+            assert!(take_if_idle(slot, serial, Instant::now(), IDLE_STOP).is_none(), "idle, but not for long");
+            let taken = take_if_idle(slot, serial, later, IDLE_STOP).expect("idle past the limit");
+            assert!(lock_slot(slot).live.is_none());
+            assert!(try_lease(slot).is_none(), "the next call binds a new endpoint");
+            taken.ep.close().await;
+        });
+    }
+
+    #[test]
+    fn v0_32_a_closed_endpoint_is_not_leased() {
+        block(async {
+            let slot: &'static Mutex<Slot> = Box::leak(Box::default());
+            let live = Arc::new(Live::new(local_endpoint(vec![]).await));
+            drop(install(slot, live.clone()));
+            live.ep.close().await;
+            assert!(try_lease(slot).is_none());
+            assert!(lock_slot(slot).live.is_none());
+        });
+    }
+
+    // ── Loopback: a stand-in desktop on 127.0.0.1 ──────────────────────────────
+
+    /// What the stand-in desktop does with each stream.
+    #[derive(Clone, Copy)]
+    enum Serve {
+        /// Read the whole request stream to its end (so the phone must finish it), then
+        /// answer `200` with `request bytes=<n> fin=yes` and the request's first line.
+        EchoAfterFin,
+        /// Answer `GET` with `n` bytes of a known pattern, `Content-Length` set.
+        Download(usize),
+    }
+
+    fn pattern(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i % 251) as u8).collect()
+    }
+
+    async fn serve_stream(mode: Serve, mut send: SendStream, mut recv: RecvStream) {
+        let response = match mode {
+            Serve::EchoAfterFin => {
+                let request = recv.read_to_end(8 * 1024 * 1024).await.expect("the phone finished its half");
+                let head_end = request.windows(4).position(|w| w == b"\r\n\r\n").expect("a request head") + 4;
+                let first_line = String::from_utf8_lossy(&request[..request.iter().position(|b| *b == b'\r').unwrap()]).into_owned();
+                let text = format!("request bytes={} fin=yes {first_line}", request.len() - head_end);
+                format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{text}", text.len()).into_bytes()
+            }
+            Serve::Download(n) => {
+                let mut res = format!("HTTP/1.1 200 OK\r\ncontent-length: {n}\r\n\r\n").into_bytes();
+                res.extend(pattern(n));
+                res
+            }
+        };
+        send.write_all(&response).await.unwrap();
+        send.finish().unwrap();
+        let _ = send.stopped().await;
+    }
+
+    /// The desktop: accepts connections on `ALPN` (through `hooks` when given) and
+    /// serves every stream with `mode`.
+    async fn desktop(
+        mode: Serve,
+        refuse_all: bool,
     ) -> (iroh::Endpoint, SocketAddr, tokio::task::JoinHandle<()>) {
-        let desktop = local_endpoint(alpns).await;
-        let accept = desktop.clone();
+        let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .alpns(vec![ALPN.to_vec()])
+            .bind_addr("127.0.0.1:0")
+            .unwrap();
+        if refuse_all {
+            builder = builder.hooks(RefuseAll);
+        }
+        let ep = builder.bind().await.unwrap();
+        let accept = ep.clone();
         let server = tokio::spawn(async move {
             while let Some(incoming) = accept.accept().await {
-                if let Ok(connecting) = incoming.accept() {
-                    let _ = connecting.await;
-                }
+                tokio::spawn(async move {
+                    let Ok(connecting) = incoming.accept() else { return };
+                    let Ok(conn) = connecting.await else { return };
+                    while let Ok((send, recv)) = conn.accept_bi().await {
+                        tokio::spawn(serve_stream(mode, send, recv));
+                    }
+                });
             }
         });
-        let socket = *desktop
-            .addr()
-            .ip_addrs()
-            .next()
-            .expect("the desktop endpoint has a direct address");
-        (desktop, socket, server)
+        let socket = *ep.addr().ip_addrs().next().expect("a direct address");
+        (ep, socket, server)
     }
 
-    /// The real handshake on loopback: a desktop endpoint, dialled at its own socket
-    /// with a key it does not hold, is an identity refusal and an `A3 pass`, and the
-    /// right key connects.
+    /// The desktop's D3 hook in miniature: every key is unknown.
+    #[derive(Debug)]
+    struct RefuseAll;
+
+    impl iroh::endpoint::EndpointHooks for RefuseAll {
+        async fn after_handshake<'a>(
+            &'a self,
+            _conn: &'a Connection,
+        ) -> iroh::endpoint::AfterHandshakeOutcome {
+            iroh::endpoint::AfterHandshakeOutcome::Reject {
+                // The contract literal, not `NOT_PAIRED_CODE`: the two must agree.
+                error_code: iroh::endpoint::VarInt::from_u32(0x7401),
+                reason: b"not paired".to_vec(),
+            }
+        }
+    }
+
+    fn peer_at(id: iroh::PublicKey, socket: SocketAddr) -> Target {
+        target(&IrohPeer { id: id.to_string(), addrs: vec![socket.to_string()], relay_url: None }).unwrap()
+    }
+
+    fn get(target: &Target, path: &str) -> http::Request<framing::RequestBody> {
+        build_request(&target.id, "GET", path, &[], empty_body()).unwrap()
+    }
+
+    /// A request goes out on its own stream, the phone finishes the stream after the
+    /// body (the desktop reads to the end before answering), and the answer comes back
+    /// whole. Two requests share one QUIC connection.
     #[test]
-    fn v0_32_a3_wrong_key_at_the_desktop_socket_is_a_pass() {
+    fn v0_32_a_request_finishes_its_stream_and_reuses_the_connection() {
         block(async {
-            let (desktop, socket, server) = desktop_on_loopback(vec![iroh_http_core::ALPN.to_vec()]).await;
-            let phone = local_endpoint(vec![]).await;
+            let (desktop, socket, server) = desktop(Serve::EchoAfterFin, false).await;
+            let phone = Live::new(local_endpoint(vec![]).await);
+            let t = peer_at(desktop.id(), socket);
 
-            let (attempt, _) = probe_socket(&phone, socket, Duration::from_secs(10)).await.unwrap();
-            eprintln!("wrong key: {attempt:?}");
-            assert!(matches!(attempt, ProbeAttempt::IdentityRefused(_)), "{attempt:?}");
-            assert!(probe_verdict(Some(&attempt), Some(socket), "d").starts_with("A3 pass"));
+            let res = tokio::time::timeout(Duration::from_secs(10), run_request(&phone, &t, get(&t, "/health")))
+                .await
+                .expect("an unfinished stream would leave the desktop waiting")
+                .unwrap();
+            assert_eq!(res.status, 200);
+            assert_eq!(res.body, "request bytes=0 fin=yes GET /health HTTP/1.1");
 
-            let right = iroh::EndpointAddr::new(desktop.id()).with_ip_addr(socket);
-            let attempt = dial_attempt(&phone, right, Duration::from_secs(10)).await;
-            assert_eq!(attempt, ProbeAttempt::Connected);
+            let body = text_body("{\"since\":0}".into());
+            let req = build_request(&t.id, "POST", "/sync/pull", &[("content-type".into(), "application/json".into())], body).unwrap();
+            let res = tokio::time::timeout(Duration::from_secs(10), run_request(&phone, &t, req)).await.unwrap().unwrap();
+            assert_eq!(res.body, "request bytes=11 fin=yes POST /sync/pull HTTP/1.1");
+            assert_eq!(phone.conns.lock().await.len(), 1, "both requests used one connection");
 
             server.abort();
-            phone.close().await;
+            phone.ep.close().await;
             desktop.close().await;
         });
     }
 
-    /// The counters the label is built from really move: a handshake over loopback
-    /// (no relay at all) shows up as IPv4 bytes and nothing on the relay. Without iroh's
-    /// `metrics` feature they would read 0 and every exchange would say `unknown`.
+    /// A file upload streams from disk with its length, and is finished after the last
+    /// byte; a file download streams to disk byte for byte.
     #[test]
-    fn v0_32_a_direct_handshake_counts_as_direct_bytes() {
+    fn v0_32_files_stream_both_ways_over_loopback() {
         block(async {
-            let (desktop, socket, server) = desktop_on_loopback(vec![iroh_http_core::ALPN.to_vec()]).await;
-            let phone = local_endpoint(vec![]).await;
+            let dir = std::env::temp_dir().join(format!("tesseract-iroh-test-{}", next_request_id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let source = dir.join("up.bin");
+            std::fs::write(&source, pattern(300_000)).unwrap();
 
-            let before = Counters::read(&phone);
-            let right = iroh::EndpointAddr::new(desktop.id()).with_ip_addr(socket);
-            assert_eq!(dial_attempt(&phone, right, Duration::from_secs(10)).await, ProbeAttempt::Connected);
-            let moved = Counters::read(&phone).since(before);
-            eprintln!("loopback handshake: {moved:?}");
-            assert!(moved.ipv4_tx > 0 && moved.ipv4_rx > 0, "{moved:?}");
-            assert_eq!(moved.relay(), 0);
-            assert_eq!(kind_from_bytes(moved.direct(), moved.relay()), PathKind::Direct);
+            let (desktop_up, socket, server_up) = desktop(Serve::EchoAfterFin, false).await;
+            let phone = Live::new(local_endpoint(vec![]).await);
+            let t = peer_at(desktop_up.id(), socket);
+            let res = tokio::time::timeout(
+                Duration::from_secs(20),
+                run_upload(&phone, &t, "PUT", "/attachments/x", vec![], source.to_str().unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res.status, 200);
+            assert_eq!(res.bytes, 300_000);
+            assert_eq!(res.body, "request bytes=300000 fin=yes PUT /attachments/x HTTP/1.1");
+
+            let (desktop_down, socket, server_down) = desktop(Serve::Download(1_000_000), false).await;
+            let t = peer_at(desktop_down.id(), socket);
+            let dest = dir.join("down.bin");
+            let res = tokio::time::timeout(
+                Duration::from_secs(20),
+                run_download(&phone, &t, get(&t, "/attachments/y"), dest.to_str().unwrap()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res.status, 200);
+            assert_eq!(res.bytes, 1_000_000);
+            assert_eq!(res.body, "");
+            assert!(std::fs::read(&dest).unwrap() == pattern(1_000_000), "the file matches byte for byte");
+
+            server_up.abort();
+            server_down.abort();
+            phone.ep.close().await;
+            desktop_up.close().await;
+            desktop_down.close().await;
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    /// The desktop's hook refuses our key with 0x7401: the call fails `NotPaired`, not
+    /// as a network error (contract "Handshake refusal code").
+    #[test]
+    fn v0_32_a_desktop_that_refuses_the_key_is_not_paired() {
+        block(async {
+            let (desktop, socket, server) = desktop(Serve::EchoAfterFin, true).await;
+            let phone = Live::new(local_endpoint(vec![]).await);
+            let t = peer_at(desktop.id(), socket);
+            let result = tokio::time::timeout(Duration::from_secs(10), run_request(&phone, &t, get(&t, "/health")))
+                .await
+                .expect("the refusal arrives at once");
+            assert!(matches!(result, Err(IrohError::NotPaired(_))), "{result:?}");
 
             server.abort();
-            phone.close().await;
+            phone.ep.close().await;
             desktop.close().await;
         });
     }
 
-    /// A socket that refuses our ALPN stops the handshake before any key is compared
-    /// (`no_application_protocol`): a TLS alert, but not an identity check.
+    /// The pinned key is someone else's at that address: TLS refuses it and the call
+    /// fails `WrongKey` before any stream exists (contract "Wrong desktop key").
     #[test]
-    fn v0_32_a3_a_refused_alpn_is_inconclusive() {
+    fn v0_32_another_key_at_the_desktop_address_is_wrong_key() {
         block(async {
-            let (desktop, socket, server) = desktop_on_loopback(vec![b"not-iroh-http".to_vec()]).await;
-            let phone = local_endpoint(vec![]).await;
-
-            let (attempt, _) = probe_socket(&phone, socket, Duration::from_secs(10)).await.unwrap();
-            eprintln!("wrong alpn: {attempt:?}");
-            assert!(matches!(attempt, ProbeAttempt::OtherTls(_)), "{attempt:?}");
-            assert!(probe_verdict(Some(&attempt), Some(socket), "d").starts_with("A3 inconclusive"));
+            let (desktop, socket, server) = desktop(Serve::EchoAfterFin, false).await;
+            let phone = Live::new(local_endpoint(vec![]).await);
+            let pinned = iroh::SecretKey::generate().public();
+            let t = peer_at(pinned, socket);
+            let result = tokio::time::timeout(Duration::from_secs(10), run_request(&phone, &t, get(&t, "/health")))
+                .await
+                .expect("the refusal arrives at once");
+            assert!(matches!(result, Err(IrohError::WrongKey(_))), "{result:?}");
 
             server.abort();
-            phone.close().await;
+            phone.ep.close().await;
             desktop.close().await;
         });
     }
 
-    /// Nobody at the socket: no answer, no identity check.
+    /// A desktop that only speaks another protocol stops the handshake, but not over a
+    /// key: that stays "unreachable".
     #[test]
-    fn v0_32_a3_an_unreachable_socket_is_inconclusive() {
+    fn v0_32_a_refused_alpn_is_a_handshake_failure() {
         block(async {
-            // A loopback UDP port that was free a moment ago and is closed now.
-            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-            let phone = local_endpoint(vec![]).await;
+            let other = local_endpoint(vec![b"not-tesseract".to_vec()]).await;
+            let accept = other.clone();
+            let server = tokio::spawn(async move {
+                while let Some(incoming) = accept.accept().await {
+                    if let Ok(connecting) = incoming.accept() {
+                        let _ = connecting.await;
+                    }
+                }
+            });
+            let socket = *other.addr().ip_addrs().next().unwrap();
+            let phone = Live::new(local_endpoint(vec![]).await);
+            let t = peer_at(other.id(), socket);
+            let result = tokio::time::timeout(Duration::from_secs(10), run_request(&phone, &t, get(&t, "/health")))
+                .await
+                .expect("the refusal arrives at once");
+            assert!(matches!(result, Err(IrohError::Handshake(_))), "{result:?}");
 
-            let (attempt, _) = probe_socket(&phone, socket, Duration::from_millis(1500)).await.unwrap();
-            eprintln!("unreachable: {attempt:?}");
-            assert!(
-                matches!(attempt, ProbeAttempt::Timeout | ProbeAttempt::Network(_)),
-                "{attempt:?}"
-            );
-            assert!(probe_verdict(Some(&attempt), Some(socket), "d").starts_with("A3 inconclusive"));
+            server.abort();
+            phone.ep.close().await;
+            other.close().await;
+        });
+    }
 
-            phone.close().await;
+    /// How the desktop saw the end of one request stream.
+    async fn desktop_sees_end_of(
+        write: impl FnOnce(framing::QuicIo) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
+        body_taken: bool,
+    ) -> String {
+        let desktop = local_endpoint(vec![ALPN.to_vec()]).await;
+        let accept = desktop.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        let server = tokio::spawn(async move {
+            let incoming = accept.accept().await.unwrap();
+            let conn = incoming.accept().unwrap().await.unwrap();
+            let (_send, mut recv) = conn.accept_bi().await.unwrap();
+            let seen = match recv.read_to_end(1024 * 1024).await {
+                Ok(bytes) => format!("finished after {} bytes", bytes.len()),
+                Err(e) => format!("broken: {e}"),
+            };
+            let _ = tx.send(seen);
+            conn.closed().await;
+        });
+        let socket = *desktop.addr().ip_addrs().next().unwrap();
+        let phone = Live::new(local_endpoint(vec![]).await);
+        let t = peer_at(desktop.id(), socket);
+        let (_conn, send, recv) = open_stream(&phone, &t).await.unwrap();
+        let taken = Arc::new(std::sync::atomic::AtomicBool::new(body_taken));
+        write(framing::QuicIo::new(send, recv, taken)).await;
+        let seen = tokio::time::timeout(Duration::from_secs(10), rx).await.unwrap().unwrap();
+        server.abort();
+        phone.ep.close().await;
+        desktop.close().await;
+        seen
+    }
+
+    /// A cancelled upload (its stream dropped before the body was taken) resets the
+    /// stream: the desktop sees a broken request, never a finished short one. A flush
+    /// after the body was taken finishes it.
+    #[test]
+    fn v0_32_a_dropped_upload_resets_and_a_taken_body_finishes() {
+        block(async {
+            let head: &'static [u8] = b"PUT /x HTTP/1.1\r\ncontent-length: 10\r\n\r\n12345";
+            let cut = desktop_sees_end_of(
+                |mut io| {
+                    Box::pin(async move {
+                        tokio::io::AsyncWriteExt::write_all(&mut io, head).await.unwrap();
+                        tokio::io::AsyncWriteExt::flush(&mut io).await.unwrap();
+                        drop(io);
+                    })
+                },
+                false,
+            )
+            .await;
+            assert!(cut.starts_with("broken"), "{cut}");
+
+            let whole = desktop_sees_end_of(
+                |mut io| {
+                    Box::pin(async move {
+                        tokio::io::AsyncWriteExt::write_all(&mut io, head).await.unwrap();
+                        tokio::io::AsyncWriteExt::flush(&mut io).await.unwrap();
+                        // Dropped unfinished, this would be a reset: only the flush
+                        // can have finished it.
+                        drop(io);
+                    })
+                },
+                true,
+            )
+            .await;
+            assert_eq!(whole, format!("finished after {} bytes", head.len()));
         });
     }
 }

@@ -6,6 +6,32 @@ and install steps see `run.md` / `local_release.md`; for screenshots, `visual-te
 
 ## The setup
 
+### v0.32 Stage B transport test
+
+The test desktop serves iroh on UDP `serverPort` 7415 from its test `config.json`. Check the
+actual bound port in Settings: if 7415 is occupied, iroh retries on a free UDP port and the
+pairing QR carries that port. There is no TCP `/health` endpoint, so `curl` is useful only to
+confirm that old `http://<lan-ip>:7414/health` and tailnet URLs fail to connect.
+
+The test executable is run directly, so its installer never adds the Windows Firewall rule.
+Add an inbound UDP allow rule scoped to the **test `desktop.exe` path** and private networks by
+hand, then check Settings → Phone sync → Direct connections. Do not substitute the installed
+app's rule or run the installer. The Settings **Allow** button is another path to the same
+program-scoped rule, with a UAC prompt; verify it separately. Remove the test rule after the
+run by its exact name and program path.
+
+For API checks, show a fresh Pairing Code in the test desktop, then run
+`pwsh scripts/api-smoke.ps1 -EndpointId <desktop-key> -Code <pairing-code> -Addr <ip:port>`.
+The script runs `apps/desktop/src-tauri/examples/iroh_smoke.rs` with `cargo run`; approve its
+`api-smoke` Device on the desktop after comparing the short codes. Use `-Relay <url>` if needed.
+The example Disconnects that Device when it finishes. `-KeepDevice -KeyFile <path>` preserves
+its key for a later `-Token <token>` run; do not use a token without its matching key.
+
+A Stage B phone test APK always uses iroh. There is no `EXPO_PUBLIC_IROH_PROTO` switch.
+Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle;
+the CI action still needs wiring for that script. The Android native build, APK alignment and
+live phone round trip remain unverified.
+
 **Desktop: "TesseractTest", never installed.**
 
 - Build a runnable exe with its own identity and target folder, and run it straight from there:

@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 
 // Relative, not `@/lib/...`: jest resolves no path aliases, and `pairing-store.test.ts`
 // reaches this file.
-import { pairingIdentity, parseStoredPairing, type StoredPairing } from './pairing-payload';
+import { pairingIdentity, parseStoredPairing, storedPairingNeedsUpgrade, type StoredPairing } from './pairing-payload';
 import {
   INITIAL_PAIRING_SNAPSHOT,
   nextPairingSnapshot,
@@ -52,10 +52,10 @@ export function getPairingRevision(): number {
 }
 
 // v0.32 Stage A: which credential is stored, as far as this module knows. Unlike
-// `revision`, this changes only when the token or the iroh key does: a Disconnect, a new
+// `revision`, this changes only when the token or the desktop key does: a Disconnect, a new
 // pairing, an unpair. `api/client.ts` keys its cached route, its shared walk and its
 // "unreachable" mark on it, so a re-pair in the same process never sends the old token
-// to the old desktop (2026-10-17 review). `updateLanAddr` and friends leave it alone.
+// to the old desktop. Address hint refresh leaves it alone.
 let identity: string | null | undefined;
 let identityRevision = 0;
 
@@ -89,11 +89,12 @@ export async function loadPairing(): Promise<PairingInfo | null> {
   // The `deviceId` guard inside `parseStoredPairing` is the v0.21 upgrade path: a
   // blob written before this release holds a token the desktop deleted, so it is
   // treated as absent rather than as a pairing that 401s on contact.
-  const info = parseStoredPairing(await SecureStore.getItemAsync(KEY));
+  const raw = await SecureStore.getItemAsync(KEY);
+  const info = parseStoredPairing(raw);
   noteIdentity(info);
   // Only the first read of the session is news; after that every change arrives
   // through `savePairing`/`clearPairing`, which publish themselves.
-  if (snapshot.paired === null) publish(info !== null);
+  if (snapshot.paired === null) publish(info !== null, storedPairingNeedsUpgrade(raw) ? 'upgraded' : undefined);
   return info;
 }
 
@@ -115,8 +116,7 @@ export async function savePairing(info: PairingInfo): Promise<void> {
 /**
  * Forget this phone's credential. `reason` is what the pairing screen tells the user:
  * `revoked` (the default) for everything the phone did not choose, `disconnected` for
- * its own Disconnect (v0.30.3), `identity-reset` for an iroh pairing whose phone key is
- * gone (v0.32 Stage A).
+ * its own Disconnect, and `upgraded` for a stored v1 pairing.
  */
 export async function clearPairing(reason: UnpairReason = 'revoked'): Promise<void> {
   await SecureStore.deleteItemAsync(KEY);
@@ -124,11 +124,18 @@ export async function clearPairing(reason: UnpairReason = 'revoked'): Promise<vo
   publish(false, reason);
 }
 
-/** D5: update just the LAN address after a successful mDNS rediscovery. */
-export async function updateLanAddr(lanAddr: string): Promise<void> {
+/** Refresh authenticated address hints without replacing the pinned desktop key. */
+export async function updateAddressHints(
+  addrs: string[],
+  relayUrl: string | null,
+  onlyFor: number,
+): Promise<void> {
+  if (onlyFor !== identityRevision) return;
   const current = await loadPairing();
-  if (!current) return;
-  await savePairing({ ...current, lanAddr });
+  if (onlyFor !== identityRevision || !current) return;
+  if (current.relayUrl === relayUrl && current.addrs.length === addrs.length &&
+      current.addrs.every((addr, index) => addr === addrs[index])) return;
+  await savePairing({ ...current, addrs: [...addrs], relayUrl });
 }
 
 /**

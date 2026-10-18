@@ -2,10 +2,15 @@
 //! `core` functions the Tauri IPC commands call (D11) — the phone and desktop UI
 //! can never disagree about behavior, because there is only one implementation of
 //! each. Runs only while "Phone sync" is enabled in Settings (D1, off by default).
+//!
+//! v0.32 (ADR-0055): served only over iroh (`iroh_transport`), never plain HTTP. There is
+//! no TCP listener, no mDNS advert and no local-network fallback any more: every request
+//! is end to end encrypted to this desktop's key, and comes from a paired phone's key.
 
+pub mod firewall;
 mod handlers;
-#[cfg(feature = "iroh-proto")]
-pub mod iroh_proto;
+pub mod identity;
+pub mod iroh_transport;
 pub mod presence;
 
 use crate::vault::AppState;
@@ -15,17 +20,21 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
-use std::net::SocketAddr;
+use iroh_transport::{PeerKey, TransportHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// D1: fixed default, Settings-editable.
+/// D1: fixed default, Settings-editable. Since v0.32 a UDP port (D7).
 pub const DEFAULT_PORT: u16 = 7414;
 
 /// D4: shell out to the Tailscale CLI first (authoritative if present); fall back to
 /// scanning local interfaces for the CGNAT range (100.64.0.0/10) — covers app-store
 /// install variants that lack the CLI. Re-run each time the pairing pane opens, not
 /// cached, since the address can change between opens.
+///
+/// v0.32 (D8): it only fills in the QR's tailnet hint now. Tailscale is one more path
+/// iroh may dial, not a second protocol.
 pub fn detect_tailscale_addr() -> Option<String> {
     let mut cmd = std::process::Command::new("tailscale");
     cmd.args(["ip", "-4"]);
@@ -63,7 +72,7 @@ pub(crate) fn clean_desktop_name(raw: Option<String>) -> Option<String> {
     raw.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-/// D4: first non-loopback, non-CGNAT private IPv4 — the LAN fallback address.
+/// D4: first non-loopback, non-CGNAT private IPv4 — the QR's LAN hint (v0.32 D8).
 pub fn detect_lan_addr() -> Option<String> {
     if_addrs::get_if_addrs().ok()?.into_iter().find_map(|iface| {
         if iface.is_loopback() {
@@ -79,15 +88,90 @@ pub fn detect_lan_addr() -> Option<String> {
     })
 }
 
+/// v0.32: what the request-facing layers (`auth_middleware`, `pair`, the upload route and
+/// the revoke paths) need from the app. The app passes its `AppHandle`; the in-process
+/// adapter tests (`iroh_transport::tests`) pass a stand-in, which is what lets the real
+/// gate, auth check, pairing flow and upload route run there without a Tauri runtime.
+pub(crate) trait Backend: Clone + Send + Sync + 'static {
+    fn app_state(&self) -> &AppState;
+    /// The Vault id the 401 header and the pairing reply carry.
+    fn vault_id(&self) -> Option<String>;
+    fn max_devices(&self) -> Option<u32>;
+    /// The running transport, for the revoke paths and the set reload after a pairing.
+    fn transport(&self) -> Option<Arc<iroh_transport::Shared>>;
+    /// Bring the window forward and raise the approval dialog (D8, v0.21).
+    fn announce_pairing(&self, request: &crate::pairing::PairingRequest);
+    fn pairing_expired(&self, request_id: &str);
+    fn devices_changed(&self);
+    /// Drop a device's parked long poll (v0.27).
+    fn cut_presence(&self, device_id: &str);
+    /// The upload cap (v0.31.21). Only the tests lower it, to stay small.
+    fn max_attachment_bytes(&self) -> u64 {
+        MAX_ATTACHMENT_BYTES
+    }
+    /// v0.32 (D4): runs one write into an upload's `.part` file (`handlers::write_part`),
+    /// inside the revoke gate and after its paired check. Only the tests change it, to
+    /// stall a write the way a hung Vault drive would and to count the writes that ran.
+    fn run_part_write<T>(&self, write: impl FnOnce() -> T) -> T {
+        write()
+    }
+}
+
+impl Backend for AppHandle {
+    fn app_state(&self) -> &AppState {
+        self.state::<AppState>().inner()
+    }
+
+    fn vault_id(&self) -> Option<String> {
+        crate::vault::read_config(self).and_then(|c| c.vault_id)
+    }
+
+    fn max_devices(&self) -> Option<u32> {
+        crate::vault::read_config(self).map(|c| c.max_devices)
+    }
+
+    fn transport(&self) -> Option<Arc<iroh_transport::Shared>> {
+        iroh_transport::current().map(|r| r.shared.clone())
+    }
+
+    fn announce_pairing(&self, request: &crate::pairing::PairingRequest) {
+        // D8: the app outlives its window since v0.19.7 (ADR-0026). An approval dialog
+        // emitted into a hidden webview is a request that silently times out, so the
+        // window is brought forward *before* the event — the frontend must be there to
+        // receive it.
+        crate::tray::show_main_window(self);
+        let _ = self.emit("pairing-request", request);
+    }
+
+    fn pairing_expired(&self, request_id: &str) {
+        let _ = self.emit("pairing-request-expired", request_id);
+    }
+
+    fn devices_changed(&self) {
+        let _ = self.emit("devices-changed", ());
+    }
+
+    fn cut_presence(&self, device_id: &str) {
+        crate::pairing::cut_channel(self, device_id);
+    }
+}
+
 /// D1: bearer-token check on every route, `/health` included — an unauthenticated
 /// health probe would leak Vault existence, and the phone always has a token anyway.
 ///
 /// v0.21 (ADR-0032): the token is no longer one shared string in `config.json`. It is
 /// hashed and matched against a `devices` row, which is what makes a phone something
-/// the app can name, count and revoke on its own. Two properties this must keep:
+/// the app can name, count and revoke on its own.
 ///
-///   * **`device_for_token` filters `revoked_at IS NULL`.** Losing that clause
-///     silently re-authenticates every device ever revoked, with no error anywhere.
+/// v0.32 (D2): and the row's key must be the key this request's connection proved.
+/// Three properties this must keep:
+///
+///   * **`PeerKey` is mandatory.** Only the iroh adapter sets it; a request without it
+///     is refused here, before any lookup, so no route can be reached by a path that
+///     skipped the adapter.
+///   * **The lookup is `pairing::authenticate`**: token hash, key and
+///     `revoked_at IS NULL` together. Losing any one silently lets in a device that
+///     should be out.
 ///   * **The db lock is taken and released before `next.run`.** It is a
 ///     `std::sync::Mutex`; holding it across the await would make this future
 ///     non-`Send` and, worse, serialise every request behind the slowest one.
@@ -95,7 +179,12 @@ pub fn detect_lan_addr() -> Option<String> {
 /// This trades v0.10's per-request config file read for a per-request indexed lookup,
 /// plus a `last_seen_at` write that is throttled to once a minute per device (D10) —
 /// unthrottled, that write would land on the hot path of every page of every pull.
-async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: Next) -> Response {
+async fn auth_middleware<B: Backend>(State(backend): State<B>, mut req: Request, next: Next) -> Response {
+    let peer = req.extensions().get::<PeerKey>().copied();
+    let transport = req.extensions().get::<TransportHandle>().cloned();
+    let (Some(PeerKey(key)), Some(TransportHandle(shared))) = (peer, transport) else {
+        return iroh_transport::not_paired();
+    };
     let provided = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -103,16 +192,17 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_string);
     let Some(token) = provided else {
-        return unauthorized(&app);
+        return unauthorized(&backend);
     };
 
+    // D4: before the lookup, so a revoke that lands after it trips this token.
+    let cancel = shared.device_token(&key);
     let device_id = {
-        let state = app.state::<AppState>();
-        let guard = state.db.lock().unwrap();
+        let guard = backend.app_state().db.lock().unwrap();
         let Some(conn) = guard.as_ref() else {
-            return unauthorized(&app);
+            return unauthorized(&backend);
         };
-        match crate::pairing::device_for_token(conn, &token) {
+        match crate::pairing::authenticate(conn, &token, &key.to_string()) {
             Ok(Some((id, last_seen))) => {
                 let now = crate::commands::objects::now_ms();
                 // Best-effort: a failed last-seen write must not fail the request the
@@ -130,24 +220,102 @@ async fn auth_middleware(State(app): State<AppHandle>, mut req: Request, next: N
             // only place the caller's identity exists is the lookup above. Putting it
             // in the request rather than re-deriving it in the handler is what stops
             // a second token→device lookup that could forget `revoked_at IS NULL`.
-            req.extensions_mut().insert(CallerDevice(id));
+            req.extensions_mut().insert(CallerDevice { id, key, cancel });
             next.run(req).await
         }
-        None => unauthorized(&app),
+        None => unauthorized(&backend),
     }
 }
 
 /// The authenticated device behind the current request, inserted by
-/// `auth_middleware`. Present on every route inside `authenticated()` and nowhere
+/// `auth_middleware`. Present on every route inside the authenticated router and nowhere
 /// else, so a handler that asks for it cannot be mounted without auth.
+///
+/// v0.32 (D4): with the key it authenticated with and the token its revoke trips.
 #[derive(Debug, Clone)]
-pub(crate) struct CallerDevice(pub String);
+pub(crate) struct CallerDevice {
+    pub id: String,
+    pub key: iroh::EndpointId,
+    pub cancel: tokio_util::sync::CancellationToken,
+}
 
-/// v0.32 Stage A: the phone's iroh key, on requests that arrived over iroh. Absent on
-/// TCP. Only the pairing approval reads it, to name the phone by key, because the
-/// iroh bridge's `ConnectInfo` is a stand-in address.
-#[derive(Debug, Clone)]
-pub(crate) struct IrohPeer(pub String);
+/// v0.32 (D4): is the caller still paired, right now? Every side effect asks this
+/// immediately before it commits, **under the database lock it commits with**, because
+/// `auth_middleware` authorises once, before the handler starts, and a revoke can land in
+/// between. With the check and the write under one lock, a revoke either lands first (and
+/// the write is refused) or after (and the write was before it returned).
+pub(crate) fn still_paired(conn: &rusqlite::Connection, caller: &CallerDevice) -> bool {
+    !caller.cancel.is_cancelled()
+        && crate::pairing::device_is_live(conn, &caller.id, &caller.key.to_string()).unwrap_or(false)
+}
+
+/// v0.32 (D4): the refusal when `still_paired` says no. Work that runs past one handler
+/// (`sync::Requester`) returns it as its error, and `ApiError` turns it into a 401.
+pub(crate) const NO_LONGER_PAIRED: &str = "this device is no longer paired";
+
+/// v0.32 (D4): orders a phone's writes that land **outside the database** against every
+/// revoke, without holding the database lock while they write.
+///
+/// A write inside the database checks `still_paired` under the database lock it commits
+/// with, and a revoke writes its row under that lock too, so the two are already ordered.
+/// A write to a file is not: `config.json`, its mirror inside the Vault and the Vault
+/// pointer (the phone's transcription mode), or an upload's file in the Vault's
+/// `attachments` folder: the folder, the `.part` file, every batch of its bytes and the
+/// rename. Checking under the database lock and writing after releasing it
+/// lets a revoke land in between, and holding the database lock across the file write
+/// (fix round r1) made a slow or hung Vault drive stall every database user, the revoke
+/// included (Stage B review, round 2).
+///
+/// So such a write holds this gate **shared** from its `still_paired` check to the end of
+/// its write (`handlers::write_while_paired`), taking the database lock for the check
+/// alone. Every revoke writes its `revoked_at` row and trips the device's token first,
+/// then takes the gate **exclusively** for a moment before it returns
+/// (`pairing::revoke_gated`, `wait_for_phone_writes`). That wait orders the two:
+///
+///   * a guarded write whose check ran before the row was revoked still holds the gate,
+///     so the revoke returns only after that write has landed;
+///   * a guarded write whose check runs after the row was revoked is refused.
+///
+/// Nothing is written for a device after its revoke returns, and the revoke still takes
+/// effect at once when a write is stuck on a hung drive: the row, the token and the
+/// connections go first, and only the revoke's return waits for the gate.
+///
+/// **Lock order, for every lock a phone write or a revoke can hold together: this gate,
+/// then the transport's paired set (`iroh_transport::Shared::reload`), then
+/// `AppState::vault`, then the database (`AppState::db`), then `vault::CONFIG_MUTATION`.**
+/// Take one only while holding nothing to its right. The gate is taken in exactly two
+/// places, both with no other lock held: the top of `write_while_paired`, and the end of
+/// `revoke_gated`, after the database lock is released and the token trip has run. So:
+///
+///   * nothing holding the database lock, `CONFIG_MUTATION` or the paired set may take the
+///     gate. No revoke from inside a `Requester::write`, a `mutate_config` closure, a
+///     `Shared::reload` loader, or a `write_while_paired` write (that one would also wait
+///     on its own shared hold);
+///   * `phone_write` is never nested. `std::sync::RwLock` may make a new shared hold wait
+///     behind a waiting revoke, and the revoke waits for the first hold.
+///
+/// A `std::sync::RwLock`, never held across an `.await`: its guards aren't `Send`, so the
+/// compiler refuses one inside a handler's future. Both sides block on it, so a caller on
+/// an async runtime or the main thread runs them in `spawn_blocking`. Poisoning is
+/// ignored, because the gate guards no data, only ordering.
+#[derive(Default)]
+pub struct RevokeGate(std::sync::RwLock<()>);
+
+impl RevokeGate {
+    /// Held by a phone's write outside the database, across its `still_paired` check and
+    /// the write. Shared, so two phones' writes don't wait on each other.
+    pub(crate) fn phone_write(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The last step of every revoke: wait until no guarded write is in flight. Taken and
+    /// released at once. By the time a revoke calls this its row is revoked, so a guarded
+    /// write that starts later is refused at its check and there is nothing left to hold
+    /// back.
+    pub(crate) fn wait_for_phone_writes(&self) {
+        drop(self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+}
 
 /// v0.30.2: sent on every 401, naming the Vault that refused. Mirrored as
 /// `VAULT_ID_HEADER` in `packages/shared/src/api.ts`.
@@ -159,18 +327,27 @@ pub(crate) const VAULT_ID_HEADER: &str = "x-tesseract-vault-id";
 /// wrong when a *different* Vault is answering on the same address: after an
 /// uninstall wiped the config, FirstRun's "Use default" opens a new, empty Vault
 /// whose `devices` table knows nobody, and every paired phone threw away a token
-/// the real Vault still honoured. The id is not a secret — it is in the pairing QR
-/// and, with the LAN fallback on, in the mDNS TXT record.
-fn unauthorized(app: &AppHandle) -> Response {
+/// the real Vault still honoured. The id is not a secret — it is in the pairing QR.
+///
+/// v0.32 (D3): only a paired key ever gets here. An unpaired one is stopped by the outer
+/// gate with a bare 401 (`iroh_transport::not_paired`), which carries no Vault id.
+fn unauthorized<B: Backend>(backend: &B) -> Response {
     let mut res = (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    let vault_id = crate::vault::read_config(app).and_then(|c| c.vault_id);
-    if let Some(value) = vault_id.and_then(|id| header::HeaderValue::from_str(&id).ok()) {
+    if let Some(value) = backend.vault_id().and_then(|id| header::HeaderValue::from_str(&id).ok()) {
         res.headers_mut().insert(VAULT_ID_HEADER, value);
     }
     res
 }
 
 fn router(app: AppHandle) -> Router {
+    assemble(authenticated_routes(), app)
+}
+
+/// The whole router around a set of authenticated routes: the auth layer on those, the
+/// public `/pair`, and the outer gate (D3) in front of everything. The app's routes and
+/// the in-process tests' stand-in routes go through this one function, so the tests run
+/// the same layers in the same order.
+pub(crate) fn assemble<B: Backend>(authed: Router<B>, backend: B) -> Router {
     // v0.21: `POST /pair` is the **only** unauthenticated route in the app, and it is
     // deliberately kept in its own router rather than punched through the middleware
     // with a path check — a route added to the list below cannot accidentally inherit
@@ -180,19 +357,30 @@ fn router(app: AppHandle) -> Router {
     // 210MB attachment limit below is a memory-exhaustion vector that needs no
     // credential at all; a pairing request is a few hundred bytes.
     let public = Router::new()
-        .route("/pair", post(handlers::pair))
+        .route("/pair", post(handlers::pair::<B>))
         // v0.24.11: the throttle sits here and nowhere else. Layer order matters only
         // in that the body limit should reject an oversized body without spending
         // budget; both are cheap, and neither reaches the handler.
         .layer(middleware::from_fn(pair_rate_limit))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024));
 
-    authenticated(app.clone()).merge(public).with_state(app)
+    with_auth(authed, backend.clone())
+        .merge(public)
+        .with_state(backend)
+        .layer(middleware::from_fn(iroh_transport::outer_gate))
 }
 
-/// v0.24.11: the request budget one source address has left, and when its window
-/// started. Copied rather than referenced — it is two words, and a `&mut` through a
-/// `HashMap` entry is what made the first draft hold the lock across the decision.
+/// The authenticated routes' own layers: the body limit for everything that buffers, and
+/// `auth_middleware` around it all.
+pub(crate) fn with_auth<B: Backend>(authed: Router<B>, backend: B) -> Router<B> {
+    authed
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES as usize))
+        .layer(middleware::from_fn_with_state(backend, auth_middleware::<B>))
+}
+
+/// v0.24.11: the request budget left, and when its window started. Copied rather than
+/// referenced — it is two words, and a `&mut` held across the decision is what made the
+/// first draft hold the lock too long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PairBudget {
     window_start: std::time::Instant,
@@ -204,21 +392,16 @@ pub struct PairBudget {
 /// A real phone sends **one** `POST /pair` per pairing attempt, and a person retrying
 /// a bad scan sends a handful. Twenty a minute is far above that and far below what
 /// lockout churn needs: five wrong guesses kill a displayed code, so a burst of 20
-/// buys an attacker four dead codes per minute per address instead of an unbounded
-/// stream. `scripts/api-smoke.ps1` sends one.
+/// buys an attacker four dead codes per minute instead of an unbounded stream.
 pub const PAIR_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 pub const PAIR_BURST: u32 = 20;
 
-/// Stop the map growing without bound. Only reached by something making requests from
-/// many addresses, which is the case that would grow it.
-const PAIR_BUCKET_CAP: usize = 1024;
-
-/// Spend one request from a source's budget. **Pure** — takes the budget it finds and
-/// returns the budget to store plus whether the request may proceed.
+/// Spend one request from the budget. **Pure** — takes the budget it finds and returns
+/// the budget to store plus whether the request may proceed.
 ///
 /// Split out because the axum surface here is deliberately untested (`CLAUDE.md`: the
 /// handlers need a live `AppHandle`), and a rate limiter whose arithmetic has no test
-/// is a rate limiter nobody can change safely. Same seam-extraction as `choose_bind`.
+/// is a rate limiter nobody can change safely.
 ///
 /// A window is a fixed refill, not a sliding one: cheaper, and the difference only
 /// shows up in how an attacker's 20 requests bunch inside a minute they were always
@@ -241,29 +424,17 @@ pub fn spend_pair_budget(
     (PairBudget { remaining: budget.remaining - 1, ..budget }, true)
 }
 
-/// Forget budgets whose window has closed. Called only when the map is over its cap —
-/// pruning on every request would walk the whole map to save nothing.
-fn prune_pair_budgets(
-    buckets: &mut std::collections::HashMap<std::net::IpAddr, PairBudget>,
-    now: std::time::Instant,
-) {
-    if buckets.len() <= PAIR_BUCKET_CAP {
-        return;
-    }
-    buckets.retain(|_, b| now.duration_since(b.window_start) < PAIR_WINDOW);
-}
-
-static PAIR_BUDGETS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, PairBudget>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// v0.24.11: per-source-address throttle on the one unauthenticated route.
+/// v0.24.11: a throttle on the one unauthenticated route.
 ///
 /// `PairingCode`'s `MAX_CODE_ATTEMPTS` caps wrong guesses **per code**, and codes
 /// regenerate without limit — so five junk requests killed whichever QR was on screen
-/// and the cycle repeated forever, from anywhere on the network or from a web page the
-/// user happened to open (nothing here validates `Origin` or `Host`). The per-code cap
-/// protects the code; this protects the *ability to have a claimable code at all*.
+/// and the cycle repeated forever. The per-code cap protects the code; this protects the
+/// *ability to have a claimable code at all*.
+///
+/// v0.32 (D5): **one budget for every caller**, kept by the running transport. It was
+/// per source address, but over iroh a caller is a key, and keys are free to mint, so a
+/// per-key budget limits nothing. Only an unpaired key holding a live code, or a paired
+/// phone, gets this far at all (the outer gate).
 ///
 /// Deliberately not layered onto the authenticated router: a sync run is many requests
 /// per second by design, and a limiter there would be a self-inflicted outage.
@@ -272,17 +443,14 @@ static PAIR_BUDGETS: std::sync::LazyLock<
 /// across the await would make this future non-`Send` and serialise every pairing
 /// request behind the slowest one, which is the same rule `auth_middleware` states for
 /// the db lock.
-async fn pair_rate_limit(
-    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<SocketAddr>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let now = std::time::Instant::now();
+async fn pair_rate_limit(req: Request, next: Next) -> Response {
+    let Some(TransportHandle(shared)) = req.extensions().get::<TransportHandle>().cloned() else {
+        return iroh_transport::not_paired();
+    };
     let allowed = {
-        let mut buckets = PAIR_BUDGETS.lock().unwrap();
-        prune_pair_budgets(&mut buckets, now);
-        let (next_budget, allowed) = spend_pair_budget(buckets.get(&remote.ip()).copied(), now);
-        buckets.insert(remote.ip(), next_budget);
+        let mut budget = shared.pair_budget.lock().unwrap();
+        let (next_budget, allowed) = spend_pair_budget(*budget, std::time::Instant::now());
+        *budget = Some(next_budget);
         allowed
     };
 
@@ -291,14 +459,14 @@ async fn pair_rate_limit(
         // person retrying a fumbled scan, and "429" tells them nothing to do.
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            "Too many pairing attempts from this address. Wait a minute and scan again.",
+            "Too many pairing attempts. Wait a minute and scan again.",
         )
             .into_response();
     }
     next.run(req).await
 }
 
-fn authenticated(app: AppHandle) -> Router<AppHandle> {
+fn authenticated_routes() -> Router<AppHandle> {
     Router::new()
         .route("/health", get(handlers::health))
         .route("/objects", get(handlers::list_objects).post(handlers::create_object))
@@ -306,7 +474,7 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/objects/:id/attachments", get(handlers::list_attachments))
         .route(
             "/attachments/:id",
-            get(handlers::get_attachment).put(handlers::put_attachment),
+            get(handlers::get_attachment).put(handlers::put_attachment::<AppHandle>),
         )
         .route("/collections", get(handlers::list_collections))
         .route("/insights", get(handlers::list_insights))
@@ -314,8 +482,8 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
         .route("/insights/:id/dismiss", post(handlers::dismiss_insight))
         .route("/tombstones", get(handlers::list_tombstones))
         // v0.25 (ADR-0037): the phone sends a query, not a corpus. Authenticated like
-        // everything here — sitting inside this router is what gives it the
-        // `revoked_at IS NULL` device lookup, rather than a check it could forget.
+        // everything here — sitting inside this router is what gives it the device
+        // check, rather than a check it could forget.
         .route("/search", get(handlers::search))
         .route("/sync/run", post(handlers::run_sync))
         // v0.11 D11 amendment: tags/relationships were never in v0.10's original
@@ -349,8 +517,6 @@ fn authenticated(app: AppHandle) -> Router<AppHandle> {
             axum::routing::put(handlers::set_transcription_mode)
                 .layer(axum::extract::DefaultBodyLimit::max(4 * 1024)),
         )
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES as usize))
-        .layer(middleware::from_fn_with_state(app, auth_middleware))
 }
 
 /// v0.31.21: the biggest attachment the server accepts, ~200 MB plus header headroom.
@@ -393,43 +559,12 @@ pub(crate) fn sweep_stale_parts(dir: &std::path::Path, older_than: std::time::Du
     removed
 }
 
-/// Which interface the server listens on (v0.21 D14).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BindChoice {
-    /// The LAN fallback is on: every interface, as it has been since v0.10.
-    AllInterfaces,
-    /// The LAN fallback is off: the Tailscale interface alone. The port is then not
-    /// present on the local network at all — which is a stronger statement than
-    /// "present and refusing", because the unencrypted path cannot be reached even by
-    /// something holding a valid token.
-    TailscaleOnly(std::net::IpAddr),
-}
-
-/// D14/D15, pure so it can be tested without a socket. Splitting this out is not
-/// ceremony: the failure case is a *refusal to start*, and getting the condition
-/// backwards would either expose the LAN silently or brick Phone sync silently.
-pub fn choose_bind(allow_lan_fallback: bool, ts_addr: Option<&str>) -> Result<BindChoice, String> {
-    if allow_lan_fallback {
-        return Ok(BindChoice::AllInterfaces);
-    }
-    match ts_addr.and_then(|a| a.parse::<std::net::IpAddr>().ok()) {
-        Some(ip) => Ok(BindChoice::TailscaleOnly(ip)),
-        // D15: refuse loudly rather than quietly falling back to the cleartext path
-        // the user just switched off. The message has to name both ways out, because
-        // either is a legitimate answer.
-        None => Err("No Tailscale address was detected, and the local-network fallback is \
-                     turned off, so there is nowhere safe to listen. Start Tailscale, or turn \
-                     the local-network fallback back on in Settings → Phone sync."
-            .to_string()),
-    }
-}
-
 /// D1: bind, spawn on the existing tokio runtime, store the join handle so `stop` can
-/// abort it. Also starts the D5 mDNS advertisement.
+/// abort it.
 ///
-/// v0.21 D14: *where* it binds now depends on `allow_lan_fallback`, and the mDNS
-/// advertisement follows it — announcing `_tesseract._tcp.local` to a network the
-/// server is not listening on would be disclosure with no upside.
+/// v0.32: the endpoint is iroh's, under this Vault's desktop key (D6). A key that can't
+/// be read, or a restored Vault with paired phones and no key here, means no server at
+/// all until the user acts in Settings (`identity_state`).
 pub async fn start(app: &AppHandle) -> Result<(), String> {
     let result = bind_and_serve(app).await;
     // v0.30.2: every start records its outcome, so the pill can say "on, but not
@@ -444,10 +579,9 @@ pub async fn start(app: &AppHandle) -> Result<(), String> {
 /// re-reads `server_status` on it.
 pub const SERVER_STATUS_EVENT: &str = "server-status";
 
-/// v0.30.2: the wait before retry `attempt` (0-based). Quick at first, because the
-/// common failure is Tailscale finishing its login a few seconds after ours, then
-/// settling at once a minute so a machine that is genuinely offline is not woken
-/// every few seconds for the rest of the day.
+/// v0.30.2: the wait before retry `attempt` (0-based). Quick at first, then settling at
+/// once a minute so a machine that is genuinely offline is not woken every few seconds
+/// for the rest of the day.
 pub(crate) fn retry_delay(attempt: u32) -> std::time::Duration {
     const STEPS: [u64; 5] = [2, 5, 10, 30, 60];
     std::time::Duration::from_secs(STEPS[(attempt as usize).min(STEPS.len() - 1)])
@@ -461,8 +595,10 @@ pub(crate) fn retry_delay(attempt: u32) -> std::time::Duration {
 /// Checks `server_enabled` from `config.json` on every pass rather than capturing
 /// it, because the user switching Phone sync off mid-retry is exactly the case
 /// where a captured `true` would bind a port they just closed.
+///
+/// v0.32 (D6): an identity problem stops the loop. Retrying can't fix a key that won't
+/// decrypt or a re-pair nobody has confirmed; the Settings action that does restarts it.
 pub fn keep_trying(app: &AppHandle) {
-    use std::sync::atomic::Ordering;
     if app.state::<AppState>().server_retrying.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -487,10 +623,87 @@ pub fn keep_trying(app: &AppHandle) {
                 Ok(()) => return,
                 Err(e) => eprintln!("[tesseract] phone sync could not start (attempt {}): {e}", attempt + 1),
             }
+            if identity_status().state != IdentityState::Ready {
+                return;
+            }
             tokio::time::sleep(retry_delay(attempt)).await;
             attempt = attempt.saturating_add(1);
         }
     });
+}
+
+/// v0.32 (D6): where the desktop key stands, as Settings shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IdentityState {
+    /// Loaded, or minted for a Vault with no paired phones. Also the state before the
+    /// first start, when nothing has been read yet.
+    #[default]
+    Ready,
+    /// A restored Vault: live phones, but no key on this machine. The server waits for
+    /// "This Vault was paired from another computer. Re-pair your phones."
+    NeedsRepairConfirmation,
+    /// A key file that can't be decrypted while phones are paired. The server never
+    /// quietly mints a new key, which would orphan every phone without a word.
+    Unreadable,
+}
+
+#[derive(Debug, Clone, Default)]
+struct IdentityStatus {
+    state: IdentityState,
+    error: Option<String>,
+    /// The last key loaded, for Settings while the server is off.
+    key_short: Option<String>,
+}
+
+static IDENTITY: std::sync::Mutex<IdentityStatus> =
+    std::sync::Mutex::new(IdentityStatus { state: IdentityState::Ready, error: None, key_short: None });
+
+fn identity_status() -> IdentityStatus {
+    IDENTITY.lock().unwrap().clone()
+}
+
+fn set_identity(state: IdentityState, error: Option<String>, key: Option<&[u8; 32]>) {
+    let mut status = IDENTITY.lock().unwrap();
+    status.state = state;
+    status.error = error;
+    if let Some(key) = key {
+        status.key_short = Some(iroh_transport::short_code(&iroh::SecretKey::from_bytes(key).public()));
+    }
+}
+
+/// D6: this Vault's desktop key, or why the server must not start. Counts live devices
+/// first, because what a missing or unreadable key means depends on whether any phone
+/// could be orphaned.
+fn load_identity(app: &AppHandle, vault_id: &str) -> Result<[u8; 32], String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let live = {
+        let state = app.state::<AppState>();
+        let guard = state.db.lock().unwrap();
+        let conn = guard.as_ref().ok_or("vault not initialized")?;
+        crate::pairing::active_device_count(conn).map_err(|e| e.to_string())? as usize
+    };
+    match identity::load_or_mint(&dir, vault_id, live) {
+        Ok(identity::IdentityLoad::Ready(key)) => {
+            set_identity(IdentityState::Ready, None, Some(&key));
+            Ok(key)
+        }
+        Ok(identity::IdentityLoad::NeedsRepairConfirmation) => {
+            set_identity(IdentityState::NeedsRepairConfirmation, None, None);
+            Err("This Vault was paired from another computer. Re-pair your phones in Settings → \
+                 Phone sync to start Phone sync on this one."
+                .to_string())
+        }
+        Ok(identity::IdentityLoad::Unreadable(reason)) => {
+            let message = format!(
+                "This desktop's key can't be read ({reason}), so Phone sync won't start. Reset \
+                 the desktop identity in Settings → Phone sync, then re-pair your phones."
+            );
+            set_identity(IdentityState::Unreadable, Some(reason), None);
+            Err(message)
+        }
+        Err(e) => Err(format!("could not load this desktop's key: {e}")),
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -500,6 +713,17 @@ pub struct ServerStatus {
     pub running: bool,
     /// Why the last attempt failed, while it is still failing.
     pub error: Option<String>,
+    /// v0.32 (D5): the desktop key's short code, for comparing with the phone's screen.
+    pub desktop_key_short: Option<String>,
+    /// v0.32: the endpoint's current home relay, else `config.json`'s `relayUrl`.
+    pub relay_url: Option<String>,
+    /// v0.32 (D7): the UDP port actually bound.
+    pub udp_port: Option<u16>,
+    /// v0.32 (D7): `serverPort` was taken and the endpoint bound a free port instead.
+    pub port_fallback: bool,
+    /// v0.32 (D6): `"ready"`, `"needsRepairConfirmation"` or `"unreadable"`.
+    pub identity_state: IdentityState,
+    pub identity_error: Option<String>,
 }
 
 /// v0.30.2: is anything actually listening? `serverEnabled` is what the user asked
@@ -508,9 +732,21 @@ pub struct ServerStatus {
 pub fn server_status(app: AppHandle) -> ServerStatus {
     let state = app.state::<AppState>();
     let running = state.server_handle.lock().unwrap().is_some();
+    let transport = iroh_transport::current();
+    let identity = identity_status();
+    let config_relay = crate::vault::read_config(&app).and_then(|c| c.relay_url);
     ServerStatus {
         running,
         error: if running { None } else { state.server_error.lock().unwrap().clone() },
+        desktop_key_short: transport
+            .as_ref()
+            .map(|t| iroh_transport::short_code(&t.endpoint.id()))
+            .or(identity.key_short),
+        relay_url: transport.as_ref().and_then(|t| iroh_transport::home_relay(&t.endpoint)).or(config_relay),
+        udp_port: transport.as_ref().and_then(|t| t.udp_port),
+        port_fallback: transport.as_ref().is_some_and(|t| t.port_fallback),
+        identity_state: identity.state,
+        identity_error: identity.error,
     }
 }
 
@@ -531,23 +767,113 @@ pub async fn tailscale_addr() -> Option<String> {
         .flatten()
 }
 
+/// v0.32 (D13): Settings' "Direct connections" row. Read without admin rights;
+/// `spawn_blocking` because it runs `netsh`.
+#[tauri::command]
+pub async fn firewall_state() -> firewall::RuleState {
+    tauri::async_runtime::spawn_blocking(firewall::rule_state)
+        .await
+        .unwrap_or_else(|e| firewall::RuleState::Unknown(e.to_string()))
+}
+
+/// v0.32 (D13): the row's **Allow** button: the installer's rule command, elevated (one
+/// UAC prompt), then the state read again.
+#[tauri::command]
+pub async fn firewall_allow() -> Result<firewall::RuleState, String> {
+    tauri::async_runtime::spawn_blocking(firewall::allow_elevated)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// v0.32 (D6): Settings' "Reset desktop identity", behind `confirmAction`. Revokes every
+/// phone, mints a new key, and restarts Phone sync under it. The way out of an unreadable
+/// key, and the only way to change the key on purpose.
+#[tauri::command]
+pub async fn reset_desktop_identity(app: AppHandle) -> Result<(), String> {
+    remint_identity(&app).await
+}
+
+/// v0.32 (D6): the answer to "This Vault was paired from another computer. Re-pair your
+/// phones." Revokes the rows the restored Vault arrived with (they would otherwise hold
+/// slots against `maxDevices`), mints this machine's key and starts Phone sync.
+#[tauri::command]
+pub async fn confirm_repair_after_restore(app: AppHandle) -> Result<(), String> {
+    if identity_status().state != IdentityState::NeedsRepairConfirmation {
+        return Err("There is no re-pair waiting to be confirmed.".to_string());
+    }
+    remint_identity(&app).await
+}
+
+/// Both identity resets: every phone revoked first (so none is left trusting a key this
+/// desktop no longer has), the old endpoint stopped, a new key minted, Phone sync started
+/// again if it is on.
+async fn remint_identity(app: &AppHandle) -> Result<(), String> {
+    let vault_id = crate::vault::ensure_vault_id(app)?;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    // Off the runtime: the revoke's last step waits for any phone write outside the
+    // database still in flight (`pairing::revoke_gated`).
+    let revoking = app.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::pairing::revoke_every_device(&revoking))
+        .await
+        .map_err(|e| e.to_string())??;
+    stop(app).await;
+    let key = identity::mint_new(&dir, &vault_id)?;
+    set_identity(IdentityState::Ready, None, Some(&key));
+    if crate::vault::read_config(app).is_some_and(|c| c.server_enabled) {
+        keep_trying(app);
+    }
+    let _ = app.emit(SERVER_STATUS_EVENT, ());
+    Ok(())
+}
+
+/// v0.32: a different Vault was opened while a server may be running. Its key and its
+/// paired set belong to the Vault that was open before, so it is stopped and, if Phone
+/// sync is on, started again for this one.
+pub(crate) fn vault_switched(app: &AppHandle, server_enabled: bool) {
+    let running = app.state::<AppState>().server_handle.lock().unwrap().is_some();
+    if !running {
+        if server_enabled {
+            keep_trying(app);
+        }
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        stop(&app).await;
+        if server_enabled {
+            keep_trying(&app);
+        }
+    });
+}
+
+/// v0.32 (D7 address refresh): what `/health` tells the phone about where to find this
+/// desktop, read from the endpoint at request time.
+pub(crate) fn endpoint_hints() -> (Vec<String>, Option<String>) {
+    match iroh_transport::current() {
+        Some(t) => (iroh_transport::direct_addrs(&t.endpoint), iroh_transport::home_relay(&t.endpoint)),
+        None => (Vec::new(), None),
+    }
+}
+
 async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
+    let _lifecycle = iroh_transport::LIFECYCLE.lock().await;
     let state = app.state::<AppState>();
     if state.server_handle.lock().unwrap().is_some() {
         return Ok(()); // already running
     }
     let cfg = crate::vault::read_config(app).ok_or("vault not initialized")?;
-    let port = cfg.server_port;
+    let vault_id = crate::vault::ensure_vault_id(app)?;
+    let key = load_identity(app, &vault_id)?;
+    let relay = iroh_transport::Relay::from_config(cfg.relay_url.as_deref())?;
 
-    let bind = choose_bind(cfg.allow_lan_fallback, detect_tailscale_addr().as_deref())?;
-    let addr = match bind {
-        BindChoice::AllInterfaces => SocketAddr::from(([0, 0, 0, 0], port)),
-        BindChoice::TailscaleOnly(ip) => SocketAddr::new(ip, port),
-    };
+    let window_app = app.clone();
+    let shared = iroh_transport::Shared::new(move || {
+        crate::pairing::pairing_window_open(window_app.state::<AppState>().inner())
+    });
+    shared.reload(|| iroh_transport::load_paired_keys(state.inner()));
+    let bound =
+        iroh_transport::bind(&key, iroh_transport::Listen::Everywhere(cfg.server_port), &relay, &shared).await?;
 
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("failed to bind {addr}: {e}"))?;
     // v0.31.24: uploads a quit or crash cut off; a live one is younger than twice the idle limit.
     if let Some(vault) = state.vault.lock().unwrap().clone() {
         sweep_stale_parts(&vault.join("attachments"), std::time::Duration::from_secs(2 * UPLOAD_IDLE_SECS));
@@ -555,26 +881,20 @@ async fn bind_and_serve(app: &AppHandle) -> Result<(), String> {
     let generation = SERVER_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     SERVER_RUNNING.store(true, Ordering::SeqCst);
     let router = stop_guard(router(app.clone()), &SERVER_GENERATION, generation, &SERVER_RUNNING);
-    // v0.32 Stage A: the same guarded router over iroh, beside TCP. Only a test build
-    // has the feature, and there an iroh failure must fail the start: the status pill
-    // and the retry loop then see it, and no QR goes out without the iroh fields.
-    #[cfg(feature = "iroh-proto")]
-    if let Err(e) = iroh_proto::start(app, router.clone(), generation).await {
-        SERVER_RUNNING.store(false, Ordering::SeqCst);
-        return Err(e);
-    }
-    // v0.21: `into_make_service_with_connect_info` is what gives `POST /pair` the
-    // peer address. The approval dialog names where the request came from, and
-    // "somewhere on your network" is not a thing a user can act on.
-    let service = router.into_make_service_with_connect_info::<SocketAddr>();
-    let handle = tauri::async_runtime::spawn(async move {
-        let _ = axum::serve(listener, service).await;
+    eprintln!(
+        "[tesseract] phone sync serving as {} on UDP {:?}{}",
+        bound.endpoint.id(),
+        bound.udp_port,
+        if bound.port_fallback { " (configured port was taken)" } else { "" }
+    );
+    let handle = tauri::async_runtime::spawn(iroh_transport::serve(bound.endpoint.clone(), shared.clone(), router));
+    iroh_transport::publish(iroh_transport::Running {
+        endpoint: bound.endpoint,
+        shared,
+        udp_port: bound.udp_port,
+        port_fallback: bound.port_fallback,
     });
     *state.server_handle.lock().unwrap() = Some(handle);
-
-    if cfg.allow_lan_fallback {
-        crate::pairing::start_mdns(app, port);
-    }
     Ok(())
 }
 
@@ -591,17 +911,17 @@ pub const RESTARTED_HEADER: &str = "x-tesseract-restarted";
 
 /// v0.31.1: "Phone sync off" must reach a phone that is already connected.
 ///
-/// Aborting the accept loop (`stop`) closes the listener, but hyper's per-connection
-/// tasks are separate: a phone's keep-alive connections stayed open and kept being
-/// served. Seen on the phone: it synced "ok" 12 s after the switch-off, and its next
-/// parked long-poll re-registered it as connected after `Presence::clear()`. This layer
-/// makes every request on a stopped server's connection a 503 with `Connection: close`,
-/// so hyper closes the connection after answering and nothing more is served.
+/// Aborting the accept loop (`stop`) stops new connections, but a phone's connection
+/// kept being served. Seen on the phone: it synced "ok" 12 s after the switch-off, and
+/// its next parked long-poll re-registered it as connected after `Presence::clear()`.
+/// This layer makes every request on a stopped server's connection a 503 with
+/// `Connection: close`, so nothing more is served. (v0.32: stopping now also closes the
+/// endpoint and every connection on it; this stays for a request that races the close.)
 ///
-/// v0.31.24: a restart (the local-Wi-Fi switch, a port change) also moves the
-/// generation on, and the stale connection was told "phone sync is off" while a new
-/// server was running (2026-10-04 test desktop run). When `running` says a newer server
-/// is up, the answer says so and carries `RESTARTED_HEADER`.
+/// v0.31.24: a restart (a port change) also moves the generation on, and the stale
+/// connection was told "phone sync is off" while a new server was running (2026-10-04
+/// test desktop run). When `running` says a newer server is up, the answer says so and
+/// carries `RESTARTED_HEADER`.
 fn stop_guard(
     router: Router,
     current: &'static AtomicU64,
@@ -627,12 +947,14 @@ fn stop_guard(
     }))
 }
 
-/// Aborts the server task + tears down mDNS. Cheap and idempotent — safe to call
-/// even if nothing is running (Settings toggle-off, app shutdown).
+/// Stops the server: the accept loop, then every connection and the endpoint itself.
+/// Cheap and idempotent — safe to call even if nothing is running (Settings toggle-off,
+/// app shutdown).
 pub async fn stop(app: &AppHandle) {
+    let _lifecycle = iroh_transport::LIFECYCLE.lock().await;
     let state = app.state::<AppState>();
-    // v0.31.1: first, so a request already in flight on a kept-alive connection is
-    // refused from this moment on (`stop_guard`).
+    // v0.31.1: first, so a request already in flight on a kept connection is refused
+    // from this moment on (`stop_guard`).
     SERVER_GENERATION.fetch_add(1, Ordering::SeqCst);
     SERVER_RUNNING.store(false, Ordering::SeqCst);
     if let Some(handle) = state.server_handle.lock().unwrap().take() {
@@ -640,17 +962,15 @@ pub async fn stop(app: &AppHandle) {
     }
     *state.server_error.lock().unwrap() = None;
     let _ = app.emit(SERVER_STATUS_EVENT, ());
-    crate::pairing::stop_mdns(app);
-    // v0.32 Stage A: close every iroh connection, so a connected phone is cut (A6).
-    #[cfg(feature = "iroh-proto")]
-    iroh_proto::stop().await;
-    // v0.27: aborting the accept loop does not cancel the per-connection tasks hyper
-    // already spawned, so a parked long-poll can outlive the listener by up to its
-    // 25s timeout — and its `Registration` would keep that phone marked connected
-    // while Phone sync is switched off. Clearing the map is the statement that
-    // nothing is reachable any more; the stale handlers then find their slot gone
-    // and free nothing on the way out. (v0.31.1: a kept-alive connection outlived it
-    // for much longer than 25 s and served new requests; `stop_guard` closes those.)
+    // v0.32 (D4): Phone sync off closes the endpoint, so a connected phone is cut at
+    // once (gate A6), long poll and uploads included.
+    if let Some(running) = iroh_transport::take() {
+        iroh_transport::shut_down(&running.endpoint, &running.shared).await;
+    }
+    // v0.27: a parked long-poll's `Registration` would keep that phone marked
+    // connected while Phone sync is switched off. Clearing the map is the statement
+    // that nothing is reachable any more; the stale handlers then find their slot gone
+    // and free nothing on the way out.
     app.state::<presence::Presence>().clear();
 }
 
@@ -695,27 +1015,6 @@ mod tests {
         let secs: Vec<u64> = (0..7).map(|a| retry_delay(a).as_secs()).collect();
         assert_eq!(secs, vec![2, 5, 10, 30, 60, 60, 60]);
         assert_eq!(retry_delay(u32::MAX).as_secs(), 60);
-    }
-
-    /// D14: the fallback on is v0.10's behaviour, unchanged — an upgrade must not
-    /// quietly narrow what a working setup can reach.
-    #[test]
-    fn v0_21_lan_fallback_on_binds_every_interface() {
-        assert_eq!(choose_bind(true, Some("100.64.1.2")), Ok(BindChoice::AllInterfaces));
-        assert_eq!(
-            choose_bind(true, None),
-            Ok(BindChoice::AllInterfaces),
-            "with the fallback on, Tailscale's absence is irrelevant"
-        );
-    }
-
-    /// D14: off means the port is not on the LAN at all. Binding `0.0.0.0` and
-    /// rejecting requests would leave the cleartext path reachable by anything
-    /// holding a token — the switch has to move the listener, not just the policy.
-    #[test]
-    fn v0_21_lan_fallback_off_binds_tailscale_only() {
-        let choice = choose_bind(false, Some("100.64.1.2")).unwrap();
-        assert_eq!(choice, BindChoice::TailscaleOnly("100.64.1.2".parse().unwrap()));
     }
 
     // ---- v0.24.11: the /pair throttle -----------------------------------
@@ -766,60 +1065,6 @@ mod tests {
         }
         let (_, allowed) = spend_pair_budget(budget, idle_for_an_hour);
         assert!(!allowed, "an hour of silence buys one burst, not sixty");
-    }
-
-    /// Budgets are per address, so one source exhausting itself must not touch the
-    /// phone the user is actually holding. The map keying is what provides this; the
-    /// test pins it because "throttled the wrong device" is a silent failure.
-    #[test]
-    fn v0_24_11_pair_budgets_are_kept_per_source_address() {
-        let t0 = std::time::Instant::now();
-        let mut buckets: std::collections::HashMap<std::net::IpAddr, PairBudget> =
-            Default::default();
-        let attacker: std::net::IpAddr = "192.168.1.99".parse().unwrap();
-        let phone: std::net::IpAddr = "192.168.1.42".parse().unwrap();
-
-        for _ in 0..PAIR_BURST + 5 {
-            let (next, _) = spend_pair_budget(buckets.get(&attacker).copied(), t0);
-            buckets.insert(attacker, next);
-        }
-        let (_, attacker_allowed) = spend_pair_budget(buckets.get(&attacker).copied(), t0);
-        assert!(!attacker_allowed);
-
-        let (_, phone_allowed) = spend_pair_budget(buckets.get(&phone).copied(), t0);
-        assert!(phone_allowed, "an unrelated address has its own budget");
-    }
-
-    /// The map may not grow without bound, and pruning must not evict a source that is
-    /// currently being throttled — dropping a spent budget would hand it a fresh one,
-    /// turning the cleanup into the bypass.
-    #[test]
-    fn v0_24_11_pruning_forgets_idle_sources_and_keeps_live_ones() {
-        let t0 = std::time::Instant::now();
-        let mut buckets: std::collections::HashMap<std::net::IpAddr, PairBudget> =
-            Default::default();
-
-        // Under the cap, nothing is walked at all — cheap path, and asserted so a
-        // future "prune every request" change is a deliberate one.
-        buckets.insert("10.0.0.1".parse().unwrap(), PairBudget { window_start: t0, remaining: 0 });
-        prune_pair_budgets(&mut buckets, t0 + std::time::Duration::from_secs(3600));
-        assert_eq!(buckets.len(), 1, "under the cap, pruning is a no-op");
-
-        // Over the cap: stale entries go, the live one stays.
-        for i in 0..=PAIR_BUCKET_CAP {
-            let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::from(0x0a00_0000u32 + i as u32 + 2));
-            buckets.insert(ip, PairBudget { window_start: t0, remaining: 0 });
-        }
-        let live: std::net::IpAddr = "203.0.113.7".parse().unwrap();
-        let later = t0 + std::time::Duration::from_secs(3600);
-        buckets.insert(live, PairBudget { window_start: later, remaining: 0 });
-
-        prune_pair_budgets(&mut buckets, later);
-        assert_eq!(
-            buckets.keys().copied().collect::<Vec<_>>(),
-            vec![live],
-            "an address still inside its window keeps its spent budget",
-        );
     }
 
     const ONE_MS: std::time::Duration = std::time::Duration::from_millis(1);
@@ -919,24 +1164,11 @@ mod tests {
         let path = std::env::temp_dir().join(format!("tess-stall-{}.part", uuid::Uuid::now_v7()));
         let res = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            handlers::stream_to_file(body, &path, 1024, std::time::Duration::from_millis(200)),
+            handlers::stream_to_file(body, &path, 1024, std::time::Duration::from_millis(200), &Default::default(), handlers::write_part),
         )
         .await
         .expect("a silent client must not be waited on for ever");
         assert_eq!(res.expect_err("it gives up").0, StatusCode::REQUEST_TIMEOUT);
         let _ = std::fs::remove_file(&path);
-    }
-
-    /// D15: no Tailscale and no fallback is a refusal, not a silent downgrade — and
-    /// the message must name both ways out, because either is a valid answer.
-    #[test]
-    fn v0_21_no_tailscale_and_no_fallback_refuses_to_start() {
-        let err = choose_bind(false, None).unwrap_err();
-        assert!(err.contains("Tailscale"), "must name the thing that isn't running");
-        assert!(err.contains("local-network fallback"), "and the switch that would fix it");
-
-        // A garbage address is the same situation as no address: there is still
-        // nowhere safe to listen, so it must refuse rather than parse-and-hope.
-        assert!(choose_bind(false, Some("not-an-ip")).is_err());
     }
 }

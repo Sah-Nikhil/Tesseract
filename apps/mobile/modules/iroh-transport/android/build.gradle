@@ -1,26 +1,14 @@
-// v0.32 Stage A (ADR-0055): the Expo module over the Rust iroh transport.
+// v0.32 (ADR-0055): the Expo module over the Rust iroh transport, the phone's only
+// transport to the desktop.
 //
-// Two builds of this module, chosen by one switch so release behaviour stays exactly as
-// it was unless someone asks for the prototype:
+// Every build packages src/iroh: the module, the UniFFI Kotlin bindings, JNA, the
+// ACCESS_NETWORK_STATE permission and libtesseract_iroh.so. The build fails if
+// `build-rust.sh` has not produced the library and bindings, or if they are older than
+// the Rust source (never package a stale library).
 //
-//   EXPO_PUBLIC_IROH_PROTO=1 (environment; the only switch)
-//     -> src/iroh: the real module, the UniFFI Kotlin bindings, JNA, the
-//        ACCESS_NETWORK_STATE permission and libtesseract_iroh.so. Fails the build if
-//        `build-rust.sh` has not produced the library and bindings, or if they are older
-//        than the Rust source (never package a stale library).
-//   otherwise
-//     -> src/stub: a registered module whose `isAvailable()` is false. No native
-//        library, no JNA, no new permission: functionally the app before v0.32, plus
-//        that small stub.
-//
-// The same environment variable turns the JS side on (Metro inlines
-// `process.env.EXPO_PUBLIC_*` into the bundle). There is deliberately no Gradle
-// property for it: one that switched only this half produced an APK whose library was
-// in it while the bundle used TCP. Expo can also read the variable from an `.env` file
-// that Gradle never sees; the JS side treats either half being on as on and refuses to
-// send an iroh pairing's requests anywhere else when the library is missing
-// (`src/lib/iroh-route.ts`), so a mismatch fails loudly instead of using TCP.
-// Autolinking finds this directory by itself (see pipeline-service's build.gradle).
+// Stage A's EXPO_PUBLIC_IROH_PROTO switch and its src/stub module are gone: src/stub is
+// no longer compiled. Autolinking finds this directory by itself (see
+// pipeline-service's build.gradle).
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
@@ -31,11 +19,8 @@ version = '0.1.0'
 
 if (project.hasProperty('tesseractIroh')) {
   throw new GradleException(
-    "iroh-transport: -PtesseractIroh is gone. Set EXPO_PUBLIC_IROH_PROTO=1 in the environment " +
-    "instead, so the JS bundle and this module are switched together.")
+    "iroh-transport: -PtesseractIroh is gone. iroh is the only transport now; no switch is needed.")
 }
-
-def irohOn = System.getenv('EXPO_PUBLIC_IROH_PROTO') == '1'
 
 def soFile = file('src/iroh/jniLibs/arm64-v8a/libtesseract_iroh.so')
 def bindingsFile = file('src/iroh/java/uniffi/tesseract_iroh/tesseract_iroh.kt')
@@ -46,52 +31,41 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
-    if (irohOn) {
-      // JNA and the UniFFI bindings work by reflection; keep them if R8 is ever on.
-      consumerProguardFiles 'src/iroh/proguard-rules.pro'
-    }
+    // JNA and the UniFFI bindings work by reflection; keep them if R8 is ever on.
+    consumerProguardFiles 'src/iroh/proguard-rules.pro'
   }
   sourceSets {
     main {
-      if (irohOn) {
-        java.srcDirs += ['src/iroh/java']
-        jniLibs.srcDirs += ['src/iroh/jniLibs']
-        manifest.srcFile 'src/iroh/AndroidManifest.xml'
-      } else {
-        java.srcDirs += ['src/stub/java']
-      }
+      java.srcDirs += ['src/iroh/java']
+      jniLibs.srcDirs += ['src/iroh/jniLibs']
+      manifest.srcFile 'src/iroh/AndroidManifest.xml'
     }
   }
 }
 
 dependencies {
-  if (irohOn) {
-    // UniFFI's Kotlin bindings call the library through JNA. `@aar` brings JNA's
-    // Android build (with its own libjnidispatch.so), not the desktop jar.
-    implementation 'net.java.dev.jna:jna:5.19.1@aar'
-  }
+  // UniFFI's Kotlin bindings call the library through JNA. `@aar` brings JNA's
+  // Android build (with its own libjnidispatch.so), not the desktop jar.
+  implementation 'net.java.dev.jna:jna:5.19.1@aar'
 }
 
-if (irohOn) {
-  logger.lifecycle("iroh-transport: EXPO_PUBLIC_IROH_PROTO is on; packaging libtesseract_iroh.so")
-  tasks.matching { it.name == 'preBuild' }.configureEach {
-    doFirst {
-      [soFile, bindingsFile].each { f ->
-        if (!f.exists()) {
-          throw new GradleException(
-            "iroh-transport: ${f} is missing. Run apps/mobile/modules/iroh-transport/build-rust.sh first (WSL).")
-        }
+tasks.matching { it.name == 'preBuild' }.configureEach {
+  doFirst {
+    [soFile, bindingsFile].each { f ->
+      if (!f.exists()) {
+        throw new GradleException(
+          "iroh-transport: ${f} is missing. Run apps/mobile/modules/iroh-transport/build-rust.sh first (WSL or CI).")
       }
-      def sources = fileTree(rustDir) {
-        include 'src/**', 'Cargo.toml', 'Cargo.lock', 'uniffi-bindgen.rs'
-        exclude 'target/**'
-      }
-      def newestSource = sources.files.collect { it.lastModified() }.max() ?: 0L
-      [soFile, bindingsFile].each { f ->
-        if (f.lastModified() < newestSource) {
-          throw new GradleException(
-            "iroh-transport: ${f.name} is older than the Rust source. Run build-rust.sh again.")
-        }
+    }
+    def sources = fileTree(rustDir) {
+      include 'src/**', 'Cargo.toml', 'Cargo.lock', 'uniffi-bindgen.rs'
+      exclude 'target/**'
+    }
+    def newestSource = sources.files.collect { it.lastModified() }.max() ?: 0L
+    [soFile, bindingsFile].each { f ->
+      if (f.lastModified() < newestSource) {
+        throw new GradleException(
+          "iroh-transport: ${f.name} is older than the Rust source. Run build-rust.sh again.")
       }
     }
   }

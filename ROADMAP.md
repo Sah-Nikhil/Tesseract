@@ -6194,3 +6194,42 @@ rather than to the paired devices (`docs/ops/security_findings.md` § 4). Plan:
 Suite: 617 cargo, 388 bun (9 new), 584 jest; all passing. Typecheck and lint pass (the 13
 existing mobile lint warnings, none in the new files). No APK was built and nothing ran on a
 phone.
+
+## v0.32 Stage B: Phone traffic over iroh to paired keys (2026-10-18, desktop + mobile)
+
+**Built in the working tree; test desktop and phone checks pending.** The Stage A gate passed;
+ADR-0055 is in effect. Plan: `docs/plans/v0.32-iroh-transport.md`. This phase needs the
+desktop and phone to ship together. No release carrying v0.32 ships before v0.32.4 replaces
+n0's relay.
+
+- [x] **One iroh transport:** the desktop accept loop and phone's native hyper client carry
+      HTTP/1.1 over QUIC/TLS 1.3. The plain TCP listener, LAN fallback and Android cleartext
+      permission are gone. Tailscale supplies a direct address hint inside iroh.
+- [x] **Paired Device Keys:** migration 0025 revokes old Devices and adds `endpoint_id` with
+      a partial unique index. Auth checks the token hash, authenticated peer key and live row;
+      the handshake hook and outer request gate restrict unknown keys. Disconnect closes
+      connections and cancels phone work, with pre-commit checks on Vault writes.
+- [x] **Pairing and identity:** QR v2 pins the desktop key. Both screens compare the Device
+      Key's eight-character uppercase hex short code. DPAPI protects the Windows desktop key;
+      the Mac Keychain path is written but untested on a Mac. Settings offers confirmed reset
+      and re-pair after restore. The phone stores its Device Key under Android Keystore and
+      routes old stored pairings to the upgraded screen.
+- [x] **Reachability controls:** the endpoint prefers a fixed UDP port and falls back to an
+      assigned port; `/health` refreshes address hints without changing the pinned key. The
+      Windows Settings row reads the program-scoped private-network UDP firewall rule and
+      offers **Allow**; the installer hook adds and removes it.
+- [x] **Test surfaces:** in-process transport, key-binding, migration, identity, route and
+      UI tests are in the tree. `examples/iroh_smoke.rs` and `scripts/api-smoke.ps1` are ready
+      for a live test desktop.
+- [x] **Wire CI's Android action:** it calls `modules/iroh-transport/build-rust.sh` before
+      Gradle (NDK r28 for the Rust library only) and fails on APK alignment after;
+      `scripts/lib/v0_32_ci_scan.test.ts` guards both. Not yet proved by a hosted Actions run.
+- [ ] **Build and check the APK in WSL:** compile the native Kotlin/Rust module, inspect its
+      merged manifest and 16 KiB alignment, then exercise it on the test phone.
+- [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
+      Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
+      a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
+- [ ] **Check the installer rule on a release candidate** and the Keychain path on a Mac.
+
+Suite: 671 cargo (1 ignored: a bench), 404 bun, 603 jest; all passing (2026-10-19, after fix round r3). Typecheck and lint pass
+(the 13 existing mobile warnings). Nothing here is checked on the test desktop or the phone yet.

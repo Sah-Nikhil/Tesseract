@@ -1,7 +1,8 @@
 import { finishShareTask, shareLog } from '@modules/share-intent';
 
 import { describeFailure } from '@/ai/pipelineStage';
-import { runSync } from '@/api/sync';
+import { runSync as runSyncCore } from '@/api/sync';
+import { ensureIrohStarted } from '@/api/iroh-fetch';
 
 import { withDeadline } from './deadline';
 import { drainShareInbox } from './share-drain';
@@ -13,6 +14,11 @@ export const SHARE_TASK_KEY = 'TesseractShareDrain';
  *  task on the phone (2026-09-28), and a frozen task keeps its wake lock, so the task
  *  must end before that. A sync to a reachable desktop took under 1 s. */
 export const SHARE_SYNC_DEADLINE_MS = 6_000;
+
+async function runSync() {
+  await ensureIrohStarted();
+  return runSyncCore();
+}
 
 /**
  * v0.31 (ADR-0048, D3 "Send right away"): the headless task `ShareActivity` starts

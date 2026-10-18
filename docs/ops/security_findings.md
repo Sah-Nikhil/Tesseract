@@ -39,6 +39,16 @@ White-box security assessment of the full monorepo: Tauri desktop app (`apps/des
 **✅ FIXED (v0.24.11), partially — expiry deferred.** `default_allow_lan_fallback()` returns `false`; the pinning test was split and now asserts both the new default *and* that a written value still wins. **Item 2 (Settings warning) already existed** since v0.21 (`Settings.tsx:1025-1031`) and was left alone; a first-run paragraph was added instead. **Token expiry (item 4) deliberately deferred** to ADR-0033's encrypted transport, with the two renewal failure modes written up in ADR-0032 § Consequences. Item 5 (`probeHealth` vaultId check) and item 6 (subnet refusal) not done — both are mobile-side and belong with v0.22.
 **Correction to the report:** its stated reason for the old default ("would break every paired phone") does not hold — `write_config` serialises every field, so no existing config is affected by a `#[serde(default)]` change.
 
+**v0.32 Stage B update (not yet released; checked by device packet capture: pending).** The active
+desktop server now accepts iroh QUIC/TLS 1.3 over UDP, with no plain TCP phone listener. The
+phone's Vault client uses iroh, the Android manifest no longer permits cleartext traffic, and
+`allowLanFallback` is ignored. A captured bearer token alone cannot authenticate: the desktop
+also requires the connection's Device Key to match `devices.endpoint_id` and the row to remain
+live. The earlier default and warning items are superseded by removing the fallback; token
+expiry and renewal were not built, and the old `probeHealth`/subnet proposals no longer apply to
+this transport. Migration 0025 revokes old Devices so they re-pair. The original assessment below
+describes the old implementation.
+
 **Report:** `vuln-0018` · **CVSS 8.1** (AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N) · **CWE-311**
 
 **What happens:** When `allow_lan_fallback` is enabled — the shipped default — the desktop sync server binds `0.0.0.0:7414` over plain TCP with no TLS anywhere in `server/`. The phone sends a long-lived bearer token in a cleartext `Authorization` header (`apps/mobile/src/api/client.ts` builds every request as `http://…`). The `devices` table has no expiry column, so a captured token works until manually revoked. mDNS additionally advertises `{vaultId, port}` to the whole segment.
@@ -149,6 +159,13 @@ For image-size (no upstream fix): track releases and bump metro/react-native whe
 - Windows filename edges: reserved stems (`CON`, `NUL`) and trailing dots survive the attachment filename allowlist; preserved extensions can produce NTFS alternate-data-stream names.
 - `resolve_attachment` trusts stored paths without canonicalize-and-contain — safe today because writers mint UUID names, but worth a containment check before reads/deletes.
 - **Added 2026-09-23 (v0.30.2), opened by us, not by the report:** every 401 now carries `x-tesseract-vault-id`, so any unauthenticated request to the sync port learns the Vault's id — a fingerprint, not a credential. Accepted as interim because the port is tailnet-only with the LAN fallback off, and the same id is already in the mDNS TXT record with it on (which is the same problem, also unrecorded until now). Fix directions and the invariant to preserve are in `docs/records/KNOWN_ISSUES.md` § v0.30.2.
+
+  **v0.32 Stage B update (not yet released; checked by live unknown-key probe: pending).** The
+  handshake hook refuses unknown keys outside a live Pairing Code window. During that window,
+  the outer gate allows an unknown key only to `POST /pair` and rejects other requests without
+  `x-tesseract-vault-id`. This fixes unauthenticated Vault-id disclosure in the branch; the
+  paired Device still receives the header on a 401 so it can distinguish a revoked credential
+  from another Vault.
 
 ## 5. Prioritized fix order
 

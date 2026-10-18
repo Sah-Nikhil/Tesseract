@@ -1,9 +1,14 @@
-// v0.32 Stage A (ADR-0055): the JS face of the Rust iroh transport.
+// v0.32 (ADR-0055): the JS face of the Rust iroh transport, the phone's only transport
+// to the desktop.
 //
 // `requireOptionalNativeModule`, like the other two local modules: jest has no native
-// modules at all, and every normal build compiles the stub module, whose
-// `isAvailable()` is false (see `android/build.gradle`). Callers ask `isIrohAvailable()`
-// before anything else and keep the TCP path when it says no.
+// modules at all, so `isIrohAvailable()` is false there. A real Android build always
+// has the module (see `android/build.gradle`).
+//
+// The Device Key (plan D9) is created and kept on the native side, wrapped by an
+// Android Keystore key; JS only ever sees its public id and short code (`deviceKey`).
+// Every call starts the process's endpoint on demand and the endpoint stops after 5
+// minutes idle (plan D10); `start` is an optional warm-up.
 //
 // This file is only the bridge. Which requests go over iroh, and how an answer becomes
 // a `Response`, is decided in `src/lib/iroh-route.ts` and `src/api/iroh-fetch.ts`.
@@ -11,10 +16,12 @@
 import { Platform } from 'react-native';
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
-/** The desktop to dial: its EndpointId (the QR's `irohId`) and address hints. */
+/** The desktop to dial: its EndpointId (the pairing's `desktopEndpointId`), its home
+ *  relay URL if the pairing has one, and direct address hints (`ip:port`). */
 export interface IrohPeer {
   id: string;
   addrs: string[];
+  relayUrl?: string | null;
 }
 
 export interface IrohCall {
@@ -71,6 +78,15 @@ export interface IrohAnswer {
   route: IrohRoute;
 }
 
+/** This phone's Device Key as the desktop sees it. */
+export interface IrohDeviceKey {
+  /** The key's EndpointId (iroh's display form). */
+  endpointId: string;
+  /** The first 8 characters of `endpointId`, uppercased: shown on the pairing screen
+   *  and in the desktop's approval dialog so the user can compare them (plan D5). */
+  shortCode: string;
+}
+
 export interface IrohStarted {
   nodeId: string;
   bindMs: number;
@@ -87,20 +103,25 @@ export interface IrohStatus {
 
 /** Rejection codes the native side uses (`IrohTransportModule.kt`). */
 export const IROH_ERRORS = {
-  /** The desktop's key was never reached; nothing of the request was sent. */
+  /** The desktop could not be reached (no route, no answer); nothing of the request
+   *  was sent. */
   handshake: 'ERR_IROH_HANDSHAKE',
+  /** The peer at a desktop address holds another key than the paired desktop's;
+   *  nothing of the request was sent (plan D11). */
+  wrongKey: 'ERR_IROH_WRONG_KEY',
+  /** The desktop refused this phone's key at the handshake (close code 0x7401): not
+   *  paired, or revoked. Treat it like a 401. */
+  notPaired: 'ERR_IROH_NOT_PAIRED',
   timeout: 'ERR_IROH_TIMEOUT',
   stalled: 'ERR_IROH_STALLED',
   cancelled: 'ERR_IROH_CANCELLED',
   notStarted: 'ERR_IROH_NOT_STARTED',
-  /** `start` got a key other than the one the running endpoint was bound with. */
-  identity: 'ERR_IROH_IDENTITY',
 } as const;
 
 declare class IrohTransportNativeModule extends NativeModule {
   isAvailable(): boolean;
-  generateSecretKey(): Promise<string>;
-  start(secretKeyHex: string, dnsNameservers: string[]): Promise<IrohStarted>;
+  deviceKey(): Promise<IrohDeviceKey>;
+  start(dnsNameservers: string[]): Promise<IrohStarted>;
   status(): IrohStatus;
   request(call: IrohCall): Promise<IrohAnswer>;
   uploadFromFile(call: IrohCall): Promise<IrohAnswer>;
@@ -117,7 +138,7 @@ const native =
     ? requireOptionalNativeModule<IrohTransportNativeModule>('IrohTransport')
     : null;
 
-/** True only in a build made with `EXPO_PUBLIC_IROH_PROTO=1` and the Rust library in it. */
+/** True in every Android build; false under jest and on other platforms. */
 export function isIrohAvailable(): boolean {
   try {
     return native?.isAvailable() ?? false;
@@ -132,17 +153,23 @@ function required(): IrohTransportNativeModule {
 }
 
 export const iroh = {
-  generateSecretKey: () => required().generateSecretKey(),
-  start: (secretKeyHex: string, dnsNameservers: string[] = []) =>
-    required().start(secretKeyHex, dnsNameservers),
+  /** The Device Key's public half; creates the key on the first call, stable after. */
+  deviceKey: (): Promise<IrohDeviceKey> => required().deviceKey(),
+  /**
+   * Optional warm-up: bind the endpoint now instead of on the first request.
+   * `dnsNameservers` (plain IPs) replaces the DNS servers used from the next bind on;
+   * omitted or empty keeps the current ones (at first, the system resolver).
+   */
+  start: (opts?: { dnsNameservers?: string[] }): Promise<IrohStarted> =>
+    required().start(opts?.dnsNameservers ?? []),
   status: (): IrohStatus => (native && isIrohAvailable() ? native.status() : { running: false }),
   request: (call: IrohCall) => required().request(call),
   uploadFromFile: (call: IrohCall) => required().uploadFromFile(call),
   downloadToFile: (call: IrohCall) => required().downloadToFile(call),
   /**
    * An id for the next call, from Rust's process-wide counter: a reloaded JS runtime
-   * (an OTA update, a dev reload) must not reuse the id of a call still running from
-   * before. Synchronous, and needs the library loaded (`start` first).
+   * (a dev reload) must not reuse the id of a call still running from before.
+   * Synchronous; the first call loads the native library.
    */
   newRequestId: (): number => required().newRequestId(),
   /**

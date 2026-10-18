@@ -4173,3 +4173,43 @@ Test desktop, a build of this branch, in light and dark.
       ticked ones and leaves the mode; Done leaves it too.
 - [ ] **Board view is unchanged.** Switch Search to Board view: the cards keep their ticks and
       both actions show without pressing Select.
+
+## v0.32 (Stage B): iroh on the test desktop
+
+Use an uninstalled TesseractTest desktop and a Vault copy. Follow
+`docs/ops/paired-test-runs.md`. These boxes require the new adapter and test APK; none has been
+checked on a running pair. Keep the real desktop and Vault out of the run.
+
+- [ ] **Wire check first (manual 1).** Capture a same-Wi-Fi sync with a photo. Identify the
+      QUIC and relay TLS flows; no route, Object text, bearer token or Vault id is plaintext.
+- [ ] **No old TCP server (manual 2).** `curl http://<lan-ip>:7414/health` and the tailnet
+      equivalent fail to connect. `netstat -ano` shows no `desktop.exe` TCP listener. The test
+      app serves iroh on UDP 7415, or shows its actual fallback port in Settings and the QR.
+- [ ] **Adapter and large file (manual 3, 5).** Repeat Stage A A3–A7 against Stage B, including
+      a relayed 200 MB transfer. After pairing, send and receive a 200 MB file and a normal
+      Object; confirm both arrive intact.
+- [ ] **Upgrade and Device list (manual 4).** Install over a v0.31 pairing. Migration 0025
+      lists its old Device as disconnected. It cannot use the old credential.
+- [ ] **Compare Device Keys (manual 5).** The phone and approval dialog show the same first
+      eight uppercase hex characters of the 64-character Device Key before approval. The
+      desktop key shown in Settings matches the new QR's key.
+- [ ] **Paths (manual 6).** Check same Wi-Fi, mobile data (relayed, then direct if it upgrades),
+      and tailnet with the relay blocked. With relay and tailnet both down, the phone reports
+      unreachable, not a wrong desktop key.
+- [ ] **Disconnect and switch (manual 7).** Disconnect during an upload: it stops with no
+      committed attachment. Disconnect while the phone is idle in the foreground: its long
+      poll ends. Turning Phone sync off stops every Device.
+- [ ] **Firewall (D13).** With Phone sync off, the Direct connections row remains visible.
+      The test executable needs its own program-scoped private-network UDP rule added by hand;
+      the installer never runs for this test. Try the Settings **Allow** action, accept the
+      single UAC prompt, and check that the row rereads as "Allowed" and direct traffic works.
+      Check the installer add/remove behavior only on a release candidate, with the user.
+- [ ] **Identity reset (D6).** Reset desktop identity only in the test Vault. Confirm the
+      warning, the old Device rows disconnect, the desktop key changes, and the phones must
+      re-pair. An unreadable key stops Phone sync and shows its error.
+- [ ] **Restore (manual 10, D6).** Copy a Vault with two paired phones at `maxDevices` into a
+      second Windows user profile. Before serving, the desktop asks to confirm re-pairing.
+      Confirm, then check that both old rows disconnect and two new pairings fit the limit.
+- [ ] **API smoke.** With a fresh Pairing Code, run `scripts/api-smoke.ps1` through
+      `examples/iroh_smoke.rs`. Compare its short code at approval. Confirm the example's
+      route checks and final Disconnect; there is no TCP/curl health smoke.

@@ -104,6 +104,39 @@ runs:
         restore-keys: |
           android-ccache-${{ runner.os }}-
 
+    # Match rust-toolchain.toml and the tool versions used by the WSL APK build. NDK r28 is
+    # for cargo-ndk only; Gradle keeps its own NDK for the C++ modules, as in every tested APK.
+    - uses: dtolnay/rust-toolchain@1.98.1
+      with:
+        targets: aarch64-linux-android
+
+    - name: Install cargo-ndk and Android NDK r28
+      shell: bash
+      run: |
+        cargo install cargo-ndk --version 4.1.2 --locked
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+    # A tag restores the main branch's Rust objects and never saves a tag-scoped copy.
+    - if: inputs.save-caches == 'true'
+      uses: actions/cache@v6
+      with:
+        path: apps/mobile/modules/iroh-transport/rust/target
+        key: android-iroh-rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'apps/mobile/modules/iroh-transport/rust/Cargo.lock', 'apps/mobile/modules/iroh-transport/rust/Cargo.toml', 'apps/mobile/modules/iroh-transport/build-rust.sh') }}
+        restore-keys: |
+          android-iroh-rust-${{ runner.os }}-
+    - if: inputs.save-caches != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: apps/mobile/modules/iroh-transport/rust/target
+        key: android-iroh-rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'apps/mobile/modules/iroh-transport/rust/Cargo.lock', 'apps/mobile/modules/iroh-transport/rust/Cargo.toml', 'apps/mobile/modules/iroh-transport/build-rust.sh') }}
+        restore-keys: |
+          android-iroh-rust-${{ runner.os }}-
+
+    - name: Build the iroh Android library and Kotlin bindings
+      shell: bash
+      run: bash apps/mobile/modules/iroh-transport/build-rust.sh
+
     # Windows-pushed repos can lose the executable bit on gradlew.
     - run: chmod +x apps/mobile/android/gradlew
       shell: bash
@@ -124,6 +157,10 @@ runs:
       run: |
         ccache --zero-stats
         cd apps/mobile/android && ./gradlew assembleRelease --build-cache
+
+    - name: Check the APK's native library alignment
+      shell: bash
+      run: bash apps/mobile/modules/iroh-transport/build-rust.sh --check-apk apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 
     # The evidence that the launcher reached CMake at all: a warm run should show
     # mostly hits, and a run showing zero calls means the environment variables

@@ -11,10 +11,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: config.slug ?? 'tesseract-mobile',
   android: {
     ...config.android,
-    // v0.31.14 — mDNS rediscovery (v0.11 D5) needs a multicast lock, and acquiring one
-    // without this permission throws. react-native-zeroconf declares nothing, so its
-    // scan never started on Android and every later stop threw "MulticastLock
-    // under-locked". The committed manifest carries it too; a test keeps them equal.
+    // Retained for future multicast discovery even though v0.32 uses iroh only.
     permissions: [...(config.android?.permissions ?? []), 'android.permission.CHANGE_WIFI_MULTICAST_STATE'],
     // v0.32.1 — no Google Drive copy of the phone's plaintext database, memos and
     // attachments. Expo's `withAllowBackup` writes this into the manifest on prebuild;
@@ -51,11 +48,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       },
     ],
-    // Allow cleartext HTTP so the sync client can reach the desktop over LAN/Tailscale
-    // (http://, no TLS — ADR-0011 local-only, single-user). Debug manifests already
-    // set this; release/main did not, so release builds silently failed every sync
-    // push. Placed here (not the generated manifest) so `prebuild --clean` can't drop it.
-    ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
     // On-device LLM/embeddings runtime (Qwen3 + EmbeddingGemma, v0.12).
     'llama.rn',
     // On-device recording (v0.11 D7 — voice memo capture; transcription is v0.12).

@@ -26,8 +26,10 @@ of truth.
   local model servers). The desktop is also the Vault's server for the phone.
 - Mobile: Expo / React Native, Android only (`apps/mobile`), NativeWind, op-sqlite,
   whisper.rn and llama.rn on device. iOS is parked (`docs/plans/ios-eas-lane.md`).
-- No cloud backend, no accounts: the phone talks only to the paired desktop (Tailscale, then
-  local Wi-Fi). Releases: GitHub Actions (`release.yml`) builds the Windows installer, the
+- No cloud backend, no accounts: the phone talks to the paired desktop over iroh QUIC/TLS 1.3,
+  authenticated to the paired keys. Tailscale is a secondary path inside iroh. Test builds use
+  n0's relay until v0.32.4 provides our own; no release carries v0.32 before then. Releases:
+  GitHub Actions (`release.yml`) builds the Windows installer, the
   APK and the Mac `.dmg`.
 
 ## Commands
@@ -140,10 +142,10 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 - **Never** create worktrees without explicit instructions or permissions. A worktree branch
   gets a readable name (`v0.31.30-phone-tag-browse`, not `worktree-agent-…`) and reaches
   `main` through a PR, in phase order when two branches touch migrations.
-- **Phone pairing (ADR-0032):** tokens are stored hashed, which protects the database file,
-  not the network. The local-Wi-Fi fallback is unencrypted while `allowLanFallback`
-  (`VaultConfig::allow_lan_fallback`, off by default since v0.24.11) is on; v0.22 fixes that.
-  **Every token lookup must filter `revoked_at IS NULL`**, or revoked phones get back in.
+- **Phone pairing (ADR-0032, ADR-0055):** tokens are stored hashed. Every authenticated request
+  requires the token hash, `devices.endpoint_id` equal to the connection's authenticated Device
+  Key, and `revoked_at IS NULL`. A missing connection key fails closed. `allowLanFallback` is
+  retired: old configs can read it, but the server ignores it and serves no plain HTTP.
 
 ## Colours, fonts and icons (ADR-0017, ADR-0040)
 

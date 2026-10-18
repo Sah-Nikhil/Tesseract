@@ -1,0 +1,18 @@
+Rule Name:                            Tesseract direct phone connections
+----------------------------------------------------------------------
+Description:                          Tesseract direct phone connections
+Enabled:                              Yes
+Direction:                            In
+Profiles:                             Domain,Private,Public
+Grouping:                             {78E1CD88-49E3-476E-B926-580E596AD309}
+LocalIP:                              Any
+RemoteIP:                             Any
+Protocol:                             UDP
+LocalPort:                            Any
+RemotePort:                           Any
+Edge traversal:                       No
+Program:                              C:\Program Files\Tesseract\desktop.exe
+InterfaceTypes:                       Any
+Security:                             NotRequired
+Rule source:                          Local Setting
+Action:                               Allow

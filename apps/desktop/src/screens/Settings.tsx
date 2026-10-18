@@ -73,8 +73,16 @@ import StartupSection from "../components/StartupSection";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
 import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
-import { confirmAction } from "../lib/confirm";
+import { confirmAction, type ConfirmRequest } from "../lib/confirm";
 import { disconnectWarning } from "../lib/disconnect-warning";
+import {
+  RESET_IDENTITY_CONFIRM,
+  devicePathLabel,
+  firewallView,
+  identityProblem,
+  portHint,
+  type HintTone,
+} from "../lib/phone-sync";
 import { fmtSnapshot } from "../lib/backup";
 import type { DownloadProgress, SlotModelInfo } from "../lib/api";
 import type { ImportProgress, ImportSummary } from "@tesseract/shared";
@@ -823,6 +831,14 @@ function ModelsSection() {
 const PLATFORM_LABEL: Record<string, string> = { android: "Android", ios: "iOS" };
 const platformLabel = (p: string) => PLATFORM_LABEL[p] ?? p;
 
+/** v0.32: a `lib/phone-sync.ts` hint tone as a class. Literal strings, so Tailwind
+ *  sees each one. */
+const HINT_TONE: Record<HintTone, string> = {
+  success: "text-success",
+  warn: "text-warn",
+  muted: "text-muted-foreground",
+};
+
 // Tailscale is the primary sync transport (ADR-0009), but the app only *detects* it —
 // it can't install or sign you in. The row states the live detection result and
 // offers the two install links only while it is missing.
@@ -910,6 +926,7 @@ function DeviceRow({
   const now = Date.now();
   const link = deviceLink(device, now);
   const tone = toneFor(link);
+  const pathLabel = devicePathLabel(device.path);
 
   const commitRename = async () => {
     const next = nameDraft.trim();
@@ -997,8 +1014,21 @@ function DeviceRow({
         )}
         <div className="text-[12px] text-muted-foreground">
           {platformLabel(device.platform)} ·{" "}
+          {/* v0.32 (D5): the Device Key's short code, as the phone showed it when it
+              paired, so two phones with one name can be told apart. */}
+          {!revoked && device.keyShort && (
+            <>
+              <span className="font-mono" title="Device Key">
+                {device.keyShort}
+              </span>
+              {" · "}
+            </>
+          )}
           {revoked ? `disconnected ${fmtDay(device.revokedAt, now)}` : linkPhrase(link, device, now)}
           {!revoked && device.connected ? " · connected" : ""}
+          {!revoked && pathLabel && (
+            <span title="How this phone reaches the desktop right now"> · {pathLabel}</span>
+          )}
         </div>
       </div>
       {!revoked && !editing && (
@@ -1044,11 +1074,25 @@ function PhoneSyncSection() {
   // and a QR permanently on screen is exactly what this release removes. It is
   // requested by an explicit click, and it expires.
   const [pairing, setPairing] = useState<api.PairingInfo | null>(null);
+  // v0.32: `pairing_info` refuses while Phone sync isn't running (the QR needs the
+  // live endpoint's key). Its sentence goes where the QR would have been.
+  const [pairingError, setPairingError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // `null` = untouched: the field shows the saved value and Apply stays hidden.
   const [portDraft, setPortDraft] = useState<string | null>(null);
   const [devicesDraft, setDevicesDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Its own flag: the UAC prompt can sit unanswered for minutes, and nothing else on
+  // the pane needs to wait for it.
+  const [firewallBusy, setFirewallBusy] = useState(false);
+  // v0.32 (D13): read with `netsh`, no admin rights. Not polled: it changes only by
+  // the Allow button below or by hand in Windows' own firewall settings. Read whether
+  // Phone sync is on or not: D13 keeps the row visible, so a fresh install can allow
+  // direct connections before the first phone pairs.
+  const firewall = useQuery({
+    queryKey: ["firewall-state"],
+    queryFn: api.firewallState,
+  });
   // v0.19.7 D2b: asked at most once, on the *transition* into Phone sync being on.
   const [trayPromptOpen, setTrayPromptOpen] = useState(false);
 
@@ -1071,8 +1115,10 @@ function PhoneSyncSection() {
       const info = await api.pairingInfo();
       setNow(Date.now());
       setPairing(info);
+      setPairingError(null);
     } catch (e) {
-      toast.error(String(e));
+      setPairing(null);
+      setPairingError(String(e));
     } finally {
       setBusy(false);
     }
@@ -1160,19 +1206,36 @@ function PhoneSyncSection() {
     }
   };
 
-  // v0.21 D14/D15: this rebinds the server, and turning it off with Tailscale down is
-  // a refusal to start — surfaced here rather than swallowed, because the user is
-  // owed the reason the switch they just flipped stopped their sync.
-  const setLanFallback = async (allow: boolean) => {
+  // v0.32 (D13): the installer's rule command, elevated — one UAC prompt — then the
+  // rule read again. Declining the prompt rejects; either way the row re-reads.
+  const allowFirewall = async () => {
+    setFirewallBusy(true);
+    try {
+      qc.setQueryData(["firewall-state"], await api.firewallAllow());
+    } catch (e) {
+      toast.error(`Couldn't add the firewall rule: ${withStop(String(e))}`);
+    } finally {
+      await qc.invalidateQueries({ queryKey: ["firewall-state"] });
+      setFirewallBusy(false);
+    }
+  };
+
+  // v0.32 (D6): a new desktop key, asked for or forced. Rust disconnects every phone
+  // first, so none is left trusting a key this desktop no longer has.
+  const renewIdentity = async (kind: "repair" | "reset", confirm: ConfirmRequest) => {
+    if (!(await confirmAction(confirm))) return;
     setBusy(true);
     try {
-      await api.updateSettings({ allowLanFallback: allow });
-      await qc.invalidateQueries({ queryKey: ["settings"] });
-      setPairing(null); // the QR carries lanAddr; it just changed
+      if (kind === "repair") await api.confirmRepairAfterRestore();
+      else await api.resetDesktopIdentity();
+      setPairing(null);
+      setPairingError(null);
+      toast.success("Phones disconnected. Show a pairing code to pair each one again.");
     } catch (e) {
-      toast.error(String(e));
-      await qc.invalidateQueries({ queryKey: ["settings"] });
+      toast.error(`Couldn't make a new desktop key: ${withStop(String(e))}`);
     } finally {
+      await qc.invalidateQueries({ queryKey: ["server-status"] });
+      await qc.invalidateQueries({ queryKey: ["devices"] });
       setBusy(false);
     }
   };
@@ -1187,9 +1250,34 @@ function PhoneSyncSection() {
   }, [atCap]);
   const visibleIds = visibleDeviceIds(devices.data ?? [], cfg?.maxDevices ?? 0);
   const lastShownId = (devices.data ?? []).filter((d) => visibleIds.has(d.id)).at(-1)?.id;
-  const listenError =
-    cfg?.serverEnabled && serverStatus.data && !serverStatus.data.running ? serverStatus.data.error : null;
+  const status = serverStatus.data;
+  // v0.32 (D6): a key problem has its own card with its own action, and Rust stops
+  // retrying until it is answered — so the switch's "Retrying." would be untrue.
+  const problem = cfg?.serverEnabled ? identityProblem(status) : null;
+  const listenError = cfg?.serverEnabled && status && !status.running && !problem ? status.error : null;
+  const running = !!status?.running;
+  // A refusal from before Phone sync came up is stale once it is up.
+  useEffect(() => {
+    if (running) setPairingError(null);
+  }, [running]);
   const tsAddr = tailscale.data ?? pairing?.tsAddr ?? null;
+  const firewallInfo = firewallView(firewall.data);
+  // One row, shown in the Network group while Phone sync is on and under the switch
+  // while it is off (the Network group is hidden then).
+  const firewallRow = firewallInfo && (
+    <SettingRow
+      label="Direct connections"
+      hint={<span className={HINT_TONE[firewallInfo.tone]}>{firewallInfo.hint}</span>}
+      control={
+        firewallInfo.canAllow && (
+          <Button variant="outline" size="sm" disabled={firewallBusy} onClick={() => void allowFirewall()}>
+            {firewallBusy ? "Waiting…" : "Allow"}
+          </Button>
+        )
+      }
+    />
+  );
+  const port = cfg ? portHint(status, cfg.serverPort) : null;
 
   return (
     <>
@@ -1217,7 +1305,40 @@ function PhoneSyncSection() {
             />
           }
         />
+        {cfg && !cfg.serverEnabled && firewallRow}
       </SettingsGroup>
+
+      {problem && (
+        <div
+          className={cn(
+            settingsCard,
+            "mb-6 text-[13px]",
+            problem.tone === "destructive" ? "border-destructive bg-danger-subtle" : "border-warn/40 bg-warn/5",
+          )}
+        >
+          <div className="flex items-start gap-2.5">
+            <TriangleAlert
+              size={15}
+              className={cn("mt-0.5 shrink-0", problem.tone === "destructive" ? "text-destructive" : "text-warn")}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{problem.title}</div>
+              <p className="mt-1 mb-0 text-[12.5px] leading-[1.55] text-muted-foreground">{problem.body}</p>
+              {problem.detail && (
+                <p className="mt-1 mb-0 font-mono text-[11.5px] break-words text-muted-foreground">{problem.detail}</p>
+              )}
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void renewIdentity(problem.kind, problem.confirm)}
+            >
+              {problem.actionLabel}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {cfg?.serverEnabled && (
         <>
@@ -1324,6 +1445,11 @@ function PhoneSyncSection() {
                 )
               }
             >
+              {!pairing && pairingError && (
+                <p role="alert" className="mt-2 mb-0 text-[12px] leading-[1.5] text-destructive">
+                  {withStop(pairingError)}
+                </p>
+              )}
               {pairing && (
                 <div className="mt-3 flex flex-wrap items-start gap-5">
                   <div
@@ -1349,23 +1475,26 @@ function PhoneSyncSection() {
                             without a phone. */}
                         <div className="break-all select-all text-muted-foreground">{pairing.code}</div>
                         <div>
+                          <span className="text-muted-foreground">Desktop key </span>
+                          {pairing.desktopKeyShort}
+                        </div>
+                        <div>
                           <span className="text-muted-foreground">Tailscale </span>
                           {pairing.tsAddr ?? "not detected"}
                         </div>
                         <div>
                           <span className="text-muted-foreground">Local network </span>
-                          {pairing.lanAddr ?? (cfg.allowLanFallback ? "not detected" : "off")}
+                          {pairing.lanAddr ?? "not detected"}
                         </div>
                         <div>
-                          <span className="text-muted-foreground">Port </span>
-                          {pairing.port}
+                          <span className="text-muted-foreground">UDP port </span>
+                          {pairing.port ?? "none"}
+                        </div>
+                        <div className="break-all">
+                          <span className="text-muted-foreground">Relay </span>
+                          {pairing.relayUrl ?? "none"}
                         </div>
                       </div>
-                      {cfg.allowLanFallback && (
-                        <p className="mt-1.5 mb-0 text-muted-foreground">
-                          If Windows asks about firewall access, allow it.
-                        </p>
-                      )}
                     </details>
                   </div>
                 </div>
@@ -1374,26 +1503,47 @@ function PhoneSyncSection() {
           </SettingsGroup>
 
           <SettingsGroup title="Network">
-            <TailscaleRow tsAddr={tsAddr} checking={tailscale.isLoading} />
+            {/* v0.32 (D5, D6): the key every phone checks on every connection. The
+                phone shows the same 8 characters. A new one disconnects every phone,
+                so Reset sits behind a confirm that says so. */}
             <SettingRow
-              label="Allow sync over local Wi-Fi"
+              label="Desktop key"
               hint={
-                <>
-                  <span className="text-warn">Not encrypted.</span> Off means Tailscale only.
-                </>
+                status?.desktopKeyShort ? (
+                  <>
+                    <span className="font-mono text-foreground">{status.desktopKeyShort}</span> · Phones check this
+                    on every connection.
+                  </>
+                ) : problem ? (
+                  "None in use until the problem above is answered."
+                ) : (
+                  "Not read yet. It appears once Phone sync starts."
+                )
               }
-              htmlFor="settings-lan-fallback"
               control={
-                <Switch
-                  id="settings-lan-fallback"
-                  checked={cfg.allowLanFallback}
-                  disabled={busy}
-                  onCheckedChange={(checked) => void setLanFallback(checked)}
-                />
+                !problem && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void renewIdentity("reset", RESET_IDENTITY_CONFIRM)}
+                  >
+                    Reset
+                  </Button>
+                )
               }
             />
+            {firewallRow}
+            <SettingRow
+              label="Relay"
+              hint={
+                status?.relayUrl ? <span className="font-mono break-all">{status.relayUrl}</span> : "None yet."
+              }
+            />
+            <TailscaleRow tsAddr={tsAddr} checking={tailscale.isLoading} />
             <SettingRow
               label="Port"
+              hint={port && <span className={HINT_TONE[port.tone]}>{port.text}</span>}
               htmlFor="settings-port"
               control={
                 <>

@@ -10,8 +10,9 @@
 ; The second is Task Manager's: "disabled" there is a value whose last eight bytes are
 ; not all zero, and `auto-launch`'s `is_enabled()` ANDs it against the first.
 ;
-; The keys and the name are defines so `scripts/nsis-hook-harness/` can compile these
-; exact macros against a scratch key. Nothing else overrides them. The name must stay
+; The keys, the names and the firewall runner are overridable so
+; `scripts/nsis-hook-harness/` can compile these exact macros against a scratch key and
+; record the firewall commands instead of running them. Nothing else overrides them. The name must stay
 ; in step with `tauri.conf.json`'s `productName`, which is what the plugin falls back to.
 
 !ifndef TESSERACT_RUN_KEY
@@ -23,6 +24,44 @@
 !ifndef TESSERACT_AUTOSTART_NAME
   !define TESSERACT_AUTOSTART_NAME "Tesseract"
 !endif
+!ifndef TESSERACT_FIREWALL_RULE
+  !define TESSERACT_FIREWALL_RULE "Tesseract direct phone connections"
+!endif
+
+; Runs `$0` elevated, hidden, with the parameters in `$1`. A macro so the harness can
+; record the command line instead of running it: the harness must never raise a UAC
+; prompt or touch the real firewall.
+!ifmacrondef TESSERACT_FIREWALL_EXEC
+  !macro TESSERACT_FIREWALL_EXEC
+    ExecShell "runas" "$0" "$1" SW_HIDE
+  !macroend
+!endif
+
+; v0.32 D13: request an inbound UDP rule scoped to the installed binary and
+; private networks. `runas` covers Tauri's per-user NSIS mode as well as an
+; already elevated installer.
+;
+; One elevated `cmd` (one UAC prompt) deletes this program's rule and then adds it,
+; so an update or a reinstall replaces the rule instead of adding a duplicate. It is
+; the Settings button's command exactly (`server::firewall::allow_command`; a test
+; compares the two): the delete is the uninstaller's, scoped to name, direction,
+; program and protocol; `&` runs the add whether or not the delete found anything;
+; `/s /c` strips only the outer quotes, and inside quotes `&`, parentheses and spaces
+; in `$INSTDIR` are plain text. `/d` skips any AutoRun command and `/v:off` keeps `!`
+; literal.
+;
+; Known gap: `%` can't be made literal inside `cmd`'s quotes. Settings refuses such a
+; path; the installer has no way to refuse, so an install folder containing `%` may
+; get a wrong or missing rule, and Settings then shows Allow with the "by hand" error.
+!macro NSIS_HOOK_POSTINSTALL
+  Push $0
+  Push $1
+  StrCpy $0 "$SYSDIR\cmd.exe"
+  StrCpy $1 '/d /v:off /s /c $\"$\"$SYSDIR\netsh.exe$\" advfirewall firewall delete rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in program=$\"$INSTDIR\desktop.exe$\" protocol=UDP & $\"$SYSDIR\netsh.exe$\" advfirewall firewall add rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in action=allow program=$\"$INSTDIR\desktop.exe$\" enable=yes protocol=UDP profile=private$\"'
+  !insertmacro TESSERACT_FIREWALL_EXEC
+  Pop $1
+  Pop $0
+!macroend
 
 ; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.
 ;
@@ -109,5 +148,13 @@
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "${TESSERACT_RUN_KEY}" "${TESSERACT_AUTOSTART_NAME}"
     DeleteRegValue HKCU "${TESSERACT_APPROVED_KEY}" "${TESSERACT_AUTOSTART_NAME}"
+    ; v0.32 D13: remove this program's rule, the same scoped delete the install runs.
+    Push $0
+    Push $1
+    StrCpy $0 "$SYSDIR\netsh.exe"
+    StrCpy $1 'advfirewall firewall delete rule name=$\"${TESSERACT_FIREWALL_RULE}$\" dir=in program=$\"$INSTDIR\desktop.exe$\" protocol=UDP'
+    !insertmacro TESSERACT_FIREWALL_EXEC
+    Pop $1
+    Pop $0
   ${EndIf}
 !macroend

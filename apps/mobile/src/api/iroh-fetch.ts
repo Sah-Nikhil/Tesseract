@@ -1,29 +1,13 @@
-// v0.32 Stage A (ADR-0055): `fetch`, `File.upload` and `File.downloadFileAsync`, over iroh.
-//
-// `api/client.ts` calls these in place of the three native HTTP calls when the route is
-// an iroh one (`lib/iroh-route.ts`). Each keeps the shape of what it replaces, so the
-// call sites change by one line and every answer is read by the code that reads it
-// today: `irohFetch` resolves to a real `Response`, an upload answers like
-// `File.upload`, and a failed download throws the sentence `File.downloadFileAsync` does.
-//
-// The endpoint starts lazily on the first call, here rather than at launch: nothing
-// heavy runs before the splash ends (apps/mobile/CLAUDE.md), and the headless share
-// task reaches this through its sync with no screen mounted at all.
+// iroh-only fetch and file transfer adapter. The native module owns the Device Key.
 
 import * as SecureStore from 'expo-secure-store';
 import { iroh, IROH_ERRORS, type IrohAnswer, type IrohPeer } from '@modules/iroh-transport';
 
-import { downloadStatusError, headerRecord, identityAction, IrohIdentityLostError, routeTrace } from '@/lib/iroh-route';
+import { downloadStatusError, headerRecord, routeTrace } from '@/lib/iroh-route';
 import type { UploadAnswer } from '@/lib/attachment-transfer';
 
 import { msSince, syncTrace } from './sync-trace';
 
-/**
- * The phone's iroh identity seed, hex. Stage A only: Stage B wraps it with a
- * non-exportable Android Keystore key and never lets it reach JS (ADR-0055). It is
- * minted only while a pairing is being claimed; losing it afterwards ends the pairing
- * (`identityAction`) instead of quietly giving the phone a new EndpointId.
- */
 const SECRET_KEY = 'tesseract.irohSecret';
 
 let starting: Promise<void> | null = null;
@@ -31,26 +15,14 @@ let starting: Promise<void> | null = null;
 /**
  * Bind the process's endpoint once. A failed start is retried by the next call.
  *
- * `claimingPairing` is true only for `pairWithDesktop`: that is the one call allowed to
- * create the phone's key. Every other call finding no key rejects with
- * `IrohIdentityLostError`, which `api/client.ts` turns into an `identity-reset` unpair.
+ * The Device Key is generated and retained by the native module. Delete Stage A's
+ * obsolete JS-held secret during upgrade; it must never be used again.
  */
-export function ensureIrohStarted(claimingPairing = false): Promise<void> {
+export function ensureIrohStarted(): Promise<void> {
   starting ??= (async () => {
     const began = Date.now();
-    let secret = await SecureStore.getItemAsync(SECRET_KEY);
-    const action = identityAction(secret, claimingPairing);
-    if (action === 'lost') {
-      syncTrace('iroh: no phone key in SecureStore although a pairing uses iroh; it must be paired again');
-      throw new IrohIdentityLostError();
-    }
-    if (action === 'mint' || secret === null) {
-      secret = await iroh.generateSecretKey();
-      await SecureStore.setItemAsync(SECRET_KEY, secret);
-    }
-    // `ERR_IROH_IDENTITY` here means the endpoint this process already runs was bound
-    // with another key (a JS reload after the stored key changed): only a restart fixes it.
-    const started = await iroh.start(secret);
+    await SecureStore.deleteItemAsync(SECRET_KEY);
+    const started = await iroh.start();
     syncTrace(
       `iroh: endpoint ${started.nodeId.slice(0, 10)}… ` +
         (started.alreadyRunning

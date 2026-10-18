@@ -8,7 +8,7 @@ import { Sheet } from '@/components/ui/sheet';
 import { Text } from '@/components/ui/text';
 import { isPipelineRunning } from '@/ai/pipeline';
 import { downloadsInFlight } from '@/api/attachments';
-import { disconnectSelf } from '@/api/client';
+import { AnotherVaultError, WrongDesktopKeyError, disconnectSelf } from '@/api/client';
 import { isSyncing, runSync } from '@/api/sync';
 import { getDb } from '@/db';
 import { countPendingPush } from '@/db/queries';
@@ -83,7 +83,13 @@ export function DesktopSection() {
 
   const disconnect = async () => {
     setStep({ kind: 'working' });
-    const outcome = disconnectOutcome(await disconnectSelf());
+    let outcome: DisconnectOutcome;
+    try {
+      outcome = disconnectOutcome(await disconnectSelf());
+    } catch (error) {
+      outcome = error instanceof WrongDesktopKeyError ? 'wrong-key' :
+        error instanceof AnotherVaultError ? 'another-vault' : 'unreachable';
+    }
     if (outcome !== 'done') {
       setStep({ kind: 'failed', outcome });
       return;

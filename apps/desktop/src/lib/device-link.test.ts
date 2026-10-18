@@ -28,6 +28,8 @@ function phone(over: Partial<Device> = {}): Device {
     pendingObjects: 0,
     pendingAttachments: 0,
     connected: true,
+    keyShort: "3F9A21C0",
+    path: "direct",
     ...over,
   };
 }

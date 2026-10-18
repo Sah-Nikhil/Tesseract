@@ -23,14 +23,14 @@ export interface PairingSnapshot {
    * v0.30.3: why the last unpair happened, so the pairing screen says the right thing.
    * `revoked` covers everything the phone did not choose (the desktop revoked it, a
    * token that no longer resolves); `disconnected` is this phone's own Disconnect;
-   * `identity-reset` (v0.32 Stage A) is an iroh pairing whose phone key is gone from
-   * SecureStore, so the phone can no longer be the device the desktop paired with.
+   * `upgraded` means a v1 pairing lacks the desktop key required by the encrypted
+   * transport and must be replaced with a v2 pairing.
    * `null` while paired, and before any unpair this session.
    */
   reason: UnpairReason | null;
 }
 
-export type UnpairReason = 'revoked' | 'disconnected' | 'identity-reset';
+export type UnpairReason = 'revoked' | 'disconnected' | 'upgraded';
 
 export const INITIAL_PAIRING_SNAPSHOT: PairingSnapshot = {
   paired: null,
@@ -48,7 +48,7 @@ export function nextPairingSnapshot(
   paired: boolean,
   reason: UnpairReason = 'revoked',
 ): PairingSnapshot {
-  const wasPaired = prev.wasPaired || paired;
+  const wasPaired = prev.wasPaired || paired || reason === 'upgraded';
   // Only an unpair of a phone that *was* paired has a reason; a first read that finds
   // nothing stored is a fresh install, which the pairing screen greets without one.
   const nextReason = paired || !wasPaired ? null : reason;
@@ -92,7 +92,7 @@ export function justPaired(prev: boolean | null, next: boolean | null): boolean 
   return prev === false && next === true;
 }
 
-export type DisconnectOutcome = 'done' | 'outdated' | 'unreachable';
+export type DisconnectOutcome = 'done' | 'outdated' | 'unreachable' | 'wrong-key' | 'another-vault';
 
 export function disconnectOutcome(answer: { status: number } | null): DisconnectOutcome {
   if (!answer) return 'unreachable';
@@ -108,6 +108,8 @@ export function disconnectOutcome(answer: { status: number } | null): Disconnect
  * toward the device limit, so pairing again may be refused until it is removed there.
  */
 export function disconnectFailureMessage(outcome: Exclude<DisconnectOutcome, 'done'>): string {
+  if (outcome === 'wrong-key') return "This doesn't look like your desktop. Re-pair to continue.";
+  if (outcome === 'another-vault') return 'Your desktop is using another Vault. Switch back to the paired Vault to reconnect.';
   // v0.30.4: trimmed with the rest of Settings; the one consequence stays whole.
   const consequence =
     'Forgotten here only, the desktop will still list this phone and count it toward its ' +

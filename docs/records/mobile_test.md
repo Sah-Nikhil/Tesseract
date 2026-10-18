@@ -3960,3 +3960,50 @@ changes with a reinstall. Install it in place over the current test build.
       empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
       on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
       rules file stops it. If neither can run, write down that D2D is unverified.
+
+## v0.32 (Stage B): iroh on the test phone
+
+Use a new Tesseract Test APK and the uninstalled test desktop. Build the native library with
+`apps/mobile/modules/iroh-transport/build-rust.sh` in WSL first. This APK has no
+`EXPO_PUBLIC_IROH_PROTO` switch. None of these boxes is checked on a phone yet.
+
+### Recorded from the build (2026-10-19)
+
+Built in WSL from `940ed1f` plus the uncommitted Stage B tree (`tmp/wsl-v032b-build.sh`, log
+`tmp/v032b-build/build.log`), before fix round r3 landed. The Kotlin module compiled for the
+first time. A1: one `iroh v1.3.0`, `rustls v0.23.46`, no `iroh-http-core` in the graph. A2: every
+`.so` aligned at `0x4000`, `zipalign -c -P 16` verified. A9: APK 153,936,853 bytes (was
+159.7 MB at Stage A); `libtesseract_iroh.so` 10.8 MB. Merged manifest (`aapt2 dump xmltree`):
+`com.v3sper.tesseract.test`, no `usesCleartextTraffic`, `allowBackup=false`,
+`dataExtractionRules` present, `CHANGE_WIFI_MULTICAST_STATE` kept, no `expo.modules.updates`;
+no zeroconf file in the APK. Nothing below was run on the phone with this APK.
+
+- [ ] **Upgrade (manual 4).** Install over a v0.31 test pairing. The pairing screen says
+      "Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing
+      Code to reconnect." Existing local notes remain. Scan a fresh QR.
+- [ ] **Short-code comparison (manual 5).** The phone's Device Key short code matches the
+      desktop approval dialog exactly (eight uppercase hex characters). Approve, then send a
+      note and photo to the desktop and pull a desktop Object back.
+- [ ] **Large transfer and adapter (manual 3, 5).** Repeat Stage A A3–A7 with this adapter,
+      including the relayed 200 MB transfer. Upload and download a 200 MB file; check bytes and
+      the phone's foreground behavior during the transfer.
+- [ ] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
+      upgrade if available; tailnet with the relay blocked on the desktop; then relay and
+      tailnet both down. Test with and without the VPN when Wi-Fi gives way to mobile data.
+- [ ] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
+      foreground command request waits. Check that both stop. Turn Phone sync off on the
+      desktop and confirm the phone stops without losing local notes.
+- [ ] **Closed-app share (manual 8).** Share a photo with the test app closed, once on Wi-Fi
+      and once on mobile data. Record whether each reaches the desktop now or stays queued.
+- [ ] **Wrong desktop (manual 9).** Point the paired phone at a scratch desktop with another
+      desktop key. It says "This doesn't look like your desktop. Re-pair to continue." It must
+      not report a generic network failure.
+- [ ] **Restore (manual 10, D6).** After a Vault restore to a second Windows user profile and
+      desktop confirmation, the phone gets the wrong-key sentence. Re-pair to that same Vault;
+      check that its existing notes remain and unsent changes sync.
+- [ ] **Four connection sentences (D11).** Check each case separately. Unreachable says
+      "Couldn’t reach your desktop. Open Tesseract there and try again." A disconnected Device
+      says "This Device is no longer paired with your desktop. Scan a new Pairing Code to
+      reconnect." Another Vault says "Your desktop is using another Vault. Switch back to the
+      paired Vault to reconnect." A wrong desktop key says "This doesn't look like your desktop.
+      Re-pair to continue." These are the strings in `lib/pairing-payload.ts`.

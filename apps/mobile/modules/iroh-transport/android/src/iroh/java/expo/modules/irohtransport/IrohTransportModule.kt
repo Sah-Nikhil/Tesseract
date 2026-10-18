@@ -1,9 +1,6 @@
 package expo.modules.irohtransport
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.LinkProperties
-import android.net.Network
 import android.util.Log
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
@@ -11,10 +8,8 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.tesseract_iroh.IrohException
 import uniffi.tesseract_iroh.IrohHeader
@@ -23,7 +18,6 @@ import uniffi.tesseract_iroh.IrohResponse
 import uniffi.tesseract_iroh.IrohRoute
 import uniffi.tesseract_iroh.cancel as irohCancel
 import uniffi.tesseract_iroh.downloadToFile as irohDownloadToFile
-import uniffi.tesseract_iroh.generateSecretKeyHex as irohGenerateSecretKeyHex
 import uniffi.tesseract_iroh.networkChange as irohNetworkChange
 import uniffi.tesseract_iroh.nextRequestId as irohNextRequestId
 import uniffi.tesseract_iroh.peerRoute as irohPeerRoute
@@ -36,35 +30,11 @@ import uniffi.tesseract_iroh.uploadFromFile as irohUploadFromFile
 /** `adb logcat -s TesseractIroh TesseractShare` shows these next to the sync trace. */
 private const val TAG = "TesseractIroh"
 
-/**
- * Loads `libtesseract_iroh.so` once and hands iroh's DNS reader the application
- * Context (`rust/src/jni.rs`). UniFFI's own calls go through JNA, which opens the same
- * library by name; this explicit load is only for the one JNI entry point.
- */
-object IrohJni {
-  @Volatile private var ready = false
-
-  @JvmStatic external fun installContext(context: Context): Boolean
-
-  @Synchronized
-  fun ensureLoaded(context: Context) {
-    if (ready) return
-    System.loadLibrary("tesseract_iroh")
-    if (!installContext(context.applicationContext)) {
-      // Not fatal: iroh falls back to its own nameservers, it just won't follow the
-      // phone's DNS. Logged so a DNS failure in the gate runs has its explanation.
-      Log.w(TAG, "installContext failed; iroh DNS uses its fallback nameservers")
-    }
-    ready = true
-  }
-
-  val isLoaded: Boolean
-    get() = ready
-}
-
 class PeerRecord : Record {
   @Field val id: String = ""
   @Field val addrs: List<String> = emptyList()
+  /** The desktop's home relay from the stored pairing (QR v2 `relayUrl`), or null. */
+  @Field val relayUrl: String? = null
 }
 
 /** One call's arguments. `filePath` is the upload source or the download destination
@@ -81,48 +51,53 @@ class CallOptions : Record {
 }
 
 /**
- * v0.32 Stage A (ADR-0055): the JS face of the Rust iroh transport.
+ * v0.32 (ADR-0055): the JS face of the Rust iroh transport.
+ *
+ * Every call that needs the network starts the process's endpoint on demand (plan D10):
+ * `IrohRuntime` loads the library and hands it the Device Key (plan D9) once per
+ * process, and Rust binds the endpoint the first time a call needs it and closes it
+ * after 5 minutes idle. `start` only does that early. The Device Key never crosses into
+ * JS; `deviceKey` returns its public id and short code.
  *
  * Every network call is a coroutine moved to `Dispatchers.IO` before it touches the
- * library, so nothing here runs on `expo.modules.AsyncFunctionQueue`, the one thread
- * every Expo async call shares (apps/mobile/CLAUDE.md, v0.31.15). The Rust side does the
- * actual work on its own runtime; file bodies stream between disk and socket there and
- * never cross this bridge.
+ * library or the Keystore, so nothing here runs on `expo.modules.AsyncFunctionQueue`,
+ * the one thread every Expo async call shares (apps/mobile/CLAUDE.md, v0.31.15). The
+ * Rust side does the actual work on its own runtime; file bodies stream between disk
+ * and socket there and never cross this bridge.
  *
- * Failures reject with a code JS can branch on: `ERR_IROH_HANDSHAKE` (TLS refused the
- * desktop's identity, nothing was sent), `ERR_IROH_TIMEOUT`, `ERR_IROH_STALLED`,
- * `ERR_IROH_CANCELLED`, `ERR_IROH_NOT_STARTED`, `ERR_IROH_IDENTITY` (`start` got a key
- * other than the one the running endpoint has), otherwise `ERR_IROH` (including a dial
- * that found no route: also nothing sent).
+ * Failures reject with a code JS can branch on (`index.ts` `IROH_ERRORS`):
+ * `ERR_IROH_HANDSHAKE` (the desktop could not be reached; nothing was sent),
+ * `ERR_IROH_WRONG_KEY` (the peer at a desktop address holds another key; nothing was
+ * sent), `ERR_IROH_NOT_PAIRED` (the desktop refused this phone's key, like a 401),
+ * `ERR_IROH_TIMEOUT`, `ERR_IROH_STALLED`, `ERR_IROH_CANCELLED`, `ERR_IROH_NOT_STARTED`,
+ * otherwise `ERR_IROH`.
  */
 class IrohTransportModule : Module() {
-  private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-  private var networkCallback: ConnectivityManager.NetworkCallback? = null
-
   private val context: Context
-    get() = appContext.reactContext ?: throw CodedException("ERR_IROH", "no React context", null)
+    get() = appContext.reactContext?.applicationContext
+      ?: throw CodedException("ERR_IROH", "no React context", null)
 
   override fun definition() = ModuleDefinition {
     Name("IrohTransport")
 
     Function("isAvailable") { true }
 
-    // The phone's identity seed, hex. Stage A keeps it in expo-secure-store (JS);
-    // Stage B wraps it with a Keystore key and stops handing it to JS at all.
-    AsyncFunction("generateSecretKey") Coroutine { ->
+    // The Device Key's public half. Creates the key on the first call (D9).
+    AsyncFunction("deviceKey") Coroutine { ->
       io {
-        IrohJni.ensureLoaded(context)
-        irohGenerateSecretKeyHex()
+        val identity = IrohRuntime.ensureConfigured(context)
+        mapOf("endpointId" to identity.endpointId, "shortCode" to identity.shortCode)
       }
     }
 
-    AsyncFunction("start") Coroutine { secretKeyHex: String, dnsNameservers: List<String> ->
+    // Optional warm-up: bind the endpoint now. An empty list keeps the DNS servers
+    // already set (at first: the system resolver).
+    AsyncFunction("start") Coroutine { dnsNameservers: List<String> ->
       io {
         val loadStarted = System.currentTimeMillis()
-        IrohJni.ensureLoaded(context)
+        IrohRuntime.ensureConfigured(context, dnsNameservers.takeIf { it.isNotEmpty() })
         val loadMs = System.currentTimeMillis() - loadStarted
-        val started = irohStart(secretKeyHex, dnsNameservers)
-        registerNetworkCallback()
+        val started = irohStart()
         Log.i(
           TAG,
           "start: node ${started.nodeId} load ${loadMs} ms bind ${started.bindMs} ms" +
@@ -198,8 +173,13 @@ class IrohTransportModule : Module() {
     // A process-unique id for the next call (Rust counts, not JS: a reloaded JS runtime
     // would start again at 1 while calls from before the reload are still running).
     // Synchronous, so JS holds the id before the call starts and can cancel it at once.
+    // The first one loads the library (once per process) on the calling thread.
     Function("newRequestId") {
-      if (!IrohJni.isLoaded) throw CodedException("ERR_IROH_NOT_STARTED", "the iroh library is not loaded", null)
+      try {
+        IrohJni.ensureLoaded(context)
+      } catch (e: UnsatisfiedLinkError) {
+        throw CodedException("ERR_IROH", "libtesseract_iroh.so did not load: ${e.message}", e)
+      }
       irohNextRequestId()
     }
 
@@ -218,31 +198,39 @@ class IrohTransportModule : Module() {
     }
 
     AsyncFunction("peerRoute") Coroutine { peerId: String ->
-      io { routeMap(irohPeerRoute(peerId)) }
-    }
-
-    // Gate A3's negative half: dial a direct socket the desktop has open right now (even
-    // with a relay path open beside it) expecting another key. The answer starts with "A3 pass", "A3 FAIL" or "A3 inconclusive: <why>".
-    AsyncFunction("probeWrongKey") Coroutine { peer: PeerRecord, timeoutMs: Long ->
       io {
-        val outcome = irohProbeWrongKey(IrohPeer(peer.id, peer.addrs), timeoutMs)
-        Log.i(TAG, "probe wrong key: $outcome")
-        outcome
+        IrohJni.ensureLoaded(context)
+        routeMap(irohPeerRoute(peerId))
       }
     }
 
-    OnDestroy {
-      unregisterNetworkCallback()
+    // Gate A3's negative half, kept as a diagnostic: dial a direct socket the desktop has
+    // open right now expecting another key. The answer starts with "A3 pass", "A3 FAIL"
+    // or "A3 inconclusive: <why>".
+    AsyncFunction("probeWrongKey") Coroutine { peer: PeerRecord, timeoutMs: Long ->
+      io {
+        IrohRuntime.ensureConfigured(context)
+        val outcome = irohProbeWrongKey(IrohPeer(peer.id, peer.addrs, peer.relayUrl), timeoutMs)
+        Log.i(TAG, "probe wrong key: $outcome")
+        outcome
+      }
     }
   }
 
   private suspend fun <T> io(block: suspend () -> T): T =
     try {
       withContext(Dispatchers.IO) { block() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: CodedException) {
+      throw e
     } catch (e: IrohException) {
       throw coded(e)
     } catch (e: UnsatisfiedLinkError) {
       throw CodedException("ERR_IROH", "libtesseract_iroh.so did not load: ${e.message}", e)
+    } catch (e: Exception) {
+      // The Keystore or the key file (DeviceKeyStore), most likely.
+      throw CodedException("ERR_IROH", "${e.javaClass.simpleName}: ${e.message}", e)
     }
 
   /** One logged exchange. The log line is the gate evidence: peer, path, status, bytes,
@@ -262,7 +250,10 @@ class IrohTransportModule : Module() {
     val what = "$label ${options.method} ${options.path.substringBefore('?')}"
     val started = System.currentTimeMillis()
     return try {
-      val r = io(work)
+      val r = io {
+        IrohRuntime.ensureConfigured(context)
+        work()
+      }
       val route = r.route
       Log.i(
         TAG,
@@ -302,17 +293,19 @@ class IrohTransportModule : Module() {
   private fun coded(e: IrohException): CodedException {
     val code = when (e) {
       is IrohException.Handshake -> "ERR_IROH_HANDSHAKE"
+      is IrohException.WrongKey -> "ERR_IROH_WRONG_KEY"
+      is IrohException.NotPaired -> "ERR_IROH_NOT_PAIRED"
       is IrohException.Timeout -> "ERR_IROH_TIMEOUT"
       is IrohException.Stalled -> "ERR_IROH_STALLED"
       is IrohException.Cancelled -> "ERR_IROH_CANCELLED"
       is IrohException.NotStarted -> "ERR_IROH_NOT_STARTED"
-      is IrohException.IdentityMismatch -> "ERR_IROH_IDENTITY"
       else -> "ERR_IROH"
     }
     return CodedException(code, e.message, e)
   }
 
-  private fun peerOf(options: CallOptions) = IrohPeer(options.peer.id, options.peer.addrs)
+  private fun peerOf(options: CallOptions) =
+    IrohPeer(options.peer.id, options.peer.addrs, options.peer.relayUrl)
 
   private fun headersOf(options: CallOptions) =
     options.headers.map { (name, value) -> IrohHeader(name, value) }
@@ -324,72 +317,6 @@ class IrohTransportModule : Module() {
       android.net.Uri.parse(value).path ?: value.removePrefix("file://")
     } else {
       value
-    }
-  }
-
-  /**
-   * Android does not tell native code that the default route changed (iroh 1.3's
-   * `Endpoint::network_change` docs), so a Wi-Fi <-> mobile switch is forwarded from
-   * here (gate A7). The first `onAvailable` after registering only reports the network
-   * already in use and is skipped.
-   */
-  @Synchronized
-  private fun registerNetworkCallback() {
-    if (networkCallback != null) return
-    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-    val callback = object : ConnectivityManager.NetworkCallback() {
-      private var current: Network? = null
-      private var addresses: String? = null
-
-      override fun onAvailable(network: Network) {
-        val previous = current
-        current = network
-        if (previous != null && previous != network) notify("default network changed")
-      }
-
-      override fun onLost(network: Network) {
-        if (network == current) {
-          current = null
-          addresses = null
-          notify("default network lost")
-        }
-      }
-
-      override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-        val now = linkProperties.linkAddresses.joinToString(",")
-        val before = addresses
-        addresses = now
-        if (before != null && before != now) notify("addresses changed")
-      }
-    }
-    try {
-      cm.registerDefaultNetworkCallback(callback)
-      networkCallback = callback
-    } catch (e: Exception) {
-      Log.w(TAG, "network callback not registered: ${e.message}")
-    }
-  }
-
-  @Synchronized
-  private fun unregisterNetworkCallback() {
-    val callback = networkCallback ?: return
-    networkCallback = null
-    val cm = appContext.reactContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    try {
-      cm?.unregisterNetworkCallback(callback)
-    } catch (_: Exception) {
-      // Already gone with the process.
-    }
-  }
-
-  private fun notify(reason: String) {
-    Log.i(TAG, "network: $reason, telling iroh")
-    scope.launch {
-      try {
-        irohNetworkChange()
-      } catch (e: Exception) {
-        Log.w(TAG, "network_change failed: ${e.message}")
-      }
     }
   }
 }

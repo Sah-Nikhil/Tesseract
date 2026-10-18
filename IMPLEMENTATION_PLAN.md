@@ -345,6 +345,11 @@ CREATE TABLE object_tombstones (
 -- There is deliberately no backfill: seeding `0 pending, 'ok'` would tell the user every phone ever paired is
 -- synced, which is a claim nothing has made.
 --
+-- v0.32 (ADR-0055, migration 0025): a device is its token AND its key. `auth_middleware` requires all three of:
+-- the token's hash matches, `endpoint_id` equals the key the connection proved in its QUIC handshake, and
+-- `revoked_at IS NULL`. Migration 0025 revoked every live row (a pre-v0.32 row has no key, and the first key to
+-- present its token could be anybody's), so every phone re-pairs once.
+--
 -- Whether a device is connected RIGHT NOW is not here and must not be added. That is the parked long-poll on
 -- `GET /devices/me/commands`, held in memory in `server::presence` — a connection that survived a restart would
 -- be a connection to nothing (same reasoning as `pairing_code`).
@@ -361,9 +366,15 @@ CREATE TABLE devices (
   last_sync_at        INTEGER,          -- when the phone last reported, start or end of a run
   last_sync_status    TEXT,             -- 'ok' | 'syncing' | the phone's own error string, clamped to 500 chars
   pending_objects     INTEGER,          -- objects.needs_push ON THE PHONE
-  pending_attachments INTEGER           -- attachments.needs_push ON THE PHONE
+  pending_attachments INTEGER,          -- attachments.needs_push ON THE PHONE
+  -- v0.32 (ADR-0055, plan D2), migration 0025:
+  endpoint_id         TEXT              -- the phone's Device Key: the iroh EndpointId (64 lowercase hex) it paired with
 );
 CREATE INDEX idx_devices_token_hash ON devices(token_hash);
+-- v0.32: one LIVE row per key. Partial, so a revoked row keeps its key as a tombstone and the same phone can
+-- pair again. A partial index covers only the rows in its WHERE.
+CREATE UNIQUE INDEX idx_devices_live_endpoint ON devices(endpoint_id)
+  WHERE endpoint_id IS NOT NULL AND revoked_at IS NULL;
 ```
 
 **Note editor content format:** Tiptap (ProseMirror-based) — chosen because it has maintained extensions for tables, checklists, and images, runs in React, and its document is plain JSON that maps cleanly onto the `content` column. Don't reach for a different rich-text engine without a concrete reason; this was picked to close an open question, not left open on purpose. **v0.13 amendment (ADR-0016):** `content_format` makes this a per-Note choice rather than an absolute rule — a `'markdown'` Note stores raw markdown text in `content` instead of Tiptap JSON, but is still edited through this same Tiptap editor via a load/save codec, not a separate plain-text editor.
@@ -635,7 +646,12 @@ PUT  /attachments/:id?objectId={id}    <- raw bytes, Content-Type = mime -> Atta
                                             before a byte is read. The revisit this replaces was flagged in v0.10
                                             and came due with v0.31.13's Attach button.
 POST /sync/run                         -> SyncSummary               (triggers a Sync pass on the desktop, v0.4+; mobile calling this is optional)
-GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName?, transcriptionMode, transcriptionModeChangedAt }
+GET  /health                           -> { ok, vaultId, version, serverTime, pendingJobs, desktopName?, transcriptionMode, transcriptionModeChangedAt, irohAddrs, relayUrl }
+                                            v0.32 (ADR-0055): `lanFallbackEnabled` is GONE (there is no
+                                            cleartext path left to warn about) and the v0.25 note below is
+                                            history. `irohAddrs` is the endpoint's direct `ip:port` list, read
+                                            live; `relayUrl` its current home relay, or null. The phone rewrites
+                                            its stored address hints when they differ (plan D7).
                                             (`desktopName` added v0.30.3 — see that amendment below)
                                             v0.31.22 (ADR-0050 amendment): `transcriptionModeChangedAt` is epoch ms,
                                             when that mode was chosen by whichever side chose it. The phone orders
@@ -692,9 +708,18 @@ GET  /search?q=&limit=                 -> RemoteSearchResponse { ids: string[], 
                                             `lanFallbackEnabled` — that half is what keeps the query off the
                                             wire, this half is what stops the policy being enforced only by the
                                             party that benefits from skipping it. Both die with v0.22/ADR-0033.
+                                            v0.32: both halves are removed. Every phone request rides iroh,
+                                            encrypted to the paired keys, so search has no cleartext path to
+                                            refuse.
 
 POST /pair                             <- PairRequest { code, deviceName, platform }
                                        -> PairResponse { token, deviceId, vaultId }
+                                            v0.32 (ADR-0055, plan D5): the phone is named by the key its
+                                            connection proved (`PeerKey`), never by anything in the body; the
+                                            approval dialog shows that key's short code (first 8 characters,
+                                            uppercase) where it showed the IP. 409 when that key already has a
+                                            live row (disconnect first). An unknown key may reach this route
+                                            only while a Pairing Code is live; every other route needs a paired key.
                                             v0.21 (ADR-0032). THE ONLY UNAUTHENTICATED ROUTE IN THE APP.
                                             Claims a Pairing Code and then BLOCKS until a human presses
                                             Approve/Deny on the desktop (up to 90s) — read a slow response as
@@ -751,7 +776,7 @@ Auth: every request carries a bearer token (`Authorization: Bearer <token>`). `/
 
 **v0.21 amendment (ADR-0032) — the token is per-device and the QR no longer carries one.** Until v0.21 the bearer token was a single shared string in `config.json`, generated once and placed *inside* the pairing QR. Three consequences, all fixed here: seeing the pairing screen (a photo, a screenshot, a screen share) granted permanent access; the server had no device identity at all, so it could not count, name or distinguish phones; and the only revocation was rotating the token, which cut off every device at once.
 
-The QR now encodes `{ tsAddr, lanAddr, port, vaultId, code }` — a **Pairing Code**, not a token: 16 random bytes, in memory only, valid 120s, single-use, dead after 5 wrong attempts. Claiming it raises an approval prompt on the desktop; only an Approve mints a token, which is returned exactly once by `POST /pair` and stored server-side as a sha256 in the `devices` table. `lanAddr` is null whenever `allowLanFallback` is off. Revocation is per-device (`revoke_device`), and every auth lookup filters `revoked_at IS NULL` — a query that forgets that clause silently re-authenticates every device ever revoked.
+Before v0.32, the QR encoded `{ tsAddr, lanAddr, port, vaultId, code }`: a **Pairing Code**, not a token. It held 16 random bytes in memory, was valid for 120s, could be used once, and died after 5 wrong attempts. Claiming it raised an approval prompt on the desktop; only an Approve minted a token, returned exactly once by `POST /pair` and stored server-side as a sha256 in the `devices` table. `lanAddr` was null whenever `allowLanFallback` was off. Revocation was per-device (`revoke_device`), and every auth lookup filtered `revoked_at IS NULL`; a query that forgot that clause silently re-authenticated every device ever revoked. The v0.32 QR and three-way auth check are specified in the amendment below.
 
 **v0.27 amendment (ADR-0042) — the phone reports its own sync state, and the desktop asks it nothing.** `devices.last_seen_at` witnesses that a phone *spoke*, never what it said, and it cannot see the phone's push queue at all — so the desktop could not answer "is my phone synced?" and had no channel through which to ask for one. Both are fixed by the two routes above: the phone volunteers `{ pendingObjects, pendingAttachments, status }` on every run, and holds a long-poll open while its app is foregrounded. The held request is what "connected" means, and the honest limit is that **a desktop-initiated sync only works while the phone's app is open** — Android suspends the JS thread otherwise, so `request_device_sync` refuses rather than pretending.
 
@@ -765,6 +790,8 @@ sync sheet were each one too high per photo or memo. Same fields, no schema or r
 **A 401 on any other endpoint is terminal, not transient.** It means this device's token is no longer live (revoked, or minted before v0.21), and the client must clear its stored pairing and send the user to re-pair rather than retry — mobile's `probeHealth` distinguishes it from unreachable for exactly this reason (ADR-0032 D13).
 
 The transport is still plain HTTP and the LAN fallback is still unencrypted; `allowLanFallback` (default **false** since v0.24.11; it was true when this line was written) makes that exposure visible and stoppable, and turning it off binds the Tailscale address alone so the port is not present on the LAN at all. Encrypting it is **ADR-0033 / v0.22**.
+
+**v0.32 amendment (ADR-0055) — phone traffic rides iroh, to paired keys only.** The paragraph above is history. The desktop no longer listens for plain HTTP from the phone: every request is HTTP/1.1 over a QUIC stream (iroh 1.3, ALPN `tesseract/1`), end-to-end encrypted, direct or through a relay. Each side has a stable Ed25519 key: the desktop's (`server/identity.rs`, DPAPI on Windows, per Vault, never in `config.json`) and the phone's Device Key (Android Keystore-wrapped). The handshake hook refuses a key that is neither paired nor allowed to pair (QUIC close code `0x7401`, which the phone reads as "not paired"). The bearer token still rides every request and is still checked, now alongside the key (see the `devices` note). Revoking a phone closes its connections and cancels its in-flight work; once revoke returns, no Vault write lands on that phone's behalf, and a phone-started `POST /sync/run` stops with 401 at its next write. A revoke writes its row and trips the token at once, then waits for that phone's in-flight writes outside the database (`PUT /settings/transcription-mode`, the `PUT /attachments/:id` rename) before it returns. That includes an upload's `.part` file: its folder, its creation and every batch of its bytes are written under the revoke gate behind a paired check, and only the removal of a refused upload's own `.part` may follow the revoke's return. So `DELETE /devices/me` answers 204, and the Tauri `revoke_device` / `revoke_all_devices` commands (now async, same arguments and results) resolve, only after those land. Tauri `firewall_allow` runs one elevated command that deletes this program's inbound UDP rule and adds the installer's rule. The pairing QR is v2: `{ v: 2, endpointId, relayUrl, addrs, vaultId, code }`, where `endpointId` is the desktop's key (64 lowercase hex) and `addrs` are direct-address hints. mDNS no longer finds the desktop; a Tailscale address remains a direct hint inside iroh. Plan: `docs/plans/v0.32-iroh-transport.md`.
 
 Conflict handling: last-write-wins per Object field, since this is single-writer-at-a-time in practice (CONTEXT.md — one Vault, one user); no CRDT merge engine. If this assumption ever breaks in practice (you genuinely edit the same Object offline on both devices between syncs), revisit — don't build CRDT machinery preemptively.
 
@@ -782,7 +809,9 @@ interface VaultConfig {
   // string could not be counted, named, told apart or revoked individually, and it was what the QR carried.
   // The key survives in already-written config.json files until the next save and is ignored on read.
   maxDevices: number;            // v0.21 D11: default 2, min 1. Checked BEFORE the approval prompt is raised. Lowering it revokes nothing — it refuses the next device
-  allowLanFallback: boolean;     // v0.21 D14, **default flipped to FALSE in v0.24.11**. On = bind 0.0.0.0 + advertise over mDNS, as since v0.10. Off = bind the detected Tailscale address alone and skip mDNS, so the port is not present on the LAN at all (stronger than "present and refusing"). WHILE ON, THAT PATH IS UNENCRYPTED — a LAN observer reads the sync and lifts a bearer token that never expires. Off with no Tailscale address is a refusal to start, not a silent fallback (D15). The default flip costs no upgrade: `write_config` serialises every field, so an existing config carries an explicit value and `#[serde(default)]` fires only for a missing one
+  // allowLanFallback — RETIRED in v0.32 (ADR-0055): still read so an old config.json loads, never acted on, never written back. Its history:
+  // allowLanFallback: boolean;  // v0.21 D14, **default flipped to FALSE in v0.24.11**. On = bind 0.0.0.0 + advertise over mDNS, as since v0.10. Off = bind the detected Tailscale address alone and skip mDNS, so the port is not present on the LAN at all (stronger than "present and refusing"). WHILE ON, THAT PATH IS UNENCRYPTED — a LAN observer reads the sync and lifts a bearer token that never expires. Off with no Tailscale address is a refusal to start, not a silent fallback (D15). The default flip costs no upgrade: `write_config` serialises every field, so an existing config carries an explicit value and `#[serde(default)]` fires only for a missing one
+  relayUrl: string | null;       // v0.32 (plan D8): the relay the iroh endpoint uses. null = iroh's default relays (n0's) until v0.32.4 runs our own. Not a secret: the phone gets the same URL in the pairing QR
   backupRetention: number;       // default 3, min 1 — snapshot count kept per D9
   theme: "dark" | "light" | "system"; // default "system" — UI overhaul (post-v0.12); localStorage mirrors it for flash-free boot
   fetchLinkPreviews: boolean;   // v0.17.2 (ADR-0022): fetch a pasted Bookmark's og:title/og:image once and cache them locally. Default true. Gates the `fetch_link_preview` DRAIN, not the enqueue — jobs queued while off run when it's switched on

@@ -121,6 +121,9 @@ const collections = vault.COLLECTIONS.map((c) => ({ ...c }));
 const tags = vault.TAGS.map((t) => ({ ...t }));
 let insights = vault.INSIGHTS.map((i) => ({ ...i }));
 let devices = vault.DEVICES.map((d) => ({ ...d }));
+// v0.32: the desktop key and the firewall rule, both changed by their own buttons.
+let serverStatus = { ...vault.SERVER_STATUS };
+let firewall: unknown = vault.FIREWALL_STATE;
 
 const find = (id: string) => objects.find((o) => o.id === id);
 const active = () => objects.filter((o) => o.deletedAt === null);
@@ -182,6 +185,28 @@ function matchTitle(query: string) {
 }
 
 // --- Commands --------------------------------------------------------------
+
+/** Disconnect every live phone, as `revoke_all_devices` does. Returns how many. */
+function revokeAllDevices(): number {
+  const live = devices.filter((d) => d.revokedAt === null).length;
+  devices = devices.map((d) =>
+    d.revokedAt === null ? { ...d, revokedAt: vault.FIXED_NOW, connected: false, path: null } : d,
+  );
+  return live;
+}
+
+/** v0.32 (D6): what both identity resets leave behind. */
+function remintIdentity() {
+  revokeAllDevices();
+  serverStatus = {
+    ...serverStatus,
+    running: true,
+    error: null,
+    desktopKeyShort: "B52D0E7A",
+    identityState: "ready",
+    identityError: null,
+  };
+}
 
 /**
  * One entry per Tauri command the frontend can issue.
@@ -533,22 +558,31 @@ const COMMANDS: Record<string, Handler> = {
 
   // --- Pairing + devices (v0.21 / v0.27) ---
   pairing_info: () => vault.PAIRING_INFO,
-  server_status: () => ({ running: true, error: null }),
+  server_status: () => serverStatus,
   tailscale_addr: () => vault.PAIRING_INFO.tsAddr,
+  // v0.32 (D13). The real `firewall_allow` raises a UAC prompt; this just says yes.
+  firewall_state: () => firewall,
+  firewall_allow: () => {
+    firewall = "allowed";
+    return firewall;
+  },
+  // v0.32 (D6): both disconnect every phone and leave a fresh, readable key.
+  reset_desktop_identity: () => {
+    remintIdentity();
+    return null;
+  },
+  confirm_repair_after_restore: () => {
+    remintIdentity();
+    return null;
+  },
   list_devices: () => devices,
   revoke_device: (a) => {
     devices = devices.map((d) =>
-      d.id === a.id ? { ...d, revokedAt: vault.FIXED_NOW, connected: false } : d,
+      d.id === a.id ? { ...d, revokedAt: vault.FIXED_NOW, connected: false, path: null } : d,
     );
     return null;
   },
-  revoke_all_devices: () => {
-    const live = devices.filter((d) => d.revokedAt === null).length;
-    devices = devices.map((d) =>
-      d.revokedAt === null ? { ...d, revokedAt: vault.FIXED_NOW, connected: false } : d,
-    );
-    return live;
-  },
+  revoke_all_devices: () => revokeAllDevices(),
   rename_device: (a) => {
     devices = devices.map((d) => (d.id === a.id ? { ...d, name: a.name as string } : d));
     return null;
@@ -646,15 +680,25 @@ export interface MockControls {
   setCommand: (cmd: string, handler: Handler) => void;
   /** Commands the app called that this file has no entry for. Empty is the contract. */
   unhandled: () => string[];
+  /** v0.32: make a command reject with Rust's error string, as Tauri delivers it. */
+  failCommand: (cmd: string, message: string) => void;
 }
 
 const unhandled: string[] = [];
+const failures = new Map<string, string>();
 
 export function installTauriMock() {
   const w = window as unknown as Record<string, unknown>;
 
   w.__TAURI_INTERNALS__ = {
     invoke: (cmd: string, args: Args = {}) => {
+      const failure = failures.get(cmd);
+      if (failure !== undefined) {
+        // Tauri rejects a command returning `Result<_, String>` with the bare string,
+        // and the UI prints it as it arrives; an `Error` here would read "Error: …".
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject(failure);
+      }
       const handler = COMMANDS[cmd];
       if (!handler) {
         // Loud rather than silent: an unrouted command resolves `null` and every
@@ -702,6 +746,9 @@ export function installTauriMock() {
       COMMANDS[cmd] = handler;
     },
     unhandled: () => [...unhandled],
+    failCommand: (cmd, message) => {
+      failures.set(cmd, message);
+    },
   };
   w.__tesseract_mock = controls;
 }

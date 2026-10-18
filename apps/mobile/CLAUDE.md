@@ -64,6 +64,28 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 
 ## Pairing and sync
 
+- **iroh is the phone's only Vault transport** (v0.32, ADR-0055). The Rust `cdylib` in
+  `modules/iroh-transport/rust/` uses hyper HTTP/1.1 over one iroh QUIC stream per request.
+  Kotlin's `DeviceKeyStore` wraps the Device Key with a non-exportable Android Keystore key;
+  its secret never enters JavaScript. Unwrapping failure sets the old blob aside and makes a
+  new key, so the Device must re-pair.
+- **The endpoint is process-wide.** `IrohRuntime` starts it on the first UI or headless share
+  request and reuses it; Rust closes it after five idle minutes. Both the default-network and
+  non-VPN network callbacks call `networkChange()`, including when Wi-Fi changes under a VPN.
+  Native calls run on `Dispatchers.IO`. `ERR_IROH_WRONG_KEY` means the desktop key changed;
+  `ERR_IROH_NOT_PAIRED` means the desktop rejected this Device Key. They must not become a
+  generic unreachable error.
+- **`build-rust.sh` is the one native build script.** Run it in WSL before a test APK. It
+  builds the arm64 library and UniFFI Kotlin bindings and checks alignment; Gradle rejects
+  missing or stale output. CI's `android-apk` action runs it before Gradle (NDK r28 for the
+  Rust library only; Gradle keeps its own NDK) and fails on APK alignment after; no hosted run
+  has proved that yet. iroh is unconditional; `EXPO_PUBLIC_IROH_PROTO` is gone.
+- **Pairing is v2.** `parseStoredPairing` requires `desktopEndpointId`; a saved v1 pairing
+  routes to `/pairing?reason=upgraded`. The QR key is 64 lowercase hex characters, and both
+  screens show its first eight characters uppercased. A successful `/health` refreshes stored
+  address and relay hints only when changed and only for the current pairing generation; it
+  never changes the pinned desktop key.
+
 - **`PairingGate` must never unmount the navigator** (v0.30.2). Doing so caused a blank grey
   screen after every QR scan. `pairing-store.ts` updates its snapshot synchronously, before
   `savePairing`/`clearPairing` return; the gate redirects with `router.replace` once the
@@ -121,14 +143,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **`remoteSearch` never throws.** On any failure it returns a reason, and the screen falls
   back to keyword search with a sentence that stays on screen. Its 30-second timeout is
   deliberate: loading the model on a cold desktop takes several seconds.
-- **Refuse before sending** while the desktop's local-Wi-Fi fallback is on (it's unencrypted).
-  A missing `lanFallbackEnabled` counts as on.
-- **The cached route's copy of that flag is refreshed on every route check**
-  (`afterRouteCheck`, `lib/reachability.ts`, v0.31.19). Nothing drops a route that keeps
-  answering, so reading only "did it answer" left the gate judging every search against the flag
-  recorded when the route was first cached: flip the switch on the desktop mid-session and the
-  query went out over cleartext, with the desktop's 403 arriving after the wire crossing. Any new
-  fact carried on a `Route` has to be replaced there too.
+- **Semantic search uses the same iroh route as every Vault request** (v0.32, ADR-0055).
+  `allowLanFallback` and the cleartext search gate are retired.
 - **"No matches" only after a search for the current text finished** (`searchEmptyState`,
   v0.31.7): while the text is still inside the debounce or a fetch runs, Semantic shows the
   desktop spinner and Keyword shows nothing.

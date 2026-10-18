@@ -57,14 +57,15 @@ type SearchOutcome = {
   notice: string | null;
 };
 
-const FALLBACK_NOTICE: Record<'cleartext' | 'unreachable' | 'failed', string> = {
-  // D6 is a refusal, not a warning, and the sentence has to say why — otherwise it
-  // reads as a bug rather than a deliberate gate. There is no "search anyway": a
-  // proceed-anyway button on a privacy gate is a gate that is always open.
-  cleartext:
-    'Semantic search is off while your desktop still accepts local-network connections, because that link isn’t encrypted yet. These are keyword matches from this device.',
+const FALLBACK_NOTICE: Record<'unreachable' | 'revoked' | 'another-vault' | 'wrong-key' | 'failed', string> = {
   unreachable:
     'Your desktop isn’t reachable, so these are keyword matches from this device.',
+  revoked:
+    'This Device is no longer paired with your desktop. Scan a new Pairing Code to reconnect.',
+  'another-vault':
+    'Your desktop is using another Vault. Switch back to the paired Vault to reconnect.',
+  'wrong-key':
+    "This doesn't look like your desktop. Re-pair to continue.",
   failed:
     'Your desktop couldn’t finish that search, so these are keyword matches from this device.',
 };

@@ -1,6 +1,5 @@
-import { File, UploadType } from 'expo-file-system';
-import Zeroconf, { type ZeroconfService } from 'react-native-zeroconf';
-import { isIrohAvailable } from '@modules/iroh-transport';
+import { File } from 'expo-file-system';
+import { IROH_ERRORS, isIrohAvailable } from '@modules/iroh-transport';
 import type {
   AddTagRequest,
   Attachment,
@@ -34,23 +33,13 @@ import {
   uploadOutcome,
   type UploadAnswer,
 } from '@/lib/attachment-transfer';
-import {
-  IROH_PROTO_BUILD,
-  irohBase,
-  IrohIdentityLostError,
-  IrohUnavailableError,
-  isIrohBase,
-  pathOnBase,
-  routeIsCleartext,
-  transportFor,
-  type IrohPeer,
-} from '@/lib/iroh-route';
+import { irohBase, irohErrorCode, irohPeerOf, IrohUnavailableError, pathOnBase, type IrohPeer } from '@/lib/iroh-route';
 import {
   clearPairing,
   getPairingIdentityRevision,
   loadPairing,
   updateDesktopName,
-  updateLanAddr,
+  updateAddressHints,
   updateVaultId,
 } from '@/lib/pairing-store';
 import {
@@ -67,6 +56,7 @@ import {
 } from '@/lib/reachability';
 import {
   classifyProbe,
+  connectionFailureMessage,
   isTerminalAuthFailure,
   refusedByAnotherVault,
   type ProbeResult,
@@ -76,7 +66,7 @@ import { parseTranscriptionMode, type SendOutcome } from '@/lib/transcription-mo
 import { transcriptionModeStore } from '@/lib/transcription-mode-store';
 import { followVaultIdChange } from '@/db/vault-switch';
 
-import { ensureIrohStarted, irohDownload, irohFetch, irohUpload, probeWrongKeyOnce } from './iroh-fetch';
+import { ensureIrohStarted, irohDownload, irohFetch, irohUpload } from './iroh-fetch';
 import { msSince, syncTrace } from './sync-trace';
 
 export class ApiError extends Error {
@@ -103,32 +93,35 @@ export class ConflictError extends ApiError {
 export class UnauthorizedError extends ApiError {
   constructor(body: unknown) {
     super(401, body);
+    this.message = connectionFailureMessage('unauthorized');
   }
 }
 
-/**
- * v0.32 Stage A (ADR-0055): the iroh peer behind each `iroh://<id>` base the walk has
- * found. A TCP base has no entry. Emptied with the rest of the route state when the
- * stored credential changes (`adoptGeneration`).
- */
 const irohPeers = new Map<string, IrohPeer>();
 
-/** The iroh peer for `base`, or null when `base` is a TCP address. */
-function irohPeerFor(base: string): IrohPeer | null {
-  if (!isIrohBase(base)) return null;
+function irohPeerFor(base: string): IrohPeer {
   const peer = irohPeers.get(base);
-  if (!peer) throw new Error(`no iroh peer recorded for ${base}`);
+  if (!peer) throw new Error('no iroh peer recorded for ' + base);
   return peer;
 }
 
-/**
- * v0.32 Stage A: `fetch(base + path)`, or the same request over iroh when the route is
- * an iroh one. Every request this file makes to a stored route goes through here, so
- * the dev toggle (`lib/iroh-route.ts`) reaches all of them and nothing else changes.
- */
 function send(base: string, path: string, init: RequestInit): Promise<Response> {
-  const peer = irohPeerFor(base);
-  return peer ? irohFetch(peer, path, init) : fetch(`${base}${path}`, init);
+  return irohFetch(irohPeerFor(base), path, init);
+}
+
+export class WrongDesktopKeyError extends Error {
+  constructor() { super(connectionFailureMessage('wrong-key')); }
+}
+
+export class AnotherVaultError extends Error {
+  constructor() { super(connectionFailureMessage('another-vault')); }
+}
+
+function transportError(error: unknown): Error | null {
+  const code = irohErrorCode(error);
+  if (code === IROH_ERRORS.wrongKey) return new WrongDesktopKeyError();
+  if (code === IROH_ERRORS.notPaired) return new UnauthorizedError(connectionFailureMessage('unauthorized'));
+  return null;
 }
 
 /**
@@ -155,20 +148,8 @@ function assertGeneration(generation: number): void {
 }
 
 /**
- * Reachability of one address. Three outcomes, not two — and that is the point.
- *
- * Until v0.21 this returned `false` for any non-ok response, so a phone whose token
- * had been revoked looked exactly like a laptop that was switched off: every probe
- * "failed", `resolveBaseUrl` exhausted Tailscale, LAN and mDNS, and the user was told
- * **"desktop unreachable"** — sending them to debug a network that was working fine.
- * A 401 means we found the desktop and it doesn't know us.
- *
- * v0.32 Stage A: `generation` is the credential `token` belongs to. An answer that
- * arrives after a Disconnect and a new pairing must not write the old desktop's Vault
- * id or name into the new pairing, reconcile the old desktop's transcription mode, or
- * send a pending mode to the old address (2026-10-17 review r2, S1). It is checked after
- * every await and before every write; a stale answer throws `PairingChangedError`,
- * which the walk passes on and `checkCachedRoute` swallows.
+ * Probe the pinned desktop key. A successful authenticated answer may refresh
+ * address hints, Vault facts and transcription mode for this pairing generation.
  */
 async function probeHealth(
   base: string,
@@ -176,7 +157,7 @@ async function probeHealth(
   pairedVaultId: string,
   generation: number,
   timeoutMs = 3000,
-): Promise<{ result: ProbeResult; lanFallbackEnabled: boolean; vaultId: string }> {
+): Promise<{ result: ProbeResult; vaultId: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   // v0.31.11: taken before the request, so an answer that was already on its way when
@@ -188,8 +169,7 @@ async function probeHealth(
       signal: controller.signal,
     });
     assertGeneration(generation);
-    // The classification is in `lib/pairing-payload` so it can be unit-tested — this
-    // file imports react-native-zeroconf and can't be reached from jest.
+    // Keep status classification in the pure pairing module for unit tests.
     let result = classifyProbe(res.status);
     // v0.30.2: a 401 from some *other* Vault is not our revocation. Treat that
     // address as not-ours-right-now and keep the credential; the Vault that issued
@@ -198,9 +178,9 @@ async function probeHealth(
       result === 'unauthorized' &&
       refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), pairedVaultId)
     ) {
-      result = 'unreachable';
+      result = 'another-vault';
     }
-    if (result !== 'ok') return { result, lanFallbackEnabled: true, vaultId: pairedVaultId };
+    if (result !== 'ok') return { result, vaultId: pairedVaultId };
     // v0.25 D6: read the transport's privacy state on the probe we are already making,
     // so a later remote search can be refused **before** the query is composed. A
     // separate round trip at search time would be the same answer, later, on the slow
@@ -227,31 +207,38 @@ async function probeHealth(
     // Not awaited: the probe's caller is a request someone is waiting on. A body that
     // did not parse says nothing about the mode, so nothing is adopted from it.
     if (body) syncTranscriptionMode(base, token, generation, body, modeEpoch);
-    // v0.32 Stage A: never "cleartext" over iroh, whatever the desktop's switch says.
-    return { result, lanFallbackEnabled: routeIsCleartext(base, body?.lanFallbackEnabled !== false), vaultId };
+    if (body) await refreshHealthHints(body, base, generation);
+    return { result, vaultId };
   } catch (e) {
     if (e instanceof PairingChangedError) throw e;
-    // No answer at all: no route, wrong address, desktop asleep, or our own timeout.
-    // Fail closed on the privacy flag — see `readHealthBody`.
-    return { result: 'unreachable', lanFallbackEnabled: true, vaultId: pairedVaultId };
+    const classified = transportError(e);
+    if (classified instanceof WrongDesktopKeyError) return { result: 'wrong-key', vaultId: pairedVaultId };
+    if (classified instanceof UnauthorizedError) return { result: 'unauthorized', vaultId: pairedVaultId };
+    // No answer: the desktop may be offline or the probe timed out.
+    return { result: 'unreachable', vaultId: pairedVaultId };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/**
- * The `/health` body, or `null` if it does not parse. v0.25 D6 reads
- * `lanFallbackEnabled` from it: is the desktop still reachable over the cleartext
- * local-network fallback?
- *
- * **Every unknown answers `true`**, which means "refuse remote search": a desktop older
- * than v0.25 doesn't send the field, a body that fails to parse tells us nothing, and a
- * probe that never got a response tells us less. A privacy gate has to fail closed —
- * reading "I don't know" as "encrypted" would open the gate silently on exactly the
- * builds and conditions that cannot answer the question.
- */
+/** Store direct and relay hints from a response authenticated under this pairing. */
+async function refreshHealthHints(body: HealthResponse, base: string, generation: number): Promise<void> {
+  assertGeneration(generation);
+  if (!Array.isArray((body as HealthResponse & { irohAddrs?: unknown }).irohAddrs)) return;
+  const hints = body as HealthResponse & { irohAddrs: string[]; relayUrl?: string | null };
+  if (!hints.irohAddrs.every((addr) => typeof addr === 'string') ||
+      !(hints.relayUrl === null || typeof hints.relayUrl === 'string')) return;
+  await updateAddressHints(hints.irohAddrs, hints.relayUrl, generation);
+  assertGeneration(generation);
+  const peer = irohPeers.get(base);
+  if (peer) {
+    peer.addrs = [...hints.irohAddrs];
+    peer.relayUrl = hints.relayUrl;
+  }
+}
+
+/** Parse the authenticated health response. */
 async function readHealthBody(res: Response): Promise<HealthResponse | null> {
-  // `null` makes `lanFallbackEnabled !== false` true above — the fail-closed reading.
   try {
     return (await res.json()) as HealthResponse;
   } catch {
@@ -376,77 +363,17 @@ async function storedMode(res: Response): Promise<{ mode: TranscriptionMode; cha
  */
 export async function pushTranscriptionMode(): Promise<void> {
   try {
-    const { base, token, generation } = await resolveBaseUrl();
+    const { base, token, generation } = await resolvePeer();
     await sendPendingTranscriptionMode(base, token, generation);
   } catch {
     // Not paired, unreachable, or unpaired by the walk: all of them leave it pending.
   }
 }
 
-/**
- * v0.31.14: one `Zeroconf` for the app. Its native side is one object anyway, and every
- * `new Zeroconf()` adds 7 `DeviceEventEmitter` listeners that `removeAllListeners`
- * never removes (that only clears the instance's own events): one walk per request,
- * all day, piled them up. The `error` listener keeps a native error event from
- * becoming an unhandled `'error'` emit.
- */
-let zeroconf: Zeroconf | null = null;
-function getZeroconf(): Zeroconf {
-  if (!zeroconf) {
-    zeroconf = new Zeroconf();
-    zeroconf.on('error', () => {});
-  }
-  return zeroconf;
-}
-
-/** D5: mDNS rediscovery by `vaultId` — the LAN-IP-changed fallback. 5s scan window.
- *  Only ever one at a time: it runs inside the walk, and walks are shared (v0.31.14). */
-function rediscoverViaZeroconf(vaultId: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const z = getZeroconf();
-    let done = false;
-    const onResolved = (service: ZeroconfService) => {
-      if (service.txt?.vaultId === vaultId && service.addresses.length > 0) {
-        finish(service.addresses[0] ?? null);
-      }
-    };
-    const timer = setTimeout(() => finish(null), 5000);
-    function finish(addr: string | null) {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      z.removeListener('resolved', onResolved);
-      // Never let the native side keep this promise from settling.
-      try {
-        z.stop();
-      } catch {
-        // the scan is over either way
-      }
-      resolve(addr);
-    }
-    z.on('resolved', onResolved);
-    try {
-      // Desktop advertises `_tesseract._tcp.local.` (pairing::start_mdns) — the
-      // library's `scan` takes the bare type, no leading underscore (README convention).
-      z.scan('tesseract', 'tcp', 'local.');
-    } catch {
-      finish(null);
-    }
-  });
-}
-
-/** Cached for the session (D5) — re-resolved on the next `resolveBaseUrl` call after
- * a request failure clears it (see `request`'s catch branch).
- *
- * v0.25: carries `lanFallbackEnabled` from the same `/health` probe that established the
- * connection, so D6's refusal costs no extra round trip. It is re-read whenever the
- * cache is dropped, which is every transport change — so flipping the switch on the
- * desktop takes effect on the phone's next resolution rather than on a restart. */
 interface Route {
   base: string;
   token: string;
   vaultId: string;
-  lanFallbackEnabled: boolean;
   /** v0.32 Stage A: `getPairingIdentityRevision()` when this route was found. A route
    *  is only ever used under the credential it was found for. */
   generation: number;
@@ -470,7 +397,7 @@ function adoptGeneration(generation: number): void {
   irohPeers.clear();
 }
 
-async function resolveBaseUrl(): Promise<Route> {
+async function resolvePeer(): Promise<Route> {
   // Synchronous on purpose: the common case must not read SecureStore per request.
   if (cached && cached.generation === getPairingIdentityRevision()) return cached;
   const pairing = await loadPairing();
@@ -485,99 +412,30 @@ async function resolveBaseUrl(): Promise<Route> {
   const key = `${generation}|${pairingKey(pairing)}`;
   if (stillUnreachable(unreachable, key, Date.now())) throw new DesktopUnreachableError();
   // v0.31.14: a request arriving during a walk waits for it instead of starting its own.
-  return sharedWalk(key, () => walkTransports(pairing, key, generation));
+  return sharedWalk(key, () => dialStoredPeer(pairing, key, generation));
 }
 
 type StoredPairing = NonNullable<Awaited<ReturnType<typeof loadPairing>>>;
 
 const sharedWalk = createSharedWalk<Route>();
 
-async function walkTransports(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
+async function dialStoredPeer(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
   const started = Date.now();
-  syncTrace('walk start');
-  try {
-    const route = await walkOnce(pairing, key, generation);
-    syncTrace(`walk found ${route.base} after ${msSince(started)}`);
-    return route;
-  } catch (e) {
-    syncTrace(`walk failed after ${msSince(started)}: ${String(e)}`);
-    throw e;
-  }
-}
-
-async function walkOnce(pairing: StoredPairing, key: string, generation: number): Promise<Route> {
-  // v0.32 Stage A: a prototype build paired from an iroh QR dials the desktop's key and
-  // nothing else. No Tailscale, LAN or mDNS fallback: it would hide iroh failures and
-  // send the token over cleartext. With the prototype on but its native half missing,
-  // nothing at all is sent (`transportFor`).
-  const transport = transportFor(IROH_PROTO_BUILD, isIrohAvailable(), pairing);
-  if (transport.kind === 'unavailable') {
-    syncTrace(`walk refused: ${transport.reason}`);
-    throw new IrohUnavailableError(transport.reason);
-  }
-  if (transport.kind === 'iroh') {
-    const { peer } = transport;
-    try {
-      await ensureIrohStarted();
-    } catch (e) {
-      // The phone's key is gone: it can't be the device this pairing names any more.
-      if (e instanceof IrohIdentityLostError) return unpaired(generation, 'identity-reset', e);
-      throw e;
-    }
-    const base = irohBase(peer);
-    irohPeers.set(base, peer);
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation, IROH_PROBE_TIMEOUT_MS);
-    if (probe.result === 'unauthorized') return unpaired(generation);
-    if (probe.result === 'ok') {
-      probeWrongKeyOnce(peer);
-      return found({
-        base,
-        token: pairing.token,
-        vaultId: probe.vaultId,
-        lanFallbackEnabled: probe.lanFallbackEnabled,
-        generation,
-      });
-    }
-    unreachable = { key, at: Date.now() };
-    recovery.failed();
-    throw new DesktopUnreachableError();
-  }
-
-  // v0.21 D13: a 401 from ANY transport is conclusive and must stop the walk. The
-  // desktop was found; it rejected us. Continuing to the next address would spend
-  // three timeouts to reach the same answer and then report the wrong one.
-  const attempts: (string | null)[] = [pairing.tsAddr, pairing.lanAddr];
-  for (const addr of attempts) {
-    if (!addr) continue;
-    const base = `http://${addr}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation);
-    if (probe.result === 'unauthorized') return unpaired(generation);
-    if (probe.result === 'ok') {
-      return found({
-        base,
-        token: pairing.token,
-        vaultId: probe.vaultId,
-        lanFallbackEnabled: probe.lanFallbackEnabled,
-        generation,
-      });
-    }
-  }
-
-  const rediscovered = await rediscoverViaZeroconf(pairing.vaultId);
-  if (rediscovered) {
-    const base = `http://${rediscovered}:${pairing.port}`;
-    const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation);
-    if (probe.result === 'unauthorized') return unpaired(generation);
-    if (probe.result === 'ok') {
-      await updateLanAddr(rediscovered);
-      return found({
-        base,
-        token: pairing.token,
-        vaultId: probe.vaultId,
-        lanFallbackEnabled: probe.lanFallbackEnabled,
-        generation,
-      });
-    }
+  syncTrace('iroh dial start');
+  if (!isIrohAvailable()) throw new IrohUnavailableError();
+  await ensureIrohStarted();
+  assertGeneration(generation);
+  const peer = irohPeerOf(pairing);
+  const base = irohBase(peer);
+  irohPeers.set(base, peer);
+  const probe = await probeHealth(base, pairing.token, pairing.vaultId, generation, IROH_PROBE_TIMEOUT_MS);
+  assertGeneration(generation);
+  if (probe.result === 'unauthorized') return unpaired(generation);
+  if (probe.result === 'wrong-key') throw new WrongDesktopKeyError();
+  if (probe.result === 'another-vault') throw new AnotherVaultError();
+  if (probe.result === 'ok') {
+    syncTrace(`iroh dial found ${base} after ${msSince(started)}`);
+    return found({ base, token: pairing.token, vaultId: probe.vaultId, generation });
   }
   unreachable = { key, at: Date.now() };
   recovery.failed();
@@ -626,10 +484,7 @@ function found(route: Route): Route {
  * Never throws. A 401 only drops the route: the walk that follows sees it too and
  * unpairs through the one path that already does that correctly.
  *
- * v0.31.19: an `ok` answer is also the only refresh the route's own facts ever get, so
- * it replaces them (`afterRouteCheck`). Reading just `probe.result` left D6's privacy
- * gate judging a search against the `lanFallbackEnabled` this route was cached with,
- * for as long as the route kept working.
+ * A successful answer refreshes the cached Vault id and the stored address hints.
  */
 export async function checkCachedRoute(): Promise<void> {
   const route = cached;
@@ -648,9 +503,6 @@ export async function checkCachedRoute(): Promise<void> {
   // describes the route it replaced, so it says nothing about the one now cached.
   if (cached !== route) return;
   const next = afterRouteCheck(route, probe);
-  if (next && next.lanFallbackEnabled !== route.lanFallbackEnabled) {
-    syncTrace(`cached route ${route.base} lanFallback now ${next.lanFallbackEnabled}`);
-  }
   cached = next;
 }
 
@@ -699,7 +551,7 @@ async function request<T>(
   /** v0.31.24: 1 on the one resend after a restart refusal (`retryAfterRestart`). */
   attempt = 0,
 ): Promise<T> {
-  const { base, token, vaultId, generation } = await resolveBaseUrl();
+  const { base, token, vaultId, generation } = await resolvePeer();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   let body: string | undefined;
   if (init?.body !== undefined) {
@@ -731,13 +583,15 @@ async function request<T>(
     // a transport change would drop the resolved base URL — and so buy a fresh
     // `/health` probe walk — every time the app leaves the screen.
     if (!init?.signal?.aborted) {
-      cached = null; // force re-resolution (transport may have changed) on the next call
+      cached = null; // force a fresh authenticated probe on the next call
     }
     // v0.31.8: our own limit ran out. Say so, rather than "Aborted", in Last error.
     if (controller?.signal.aborted) {
       throw new Error(`no answer from the desktop within ${Math.round((timeoutMs ?? 0) / 1000)} s`);
     }
-    throw e;
+    const classified = transportError(e);
+    if (classified instanceof UnauthorizedError) unpaired(generation);
+    throw classified ?? e;
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
@@ -749,7 +603,7 @@ async function request<T>(
     // changed hands, not our credential. Drop the route and try again later.
     if (refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), vaultId)) {
       cached = null;
-      throw new ApiError(res.status, 'a different Vault answered at this address');
+      throw new AnotherVaultError();
     }
     unpaired(generation);
   }
@@ -771,7 +625,9 @@ async function request<T>(
   }
   const contentType = res.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
-    return (await res.json()) as T;
+    const answer = (await res.json()) as T;
+    if (path === '/health') await refreshHealthHints(answer as HealthResponse, base, generation);
+    return answer;
   }
   return (await res.arrayBuffer()) as unknown as T;
 }
@@ -784,19 +640,8 @@ function requirePath(url: string, base: string): string {
 }
 
 /**
- * v0.31.12: `PUT` an attachment's file to the desktop straight from disk.
- *
- * Not `request`: `fetch` takes the body as bytes, so the file had to be read whole
- * first, and a 150 MB video ended every sync in `OutOfMemoryError` (the app's heap is
- * 256 MB). `File.upload` hands OkHttp a body that copies the file to the socket 8 KB
- * at a time (expo-file-system's `FileSystemUploadTask.kt`, `asRequestBody`), so the
- * size of the file never reaches either heap. One path for every size.
- *
- * What it keeps from `request`: the route from `resolveBaseUrl` (so no desktop is still
- * `DesktopUnreachableError`), the token, a dropped route on any failure to get an
- * answer, and the same reading of a 401 (`lib/attachment-transfer.ts`). No time limit
- * on the whole transfer: the native client only gives up on a connect, or a single
- * read or write, that stalls for 60 s.
+ * Stream an attachment from disk through the native iroh module. A transfer has no
+ * whole-file timeout; the caller retains the same route and auth handling as JSON calls.
  */
 async function uploadAttachment(
   id: string,
@@ -806,7 +651,7 @@ async function uploadAttachment(
   /** v0.31.14: called once the route is found, as the bytes start to go. */
   onTransferStart?: () => void,
 ): Promise<Attachment> {
-  const { base, token, vaultId, generation } = await resolveBaseUrl();
+  const { base, token, vaultId, generation } = await resolvePeer();
   const file = new File(localPath);
   // Said here rather than by the native call: a file that is gone is not a network
   // failure, and the catch below would drop a working route for it.
@@ -819,14 +664,12 @@ async function uploadAttachment(
   onTransferStart?.();
   try {
     // v0.32 Stage A: over iroh the file streams from disk in Rust, never through JS.
-    answer = peer
-      ? await irohUpload(peer, requirePath(url, base), headers, file.uri)
-      : await file.upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
+    answer = await irohUpload(peer, requirePath(url, base), headers, file.uri);
   } catch (e) {
     syncTrace(`upload ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
-    // No answer, or the connection broke part-way. A desktop that refuses the token
-    // can also end here: it answers 401 and closes while the file is still being
-    // written. The walk this forces asks `/health` and unpairs then.
+    const classified = transportError(e);
+    if (classified instanceof UnauthorizedError) unpaired(generation);
+    if (classified) throw classified;
     cached = null;
     throw e;
   }
@@ -839,54 +682,34 @@ async function uploadAttachment(
       return unpaired(generation);
     case 'unreachable':
       cached = null;
-      throw new ApiError(outcome.status, 'a different Vault answered at this address');
+      throw new AnotherVaultError();
     case 'error':
       throw new ApiError(outcome.status, outcome.body);
   }
 }
 
-/**
- * v0.31.12: `GET` an attachment's file straight onto disk, for the same reason as
- * `uploadAttachment`. Through `fetch` the whole response sat in the Java heap as a
- * blob, was turned into a base64 string and then into an `ArrayBuffer` before it was
- * written. `File.downloadFileAsync` copies the response into `dest`
- * (`FileSystemDownload.kt`), overwriting what is there.
- *
- * On a failure part of a file may be left at `dest`; the caller removes it. No time
- * limit on the whole transfer; a connect or a read that stalls for 10 s ends it.
- */
+/** Stream an attachment directly to the destination file through native iroh. */
 async function downloadAttachment(id: string, dest: File): Promise<void> {
-  const { base, token } = await resolveBaseUrl();
+  const { base, token, generation } = await resolvePeer();
   const { url, headers } = attachmentDownloadRequest(base, token, id);
   const peer = irohPeerFor(base);
   const sentAt = Date.now();
   try {
-    if (peer) {
-      // v0.32 Stage A: the body streams to `dest` in Rust. A non-2xx rejects with the
-      // same sentence as `File.downloadFileAsync`, so the catch below reads both alike.
-      await irohDownload(peer, requirePath(url, base), headers, dest.uri);
-      syncTrace(`download ${id} done after ${msSince(sentAt)}`);
-      return;
-    }
-    // v0.31.15: the `signal` is here for where the bytes are copied, not to cancel. With
-    // no signal (and no progress callback) expo-file-system 56 copies the response body
-    // on `expo.modules.AsyncFunctionQueue`, the ONE thread every Expo async call shares
-    // (`FileSystemDownload.kt`: `input.copyTo(output)` outside `Dispatchers.IO`). A slow
-    // download then held SecureStore, file moves and the rest of the app's native calls:
-    // a sync sat 42 s on `loadPairing` behind photo downloads on 2026-10-01. With a
-    // signal the copy runs on `Dispatchers.IO` (`streamWithProgress`).
-    await File.downloadFileAsync(url, dest, { headers, idempotent: true, signal: new AbortController().signal });
+    await irohDownload(peer, requirePath(url, base), headers, dest.uri);
     syncTrace(`download ${id} done after ${msSince(sentAt)}`);
-  } catch (e) {
-    syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
-    const failure = downloadFailure(e);
+  } catch (error) {
+    syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(error)}`);
+    const classified = transportError(error);
+    if (classified instanceof UnauthorizedError) {
+      unpaired(generation);
+    }
+    if (classified) throw classified;
+    const failure = downloadFailure(error);
     if (failure.kind === 'error') throw new ApiError(failure.status, 'the desktop did not send the file');
     cached = null;
-    if (failure.kind === 'no-answer') throw e;
-    // A 401, and the download reports no headers to say which Vault sent it. The walk's
-    // `/health` probe reads them: it unpairs (and throws) if our own Vault refused us.
-    await resolveBaseUrl();
-    throw new ApiError(401, 'a different Vault answered at this address');
+    if (failure.kind === 'no-answer') throw error;
+    await resolvePeer();
+    throw new AnotherVaultError();
   }
 }
 
@@ -912,15 +735,17 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
  * the pairing itself, with reason `disconnected`, once the desktop has been told (or
  * the user chose to forget it here anyway).
  *
- * `resolveBaseUrl` can still unpair on a 401 from its `/health` probe; that is a
+ * `resolvePeer` can still unpair on a 401 from its `/health` probe; that is a
  * desktop that already revoked this phone, so it is reported as a 401 here too.
  */
 export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number } | null> {
   let base: string;
   let token: string;
+  let generation: number;
   try {
-    ({ base, token } = await resolveBaseUrl());
+    ({ base, token, generation } = await resolvePeer());
   } catch (e) {
+    if (e instanceof WrongDesktopKeyError || e instanceof AnotherVaultError) throw e;
     return e instanceof UnauthorizedError ? { status: 401 } : null;
   }
   const controller = new AbortController();
@@ -931,8 +756,18 @@ export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
+    assertGeneration(generation);
+    const current = await loadPairing();
+    if (res.status === 401 && current &&
+        refusedByAnotherVault(res.headers.get(VAULT_ID_HEADER), current.vaultId)) {
+      throw new AnotherVaultError();
+    }
     return { status: res.status };
-  } catch {
+  } catch (error) {
+    const classified = transportError(error);
+    if (classified instanceof WrongDesktopKeyError || error instanceof AnotherVaultError) {
+      throw classified ?? error;
+    }
     cached = null;
     return null;
   } finally {
@@ -940,55 +775,35 @@ export async function disconnectSelf(timeoutMs = 8000): Promise<{ status: number
   }
 }
 
-export async function pairWithDesktop(
-  target: {
-    addr: string | null;
-    port: number;
-    /** v0.32 Stage A: set in a prototype build for an iroh QR; `addr` is then unused. */
-    iroh: IrohPeer | null;
-  },
-  body: PairRequest,
-): Promise<PairResponse> {
+export async function pairWithDesktop(peer: IrohPeer, body: PairRequest): Promise<PairResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 100_000);
-  const init: RequestInit = {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: controller.signal,
-  };
   try {
-    let res: Response;
-    if (target.iroh) {
-      // The one call allowed to create the phone's iroh key (`identityAction`).
-      await ensureIrohStarted(true);
-      res = await irohFetch(target.iroh, '/pair', init);
-    } else if (target.addr) {
-      res = await fetch(`http://${target.addr}:${target.port}/pair`, init);
-    } else {
-      throw new Error('the pairing code has no address to connect to');
-    }
+    await ensureIrohStarted();
+    const res = await irohFetch(peer, '/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new ApiError(res.status, text);
     }
     return (await res.json()) as PairResponse;
+  } catch (error) {
+    throw transportError(error) ?? error;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/**
- * v0.25 (ADR-0037): why a remote search did not happen. Each value is a different
- * sentence on screen — collapsing them would tell the user "semantic search didn't run"
- * without telling them the one thing that decides what to do about it (open the laptop /
- * turn off the LAN fallback / try again).
- */
+/** Semantic search falls back to local results with a specific reason. */
 export type RemoteSearchFailure =
-  /** D6: the connection to the desktop is still cleartext. Refused, not warned. */
-  | 'cleartext'
-  /** D5: no desktop answered — asleep, off the network, or a timeout on a bad link. */
   | 'unreachable'
+  | 'revoked'
+  | 'another-vault'
+  | 'wrong-key'
   /** The desktop answered and the search itself failed. */
   | 'failed';
 
@@ -1025,18 +840,6 @@ export async function remoteSearch(query: string, limit = 50): Promise<RemoteSea
   const trimmed = query.trim();
   if (!trimmed) return { ok: true, ids: [], mode: 'keyword' };
 
-  // D6: refuse **before** composing the request. A refusal issued by the desktop would
-  // arrive after the query had already crossed the cleartext wire, which is the one
-  // thing this gate exists to prevent — the desktop refuses too, but that half is there
-  // so the policy isn't enforced only by the client that benefits from skipping it.
-  let resolved: { lanFallbackEnabled: boolean };
-  try {
-    resolved = await resolveBaseUrl();
-  } catch {
-    return { ok: false, reason: 'unreachable' };
-  }
-  if (resolved.lanFallbackEnabled) return { ok: false, reason: 'cleartext' };
-
   try {
     const res = await request<RemoteSearchResponse>(
       `${SEARCH_PATH}?q=${encodeURIComponent(trimmed)}&limit=${limit}`,
@@ -1045,10 +848,9 @@ export async function remoteSearch(query: string, limit = 50): Promise<RemoteSea
     // D3: report the mode the desktop says ran, never the mode we asked for.
     return { ok: true, ids: res.ids ?? [], mode: res.mode === 'hybrid' ? 'hybrid' : 'keyword' };
   } catch (e) {
-    // A 403 here means the desktop's own D6 gate fired — the two views of
-    // `allowLanFallback` disagreed, which is possible if the switch was flipped between
-    // our probe and this request. Same sentence either way.
-    if (e instanceof ApiError && e.status === 403) return { ok: false, reason: 'cleartext' };
+    if (e instanceof WrongDesktopKeyError) return { ok: false, reason: 'wrong-key' };
+    if (e instanceof AnotherVaultError) return { ok: false, reason: 'another-vault' };
+    if (e instanceof UnauthorizedError) return { ok: false, reason: 'revoked' };
     if (e instanceof ApiError) return { ok: false, reason: 'failed' };
     // Network error, abort, or `unpaired()`. Nothing here is worth a crash on a screen
     // that has a working offline answer sitting one function call away.

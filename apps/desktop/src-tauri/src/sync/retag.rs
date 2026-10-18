@@ -241,7 +241,8 @@ pub(crate) fn next_retag(
 /// touched. `Err`: the model failed, and the Object keeps the tags it had.
 pub(crate) async fn retag_one(app: &AppHandle, object_id: &str) -> Result<bool, String> {
     let ids = [object_id.to_string()];
-    let pass = suggest_tags_pass_scoped(app, TagScope::Objects(&ids)).await?;
+    // A re-tag job is the desktop's own work: nobody to stop it for (v0.32, D4).
+    let pass = suggest_tags_pass_scoped(app, TagScope::Objects(&ids), &super::Requester::Desktop).await?;
     Ok(pass.considered > 0)
 }
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# v0.32 Stage A (ADR-0055): build the phone's iroh library and its Kotlin bindings.
+# v0.32 (ADR-0055): build the phone's iroh library and its Kotlin bindings.
 #
-# Run in WSL (Ubuntu 24.04), in the scratch clone the test APK is built from, BEFORE
-# `./gradlew assembleRelease` with EXPO_PUBLIC_IROH_PROTO=1. Safe to run again: every
+# The one script WSL (Ubuntu 24.04, in the scratch clone the test APK is built from)
+# and CI (.github/actions/android-apk) both run, BEFORE `./gradlew assembleRelease`:
+# the Android build refuses to package without its output. Safe to run again: every
 # step overwrites its own output and nothing else.
 #
 #   apps/mobile/modules/iroh-transport/build-rust.sh              build + gate A1/A2 checks
@@ -138,7 +139,7 @@ NDK="$(find_ndk)"
 NDK_MAJOR="$(ndk_major "$NDK")"
 echo "NDK $NDK (r$NDK_MAJOR)"
 if (( NDK_MAJOR < 28 )) && [[ "${ALLOW_OLDER_NDK:-}" != "1" ]]; then
-  fail "NDK r$NDK_MAJOR; Stage A wants r28+ (sdkmanager 'ndk;28.2.13676358'). ALLOW_OLDER_NDK=1 to build anyway with the explicit page-size flags."
+  fail "NDK r$NDK_MAJOR; the build wants r28+ (sdkmanager 'ndk;28.2.13676358'). ALLOW_OLDER_NDK=1 to build anyway with the explicit page-size flags."
 fi
 export ANDROID_NDK_HOME="$NDK"
 READELF="$(readelf_bin "$NDK")"
@@ -190,12 +191,26 @@ echo "iroh versions in the graph: $VERSIONS"
 [[ "$(wc -l <<<"$VERSIONS")" -eq 1 ]] || fail "A1: more than one iroh version"
 
 say "A1: rustls in the Android graph (compare with the desktop's)"
-cargo tree --locked --target "$TARGET" -e normal --prefix none 2>/dev/null | grep -E '^rustls v' | awk '{print $1, $2}' | sort -u
+RUSTLS="$(cargo tree --locked --target "$TARGET" -e normal --prefix none 2>/dev/null | grep -E '^rustls v' | awk '{print $1, $2}' | sort -u)"
+echo "$RUSTLS"
+[[ -n "$RUSTLS" ]] || fail "A1: no rustls in the Android graph (cargo tree failed?)"
+# Every rustls must be 0.23.46 or newer (the patched release gate A1 checked).
+while read -r _ v; do
+  v="${v#v}"
+  [[ "$(printf '%s\n%s\n' 0.23.46 "$v" | sort -V | head -n 1)" == "0.23.46" ]] \
+    || fail "A1: rustls $v is older than 0.23.46"
+done <<<"$RUSTLS"
+
+say "D1: no iroh-http-core in the graph (replaced by our own adapter)"
+if cargo tree --locked --target "$TARGET" -e normal --prefix none 2>/dev/null | grep -qE '^iroh-http-core v'; then
+  fail "D1: iroh-http-core is back in the Android graph"
+fi
+echo "  ok   iroh-http-core absent"
 
 say "A9: library size"
 stat -c '%s bytes  %n' "$SO_OUT"
 
 say "done"
-echo "Next: build the APK with EXPO_PUBLIC_IROH_PROTO=1, then:"
+echo "Next: build the APK, then:"
 echo "  $0 --check-apk <path/to/app-release.apk>"
 echo "Report: $REPORT"
