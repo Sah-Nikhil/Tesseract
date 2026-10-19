@@ -4208,9 +4208,12 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       committed attachment. Disconnect while the phone is idle in the foreground: its long
       poll ends. Turning Phone sync off stops every Device.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/f-disconnect-upload.json, f-db-check.txt, f-disconnect-idle.json, e-a6-mark.txt)
-- [ ] **QR LAN hint (D8).** On this PC (Ethernet `192.168.1.4`, WSL vEthernet, Tailscale),
+- [x] **QR LAN hint (D8).** On this PC (Ethernet `192.168.1.4`, WSL vEthernet, Tailscale),
       `pairing_info().addrs` lists `192.168.1.4:<port>` first, never `172.30.128.1` or a VPN
       address. With a VPN connected, if one is available: still not the VPN's address.
+      (checked 2026-10-19, agent run on the test desktop rebuilt at `79c97f2`:
+      `["192.168.1.4:7415","100.102.140.112:7415"]`. No VPN client on this PC, so the VPN half
+      is unchecked.)
 - [ ] **Firewall (D13, amended 2026-10-19).** With Phone sync off, the Direct connections row
       remains visible. Test desktop: with the `TesseractTest` rules in place the row reads
       "Phones connect directly on this network." with no Allow, and no console window flashes
@@ -4240,6 +4243,12 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       dismissed for a fresh exe: Allow ends on Allowed; if it ends on the blocks-this-app line,
       record the rule's exact program string. CI's Windows `cargo test` passes
       `v0_32_firewall_live_listing_reads_real_rules`.
+      Partly checked (2026-10-19, agent run on the test desktop rebuilt at `79c97f2`): with
+      the `TesseractTest` rules in place, `firewall_state` returned `"allowed"` and the row read
+      "Phones connect directly on this network." in green, with no Allow
+      (`tmp/stageB/device-run/r6/settings-phone-sync.png`). Opening Settings → Phone sync
+      started no `powershell.exe`, `pwsh.exe` or `netsh.exe` under the desktop (20 polls over
+      3 s). Everything else in this box needs admin, a fresh exe or a phone; pending-user.
       Not ticked (2026-10-19): the row stays visible with Phone sync off (a-phone-sync-off.png);
       the Allow click and its UAC prompt are pending-user. See the firewall finding below.
 - [x] **Identity reset (D6).** Reset desktop identity only in the test Vault. Confirm the
