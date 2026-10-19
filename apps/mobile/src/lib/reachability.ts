@@ -1,4 +1,4 @@
-import type { ProbeResult } from './pairing-payload';
+import { connectionFailureMessage, type ProbeResult } from './pairing-payload';
 
 // Reachability belief and shared dial for the pinned desktop key.
 /** Short, so a desktop that comes back is found by the next run (every 60 s) and the
@@ -30,14 +30,23 @@ export function stillUnreachable(mark: UnreachableMark | null, key: string, now:
 
 /** A failed dial ends the current sync run without repeated attempts. */
 export class DesktopUnreachableError extends Error {
-  constructor(message = 'Couldn’t reach your desktop. Open Tesseract there and try again.') {
-    // No `name` of its own: Last error keeps reading "Error: desktop unreachable …".
+  constructor(message = connectionFailureMessage('unreachable')) {
     super(message);
   }
 }
 
 export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
   return e instanceof DesktopUnreachableError;
+}
+
+/**
+ * What a failed run stores as its status (the sync sheet's Last error). An unreachable
+ * desktop is D11's sentence alone, without `String(e)`'s "Error: " in front (Stage B
+ * device run, finding 3); anything else keeps its error's name, the only clue the phone
+ * has to what threw.
+ */
+export function syncFailureText(e: unknown): string {
+  return isDesktopUnreachable(e) ? e.message : String(e);
 }
 
 /** A small JSON call (a push, tags, Collections, the sync report, a tombstone page). */

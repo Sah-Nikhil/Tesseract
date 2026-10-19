@@ -698,6 +698,8 @@ export const SETTINGS: VaultConfig = {
   startMinimized: false,
   closeToTrayNoticeShown: true,
   closeToTrayPromptShown: true,
+  // v0.32 D13: not asked yet, so approving a phone in the mock can show the question.
+  directConnectionsPromptShown: false,
   notifyJobFailures: true,
   maxDevices: 3,
   // v0.32: null is iroh's default relays.

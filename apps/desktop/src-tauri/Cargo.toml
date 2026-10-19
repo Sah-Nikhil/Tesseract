@@ -129,18 +129,33 @@ tower = { version = "0.5", features = ["util"] }
 # drive. That needs the Storage, IO, Ioctl and Security (for `CreateFileW`'s
 # signature) features.
 #
+# v0.32 (D13, review r5): `server/firewall.rs` reads Windows Firewall through its own
+# COM object (`INetFwPolicy2`) instead of a hidden PowerShell, which security software
+# scores as a malware pattern. That needs WindowsFirewall plus Com, Ole (the rules'
+# `IEnumVARIANT`) and Variant. `server::detect_lan_addr` tells a real LAN adapter from
+# a VPN or a virtual switch by its interface type and default gateway
+# (`GetAdaptersAddresses`), which needs IpHelper, Ndis (its struct's types) and WinSock
+# (the addresses).
+#
 # Pinned to the same major Tauri already depends on (0.61 is in Cargo.lock via
 # tauri's own tree) so the two share one compiled copy rather than each building
 # their own.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Shell",
 ] }
 

@@ -1,7 +1,7 @@
 import {
   classifyProbe, connectionFailureMessage, pairFailureMessage, pairingIdentity,
   isTerminalAuthFailure, parsePairingPayload, parseStoredPairing, refusedByAnotherVault, validEndpointId,
-  storedPairingNeedsUpgrade,
+  storedPairingNeedsUpgrade, pairingReasonBanner,
 } from './pairing-payload';
 import endpointFixture from '../../../../packages/shared/src/fixtures/iroh-endpoint.json';
 
@@ -112,5 +112,25 @@ describe('v0_32 four connection failure classes', () => {
       seen.add(message);
     }
     expect(seen.has(pairFailureMessage(null))).toBe(false);
+  });
+});
+
+// Stage B device run, finding 3: after Disconnect or Reset desktop identity on the desktop,
+// the pairing screen said its own older sentence instead of D11's.
+describe('v0_32 pairing screen banners', () => {
+  it("v0_32 a revoked Device sees D11's not-paired sentence, the same one the sync sheet uses", () => {
+    expect(pairingReasonBanner('revoked')).toBe(
+      'This Device is no longer paired with your desktop. Scan a new Pairing Code to reconnect.',
+    );
+    expect(pairingReasonBanner('revoked')).toBe(connectionFailureMessage('unauthorized'));
+  });
+
+  it("v0_32 the upgrade and this phone's own Disconnect keep their sentences", () => {
+    expect(pairingReasonBanner('upgraded')).toBe(
+      'Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing Code to reconnect.',
+    );
+    expect(pairingReasonBanner('disconnected')).toContain('Your notes are still on this phone.');
+    expect(pairingReasonBanner(undefined)).toBeUndefined();
+    expect(pairingReasonBanner('something-else')).toBeUndefined();
   });
 });

@@ -2862,3 +2862,27 @@ database at 18:23:20 (restored from its own `cookies.sqlite.bak` on 2026-10-18).
 
 **Found alongside, separate:** `import_files_to_vault` holds the database lock for the whole
 file copy, which stalls the phone's requests during a large import (`WHATS_LEFT.md`, own phase).
+
+## 2026-10-19 v0.32 Stage B device run: the QR's LAN hint was the WSL adapter (fixed)
+
+On a Windows machine with WSL, the pairing QR's first address was `172.30.128.1:7415`, the
+`vEthernet (WSL (Hyper-V firewall))` adapter, instead of the Ethernet `192.168.1.4`.
+`detect_lan_addr` took the first private IPv4 in the order Windows lists adapters, and WSL's
+lists first. It cost nothing in this run: the phone still went direct, because `/health`
+carries iroh's own address list (which includes both real LAN addresses) and iroh tries them
+all. It would have hurt the first connection after pairing with no relay, and v0.32.3's
+offline sync. Fixed on the branch: `server::pick_lan_addr` takes the default route's source
+address on a physical adapter and never a virtual one (4 tests, each proven red). Not yet
+checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B device run: the firewall row said Blocked while sync ran direct (fixed)
+
+Settings → Phone sync → Direct connections said "Blocked by Windows Firewall" on the test
+desktop while every sync of the run went direct. `server/firewall.rs` looked only for the rule
+named "Tesseract direct phone connections", and Windows' own prompt had created a rule named
+`TesseractTest` for the same program (Private and Public, Allow). Fixed on the branch: the row
+reads every inbound program rule and the active network types through `HNetCfg.FwPolicy2`
+(numbers, so a localized Windows reads the same) and counts any enabled allow rule for this
+program; a block rule wins, as in Windows. A Public network with no rule now gets a hint to set
+the Wi-Fi to Private, and every state except Allowed is a calm hint, since sync still works
+through the relay. Not yet checked on a rebuilt test desktop.

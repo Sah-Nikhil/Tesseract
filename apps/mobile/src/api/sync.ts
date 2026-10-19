@@ -19,7 +19,7 @@ import {
 import { commitPullPoint, laterRepullFrom, pullStart } from '../lib/pull-cursor';
 import { commentPushField } from '../lib/bookmark-comment';
 import { desktopKeptItsTranscript, pushedTranscriptBy, pushedTranscriptSegments } from '../lib/transcription-mode';
-import { isDesktopUnreachable } from '../lib/reachability';
+import { isDesktopUnreachable, syncFailureText } from '../lib/reachability';
 import {
   SYNC_WATCH_INTERVAL_MS,
   SyncStalledError,
@@ -270,7 +270,7 @@ async function runSyncRecorded(gen: number): Promise<SyncResult> {
     if (!isCurrentRun(gen)) throw e;
     await setMeta(db, LAST_SYNC_AT_KEY, String(Date.now()));
     const swallowed = errors.length > 0 ? ` (also: ${errors.join('; ')})` : '';
-    const status = `${String(e)}${swallowed}`;
+    const status = `${syncFailureText(e)}${swallowed}`;
     await setMeta(db, LAST_SYNC_STATUS_KEY, status);
     // The failure path reports too, for the runs that failed for some *other* reason — a
     // conflict, a bad row, a full disk — where the desktop is right there and has no

@@ -133,6 +133,11 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 
 ## Rules for working here
 
+- **Privacy and security never at the cost of friction** (user, 2026-10-19). Onboarding and
+  daily use should ask as little of the user as possible. For each privacy or security change,
+  list every new step, prompt, warning or failure the user meets, and prefer the option that
+  asks nothing when the security cost is small. A state that still works (sync through the
+  relay instead of direct) gets a calm hint, not a warning. Put real tradeoffs to the user.
 - Don't re-decide what `CONTEXT.md` or an ADR already settles. If the docs have a real gap,
   ask instead of guessing.
 - Any schema or API change goes into `IMPLEMENTATION_PLAN.md` in the same session.

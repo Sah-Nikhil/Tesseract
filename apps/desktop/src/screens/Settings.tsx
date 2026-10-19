@@ -75,6 +75,7 @@ import { supportsCloseToTray } from "../lib/platform";
 import * as api from "../lib/api";
 import { confirmAction, type ConfirmRequest } from "../lib/confirm";
 import { disconnectWarning } from "../lib/disconnect-warning";
+import { allowDirectConnections, useAllowingDirectConnections } from "../lib/direct-connections";
 import {
   RESET_IDENTITY_CONFIRM,
   devicePathLabel,
@@ -1083,9 +1084,10 @@ function PhoneSyncSection() {
   const [devicesDraft, setDevicesDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Its own flag: the UAC prompt can sit unanswered for minutes, and nothing else on
-  // the pane needs to wait for it.
-  const [firewallBusy, setFirewallBusy] = useState(false);
-  // v0.32 (D13): read with `netsh`, no admin rights. Not polled: it changes only by
+  // the pane needs to wait for it. Shared with the first-phone question's Allow, so the
+  // row can't raise a second prompt while that one is open (review r5, L3).
+  const firewallBusy = useAllowingDirectConnections();
+  // v0.32 (D13): read through Windows Firewall's COM object, no admin rights. Not polled: it changes only by
   // the Allow button below or by hand in Windows' own firewall settings. Read whether
   // Phone sync is on or not: D13 keeps the row visible, so a fresh install can allow
   // direct connections before the first phone pairs.
@@ -1206,19 +1208,9 @@ function PhoneSyncSection() {
     }
   };
 
-  // v0.32 (D13): the installer's rule command, elevated — one UAC prompt — then the
-  // rule read again. Declining the prompt rejects; either way the row re-reads.
-  const allowFirewall = async () => {
-    setFirewallBusy(true);
-    try {
-      qc.setQueryData(["firewall-state"], await api.firewallAllow());
-    } catch (e) {
-      toast.error(`Couldn't add the firewall rule: ${withStop(String(e))}`);
-    } finally {
-      await qc.invalidateQueries({ queryKey: ["firewall-state"] });
-      setFirewallBusy(false);
-    }
-  };
+  // v0.32 (D13): this program's rule, elevated — one UAC prompt — then the rule read
+  // again. Shared with the first-phone question (`lib/direct-connections.ts`).
+  const allowFirewall = () => allowDirectConnections(qc);
 
   // v0.32 (D6): a new desktop key, asked for or forced. Rust disconnects every phone
   // first, so none is left trusting a key this desktop no longer has.
@@ -1267,7 +1259,11 @@ function PhoneSyncSection() {
   const firewallRow = firewallInfo && (
     <SettingRow
       label="Direct connections"
-      hint={<span className={HINT_TONE[firewallInfo.tone]}>{firewallInfo.hint}</span>}
+      hint={
+        <span className={HINT_TONE[firewallInfo.tone]} title={firewallInfo.tip}>
+          {firewallInfo.hint}
+        </span>
+      }
       control={
         firewallInfo.canAllow && (
           <Button variant="outline" size="sm" disabled={firewallBusy} onClick={() => void allowFirewall()}>

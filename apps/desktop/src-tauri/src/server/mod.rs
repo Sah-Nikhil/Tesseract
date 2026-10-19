@@ -72,20 +72,253 @@ pub(crate) fn clean_desktop_name(raw: Option<String>) -> Option<String> {
     raw.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-/// D4: first non-loopback, non-CGNAT private IPv4 — the QR's LAN hint (v0.32 D8).
+/// D4: the QR's LAN hint (v0.32 D8) — the address a phone on the same Wi-Fi can reach.
+///
+/// v0.32 (device run 2026-10-19): this used to take the first private IPv4 of any
+/// interface, which on a machine with WSL was the `vEthernet (WSL)` adapter's
+/// `172.30.128.1`, an address only this machine can reach. Now `pick_lan_addr` decides,
+/// from the source address the OS would use for the default route and the adapter list.
+/// On Windows the list carries each adapter's interface type and whether it has a default
+/// gateway (`windows_adapters`, review r5); elsewhere, or if that call fails, only names.
 pub fn detect_lan_addr() -> Option<String> {
-    if_addrs::get_if_addrs().ok()?.into_iter().find_map(|iface| {
-        if iface.is_loopback() {
-            return None;
+    #[cfg(windows)]
+    let adapters = windows_adapters().or_else(named_adapters)?;
+    #[cfg(not(windows))]
+    let adapters = named_adapters()?;
+    pick_lan_addr(default_route_source(), &adapters).map(|v4| v4.to_string())
+}
+
+/// One network adapter, as `pick_lan_addr` judges it.
+pub(crate) struct Adapter {
+    /// On Windows the adapter's friendly name ("Wi-Fi", "vEthernet (WSL (Hyper-V
+    /// firewall))", "Ethernet 3"); on macOS/Linux the device name ("docker0", "utun3").
+    pub name: String,
+    /// The driver's own description ("TAP-Windows Adapter V9", "Hyper-V Virtual Ethernet
+    /// Adapter"), which names a VPN when the friendly name is just "Ethernet 3". Empty
+    /// where the OS doesn't say.
+    pub description: String,
+    pub ipv4: Vec<std::net::Ipv4Addr>,
+    /// Windows' interface type (the IANA `ifType`). `None` where the OS doesn't say.
+    pub if_type: Option<u32>,
+    /// Whether the adapter has an IPv4 default gateway. `None` where the OS doesn't say.
+    pub has_gateway: Option<bool>,
+}
+
+/// The adapter list from `if_addrs`: names and addresses only.
+fn named_adapters() -> Option<Vec<Adapter>> {
+    let ifaces = if_addrs::get_if_addrs().ok()?;
+    Some(
+        ifaces
+            .into_iter()
+            .filter_map(|iface| match iface.addr.ip() {
+                std::net::IpAddr::V4(v4) => Some(Adapter {
+                    name: iface.name,
+                    description: String::new(),
+                    ipv4: vec![v4],
+                    if_type: None,
+                    has_gateway: None,
+                }),
+                std::net::IpAddr::V6(_) => None,
+            })
+            .collect(),
+    )
+}
+
+/// The adapters that are up, from `GetAdaptersAddresses` (IPv4 only, gateways included).
+/// `None` when the call fails, and `detect_lan_addr` falls back to `named_adapters`.
+#[cfg(windows)]
+fn windows_adapters() -> Option<Vec<Adapter>> {
+    use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let flags =
+        GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 16 * 1024_u32;
+    // `u64`s keep the buffer aligned for the structs Windows writes into it. The list can
+    // grow between the size query and the read, hence a few tries.
+    let mut buf: Vec<u64>;
+    let mut tries = 0;
+    loop {
+        buf = vec![0; (size as usize).div_ceil(8)];
+        let ret = unsafe {
+            GetAdaptersAddresses(u32::from(AF_INET.0), flags, None, Some(buf.as_mut_ptr().cast()), &mut size)
+        };
+        tries += 1;
+        match ret {
+            0 => break,
+            r if r == ERROR_BUFFER_OVERFLOW.0 && tries < 3 => continue,
+            _ => return None,
         }
-        let std::net::IpAddr::V4(v4) = iface.addr.ip() else { return None };
-        let o = v4.octets();
-        let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
-        let is_private = o[0] == 10
-            || (o[0] == 172 && (16..=31).contains(&o[1]))
-            || (o[0] == 192 && o[1] == 168);
-        (is_private && !is_cgnat).then(|| v4.to_string())
+    }
+    let mut adapters = Vec::new();
+    let mut next = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    while !next.is_null() {
+        let a = unsafe { &*next };
+        next = a.Next;
+        if a.OperStatus != IfOperStatusUp {
+            continue;
+        }
+        let mut ipv4 = Vec::new();
+        let mut unicast = a.FirstUnicastAddress;
+        while !unicast.is_null() {
+            let u = unsafe { &*unicast };
+            unicast = u.Next;
+            let sockaddr = u.Address.lpSockaddr;
+            if !sockaddr.is_null() && unsafe { (*sockaddr).sa_family } == AF_INET {
+                let sin = unsafe { &*(sockaddr as *const SOCKADDR_IN) };
+                ipv4.push(std::net::Ipv4Addr::from(unsafe { sin.sin_addr.S_un.S_addr }.to_ne_bytes()));
+            }
+        }
+        // Documented as never null; checked anyway, since reading through null is UB.
+        let text = |p: windows::core::PWSTR| {
+            if p.is_null() {
+                String::new()
+            } else {
+                unsafe { p.to_string() }.unwrap_or_default()
+            }
+        };
+        adapters.push(Adapter {
+            name: text(a.FriendlyName),
+            description: text(a.Description),
+            ipv4,
+            if_type: Some(a.IfType),
+            has_gateway: Some(!a.FirstGatewayAddress.is_null()),
+        });
+    }
+    Some(adapters)
+}
+
+/// The local address the OS would send from to reach the internet, i.e. the address of
+/// the interface carrying the default route. Connecting a UDP socket only consults the
+/// routing table: no packet leaves the machine, so this works without internet access as
+/// long as there is a default route (a home router with its uplink down still counts).
+/// `None` when there is no route at all, and `pick_lan_addr` then scans the interfaces.
+fn default_route_source() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((std::net::Ipv4Addr::new(8, 8, 8, 8), 53)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) if !v4.is_unspecified() => Some(v4),
+        _ => None,
+    }
+}
+
+/// An address a phone on the same LAN could be sent to: RFC 1918 private, which already
+/// rules out loopback, link-local (169.254, APIPA) and Tailscale's CGNAT 100.64/10 — the
+/// tailnet has its own slot in the QR.
+fn is_lan_candidate(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_private()
+}
+
+/// Windows' interface types for a tunnel: PPP (23), a vendor's virtual adapter (53,
+/// which is what Wintun, WireGuard and most VPN clients register) and a tunnel (131).
+fn is_tunnel_type(if_type: u32) -> bool {
+    matches!(if_type, 23 | 53 | 131)
+}
+
+/// Whether the adapter's name or description contains (or starts with) one of the marks.
+fn named_like(adapter: &Adapter, contains: &[&str], prefixes: &[&str]) -> bool {
+    [&adapter.name, &adapter.description].into_iter().any(|text| {
+        let text = text.to_ascii_lowercase();
+        contains.iter().any(|m| text.contains(m)) || prefixes.iter().any(|p| text.starts_with(p))
     })
+}
+
+/// A tunnel or VPN rather than the LAN, by name: Tailscale, ZeroTier, WireGuard and the
+/// common VPN clients' adapters (on Windows often only the description says so: "TAP-Windows
+/// Adapter V9" behind "Ethernet 3"), and macOS/Linux tunnel devices ("utun3", "tun0").
+/// The corporate VPNs (Cisco AnyConnect, GlobalProtect, FortiClient, Ivanti/Pulse,
+/// SonicWall, Check Point) register as plain Ethernet with a gateway, so only the name
+/// tells them apart (review r6, L2). Never a bare "virtual": Hyper-V's bridged switch is
+/// "Hyper-V Virtual Ethernet Adapter", and this check runs before its gateway can count.
+fn is_tunnel_named(adapter: &Adapter) -> bool {
+    const CONTAINS: &[&str] = &[
+        "tailscale",
+        "zerotier",
+        "wireguard",
+        "wintun",
+        "tap-windows",
+        "nordlynx",
+        "openvpn",
+        "mullvad",
+        "protonvpn",
+        "anyconnect",
+        "pangp",
+        "globalprotect",
+        "fortinet",
+        "forticlient",
+        "juniper",
+        "pulse secure",
+        "sonicwall",
+        "check point",
+    ];
+    named_like(adapter, CONTAINS, &["utun", "tun", "tap"])
+}
+
+/// A switch that exists only inside this machine (WSL, Hyper-V, Docker and VM host-only
+/// networks), by name: "vEthernet (WSL (Hyper-V firewall))", "VMware Network Adapter
+/// VMnet8", "VirtualBox Host-Only Network", "docker0", "vboxnet0", "bridge100".
+fn is_host_switch_named(adapter: &Adapter) -> bool {
+    const CONTAINS: &[&str] = &["vethernet", "hyper-v", "wsl", "docker", "virtualbox", "vmware"];
+    named_like(adapter, CONTAINS, &["vboxnet", "vmnet", "virbr", "veth", "br-", "bridge", "lxc"])
+}
+
+/// Whether a phone could reach this adapter's addresses from the LAN.
+///
+/// A tunnel never is, by interface type or by name. A host-only switch has no default
+/// gateway, so one that has a gateway is the real network card bridged through it: a
+/// Hyper-V external switch moves the PC's own address onto "vEthernet (External Switch)"
+/// (review r5, M4). Where the OS doesn't report gateways, a host-switch name rules it out.
+fn is_lan_adapter(adapter: &Adapter) -> bool {
+    if adapter.if_type.is_some_and(is_tunnel_type) || is_tunnel_named(adapter) {
+        return false;
+    }
+    adapter.has_gateway == Some(true) || !is_host_switch_named(adapter)
+}
+
+/// Picks the LAN hint from `route_source` (`default_route_source`) and the machine's
+/// adapters, in the order the OS lists them.
+///
+/// 1. The default route's source address wins when it is a private address on a LAN
+///    adapter (`is_lan_adapter`): that is the network the machine is actually using, and
+///    of two adapters on the same LAN (Ethernet and Wi-Fi) it is the one the OS prefers.
+///    Checking its adapter keeps out a full-tunnel VPN that owns the route.
+/// 2. Otherwise (no route, or the route goes through a VPN) the first private address on
+///    a LAN adapter, preferring one with a default gateway, then 192.168/16, then 10/8,
+///    then 172.16/12 — Docker, WSL and Hyper-V hand out 172.16/12 addresses, so it is the
+///    likeliest to be virtual when nothing else says so.
+/// 3. `None` when no LAN adapter has a private address. A virtual adapter's address is
+///    never a fallback: the phone can't reach it, and the QR still carries the relay and
+///    the tailnet hint.
+pub(crate) fn pick_lan_addr(
+    route_source: Option<std::net::Ipv4Addr>,
+    adapters: &[Adapter],
+) -> Option<std::net::Ipv4Addr> {
+    let candidates = || {
+        adapters
+            .iter()
+            .filter(|a| is_lan_adapter(a))
+            .flat_map(|a| a.ipv4.iter().filter(|v4| is_lan_candidate(**v4)).map(move |v4| (a, *v4)))
+    };
+    if let Some(src) = route_source {
+        if candidates().any(|(_, v4)| v4 == src) {
+            return Some(src);
+        }
+    }
+    let rank = |(a, v4): &(&Adapter, std::net::Ipv4Addr)| {
+        let range = match v4.octets() {
+            [192, 168, ..] => 0,
+            [10, ..] => 1,
+            _ => 2,
+        };
+        (a.has_gateway != Some(true), range)
+    };
+    // `min_by_key` keeps the first of equals, so the OS's order breaks ties.
+    candidates().min_by_key(rank).map(|(_, v4)| v4)
 }
 
 /// v0.32: what the request-facing layers (`auth_middleware`, `pair`, the upload route and
@@ -767,22 +1000,54 @@ pub async fn tailscale_addr() -> Option<String> {
         .flatten()
 }
 
-/// v0.32 (D13): Settings' "Direct connections" row. Read without admin rights;
-/// `spawn_blocking` because it runs `netsh`.
-#[tauri::command]
-pub async fn firewall_state() -> firewall::RuleState {
-    tauri::async_runtime::spawn_blocking(firewall::rule_state)
-        .await
-        .unwrap_or_else(|e| firewall::RuleState::Unknown(e.to_string()))
+/// How long a firewall read may take before the row gives up on it (review r6, L4). A read
+/// takes milliseconds; only a stuck firewall service gets near this.
+const FIREWALL_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `firewall::rule_state` on a blocking thread (COM is set up per thread and the call
+/// blocks), given up on after `FIREWALL_READ_LIMIT`: `None`. The thread itself can't be
+/// stopped, but the row stops saying "Checking…".
+async fn read_firewall() -> Option<firewall::RuleState> {
+    read_within(FIREWALL_READ_LIMIT, firewall::rule_state).await
 }
 
-/// v0.32 (D13): the row's **Allow** button: the installer's rule command, elevated (one
-/// UAC prompt), then the state read again.
+/// `read` on a blocking thread, or `None` once `limit` has passed.
+async fn read_within(
+    limit: std::time::Duration,
+    read: impl FnOnce() -> firewall::RuleState + Send + 'static,
+) -> Option<firewall::RuleState> {
+    match tokio::time::timeout(limit, tauri::async_runtime::spawn_blocking(read)).await {
+        Ok(Ok(state)) => Some(state),
+        Ok(Err(e)) => Some(firewall::RuleState::Unknown(e.to_string())),
+        Err(_) => None,
+    }
+}
+
+fn no_answer() -> firewall::RuleState {
+    firewall::RuleState::Unknown(firewall::NO_ANSWER.to_owned())
+}
+
+/// v0.32 (D13): Settings' "Direct connections" row. Read without admin rights, through
+/// the firewall's COM object.
+#[tauri::command]
+pub async fn firewall_state() -> firewall::RuleState {
+    read_firewall().await.unwrap_or_else(no_answer)
+}
+
+/// v0.32 (D13): the row's **Allow** button: the D13 private-network rule, elevated (one
+/// UAC prompt), then the state read again. Declining the prompt answers with that read
+/// too, not an error. The reads before and after are time-limited; the UAC prompt isn't,
+/// since the user may take a while. A read that doesn't come back before the prompt means
+/// no prompt (the command would talk to the same stuck service); one that doesn't come
+/// back after it answers `Unknown`, and the row reads again later.
 #[tauri::command]
 pub async fn firewall_allow() -> Result<firewall::RuleState, String> {
-    tauri::async_runtime::spawn_blocking(firewall::allow_elevated)
+    let Some(before) = read_firewall().await else { return Ok(no_answer()) };
+    let kind = firewall::AllowKind::for_state(&before);
+    let ran = tauri::async_runtime::spawn_blocking(move || firewall::elevate(kind))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    Ok(read_firewall().await.map_or_else(no_answer, |after| firewall::after_allow(ran, after)))
 }
 
 /// v0.32 (D6): Settings' "Reset desktop identity", behind `confirmAction`. Revokes every
@@ -977,6 +1242,216 @@ pub async fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Adapters as `if_addrs` gives them: a name and an address, nothing else.
+    fn ifaces(list: &[(&str, &str)]) -> Vec<Adapter> {
+        list.iter()
+            .map(|(n, a)| Adapter {
+                name: n.to_string(),
+                description: String::new(),
+                ipv4: vec![a.parse().unwrap()],
+                if_type: None,
+                has_gateway: None,
+            })
+            .collect()
+    }
+
+    /// An adapter as `GetAdaptersAddresses` gives it: with its interface type (6 Ethernet,
+    /// 71 Wi-Fi, 53 a vendor's virtual adapter, 131 a tunnel) and whether it has a gateway.
+    fn win(name: &str, description: &str, addr: &str, if_type: u32, gateway: bool) -> Adapter {
+        Adapter {
+            name: name.into(),
+            description: description.into(),
+            ipv4: vec![addr.parse().unwrap()],
+            if_type: Some(if_type),
+            has_gateway: Some(gateway),
+        }
+    }
+
+    /// The test desktop's adapters on 2026-10-19 (`ipconfig`), in the order Windows lists
+    /// them: the WSL switch came first, and the old first-private-address rule put
+    /// `172.30.128.1` in the QR.
+    fn this_machine() -> Vec<Adapter> {
+        ifaces(&[
+            ("Tailscale", "100.102.140.112"),
+            ("vEthernet (WSL (Hyper-V firewall))", "172.30.128.1"),
+            ("Ethernet", "192.168.1.4"),
+            ("Wi-Fi", "192.168.1.2"),
+            ("Loopback Pseudo-Interface 1", "127.0.0.1"),
+        ])
+    }
+
+    fn ip(s: &str) -> Option<std::net::Ipv4Addr> {
+        Some(s.parse().unwrap())
+    }
+
+    /// v0.32: the default route's source address is the hint, and of two adapters on the
+    /// same LAN it is the one the OS routes through.
+    #[test]
+    fn v0_32_lan_hint_is_the_default_route_address() {
+        assert_eq!(pick_lan_addr(ip("192.168.1.4"), &this_machine()), ip("192.168.1.4"));
+        assert_eq!(pick_lan_addr(ip("192.168.1.2"), &this_machine()), ip("192.168.1.2"));
+    }
+
+    /// v0.32: with no default route (offline), virtual adapters are skipped and the
+    /// physical one wins, whatever order the OS lists them in.
+    #[test]
+    fn v0_32_lan_hint_skips_virtual_adapters_without_a_route() {
+        assert_eq!(pick_lan_addr(None, &this_machine()), ip("192.168.1.4"));
+        let busy = ifaces(&[
+            ("vEthernet (Default Switch)", "172.25.96.1"),
+            ("vEthernet (WSL (Hyper-V firewall))", "172.30.128.1"),
+            ("docker0", "172.17.0.1"),
+            ("vEthernet (DockerNAT)", "10.0.75.1"),
+            ("VMware Network Adapter VMnet1", "192.168.56.1"),
+            ("VMware Network Adapter VMnet8", "192.168.153.1"),
+            ("VirtualBox Host-Only Network", "192.168.56.1"),
+            ("vboxnet0", "192.168.57.1"),
+            ("Tailscale", "100.102.140.112"),
+            ("Ethernet 2", "169.254.10.20"),
+            ("Wi-Fi", "192.168.1.4"),
+        ]);
+        assert_eq!(pick_lan_addr(None, &busy), ip("192.168.1.4"));
+        // A route through a virtual adapter (or a VPN's) is not believed.
+        assert_eq!(pick_lan_addr(ip("172.30.128.1"), &busy), ip("192.168.1.4"));
+        assert_eq!(pick_lan_addr(ip("100.102.140.112"), &busy), ip("192.168.1.4"));
+        // A route source that isn't on any listed adapter falls back to the scan.
+        assert_eq!(pick_lan_addr(ip("10.8.0.2"), &busy), ip("192.168.1.4"));
+    }
+
+    /// v0.32: an unnamed 172.16/12 adapter ranks below 192.168 and 10, since Docker, WSL
+    /// and Hyper-V hand out that range; a lone 172.16/12 LAN still works.
+    #[test]
+    fn v0_32_lan_hint_prefers_the_less_virtual_ranges() {
+        let list = ifaces(&[("Ethernet 3", "172.20.0.5"), ("Ethernet", "10.0.0.7")]);
+        assert_eq!(pick_lan_addr(None, &list), ip("10.0.0.7"));
+        let office = ifaces(&[("Ethernet", "172.20.0.5")]);
+        assert_eq!(pick_lan_addr(None, &office), ip("172.20.0.5"));
+        assert_eq!(pick_lan_addr(ip("172.20.0.5"), &office), ip("172.20.0.5"));
+    }
+
+    /// Review r5 (M4): the same machine as Windows describes it. The WSL switch has no
+    /// gateway, so it stays out on its type-blind name as well.
+    #[test]
+    fn v0_32_lan_hint_reads_adapter_types_and_gateways() {
+        let list = [
+            win("Tailscale", "Tailscale Tunnel", "100.102.140.112", 53, false),
+            win("vEthernet (WSL (Hyper-V firewall))", "Hyper-V Virtual Ethernet Adapter", "172.30.128.1", 6, false),
+            win("Ethernet", "Realtek PCIe GbE Family Controller", "192.168.1.4", 6, true),
+            win("Wi-Fi", "Intel(R) Wi-Fi 6 AX201 160MHz", "192.168.1.2", 71, true),
+        ];
+        assert_eq!(pick_lan_addr(ip("192.168.1.4"), &list), ip("192.168.1.4"));
+        assert_eq!(pick_lan_addr(ip("172.30.128.1"), &list), ip("192.168.1.4"));
+        assert_eq!(pick_lan_addr(None, &list), ip("192.168.1.4"));
+    }
+
+    /// Review r5 (M4, scenario A): a Hyper-V external switch moves the PC's own address
+    /// onto a `vEthernet` adapter. Its default gateway says it is the real LAN.
+    #[test]
+    fn v0_32_lan_hint_trusts_a_bridged_switch_with_a_gateway() {
+        let list = [
+            win("vEthernet (WSL (Hyper-V firewall))", "Hyper-V Virtual Ethernet Adapter", "172.30.128.1", 6, false),
+            win("vEthernet (External Switch)", "Hyper-V Virtual Ethernet Adapter #2", "192.168.1.4", 6, true),
+        ];
+        assert_eq!(pick_lan_addr(ip("192.168.1.4"), &list), ip("192.168.1.4"));
+        assert_eq!(pick_lan_addr(None, &list), ip("192.168.1.4"));
+        // Without gateway information the name still rules it out, as before.
+        assert_eq!(pick_lan_addr(ip("192.168.1.4"), &ifaces(&[("vEthernet (External Switch)", "192.168.1.4")])), None);
+    }
+
+    /// Review r5 (M4, scenario B): a full-tunnel VPN owns the default route from an
+    /// adapter with a generic name. Its interface type, or its driver's name, gives it away.
+    #[test]
+    fn v0_32_lan_hint_never_picks_a_vpn() {
+        let wifi = win("Wi-Fi", "Intel(R) Wi-Fi 6 AX201 160MHz", "192.168.1.2", 71, true);
+        for vpn in [
+            win("Ethernet 3", "WireGuard Tunnel", "10.8.0.2", 53, false),
+            win("Ethernet 3", "Microsoft IP-HTTPS Platform Adapter", "10.8.0.2", 131, false),
+            win("Ethernet 3", "WAN Miniport (PPP)", "10.8.0.2", 23, false),
+            // TAP-Windows registers as Ethernet (6), and may even have a gateway.
+            win("Ethernet 3", "TAP-Windows Adapter V9", "10.8.0.2", 6, true),
+        ] {
+            let list = [vpn, win("Wi-Fi", &wifi.description, "192.168.1.2", 71, true)];
+            assert_eq!(pick_lan_addr(ip("10.8.0.2"), &list), ip("192.168.1.2"), "{}", list[0].description);
+            assert_eq!(pick_lan_addr(None, &list), ip("192.168.1.2"), "{}", list[0].description);
+        }
+        for name in ["OpenVPN Wintun", "NordLynx", "Mullvad", "ProtonVPN", "OpenVPN Data Channel Offload", "wintun"] {
+            let list = ifaces(&[(name, "10.8.0.2"), ("Wi-Fi", "192.168.1.2")]);
+            assert_eq!(pick_lan_addr(ip("10.8.0.2"), &list), ip("192.168.1.2"), "{name}");
+        }
+        assert!(is_lan_adapter(&wifi));
+    }
+
+    /// Review r6 (L4): a firewall read that doesn't come back in time is given up on, so the
+    /// row (or Allow's "Waiting…") recovers; one that does is passed through.
+    #[tokio::test]
+    async fn v0_32_firewall_read_is_given_up_on_after_its_limit() {
+        let limit = std::time::Duration::from_millis(100);
+        let stuck = read_within(limit, || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            firewall::RuleState::Allowed
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(stuck.await, None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(1000), "{:?}", started.elapsed());
+        assert_eq!(read_within(limit, || firewall::RuleState::Missing).await, Some(firewall::RuleState::Missing));
+        assert_eq!(no_answer(), firewall::RuleState::Unknown("Windows Firewall didn't answer in time".into()));
+    }
+
+    /// Review r6 (L2): corporate VPNs register as plain Ethernet (6) with a gateway under a
+    /// friendly name like "Ethernet 2"; only the driver's name, or the client's own adapter
+    /// name, gives them away. Hyper-V's bridged switch, also "Virtual Ethernet", stays LAN.
+    #[test]
+    fn v0_32_lan_hint_never_picks_a_corporate_vpn() {
+        let wifi = || win("Wi-Fi", "Intel(R) Wi-Fi 6 AX201 160MHz", "192.168.1.2", 71, true);
+        for description in [
+            "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter for Windows x64",
+            "PANGP Virtual Ethernet Adapter Secure",
+            "GlobalProtect Virtual Ethernet Adapter",
+            "Fortinet SSL VPN Virtual Ethernet Adapter",
+            "FortiClient Virtual Adapter",
+            "Juniper Networks Virtual Adapter",
+            "Pulse Secure Virtual Adapter",
+            "SonicWall VPN Adapter",
+            "Check Point Virtual Network Adapter For Endpoint VPN Client",
+        ] {
+            let list = [win("Ethernet 2", description, "10.20.30.40", 6, true), wifi()];
+            assert_eq!(pick_lan_addr(ip("10.20.30.40"), &list), ip("192.168.1.2"), "{description}");
+            assert_eq!(pick_lan_addr(None, &list), ip("192.168.1.2"), "{description}");
+        }
+        // The client's own name on the adapter, description unknown.
+        let list = [win("GlobalProtect", "", "10.20.30.40", 6, true), wifi()];
+        assert_eq!(pick_lan_addr(ip("10.20.30.40"), &list), ip("192.168.1.2"));
+        let bridged = win("vEthernet (External Switch)", "Hyper-V Virtual Ethernet Adapter #2", "192.168.1.4", 6, true);
+        assert!(is_lan_adapter(&bridged));
+        assert_eq!(pick_lan_addr(ip("192.168.1.4"), &[bridged]), ip("192.168.1.4"));
+    }
+
+    /// Review r5 (M4): with no route, an adapter with a gateway beats one without, whatever
+    /// its range (a PC sharing its connection hands out 192.168.137.1 with no gateway).
+    #[test]
+    fn v0_32_lan_hint_prefers_an_adapter_with_a_gateway() {
+        let list = [
+            win("Local Area Connection* 10", "Microsoft Wi-Fi Direct Virtual Adapter", "192.168.137.1", 71, false),
+            win("Ethernet", "Intel(R) Ethernet Connection I219-V", "10.0.0.7", 6, true),
+        ];
+        assert_eq!(pick_lan_addr(None, &list), ip("10.0.0.7"));
+    }
+
+    /// v0.32: no physical adapter with a private address means no LAN hint at all, never
+    /// a virtual adapter's, Tailscale's, a link-local or a loopback address.
+    #[test]
+    fn v0_32_lan_hint_is_none_rather_than_unreachable() {
+        let list = ifaces(&[
+            ("vEthernet (WSL (Hyper-V firewall))", "172.30.128.1"),
+            ("Tailscale", "100.102.140.112"),
+            ("Ethernet", "169.254.3.4"),
+            ("Loopback Pseudo-Interface 1", "127.0.0.1"),
+        ]);
+        assert_eq!(pick_lan_addr(None, &list), None);
+        assert_eq!(pick_lan_addr(ip("172.30.128.1"), &list), None);
+        assert_eq!(pick_lan_addr(None, &[]), None);
+    }
 
     /// v0.30.2: the header name is written twice — here and in the shared API
     /// contract the phone reads. Drift is silent: the phone sees no header, falls back

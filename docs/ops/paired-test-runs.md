@@ -28,9 +28,10 @@ The example Disconnects that Device when it finishes. `-KeepDevice -KeyFile <pat
 its key for a later `-Token <token>` run; do not use a token without its matching key.
 
 A Stage B phone test APK always uses iroh. There is no `EXPO_PUBLIC_IROH_PROTO` switch.
-Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle;
-the CI action still needs wiring for that script. The Android native build, APK alignment and
-live phone round trip remain unverified.
+Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle
+(`tmp/wsl-v032b-build.sh` did this on 2026-10-19: native build, A2 alignment and merged manifest
+checked; `mobile_test.md` § v0.32 Stage B). CI's `android-apk` action runs the same script but no
+hosted run has proved it. The live phone round trip remains unverified.
 
 **Desktop: "TesseractTest", never installed.**
 

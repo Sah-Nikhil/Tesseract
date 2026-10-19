@@ -6216,20 +6216,28 @@ n0's relay.
       routes old stored pairings to the upgraded screen.
 - [x] **Reachability controls:** the endpoint prefers a fixed UDP port and falls back to an
       assigned port; `/health` refreshes address hints without changing the pinned key. The
-      Windows Settings row reads the program-scoped private-network UDP firewall rule and
-      offers **Allow**; the installer hook adds and removes it.
+      Windows Settings row reads the firewall in process (`INetFwPolicy2`) and offers
+      **Allow** where a rule helps; the desktop asks once after a phone is approved, the
+      installer adds no rule, and the uninstaller removes it (D13, amended 2026-10-19).
 - [x] **Test surfaces:** in-process transport, key-binding, migration, identity, route and
       UI tests are in the tree. `examples/iroh_smoke.rs` and `scripts/api-smoke.ps1` are ready
       for a live test desktop.
 - [x] **Wire CI's Android action:** it calls `modules/iroh-transport/build-rust.sh` before
       Gradle (NDK r28 for the Rust library only) and fails on APK alignment after;
       `scripts/lib/v0_32_ci_scan.test.ts` guards both. Not yet proved by a hosted Actions run.
-- [ ] **Build and check the APK in WSL:** compile the native Kotlin/Rust module, inspect its
+- [x] **Build and check the APK in WSL:** compile the native Kotlin/Rust module, inspect its
       merged manifest and 16 KiB alignment, then exercise it on the test phone.
+      (2026-10-19: `tmp/v032b-build/tesseract-test-v032b.apk`; `mobile_test.md` § v0.32 Stage B)
+- [x] **Device-run fixes (2026-10-19):** the QR's LAN hint skips WSL, Hyper-V and VPN adapters;
+      the Direct connections row counts any allow rule for the program and gives calm hints
+      for Public, work-domain and blocked networks; the phone shows D11's not-paired sentence
+      and no "Error: " prefix. Reviewed twice (r5, r6). Not yet checked on a rebuilt test
+      desktop or APK.
 - [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
       Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
       a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
 - [ ] **Check the installer rule on a release candidate** and the Keychain path on a Mac.
 
-Suite: 671 cargo (1 ignored: a bench), 404 bun, 603 jest; all passing (2026-10-19, after fix round r3). Typecheck and lint pass
-(the 13 existing mobile warnings). Nothing here is checked on the test desktop or the phone yet.
+Suite: 700 cargo (1 ignored: a bench), 421 bun, 607 jest; all passing (2026-10-19, after review round r6). Typecheck and lint pass
+(the 13 existing mobile warnings). The device run (2026-10-19) checked the build before the device-run fixes;
+the fixes themselves are not yet checked on the test desktop or the phone.

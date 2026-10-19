@@ -1,6 +1,6 @@
 import {
   afterRouteCheck, createRecoveryEdge, createSharedWalk, DesktopUnreachableError,
-  isDesktopUnreachable, pairingKey, requestTimeoutMs, stillUnreachable,
+  isDesktopUnreachable, pairingKey, requestTimeoutMs, stillUnreachable, syncFailureText,
   UNREACHABLE_HOLD_MS, REQUEST_TIMEOUT_MS, PAGE_TIMEOUT_MS, ROUTE_CHECK_TIMEOUT_MS,
 } from './reachability';
 
@@ -103,5 +103,20 @@ describe('v0_32 reachability over the pinned desktop key', () => {
     for (const result of ['unreachable', 'unauthorized', 'another-vault', 'wrong-key'] as const) {
       expect(afterRouteCheck(route, { result, vaultId: 'vault-a' })).toBeNull();
     }
+  });
+});
+
+// Stage B device run, finding 3: the sync sheet's Last error read "Error: Couldn’t reach
+// your desktop. …"; D11's sentence stands alone.
+describe('v0_32 the stored status of a failed run', () => {
+  it('v0_32 an unreachable desktop is D11 sentence alone, no Error: prefix', () => {
+    expect(syncFailureText(new DesktopUnreachableError())).toBe(
+      'Couldn’t reach your desktop. Open Tesseract there and try again.',
+    );
+  });
+
+  it('v0_32 any other failure keeps its error name', () => {
+    expect(syncFailureText(new TypeError('bad row'))).toBe('TypeError: bad row');
+    expect(syncFailureText('plain')).toBe('plain');
   });
 });

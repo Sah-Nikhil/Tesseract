@@ -255,15 +255,38 @@ success while doing nothing. The rules below are the ones that have already caus
 - `server/identity.rs` keeps the desktop key outside the Vault and `config.json`, under Windows
   DPAPI or Mac Keychain. Mac compiles but has not been tested on a Mac. A missing key with live
   Devices waits for re-pair confirmation; an unreadable key stops Phone sync. Reset desktop
-  identity revokes the Devices before minting a new key. `server/firewall.rs` reads and adds
-  the program-scoped, private-network UDP rule used by `installer-hooks.nsh`. The installer
-  path is unverified; test builds add a rule by hand.
+  identity revokes the Devices before minting a new key. `server/firewall.rs` reads the
+  firewall and adds the program-scoped, private-network UDP rule. The installer adds no rule
+  (D13, amended 2026-10-19); the desktop asks once after the first phone is approved
+  (`lib/direct-connections.ts`), and Settings keeps Allow. The uninstaller deletes the rule
+  with Allow's delete half (`v0_32_firewall_allow_delete_matches_the_uninstaller`). The
+  uninstall path is unverified.
+- **The firewall read** is `INetFwPolicy2` over COM in process (`firewall::read_listing`,
+  about 15–70 ms, no child process), judged in pure Rust (`judge`, tested on a real listing).
+  It reads each network type's switches: firewall off or default-allow counts as covered;
+  block-all, or Group Policy's per-profile `AllowLocalPolicyMerge = 0`
+  (`HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\<Profile>`; unset counts as merged,
+  MDM's store isn't read), is `inboundBlocked`, with no Allow. Any enabled inbound allow rule
+  for this program counts, whatever its name; a block wins, and Allow replaces it only when
+  every winning block is UDP with this exe's exact path (quotes, case, slashes and `\\?\`
+  aside); otherwise `blockedByRule`, with no Allow. Reads are limited to 10 s
+  (`server::read_within`); a timeout is `Unknown("Windows Firewall didn't answer in time")`.
+  `v0_32_firewall_live_listing_reads_real_rules` reads the real firewall; its DHCP-In check is
+  strict only on CI (this dev PC has no built-in rules). A Domain-only network is `otherNetwork`, never judged as Private. Never go back
+  to parsing `netsh` text (localized) or spawning PowerShell (security software flags a
+  hidden one).
 - The iroh endpoint prefers `serverPort` as its UDP port (7414 by default; 7415 for a test
   desktop) and retries with port 0 when occupied. The QR uses the actual bound port. Tailscale
   supplies an address hint inside iroh; n0 relays test traffic until v0.32.4. Use
   `examples/iroh_smoke.rs` through `scripts/api-smoke.ps1` for a running test desktop; it
   has not yet been run end to end. There is no TCP health listener.
 
+- **The QR's LAN hint is `server::pick_lan_addr`** (pure, tested), over `GetAdaptersAddresses`
+  on Windows: the default route's source on a LAN adapter. Tunnels by IfType (23/53/131) or
+  name (including AnyConnect, GlobalProtect/PANGP, Fortinet/FortiClient, Juniper/Pulse Secure,
+  SonicWall and Check Point, never a bare "virtual") never count; a host-switch name (vEthernet…) counts only with a default gateway
+  (Hyper-V external switch). Never go back to the first private interface address; WSL's
+  vEthernet lists first on Windows.
 - **Lock order (v0.32):** `server::RevokeGate` → the transport's paired-key set →
   `AppState::vault` → `AppState::db` → `vault::CONFIG_MUTATION`. Take a lock only while holding
   nothing to its right. The order is written once, at `RevokeGate` in `server/mod.rs`.
@@ -282,8 +305,15 @@ success while doing nothing. The rules below are the ones that have already caus
   `write_while_paired`, `Requester::write`, a `mutate_config` closure or a reload loader, and
   never nest `phone_write`.
 - **The firewall Allow** is one elevated `cmd.exe /d /v:off /s /c` that deletes this program's
-  rule and adds the installer's rule (one UAC prompt, shown as Windows Command Processor).
-  `firewall::allow_command` is pure and tested against `installer-hooks.nsh`.
+  rule and adds the D13 rule (one UAC prompt, shown as Windows Command Processor).
+  `firewall::allow_command` is pure; its delete half is tested against `installer-hooks.nsh`.
+  Shared by the Settings row and the first-phone question (`allowDirectConnections`). Rust
+  picks the delete from the state it reads just before the prompt: name-scoped (the
+  uninstaller's) normally, every inbound UDP rule for this program
+  (`AllowKind::ReplaceBlock`) when a block rule wins. Declining UAC (`0x800704C7`) is not an
+  error: the state is read again. Allow is read → `elevate(kind)` → read → `after_allow`: a
+  block still there after `ReplaceBlock` reads `blockedByRule`. The UAC wait itself has no
+  time limit.
 
 ## Network safety (v0.24.11, ADR-0039)
 

@@ -25,7 +25,12 @@ import { glow, withAlpha } from '@/lib/color';
 import { iroh } from '@modules/iroh-transport';
 import { irohPeerOf, irohErrorCode } from '@/lib/iroh-route';
 import { savePairing } from '@/lib/pairing-store';
-import { pairFailureMessage, parsePairingPayload, type PairingPayload } from '@/lib/pairing-payload';
+import {
+  pairFailureMessage,
+  pairingReasonBanner,
+  parsePairingPayload,
+  type PairingPayload,
+} from '@/lib/pairing-payload';
 import {
   keepsUnsent,
   vaultChoices,
@@ -76,19 +81,6 @@ function asFailure(e: unknown) {
     ? { status: 0, kind: 'wrong-key' as const } : null;
 }
 
-const REASON_BANNERS: Record<string, string> = {
-  // v0.21 D13: how this device finds out it was cut off. Without it, a revoked or
-  // pre-v0.21 phone lands here with no explanation at all.
-  revoked:
-    'This device is no longer paired with your desktop. It may have been revoked, or the desktop updated its pairing system. Scan a new code to reconnect.',
-  // v0.30.3: this phone's own Disconnect. The revoked sentence ("It may have been
-  // revoked…") would be wrong for a user who just pressed the button.
-  disconnected:
-    'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.',
-  upgraded:
-    'Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing Code to reconnect.',
-};
-
 /** Scan reticle side. 68% of the narrow edge is the size at which a QR fills the
  *  frame at a comfortable arm's length — small enough to imply "bring it closer",
  *  large enough not to demand precision. */
@@ -104,7 +96,7 @@ export default function PairingScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { reason } = useLocalSearchParams<{ reason?: string }>();
-  const banner = reason ? REASON_BANNERS[reason] : undefined;
+  const banner = pairingReasonBanner(reason);
 
   const pairNow = useCallback(
     async (payload: PairingPayload, choice: VaultChoice | null) => {

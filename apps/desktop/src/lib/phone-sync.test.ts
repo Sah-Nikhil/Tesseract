@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ServerStatus } from "./api";
-import { RESET_IDENTITY_CONFIRM, devicePathLabel, firewallView, identityProblem, portHint } from "./phone-sync";
+import {
+  DIRECT_CONNECTIONS_PROMPT,
+  NETWORK_PROFILE_PATH,
+  RESET_IDENTITY_CONFIRM,
+  devicePathLabel,
+  firewallView,
+  identityProblem,
+  portHint,
+  shouldAskDirectConnections,
+} from "./phone-sync";
 
 // v0.32 Stage B: what Settings → Phone sync says about the desktop key, the firewall
 // rule and the UDP port. A state that maps to nothing would be a blank row, which on
@@ -56,30 +65,148 @@ describe("v0_32 identityProblem", () => {
 describe("v0_32 firewallView", () => {
   test("v0_32 allowed needs no button", () => {
     expect(firewallView("allowed")).toEqual({
-      hint: "Allowed. Phones on the same network connect directly.",
+      hint: "Phones connect directly on this network.",
       tone: "success",
       canAllow: false,
     });
   });
 
-  test("v0_32 missing and disabled offer Allow, each with its own sentence", () => {
-    const missing = firewallView("missing");
-    const disabled = firewallView("disabled");
-    expect(missing?.canAllow).toBe(true);
-    expect(disabled?.canAllow).toBe(true);
-    expect(missing?.hint).toContain("Blocked by Windows Firewall");
-    expect(disabled?.hint).toContain("turned off");
+  test("v0_32 a missing or turned-off rule offers Allow, calmly", () => {
+    const hint = "Phones sync through the relay. Allow direct connections for faster sync on this network.";
+    for (const state of ["missing", "disabled"] as const) {
+      expect(firewallView(state)).toEqual({ hint, tone: "muted", canAllow: true });
+    }
   });
 
-  test("v0_32 unknown says why, and still offers Allow", () => {
-    const v = firewallView({ unknown: "netsh exited with code 1" });
-    expect(v?.hint).toBe("Couldn't read Windows Firewall: netsh exited with code 1.");
+  // D13 amended 2026-10-19: the rule is private-only, so on a Public network the row
+  // says how to mark it Private instead of offering a rule that wouldn't apply.
+  test("v0_32 a Public network gets the Windows setting, not Allow", () => {
+    const v = firewallView("publicNetwork");
+    expect(v?.hint).toBe(
+      "Phones sync through the relay. For faster sync at home, set this network to Private in Windows.",
+    );
+    expect(v?.canAllow).toBe(false);
+    expect(v?.tip).toBe(NETWORK_PROFILE_PATH);
+    expect(NETWORK_PROFILE_PATH).toContain("Network & internet");
+    expect(NETWORK_PROFILE_PATH).toContain("Network profile type → Private");
+  });
+
+  // Decided 2026-10-19 (user, after review r5): Allow replaces a block rule for this app.
+  test("v0_32 a block rule offers Allow, which replaces it", () => {
+    const v = firewallView("blocked");
+    expect(v?.hint).toBe("Phones sync through the relay. Allow direct connections to replace the rule that blocks them.");
     expect(v?.canAllow).toBe(true);
+    expect(v?.tip).toContain("the blocking one included");
+  });
+
+  // Review r6 (M1): a block rule Allow's delete might not remove gets no Allow, so no UAC
+  // prompt that changes nothing.
+  test("v0_32 a block rule Allow can't remove gets a calm line and no Allow", () => {
+    const v = firewallView("blockedByRule");
+    expect(v?.hint).toBe("Phones sync through the relay. A rule in Windows Defender Firewall blocks this app.");
+    expect(v?.tone).toBe("muted");
+    expect(v?.canAllow).toBe(false);
+    expect(v?.tip).toBe("Windows Defender Firewall with Advanced Security → Inbound Rules");
+  });
+
+  // Review r5 (M3): "Block all incoming connections", or a policy ignoring local rules.
+  test("v0_32 Windows blocking all incoming connections gets no Allow", () => {
+    const v = firewallView("inboundBlocked");
+    expect(v?.hint).toBe("Phones sync through the relay. Windows blocks all incoming connections on this network.");
+    expect(v?.canAllow).toBe(false);
+    expect(v?.tip).toContain("can't change it");
+  });
+
+  // Review r5 (M1): a domain network only is never judged as Private.
+  test("v0_32 a work network gets a calm line and no Allow", () => {
+    const v = firewallView("otherNetwork");
+    expect(v?.hint).toBe("Phones sync through the relay on this network.");
+    expect(v?.canAllow).toBe(false);
+    expect(v?.tip).toContain("work (domain) network");
+  });
+
+  test("v0_32 an unreadable firewall keeps Allow and puts the reason in the tooltip", () => {
+    const v = firewallView({ unknown: "Windows Firewall couldn't be read: Access is denied" });
+    expect(v).toEqual({
+      hint: "Couldn't check Windows Firewall. Allow direct connections for faster sync.",
+      tone: "muted",
+      canAllow: true,
+      tip: "Windows Firewall couldn't be read: Access is denied.",
+    });
+  });
+
+  // Sync works through the relay in every state but allowed: nothing here is a warning,
+  // and nothing says "Blocked by Windows Firewall" (user rule, 2026-10-19).
+  test("v0_32 no firewall state is a warning", () => {
+    const states = [
+      "missing",
+      "disabled",
+      "publicNetwork",
+      "blocked",
+      "blockedByRule",
+      "inboundBlocked",
+      "otherNetwork",
+      { unknown: "x" },
+    ] as const;
+    for (const state of states) {
+      const v = firewallView(state);
+      expect(v?.tone).toBe("muted");
+      expect(v?.hint).not.toContain("Blocked by");
+    }
   });
 
   test("v0_32 no Windows Firewall hides the row; a pending read says so", () => {
     expect(firewallView("notApplicable")).toBeNull();
     expect(firewallView(undefined)).toEqual({ hint: "Checking…", tone: "muted", canAllow: false });
+  });
+});
+
+// D13, amended 2026-10-19: asked once, after a phone is approved, only when Allow helps.
+describe("v0_32 shouldAskDirectConnections", () => {
+  test("v0_32 asked when never shown and the private network has no rule (or a turned-off one)", () => {
+    expect(shouldAskDirectConnections(false, "missing")).toBe(true);
+    expect(shouldAskDirectConnections(false, "disabled")).toBe(true);
+  });
+
+  // Decided 2026-10-19 (user, after review r5): Allow replaces a block rule, so it helps.
+  test("v0_32 asked when a block rule for this app wins", () => {
+    expect(shouldAskDirectConnections(false, "blocked")).toBe(true);
+    expect(shouldAskDirectConnections(true, "blocked")).toBe(false);
+  });
+
+  test("v0_32 never asked again once shown, whatever the firewall says", () => {
+    expect(shouldAskDirectConnections(true, "missing")).toBe(false);
+    expect(shouldAskDirectConnections(true, "disabled")).toBe(false);
+  });
+
+  test("v0_32 not asked before the settings are read", () => {
+    expect(shouldAskDirectConnections(undefined, "missing")).toBe(false);
+  });
+
+  test("v0_32 not asked when Allow wouldn't help or isn't needed", () => {
+    const states = [
+      "allowed",
+      "publicNetwork",
+      "blockedByRule",
+      "inboundBlocked",
+      "otherNetwork",
+      "notApplicable",
+      { unknown: "x" },
+      undefined,
+    ] as const;
+    for (const state of states) {
+      expect(shouldAskDirectConnections(false, state)).toBe(false);
+    }
+  });
+
+  test("v0_32 the question is calm and names its buttons", () => {
+    expect(DIRECT_CONNECTIONS_PROMPT).toEqual({
+      title: "Allow direct connections for faster sync?",
+      description: "Phones sync either way, through the relay. Windows asks first.",
+      okLabel: "Allow",
+      cancelLabel: "Not now",
+    });
+    expect(DIRECT_CONNECTIONS_PROMPT.danger).toBeUndefined();
   });
 });
 

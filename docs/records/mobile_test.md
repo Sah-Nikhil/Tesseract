@@ -3978,32 +3978,104 @@ first time. A1: one `iroh v1.3.0`, `rustls v0.23.46`, no `iroh-http-core` in the
 `dataExtractionRules` present, `CHANGE_WIFI_MULTICAST_STATE` kept, no `expo.modules.updates`;
 no zeroconf file in the APK. Nothing below was run on the phone with this APK.
 
-- [ ] **Upgrade (manual 4).** Install over a v0.31 test pairing. The pairing screen says
+- [x] **Upgrade (manual 4).** Install over a v0.31 test pairing. The pairing screen says
       "Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing
       Code to reconnect." Existing local notes remain. Scan a fresh QR.
-- [ ] **Short-code comparison (manual 5).** The phone's Device Key short code matches the
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/c-install.log, c-upgrade-ui.xml, d-phone-notes.xml)
+- [x] **Short-code comparison (manual 5).** The phone's Device Key short code matches the
       desktop approval dialog exactly (eight uppercase hex characters). Approve, then send a
       note and photo to the desktop and pull a desktop Object back.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/d-approval-phone-ui.xml, d-desktop-approval.png, d-logcat-buffer.log, d-phone-notes.xml)
 - [ ] **Large transfer and adapter (manual 3, 5).** Repeat Stage A A3–A7 with this adapter,
       including the relayed 200 MB transfer. Upload and download a 200 MB file; check bytes and
       the phone's foreground behavior during the transfer.
+      Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 with the VPN on passed; the
+      relayed 200 MB (needs Tailscale off on the phone) and A3's wrong-key half are open.
 - [ ] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
       upgrade if available; tailnet with the relay blocked on the desktop; then relay and
       tailnet both down. Test with and without the VPN when Wi-Fi gives way to mobile data.
-- [ ] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
+      Not ticked (2026-10-19): Wi-Fi and mobile data with Tailscale on were seen; VPN off, relay
+      blocked and both-down need VPN and hosts-file changes; pending-user.
+- [x] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
       foreground command request waits. Check that both stop. Turn Phone sync off on the
       desktop and confirm the phone stops without losing local notes.
-- [ ] **Closed-app share (manual 8).** Share a photo with the test app closed, once on Wi-Fi
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/f-disconnect-upload.json, f-disconnect-idle.json, e-a6-mark.txt, logcat-main.log)
+- [x] **Closed-app share (manual 8).** Share a photo with the test app closed, once on Wi-Fi
       and once on mobile data. Record whether each reaches the desktop now or stays queued.
+      (checked 2026-10-19, agent run: tmp/stageB/device-run/g-closed-share.log, g-closed-share-data.log)
 - [ ] **Wrong desktop (manual 9).** Point the paired phone at a scratch desktop with another
       desktop key. It says "This doesn't look like your desktop. Re-pair to continue." It must
       not report a generic network failure.
+      Not ticked (2026-10-19): needs a scratch desktop with another key; pending-user.
 - [ ] **Restore (manual 10, D6).** After a Vault restore to a second Windows user profile and
       desktop confirmation, the phone gets the wrong-key sentence. Re-pair to that same Vault;
       check that its existing notes remain and unsent changes sync.
+      Not ticked (2026-10-19): needs a second Windows user profile; pending-user.
 - [ ] **Four connection sentences (D11).** Check each case separately. Unreachable says
       "Couldn’t reach your desktop. Open Tesseract there and try again." A disconnected Device
       says "This Device is no longer paired with your desktop. Scan a new Pairing Code to
       reconnect." Another Vault says "Your desktop is using another Vault. Switch back to the
       paired Vault to reconnect." A wrong desktop key says "This doesn't look like your desktop.
-      Re-pair to continue." These are the strings in `lib/pairing-payload.ts`.
+      Re-pair to continue." These are the strings in `lib/pairing-payload.ts`. After a
+      Disconnect or Reset desktop identity, the pairing screen shows the disconnected sentence
+      above, not its own. The sync sheet's Last error shows the unreachable sentence with no
+      "Error: " in front. Regression: an upgraded v1 pairing still shows the end-to-end
+      sentence, and the phone's own Disconnect still shows "Disconnected from your desktop. …".
+      Not ticked (2026-10-19): unreachable matched; the disconnected screen shows a different
+      sentence (finding below); another Vault and wrong key were not reached.
+
+### Results (2026-10-19)
+
+Agent run over ADB, 01:11–02:27 IST, phone `001753535000113` with the Stage B test APK
+(`tmp/v032b-build/tesseract-test-v032b.apk`, installed with `adb install -r` over the Stage A
+test app; the real app stayed at 0.16.0). Every input went through a gate that checks the
+foreground app, the lock, the keyboard and recent notifications. Phone logcat:
+`tmp/stageB/device-run/logcat-main.log`; the full report is `tmp/stageB/device-run/report.md`.
+The phone was on the home Wi-Fi (`192.168.1.7`) with Tailscale on throughout, except where
+mobile data is named.
+
+- **Upgrade.** The pairing screen showed the end-to-end sentence word for word. After pairing,
+  the Stage A notes of 17 October were still in the Notes list.
+- **Round trip.** A note typed on the phone reached the test Vault (`POST /objects` 200 in
+  16 ms, direct) and `get_object` on the desktop. A shared 109,887-byte JPEG uploaded in 371 ms,
+  direct; the Vault copy has the same SHA-256. A note made on the desktop appeared in the
+  phone's Notes list after one sync.
+
+| Check | Stage A | Stage B (2026-10-19) |
+|---|---|---|
+| A4 cold-start share, Wi-Fi, D (sync after drain) | 20 runs, p50 688 ms, p95 1196 ms | 12 runs, all cold, p50 742 ms, p95 1588 ms, max 1588 ms, 0 misses, every task ended in time: **pass** |
+| A5 upload 200 MB, Wi-Fi | 24,505 ms, direct | 10,871 ms, direct=207,260,841 B, relay=14,834 B; SHA-256 matches; Java heap 16.9–17.3 MB, PSS 356.7–362.7 MB: **pass** |
+| A5 download 200 MB, Wi-Fi | 26,679 ms, direct | 5,998 ms, direct=206,151,645 B, relay=60 B; phone file not hashable (app not debuggable); Java heap 17.2–18.8 MB during the transfer: **pass** |
+| A5 relayed 200 MB | upload 220 s, download 195 s | not run: forcing the relay needs Tailscale off on the phone |
+| A6 Phone sync off | 133 ms | about 50 ms (`closed by peer: phone sync is off`): **pass** |
+| A7 Wi-Fi off/on, VPN on | polls survived, via relay | polls never broke; `network: non-VPN network available / addresses changed / lost` logged each time: **pass** |
+| A7 VPN off | not run | not run (needs Tailscale off) |
+| A3 wrong-key probe | `A3 pass` | not run: `probeWrongKeyOnce` exists in `api/iroh-fetch.ts` but nothing calls it in Stage B |
+
+A4's sheet dwell (16–25 s from the intent to the Save tap) is the input gate waiting out a
+screen-filter app that reposts its notification; it is outside D. Routes in the A4 capture: 86
+exchanges direct, 11 mixed (the first request of a cold start), none relayed only.
+
+- **A5 detail.** The upload was first shared with the app closed: the share task ended at its
+  6 s deadline with the upload running, and the upload then failed after 41.7 s (`connection
+  lost: timed out`), as in Stage A. Brought to the front, the retry finished in 10.9 s. Two
+  seconds after the download the image screen opened the random-byte PNG and the Java heap
+  jumped to 222 MB for one sample, as in Stage A.
+- **Disconnect.** During the upload: `ERR_IROH_NOT_PAIRED` 0.3 s after the confirm; after
+  re-pairing, the unsent upload resumed and arrived byte-identical (28 s). Idle in front: the
+  parked poll ended 0.3 s after the confirm. Phone sync off: the poll ended at once and the
+  Stream kept every note.
+- **Closed-app share.** Wi-Fi: sent now, sync done 739 ms after the drain. Mobile data
+  (Wi-Fi off over ADB, Tailscale on): sent now, 3,035 ms after the drain, partly relayed.
+- **Unreachable.** With the test desktop stopped, the sync sheet said "Error: Couldn’t reach
+  your desktop. Open Tesseract there and try again." (the "Error: " prefix is shown on screen).
+- **Disconnected (finding).** After Disconnect and after Reset desktop identity the pairing
+  screen said "This device is no longer paired with your desktop. It may have been revoked, or
+  the desktop updated its pairing system. Scan a new code to reconnect." That is
+  `app/pairing.tsx`'s own text, not D11's sentence in `lib/pairing-payload.ts`.
+- **Identity reset.** The phone saw the revoke first (`closed by peer: not paired`) and showed
+  the disconnected screen, so the wrong-key sentence never appears on a reset. It still needs a
+  scratch desktop (manual 9) or a restore (manual 10).
+- **LAN hint.** The QR carried `172.30.128.1:7415` (the desktop's WSL adapter) instead of
+  `192.168.1.4:7415`; the phone found the LAN path anyway through `/health`'s addresses. Bug
+  and repro in `user_test.md` § v0.32 (Stage B) Results.

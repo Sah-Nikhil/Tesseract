@@ -561,6 +561,10 @@ export interface VaultConfig {
   // enable — whichever comes first. Distinct from closeToTrayNoticeShown: this one
   // records the question, that one records the after-the-fact explanation.
   closeToTrayPromptShown: boolean;
+  // v0.32 D13 (amended 2026-10-19): has the one-time "Allow direct connections for faster
+  // sync?" question been shown after a phone was approved? Set when shown, whatever the
+  // answer; never asked again.
+  directConnectionsPromptShown: boolean;
   // v0.20.5: notify when a background job fails for good. Defaults on — shipping it
   // off would preserve the exact silence the phase exists to end. The rail badge is
   // NOT gated on this: off means "stop interrupting me", not "stop telling me".
@@ -606,6 +610,7 @@ export interface SettingsPatch {
   startMinimized?: boolean; // v0.19.7 D9
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
   closeToTrayPromptShown?: boolean; // v0.19.7 D2b
+  directConnectionsPromptShown?: boolean; // v0.32 D13, amended 2026-10-19
   notifyJobFailures?: boolean; // v0.20.5
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
@@ -646,15 +651,35 @@ export const getServerStatus = () => invoke<ServerStatus>("server_status");
 export const SERVER_STATUS_EVENT = "server-status";
 
 /**
- * v0.32 (D13): the Windows Firewall rule that lets phones connect directly. Read
- * without admin rights. `notApplicable` off Windows; `unknown` carries the reason
- * (`netsh` failed, or printed something the parser doesn't recognise, such as a
- * localised Windows). Without the rule, phones still sync, through the relay.
+ * v0.32 (D13): whether Windows Firewall lets phones connect directly. Read without admin
+ * rights, through the firewall's COM object (`server/firewall.rs`). `allowed` when every
+ * network type the desktop is on now lets this program's UDP in (an enabled allow rule
+ * for it, or that network's firewall off or open); `publicNetwork` when only a Public
+ * network is left uncovered (the rule is private-only, so the fix is marking it Private);
+ * `blocked` when a block rule for this program wins (Allow replaces it); `blockedByRule`
+ * when one wins that Allow's delete might not remove (any protocol, or another spelling of
+ * the path), so no Allow;
+ * `inboundBlocked` when Windows blocks all incoming connections on the private network
+ * (no rule helps); `otherNetwork` on a work (domain) network only. `notApplicable` off
+ * Windows; `unknown` carries the reason the firewall couldn't be read. Without direct
+ * connections, phones still sync, through the relay.
  */
-export type FirewallState = "allowed" | "disabled" | "missing" | "notApplicable" | { unknown: string };
+export type FirewallState =
+  | "allowed"
+  | "disabled"
+  | "missing"
+  | "publicNetwork"
+  | "blocked"
+  | "blockedByRule"
+  | "inboundBlocked"
+  | "otherNetwork"
+  | "notApplicable"
+  | { unknown: string };
 export const firewallState = () => invoke<FirewallState>("firewall_state");
 /** Adds the rule elevated — **one UAC prompt** — then reads the state again. Only ever
- *  called from the Allow button; it rejects when the prompt is declined. */
+ *  called after a click (the Settings Allow button or the first-phone question's Allow,
+ *  both through `allowDirectConnections`). Declining the prompt resolves with the state
+ *  read again; it rejects only when elevating or the command fails. */
 export const firewallAllow = () => invoke<FirewallState>("firewall_allow");
 
 /** v0.32 (D6): mint a new desktop key. Disconnects every phone first; each must

@@ -1,7 +1,8 @@
 ; v0.30.2 — compiles `apps/desktop/src-tauri/installer-hooks.nsh` into a tiny silent
 ; program and runs its two uninstall macros in the order Tauri's uninstaller does (PRE,
 ; then POST), against a scratch registry key instead of the real Run key. With
-; `/POSTINSTALL` it runs the install macro instead (v0.32 D13).
+; `/POSTINSTALL` it runs the install macro instead, if the hooks define one: since v0.32
+; D13's 2026-10-19 amendment they don't, and an install must elevate nothing.
 ;
 ; The firewall commands are never run: `TESSERACT_FIREWALL_EXEC` below appends the
 ; program and parameters the hooks would elevate to `${FIREWALL_LOG}`, one line each.
@@ -55,7 +56,9 @@ Section
   ClearErrors
   ${GetOptions} $R0 "/POSTINSTALL" $R1
   ${IfNot} ${Errors}
-    !insertmacro NSIS_HOOK_POSTINSTALL
+    !ifmacrodef NSIS_HOOK_POSTINSTALL
+      !insertmacro NSIS_HOOK_POSTINSTALL
+    !endif
   ${Else}
     !insertmacro NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL

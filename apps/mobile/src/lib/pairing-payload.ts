@@ -104,6 +104,26 @@ export function connectionFailureMessage(kind: Exclude<ProbeResult, 'ok'>): stri
   }
 }
 
+/**
+ * The sentence above the pairing screen's camera for the `reason` it was opened with, or
+ * `undefined` for none. `revoked` (the desktop answered 401: Disconnect or Reset desktop
+ * identity there) is D11's own sentence, from `connectionFailureMessage`, so the pairing
+ * screen and the sync sheet never word it differently (Stage B device run, finding 3).
+ */
+export function pairingReasonBanner(reason: string | undefined): string | undefined {
+  switch (reason) {
+    case 'revoked': return connectionFailureMessage('unauthorized');
+    // v0.30.3: this phone's own Disconnect. "No longer paired" would be wrong for a user
+    // who just pressed the button.
+    case 'disconnected':
+      return 'Disconnected from your desktop. Your notes are still on this phone. Scan a new code to pair again.';
+    // v0.32 D12: a pairing saved before the encrypted connection.
+    case 'upgraded':
+      return 'Tesseract now uses an end-to-end encrypted connection to your desktop. Scan a new Pairing Code to reconnect.';
+    default: return undefined;
+  }
+}
+
 export interface PairFailure { status: number; body?: unknown; kind?: 'wrong-key' | 'unreachable' }
 
 export function pairFailureMessage(failure: PairFailure | null): string {

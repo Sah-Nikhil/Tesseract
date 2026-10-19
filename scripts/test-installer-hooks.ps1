@@ -63,14 +63,13 @@ $enabledBytes = [byte[]](0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 # What Task Manager writes on "Disable": 0x03 then a FILETIME, so the last 8 bytes are not zero.
 $disabledBytes = [byte[]](0x03, 0, 0, 0, 0x5a, 0x1c, 0x2e, 0x7d, 0x4b, 0x2f, 0xdb, 0x01)
 
-# What the hooks would elevate for the harness's $INSTDIR, quoted exactly as
-# `server::firewall::allow_command` quotes it. $SYSDIR is GetSystemDirectory, as here.
+# What the uninstall hook would elevate for the harness's $INSTDIR, quoted exactly as
+# `server::firewall::allow_command` quotes its delete half. $SYSDIR is GetSystemDirectory,
+# as here. v0.32 D13 (amended 2026-10-19): the install hook elevates nothing.
 $sys = [Environment]::SystemDirectory
 $program = 'C:\Program Files (x86)\Harness & Co\desktop.exe'
 $rule = "Tesseract hook harness"
 $delete = "advfirewall firewall delete rule name=`"$rule`" dir=in program=`"$program`" protocol=UDP"
-$add = "advfirewall firewall add rule name=`"$rule`" dir=in action=allow program=`"$program`" enable=yes protocol=UDP profile=private"
-$installLine = "runas $sys\cmd.exe /d /v:off /s /c `"`"$sys\netsh.exe`" $delete & `"$sys\netsh.exe`" $add`""
 $uninstallLine = "runas $sys\netsh.exe $delete"
 
 try {
@@ -89,13 +88,13 @@ try {
   & $makensis "/V2" "/DOUTFILE=$exe" "/DHOOKS=$hooks" "/DFIREWALL_LOG=$firewallLog" $harness
   if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
 
-  Write-Host "Install -> one elevated cmd: scoped delete, then add"
+  Write-Host "Install -> no firewall command (no UAC prompt at install; the desktop asks after the first phone)"
   Reset
   Run @("/POSTINSTALL")
   $log = @(FirewallLog)
-  Check "exactly one elevated command" ($log.Count -eq 1)
-  Check "cmd deletes then adds for the installed program" ($log.Count -eq 1 -and $log[0] -ceq $installLine)
-  if ($log.Count -ne 1 -or $log[0] -cne $installLine) { Write-Host "    expected: $installLine"; $log | ForEach-Object { Write-Host "    recorded: $_" } }
+  Check "no elevated command" ($log.Count -eq 0)
+  if ($log.Count -ne 0) { $log | ForEach-Object { Write-Host "    recorded: $_" } }
+  Check "the hooks never add a firewall rule" (-not (Select-String -Path $hooks -Pattern 'add rule' -SimpleMatch -Quiet))
   Remove-Item $firewallLog -ErrorAction SilentlyContinue
 
   Write-Host "Install with /UPDATE -> no firewall command (no UAC prompt on an in-app update)"
