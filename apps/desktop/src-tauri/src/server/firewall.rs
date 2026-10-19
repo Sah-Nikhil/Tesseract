@@ -386,11 +386,11 @@ fn network_categories() -> Result<Vec<i32>, String> {
 }
 
 /// Every network Windows lists as connected (Network List Manager), with its category and
-/// its connections' adapters, for `counted_categories`. Runs inside `read_listing`'s COM
-/// apartment; no admin rights, no child process. These are the networks Settings →
-/// Network & internet shows with a "Network profile type", the same list
-/// `Get-NetConnectionProfile` prints. A network whose connections can't be listed is kept,
-/// with the reason, so `counted_categories` counts it.
+/// its connections (adapter and whether that connection is up), for `counted_categories`.
+/// Runs inside `read_listing`'s COM apartment; no admin rights, no child process. These are
+/// the networks Settings → Network & internet shows with a "Network profile type", the same
+/// list `Get-NetConnectionProfile` prints. A network whose connections can't be listed is
+/// kept, with the reason, so `counted_categories` counts it.
 #[cfg(windows)]
 fn connected_networks() -> Result<Vec<ConnectedNetwork>, String> {
     use windows::Win32::Networking::NetworkListManager::{
@@ -402,19 +402,24 @@ fn connected_networks() -> Result<Vec<ConnectedNetwork>, String> {
     let manager: INetworkListManager =
         unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.map_err(read)?;
     let networks = unsafe { manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) }.map_err(read)?;
-    // One network's adapters (`INetworkConnection::GetAdapterId`), in the same batches.
-    let adapter_ids = |network: &INetwork| -> windows::core::Result<Vec<String>> {
+    // One network's connections, in the same batches: each one's adapter
+    // (`INetworkConnection::GetAdapterId`) and whether it is up (`IsConnected`; a network
+    // lists its disconnected connections too, review r10 L2).
+    let connections_of = |network: &INetwork| -> windows::core::Result<Vec<NetworkConnection>> {
         let connections = unsafe { network.GetNetworkConnections() }?;
-        let mut ids = Vec::new();
+        let mut listed = Vec::new();
         loop {
             let mut batch: [Option<INetworkConnection>; 16] = Default::default();
             let mut fetched = 0_u32;
             unsafe { connections.Next(&mut batch, Some(&mut fetched)) }?;
             for connection in batch.iter().take(fetched as usize).flatten() {
-                ids.push(format!("{:?}", unsafe { connection.GetAdapterId() }?));
+                listed.push(NetworkConnection {
+                    adapter_id: format!("{:?}", unsafe { connection.GetAdapterId() }?),
+                    connected: unsafe { connection.IsConnected() }.map(|b| b.as_bool()).map_err(|e| e.to_string()),
+                });
             }
             if (fetched as usize) < batch.len() {
-                return Ok(ids);
+                return Ok(listed);
             }
         }
     };
@@ -427,7 +432,7 @@ fn connected_networks() -> Result<Vec<ConnectedNetwork>, String> {
         for network in batch.iter().take(fetched as usize).flatten() {
             listed.push(ConnectedNetwork {
                 category: unsafe { network.GetCategory() }.map_err(read)?.0,
-                adapter_ids: adapter_ids(network).map_err(|e| e.to_string()),
+                connections: connections_of(network).map_err(|e| e.to_string()),
             });
         }
         if (fetched as usize) < batch.len() {
@@ -442,27 +447,42 @@ fn connected_networks() -> Result<Vec<ConnectedNetwork>, String> {
 pub(crate) struct ConnectedNetwork {
     /// `INetwork::GetCategory`: Public 0, Private 1, DomainAuthenticated 2.
     pub category: i32,
-    /// The adapter GUID of each of the network's connections, or why they couldn't be
-    /// listed.
-    pub adapter_ids: Result<Vec<String>, String>,
+    /// The network's connections (`INetwork::GetNetworkConnections`, the disconnected ones
+    /// too), or why they couldn't be listed.
+    pub connections: Result<Vec<NetworkConnection>, String>,
+}
+
+/// One of a network's connections, as `connected_networks` reads it.
+#[derive(Debug)]
+pub(crate) struct NetworkConnection {
+    /// `INetworkConnection::GetAdapterId`, as the GUID's text (no braces).
+    pub adapter_id: String,
+    /// `INetworkConnection::IsConnected`, or why it couldn't be read.
+    pub connected: Result<bool, String>,
 }
 
 /// The categories of the networks a phone could reach the desktop on: every connected
-/// network's, except one whose every connection is on a host-only switch
-/// (`server::is_host_only_switch`, the rule that keeps such a switch out of the QR's LAN
-/// hint), its adapters matched by GUID in `adapters` (`server::windows_adapters`). Also
-/// returns what couldn't be looked up, for the log.
+/// network's, except one whose every connection that is up is on a host-only switch
+/// (`server::is_host_only_switch`), its adapters matched by GUID in `adapters`
+/// (`server::windows_adapters`). Also returns what couldn't be looked up, for the log.
 ///
 /// Review r9 (M1): Windows gives Hyper-V's `vEthernet (Default Switch)` (Docker Desktop,
 /// WSL), VMware's `VMnet1`/`VMnet8` and VirtualBox's Host-Only adapter a profile of their
 /// own, "Unidentified network", Public. Counted, a dev PC whose real networks were all
 /// Private read `publicNetwork` after Allow and was told to make a network Private that
-/// already was.
+/// already was. Review r10 (M1): only those known identities are skipped; a switch someone
+/// named may be an external one on the real LAN, gateway or not, and counts.
+///
+/// Only connections that are up decide (review r10, L2): a network can list a
+/// disconnected connection whose adapter `windows_adapters` no longer reports, and that
+/// must not make a host-only network count. Every other connection's adapter is looked up,
+/// so each one missing is logged (review r10, N1).
 ///
 /// Whatever can't be looked up counts, as it did before this check: a network whose
-/// connections can't be listed or that lists none, one with an adapter missing from
-/// `adapters`, and every network when `adapters` couldn't be read. A Public Wi-Fi beside a
-/// Private Ethernet still counts both.
+/// connections can't be listed, one that lists no connection that is up, one with a
+/// connection whose state can't be read, one with an adapter missing from `adapters`, and
+/// every network when `adapters` couldn't be read. A Public Wi-Fi beside a Private Ethernet
+/// still counts both.
 pub(crate) fn counted_categories(
     networks: &[ConnectedNetwork],
     adapters: Option<&[super::Adapter]>,
@@ -476,21 +496,39 @@ pub(crate) fn counted_categories(
     };
     // Windows writes `AdapterName` as "{guid}"; the GUID's own text has no braces.
     let bare = |id: &str| id.trim().trim_start_matches('{').trim_end_matches('}').to_ascii_lowercase();
-    let mut host_only = |network: &ConnectedNetwork| match &network.adapter_ids {
-        Ok(ids) => {
-            !ids.is_empty()
-                && ids.iter().all(|id| match adapters.iter().find(|a| !a.id.is_empty() && bare(&a.id) == bare(id)) {
-                    Some(adapter) => super::is_host_only_switch(adapter),
-                    None => {
-                        notes.push(format!("adapter {id} isn't in the adapter list; its network counts"));
-                        false
-                    }
-                })
+    let mut host_only = |network: &ConnectedNetwork| {
+        let connections = match &network.connections {
+            Ok(connections) => connections,
+            Err(e) => {
+                notes.push(format!("a network's connections couldn't be listed ({e}); it counts"));
+                return false;
+            }
+        };
+        let (mut up, mut every_host_only, mut sure) = (0, true, true);
+        for connection in connections {
+            let id = &connection.adapter_id;
+            match &connection.connected {
+                Ok(false) => continue,
+                Ok(true) => up += 1,
+                Err(e) => {
+                    notes.push(format!("whether the connection on adapter {id} is up couldn't be read ({e}); its network counts"));
+                    sure = false;
+                }
+            }
+            // Every id is looked up, not just those up to the first real adapter, so each
+            // one missing is logged.
+            match adapters.iter().find(|a| !a.id.is_empty() && bare(&a.id) == bare(id)) {
+                Some(adapter) => every_host_only &= super::is_host_only_switch(adapter),
+                None => {
+                    notes.push(format!("adapter {id} isn't in the adapter list; its network counts"));
+                    every_host_only = false;
+                }
+            }
         }
-        Err(e) => {
-            notes.push(format!("a network's connections couldn't be listed ({e}); it counts"));
-            false
+        if up == 0 && sure {
+            notes.push(format!("a network (category {}) lists no connection that is up; it counts", network.category));
         }
+        sure && up > 0 && every_host_only
     };
     let categories = networks.iter().filter(|n| !host_only(n)).map(|n| n.category).collect();
     (categories, notes)
@@ -1193,10 +1231,20 @@ mod tests {
         }
     }
 
-    /// A connected network on these adapters, as `connected_networks` lists it (the
-    /// Network List Manager's GUIDs have no braces).
+    /// A connected network on these adapters, every connection up, as `connected_networks`
+    /// lists it (the Network List Manager's GUIDs have no braces).
     fn network(category: i32, ids: &[&str]) -> ConnectedNetwork {
-        ConnectedNetwork { category, adapter_ids: Ok(ids.iter().map(|id| id.to_string()).collect()) }
+        let up = ids.iter().map(|id| (*id, Ok(true))).collect::<Vec<_>>();
+        network_with(category, &up)
+    }
+
+    /// A connected network whose connections are each up, down, or of unknown state.
+    fn network_with(category: i32, connections: &[(&str, Result<bool, &str>)]) -> ConnectedNetwork {
+        let connections = connections
+            .iter()
+            .map(|(id, up)| NetworkConnection { adapter_id: id.to_string(), connected: up.map_err(str::to_owned) })
+            .collect();
+        ConnectedNetwork { category, connections: Ok(connections) }
     }
 
     const ETHERNET: &str = "1F0C3A52-6B1D-4E8A-9C41-0D2B7E5F6A10";
@@ -1205,6 +1253,9 @@ mod tests {
     const VMNET8: &str = "4C9F1036-5E7D-4182-AD34-801B2C3E4F50";
     const HOST_ONLY: &str = "5DA02147-6F8E-4293-BE45-912C3D4F5A60";
     const EXTERNAL: &str = "6EB13258-7A9F-43A4-8F56-A23D4E5F6B70";
+    const LAB_SWITCH: &str = "8AD35470-9CB1-45C6-A178-C45F6A7B8D90";
+    const WSL_BRIDGE: &str = "9BE46581-ADC2-46D7-B289-D56A7B8C9EA0";
+    const INTERNAL: &str = "ACF57692-BED3-47E8-839A-E67B8C9DAFB0";
 
     /// This sort of dev PC's adapters: `AdapterName` in braces, in Windows' own upper case.
     fn dev_pc() -> Vec<crate::server::Adapter> {
@@ -1216,15 +1267,20 @@ mod tests {
             adapter("VMware Network Adapter VMnet8", &braced(VMNET8), false),
             adapter("VirtualBox Host-Only Network", &braced(HOST_ONLY), false),
             adapter("vEthernet (External Switch)", &braced(EXTERNAL), true),
+            // External switches on a LAN with no gateway (static or isolated), and a switch
+            // someone named that is internal: their names alone can't tell them apart.
+            adapter("vEthernet (Lab Switch)", &braced(LAB_SWITCH), false),
+            adapter("vEthernet (WSL Bridge)", &braced(WSL_BRIDGE), false),
+            adapter("vEthernet (Internal)", &braced(INTERNAL), false),
         ]
     }
 
     /// Review r9 (M1): Hyper-V's Default Switch (Docker Desktop, WSL), VMware's VMnet8 and
     /// VirtualBox's Host-Only adapter each get a Public "Unidentified network" profile. On a
     /// dev PC whose real networks were all Private, the row read `publicNetwork` after Allow.
-    /// A network on such a switch no longer counts, by the QR's LAN-hint rule (a host-switch
-    /// name and no gateway); a real Public network, and anything that can't be looked up,
-    /// still does.
+    /// A network on such a switch no longer counts (`server::is_host_only_switch`: a known
+    /// host-only identity and no gateway, review r10); a real Public network, and anything
+    /// that can't be looked up, still does.
     #[test]
     fn v0_32_firewall_skips_networks_on_host_only_switches() {
         let rules = format!(
@@ -1264,11 +1320,11 @@ mod tests {
         let (cats, notes) = counted(&[network(1, &[ETHERNET]), network(0, &["7FC24369-8BA0-44B5-9067-B34E5F6A7C80"])]);
         assert_eq!(cats, vec![1, 0]);
         assert_eq!(notes, vec!["adapter 7FC24369-8BA0-44B5-9067-B34E5F6A7C80 isn't in the adapter list; its network counts"]);
-        let unlisted = ConnectedNetwork { category: 0, adapter_ids: Err("0x80070005".into()) };
+        let unlisted = ConnectedNetwork { category: 0, connections: Err("0x80070005".into()) };
         let (cats, notes) = counted(&[unlisted]);
         assert_eq!(cats, vec![0]);
         assert_eq!(notes, vec!["a network's connections couldn't be listed (0x80070005); it counts"]);
-        assert_eq!(counted(&[network(0, &[])]), (vec![0], vec![]));
+        assert_eq!(counted(&[network(0, &[])]), (vec![0], vec!["a network (category 0) lists no connection that is up; it counts".to_owned()]));
         let (cats, notes) = counted_categories(&dev, None);
         assert_eq!(cats, vec![1, 0, 0, 0]);
         assert_eq!(notes.len(), 1);
@@ -1276,6 +1332,92 @@ mod tests {
         // An adapter Windows gave no GUID matches nothing, not every empty id.
         let nameless = [adapter("vEthernet (Default Switch)", "", false)];
         assert_eq!(counted_categories(&[network(0, &[""])], Some(&nameless)).0, vec![0]);
+    }
+
+    /// Review r10 (M1): a Hyper-V external switch carries the real LAN even when that LAN
+    /// has no gateway (a static or isolated LAN). Skipped on the old "host-switch name and no
+    /// gateway" rule, a Public one left nothing to judge and the row said "Phones connect
+    /// directly" while Windows blocked the route. Only a known host-only identity is skipped
+    /// now; any other switch name counts, gateway or not.
+    #[test]
+    fn v0_32_firewall_counts_an_external_switch_without_a_gateway() {
+        let private_rule = rule(1, 1, PROTOCOL_UDP, 2, "*", RULE_NAME);
+        let adapters = dev_pc();
+        let judged = |networks: &[ConnectedNetwork]| {
+            let (categories, _) = counted_categories(networks, Some(&adapters));
+            state(&format!("profiles\t{}\n{private_rule}", active_profiles(Ok(categories), 6)), INSTALLED_EXE)
+        };
+        let lab = [network(0, &[LAB_SWITCH])];
+        assert_eq!(counted_categories(&lab, Some(&adapters)), (vec![0], vec![]));
+        assert_eq!(judged(&lab), RuleState::PublicNetwork);
+        // Beside the Default Switch's own Public network, which is still skipped.
+        assert_eq!(judged(&[network(0, &[LAB_SWITCH]), network(0, &[DEFAULT_SWITCH])]), RuleState::PublicNetwork);
+        // WSL's bridged mode runs on an external switch someone named; only WSL's own
+        // switch names are host-only.
+        assert_eq!(counted_categories(&[network(0, &[WSL_BRIDGE])], Some(&adapters)).0, vec![0]);
+        // A named internal switch counts too: the cautious side, a calm hint at most.
+        assert_eq!(counted_categories(&[network(0, &[INTERNAL])], Some(&adapters)).0, vec![0]);
+        // The known identities, with no gateway, are host-only; with one, they count.
+        let known = |name: &str, description: &str, gateway: Option<bool>| crate::server::Adapter {
+            name: name.into(),
+            description: description.into(),
+            ipv4: Vec::new(),
+            if_type: Some(6),
+            has_gateway: gateway,
+            id: String::new(),
+        };
+        for (name, description) in [
+            ("vEthernet (Default Switch)", "Hyper-V Virtual Ethernet Adapter"),
+            ("vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter #2"),
+            ("vEthernet (WSL (Hyper-V firewall))", "Hyper-V Virtual Ethernet Adapter"),
+            ("vEthernet (nat)", "Hyper-V Virtual Ethernet Adapter #3"),
+            ("vEthernet (DockerNAT)", "Hyper-V Virtual Ethernet Adapter #4"),
+            ("VMware Network Adapter VMnet1", "VMware Virtual Ethernet Adapter for VMnet1"),
+            ("Ethernet 4", "VMware Virtual Ethernet Adapter for VMnet8"),
+            ("VirtualBox Host-Only Network", "VirtualBox Host-Only Ethernet Adapter"),
+            ("Ethernet 5", "VirtualBox Host-Only Ethernet Adapter #2"),
+        ] {
+            assert!(crate::server::is_host_only_switch(&known(name, description, Some(false))), "{name}");
+            assert!(crate::server::is_host_only_switch(&known(name, description, None)), "{name}");
+            assert!(!crate::server::is_host_only_switch(&known(name, description, Some(true))), "{name}");
+        }
+        for name in ["vEthernet (External Switch)", "vEthernet (Lab Switch)", "vEthernet (WSL Bridge)", "Ethernet", "Wi-Fi"] {
+            assert!(!crate::server::is_host_only_switch(&known(name, "Hyper-V Virtual Ethernet Adapter", Some(false))), "{name}");
+        }
+    }
+
+    /// Review r10 (L2, N1): a network lists its disconnected connections too, and
+    /// `windows_adapters` drops an adapter that isn't up, so a disconnected connection's id
+    /// is unknown. Only connections that are up decide. Every one of those is looked up, so
+    /// an unknown id after a real adapter is still logged. Whatever can't be read counts.
+    #[test]
+    fn v0_32_firewall_judges_only_connections_that_are_up() {
+        let adapters = dev_pc();
+        let counted = |networks: &[ConnectedNetwork]| counted_categories(networks, Some(&adapters));
+        const GONE: &str = "BD068703-CFE4-48F9-94AB-F78C9DAEBFC0";
+
+        // The Default Switch is up; a real connection grouped with it is down (and gone from
+        // the adapter list). The network is still host-only, and nothing is logged.
+        let grouped = network_with(0, &[(DEFAULT_SWITCH, Ok(true)), (GONE, Ok(false))]);
+        assert_eq!(counted(&[network(1, &[ETHERNET]), grouped]), (vec![1], vec![]));
+        // A down Default Switch beside an up Wi-Fi: the Wi-Fi decides, and it counts.
+        let wifi_up = network_with(0, &[(DEFAULT_SWITCH, Ok(false)), (WIFI, Ok(true))]);
+        assert_eq!(counted(&[wifi_up]), (vec![0], vec![]));
+        // Nothing up: counts, and says so.
+        let all_down = network_with(0, &[(DEFAULT_SWITCH, Ok(false)), (GONE, Ok(false))]);
+        assert_eq!(counted(&[all_down]), (vec![0], vec!["a network (category 0) lists no connection that is up; it counts".to_owned()]));
+        // A state that can't be read counts, even on a host-only switch.
+        let unsure = network_with(0, &[(DEFAULT_SWITCH, Ok(true)), (VMNET8, Err("0x8001010E"))]);
+        assert_eq!(
+            counted(&[unsure]),
+            (vec![0], vec![format!("whether the connection on adapter {VMNET8} is up couldn't be read (0x8001010E); its network counts")])
+        );
+
+        // N1: a real adapter first, an unknown one after it: counted, and the unknown id is
+        // logged even though the real adapter already decided.
+        let (cats, notes) = counted(&[network(0, &[WIFI, GONE])]);
+        assert_eq!(cats, vec![0]);
+        assert_eq!(notes, vec![format!("adapter {GONE} isn't in the adapter list; its network counts")]);
     }
 
     /// Review r5 (M1): a work laptop on its domain network only. Judged as Private, it was
@@ -1845,12 +1987,14 @@ mod tests {
             );
         }
         for n in &networks {
-            println!("network category={} adapters={:?}", n.category, n.adapter_ids);
-            let ids = n.adapter_ids.as_ref().expect("list a network's connections");
-            assert!(!ids.is_empty(), "a connected network with no connection");
-            for id in ids {
-                assert_eq!(id.len(), 36, "not a GUID's text: {id}");
+            println!("network category={} connections={:?}", n.category, n.connections);
+            let connections = n.connections.as_ref().expect("list a network's connections");
+            assert!(!connections.is_empty(), "a connected network with no connection");
+            for c in connections {
+                assert_eq!(c.adapter_id.len(), 36, "not a GUID's text: {}", c.adapter_id);
+                assert!(c.connected.is_ok(), "read whether a connection is up: {c:?}");
             }
+            assert!(connections.iter().any(|c| c.connected == Ok(true)), "a connected network with no connection up");
         }
         let (counted, notes) = counted_categories(&networks, Some(&adapters));
         println!("counted={counted:?} notes={notes:?}");

@@ -73,6 +73,8 @@ const mockNative = {
     Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '{}' }),
   downloadAnswer: (_call: NativeCall): Promise<{ status: number; headers: [string, string][]; body: string }> =>
     Promise.resolve({ status: 200, headers: [], body: '' }),
+  uploadAnswer: (_call: NativeCall): Promise<{ status: number; headers: [string, string][]; body: string }> =>
+    Promise.resolve({ status: 200, headers: [], body: JSON.stringify({ filePath: 'a/b.jpg' }) }),
   /** Pending requests, so `cancel` can reject them as the native side would. */
   pending: new Map<number, (e: Error) => void>(),
 };
@@ -106,6 +108,13 @@ jest.mock('@modules/iroh-transport', () => ({
         route: { kind: 'direct', addr: '192.168.1.9:51234', rttMs: 1 },
       }));
     },
+    uploadFromFile: (call: NativeCall) => {
+      mockNative.calls.push({ ...call, peer: { ...call.peer, addrs: [...call.peer.addrs] } });
+      return mockNative.uploadAnswer(call).then((answer) => ({
+        ...answer, bytes: answer.body.length, elapsedMs: 1,
+        route: { kind: 'direct', addr: '192.168.1.9:51234', rttMs: 1 },
+      }));
+    },
     probeWrongKey: () => Promise.resolve('A3 inconclusive: test'),
   },
 }));
@@ -131,6 +140,8 @@ function load(): { client: Client; store: Store } {
   mockNative.answer = () => Promise.resolve({ status: 200,
     headers: [['content-type', 'application/json']], body: '{}' });
   mockNative.downloadAnswer = () => Promise.resolve({ status: 200, headers: [], body: '' });
+  mockNative.uploadAnswer = () => Promise.resolve({ status: 200, headers: [],
+    body: JSON.stringify({ filePath: 'a/b.jpg' }) });
   mockMode.pending = false;
   mockMode.learned = [];
   mockMode.sent = [];
@@ -297,6 +308,59 @@ describe('v0_32 iroh-only phone client', () => {
     expect(store.getPairingSnapshot().paired).toBe(true);
     // The new pairing's requests go on as normal.
     await expect(client.api.listTags()).resolves.toEqual([]);
+  });
+
+  // Review r10 (L1): every D11 class, not only the same-Vault 401 that goes through
+  // `unpaired`. A request, upload or download still out under the old token across a
+  // Disconnect and a new pair, answered with the old desktop's wrong key or another
+  // Vault's 401, must end as `PairingChangedError`: a run joined by the new pairing's
+  // trigger would otherwise end at that sentence and store it as Last error. The new
+  // pairing's route, already found, stays cached (no new `/health` walk).
+  type Late = { settle: (error: Error | null, answer?: { status: number; headers: [string, string][]; body: string }) => void };
+  const wrongKey = () => Object.assign(new Error('invalid peer certificate'), { code: 'ERR_IROH_WRONG_KEY' });
+  const otherVault401 = { status: 401, headers: [['x-tesseract-vault-id', 'vault-b']] as [string, string][], body: '' };
+  it.each([
+    ['request wrong key', 'request', wrongKey, null],
+    ['request 401 from another Vault', 'request', null, otherVault401],
+    ['upload wrong key', 'upload', wrongKey, null],
+    ['upload 401 from another Vault', 'upload', null, otherVault401],
+    ['download wrong key', 'download', wrongKey, null],
+    ['download 401', 'download', null, { status: 401, headers: [] as [string, string][], body: '' }],
+  ] as const)('v0_32 a late old %s after a re-pair is not D11', async (_name, kind, error, answer) => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    await client.api.health();
+    const late: Late = { settle: () => {} };
+    const held = (call: NativeCall) => call.headers.Authorization === 'Bearer token-a'
+      ? new Promise<{ status: number; headers: [string, string][]; body: string }>((resolve, reject) => {
+          late.settle = (e, a) => (e ? reject(e) : resolve(a!));
+        })
+      : null;
+    const ok = { status: 200, headers: [['content-type', 'application/json']] as [string, string][], body: '[]' };
+    mockNative.answer = (call) => held(call) ?? Promise.resolve(ok);
+    mockNative.uploadAnswer = (call) => held(call) ?? Promise.resolve({ status: 200, headers: [], body: '{}' });
+    mockNative.downloadAnswer = (call) => held(call) ?? Promise.resolve({ status: 200, headers: [], body: '' });
+    const old = kind === 'request'
+      ? client.api.listTags()
+      : kind === 'upload'
+        ? client.api.putAttachment('attachment-a', 'object-a', 'file:///tmp/attachment-a', 'image/jpeg')
+        : client.api.downloadAttachment('attachment-a', new File('file:///tmp/attachment-a'));
+    await flush();
+    await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
+    // The new pairing finds its desktop before the old answer lands.
+    await expect(client.api.listTags()).resolves.toEqual([]);
+    const walks = callsTo('/health').length;
+    late.settle(error ? error() : null, answer ?? undefined);
+    const thrown = await old.then(() => null, (e: unknown) => e);
+    expect(thrown).toBeInstanceOf(client.PairingChangedError);
+    for (const d11 of [client.WrongDesktopKeyError, client.AnotherVaultError, client.UnauthorizedError]) {
+      expect(thrown).not.toBeInstanceOf(d11);
+    }
+    await flush();
+    expect(store.getPairingSnapshot().paired).toBe(true);
+    await expect(client.api.listTags()).resolves.toEqual([]);
+    expect(callsTo('/health')).toHaveLength(walks);
+    expect(mockNative.calls.at(-1)?.headers.Authorization).toBe('Bearer token-b');
   });
 
   it('v0_32 an abort cancels the native call by the id Rust handed out', async () => {

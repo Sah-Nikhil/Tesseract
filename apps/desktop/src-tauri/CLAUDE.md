@@ -264,12 +264,17 @@ success while doing nothing. The rules below are the ones that have already caus
 - **The firewall read** is `INetFwPolicy2` over COM in process (`firewall::read_listing`,
   about 15–70 ms, no child process), judged in pure Rust (`judge`, tested on a real listing).
   The network types it must cover are those of the connected networks that have a profile
-  (Network List Manager), less any network whose every connection is on a host-only switch
-  (`firewall::counted_categories`: adapters matched by GUID to `server::windows_adapters`,
-  judged by `server::is_host_only_switch`, the QR hint's rule; review r9). Hyper-V's Default
-  Switch, VMnet and VirtualBox Host-Only get a Public profile of their own. Whatever can't be
-  looked up counts and is logged once (`[tesseract] firewall: …`). `CurrentProfileTypes` is
-  used only when the list can't be read (logged), because it also counts WSL's profile-less
+  (Network List Manager), less any network whose every connection that is up
+  (`INetworkConnection::IsConnected`) is on a host-only switch (`firewall::counted_categories`:
+  adapters matched by GUID to `server::windows_adapters`, judged by
+  `server::is_host_only_switch`; reviews r9, r10). Only known identities are host-only:
+  `vEthernet (Default Switch)`, `(WSL)`, `(WSL (Hyper-V firewall))`, `(nat)`, `(DockerNAT)`,
+  VMware's VMnet host adapters and VirtualBox Host-Only, matched whole and only without a
+  gateway. Any other switch name counts, gateway or not, because a Hyper-V external switch
+  carries the real LAN even when that LAN has no gateway. A connection that is down doesn't
+  decide. Whatever can't be looked up counts and is logged once (`[tesseract] firewall: …`): a
+  connection state that can't be read, a network with no connection up, and every unknown
+  adapter id. `CurrentProfileTypes` is used only when the list can't be read (logged), because it also counts WSL's profile-less
   adapter as Public (device run r7d). Tunnels still count: a Public Tailscale profile does
   block direct tailnet UDP. A Public Wi-Fi beside a Private Ethernet still reads
   `publicNetwork`. `v0_32_firewall_nlm_live` (ignored, run by hand) reads the real networks.
@@ -298,7 +303,9 @@ success while doing nothing. The rules below are the ones that have already caus
   on Windows: the default route's source on a LAN adapter. Tunnels by IfType (23/53/131) or
   name (including AnyConnect, GlobalProtect/PANGP, Fortinet/FortiClient, Juniper/Pulse Secure,
   SonicWall and Check Point, never a bare "virtual") never count; a host-switch name (vEthernet…) counts only with a default gateway
-  (Hyper-V external switch). Never go back to the first private interface address; WSL's
+  (Hyper-V external switch). This is wider than the firewall row's `is_host_only_switch` on
+  purpose (review r10): any host-switch name without a gateway stays out of the QR, while the
+  firewall row skips only the known host-only identities. Never go back to the first private interface address; WSL's
   vEthernet lists first on Windows.
 - **Lock order (v0.32):** `server::RevokeGate` → the transport's paired-key set →
   `AppState::vault` → `AppState::db` → `vault::CONFIG_MUTATION`. Take a lock only while holding

@@ -2895,7 +2895,12 @@ After Allow the row gave the "set this network to Private" hint although every r
 was already Private. Fixed on the branch: the row reads the connected networks from Network
 List Manager instead. Review r9 then found the same symptom for virtual switches that do get a
 profile: Hyper-V's Default Switch, VMware VMnet1/8 and VirtualBox Host-Only show up as a Public
-"Unidentified network". Their networks are now skipped by adapter GUID, with the same rule the
-QR's LAN hint uses. Still counted: a corporate VPN or other tunnel with a Public profile (by
+"Unidentified network". Their networks are now skipped by adapter GUID. Review r10 narrowed
+the rule: only those known switch identities (plus WSL's and the NAT switches), and only
+without a gateway. Any other `vEthernet` counts even without a gateway, because a Hyper-V
+external switch on a LAN with no gateway carries the real LAN, and skipping it read "Phones
+connect directly" while Windows blocked the route. Only connections that are up decide whether
+a network is host-only. A switch someone named that really is internal now counts, and at most
+shows the calm Private-network hint. Still counted: a corporate VPN or other tunnel with a Public profile (by
 design, since Tailscale is a phone path), and any network whose adapter can't be looked up
 (logged once). Not yet checked on a rebuilt test desktop.

@@ -111,7 +111,16 @@ function transportError(error: unknown): Error | null {
  */
 const IROH_PROBE_TIMEOUT_MS = 10_000;
 
-/** Throws `PairingChangedError` once the credential `generation` names is no longer stored. */
+/**
+ * Throws `PairingChangedError` once the credential `generation` names is no longer stored.
+ *
+ * Review r10 (L1): `request`, `uploadAttachment` and `downloadAttachment` call it right
+ * after each transport answer and first thing in each transport catch, before any D11
+ * class (wrong key, another Vault, not paired) is made or `cached` is touched. A request
+ * still in flight across a Disconnect and a new pair answers for the old credential: a
+ * sync run joined by the new pairing's trigger ends at a D11 failure, and would store the
+ * old desktop's sentence as Last error on a phone that has just paired.
+ */
 function assertGeneration(generation: number): void {
   if (generation !== getPairingIdentityRevision()) throw new PairingChangedError();
 }
@@ -549,6 +558,7 @@ async function request<T>(
     if (!init?.signal?.aborted) {
       syncTrace(`${init?.method ?? 'GET'} ${path.split('?')[0]} no answer after ${msSince(sentAt)}: ${String(e)}`);
     }
+    assertGeneration(generation);
     // v0.27: an abort we asked for is not evidence of anything. The command channel
     // cancels its parked request on every background transition, and treating that as
     // a transport change would drop the resolved base URL — and so buy a fresh
@@ -566,6 +576,7 @@ async function request<T>(
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
+  assertGeneration(generation);
 
   // v0.21 D13: the token this device holds is dead. Not retryable, so don't leave it
   // to a caller's error branch — clear the pairing and let `PairingGate` take over.
@@ -597,10 +608,13 @@ async function request<T>(
   const contentType = res.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
     const answer = (await res.json()) as T;
+    assertGeneration(generation);
     if (path === '/health') await refreshHealthHints(answer as HealthResponse, base, generation);
     return answer;
   }
-  return (await res.arrayBuffer()) as unknown as T;
+  const bytes = await res.arrayBuffer();
+  assertGeneration(generation);
+  return bytes as unknown as T;
 }
 
 /** The path part of a transfer URL built on `base` (`lib/attachment-transfer.ts`). */
@@ -638,6 +652,7 @@ async function uploadAttachment(
     answer = await irohUpload(peer, requirePath(url, base), headers, file.uri);
   } catch (e) {
     syncTrace(`upload ${id} failed after ${msSince(sentAt)}: ${String(e)}`);
+    assertGeneration(generation);
     const classified = transportError(e);
     if (classified instanceof UnauthorizedError) unpaired(generation);
     if (classified) throw classified;
@@ -645,6 +660,7 @@ async function uploadAttachment(
     throw e;
   }
   syncTrace(`upload ${id} answered ${answer.status} after ${msSince(sentAt)}`);
+  assertGeneration(generation);
   const outcome = uploadOutcome(answer, vaultId);
   switch (outcome.kind) {
     case 'ok':
@@ -670,6 +686,7 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
     syncTrace(`download ${id} done after ${msSince(sentAt)}`);
   } catch (error) {
     syncTrace(`download ${id} failed after ${msSince(sentAt)}: ${String(error)}`);
+    assertGeneration(generation);
     const classified = transportError(error);
     if (classified instanceof UnauthorizedError) {
       unpaired(generation);
@@ -679,9 +696,20 @@ async function downloadAttachment(id: string, dest: File): Promise<void> {
     if (failure.kind === 'error') throw new ApiError(failure.status, 'the desktop did not send the file');
     cached = null;
     if (failure.kind === 'no-answer') throw error;
-    await resolvePeer();
+    // The new pairing's own failure is its own; one that comes back after the credential
+    // moved says nothing about this download's.
+    try {
+      await resolvePeer();
+    } catch (e) {
+      assertGeneration(generation);
+      throw e;
+    }
+    assertGeneration(generation);
     throw new AnotherVaultError();
   }
+  // A file sent for a credential that is gone (possibly another Vault's): the caller
+  // deletes it on the throw.
+  assertGeneration(generation);
 }
 
 /**

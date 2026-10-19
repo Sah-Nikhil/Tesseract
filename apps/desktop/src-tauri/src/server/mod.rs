@@ -274,25 +274,62 @@ fn is_host_switch_named(adapter: &Adapter) -> bool {
     named_like(adapter, CONTAINS, &["vboxnet", "vmnet", "virbr", "veth", "br-", "bridge", "lxc"])
 }
 
-/// A switch that exists only inside this machine: a host-switch name and no default
-/// gateway. One that has a gateway is the real network card bridged through it: a Hyper-V
-/// external switch moves the PC's own address onto "vEthernet (External Switch)" (review
-/// r5, M4). Where the OS doesn't report gateways, the name alone decides. No phone reaches
-/// the desktop through such a switch, so the firewall row doesn't judge its network either
-/// (`firewall::counted_categories`, review r9 M1).
+/// A switch that is never bridged to a physical network, by its exact identity rather than
+/// by `is_host_switch_named`'s family name: Hyper-V's `vEthernet (Default Switch)`, WSL's
+/// `vEthernet (WSL)` / `vEthernet (WSL (Hyper-V firewall))`, the Windows containers' and
+/// old Docker's NAT switches (`vEthernet (nat)`, `vEthernet (DockerNAT)`), VMware's host
+/// adapters (`VMware Network Adapter VMnet1`/`VMnet8`, …: a bridged VMnet has no host
+/// adapter), VirtualBox's Host-Only adapter, and the Linux/macOS VM and container bridges
+/// (`vboxnet0`, `vmnet1`, `virbr0`, `docker0`, `br-…`, `lxcbr0`, `veth…`).
+///
+/// Any other `vEthernet (…)` is a switch someone named, and may be an external one carrying
+/// the real LAN (review r10, M1), so it isn't on this list. The switch name is matched
+/// whole, so an external switch named "WSL Bridge" (WSL's bridged mode) is not WSL's.
+fn is_known_host_only_named(adapter: &Adapter) -> bool {
+    const SWITCHES: &[&str] = &["default switch", "wsl", "wsl (hyper-v firewall)", "nat", "dockernat"];
+    const CONTAINS: &[&str] = &["vmware network adapter vmnet", "vmware virtual ethernet adapter", "virtualbox host-only"];
+    const PREFIXES: &[&str] = &["vboxnet", "vmnet", "virbr", "docker", "br-", "lxc"];
+    [&adapter.name, &adapter.description].into_iter().any(|text| {
+        let text = text.trim().to_ascii_lowercase();
+        let switch = text.strip_prefix("vethernet (").and_then(|rest| rest.strip_suffix(')'));
+        switch.is_some_and(|name| SWITCHES.contains(&name))
+            || CONTAINS.iter().any(|m| text.contains(m))
+            || PREFIXES.iter().any(|p| text.starts_with(p))
+            || (text.starts_with("veth") && !text.starts_with("vethernet"))
+    })
+}
+
+/// A switch that exists only inside this machine, for the firewall row
+/// (`firewall::counted_categories`): a known host-only identity (`is_known_host_only_named`)
+/// with no default gateway. No phone reaches the desktop through it, so its network's
+/// profile isn't judged (review r9, M1).
+///
+/// A gateway can only make a switch count, never skip one (review r10, M1): a Hyper-V
+/// external switch carries the PC's real LAN whether or not that LAN has a gateway (a
+/// static or isolated LAN), so an unknown switch name counts even without one. Skipping
+/// it could make the row say "Phones connect directly" while Windows blocks the route;
+/// counting a host-only switch someone named costs at most the calm Private-network hint.
 pub(crate) fn is_host_only_switch(adapter: &Adapter) -> bool {
-    adapter.has_gateway != Some(true) && is_host_switch_named(adapter)
+    adapter.has_gateway != Some(true) && is_known_host_only_named(adapter)
 }
 
 /// Whether a phone could reach this adapter's addresses from the LAN.
 ///
-/// A tunnel never is, by interface type or by name, and neither is a host-only switch
-/// (`is_host_only_switch`).
+/// A tunnel never is, by interface type or by name, and neither is any host-switch name
+/// (`is_host_switch_named`) without a default gateway. One that has a gateway is the real
+/// network card bridged through it: a Hyper-V external switch moves the PC's own address
+/// onto "vEthernet (External Switch)" (review r5, M4). Where the OS doesn't report
+/// gateways, the name alone decides.
+///
+/// This is wider than the firewall row's `is_host_only_switch` on purpose (review r10,
+/// M1): the QR hint is one address, and a named switch without a gateway is likelier to be
+/// a VM's than the LAN; missing it costs only the direct-path hint, and the QR still
+/// carries the relay and the tailnet.
 fn is_lan_adapter(adapter: &Adapter) -> bool {
     if adapter.if_type.is_some_and(is_tunnel_type) || is_tunnel_named(adapter) {
         return false;
     }
-    !is_host_only_switch(adapter)
+    adapter.has_gateway == Some(true) || !is_host_switch_named(adapter)
 }
 
 /// Picks the LAN hint from `route_source` (`default_route_source`) and the machine's

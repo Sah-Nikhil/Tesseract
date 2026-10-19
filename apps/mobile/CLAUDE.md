@@ -314,9 +314,11 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   D11 failure** (`isConnectionFailure`: unreachable, not paired, another Vault, wrong desktop
   key; v0.32), whose Last error is that sentence alone (`syncFailureStatus`), and sends no
   failure report. The four classes live in `lib/connection-errors.ts` (pure; `api/client.ts`
-  re-exports them) and are recognised by class. A refusal of a previous pairing's token after
-  a re-pair throws `PairingChangedError`, not D11's "no longer paired" (review r9). The
-  desktop coming back (`onDesktopReachableAgain`) starts a sync.
+  re-exports them) and are recognised by class. Any answer or transport failure for a previous
+  pairing's token after a re-pair (a 401, the wrong desktop key, another Vault's 401, even a
+  success) throws `PairingChangedError`, never a D11 class, and leaves the new route cached:
+  `request`, the upload and the download check the credential generation right after each
+  transport answer and first in each catch (reviews r9, r10). The desktop coming back (`onDesktopReachableAgain`) starts a sync.
 - **A sync step marks its progress** (`mark(gen, step)` in `api/sync.ts`, v0.31.14). A run with
   no mark for 90 s outside a file transfer is abandoned (`lib/sync-watchdog.ts`), because every
   trigger joins the run in flight and one that never ends blocks sync for good (2026-10-01,
