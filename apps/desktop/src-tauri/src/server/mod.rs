@@ -102,6 +102,10 @@ pub(crate) struct Adapter {
     pub if_type: Option<u32>,
     /// Whether the adapter has an IPv4 default gateway. `None` where the OS doesn't say.
     pub has_gateway: Option<bool>,
+    /// Windows' adapter GUID (`AdapterName`, braces kept as Windows gives them), which the
+    /// Network List Manager names a network's adapters by (`firewall::counted_categories`).
+    /// Empty where the OS doesn't say.
+    pub id: String,
 }
 
 /// The adapter list from `if_addrs`: names and addresses only.
@@ -117,6 +121,7 @@ fn named_adapters() -> Option<Vec<Adapter>> {
                     ipv4: vec![v4],
                     if_type: None,
                     has_gateway: None,
+                    id: String::new(),
                 }),
                 std::net::IpAddr::V6(_) => None,
             })
@@ -125,9 +130,10 @@ fn named_adapters() -> Option<Vec<Adapter>> {
 }
 
 /// The adapters that are up, from `GetAdaptersAddresses` (IPv4 only, gateways included).
-/// `None` when the call fails, and `detect_lan_addr` falls back to `named_adapters`.
+/// `None` when the call fails, and `detect_lan_addr` falls back to `named_adapters`. The
+/// firewall row reads it too, to tell a host-only switch's network from a real one.
 #[cfg(windows)]
-fn windows_adapters() -> Option<Vec<Adapter>> {
+pub(crate) fn windows_adapters() -> Option<Vec<Adapter>> {
     use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
     use windows::Win32::NetworkManagement::IpHelper::{
         GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
@@ -188,6 +194,7 @@ fn windows_adapters() -> Option<Vec<Adapter>> {
             ipv4,
             if_type: Some(a.IfType),
             has_gateway: Some(!a.FirstGatewayAddress.is_null()),
+            id: if a.AdapterName.is_null() { String::new() } else { unsafe { a.AdapterName.to_string() }.unwrap_or_default() },
         });
     }
     Some(adapters)
@@ -267,17 +274,25 @@ fn is_host_switch_named(adapter: &Adapter) -> bool {
     named_like(adapter, CONTAINS, &["vboxnet", "vmnet", "virbr", "veth", "br-", "bridge", "lxc"])
 }
 
+/// A switch that exists only inside this machine: a host-switch name and no default
+/// gateway. One that has a gateway is the real network card bridged through it: a Hyper-V
+/// external switch moves the PC's own address onto "vEthernet (External Switch)" (review
+/// r5, M4). Where the OS doesn't report gateways, the name alone decides. No phone reaches
+/// the desktop through such a switch, so the firewall row doesn't judge its network either
+/// (`firewall::counted_categories`, review r9 M1).
+pub(crate) fn is_host_only_switch(adapter: &Adapter) -> bool {
+    adapter.has_gateway != Some(true) && is_host_switch_named(adapter)
+}
+
 /// Whether a phone could reach this adapter's addresses from the LAN.
 ///
-/// A tunnel never is, by interface type or by name. A host-only switch has no default
-/// gateway, so one that has a gateway is the real network card bridged through it: a
-/// Hyper-V external switch moves the PC's own address onto "vEthernet (External Switch)"
-/// (review r5, M4). Where the OS doesn't report gateways, a host-switch name rules it out.
+/// A tunnel never is, by interface type or by name, and neither is a host-only switch
+/// (`is_host_only_switch`).
 fn is_lan_adapter(adapter: &Adapter) -> bool {
     if adapter.if_type.is_some_and(is_tunnel_type) || is_tunnel_named(adapter) {
         return false;
     }
-    adapter.has_gateway == Some(true) || !is_host_switch_named(adapter)
+    !is_host_only_switch(adapter)
 }
 
 /// Picks the LAN hint from `route_source` (`default_route_source`) and the machine's
@@ -1256,6 +1271,7 @@ mod tests {
                 ipv4: vec![a.parse().unwrap()],
                 if_type: None,
                 has_gateway: None,
+                id: String::new(),
             })
             .collect()
     }
@@ -1269,6 +1285,7 @@ mod tests {
             ipv4: vec![addr.parse().unwrap()],
             if_type: Some(if_type),
             has_gateway: Some(gateway),
+            id: String::new(),
         }
     }
 

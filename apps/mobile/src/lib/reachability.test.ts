@@ -1,8 +1,13 @@
 import {
   afterRouteCheck, createRecoveryEdge, createSharedWalk, DesktopUnreachableError,
-  isDesktopUnreachable, pairingKey, requestTimeoutMs, stillUnreachable, syncFailureText,
+  isConnectionFailure, isDesktopUnreachable, pairingKey, requestTimeoutMs, stillUnreachable,
+  syncFailureStatus, syncFailureText,
   UNREACHABLE_HOLD_MS, REQUEST_TIMEOUT_MS, PAGE_TIMEOUT_MS, ROUTE_CHECK_TIMEOUT_MS,
 } from './reachability';
+import { connectionFailureMessage } from './pairing-payload';
+import {
+  AnotherVaultError, ApiError, PairingChangedError, UnauthorizedError, WrongDesktopKeyError,
+} from './connection-errors';
 
 const pairing = { desktopEndpointId: 'desktop-key', vaultId: 'vault-a' };
 const key = pairingKey(pairing);
@@ -118,5 +123,64 @@ describe('v0_32 the stored status of a failed run', () => {
   it('v0_32 any other failure keeps its error name', () => {
     expect(syncFailureText(new TypeError('bad row'))).toBe('TypeError: bad row');
     expect(syncFailureText('plain')).toBe('plain');
+  });
+});
+
+// Device run r7d: with the wrong desktop key the sync sheet's Last error read
+// "Error: This doesn't look like your desktop. Re-pair to continue. (also: tags: Error: …;
+// collections: Error: …)". Each D11 failure is its sentence, once. Review r9 (L1): these
+// are the classes `api/client.ts` throws (`lib/connection-errors.ts`), not stand-ins.
+
+describe('v0_32 every D11 failure is its sentence alone', () => {
+  const failures: [string, () => Error][] = [
+    ['unreachable', () => new DesktopUnreachableError()],
+    ['unauthorized', () => new UnauthorizedError('this device is no longer paired with the desktop')],
+    ['another-vault', () => new AnotherVaultError()],
+    ['wrong-key', () => new WrongDesktopKeyError()],
+  ];
+
+  it.each(failures)('v0_32 %s reads as the bare sentence', (kind, make) => {
+    const sentence = connectionFailureMessage(kind as Parameters<typeof connectionFailureMessage>[0]);
+    expect(isConnectionFailure(make())).toBe(true);
+    expect(syncFailureText(make())).toBe(sentence);
+    expect(syncFailureStatus(make(), [])).toBe(sentence);
+    // The same failure caught by earlier steps is not repeated.
+    expect(syncFailureStatus(make(), [`tags: ${String(make())}`, `collections: ${String(make())}`])).toBe(sentence);
+  });
+
+  it('v0_32 the r7d wrong-key status is one sentence', () => {
+    const wrongKey = new WrongDesktopKeyError();
+    expect(syncFailureStatus(wrongKey, [`tags: ${String(wrongKey)}`, `collections: ${String(wrongKey)}`])).toBe(
+      "This doesn't look like your desktop. Re-pair to continue.",
+    );
+  });
+
+  it('v0_32 a different failure caught on the way still shows', () => {
+    const wrongKey = new WrongDesktopKeyError();
+    expect(syncFailureStatus(wrongKey, ['push a: TypeError: bad row', `tags: ${String(wrongKey)}`])).toBe(
+      "This doesn't look like your desktop. Re-pair to continue. (also: push a: TypeError: bad row)",
+    );
+    // Thrown by something else, every caught failure stays as it was.
+    expect(syncFailureStatus(new TypeError('bad row'), [`tags: ${String(wrongKey)}`])).toBe(
+      "TypeError: bad row (also: tags: Error: This doesn't look like your desktop. Re-pair to continue.)",
+    );
+  });
+
+  it('v0_32 the classes are known by class, whatever their message', () => {
+    const renamed = new WrongDesktopKeyError();
+    renamed.message = 'wrapped: ' + renamed.message;
+    expect(isConnectionFailure(renamed)).toBe(true);
+    const unauthorized = new UnauthorizedError(null);
+    expect(unauthorized).toBeInstanceOf(ApiError);
+    expect(unauthorized.status).toBe(401);
+  });
+
+  it('v0_32 other errors are not connection failures', () => {
+    expect(isConnectionFailure(new Error('API error 500'))).toBe(false);
+    expect(isConnectionFailure(new ApiError(500, null))).toBe(false);
+    // Review r9 (L2): a refusal of the previous pairing's token, after a re-pair.
+    expect(isConnectionFailure(new PairingChangedError())).toBe(false);
+    expect(isConnectionFailure(connectionFailureMessage('wrong-key'))).toBe(false);
+    expect(syncFailureStatus(new Error('API error 500'), [])).toBe('Error: API error 500');
   });
 });

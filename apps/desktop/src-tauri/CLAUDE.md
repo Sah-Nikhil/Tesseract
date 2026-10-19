@@ -263,6 +263,16 @@ success while doing nothing. The rules below are the ones that have already caus
   uninstall path is unverified.
 - **The firewall read** is `INetFwPolicy2` over COM in process (`firewall::read_listing`,
   about 15–70 ms, no child process), judged in pure Rust (`judge`, tested on a real listing).
+  The network types it must cover are those of the connected networks that have a profile
+  (Network List Manager), less any network whose every connection is on a host-only switch
+  (`firewall::counted_categories`: adapters matched by GUID to `server::windows_adapters`,
+  judged by `server::is_host_only_switch`, the QR hint's rule; review r9). Hyper-V's Default
+  Switch, VMnet and VirtualBox Host-Only get a Public profile of their own. Whatever can't be
+  looked up counts and is logged once (`[tesseract] firewall: …`). `CurrentProfileTypes` is
+  used only when the list can't be read (logged), because it also counts WSL's profile-less
+  adapter as Public (device run r7d). Tunnels still count: a Public Tailscale profile does
+  block direct tailnet UDP. A Public Wi-Fi beside a Private Ethernet still reads
+  `publicNetwork`. `v0_32_firewall_nlm_live` (ignored, run by hand) reads the real networks.
   It reads each network type's switches: firewall off or default-allow counts as covered;
   block-all, or Group Policy's per-profile `AllowLocalPolicyMerge = 0`
   (`HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\<Profile>`; unset counts as merged,

@@ -107,10 +107,15 @@ fn forget_gone(remembered: &mut BTreeSet<ListedRule>, listing: &Listing) {
 /// a number or a path, never a label, so a localized Windows reads exactly like an English
 /// one (the `netsh` labels this once parsed are translated).
 pub(crate) struct Listing {
-    /// `CurrentProfileTypes`: a bit set of the active networks' types (Domain 1, Private
-    /// 2, Public 4). `netsh advfirewall show currentprofile` can't give this: it prints
-    /// only one profile.
+    /// The network types `judge` must cover, as a bit set (Domain 1, Private 2, Public 4):
+    /// those of the connected networks Windows has a profile for (`active_profiles`), or
+    /// `CurrentProfileTypes` when that list can't be read. `netsh advfirewall show
+    /// currentprofile` can't give this: it prints only one profile.
     pub active: u32,
+    /// `INetFwPolicy2::CurrentProfileTypes` as Windows gave it. Only the live test
+    /// `v0_32_firewall_nlm_live` reads it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub current_profile_types: u32,
     pub domain: ProfileSwitches,
     pub private: ProfileSwitches,
     pub public: ProfileSwitches,
@@ -209,41 +214,53 @@ impl ListedRule {
     }
 }
 
-/// `read_listing`'s COM calls. `CoInitializeEx` runs on the calling thread (a
-/// `spawn_blocking` worker); the guard undoes it on every return.
+/// A COM apartment on the calling thread for as long as the guard lives (`enter_com`).
+/// Declare it before the COM interfaces it serves, so they drop first.
 #[cfg(windows)]
-fn read_listing() -> Result<Listing, String> {
-    use windows::core::Interface as _;
-    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-    use windows::Win32::NetworkManagement::WindowsFirewall::{
-        INetFwPolicy2, INetFwRule, NetFwPolicy2, NET_FW_ACTION_ALLOW, NET_FW_PROFILE2_DOMAIN,
-        NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_PROFILE_TYPE2, NET_FW_RULE_DIR_IN,
-    };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-    };
-    use windows::Win32::System::Ole::{IEnumVARIANT, SafeArrayGetLBound, SafeArrayGetUBound};
-    use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_ARRAY, VT_DISPATCH};
+struct Com(bool);
 
-    struct Com(bool);
-    impl Drop for Com {
-        fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
-            }
+#[cfg(windows)]
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
         }
     }
+}
+
+/// Joins the calling thread (a `spawn_blocking` worker) to COM's multithreaded apartment.
+#[cfg(windows)]
+fn enter_com() -> Result<Com, String> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
     // S_OK and S_FALSE (this thread already joined the MTA) each need a CoUninitialize.
     // RPC_E_CHANGED_MODE means the thread already has a single-threaded apartment, which
     // the firewall object works in too; that one isn't ours to close.
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let _com = if hr.is_ok() {
-        Com(true)
+    if hr.is_ok() {
+        Ok(Com(true))
     } else if hr == RPC_E_CHANGED_MODE {
-        Com(false)
+        Ok(Com(false))
     } else {
-        return Err(format!("start COM: {}", windows::core::Error::from(hr)));
+        Err(format!("start COM: {}", windows::core::Error::from(hr)))
+    }
+}
+
+/// `read_listing`'s COM calls, inside `enter_com`'s apartment; the guard undoes it on
+/// every return.
+#[cfg(windows)]
+fn read_listing() -> Result<Listing, String> {
+    use windows::core::Interface as _;
+    use windows::Win32::NetworkManagement::WindowsFirewall::{
+        INetFwPolicy2, INetFwRule, NetFwPolicy2, NET_FW_ACTION_ALLOW, NET_FW_PROFILE2_DOMAIN,
+        NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_PROFILE_TYPE2, NET_FW_RULE_DIR_IN,
     };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::System::Ole::{IEnumVARIANT, SafeArrayGetLBound, SafeArrayGetUBound};
+    use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_ARRAY, VT_DISPATCH};
+
+    let _com = enter_com()?;
 
     let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
         .map_err(|e| format!("open the firewall policy: {e}"))?;
@@ -258,7 +275,12 @@ fn read_listing() -> Result<Listing, String> {
         }
     };
     let read = |e: windows::core::Error| format!("read the firewall settings: {e}");
-    let active = unsafe { policy.CurrentProfileTypes() }.map_err(read)? as u32;
+    let current_profile_types = unsafe { policy.CurrentProfileTypes() }.map_err(read)? as u32;
+    let categories = network_categories();
+    if let Err(e) = &categories {
+        log_once(&format!("{e}; judging CurrentProfileTypes ({current_profile_types}) instead"));
+    }
+    let active = active_profiles(categories, current_profile_types);
     let domain = switches(NET_FW_PROFILE2_DOMAIN, "DomainProfile").map_err(read)?;
     let private = switches(NET_FW_PROFILE2_PRIVATE, "PrivateProfile").map_err(read)?;
     let public = switches(NET_FW_PROFILE2_PUBLIC, "PublicProfile").map_err(read)?;
@@ -346,7 +368,176 @@ fn read_listing() -> Result<Listing, String> {
             break;
         }
     }
-    Ok(Listing { active, domain, private, public, rules, listed })
+    Ok(Listing { active, current_profile_types, domain, private, public, rules, listed })
+}
+
+/// The categories `active_profiles` judges: the connected networks' (`connected_networks`)
+/// less those on a host-only switch (`counted_categories`, over `server::windows_adapters`).
+/// Each note `counted_categories` makes goes to the log once.
+#[cfg(windows)]
+fn network_categories() -> Result<Vec<i32>, String> {
+    let networks = connected_networks()?;
+    let adapters = super::windows_adapters();
+    let (categories, notes) = counted_categories(&networks, adapters.as_deref());
+    for note in notes {
+        log_once(&note);
+    }
+    Ok(categories)
+}
+
+/// Every network Windows lists as connected (Network List Manager), with its category and
+/// its connections' adapters, for `counted_categories`. Runs inside `read_listing`'s COM
+/// apartment; no admin rights, no child process. These are the networks Settings →
+/// Network & internet shows with a "Network profile type", the same list
+/// `Get-NetConnectionProfile` prints. A network whose connections can't be listed is kept,
+/// with the reason, so `counted_categories` counts it.
+#[cfg(windows)]
+fn connected_networks() -> Result<Vec<ConnectedNetwork>, String> {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetwork, INetworkConnection, INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+    let read = |e: windows::core::Error| format!("the Network List Manager couldn't list the connected networks: {e}");
+    let manager: INetworkListManager =
+        unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.map_err(read)?;
+    let networks = unsafe { manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) }.map_err(read)?;
+    // One network's adapters (`INetworkConnection::GetAdapterId`), in the same batches.
+    let adapter_ids = |network: &INetwork| -> windows::core::Result<Vec<String>> {
+        let connections = unsafe { network.GetNetworkConnections() }?;
+        let mut ids = Vec::new();
+        loop {
+            let mut batch: [Option<INetworkConnection>; 16] = Default::default();
+            let mut fetched = 0_u32;
+            unsafe { connections.Next(&mut batch, Some(&mut fetched)) }?;
+            for connection in batch.iter().take(fetched as usize).flatten() {
+                ids.push(format!("{:?}", unsafe { connection.GetAdapterId() }?));
+            }
+            if (fetched as usize) < batch.len() {
+                return Ok(ids);
+            }
+        }
+    };
+    let mut listed = Vec::new();
+    loop {
+        let mut batch: [Option<INetwork>; 16] = Default::default();
+        let mut fetched = 0_u32;
+        // S_FALSE (fewer than asked for: the end) is a success too.
+        unsafe { networks.Next(&mut batch, Some(&mut fetched)) }.map_err(read)?;
+        for network in batch.iter().take(fetched as usize).flatten() {
+            listed.push(ConnectedNetwork {
+                category: unsafe { network.GetCategory() }.map_err(read)?.0,
+                adapter_ids: adapter_ids(network).map_err(|e| e.to_string()),
+            });
+        }
+        if (fetched as usize) < batch.len() {
+            break;
+        }
+    }
+    Ok(listed)
+}
+
+/// One connected network, as `connected_networks` reads it.
+#[derive(Debug)]
+pub(crate) struct ConnectedNetwork {
+    /// `INetwork::GetCategory`: Public 0, Private 1, DomainAuthenticated 2.
+    pub category: i32,
+    /// The adapter GUID of each of the network's connections, or why they couldn't be
+    /// listed.
+    pub adapter_ids: Result<Vec<String>, String>,
+}
+
+/// The categories of the networks a phone could reach the desktop on: every connected
+/// network's, except one whose every connection is on a host-only switch
+/// (`server::is_host_only_switch`, the rule that keeps such a switch out of the QR's LAN
+/// hint), its adapters matched by GUID in `adapters` (`server::windows_adapters`). Also
+/// returns what couldn't be looked up, for the log.
+///
+/// Review r9 (M1): Windows gives Hyper-V's `vEthernet (Default Switch)` (Docker Desktop,
+/// WSL), VMware's `VMnet1`/`VMnet8` and VirtualBox's Host-Only adapter a profile of their
+/// own, "Unidentified network", Public. Counted, a dev PC whose real networks were all
+/// Private read `publicNetwork` after Allow and was told to make a network Private that
+/// already was.
+///
+/// Whatever can't be looked up counts, as it did before this check: a network whose
+/// connections can't be listed or that lists none, one with an adapter missing from
+/// `adapters`, and every network when `adapters` couldn't be read. A Public Wi-Fi beside a
+/// Private Ethernet still counts both.
+pub(crate) fn counted_categories(
+    networks: &[ConnectedNetwork],
+    adapters: Option<&[super::Adapter]>,
+) -> (Vec<i32>, Vec<String>) {
+    let mut notes = Vec::new();
+    let Some(adapters) = adapters else {
+        if !networks.is_empty() {
+            notes.push("the adapter list couldn't be read; every connected network counts".to_owned());
+        }
+        return (networks.iter().map(|n| n.category).collect(), notes);
+    };
+    // Windows writes `AdapterName` as "{guid}"; the GUID's own text has no braces.
+    let bare = |id: &str| id.trim().trim_start_matches('{').trim_end_matches('}').to_ascii_lowercase();
+    let mut host_only = |network: &ConnectedNetwork| match &network.adapter_ids {
+        Ok(ids) => {
+            !ids.is_empty()
+                && ids.iter().all(|id| match adapters.iter().find(|a| !a.id.is_empty() && bare(&a.id) == bare(id)) {
+                    Some(adapter) => super::is_host_only_switch(adapter),
+                    None => {
+                        notes.push(format!("adapter {id} isn't in the adapter list; its network counts"));
+                        false
+                    }
+                })
+        }
+        Err(e) => {
+            notes.push(format!("a network's connections couldn't be listed ({e}); it counts"));
+            false
+        }
+    };
+    let categories = networks.iter().filter(|n| !host_only(n)).map(|n| n.category).collect();
+    (categories, notes)
+}
+
+/// Writes `note` to the desktop's log (stderr, like the server's other lines) the first
+/// time it comes up in this run: the row is read every time it is shown, and the same
+/// failure would fill the log.
+fn log_once(note: &str) {
+    static LOGGED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if logged.len() < 64 && logged.insert(note.to_owned()) {
+        eprintln!("[tesseract] firewall: {note}");
+    }
+}
+
+/// The network types `judge` must cover: one bit per network `network_categories` counts,
+/// or `current_profile_types` when that list couldn't be read.
+///
+/// `CurrentProfileTypes` alone isn't enough (device run r7d, D13): it also counts an
+/// adapter with no connection profile, which Windows puts under Public. WSL's
+/// `vEthernet (WSL (Hyper-V firewall))` is one. On a PC whose Ethernet, Wi-Fi and
+/// Tailscale were all Private it read Private and Public, so after Allow the row said
+/// `publicNetwork` and asked the user to make "this network" Private, which it already
+/// was. No phone reaches the desktop through such an adapter.
+///
+/// Every other connected network with a profile still counts (all but a host-only
+/// switch's, `counted_categories`), so a Public Wi-Fi next to a Private Ethernet still
+/// reads `publicNetwork` when the rule covers only Private. The row
+/// can't know which network a phone will arrive on (it may be on the café Wi-Fi while the
+/// desktop's Ethernet is the home LAN), and the hint stays calm: phones still sync through
+/// the relay.
+///
+/// No connected network at all gives 0, which `evaluate` answers as the rule's own
+/// question (is it there for private networks?). A category Windows adds later counts as
+/// Public, the type Windows itself gives a network it knows nothing about.
+pub(crate) fn active_profiles(categories: Result<Vec<i32>, String>, current_profile_types: u32) -> u32 {
+    match categories {
+        Ok(categories) => categories.iter().fold(0, |bits, category| {
+            bits | match *category {
+                NLM_CATEGORY_PRIVATE => PROFILE_PRIVATE,
+                NLM_CATEGORY_DOMAIN => PROFILE_DOMAIN,
+                _ => PROFILE_PUBLIC,
+            }
+        }),
+        Err(_) => current_profile_types,
+    }
 }
 
 /// `judge`'s `canon` on a real machine: where the file really is (8.3 short names and
@@ -572,6 +763,9 @@ pub const NO_ANSWER: &str = "Windows Firewall didn't answer in time";
 const PROFILE_DOMAIN: u32 = 1;
 const PROFILE_PRIVATE: u32 = 2;
 const PROFILE_PUBLIC: u32 = 4;
+/// `NLM_NETWORK_CATEGORY` values (`connected_categories`); Public is 0.
+const NLM_CATEGORY_PRIVATE: i32 = 1;
+const NLM_CATEGORY_DOMAIN: i32 = 2;
 const PROTOCOL_UDP: u32 = 17;
 const PROTOCOL_ANY: u32 = 256;
 
@@ -833,6 +1027,7 @@ mod tests {
     fn listing(text: &str) -> Listing {
         let mut l = Listing {
             active: 0,
+            current_profile_types: 0,
             domain: DEFAULTS,
             private: DEFAULTS,
             public: DEFAULTS,
@@ -845,7 +1040,10 @@ mod tests {
             let f: Vec<&str> = line.split('\t').collect();
             match f[0] {
                 "" => {}
-                "profiles" => l.active = f[1].parse().unwrap(),
+                "profiles" => {
+                    l.active = f[1].parse().unwrap();
+                    l.current_profile_types = l.active;
+                }
                 "switches" => {
                     let s = profile(&mut l, f[1]);
                     s.firewall_enabled = bit(f[2]);
@@ -945,6 +1143,139 @@ mod tests {
         // With no network at all, the rule's own question stands.
         assert_eq!(state(&format!("profiles\t0\n{ours}"), INSTALLED_EXE), RuleState::Allowed);
         assert_eq!(state("profiles\t0\n", INSTALLED_EXE), RuleState::Missing);
+    }
+
+    /// Device run r7d (D13): WSL's `vEthernet (WSL (Hyper-V firewall))` has no connection
+    /// profile, so `CurrentProfileTypes` read Private and Public (6) on a PC whose Ethernet,
+    /// Wi-Fi and Tailscale were all Private. With Windows' prompt rules off, Allow added the
+    /// D13 rule and the row still said `publicNetwork`: "set this network to Private".
+    #[test]
+    fn v0_32_firewall_judges_only_networks_with_a_profile() {
+        let rules = format!(
+            "{}{}",
+            rule(0, 1, PROTOCOL_UDP, 6, "*", "TesseractTest"),
+            rule(1, 1, PROTOCOL_UDP, 2, "*", RULE_NAME)
+        );
+        let judged = |categories: Result<Vec<i32>, String>, current: u32| {
+            let active = active_profiles(categories, current);
+            state(&format!("profiles\t{active}\n{rules}"), INSTALLED_EXE)
+        };
+        let failed = || Err("Network List Manager failed".to_owned());
+        // Three Private networks; the WSL adapter puts Public into CurrentProfileTypes.
+        assert_eq!(judged(Ok(vec![1, 1, 1]), 6), RuleState::Allowed);
+        // A real Public Wi-Fi beside a Private Ethernet still gets the hint.
+        assert_eq!(judged(Ok(vec![1, 0]), 6), RuleState::PublicNetwork);
+        assert_eq!(judged(Ok(vec![0]), 4), RuleState::PublicNetwork);
+        // The list couldn't be read: CurrentProfileTypes decides, as before.
+        assert_eq!(judged(failed(), 6), RuleState::PublicNetwork);
+        assert_eq!(judged(failed(), 2), RuleState::Allowed);
+        // A domain network only stays `otherNetwork`, whatever else Windows counts.
+        assert_eq!(judged(Ok(vec![2]), 6), RuleState::OtherNetwork);
+        // No connected network: the rule's own question.
+        assert_eq!(judged(Ok(vec![]), 6), RuleState::Allowed);
+        // A category Windows adds later counts as Public.
+        assert_eq!(judged(Ok(vec![1, 7]), 2), RuleState::PublicNetwork);
+
+        assert_eq!(active_profiles(Ok(vec![0, 1, 2]), 0), PROFILE_PUBLIC | PROFILE_PRIVATE | PROFILE_DOMAIN);
+        assert_eq!(active_profiles(Ok(vec![1, 1]), 7), PROFILE_PRIVATE);
+        assert_eq!(active_profiles(failed(), 5), 5);
+    }
+
+    /// An adapter as `server::windows_adapters` lists it, for `counted_categories`.
+    fn adapter(name: &str, id: &str, gateway: bool) -> crate::server::Adapter {
+        crate::server::Adapter {
+            name: name.into(),
+            description: String::new(),
+            ipv4: Vec::new(),
+            if_type: Some(6),
+            has_gateway: Some(gateway),
+            id: id.into(),
+        }
+    }
+
+    /// A connected network on these adapters, as `connected_networks` lists it (the
+    /// Network List Manager's GUIDs have no braces).
+    fn network(category: i32, ids: &[&str]) -> ConnectedNetwork {
+        ConnectedNetwork { category, adapter_ids: Ok(ids.iter().map(|id| id.to_string()).collect()) }
+    }
+
+    const ETHERNET: &str = "1F0C3A52-6B1D-4E8A-9C41-0D2B7E5F6A10";
+    const WIFI: &str = "2A7D9E14-3C5B-4F60-8B12-6E9F0A1C2D30";
+    const DEFAULT_SWITCH: &str = "3B8E0F25-4D6C-4071-9C23-7F0A1B2D3E40";
+    const VMNET8: &str = "4C9F1036-5E7D-4182-AD34-801B2C3E4F50";
+    const HOST_ONLY: &str = "5DA02147-6F8E-4293-BE45-912C3D4F5A60";
+    const EXTERNAL: &str = "6EB13258-7A9F-43A4-8F56-A23D4E5F6B70";
+
+    /// This sort of dev PC's adapters: `AdapterName` in braces, in Windows' own upper case.
+    fn dev_pc() -> Vec<crate::server::Adapter> {
+        let braced = |id: &str| format!("{{{id}}}");
+        vec![
+            adapter("Ethernet", &braced(ETHERNET), true),
+            adapter("Wi-Fi", &braced(WIFI), true),
+            adapter("vEthernet (Default Switch)", &braced(DEFAULT_SWITCH), false),
+            adapter("VMware Network Adapter VMnet8", &braced(VMNET8), false),
+            adapter("VirtualBox Host-Only Network", &braced(HOST_ONLY), false),
+            adapter("vEthernet (External Switch)", &braced(EXTERNAL), true),
+        ]
+    }
+
+    /// Review r9 (M1): Hyper-V's Default Switch (Docker Desktop, WSL), VMware's VMnet8 and
+    /// VirtualBox's Host-Only adapter each get a Public "Unidentified network" profile. On a
+    /// dev PC whose real networks were all Private, the row read `publicNetwork` after Allow.
+    /// A network on such a switch no longer counts, by the QR's LAN-hint rule (a host-switch
+    /// name and no gateway); a real Public network, and anything that can't be looked up,
+    /// still does.
+    #[test]
+    fn v0_32_firewall_skips_networks_on_host_only_switches() {
+        let rules = format!(
+            "{}{}",
+            rule(0, 1, PROTOCOL_UDP, 6, "*", "TesseractTest"),
+            rule(1, 1, PROTOCOL_UDP, 2, "*", RULE_NAME)
+        );
+        let adapters = dev_pc();
+        let judged = |networks: &[ConnectedNetwork], adapters: Option<&[crate::server::Adapter]>| {
+            let (categories, _) = counted_categories(networks, adapters);
+            let active = active_profiles(Ok(categories), 6);
+            state(&format!("profiles\t{active}\n{rules}"), INSTALLED_EXE)
+        };
+        let counted = |networks: &[ConnectedNetwork]| counted_categories(networks, Some(&adapters));
+
+        // Private Ethernet, plus the three host-only switches' Public networks.
+        let dev = [
+            network(1, &[ETHERNET]),
+            network(0, &[DEFAULT_SWITCH]),
+            network(0, &[VMNET8]),
+            network(0, &[HOST_ONLY]),
+        ];
+        assert_eq!(counted(&dev), (vec![1], vec![]));
+        assert_eq!(judged(&dev, Some(&adapters)), RuleState::Allowed);
+        // A real Public Wi-Fi beside the Private Ethernet still gets the hint.
+        let cafe = [network(1, &[ETHERNET]), network(0, &[WIFI]), network(0, &[DEFAULT_SWITCH])];
+        assert_eq!(counted(&cafe).0, vec![1, 0]);
+        assert_eq!(judged(&cafe, Some(&adapters)), RuleState::PublicNetwork);
+        // A Hyper-V external switch carries the PC's own LAN (it has the gateway): it counts.
+        assert_eq!(counted(&[network(0, &[EXTERNAL])]).0, vec![0]);
+        // A network counts when any of its connections is on a real adapter.
+        assert_eq!(counted(&[network(0, &[DEFAULT_SWITCH, WIFI])]).0, vec![0]);
+        // GUIDs match whatever their case or braces.
+        assert_eq!(counted(&[network(0, &[&DEFAULT_SWITCH.to_lowercase()])]).0, Vec::<i32>::new());
+
+        // Nothing to look up by: the network counts, and the reason is logged.
+        let (cats, notes) = counted(&[network(1, &[ETHERNET]), network(0, &["7FC24369-8BA0-44B5-9067-B34E5F6A7C80"])]);
+        assert_eq!(cats, vec![1, 0]);
+        assert_eq!(notes, vec!["adapter 7FC24369-8BA0-44B5-9067-B34E5F6A7C80 isn't in the adapter list; its network counts"]);
+        let unlisted = ConnectedNetwork { category: 0, adapter_ids: Err("0x80070005".into()) };
+        let (cats, notes) = counted(&[unlisted]);
+        assert_eq!(cats, vec![0]);
+        assert_eq!(notes, vec!["a network's connections couldn't be listed (0x80070005); it counts"]);
+        assert_eq!(counted(&[network(0, &[])]), (vec![0], vec![]));
+        let (cats, notes) = counted_categories(&dev, None);
+        assert_eq!(cats, vec![1, 0, 0, 0]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(judged(&dev, None), RuleState::PublicNetwork);
+        // An adapter Windows gave no GUID matches nothing, not every empty id.
+        let nameless = [adapter("vEthernet (Default Switch)", "", false)];
+        assert_eq!(counted_categories(&[network(0, &[""])], Some(&nameless)).0, vec![0]);
     }
 
     /// Review r5 (M1): a work laptop on its domain network only. Judged as Private, it was
@@ -1489,6 +1820,46 @@ mod tests {
         } else if dhcp.is_none() {
             eprintln!("no DHCP-In rule here (Windows' built-in rules removed?); CI checks it");
         }
+    }
+
+    /// Review r9 (N2, M1): the Network List Manager read against this PC's real networks,
+    /// with each network's adapters looked up in `server::windows_adapters`. Read-only, no
+    /// admin rights. Ignored because what it checks depends on the PC: run it by hand
+    /// (`bun run test:rust -- v0_32_firewall_nlm_live -- --ignored --nocapture`) on a PC
+    /// with WSL, Docker or a VM switch, and read the lines it prints.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads this PC's networks; run by hand"]
+    fn v0_32_firewall_nlm_live() {
+        let com = enter_com().expect("start COM");
+        let networks = connected_networks().expect("list the connected networks");
+        drop(com);
+        let adapters = crate::server::windows_adapters().expect("GetAdaptersAddresses");
+        for a in &adapters {
+            println!(
+                "adapter {} {:?} gateway={:?} hostOnly={}",
+                a.id,
+                a.name,
+                a.has_gateway,
+                crate::server::is_host_only_switch(a)
+            );
+        }
+        for n in &networks {
+            println!("network category={} adapters={:?}", n.category, n.adapter_ids);
+            let ids = n.adapter_ids.as_ref().expect("list a network's connections");
+            assert!(!ids.is_empty(), "a connected network with no connection");
+            for id in ids {
+                assert_eq!(id.len(), 36, "not a GUID's text: {id}");
+            }
+        }
+        let (counted, notes) = counted_categories(&networks, Some(&adapters));
+        println!("counted={counted:?} notes={notes:?}");
+        assert!(notes.is_empty(), "every connected network's adapter is in the adapter list: {notes:?}");
+
+        let listing = read_listing().expect("read the firewall through INetFwPolicy2");
+        println!("CurrentProfileTypes={} active={}", listing.current_profile_types, listing.active);
+        assert!(listing.current_profile_types <= 7);
+        assert_eq!(listing.active, active_profiles(Ok(counted), listing.current_profile_types));
     }
 
     /// The uninstaller removes exactly what Allow adds: its hook elevates `netsh.exe` with

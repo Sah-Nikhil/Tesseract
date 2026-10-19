@@ -141,6 +141,11 @@ tower = { version = "0.5", features = ["util"] }
 # folder `GetSystemDirectoryW` reports, not from `%SystemRoot%`, which whatever launched
 # the desktop can set. That needs SystemInformation.
 #
+# v0.32 (device run r7d, D13): the firewall row judges only the network types of the
+# connected networks that have a connection profile, read from the Network List Manager
+# (`INetworkListManager::GetNetworks`), because `CurrentProfileTypes` also counts WSL's
+# profile-less Hyper-V adapter as Public. That needs Networking_NetworkListManager.
+#
 # Pinned to the same major Tauri already depends on (0.61 is in Cargo.lock via
 # tauri's own tree) so the two share one compiled copy rather than each building
 # their own.
@@ -149,6 +154,7 @@ windows = { version = "0.61", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_NetworkListManager",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Cryptography",

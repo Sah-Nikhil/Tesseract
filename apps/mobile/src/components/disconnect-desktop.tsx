@@ -18,6 +18,7 @@ import { disconnectWarning, workInProgress, type PhoneWork } from '@/lib/disconn
 import { clearPairing, loadPairing } from '@/lib/pairing-store';
 import {
   disconnectFailureMessage,
+  disconnectFailureTitle,
   disconnectOutcome,
   type DisconnectOutcome,
 } from '@/lib/pairing-route';
@@ -216,7 +217,7 @@ export function DesktopSection() {
 function sheetTitle(step: Step): string {
   switch (step.kind) {
     case 'failed':
-      return step.outcome === 'outdated' ? 'Your desktop can’t be told' : 'Couldn’t reach your desktop';
+      return disconnectFailureTitle(step.outcome);
     case 'syncing':
     case 'working':
       return 'Disconnecting';

@@ -55,6 +55,13 @@ import {
   type UnreachableMark,
 } from '@/lib/reachability';
 import {
+  AnotherVaultError,
+  ApiError,
+  PairingChangedError,
+  UnauthorizedError,
+  WrongDesktopKeyError,
+} from '@/lib/connection-errors';
+import {
   classifyProbe,
   connectionFailureMessage,
   isTerminalAuthFailure,
@@ -69,31 +76,12 @@ import { followVaultIdChange } from '@/db/vault-switch';
 import { ensureIrohStarted, irohDownload, irohFetch, irohUpload } from './iroh-fetch';
 import { msSince, syncTrace } from './sync-trace';
 
-export class ApiError extends Error {
-  constructor(public status: number, public body: unknown) {
-    super(`API error ${status}`);
-  }
-}
+export { AnotherVaultError, ApiError, PairingChangedError, UnauthorizedError, WrongDesktopKeyError };
 
 /** D8: a stale `PATCH` comes back 409 with the current row — callers branch on this. */
 export class ConflictError extends ApiError {
   constructor(public current: TesseractObject) {
     super(409, current);
-  }
-}
-
-/**
- * v0.21 D13 (ADR-0032): this device's token is no longer live — revoked on the
- * desktop, or minted before v0.21 and dropped by the upgrade.
- *
- * Distinct from a plain `ApiError` because it is the one API failure that is not
- * transient and cannot be retried into working: the fix is to pair again. `request`
- * clears the stored pairing when it sees one, which routes the app to `/pairing`.
- */
-export class UnauthorizedError extends ApiError {
-  constructor(body: unknown) {
-    super(401, body);
-    this.message = connectionFailureMessage('unauthorized');
   }
 }
 
@@ -109,14 +97,6 @@ function send(base: string, path: string, init: RequestInit): Promise<Response> 
   return irohFetch(irohPeerFor(base), path, init);
 }
 
-export class WrongDesktopKeyError extends Error {
-  constructor() { super(connectionFailureMessage('wrong-key')); }
-}
-
-export class AnotherVaultError extends Error {
-  constructor() { super(connectionFailureMessage('another-vault')); }
-}
-
 function transportError(error: unknown): Error | null {
   const code = irohErrorCode(error);
   if (code === IROH_ERRORS.wrongKey) return new WrongDesktopKeyError();
@@ -130,17 +110,6 @@ function transportError(error: unknown): Error | null {
  * share task could still finish inside its own deadline.
  */
 const IROH_PROBE_TIMEOUT_MS = 10_000;
-
-/**
- * v0.32 Stage A: the stored credential changed (Disconnect and a new pairing) while a
- * probe or walk for the previous one was out. Whatever that answer says describes a
- * pairing that is gone, so it is dropped instead of being applied to the new one.
- */
-class PairingChangedError extends Error {
-  constructor() {
-    super('the pairing changed while the desktop was being found');
-  }
-}
 
 /** Throws `PairingChangedError` once the credential `generation` names is no longer stored. */
 function assertGeneration(generation: number): void {
@@ -517,17 +486,19 @@ export async function checkCachedRoute(): Promise<void> {
  *
  * v0.32 Stage A: `generation` is the credential the refused request carried. A refusal
  * of a previous pairing's token (a request still in flight across a Disconnect and a
- * new pair) says nothing about the pairing stored now, and must not clear it.
+ * new pair) says nothing about the pairing stored now, and must not clear it. Nor may it
+ * throw D11's "no longer paired" (review r9, L2): a sync run ends at that sentence and
+ * stores it as Last error, on a phone that has just paired. It throws
+ * `PairingChangedError`, which a run's step catches and goes on from.
  */
 function unpaired(
   generation: number,
   reason: UnpairReason = 'revoked',
   error: Error = new UnauthorizedError('this device is no longer paired with the desktop'),
 ): never {
-  if (generation === getPairingIdentityRevision()) {
-    cached = null;
-    void clearPairing(reason);
-  }
+  if (generation !== getPairingIdentityRevision()) throw new PairingChangedError();
+  cached = null;
+  void clearPairing(reason);
   throw error;
 }
 

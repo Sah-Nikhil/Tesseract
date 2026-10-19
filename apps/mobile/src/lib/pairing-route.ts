@@ -103,6 +103,16 @@ export function disconnectOutcome(answer: { status: number } | null): Disconnect
 }
 
 /**
+ * The Disconnect sheet's title when the desktop could not be told. Only `unreachable`
+ * says it couldn't reach the desktop: with the wrong desktop key or another Vault the
+ * desktop did answer, and that title over the wrong-key sentence read as two different
+ * failures (device run r7d). Those, like an old desktop, get the plain fact instead.
+ */
+export function disconnectFailureTitle(outcome: Exclude<DisconnectOutcome, 'done'>): string {
+  return outcome === 'unreachable' ? 'Couldn’t reach your desktop' : 'Your desktop can’t be told';
+}
+
+/**
  * The sentence shown when the desktop could not be told (D3). It has to name the one
  * consequence that bites: the desktop still lists this phone, and it still counts
  * toward the device limit, so pairing again may be refused until it is removed there.

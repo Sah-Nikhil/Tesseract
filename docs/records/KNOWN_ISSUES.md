@@ -2886,3 +2886,16 @@ reads every inbound program rule and the active network types through `HNetCfg.F
 program; a block rule wins, as in Windows. A Public network with no rule now gets a hint to set
 the Wi-Fi to Private, and every state except Allowed is a calm hint, since sync still works
 through the relay. Not yet checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B: virtual switches made the firewall row say Public (fixed)
+
+Device run r7d: on a PC with WSL, Windows' `CurrentProfileTypes` reports Public as well as
+Private, because WSL's `vEthernet (WSL (Hyper-V firewall))` is up with no connection profile.
+After Allow the row gave the "set this network to Private" hint although every real network
+was already Private. Fixed on the branch: the row reads the connected networks from Network
+List Manager instead. Review r9 then found the same symptom for virtual switches that do get a
+profile: Hyper-V's Default Switch, VMware VMnet1/8 and VirtualBox Host-Only show up as a Public
+"Unidentified network". Their networks are now skipped by adapter GUID, with the same rule the
+QR's LAN hint uses. Still counted: a corporate VPN or other tunnel with a Public profile (by
+design, since Tailscale is a phone path), and any network whose adapter can't be looked up
+(logged once). Not yet checked on a rebuilt test desktop.

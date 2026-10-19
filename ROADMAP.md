@@ -6233,11 +6233,20 @@ n0's relay.
       for Public, work-domain and blocked networks; the phone shows D11's not-paired sentence
       and no "Error: " prefix. Reviewed four times (Opus r5, r6; Sol r7, r8). Not yet checked on a rebuilt test
       desktop or APK.
+- [x] **Device-run fixes, second pass (2026-10-19, run r7d):** the Direct connections row reads
+      which networks are connected from Windows' Network List Manager, so WSL's adapter no
+      longer makes it say Public; every D11 failure (not only unreachable) ends a sync run and
+      shows its sentence once; the Disconnect sheet's title no longer says "Couldn’t reach"
+      over the wrong-key sentence. Review r9 (Opus) then: host-only virtual switches (Hyper-V
+      Default Switch, VMnet, VirtualBox) are skipped too, an NLM failure is logged, the phone
+      knows the four failures by class (`lib/connection-errors.ts`), and a stale token's 401
+      after a re-pair no longer reads "no longer paired". Not yet checked on a rebuilt test
+      desktop or APK.
 - [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
       Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
       a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
 - [ ] **Check the installer rule on a release candidate** and the Keychain path on a Mac.
 
-Suite: 706 cargo (1 ignored: a bench), 422 bun, 607 jest; all passing (2026-10-19, after review round r8). Typecheck and lint pass
+Suite: 708 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 422 bun, 617 jest; all passing (2026-10-19, after review round r9). Typecheck and lint pass
 (the 13 existing mobile warnings). The device run (2026-10-19) checked the build before the device-run fixes;
 the fixes themselves are not yet checked on the test desktop or the phone.

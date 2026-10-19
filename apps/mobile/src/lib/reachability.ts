@@ -1,3 +1,4 @@
+import { AnotherVaultError, UnauthorizedError, WrongDesktopKeyError } from './connection-errors';
 import { connectionFailureMessage, type ProbeResult } from './pairing-payload';
 
 // Reachability belief and shared dial for the pinned desktop key.
@@ -39,14 +40,51 @@ export function isDesktopUnreachable(e: unknown): e is DesktopUnreachableError {
   return e instanceof DesktopUnreachableError;
 }
 
+/** D11's four sentences, one per way the paired desktop can't be used. */
+const CONNECTION_FAILURE_SENTENCES: readonly string[] = (
+  ['unreachable', 'unauthorized', 'another-vault', 'wrong-key'] as const
+).map(connectionFailureMessage);
+
 /**
- * What a failed run stores as its status (the sync sheet's Last error). An unreachable
- * desktop is D11's sentence alone, without `String(e)`'s "Error: " in front (Stage B
- * device run, finding 3); anything else keeps its error's name, the only clue the phone
- * has to what threw.
+ * One of D11's four connection failures: no desktop answered, it no longer knows this
+ * Device, it is on another Vault, or the peer isn't the paired desktop. Known by class
+ * (`lib/connection-errors.ts`, review r9 L1), or, for one rethrown as a plain `Error`, by
+ * the sentence it carries. Every later request in a run fails the same way, so a run ends
+ * at the first one.
+ */
+export function isConnectionFailure(e: unknown): e is Error {
+  return (
+    isDesktopUnreachable(e) ||
+    e instanceof UnauthorizedError ||
+    e instanceof AnotherVaultError ||
+    e instanceof WrongDesktopKeyError ||
+    (e instanceof Error && CONNECTION_FAILURE_SENTENCES.includes(e.message))
+  );
+}
+
+/**
+ * What a failed run stores as its status (the sync sheet's Last error). A connection
+ * failure is D11's sentence alone, without `String(e)`'s "Error: " in front (Stage B
+ * device runs, finding 3 and r7d); anything else keeps its error's name, the only clue
+ * the phone has to what threw.
  */
 export function syncFailureText(e: unknown): string {
-  return isDesktopUnreachable(e) ? e.message : String(e);
+  return isConnectionFailure(e) ? e.message : String(e);
+}
+
+/**
+ * The whole status of a run that threw `e`, after the failures it caught and went on
+ * from (`swallowed`, each `"<step>: <error>"`). Those follow as "(also: …)", except, when
+ * `e` is a connection failure, the ones that are a connection failure too: they are the
+ * same sentence again (device run r7d: "… Re-pair to continue. (also: tags: Error: …
+ * Re-pair to continue.; collections: …)"). A different failure still shows, because it is
+ * the only record of what else went wrong.
+ */
+export function syncFailureStatus(e: unknown, swallowed: readonly string[]): string {
+  const also = isConnectionFailure(e)
+    ? swallowed.filter((line) => !CONNECTION_FAILURE_SENTENCES.some((sentence) => line.endsWith(sentence)))
+    : swallowed;
+  return also.length > 0 ? `${syncFailureText(e)} (also: ${also.join('; ')})` : syncFailureText(e);
 }
 
 /** A small JSON call (a push, tags, Collections, the sync report, a tombstone page). */

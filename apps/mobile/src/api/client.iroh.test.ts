@@ -264,12 +264,39 @@ describe('v0_32 iroh-only phone client', () => {
     expect(refuseOld).toBeDefined();
     await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
     refuseOld!(Object.assign(new Error('not paired'), { code: 'ERR_IROH_NOT_PAIRED' }));
-    await expect(old).rejects.toBeInstanceOf(client.UnauthorizedError);
+    // Review r9 (L2): not D11's "no longer paired", which would end a run under the new pairing.
+    await expect(old).rejects.toBeInstanceOf(client.PairingChangedError);
     await flush();
     expect(store.getPairingSnapshot().paired).toBe(true);
     expect(JSON.parse(mockSecure.get('tesseract.pairing') ?? '{}')).toMatchObject({
       desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b',
     });
+  });
+
+  // Review r9 (L2): a sync run's push still out across Disconnect and a new pairing. Its
+  // 401 refuses the old token; the run must not end on "no longer paired" for a phone
+  // that has just paired, so the step gets an error it catches and goes on from.
+  it('v0_32 a late old 401 after a re-pair is not D11 no longer paired', async () => {
+    const { client, store } = load();
+    await store.savePairing(pairing());
+    await client.api.health();
+    let refuseOld: (() => void) | undefined;
+    mockNative.answer = (call) => call.headers.Authorization === 'Bearer token-a'
+      ? new Promise((resolve) => { refuseOld = () => resolve({ status: 401,
+          headers: [['x-tesseract-vault-id', 'vault-a']], body: '' }); })
+      : Promise.resolve({ status: 200, headers: [['content-type', 'application/json']], body: '[]' });
+    const old = client.api.listTags();
+    await flush();
+    expect(refuseOld).toBeDefined();
+    await store.savePairing(pairing({ desktopEndpointId: ID_B, token: 'token-b', deviceId: 'dev-b' }));
+    refuseOld!();
+    const error = await old.then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(client.PairingChangedError);
+    expect(error).not.toBeInstanceOf(client.UnauthorizedError);
+    await flush();
+    expect(store.getPairingSnapshot().paired).toBe(true);
+    // The new pairing's requests go on as normal.
+    await expect(client.api.listTags()).resolves.toEqual([]);
   });
 
   it('v0_32 an abort cancels the native call by the id Rust handed out', async () => {

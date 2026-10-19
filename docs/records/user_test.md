@@ -4243,6 +4243,12 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       dismissed for a fresh exe: Allow ends on Allowed; if it ends on the blocks-this-app line,
       record the rule's exact program string. CI's Windows `cargo test` passes
       `v0_32_firewall_live_listing_reads_real_rules`.
+      After device run r7d: on a PC with WSL installed (`CurrentProfileTypes` says Public, every
+      real network Private), after Allow the row reads "Phones connect directly on this
+      network.", not the Private hint. After review r9: the same holds on a PC with Docker
+      Desktop, Hyper-V's Default Switch, VMware or VirtualBox and every real network Private.
+      Run `bun run test:rust -- v0_32_firewall_nlm_live -- --ignored --nocapture` there and keep
+      its output. No network at all reads Allowed (by design).
       Partly checked (2026-10-19, agent run on the test desktop rebuilt at `79c97f2`): with
       the `TesseractTest` rules in place, `firewall_state` returned `"allowed"` and the row read
       "Phones connect directly on this network." in green, with no Allow
