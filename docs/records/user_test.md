@@ -4178,11 +4178,12 @@ Test desktop, a build of this branch, in light and dark.
 
 Use an uninstalled TesseractTest desktop and a Vault copy. Follow
 `docs/ops/paired-test-runs.md`. These boxes require the new adapter and test APK; none has been
-checked on a running pair. Keep the real desktop and Vault out of the run.
+checked on a running pair when this section was written. Keep the real desktop and Vault out of the run.
 
 - [ ] **Wire check first (manual 1).** Capture a same-Wi-Fi sync with a photo. Identify the
       QUIC and relay TLS flows; no route, Object text, bearer token or Vault id is plaintext.
       Not ticked (2026-10-19): no packet capture was taken in the agent run; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 captured a same-Wi-Fi note and photo over direct QUIC and found none of the scoped plaintext markers in 1,196 packets; still to do: identify the relay TLS flow for the captured sync.
 - [x] **No old TCP server (manual 2).** `curl http://<lan-ip>:7414/health` and the tailnet
       equivalent fail to connect. `netstat -ano` shows no `desktop.exe` TCP listener. The test
       app serves iroh on UDP 7415, or shows its actual fallback port in Settings and the QR.
@@ -4192,6 +4193,7 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       Object; confirm both arrive intact.
       Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 (VPN on) passed; the
       relayed 200 MB, A7 with the VPN off and A3's wrong-key half are still open (Results below).
+      Partly checked 2026-10-19 (device runs r7–r12): r7 relayed a 200,000,000-byte upload and download, with source/Vault hashes matching, and exercised VPN-off switching; still to do: A3 wrong-key probe and phone-side hash of the downloaded file, which remained in private app storage.
 - [x] **Upgrade and Device list (manual 4).** Install over a v0.31 pairing. Migration 0025
       lists its old Device as disconnected. It cannot use the old credential.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/a-phone-sync-on.png, c-install.log)
@@ -4204,16 +4206,18 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       unreachable, not a wrong desktop key.
       Not ticked (2026-10-19): same Wi-Fi and mobile data with Tailscale on were seen; relay
       blocked, Tailscale off and both-down need hosts-file and VPN changes; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 saw same-Wi-Fi direct, mobile-data relay and VPN-off switching; r7b reached the tailnet directly with the relay blocked; still to do: relay and tailnet both down, and a mobile-data direct upgrade if available.
 - [x] **Disconnect and switch (manual 7).** Disconnect during an upload: it stops with no
       committed attachment. Disconnect while the phone is idle in the foreground: its long
       poll ends. Turning Phone sync off stops every Device.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/f-disconnect-upload.json, f-db-check.txt, f-disconnect-idle.json, e-a6-mark.txt)
-- [x] **QR LAN hint (D8).** On this PC (Ethernet `192.168.1.4`, WSL vEthernet, Tailscale),
+- [ ] **QR LAN hint (D8).** On this PC (Ethernet `192.168.1.4`, WSL vEthernet, Tailscale),
       `pairing_info().addrs` lists `192.168.1.4:<port>` first, never `172.30.128.1` or a VPN
       address. With a VPN connected, if one is available: still not the VPN's address.
       (checked 2026-10-19, agent run on the test desktop rebuilt at `79c97f2`:
       `["192.168.1.4:7415","100.102.140.112:7415"]`. No VPN client on this PC, so the VPN half
       is unchecked.)
+      Partly checked 2026-10-19 (device runs r7–r12): the recorded LAN hint starts with `192.168.1.4:7415` and excludes the WSL address; still to do: check the QR hint with a separate VPN client connected, if one is available.
 - [ ] **Firewall (D13, amended 2026-10-19).** With Phone sync off, the Direct connections row
       remains visible. Test desktop: with the `TesseractTest` rules in place the row reads
       "Phones connect directly on this network." with no Allow, and no console window flashes
@@ -4255,6 +4259,7 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       3 s). Everything else in this box needs admin, a fresh exe or a phone; pending-user.
       Not ticked (2026-10-19): the row stays visible with Phone sync off (a-phone-sync-off.png);
       the Allow click and its UAC prompt are pending-user. See the firewall finding below.
+      Partly checked 2026-10-19 (device runs r7–r12): r7d exercised Allow with UAC Yes and No, Waiting, a protocol-Any block and desktop Disconnect; r11 kept the WSL/NLM live-test output on desktop `5ead5bc`; r12 checked the optional one-line Allow hint and approval without a desktop question or UAC on desktop `5e31a34` with all three allow rules off; still to do: release candidate installer/uninstaller, CI live firewall test, Public Wi-Fi, block-all, Private firewall off, Domain-only, fresh-exe prompt and block replacement, and host-only switches beyond WSL. The r11 green row had other allow rules enabled, so it did not isolate the Private-only D13 rule. The r12 pairing toast was not captured.
 - [x] **Identity reset (D6).** Reset desktop identity only in the test Vault. Confirm the
       warning, the old Device rows disconnect, the desktop key changes, and the phones must
       re-pair. An unreadable key stops Phone sync and shows its error.
@@ -4263,6 +4268,7 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       second Windows user profile. Before serving, the desktop asks to confirm re-pairing.
       Confirm, then check that both old rows disconnect and two new pairings fit the limit.
       Not ticked (2026-10-19): needs a second Windows user profile; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 copied a two-device Vault at `maxDevices=2` into a scratch app in the same Windows profile; it required confirmation, then disconnected both old rows; still to do: repeat under a second Windows user profile and complete two new pairings at the limit.
 - [x] **API smoke.** With a fresh Pairing Code, run `scripts/api-smoke.ps1` through
       `examples/iroh_smoke.rs`. Compare its short code at approval. Confirm the example's
       route checks and final Disconnect; there is no TCP/curl health smoke.
@@ -4314,3 +4320,10 @@ report: `tmp/stageB/device-run/report.md`.
   → Show pairing code and read `pairing_info().addrs`. Impact here was nil: `/health` advertised
   the right addresses and the phone was direct on `192.168.1.4:7415` within its first syncs. A
   phone without Tailscale, pairing offline from the relay, would get a useless LAN hint.
+
+- **r7.** A 200,000,000-byte file went up over the relay in 226,388 ms and down in 194,303 ms. Source and Vault hashes matched; the downloaded phone copy was not hashable from outside private app storage. A direct QUIC packet capture found none of the scoped plaintext markers; the relay TLS flow was not identified. See `tmp/stageB/device-run/r7/report.md`.
+- **r7b.** With the relay blocked, the phone used the tailnet direct candidate `100.102.140.112:7415` with zero relay bytes. The both-down case remained open. See the r7b continuation in `tmp/stageB/device-run/r7/report.md`.
+- **r7d.** The test desktop exercised Allow with UAC Yes and No, Waiting, and a protocol-Any block. A scratch desktop produced the wrong-key sentence. A restored Vault copy required confirmation and disconnected both old rows; the phone re-paired and delivered an unsent note. The copy was in the same Windows profile, and two new pairings were not run. The WSL adapter caused a false Public hint after Allow on this older build. See `tmp/stageB/device-run/r7d/report.md`.
+- **r7f.** Across 20 connection runs, every BLOCK run reached a direct LAN or tailnet path. After phone app restart, BLOCK first became fully direct in 2,407–4,041 ms in measured runs; ALLOW did so in 1,707–1,822 ms. Desktop restart timing was similar under both rules. D13 now makes the Settings Allow action optional and removes the first-phone question. See `tmp/stageB/device-run/r7f/report.md` and D13 in `docs/plans/v0.32-iroh-transport.md`.
+- **r11.** Desktop `5ead5bc` and APK `v032e` kept the pairing after the APK install. The WSL/NLM live test passed and the row was green, but other allow rules were enabled, so the screen did not isolate the Private-only rule. The phone showed a bare wrong-key sentence against a scratch desktop and reconnected when the original desktop returned. See `tmp/stageB/device-run/r11/report.md`.
+- **r12.** Desktop `5e31a34` with all three test-exe allow rules off showed the optional one-line Allow hint. Approval showed no first-phone question or desktop UAC, and the phone synced directly. The run did not capture the pairing toast. It restored the original rules and green row. See `tmp/stageB/device-run/r12/report.md`.

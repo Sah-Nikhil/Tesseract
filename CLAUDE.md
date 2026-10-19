@@ -68,14 +68,14 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-18:** newest phase **v0.32.1** (Android backup and device transfer off;
-  APK and phone checks pending), after v0.32.2 (OTA removed; APK and phone checks pending;
-  v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
-  2026-10-15; carries v0.21.5 and every
-  phase through v0.31.37; no Mac build). Checked before release on the
-  test desktop and a test APK; what is still unticked is in `user_test.md` / `mobile_test.md`
-  (v0.31.32's recording strip in dark, v0.31.33's short memo and mid-run Cancel, v0.31.34's
-  paste box). Update this line when a phase lands or a release ships.
+- **Snapshot, 2026-10-19:** newest phase **v0.32 Stage B** (iroh transport and paired-key
+  checks built; fixes checked with test APK `v032e` and test desktop `5ead5bc` in device run r11;
+  approving a phone without a firewall question checked on test desktop `5e31a34` in r12).
+  The full desktop and phone checklists, release-candidate installer check and Mac Keychain
+  check remain open. v0.32.1 and v0.32.2 still need their APK and phone checks. Newest release
+  **0.16.1** (published locally 2026-10-15; carries v0.21.5 and every phase through v0.31.37;
+  no Mac build). See `user_test.md` / `mobile_test.md` for unticked checks. Update this line when
+  a phase lands or a release ships.
 
 **Two version numbers — don't mix them up.**
 

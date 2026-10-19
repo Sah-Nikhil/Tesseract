@@ -3965,7 +3965,7 @@ changes with a reinstall. Install it in place over the current test build.
 
 Use a new Tesseract Test APK and the uninstalled test desktop. Build the native library with
 `apps/mobile/modules/iroh-transport/build-rust.sh` in WSL first. This APK has no
-`EXPO_PUBLIC_IROH_PROTO` switch. None of these boxes is checked on a phone yet.
+`EXPO_PUBLIC_IROH_PROTO` switch. None of these boxes was checked on a phone when this section was written.
 
 ### Recorded from the build (2026-10-19)
 
@@ -3991,11 +3991,13 @@ no zeroconf file in the APK. Nothing below was run on the phone with this APK.
       the phone's foreground behavior during the transfer.
       Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 with the VPN on passed; the
       relayed 200 MB (needs Tailscale off on the phone) and A3's wrong-key half are open.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 relayed a 200,000,000-byte upload and download with the app foreground throughout, and source/Vault hashes matched; still to do: A3 wrong-key probe and phone-side hash of the downloaded file, which stayed in private app storage.
 - [ ] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
       upgrade if available; tailnet with the relay blocked on the desktop; then relay and
       tailnet both down. Test with and without the VPN when Wi-Fi gives way to mobile data.
       Not ticked (2026-10-19): Wi-Fi and mobile data with Tailscale on were seen; VPN off, relay
       blocked and both-down need VPN and hosts-file changes; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 saw same-Wi-Fi direct, mobile-data relay and VPN-off switching; r7b saw direct tailnet traffic with the relay blocked; still to do: relay and tailnet both down, and a mobile-data direct upgrade if available.
 - [x] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
       foreground command request waits. Check that both stop. Turn Phone sync off on the
       desktop and confirm the phone stops without losing local notes.
@@ -4003,19 +4005,22 @@ no zeroconf file in the APK. Nothing below was run on the phone with this APK.
 - [x] **Closed-app share (manual 8).** Share a photo with the test app closed, once on Wi-Fi
       and once on mobile data. Record whether each reaches the desktop now or stays queued.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/g-closed-share.log, g-closed-share-data.log)
-- [ ] **Wrong desktop (manual 9).** Point the paired phone at a scratch desktop with another
+- [x] **Wrong desktop (manual 9).** Point the paired phone at a scratch desktop with another
       desktop key. It says "This doesn't look like your desktop. Re-pair to continue." It must
       not report a generic network failure.
       Not ticked (2026-10-19): needs a scratch desktop with another key; pending-user.
+      Checked 2026-10-19 (device run r11): APK `v032e` reached a scratch desktop with another key over a direct path. The sync sheet showed the exact wrong-key sentence without a generic network error or `Error: ` prefix.
 - [ ] **Restore (manual 10, D6).** After a Vault restore to a second Windows user profile and
       desktop confirmation, the phone gets the wrong-key sentence. Re-pair to that same Vault;
       check that its existing notes remain and unsent changes sync.
       Not ticked (2026-10-19): needs a second Windows user profile; pending-user.
+      Partly checked 2026-10-19 (device runs r7–r12): r7d reached the restored scratch Vault in the same Windows profile, showed the wrong-key sentence, re-paired and delivered an unsent note while keeping existing notes; still to do: repeat after a restore and confirmation under a second Windows user profile.
 - [ ] **Four connection sentences (D11).** Check each case separately. Unreachable says
       "Couldn’t reach your desktop. Open Tesseract there and try again." A disconnected Device
       says "This Device is no longer paired with your desktop. Scan a new Pairing Code to
-      reconnect." Another Vault says "Your desktop is using another Vault. Switch back to the
-      paired Vault to reconnect." A wrong desktop key says "This doesn't look like your desktop.
+      reconnect." D11 retains an another-Vault safety-net sentence, but the 2026-10-19 decision
+      says it cannot be produced in v0.32 and the manual checklist does not expect it. A wrong
+      desktop key says "This doesn't look like your desktop.
       Re-pair to continue." These are the strings in `lib/pairing-payload.ts`. After a
       Disconnect or Reset desktop identity, the pairing screen shows the disconnected sentence
       above, not its own. The sync sheet's Last error shows the unreachable sentence with no
@@ -4023,6 +4028,7 @@ no zeroconf file in the APK. Nothing below was run on the phone with this APK.
       sentence, and the phone's own Disconnect still shows "Disconnected from your desktop. …".
       Not ticked (2026-10-19): unreachable matched; the disconnected screen shows a different
       sentence (finding below); another Vault and wrong key were not reached.
+      Partly checked 2026-10-19 (device runs r7–r12): r7 showed the bare unreachable Last error and the phone's own Disconnect sentence; r7d showed the desktop-initiated disconnected sentence on an older APK; r11 showed the bare wrong-key sentence on APK `v032e`; still to do: check the disconnected sentence after desktop Disconnect and Reset on the current APK, and repeat the v1 upgrade regression on it. The another-Vault sentence is not a manual check under D11.
 
 ### Results (2026-10-19)
 
@@ -4079,3 +4085,10 @@ exchanges direct, 11 mixed (the first request of a cold start), none relayed onl
 - **LAN hint.** The QR carried `172.30.128.1:7415` (the desktop's WSL adapter) instead of
   `192.168.1.4:7415`; the phone found the LAN path anyway through `/health`'s addresses. Bug
   and repro in `user_test.md` § v0.32 (Stage B) Results.
+
+- **r7.** The phone stayed foreground for a relayed 200,000,000-byte upload (226,388 ms) and download (194,303 ms). Source and Vault hashes matched; the downloaded phone copy remained unhashable from outside private app storage. VPN-off switching and the bare unreachable Last error passed. See `tmp/stageB/device-run/r7/report.md`.
+- **r7b.** With the relay blocked, the phone used direct tailnet candidate `100.102.140.112:7415` with zero relay bytes. The both-down case remained open. See the r7b continuation in `tmp/stageB/device-run/r7/report.md`.
+- **r7d.** A scratch desktop produced the wrong-key sentence, though the older APK added `Error: ` and repeated it. The restored Vault copy, in the same Windows profile, produced the wrong-key sentence; re-pairing delivered an unsent note and kept existing notes. Desktop Disconnect showed the D11 disconnected sentence. The another-Vault sentence could not be produced through the v0.32 pairing flow. See `tmp/stageB/device-run/r7d/report.md`.
+- **r7f.** All 20 BLOCK/ALLOW runs reached a direct LAN or tailnet path or used that direct candidate. After phone app restart, measured BLOCK runs first became fully direct in 2,407–4,041 ms and ALLOW in 1,707–1,822 ms; one run in each state had only mixed requests in the window. D13 removed the first-phone question and left Allow optional. See `tmp/stageB/device-run/r7f/report.md` and D13 in `docs/plans/v0.32-iroh-transport.md`.
+- **r11.** APK `v032e` installed over the paired app without re-pairing. Against a scratch desktop, Last error showed the bare wrong-key sentence once, and the Disconnect sheet used "Your desktop can’t be told" as its title. The original desktop restored a connected direct path. See `tmp/stageB/device-run/r11/report.md`.
+- **r12.** With the test desktop's allow rules off, re-pairing on APK `v032e` synced directly on the LAN. The Stream kept its prior items and had nothing waiting to upload; the run did not test a newly unsent note. The desktop showed no first-phone question. See `tmp/stageB/device-run/r12/report.md`.

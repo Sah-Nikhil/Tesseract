@@ -27,7 +27,8 @@ Commands: `bun run dev` · `bun run typecheck && bun run lint` · `bun run test`
 ## The two ends
 
 **Desktop is the backend** (ADR-0009). The Rust core owns SQLite, the AI job queue, Sync,
-Insights and an axum HTTP server the phone calls. There is no cloud tier and no middle box.
+Insights and an axum HTTP server the phone calls over iroh. Test builds use n0's relay for
+reachability; a release carrying v0.32 waits for our own relay (ADR-0055).
 
 **Mobile is a capture device** with its own SQLite mirror, its own on-device Whisper/Qwen
 pipeline for voice memos, and a pull/push sync loop. It never runs the clustering.
@@ -52,11 +53,13 @@ watermark**, and the mobile pull reads `MAX(modified_at, synced_at)` — never e
 
 ## HTTP contract (`packages/shared/src/api.ts`)
 
-Plain REST/JSON over Tailscale, with a LAN fallback. Everything except `POST /pair`
-requires a token and filters `revoked_at IS NULL`.
+REST/JSON over HTTP/1.1 streams inside iroh QUIC/TLS 1.3. Tailscale is an optional direct
+address hint inside iroh; there is no plain HTTP listener or LAN fallback. Every authenticated
+request needs the token hash, the paired Device Key and `revoked_at IS NULL`. Unknown keys can
+reach only `POST /pair` while a Pairing Code is live.
 
 ```
-GET    /health                     -> ok, vaultId, version, serverTime, pendingJobs, lanFallbackEnabled, desktopName
+GET    /health                     -> ok, vaultId, version, serverTime, pendingJobs, desktopName, irohAddrs, relayUrl
 GET    /objects?since=&sinceId=    -> a page + a composite (watermark, id) cursor
 POST   /objects                    -> create from the phone
 PATCH  /objects/:id                -> title, content, listPinned, pinned, deleted (LWW, 409 on stale)
@@ -72,10 +75,9 @@ DELETE /devices/me                 -> the phone disconnects itself (v0.30.3)
 POST   /pair                       -> the only unauthenticated route; blocks on a desktop Approve
 ```
 
-Every 401 carries `x-tesseract-vault-id` (v0.30.2), so a phone can tell "my Vault revoked me"
-from "a different Vault is on this address" — and only the former unpairs it. The
-command channel is a **blocking GET on purpose** — React Native has no `EventSource`, and a
-WebSocket would need its own pinning path outside whatever v0.22 eventually builds.
+The "another Vault" 401 path remains a safety net but cannot be reached in v0.32: a different
+Vault has a different desktop key, so the phone fails the handshake first (D11). A sync run ends
+at its first D11 failure and shows that sentence once. The command channel remains a blocking GET.
 
 `GET /search` returns **ranked ids and nothing else** — no titles, no snippets, no
 content. The phone already holds the Objects; it materialises rows from its own SQLite,
@@ -100,8 +102,8 @@ space, and document↔tag-name comparison stays raw deliberately.
 ## Config (`config.json`, beside the Vault — never synced, never versioned)
 
 `vaultPath`, `vaultId`, `serverEnabled`, `serverPort` (7414), `maxDevices` (2),
-`allowLanFallback` (**false** since v0.24.11 — corrected here 2026-09-15, this line said
-`true`), `allowPrivateLinkPreviews` (false, ADR-0039), `backupRetention` (3), `theme`,
+`relayUrl` (n0's relay in v0.32 test builds), `allowPrivateLinkPreviews` (false, ADR-0039),
+`backupRetention` (3), `theme`,
 `fetchLinkPreviews`, `suggestTagsForFiled`, `importTagKeys`, `aiDataDir`, `shortcuts`
 (overrides only), `closeToTray`, `startMinimized`, `notifyJobFailures` (true), and two
 one-time flags for the tray prompt and notice.
@@ -115,5 +117,7 @@ An existing `config.json` keeps whatever it already had: `write_config` spells e
 out, so `#[serde(default)]` only ever fires for a field that is missing. **No upgrade was
 flipped by that change.**
 
-There is no `apiToken` any more — a credential is a `devices` row (ADR-0032). And there is
+Old `allowLanFallback` values are ignored; `directConnectionsPromptShown` was retired in v0.32
+test builds and is never written. There is no `apiToken` any more — a credential is a `devices`
+row (ADR-0032). And there is
 deliberately **no** launch-at-startup field: OS state lives in the OS (ADR-0026).
