@@ -121,7 +121,7 @@ The repo root has six project docs — `README.md`, `CLAUDE.md`, `CONTEXT.md`, `
 | `docs/records/` | `KNOWN_ISSUES.md`, `user_test.md`, `mobile_test.md`, `Errors_Test.md` | add to them; don't rewrite history |
 | `docs/ops/` | build, run, release and test guides; models; security findings; screenshots | how-to |
 | `docs/digest/` | short summaries of everything above | not the source; the source wins |
-| `docs/research/` | dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `EMBEDDED_CONNECTIVITY_RESEARCH.md`, `REMOTE_CONNECTIVITY_RESEARCH.md`, `E2E_ENCRYPTION_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`) | decide nothing; an ADR wins |
+| `docs/research/` | dated research notes (`JEV_*.md`, `LAYA_RESEARCH.md`, `TAILSCALE_RESEARCH.md`, `EMBEDDED_CONNECTIVITY_RESEARCH.md`, `REMOTE_CONNECTIVITY_RESEARCH.md`, `E2E_ENCRYPTION_RESEARCH.md`, `WHISPER_WINDOW_RESEARCH.md`, `RELAY_RESEARCH.md`) | decide nothing; an ADR wins |
 
 - `CONTEXT.md` defines the domain words (Object, Canvas, Inbox, Collection, Pinning, Filing,
   Sync, Insights, …) and the words to avoid. Use them exactly.

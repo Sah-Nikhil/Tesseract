@@ -1008,17 +1008,18 @@ const FIREWALL_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(
 /// blocks), given up on after `FIREWALL_READ_LIMIT`: `None`. The thread itself can't be
 /// stopped, but the row stops saying "Checking…".
 async fn read_firewall() -> Option<firewall::RuleState> {
-    read_within(FIREWALL_READ_LIMIT, firewall::rule_state).await
+    read_within(FIREWALL_READ_LIMIT, firewall::rule_state, firewall::RuleState::Unknown).await
 }
 
 /// `read` on a blocking thread, or `None` once `limit` has passed.
-async fn read_within(
+async fn read_within<T: Send + 'static>(
     limit: std::time::Duration,
-    read: impl FnOnce() -> firewall::RuleState + Send + 'static,
-) -> Option<firewall::RuleState> {
+    read: impl FnOnce() -> T + Send + 'static,
+    failed: impl FnOnce(String) -> T,
+) -> Option<T> {
     match tokio::time::timeout(limit, tauri::async_runtime::spawn_blocking(read)).await {
         Ok(Ok(state)) => Some(state),
-        Ok(Err(e)) => Some(firewall::RuleState::Unknown(e.to_string())),
+        Ok(Err(e)) => Some(failed(e.to_string())),
         Err(_) => None,
     }
 }
@@ -1047,7 +1048,10 @@ pub async fn firewall_allow() -> Result<firewall::RuleState, String> {
     let ran = tauri::async_runtime::spawn_blocking(move || firewall::elevate(kind))
         .await
         .map_err(|e| e.to_string())??;
-    Ok(read_firewall().await.map_or_else(no_answer, |after| firewall::after_allow(ran, after)))
+    // Read with the block rules behind the answer, which `after_allow` remembers when
+    // Allow left them in place (review r7, M1).
+    let after = read_within(FIREWALL_READ_LIMIT, firewall::read, firewall::Judged::unknown).await;
+    Ok(after.map_or_else(no_answer, |after| firewall::after_allow(ran, after)))
 }
 
 /// v0.32 (D6): Settings' "Reset desktop identity", behind `confirmAction`. Revokes every
@@ -1390,11 +1394,11 @@ mod tests {
         let stuck = read_within(limit, || {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             firewall::RuleState::Allowed
-        });
+        }, firewall::RuleState::Unknown);
         let started = std::time::Instant::now();
         assert_eq!(stuck.await, None);
         assert!(started.elapsed() < std::time::Duration::from_millis(1000), "{:?}", started.elapsed());
-        assert_eq!(read_within(limit, || firewall::RuleState::Missing).await, Some(firewall::RuleState::Missing));
+        assert_eq!(read_within(limit, || firewall::RuleState::Missing, firewall::RuleState::Unknown).await, Some(firewall::RuleState::Missing));
         assert_eq!(no_answer(), firewall::RuleState::Unknown("Windows Firewall didn't answer in time".into()));
     }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { FirewallState } from "./api";
 import type { ConfirmRequest } from "./confirm";
 import { directConnections, type DirectConnectionsDeps } from "./direct-connections";
@@ -112,6 +112,46 @@ describe("v0_32 direct connections", () => {
     app.answer = false;
     await dc.offer(qc);
     expect(app.questions.length).toBe(1);
+  });
+
+  // Review r7 (M1): with the Settings row on screen, Allow's `blockedByRule` was replaced
+  // by the refetch straight after it, which read `blocked` again and offered Allow again.
+  // Rust now remembers the rule Allow left in place, so its later reads say
+  // `blockedByRule` too; the row (an active observer here, like Settings' `useQuery`)
+  // must keep showing that through the refetch, a later one, and a remount.
+  test("v0_32 a block Allow left in place stays blockedByRule on the row", async () => {
+    const { app, dc, qc } = fakeApp("blocked");
+    let reads = 0;
+    const row = () =>
+      new QueryObserver<FirewallState>(qc, {
+        queryKey: ["firewall-state"],
+        queryFn: () => {
+          reads += 1;
+          return Promise.resolve(app.state);
+        },
+      });
+    const observer = row();
+    const unsubscribe = observer.subscribe(() => {});
+    await settle();
+    expect(observer.getCurrentResult().data).toBe("blocked");
+    const allowed = dc.allow(qc);
+    // `ReplaceBlock` ran and the block is still there: Rust answers `blockedByRule` and
+    // remembers the rule, so every read after it says the same.
+    app.state = "blockedByRule";
+    app.finishAllow("blockedByRule");
+    const readsBefore = reads;
+    await allowed;
+    expect(reads).toBe(readsBefore + 1);
+    expect(observer.getCurrentResult().data).toBe("blockedByRule");
+    await qc.refetchQueries({ queryKey: ["firewall-state"] });
+    expect(observer.getCurrentResult().data).toBe("blockedByRule");
+    unsubscribe();
+    const remounted = row();
+    const unsubscribeAgain = remounted.subscribe(() => {});
+    await settle();
+    expect(remounted.getCurrentResult().data).toBe("blockedByRule");
+    unsubscribeAgain();
+    expect(app.allows).toBe(1);
   });
 
   // Review r5 (L2): Rust answers a declined UAC prompt with the state read again, so

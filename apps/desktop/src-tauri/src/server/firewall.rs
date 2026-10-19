@@ -4,6 +4,7 @@
 // still compiled (and tested) there.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -53,21 +54,53 @@ pub enum RuleState {
 /// Reads the firewall through its own COM object (`INetFwPolicy2`, in-process, no admin
 /// rights, no child process) and judges it for this program (`judge`). Takes a few
 /// milliseconds. Any COM failure becomes `Unknown`, which keeps Allow on offer.
-#[cfg(windows)]
 pub fn rule_state() -> RuleState {
+    read().state
+}
+
+/// `rule_state`, with the block rules that decided it, for `after_allow`.
+#[cfg(windows)]
+pub fn read() -> Judged {
     let exe = match std::env::current_exe() {
         Ok(path) => path,
-        Err(e) => return RuleState::Unknown(format!("find desktop executable: {e}")),
+        Err(e) => return Judged::unknown(format!("find desktop executable: {e}")),
     };
     match read_listing() {
-        Ok(listing) => judge(&listing, &exe, |name| std::env::var(name).ok(), canonical),
-        Err(e) => RuleState::Unknown(format!("Windows Firewall couldn't be read: {e}")),
+        Ok(listing) => {
+            let unreplaceable = {
+                let mut remembered = UNREPLACEABLE.lock().unwrap_or_else(|e| e.into_inner());
+                forget_gone(&mut remembered, &listing);
+                remembered.clone()
+            };
+            judge(&listing, &exe, |name| std::env::var(name).ok(), canonical, &unreplaceable)
+        }
+        Err(e) => Judged::unknown(format!("Windows Firewall couldn't be read: {e}")),
     }
 }
 
 #[cfg(not(windows))]
-pub fn rule_state() -> RuleState {
-    RuleState::NotApplicable
+pub fn read() -> Judged {
+    Judged { state: RuleState::NotApplicable, winning_blocks: Vec::new() }
+}
+
+/// Block rules that `AllowKind::ReplaceBlock` ran against and left in place (review r7,
+/// M1): one in a store `netsh`'s delete doesn't reach (a Group Policy's), or written in a
+/// way `judge`'s guess at that delete got wrong. While one is still listed, `judge` counts
+/// it as not replaceable, so the row says `blockedByRule` on every later read too, not
+/// only in Allow's own answer, and doesn't offer one UAC prompt per click that changes
+/// nothing. Kept in memory only: after a restart Allow is tried once more.
+///
+/// Nothing tells a policy's rule apart up front: `INetFwRule` (and `INetFwRule2`/`3`)
+/// carries no store or origin, and matching the policy's own registry copy
+/// (`HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\FirewallRules`) to a listed rule
+/// would mean matching its names and paths as two different spellings, while Intune's
+/// rules sit somewhere else again. One failed Allow is the reliable test.
+static UNREPLACEABLE: std::sync::Mutex<BTreeSet<ListedRule>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Drops the remembered rules the firewall no longer lists: once such a rule is gone (or
+/// changed), Allow is worth trying again.
+fn forget_gone(remembered: &mut BTreeSet<ListedRule>, listing: &Listing) {
+    remembered.retain(|rule| listing.rules.contains(rule));
 }
 
 /// The firewall's answer, as `read_listing` gets it from `INetFwPolicy2`. Every field is
@@ -140,7 +173,9 @@ fn policy_merge_value(profile_key: &str) -> Option<u32> {
     (read == ERROR_SUCCESS).then_some(value)
 }
 
-/// One inbound rule with a program, as listed.
+/// One inbound rule with a program, as listed. Every field together is the rule's identity
+/// for `UNREPLACEABLE` (the firewall gives a rule no id of its own).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ListedRule {
     pub enabled: bool,
     pub allow: bool,
@@ -149,6 +184,29 @@ pub(crate) struct ListedRule {
     pub local_ports: String,
     pub service: String,
     pub program: String,
+    pub name: String,
+    /// The rule's other conditions (review r7, M3), as `INetFwRule` gives them: `*` (or
+    /// empty) for any address or port, `All` for every interface type.
+    pub remote_addresses: String,
+    pub local_addresses: String,
+    pub remote_ports: String,
+    /// How many network adapters the rule is limited to; 0 is every adapter.
+    pub interfaces: u32,
+    pub interface_types: String,
+}
+
+impl ListedRule {
+    /// No condition beyond program, protocol and profile narrows the rule, so it applies
+    /// to a phone's traffic whatever address, port or adapter that arrives on (`judge`).
+    fn unrestricted(&self) -> bool {
+        let any = |s: &str| matches!(s.trim(), "" | "*");
+        any(&self.local_ports)
+            && any(&self.remote_addresses)
+            && any(&self.local_addresses)
+            && any(&self.remote_ports)
+            && self.interfaces == 0
+            && (self.interface_types.trim().is_empty() || self.interface_types.trim().eq_ignore_ascii_case("all"))
+    }
 }
 
 /// `read_listing`'s COM calls. `CoInitializeEx` runs on the calling thread (a
@@ -164,8 +222,8 @@ fn read_listing() -> Result<Listing, String> {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
-    use windows::Win32::System::Ole::IEnumVARIANT;
-    use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_DISPATCH};
+    use windows::Win32::System::Ole::{IEnumVARIANT, SafeArrayGetLBound, SafeArrayGetUBound};
+    use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_ARRAY, VT_DISPATCH};
 
     struct Com(bool);
     impl Drop for Com {
@@ -209,6 +267,26 @@ fn read_listing() -> Result<Listing, String> {
     let items: IEnumVARIANT = unsafe { policy.Rules().and_then(|r| r._NewEnum()) }
         .and_then(|e| e.cast())
         .map_err(read)?;
+    // `Interfaces` is a `VARIANT`: empty for every adapter, else an array of adapter
+    // names. Only how many there are matters here. Cleared after, as every `VARIANT` is.
+    let interface_count = |rule: &INetFwRule| -> windows::core::Result<u32> {
+        unsafe {
+            let mut list = rule.Interfaces()?;
+            let inner = &list.Anonymous.Anonymous;
+            let count = if inner.vt.0 & VT_ARRAY.0 == 0 || inner.Anonymous.parray.is_null() {
+                0
+            } else {
+                let array = inner.Anonymous.parray;
+                match (SafeArrayGetLBound(array, 1), SafeArrayGetUBound(array, 1)) {
+                    (Ok(low), Ok(high)) => (high - low + 1).max(0) as u32,
+                    // An array that can't be measured still limits the rule.
+                    _ => 1,
+                }
+            };
+            let _ = VariantClear(&mut list);
+            Ok(count)
+        }
+    };
     // One rule out of a `VARIANT` the enumerator filled: `None` for an outbound rule or
     // one without a program, which can't be this program's inbound rule.
     let rule_of = |slot: &VARIANT| -> windows::core::Result<Option<ListedRule>> {
@@ -234,6 +312,12 @@ fn read_listing() -> Result<Listing, String> {
                 local_ports: rule.LocalPorts()?.to_string(),
                 service: rule.ServiceName()?.to_string(),
                 program,
+                name: rule.Name()?.to_string(),
+                remote_addresses: rule.RemoteAddresses()?.to_string(),
+                local_addresses: rule.LocalAddresses()?.to_string(),
+                remote_ports: rule.RemotePorts()?.to_string(),
+                interfaces: interface_count(&rule)?,
+                interface_types: rule.InterfaceTypes()?.to_string(),
             }))
         }
     };
@@ -277,13 +361,40 @@ fn canonical(path: &str) -> Option<String> {
     Some(normalize_path(&real.to_string_lossy(), &|_| None))
 }
 
-/// Windows' own `System32`, from `%SystemRoot%`, so neither `netsh` nor `cmd` is looked
-/// up on `PATH`. Refuses rather than guesses when it is unset.
+/// Windows' own `System32`, from `GetSystemDirectoryW`, for both programs Allow elevates
+/// (`cmd.exe`, and the `netsh.exe` it runs). Never `PATH`, and never `%SystemRoot%`: the
+/// environment is whatever launched the desktop, and a `SystemRoot` pointing at a folder
+/// the user can write would put that folder's `cmd.exe` behind the UAC prompt (review r7,
+/// M2).
+#[cfg(windows)]
 fn system_dir() -> Result<PathBuf, String> {
-    match std::env::var_os("SystemRoot").map(PathBuf::from) {
-        Some(root) if root.is_absolute() => Ok(root.join("System32")),
-        _ => Err("SystemRoot is not set, so Windows' own tools can't be found".into()),
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    system_dir_from(|buffer| unsafe { GetSystemDirectoryW(Some(buffer)) })
+}
+
+/// `system_dir` over `read`, which fills a buffer the way `GetSystemDirectoryW` does: the
+/// length written (no terminating null), the size needed (with it) when the buffer is too
+/// small, or 0 on failure. Refuses rather than guesses.
+fn system_dir_from(read: impl Fn(&mut [u16]) -> u32) -> Result<PathBuf, String> {
+    let mut buffer = vec![0_u16; 260];
+    for _ in 0..3 {
+        let written = read(&mut buffer) as usize;
+        if written == 0 {
+            return Err("Windows didn't say where its own tools are".into());
+        }
+        if written < buffer.len() {
+            let dir = String::from_utf16(&buffer[..written])
+                .map(PathBuf::from)
+                .map_err(|_| "Windows' system folder has an unreadable name".to_owned())?;
+            return if dir.is_absolute() {
+                Ok(dir)
+            } else {
+                Err(format!("Windows' system folder isn't a full path ({})", dir.display()))
+            };
+        }
+        buffer.resize(written, 0);
     }
+    Err("Windows' system folder kept growing while it was read".into())
 }
 
 /// Which rules Allow deletes before it adds the D13 rule.
@@ -384,10 +495,18 @@ fn after_failed_elevation(code: i32, message: &str) -> Result<Elevation, String>
 /// The row's answer after Allow, from what ran and the state read afterwards. A block rule
 /// that survives `ReplaceBlock` is one its delete can't reach (`judge` should have said
 /// `BlockedByRule` already, but its match is a guess at netsh's): offering Allow again
-/// would mean one UAC prompt per click and nothing changing (review r6, M1).
-pub fn after_allow(ran: Elevation, reread: RuleState) -> RuleState {
-    match (ran, reread) {
-        (Elevation::Ran(AllowKind::ReplaceBlock), RuleState::Blocked) => RuleState::BlockedByRule,
+/// would mean one UAC prompt per click and nothing changing (review r6, M1). Those rules
+/// go into `UNREPLACEABLE`, so the next read says the same (review r7, M1).
+pub fn after_allow(ran: Elevation, reread: Judged) -> RuleState {
+    remember_unreplaced(ran, reread, &mut UNREPLACEABLE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn remember_unreplaced(ran: Elevation, reread: Judged, unreplaceable: &mut BTreeSet<ListedRule>) -> RuleState {
+    match (ran, reread.state) {
+        (Elevation::Ran(AllowKind::ReplaceBlock), RuleState::Blocked) => {
+            unreplaceable.extend(reread.winning_blocks);
+            RuleState::BlockedByRule
+        }
         (_, state) => state,
     }
 }
@@ -457,34 +576,59 @@ const PROTOCOL_UDP: u32 = 17;
 const PROTOCOL_ANY: u32 = 256;
 
 /// One inbound rule for this program that could carry the phone's UDP traffic.
-struct ProgramRule {
-    enabled: bool,
-    allow: bool,
-    profiles: u32,
+struct ProgramRule<'a> {
+    listed: &'a ListedRule,
     /// `AllowKind::ReplaceBlock`'s delete is sure to take it (`judge`).
     replaceable: bool,
+}
+
+/// `judge`'s answer, and the enabled block rules on the private network behind a
+/// `Blocked` (what `after_allow` remembers if Allow leaves them in place).
+#[derive(Debug)]
+pub struct Judged {
+    pub state: RuleState,
+    winning_blocks: Vec<ListedRule>,
+}
+
+impl Judged {
+    /// A read that failed: `Unknown`, no rules.
+    pub fn unknown(reason: String) -> Self {
+        Judged { state: RuleState::Unknown(reason), winning_blocks: Vec::new() }
+    }
 }
 
 /// Judges `listing` for `exe`. `env` expands `%NAME%` in a rule's program path (rules may
 /// store `%ProgramFiles%\...`); `canon` says where a path really is when the file exists
 /// (`canonical`), so an 8.3 short name or a junction in either path still matches.
+/// `unreplaceable` is the block rules an Allow already failed to replace (`UNREPLACEABLE`).
 ///
-/// A rule counts when its program is `exe` (case-insensitive, after expansion) and its
-/// protocol is UDP or Any. Rules limited to certain local ports or to a Windows service
-/// are skipped, for allow and block alike: the port can change (D7's port-0 fallback), and
-/// a service rule never matches this process.
+/// A rule counts when its program is `exe` (case-insensitive, after expansion), its
+/// protocol is UDP or Any, and nothing else narrows it (`ListedRule::unrestricted`): any
+/// local and remote address, any local and remote port, every adapter and interface type,
+/// and no Windows service. That goes for allow and block alike (review r7, M3):
+/// - An allow limited to one remote address, a local address, a remote port (a phone's
+///   source port is random) or an adapter may not carry the phone, so it isn't coverage:
+///   the row reads `Missing` and Allow adds the D13 rule, which does. The cost of being
+///   wrong is one UAC prompt and a second rule; the other way round the row would say
+///   "Phones connect directly" while they all went through the relay.
+/// - A block limited the same way blocks only some traffic, and Windows applies it only
+///   to that: a block for one remote address doesn't stop a phone on another. Judged as
+///   winning, it would read `Blocked` and Allow would delete a rule someone narrowed on
+///   purpose, or read `BlockedByRule` on a network where phones connect directly. So it
+///   is skipped too. The local-port case is the same: the port can change (D7's port-0
+///   fallback), and a service rule never matches this process.
 ///
 /// A winning block rule reads `Blocked` (Allow replaces it) only when Allow's delete
 /// (`program="<exe>" protocol=UDP`) is sure to take it: protocol UDP, and its program
 /// written as `exe` once quotes, case, slashes and a `\\?\` prefix are set aside, with no
-/// `%VARIABLE%` and no other spelling of the path. Any other block reads `BlockedByRule`:
-/// no Allow, which might leave the rule in place behind a UAC prompt (review r6, M1).
+/// `%VARIABLE%` and no other spelling of the path, and not one Allow already left in place.
+/// Any other block reads `BlockedByRule`: no Allow, which might leave the rule in place
+/// behind a UAC prompt (review r6, M1).
 ///
 /// Known gaps, each rare and each leaving the row calm:
-/// - A block rule limited to certain remote addresses still counts as `Blocked`, though it
-///   may not block the phone. Allow then replaces it.
-/// - A block rule limited to a port (7414, say) or an interface type is skipped, so the
-///   row can read `Allowed` while that rule blocks the traffic.
+/// - A narrowed block rule that does cover the phone (one for `LocalSubnet`, or for the
+///   desktop's LAN adapter) is skipped, so the row can read `Allowed` while it blocks.
+///   Someone made that rule by hand, for this program.
 /// - An allow rule with no program ("UDP 7414, any program") isn't listed, so the row reads
 ///   `Missing` and offers Allow, which only adds a rule.
 /// - A policy's own allow rule for this program still applies where local rules are
@@ -494,7 +638,8 @@ pub(crate) fn judge(
     exe: &Path,
     env: impl Fn(&str) -> Option<String>,
     canon: impl Fn(&str) -> Option<String>,
-) -> RuleState {
+    unreplaceable: &BTreeSet<ListedRule>,
+) -> Judged {
     let expected = normalize_path(&exe.to_string_lossy(), &env);
     let expected_real = canon(&expected);
     let is_this_program = |program: &str| {
@@ -517,18 +662,28 @@ pub(crate) fn judge(
         .iter()
         .filter(|r| {
             (r.protocol == PROTOCOL_UDP || r.protocol == PROTOCOL_ANY)
-                && matches!(r.local_ports.trim(), "" | "*")
+                && r.unrestricted()
                 && r.service.trim().is_empty()
                 && is_this_program(&r.program)
         })
         .map(|r| ProgramRule {
-            enabled: r.enabled,
-            allow: r.allow,
-            profiles: r.profiles,
-            replaceable: r.protocol == PROTOCOL_UDP && literal(&r.program) == exe_literal,
+            listed: r,
+            replaceable: r.protocol == PROTOCOL_UDP
+                && literal(&r.program) == exe_literal
+                && !unreplaceable.contains(r),
         })
         .collect();
-    evaluate(listing, &rules)
+    let state = evaluate(listing, &rules);
+    let winning_blocks = match state {
+        RuleState::Blocked => rules
+            .iter()
+            .map(|r| r.listed)
+            .filter(|r| !r.allow && r.enabled && r.profiles & PROFILE_PRIVATE != 0)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    Judged { state, winning_blocks }
 }
 
 /// How one network type treats this program's inbound UDP.
@@ -545,8 +700,10 @@ enum Cover {
 }
 
 fn cover(p: u32, switches: ProfileSwitches, rules: &[ProgramRule]) -> Cover {
-    let applies = |r: &&ProgramRule| r.profiles & p != 0;
-    let any = |allow: bool, enabled: bool| rules.iter().filter(applies).any(|r| r.allow == allow && r.enabled == enabled);
+    let applies = |r: &&ProgramRule| r.listed.profiles & p != 0;
+    let any = |allow: bool, enabled: bool| {
+        rules.iter().filter(applies).any(|r| r.listed.allow == allow && r.listed.enabled == enabled)
+    };
     if !switches.firewall_enabled {
         Cover::Covered
     } else if switches.block_all_inbound {
@@ -558,7 +715,8 @@ fn cover(p: u32, switches: ProfileSwitches, rules: &[ProgramRule]) -> Cover {
             Cover::InboundBlocked
         }
     } else if any(false, true) {
-        let replaceable = rules.iter().filter(applies).filter(|r| !r.allow && r.enabled).all(|r| r.replaceable);
+        let replaceable =
+            rules.iter().filter(applies).filter(|r| !r.listed.allow && r.listed.enabled).all(|r| r.replaceable);
         Cover::Blocked { replaceable }
     } else if switches.default_inbound_allow || any(true, true) {
         Cover::Covered
@@ -644,13 +802,17 @@ mod tests {
     /// Tesseract rules and a few others; the `TesseractTest` rules are the ones Windows' own
     /// prompt made (`tmp/stageB/device-run/a-firewall-rules.txt`). The `switches` lines are
     /// the same PC's, read through `INetFwPolicy2` (review r5); the `mergePolicy` lines its
-    /// registry (review r6: no Group Policy for the firewall, so none is set).
+    /// registry (review r6: no Group Policy for the firewall, so none is set). Each rule's
+    /// remaining conditions were read through `read_listing` on the same PC (review r7, M3),
+    /// and two of its `LocalSubnet` rules added.
     ///
     /// One line each, tab-separated:
     /// `profiles <active bits>`
     /// `switches <profile> <firewall on 1/0> <block all inbound 1/0> <default inbound 1 allow / 0 block>`
     /// `mergePolicy <profile> <Group Policy's AllowLocalPolicyMerge, or - when unset>`
     /// `rule <enabled 1/0> <action 1 allow / 0 block> <protocol> <profile bits> <local ports> <service> <program> <name>`
+    /// then, optionally (review r7, M3; left off, they read as Windows' prompt writes them):
+    /// `<remote addresses *> <local addresses *> <remote ports *> <adapter count 0> <interface types All>`
     const REAL: &str = include_str!("fixtures/firewall-listing-real.txt");
     const TEST_EXE: &str = r"D:\cargo-target-v032test\release\desktop.exe";
     /// Windows' prompt with only "Private" ticked: allow on Private, block on Public.
@@ -680,7 +842,7 @@ mod tests {
         let bit = |s: &str| s.trim() == "1";
         for line in text.lines() {
             let line = line.trim_end_matches('\r');
-            let f: Vec<&str> = line.splitn(9, '\t').collect();
+            let f: Vec<&str> = line.split('\t').collect();
             match f[0] {
                 "" => {}
                 "profiles" => l.active = f[1].parse().unwrap(),
@@ -702,6 +864,12 @@ mod tests {
                     local_ports: f[5].to_owned(),
                     service: f[6].to_owned(),
                     program: f[7].to_owned(),
+                    name: f[8].to_owned(),
+                    remote_addresses: f.get(9).unwrap_or(&"*").to_string(),
+                    local_addresses: f.get(10).unwrap_or(&"*").to_string(),
+                    remote_ports: f.get(11).unwrap_or(&"*").to_string(),
+                    interfaces: f.get(12).map_or(0, |n| n.parse().unwrap()),
+                    interface_types: f.get(13).unwrap_or(&"All").to_string(),
                 }),
                 other => panic!("unknown fixture line {other:?}"),
             }
@@ -719,7 +887,17 @@ mod tests {
     }
 
     fn state(text: &str, exe: &str) -> RuleState {
-        judge(&listing(text), Path::new(exe), |_| None, |_| None)
+        judge_fresh(&listing(text), Path::new(exe), |_| None, |_| None)
+    }
+
+    /// `judge` before any Allow has failed.
+    fn judge_fresh(
+        listing: &Listing,
+        exe: &Path,
+        env: impl Fn(&str) -> Option<String>,
+        canon: impl Fn(&str) -> Option<String>,
+    ) -> RuleState {
+        judge(listing, exe, env, canon, &BTreeSet::new()).state
     }
 
     /// The listing with the current network types replaced.
@@ -824,11 +1002,11 @@ mod tests {
         // The program stored with a variable (or any other spelling of the path).
         let env = "rule\t1\t0\t17\t2\t*\t\t%ProgramFiles%\\Tesseract\\desktop.exe\tTesseract\n";
         let program_files = |name: &str| (name == "ProgramFiles").then(|| r"C:\Program Files".to_owned());
-        let judged = judge(&listing(&format!("profiles\t2\n{env}")), Path::new(INSTALLED_EXE), program_files, |_| None);
+        let judged = judge_fresh(&listing(&format!("profiles\t2\n{env}")), Path::new(INSTALLED_EXE), program_files, |_| None);
         assert_eq!(judged, RuleState::BlockedByRule);
         let short = "rule\t1\t0\t17\t2\t*\t\tC:\\PROGRA~1\\Tesseract\\desktop.exe\tTesseract\n";
         let canon = |p: &str| (p == r"c:\progra~1\tesseract\desktop.exe").then(|| INSTALLED_EXE.to_lowercase());
-        let judged = judge(&listing(&format!("profiles\t2\n{short}")), Path::new(INSTALLED_EXE), |_| None, canon);
+        let judged = judge_fresh(&listing(&format!("profiles\t2\n{short}")), Path::new(INSTALLED_EXE), |_| None, canon);
         assert_eq!(judged, RuleState::BlockedByRule);
         // One the delete can't take beside one it can: still no Allow.
         let udp = rule(1, 0, PROTOCOL_UDP, 2, "*", "Tesseract");
@@ -847,13 +1025,58 @@ mod tests {
     #[test]
     fn v0_32_firewall_block_that_survives_allow_is_blocked_by_rule() {
         let replaced = Elevation::Ran(AllowKind::ReplaceBlock);
-        assert_eq!(after_allow(replaced, RuleState::Blocked), RuleState::BlockedByRule);
-        assert_eq!(after_allow(replaced, RuleState::Allowed), RuleState::Allowed);
-        assert_eq!(after_allow(replaced, RuleState::PublicNetwork), RuleState::PublicNetwork);
+        let read = |state: RuleState| Judged { state, winning_blocks: Vec::new() };
+        let after = |ran: Elevation, state: RuleState| remember_unreplaced(ran, read(state), &mut BTreeSet::new());
+        assert_eq!(after(replaced, RuleState::Blocked), RuleState::BlockedByRule);
+        assert_eq!(after(replaced, RuleState::Allowed), RuleState::Allowed);
+        assert_eq!(after(replaced, RuleState::PublicNetwork), RuleState::PublicNetwork);
         // Our own rule's Allow, or nothing run (UAC declined): the state as read.
-        assert_eq!(after_allow(Elevation::Ran(AllowKind::OurRule), RuleState::Blocked), RuleState::Blocked);
-        assert_eq!(after_allow(Elevation::NothingRan, RuleState::Blocked), RuleState::Blocked);
-        assert_eq!(after_allow(Elevation::NothingRan, RuleState::Missing), RuleState::Missing);
+        assert_eq!(after(Elevation::Ran(AllowKind::OurRule), RuleState::Blocked), RuleState::Blocked);
+        assert_eq!(after(Elevation::NothingRan, RuleState::Blocked), RuleState::Blocked);
+        assert_eq!(after(Elevation::NothingRan, RuleState::Missing), RuleState::Missing);
+    }
+
+    /// Review r7 (M1): r6's `BlockedByRule` lasted only for Allow's own answer. The Settings
+    /// row reads again straight after (and on every visit), `judge` called the same rule
+    /// replaceable again, and Allow was back: one UAC prompt per click. Now the rule Allow
+    /// left in place is remembered, every later read says `BlockedByRule`, and once the rule
+    /// is gone (or changed) Allow is offered again.
+    #[test]
+    fn v0_32_firewall_block_allow_left_in_place_stays_blocked_by_rule() {
+        let allow = rule(1, 1, PROTOCOL_UDP, 6, "*", RULE_NAME);
+        let block = rule(1, 0, PROTOCOL_UDP, 2, "*", "Policy block");
+        let other_block = rule(1, 0, PROTOCOL_UDP, 2, "*", "Another block");
+        let blocked = listing(&format!("profiles\t2\n{allow}{block}"));
+        let exe = Path::new(INSTALLED_EXE);
+        let mut remembered = BTreeSet::new();
+        let read = |l: &Listing, remembered: &BTreeSet<ListedRule>| judge(l, exe, |_| None, |_| None, remembered);
+
+        // Before any Allow: replaceable, so Allow is offered.
+        let before = read(&blocked, &remembered);
+        assert_eq!(before.state, RuleState::Blocked);
+        assert_eq!(before.winning_blocks, vec![blocked.rules[1].clone()]);
+        // `ReplaceBlock` ran and the block is still there.
+        let after = remember_unreplaced(Elevation::Ran(AllowKind::ReplaceBlock), read(&blocked, &remembered), &mut remembered);
+        assert_eq!(after, RuleState::BlockedByRule);
+        // Every later read says the same, not `Blocked` (no Allow, no prompt).
+        forget_gone(&mut remembered, &blocked);
+        assert_eq!(read(&blocked, &remembered).state, RuleState::BlockedByRule);
+        assert_eq!(read(&blocked, &remembered).state, RuleState::BlockedByRule);
+        // A second, new block beside it: the remembered one still decides.
+        let both = listing(&format!("profiles\t2\n{allow}{block}{other_block}"));
+        forget_gone(&mut remembered, &both);
+        assert_eq!(read(&both, &remembered).state, RuleState::BlockedByRule);
+        // The rule is gone: forgotten, and a new block for this program is replaceable again.
+        let replaced = listing(&format!("profiles\t2\n{allow}{other_block}"));
+        forget_gone(&mut remembered, &replaced);
+        assert!(remembered.is_empty());
+        assert_eq!(read(&replaced, &remembered).state, RuleState::Blocked);
+        assert_eq!(read(&blocked, &remembered).state, RuleState::Blocked, "it came back: try Allow once more");
+        // Allow that worked remembers nothing.
+        let fixed = listing(&format!("profiles\t2\n{allow}"));
+        let after = remember_unreplaced(Elevation::Ran(AllowKind::ReplaceBlock), read(&fixed, &remembered), &mut remembered);
+        assert_eq!(after, RuleState::Allowed);
+        assert!(remembered.is_empty());
     }
 
     /// Review r5 (M3): each network type's own switches. A firewall that is off, or that
@@ -926,14 +1149,81 @@ mod tests {
         assert_eq!(state(&format!("profiles\t2\n{service}"), INSTALLED_EXE), RuleState::Missing);
     }
 
+    /// One enabled UDP rule on Private for the installed program, with its other conditions
+    /// (remote addresses, local addresses, remote ports, adapter count, interface types).
+    fn narrowed(action: u8, conditions: [&str; 5]) -> String {
+        let [remote, local, remote_ports, adapters, types] = conditions;
+        format!("rule\t1\t{action}\t17\t2\t*\t\t{INSTALLED_EXE}\tTesseract\t{remote}\t{local}\t{remote_ports}\t{adapters}\t{types}\n")
+    }
+
+    /// Review r7 (M3): an allow narrowed to some addresses, ports or adapters may not carry
+    /// the phone, so it isn't coverage: `Missing`, and Allow adds the D13 rule.
+    #[test]
+    fn v0_32_firewall_narrowed_allow_is_not_coverage() {
+        let on_private = |rules: &str| state(&format!("profiles\t2\n{rules}"), INSTALLED_EXE);
+        let open = ["*", "*", "*", "0", "All"];
+        assert_eq!(on_private(&narrowed(1, open)), RuleState::Allowed);
+        // Empty strings mean "any" too, and the type list's case doesn't matter.
+        assert_eq!(on_private(&narrowed(1, ["", "", "", "0", "all"])), RuleState::Allowed);
+        for (what, conditions) in [
+            ("remote 127.0.0.1", ["127.0.0.1/255.255.255.255", "*", "*", "0", "All"]),
+            ("another local address", ["*", "192.168.50.7/255.255.255.255", "*", "0", "All"]),
+            ("remote port 53", ["*", "*", "53", "0", "All"]),
+            ("one adapter", ["*", "*", "*", "1", "All"]),
+            ("remote access only", ["*", "*", "*", "0", "RemoteAccess"]),
+        ] {
+            assert_eq!(on_private(&narrowed(1, conditions)), RuleState::Missing, "{what}");
+            // Beside an open allow, the open one still covers.
+            assert_eq!(on_private(&format!("{}{}", narrowed(1, conditions), narrowed(1, open))), RuleState::Allowed, "{what}");
+        }
+        // A narrowed allow is not "Disabled" either when it is off.
+        let off = narrowed(1, ["127.0.0.1", "*", "*", "0", "All"]).replacen("rule\t1", "rule\t0", 1);
+        assert_eq!(on_private(&off), RuleState::Missing);
+    }
+
+    /// Review r7 (M3): Windows applies a narrowed block only to the traffic it names, so
+    /// one for another remote address doesn't stop the phone. Skipped, not `Blocked`: Allow
+    /// would delete a rule someone narrowed on purpose.
+    #[test]
+    fn v0_32_firewall_narrowed_block_does_not_win() {
+        let allow = narrowed(1, ["*", "*", "*", "0", "All"]);
+        let on_private = |rules: &str| state(&format!("profiles\t2\n{allow}{rules}"), INSTALLED_EXE);
+        assert_eq!(on_private(&narrowed(0, ["*", "*", "*", "0", "All"])), RuleState::Blocked);
+        for conditions in [
+            ["203.0.113.9", "*", "*", "0", "All"],
+            ["*", "10.0.0.5", "*", "0", "All"],
+            ["*", "*", "53", "0", "All"],
+            ["*", "*", "*", "2", "All"],
+            ["*", "*", "*", "0", "Wireless"],
+        ] {
+            assert_eq!(on_private(&narrowed(0, conditions)), RuleState::Allowed, "{conditions:?}");
+        }
+    }
+
+    /// The real PC's conditions, as the COM read gives them: Windows' prompt rules are `*`
+    /// for addresses and ports (empty remote ports for protocol Any), no adapters and `All`
+    /// types, so they count; PowerToys' `LocalSubnet` rule doesn't.
+    #[test]
+    fn v0_32_firewall_real_listing_keeps_its_conditions() {
+        let real = listing(REAL);
+        let test = real.rules.iter().find(|r| r.program == TEST_EXE && r.protocol == PROTOCOL_UDP).unwrap();
+        assert!(test.unrestricted(), "{test:?}");
+        let ea = real.rules.iter().find(|r| r.name == "EA app (EADesktop)").unwrap();
+        assert_eq!((ea.protocol, ea.remote_ports.as_str()), (PROTOCOL_ANY, ""));
+        assert!(ea.unrestricted(), "{ea:?}");
+        let powertoys = r"C:\Program Files\PowerToys\PowerToys.MouseWithoutBorders.exe";
+        assert_eq!(state(REAL, powertoys), RuleState::Missing, "an allow for LocalSubnet only");
+        assert_eq!(state(REAL, r"C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe"), RuleState::Allowed);
+    }
+
     #[test]
     fn v0_32_firewall_program_paths_expand_and_normalize() {
         let text = "profiles\t2\nrule\t1\t1\t17\t2\t*\t\t\"%ProgramFiles%/TESSERACT/desktop.exe\"\tTesseract\n";
         let env = |name: &str| (name == "ProgramFiles").then(|| r"C:\Program Files".to_owned());
-        assert_eq!(judge(&listing(text), Path::new(INSTALLED_EXE), env, |_| None), RuleState::Allowed);
+        assert_eq!(judge_fresh(&listing(text), Path::new(INSTALLED_EXE), env, |_| None), RuleState::Allowed);
         assert_eq!(state(text, INSTALLED_EXE), RuleState::Missing, "an unknown variable stays as written");
         assert_eq!(
-            judge(&listing(&on(2, REAL)), Path::new(&format!(r"\\?\{TEST_EXE}")), |_| None, |_| None),
+            judge_fresh(&listing(&on(2, REAL)), Path::new(&format!(r"\\?\{TEST_EXE}")), |_| None, |_| None),
             RuleState::Allowed
         );
         assert_eq!(normalize_path(r"\\?\UNC\nas\apps\desktop.exe", &|_| None), r"\\nas\apps\desktop.exe");
@@ -955,7 +1245,7 @@ mod tests {
             }
         };
         let one = |program: &str| format!("profiles\t2\nrule\t1\t1\t17\t2\t*\t\t{program}\tTesseract\n");
-        let judged = |program: &str, exe: &str| judge(&listing(&one(program)), Path::new(exe), |_| None, canon);
+        let judged = |program: &str, exe: &str| judge_fresh(&listing(&one(program)), Path::new(exe), |_| None, canon);
         assert_eq!(judged(r"C:\PROGRA~1\Tesseract\desktop.exe", INSTALLED_EXE), RuleState::Allowed);
         assert_eq!(judged(r"D:\real\desktop.exe", r"D:\link\desktop.exe"), RuleState::Allowed);
         assert_eq!(judged(r"D:\link\desktop.exe", r"D:\real\desktop.exe"), RuleState::Allowed);
@@ -1102,6 +1392,74 @@ mod tests {
         assert_eq!(canonical(r"\\nas\apps\desktop.exe"), None);
     }
 
+    /// Review r7 (M2): the folder comes only from the Windows call, read the way
+    /// `GetSystemDirectoryW` answers: the length, or the size it needs, or 0.
+    #[test]
+    fn v0_32_firewall_system_dir_comes_from_the_windows_call() {
+        let answer = |dir: &'static str| {
+            move |buffer: &mut [u16]| {
+                let wide: Vec<u16> = dir.encode_utf16().collect();
+                if buffer.len() <= wide.len() {
+                    return wide.len() as u32 + 1;
+                }
+                buffer[..wide.len()].copy_from_slice(&wide);
+                wide.len() as u32
+            }
+        };
+        assert!(system_dir_from(|_| 0).is_err(), "the call failed: refuse, don't guess");
+        let long = Box::leak(format!(r"C:\{}\System32", "x".repeat(300)).into_boxed_str());
+        let relative = system_dir_from(answer(r"Windows\System32"));
+        if cfg!(windows) {
+            assert_eq!(system_dir_from(answer(SYSTEM)), Ok(PathBuf::from(SYSTEM)));
+            assert_eq!(system_dir_from(answer(long)), Ok(PathBuf::from(&*long)), "a buffer too small grows");
+            assert!(relative.unwrap_err().contains("full path"));
+        }
+        assert!(system_dir_from(|buffer: &mut [u16]| buffer.len() as u32 + 1).is_err(), "never settles");
+    }
+
+    /// Review r7 (M2): a `SystemRoot` pointing somewhere else doesn't move what Allow
+    /// elevates. Changing the variable inside this process would race the other tests (and
+    /// Windows' own DLLs read it), so a copy of this test binary runs the probe below with
+    /// it set to a fake folder and reports the `cmd.exe` Allow would elevate.
+    #[cfg(windows)]
+    #[test]
+    fn v0_32_firewall_elevated_target_ignores_system_root() {
+        let fake = std::env::temp_dir().join("tesseract-fake-windows");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "server::firewall::tests::v0_32_firewall_elevated_target_probe"])
+            .args(["--ignored", "--nocapture", "--test-threads=1"])
+            .env("SystemRoot", &fake)
+            .env("TESSERACT_FIREWALL_PROBE", "1")
+            .output()
+            .expect("run the probe");
+        let printed = String::from_utf8_lossy(&output.stdout);
+        let target = printed
+            .lines()
+            // The harness prints the test's name on the same line, before it.
+            .find_map(|l| l.split_once("ELEVATES=").map(|(_, target)| target))
+            .unwrap_or_else(|| panic!("the probe printed no target: {printed}"));
+        let args = printed.lines().find_map(|l| l.strip_prefix("ARGS=")).expect("the probe's parameters");
+        let exe = std::env::current_exe().unwrap();
+        let (expected, expected_args) = allow_command(&system_dir().unwrap(), &exe, AllowKind::OurRule).unwrap();
+        assert_eq!(Path::new(target), expected);
+        assert_eq!(args, expected_args, "netsh.exe comes from the same folder");
+        assert!(!Path::new(target).starts_with(&fake), "{target}");
+    }
+
+    /// Only for the test above, which runs it in a child process with `SystemRoot` changed.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "run by v0_32_firewall_elevated_target_ignores_system_root"]
+    fn v0_32_firewall_elevated_target_probe() {
+        if std::env::var("TESSERACT_FIREWALL_PROBE").as_deref() != Ok("1") {
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let (program, args) = allow_command(&system_dir().unwrap(), &exe, AllowKind::OurRule).unwrap();
+        println!("ELEVATES={}", program.display());
+        println!("ARGS={args}");
+    }
+
     /// Review r6 (L3): the COM read itself, against this machine's real firewall (CI runs
     /// it on windows-latest). Read-only and needs no admin rights. Checks numbers and paths
     /// only, never rule names, which Windows translates.
@@ -1112,6 +1470,9 @@ mod tests {
         assert!(listing.active <= 7, "profile bits {}", listing.active);
         assert!(listing.listed > 64, "only {} rules listed: the batch loop stopped early", listing.listed);
         assert!(!listing.rules.is_empty());
+        // Most program rules carry no other condition (review r7, M3); none reading so
+        // would mean the conditions are misread, and every allow would read `missing`.
+        assert!(listing.rules.iter().any(ListedRule::unrestricted), "no rule reads as unrestricted");
         // Core Networking - DHCP-In, one of Windows' own allow rules: svchost, UDP, local
         // port 68, the dhcp service. Strict on CI's runner image. A PC where a clean-up tool
         // removed Windows' built-in rules has none (the 2026-10-19 dev PC: 277 rules, none of

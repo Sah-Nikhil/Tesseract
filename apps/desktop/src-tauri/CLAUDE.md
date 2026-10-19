@@ -267,9 +267,12 @@ success while doing nothing. The rules below are the ones that have already caus
   block-all, or Group Policy's per-profile `AllowLocalPolicyMerge = 0`
   (`HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\<Profile>`; unset counts as merged,
   MDM's store isn't read), is `inboundBlocked`, with no Allow. Any enabled inbound allow rule
-  for this program counts, whatever its name; a block wins, and Allow replaces it only when
-  every winning block is UDP with this exe's exact path (quotes, case, slashes and `\\?\`
-  aside); otherwise `blockedByRule`, with no Allow. Reads are limited to 10 s
+  for this program counts, whatever its name, but only when nothing else narrows it
+  (`ListedRule::unrestricted`: any address and port, every adapter, interface types `All`); a
+  narrowed allow reads `missing` and a narrowed block is skipped (review r7). A block wins,
+  and Allow replaces it only when every winning block is UDP with this exe's exact path
+  (quotes, case, slashes and `\\?\` aside) and not one an earlier Allow left in place;
+  otherwise `blockedByRule`, with no Allow. Reads are limited to 10 s
   (`server::read_within`); a timeout is `Unknown("Windows Firewall didn't answer in time")`.
   `v0_32_firewall_live_listing_reads_real_rules` reads the real firewall; its DHCP-In check is
   strict only on CI (this dev PC has no built-in rules). A Domain-only network is `otherNetwork`, never judged as Private. Never go back
@@ -311,9 +314,12 @@ success while doing nothing. The rules below are the ones that have already caus
   picks the delete from the state it reads just before the prompt: name-scoped (the
   uninstaller's) normally, every inbound UDP rule for this program
   (`AllowKind::ReplaceBlock`) when a block rule wins. Declining UAC (`0x800704C7`) is not an
-  error: the state is read again. Allow is read → `elevate(kind)` → read → `after_allow`: a
-  block still there after `ReplaceBlock` reads `blockedByRule`. The UAC wait itself has no
-  time limit.
+  error: the state is read again. Allow is read → `elevate(kind)` → `firewall::read` →
+  `after_allow`: a block still there after `ReplaceBlock` reads `blockedByRule`, and the rule
+  goes into `firewall::UNREPLACEABLE` (in memory, never on disk), so every later read says
+  `blockedByRule` until that rule is gone or changed. Both programs come from
+  `GetSystemDirectoryW`, never `%SystemRoot%` or `PATH` (review r7). The UAC wait itself has
+  no time limit.
 
 ## Network safety (v0.24.11, ADR-0039)
 
