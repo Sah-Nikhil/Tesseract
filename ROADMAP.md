@@ -6197,7 +6197,7 @@ phone.
 
 ## v0.32 Stage B: Phone traffic over iroh to paired keys (2026-10-18, desktop + mobile)
 
-**Built in the working tree; test desktop and phone checks pending.** The Stage A gate passed;
+**Built in the working tree; test desktop and phone checks partly done.** The Stage A gate passed;
 ADR-0055 is in effect. Plan: `docs/plans/v0.32-iroh-transport.md`. This phase needs the
 desktop and phone to ship together. No release carrying v0.32 ships before v0.32.4 replaces
 n0's relay.
@@ -6231,8 +6231,8 @@ n0's relay.
 - [x] **Device-run fixes (2026-10-19):** the QR's LAN hint skips WSL, Hyper-V and VPN adapters;
       the Direct connections row counts any allow rule for the program and gives calm hints
       for Public, work-domain and blocked networks; the phone shows D11's not-paired sentence
-      and no "Error: " prefix. Reviewed four times (Opus r5, r6; Sol r7, r8). Not yet checked on a rebuilt test
-      desktop or APK.
+      and no "Error: " prefix. Reviewed four times (Opus r5, r6; Sol r7, r8). Later desktop
+      and APK checks are recorded below; the full checklists remain open.
 - [x] **Device-run fixes, second pass (2026-10-19, run r7d):** the Direct connections row reads
       which networks are connected from Windows' Network List Manager, so WSL's adapter no
       longer makes it say Public; every D11 failure (not only unreachable) ends a sync run and
@@ -6250,13 +6250,15 @@ n0's relay.
       connections reached a direct path even with Windows blocking the app, so approving a
       phone asks nothing and shows no UAC prompt. Settings keeps Allow as an optional extra
       (first sync after the phone app opens about 1 s faster); the hints no longer claim the
-      relay. `directConnectionsPromptShown` is retired. Not yet checked on a rebuilt test
-      desktop.
+      relay. `directConnectionsPromptShown` is retired. Device run r12 checked approval without
+      the question or desktop UAC and direct sync with the test exe's allow rules off; it did
+      not capture the pairing toast or test a newly unsent note.
 - [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
       Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
       a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
-- [ ] **Check the installer rule on a release candidate** and the Keychain path on a Mac.
+- [ ] **Check the release candidate installer adds no firewall rule and the uninstaller removes
+      this program's rule**, and check the Keychain path on a Mac.
 
 Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 413 bun, 623 jest; all passing (2026-10-19, after the first-phone question was removed). Typecheck and lint pass
-(the 13 existing mobile warnings). The device run (2026-10-19) checked the build before the device-run fixes;
-the fixes themselves are not yet checked on the test desktop or the phone.
+(the 13 existing mobile warnings). Device runs r11 and r12 checked the rebuilt test desktop
+and APK for the listed cases. The full checklists and release candidate checks remain open.

@@ -13,12 +13,18 @@ actual bound port in Settings: if 7415 is occupied, iroh retries on a free UDP p
 pairing QR carries that port. There is no TCP `/health` endpoint, so `curl` is useful only to
 confirm that old `http://<lan-ip>:7414/health` and tailnet URLs fail to connect.
 
-The test executable is run directly, so its installer never adds the Windows Firewall rule.
-Add an inbound UDP allow rule scoped to the **test `desktop.exe` path** and private networks by
-hand, then check Settings → Phone sync → Direct connections. Do not substitute the installed
-app's rule or run the installer. The Settings **Allow** button is another path to the same
-program-scoped rule, with a UAC prompt; verify it separately. Remove the test rule after the
-run by its exact name and program path.
+The test executable is run directly. The installer adds no rule in v0.32, and approving a
+phone asks nothing about the firewall. On the tested network, direct sync worked even with
+the test executable's allow rules disabled (device runs r7f and r12). Settings → Phone sync →
+Direct connections keeps optional **Allow** for a faster first sync after the phone app opens;
+it adds a private-network UDP rule for the exact test `desktop.exe` path after UAC. If a run
+needs a rule, use the test executable's path, not the installed app's rule. Restore each test
+rule to its prior state after the run.
+
+Windows writes `Query User` block rules for a new executable as soon as its firewall pop-up
+appears. **Allow** or **Cancel** only flips those rules; neither leaves a no-rule executable.
+Do not treat a dismissed pop-up as a clean no-rule case. Record the exact program path, rule
+names and enabled states before changing them.
 
 For API checks, show a fresh Pairing Code in the test desktop, then run
 `pwsh scripts/api-smoke.ps1 -EndpointId <desktop-key> -Code <pairing-code> -Addr <ip:port>`.
@@ -31,7 +37,8 @@ A Stage B phone test APK always uses iroh. There is no `EXPO_PUBLIC_IROH_PROTO` 
 Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle
 (`tmp/wsl-v032b-build.sh` did this on 2026-10-19: native build, A2 alignment and merged manifest
 checked; `mobile_test.md` § v0.32 Stage B). CI's `android-apk` action runs the same script but no
-hosted run has proved it. The live phone round trip remains unverified.
+hosted run has proved it. Device runs r7–r12 checked live pairing and direct sync; the full
+desktop and phone checklists remain open.
 
 **Desktop: "TesseractTest", never installed.**
 
@@ -87,6 +94,8 @@ hosted run has proved it. The live phone round trip remains unverified.
 - Pairing needs the user to scan the desktop's QR; there is no manual entry.
 - Release builds strip `console`, so logcat has no JS logs (the share path logs through
   `shareLog`, tag `TesseractShare`).
+- When Git Bash passes a Windows path to WSL, set `MSYS_NO_PATHCONV=1` for that invocation so
+  MSYS does not rewrite the path before WSL receives it.
 
 ## Phone safety rules (mandatory; learned the hard way)
 
@@ -115,6 +124,9 @@ The phone is the user's own, in daily use, while ADB is attached.
 5. Screenshots only while the test app is in front: `adb exec-out screencap -p > file.png` from
    Git Bash (PowerShell redirection corrupts the bytes). `screencap` renders a camera preview
    black.
+   Check that `com.v3sper.tesseract.test` is foreground before **every UI dump** too. A dump
+   taken while another app was in front captured its private screen on 2026-10-19; that file
+   was deleted. Do not dump or retain another app's UI.
 6. Restore anything changed for the run (e.g. `settings put system screen_off_timeout 300000`)
    and leave with HOME only if the test app is in front.
 7. **Sound is an input too** (2026-09-30). Playing a memo takes audio focus: it paused the
@@ -138,6 +150,15 @@ folder; rewrite it from rule 1 if it is gone.
 - `tauri build` can rewrite `src-tauri/Cargo.toml`'s line endings; check `git diff` after.
 - A new `.ps1` with non-ASCII text fails the repo's BOM test; run `bun run test:ts` after adding
   one.
+- Run `scripts/test-installer-hooks.ps1` with
+  `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-installer-hooks.ps1`.
+  Windows PowerShell refuses the unsigned script.
+- A phone on AC power is not USB-powered. For an awake device run use
+  `adb shell svc power stayon true`, then restore
+  `adb shell settings put global stay_on_while_plugged_in 0` when done.
+- A T3 crash cancels its running children. Before resuming a device run, check each child task's
+  status and the live device state: test desktop PIDs and executable paths, phone Wi-Fi and
+  foreground app, and `stay_on_while_plugged_in`. Do not infer those states from the last report.
 - `whisper-server`'s `verbose_json` response format runs an extra language-detection encode per
   request and doubles the time; use `json` or `srt` when measuring.
 - Speech for memo tests: Windows TTS (`System.Speech`) to WAV, ffmpeg to m4a/opus, push to

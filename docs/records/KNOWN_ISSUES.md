@@ -2904,3 +2904,15 @@ a network is host-only. A switch someone named that really is internal now count
 shows the calm Private-network hint. Still counted: a corporate VPN or other tunnel with a Public profile (by
 design, since Tailscale is a phone path), and any network whose adapter can't be looked up
 (logged once). Not yet checked on a rebuilt test desktop.
+
+## 2026-10-19 v0.32 Stage B: a firewall rule is optional for direct sync
+
+Device run r7f reached a direct LAN or tailnet path in all 20 fresh BLOCK and ALLOW runs.
+With Windows' block rules, the first fully direct sync after opening the phone app took
+2,407–4,041 ms in the measured runs; with the D13 allow rule it took 1,707–1,822 ms.
+Windows writes `Query User` block rules when its firewall pop-up first appears, so dismissing
+the pop-up cannot produce a fresh executable with no rule. Device run r12 disabled the test
+executable's three allow rules, then checked that approval asked nothing and the phone synced
+directly. D13 now leaves Allow in Settings as an optional first-sync speed improvement.
+The earlier notes above that say the fixes were untested or imply relay-only sync describe
+the state before r11 and r12. Public Wi-Fi, block-all and Domain-only paths remain unchecked.
