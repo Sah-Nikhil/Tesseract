@@ -243,14 +243,6 @@ pub struct VaultConfig {
     /// set up yet. Enabling Phone sync is the moment that sentence becomes true.
     #[serde(default)]
     pub close_to_tray_prompt_shown: bool,
-    /// v0.32 D13 (amended 2026-10-19): the one-time "Allow direct connections for faster
-    /// sync?" question, asked right after the user approves a phone while the private
-    /// network has no rule. Set when it is shown, whatever the answer, and never asked
-    /// again; Settings → Phone sync keeps its Allow button. `false` on an upgrading
-    /// config, so an existing user, who re-pairs once for v0.32 (migration 0025), is
-    /// asked at that approval.
-    #[serde(default)]
-    pub direct_connections_prompt_shown: bool,
     /// v0.20.5: notify when a background job fails for good.
     ///
     /// App behaviour, so it lives here and not in the OS (ADR-0026) — contrast
@@ -822,9 +814,6 @@ pub struct SettingsPatch {
     /// v0.19.7 D2b: written by FirstRun and by the first-Phone-sync-enable prompt.
     #[serde(default)]
     pub close_to_tray_prompt_shown: Option<bool>,
-    /// v0.32 D13: written by the first-phone question when it is shown.
-    #[serde(default)]
-    pub direct_connections_prompt_shown: Option<bool>,
     /// v0.20.5: see `VaultConfig::notify_job_failures`.
     #[serde(default)]
     pub notify_job_failures: Option<bool>,
@@ -918,9 +907,6 @@ fn apply_settings_patch(
     }
     if let Some(v) = patch.close_to_tray_prompt_shown {
         cfg.close_to_tray_prompt_shown = v;
-    }
-    if let Some(v) = patch.direct_connections_prompt_shown {
-        cfg.direct_connections_prompt_shown = v;
     }
     if let Some(v) = patch.notify_job_failures {
         cfg.notify_job_failures = v;
@@ -1152,7 +1138,6 @@ fn fresh_config(dir: &Path, ai_dir: Option<String>) -> VaultConfig {
         // so in practice macOS is never asked. Correct for now: ✕ there still quits
         // (ADR-0026), so there is nothing to ask about until phase 3.
         close_to_tray_prompt_shown: false,
-        direct_connections_prompt_shown: false,
         notify_job_failures: default_notify_job_failures(),
         canvas_open_mode: default_canvas_open_mode(),
         canvas_readable_zoom: default_canvas_readable_zoom(),
@@ -1479,26 +1464,21 @@ mod tests {
         assert!(!cfg.close_to_tray, "declining must not turn the behaviour on");
     }
 
-    /// v0.32 D13 (amended 2026-10-19): an upgrading config has never been asked the
-    /// first-phone question, so it reads `false`; the question's own patch sets it, and
-    /// a patch about anything else leaves it alone.
+    /// v0.32 D13: the first-phone question's flag, `directConnectionsPromptShown`, is gone
+    /// (decided 2026-10-19, user, after device run r7f: no question). Test desktops wrote
+    /// it, so a config carrying it must still load (a failed read sends the app to
+    /// FirstRun), a patch naming it must still apply, and it is never written back.
     #[test]
-    fn v0_32_direct_connections_prompt_flag_defaults_off_and_patches() {
-        let old = r#"{"vaultPath":"C:/vault","serverEnabled":true,"closeToTrayPromptShown":true}"#;
-        let mut cfg: VaultConfig = serde_json::from_str(old).unwrap();
-        assert!(!cfg.direct_connections_prompt_shown, "an upgrading user is asked once");
-        assert!(!fresh_config(Path::new("C:/vault"), None).direct_connections_prompt_shown);
-
-        let other: SettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        apply_settings_patch(&mut cfg, other).unwrap();
-        assert!(!cfg.direct_connections_prompt_shown);
-
-        let shown: SettingsPatch =
-            serde_json::from_str(r#"{"directConnectionsPromptShown":true}"#).unwrap();
-        apply_settings_patch(&mut cfg, shown).unwrap();
-        assert!(cfg.direct_connections_prompt_shown);
-        let json = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(json["directConnectionsPromptShown"], serde_json::json!(true));
+    fn v0_32_the_retired_direct_connections_prompt_flag_reads_and_is_never_written() {
+        let written_on = r#"{"vaultPath":"C:/vault","directConnectionsPromptShown":true}"#;
+        let mut cfg: VaultConfig = serde_json::from_str(written_on).expect("an old config still loads");
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"directConnectionsPromptShown":true,"theme":"dark"}"#)
+                .expect("an old patch still parses");
+        apply_settings_patch(&mut cfg, patch).unwrap();
+        assert_eq!(cfg.theme, "dark");
+        let out = serde_json::to_string(&cfg).unwrap();
+        assert!(!out.contains("directConnectionsPromptShown"), "the field is not written back: {out}");
     }
 
     /// v0.19.7: both switches round-trip through `SettingsPatch`, and an absent

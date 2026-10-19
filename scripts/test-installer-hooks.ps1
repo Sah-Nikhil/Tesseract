@@ -88,7 +88,7 @@ try {
   & $makensis "/V2" "/DOUTFILE=$exe" "/DHOOKS=$hooks" "/DFIREWALL_LOG=$firewallLog" $harness
   if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
 
-  Write-Host "Install -> no firewall command (no UAC prompt at install; the desktop asks after the first phone)"
+  Write-Host "Install -> no firewall command (no UAC prompt at install; Allow lives in Settings)"
   Reset
   Run @("/POSTINSTALL")
   $log = @(FirewallLog)

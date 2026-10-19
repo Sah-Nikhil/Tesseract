@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import * as api from "../lib/api";
 import type { PairingRequest } from "../lib/api";
-import { offerDirectConnections } from "../lib/direct-connections";
 
 // v0.21 D5 (ADR-0032) — the second lock on pairing, and the one you can see.
 //
@@ -75,11 +74,9 @@ export default function PairingApprovalDialog() {
     async (approved: boolean) => {
       if (!request) return;
       setBusy(true);
-      let paired = false;
       try {
         await api.answerPairing(request.requestId, approved);
         if (approved) {
-          paired = true;
           toast.success(`${request.deviceName} is now paired.`);
           await qc.invalidateQueries({ queryKey: ["devices"] });
         }
@@ -91,9 +88,6 @@ export default function PairingApprovalDialog() {
         setBusy(false);
         setRequest(null);
       }
-      // v0.32 D13 (amended 2026-10-19): the one-time direct-connections question, after
-      // this dialog has closed. It decides for itself whether to show.
-      if (paired) void offerDirectConnections(qc);
     },
     [request, qc],
   );

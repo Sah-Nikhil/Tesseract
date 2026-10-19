@@ -561,10 +561,6 @@ export interface VaultConfig {
   // enable — whichever comes first. Distinct from closeToTrayNoticeShown: this one
   // records the question, that one records the after-the-fact explanation.
   closeToTrayPromptShown: boolean;
-  // v0.32 D13 (amended 2026-10-19): has the one-time "Allow direct connections for faster
-  // sync?" question been shown after a phone was approved? Set when shown, whatever the
-  // answer; never asked again.
-  directConnectionsPromptShown: boolean;
   // v0.20.5: notify when a background job fails for good. Defaults on — shipping it
   // off would preserve the exact silence the phase exists to end. The rail badge is
   // NOT gated on this: off means "stop interrupting me", not "stop telling me".
@@ -610,7 +606,6 @@ export interface SettingsPatch {
   startMinimized?: boolean; // v0.19.7 D9
   closeToTrayNoticeShown?: boolean; // v0.19.7 D4
   closeToTrayPromptShown?: boolean; // v0.19.7 D2b
-  directConnectionsPromptShown?: boolean; // v0.32 D13, amended 2026-10-19
   notifyJobFailures?: boolean; // v0.20.5
   canvasOpenMode?: CanvasOpenMode; // v0.30.7 — anything else is refused
   canvasReadableZoom?: number; // v0.30.7 — clamped to 0.2–1 in Rust
@@ -677,9 +672,9 @@ export type FirewallState =
   | { unknown: string };
 export const firewallState = () => invoke<FirewallState>("firewall_state");
 /** Adds the rule elevated — **one UAC prompt** — then reads the state again. Only ever
- *  called after a click (the Settings Allow button or the first-phone question's Allow,
- *  both through `allowDirectConnections`). Declining the prompt resolves with the state
- *  read again; it rejects only when elevating or the command fails. */
+ *  called after a click on Settings → Phone sync's Allow (`allowDirectConnections`).
+ *  Declining the prompt resolves with the state read again; it rejects only when
+ *  elevating or the command fails. */
 export const firewallAllow = () => invoke<FirewallState>("firewall_allow");
 
 /** v0.32 (D6): mint a new desktop key. Disconnects every phone first; each must

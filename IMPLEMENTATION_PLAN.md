@@ -824,7 +824,7 @@ interface VaultConfig {
   startMinimized: boolean;      // v0.19.7: the login launch goes straight to the tray. Consulted only when started with `--minimized`, which only the login registration passes
   closeToTrayNoticeShown: boolean; // v0.19.7: the one-time "still running in the tray" notification has fired. Not user-facing
   closeToTrayPromptShown: boolean; // v0.19.7: the user has been ASKED whether ✕ keeps the app running (at FirstRun, or on first enabling Phone sync). Not user-facing
-  directConnectionsPromptShown: boolean; // v0.32 D13 (amended 2026-10-19): the one-time "Allow direct connections for faster sync?" question after a phone is approved has been shown. Default false. Set when shown, whatever the answer; never asked again. Patchable through update_settings. Not user-facing
+  // directConnectionsPromptShown: retired 2026-10-19 with D13's first-phone question (v0.32 test builds only). Ignored on read, never written
   notifyJobFailures: boolean;   // v0.20.5 (ADR-0030): OS notification when a background job fails for good. Default true
   canvasOpenMode: "readable" | "all"; // v0.30.7: how the Inbox and every Custom Canvas frame themselves on opening. "readable" fits everything but never zooms out past canvasReadableZoom, centred on the content; "all" is v0.19.8's plain fit. Default "readable". Any other value is refused by update_settings
   canvasReadableZoom: number;   // v0.30.7: the readable floor as a zoom factor. Default 0.75; clamped to 0.2–1 on write (a fit never zooms in past 1:1)

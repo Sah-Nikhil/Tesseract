@@ -6217,8 +6217,8 @@ n0's relay.
 - [x] **Reachability controls:** the endpoint prefers a fixed UDP port and falls back to an
       assigned port; `/health` refreshes address hints without changing the pinned key. The
       Windows Settings row reads the firewall in process (`INetFwPolicy2`) and offers
-      **Allow** where a rule helps; the desktop asks once after a phone is approved, the
-      installer adds no rule, and the uninstaller removes it (D13, amended 2026-10-19).
+      **Allow** where a rule helps; approving a phone asks nothing (Allow is optional, about
+      1 s faster first sync; device run r7f), the installer adds no rule, and the uninstaller removes it (D13, amended 2026-10-19).
 - [x] **Test surfaces:** in-process transport, key-binding, migration, identity, route and
       UI tests are in the tree. `examples/iroh_smoke.rs` and `scripts/api-smoke.ps1` are ready
       for a live test desktop.
@@ -6243,12 +6243,20 @@ n0's relay.
       after a re-pair no longer reads "no longer paired". Review r10 (Sol) then: only known
       host-only switches are skipped (a Hyper-V external switch counts even with no gateway),
       only connections that are up decide, and every late answer for an old pairing becomes
-      `PairingChangedError`. Not yet checked on a rebuilt test desktop or APK.
+      `PairingChangedError`. Checked on the rebuilt test desktop and APK `v032e` (device run
+      r11): pairing kept across the install, the wrong-key sentence shown once with no prefix
+      or repeats, the Disconnect title, the firewall row on this PC with WSL.
+- [x] **No first-phone question (2026-10-19, user, after device run r7f):** 20 fresh
+      connections reached a direct path even with Windows blocking the app, so approving a
+      phone asks nothing and shows no UAC prompt. Settings keeps Allow as an optional extra
+      (first sync after the phone app opens about 1 s faster); the hints no longer claim the
+      relay. `directConnectionsPromptShown` is retired. Not yet checked on a rebuilt test
+      desktop.
 - [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
       Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
       a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
 - [ ] **Check the installer rule on a release candidate** and the Keychain path on a Mac.
 
-Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 422 bun, 623 jest; all passing (2026-10-19, after review round r10). Typecheck and lint pass
+Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 413 bun, 623 jest; all passing (2026-10-19, after the first-phone question was removed). Typecheck and lint pass
 (the 13 existing mobile warnings). The device run (2026-10-19) checked the build before the device-run fixes;
 the fixes themselves are not yet checked on the test desktop or the phone.

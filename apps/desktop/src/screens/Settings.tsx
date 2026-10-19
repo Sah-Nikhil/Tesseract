@@ -1084,8 +1084,8 @@ function PhoneSyncSection() {
   const [devicesDraft, setDevicesDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Its own flag: the UAC prompt can sit unanswered for minutes, and nothing else on
-  // the pane needs to wait for it. Shared with the first-phone question's Allow, so the
-  // row can't raise a second prompt while that one is open (review r5, L3).
+  // the pane needs to wait for it. Kept outside the row, so a second click (or the row
+  // remounting) can't raise a second prompt while one is open (review r5, L3).
   const firewallBusy = useAllowingDirectConnections();
   // v0.32 (D13): read through Windows Firewall's COM object, no admin rights. Not polled: it changes only by
   // the Allow button below or by hand in Windows' own firewall settings. Read whether
@@ -1209,7 +1209,7 @@ function PhoneSyncSection() {
   };
 
   // v0.32 (D13): this program's rule, elevated — one UAC prompt — then the rule read
-  // again. Shared with the first-phone question (`lib/direct-connections.ts`).
+  // again (`lib/direct-connections.ts`). Optional: phones sync directly without it.
   const allowFirewall = () => allowDirectConnections(qc);
 
   // v0.32 (D6): a new desktop key, asked for or forced. Rust disconnects every phone

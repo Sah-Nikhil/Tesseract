@@ -257,8 +257,9 @@ success while doing nothing. The rules below are the ones that have already caus
   Devices waits for re-pair confirmation; an unreadable key stops Phone sync. Reset desktop
   identity revokes the Devices before minting a new key. `server/firewall.rs` reads the
   firewall and adds the program-scoped, private-network UDP rule. The installer adds no rule
-  (D13, amended 2026-10-19); the desktop asks once after the first phone is approved
-  (`lib/direct-connections.ts`), and Settings keeps Allow. The uninstaller deletes the rule
+  (D13, amended 2026-10-19); approving a phone asks nothing (decided 2026-10-19, device run
+  r7f: phones reach a direct path without the rule), and Settings → Phone sync keeps Allow as
+  an optional extra (`lib/direct-connections.ts`). The uninstaller deletes the rule
   with Allow's delete half (`v0_32_firewall_allow_delete_matches_the_uninstaller`). The
   uninstall path is unverified.
 - **The firewall read** is `INetFwPolicy2` over COM in process (`firewall::read_listing`,
@@ -327,7 +328,7 @@ success while doing nothing. The rules below are the ones that have already caus
 - **The firewall Allow** is one elevated `cmd.exe /d /v:off /s /c` that deletes this program's
   rule and adds the D13 rule (one UAC prompt, shown as Windows Command Processor).
   `firewall::allow_command` is pure; its delete half is tested against `installer-hooks.nsh`.
-  Shared by the Settings row and the first-phone question (`allowDirectConnections`). Rust
+  Called only by the Settings row (`allowDirectConnections`). Rust
   picks the delete from the state it reads just before the prompt: name-scoped (the
   uninstaller's) normally, every inbound UDP rule for this program
   (`AllowKind::ReplaceBlock`) when a block rule wins. Declining UAC (`0x800704C7`) is not an

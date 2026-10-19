@@ -86,10 +86,19 @@ export interface FirewallView {
 export const NETWORK_PROFILE_PATH =
   "Windows Settings → Network & internet → Wi-Fi (or Ethernet) → your network → Network profile type → Private";
 
-const RELAY_ALLOW = "Phones sync through the relay. Allow direct connections for faster sync on this network.";
+/**
+ * Where Allow is offered it is optional (decided 2026-10-19, user, after device run r7f):
+ * the desktop's own outbound UDP opens Windows' stateful firewall for the phone's replies,
+ * so phones reach a direct path without the rule. The rule only makes the first sync after
+ * the phone app opens go direct at once, about a second sooner.
+ */
+const DIRECT_ALLOW = "Phones sync directly. Allow makes the first sync after the phone app opens a little faster.";
+
+/** What Allow does, on hover, so the hint stays one line. */
+const ALLOW_TIP = "Adds a rule for this app in Windows Firewall, for private networks only. Windows asks first.";
 
 /**
- * Phones sync through the relay in every state but "allowed", so none of them is an error:
+ * Phones sync in every state, directly or through the relay, so none of them is an error:
  * the row is a calm hint in the muted tone, never a warning (privacy and security never at
  * the cost of friction, user 2026-10-19).
  */
@@ -100,12 +109,14 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
     return { hint: "Phones connect directly on this network.", tone: "success", canAllow: false };
   }
   // A missing and a turned-off rule read the same: Allow fixes both.
-  if (state === "missing" || state === "disabled") return { hint: RELAY_ALLOW, tone: "muted", canAllow: true };
+  if (state === "missing" || state === "disabled") {
+    return { hint: DIRECT_ALLOW, tone: "muted", canAllow: true, tip: ALLOW_TIP };
+  }
   if (state === "publicNetwork") {
     // D13 amended 2026-10-19: the rule stays private-only, so Allow would add a rule that
     // doesn't apply here. Marking the network Private is the fix.
     return {
-      hint: "Phones sync through the relay. For faster sync at home, set this network to Private in Windows.",
+      hint: "Phones still sync. For a faster first sync at home, set this network to Private in Windows.",
       tone: "muted",
       canAllow: false,
       tip: NETWORK_PROFILE_PATH,
@@ -115,7 +126,7 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
     // Windows lets a block rule win over any allow. Decided 2026-10-19 (user, after review
     // r5): Allow replaces it. Most come from dismissing Windows' own firewall pop-up.
     return {
-      hint: "Phones sync through the relay. Allow direct connections to replace the rule that blocks them.",
+      hint: "Phones sync directly. Allow replaces the rule that blocks this app, for a faster first sync.",
       tone: "muted",
       canAllow: true,
       tip: "Allow removes this app's incoming UDP rules in Windows Firewall, the blocking one included, and adds one for private networks.",
@@ -126,7 +137,7 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
     // way, or one Allow already failed to replace): no Allow, so no UAC prompt that changes
     // nothing (review r6, M1). The rule is the user's or an admin's to change.
     return {
-      hint: "Phones sync through the relay. A rule in Windows Defender Firewall blocks this app.",
+      hint: "Phones still sync. A rule in Windows Defender Firewall blocks this app.",
       tone: "muted",
       canAllow: false,
       tip: "Windows Defender Firewall with Advanced Security → Inbound Rules",
@@ -136,7 +147,7 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
     // "Block all incoming connections", or a policy that ignores rules made on this PC:
     // no rule can fix it, so no Allow (review r5, M3).
     return {
-      hint: "Phones sync through the relay. Windows blocks all incoming connections on this network.",
+      hint: "Phones still sync. Windows blocks all incoming connections on this network.",
       tone: "muted",
       canAllow: false,
       tip: "Set in Windows Security → Firewall & network protection, or by your organisation's policy. An app's rule can't change it.",
@@ -146,7 +157,7 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
     // A domain (work) network only: the rule is private-only and the network's policy
     // decides, so nothing to offer (review r5, M1).
     return {
-      hint: "Phones sync through the relay on this network.",
+      hint: "Phones still sync on this network.",
       tone: "muted",
       canAllow: false,
       tip: "This is a work (domain) network, so its policy decides what can connect.",
@@ -155,38 +166,12 @@ export function firewallView(state: FirewallState | undefined): FirewallView | n
   // `unknown`: the rule may well be there, but Allow is still the one way to make sure
   // from here. The reason goes in the tooltip.
   return {
-    hint: "Couldn't check Windows Firewall. Allow direct connections for faster sync.",
+    hint: "Couldn't check Windows Firewall. Allow for a faster first sync after the phone app opens.",
     tone: "muted",
     canAllow: true,
     tip: withStop(state.unknown),
   };
 }
-
-/**
- * D13, amended 2026-10-19: the one-time question after the user approves a phone. Asked
- * only while it has never been shown (`directConnectionsPromptShown`, `undefined` until
- * the settings are read) and only when Allow would help: the private network has no
- * rule, a turned-off one, or a block rule for this app (Allow replaces it, decided
- * 2026-10-19). Not when direct connections already work, not on a Public or work network
- * (the rule is private-only), not when Windows blocks all incoming connections or a block
- * rule Allow can't remove wins, not off Windows, and not when the firewall couldn't be read. "Once" means once where it helps:
- * an approval that shows nothing leaves the question unspent.
- */
-export function shouldAskDirectConnections(
-  promptShown: boolean | undefined,
-  state: FirewallState | undefined,
-): boolean {
-  if (promptShown !== false) return false;
-  return state === "missing" || state === "disabled" || state === "blocked";
-}
-
-/** The question itself, drawn by `confirmAction`. Calm on purpose: sync works either way. */
-export const DIRECT_CONNECTIONS_PROMPT: ConfirmRequest = {
-  title: "Allow direct connections for faster sync?",
-  description: "Phones sync either way, through the relay. Windows asks first.",
-  okLabel: "Allow",
-  cancelLabel: "Not now",
-};
 
 /** D7: the Port row's hint, from what was actually bound. */
 export function portHint(

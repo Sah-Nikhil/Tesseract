@@ -649,7 +649,7 @@ impl AllowKind {
     }
 }
 
-/// D13's **Allow** (the Settings row and the first-phone question): one elevated `cmd.exe`
+/// D13's **Allow** (Settings → Phone sync's Direct connections row): one elevated `cmd.exe`
 /// (one UAC prompt) that deletes rules for `exe` (`kind`) and then adds ours. Returns the
 /// program to elevate and its parameters; never runs anything, so a test can check the
 /// exact command.

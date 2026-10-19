@@ -4219,27 +4219,25 @@ checked on a running pair. Keep the real desktop and Vault out of the run.
       "Phones connect directly on this network." with no Allow, and no console window flashes
       when the pane opens. With those rules off (user, admin): on Public Wi-Fi the row gives
       the Private-network hint with no Allow and the Settings path on hover; on a Private
-      network only it offers Allow, and Allow (one UAC prompt) turns it green. First-phone
-      question: with `directConnectionsPromptShown` removed from the test config and a Private
-      network with no rule, Approve a phone; the app asks "Allow direct connections for faster
-      sync?" (Not now / Allow). Not now: no UAC, the flag is `true`, the row keeps Allow, and a
-      re-pair asks nothing. Reset the flag, re-pair, Allow: one UAC prompt, then the row is
-      green. On a Public network: no question. Release candidate on the real machine (user):
+      network only it offers Allow, and Allow (one UAC prompt) turns it green. Approving a
+      phone asks nothing and shows no UAC prompt, whatever the firewall state (decided
+      2026-10-19 after device run r7f); the row's Allow hint reads as optional (the first sync
+      after the phone app opens is a little faster) and fits one line. Release candidate on the real machine (user):
       the installer shows **no** admin prompt; uninstall removes the rule (one UAC prompt;
       `netsh advfirewall firewall show rule name="Tesseract direct phone connections"` then
       says no rules match).
       After review r5: opening the pane starts no `powershell.exe`. Answering **No** at UAC
-      shows no red toast and the row still offers Allow. While the question's UAC prompt is
-      up, the row's Allow reads "Waiting…" and is disabled. With a block rule for the exe
+      shows no red toast and the row still offers Allow. While Allow's UAC prompt is up, the
+      button reads "Waiting…" and is disabled. With a block rule for the exe
       (dismiss Windows' pop-up for a fresh test exe), the row offers Allow with the "replace"
-      hint, the first approval asks, and Allow leaves only "Tesseract direct phone
+      hint, and Allow leaves only "Tesseract direct phone
       connections" (Private) for that exe in Advanced Security. Windows Security → Private →
       "Blocks all incoming connections" on: the row says Windows blocks all incoming
       connections, no Allow (turn it back off). Private firewall off: the row reads Allowed
-      (turn it back on). Domain-only PC, if one exists: the other-network line, no question.
+      (turn it back on). Domain-only PC, if one exists: the other-network line.
       After review r6: a **protocol Any** block rule for the test exe added by hand gives the
       "a rule in Windows Defender Firewall blocks this app" line, no Allow, Inbound Rules on
-      hover, and no question at approval (delete the rule after). Windows' own pop-up
+      hover (delete the rule after). Windows' own pop-up
       dismissed for a fresh exe: Allow ends on Allowed; if it ends on the blocks-this-app line,
       record the rule's exact program string. CI's Windows `cargo test` passes
       `v0_32_firewall_live_listing_reads_real_rules`.
