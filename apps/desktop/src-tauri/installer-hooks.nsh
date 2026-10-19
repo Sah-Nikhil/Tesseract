@@ -39,9 +39,9 @@
 
 ; v0.32 D13, amended 2026-10-19 (user): the installer adds no firewall rule. It was the
 ; install's only admin prompt, shown to people with no phone, and its requester read
-; "Windows Command Processor". The desktop asks once instead, right after the first phone
-; is approved, and Settings → Phone sync keeps an Allow button
-; (`server::firewall::allow_command`). There is deliberately no NSIS_HOOK_POSTINSTALL;
+; "Windows Command Processor". Approving a phone asks nothing either (decided 2026-10-19
+; after device run r7f: phones reach a direct path without the rule); Settings → Phone sync
+; keeps an optional Allow button (`server::firewall::allow_command`). There is deliberately no NSIS_HOOK_POSTINSTALL;
 ; the uninstall hook below still removes the rule.
 
 ; v0.30.2 (ADR-0026 amendment): hand the registration across a reinstall.
@@ -129,8 +129,8 @@
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "${TESSERACT_RUN_KEY}" "${TESSERACT_AUTOSTART_NAME}"
     DeleteRegValue HKCU "${TESSERACT_APPROVED_KEY}" "${TESSERACT_AUTOSTART_NAME}"
-    ; v0.32 D13: remove this program's rule, whether Settings' Allow (or the first-phone
-    ; question) added it. The same scoped delete Allow runs before its add, so a test
+    ; v0.32 D13: remove this program's rule, added by Settings' Allow (or, on a v0.32 test
+    ; build, by the retired first-phone question). The same scoped delete Allow runs before its add, so a test
     ; desktop's rule (another program, same name) is left alone.
     Push $0
     Push $1
