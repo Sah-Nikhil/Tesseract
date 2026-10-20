@@ -124,6 +124,9 @@ direct path is unavailable. The relay forwards encrypted traffic; it cannot read
 The Vault is a folder on your disk that you can back up like any other. v0.32 test builds use
 n0's relay. A release carrying v0.32 waits for our own relay.
 
+The Stage B transport is in draft PR [#46](https://github.com/Sah-Nikhil/Tesseract/pull/46).
+It remains a test build until the relay planned for v0.32.4 is ready.
+
 ```mermaid
 flowchart LR
     P["Phone<br/>capture · transcribe · browse"] <-->|"encrypted direct path or relay"| D["Desktop<br/>the Vault · the AI · the canvas"]

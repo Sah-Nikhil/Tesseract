@@ -1,9 +1,9 @@
 # Architecture — the short version
 
-Canonical: `IMPLEMENTATION_PLAN.md` (883 lines, and the schema comments there are worth
-reading before you touch a column). This page is the map, not the territory. Refreshed
-2026-09-24 against v0.30.4; re-checked 2026-09-26 against v0.30.10: no migration, table or
-HTTP route has changed since (still 18 desktop migrations, 10 mobile, 101 IPC commands).
+Canonical: `IMPLEMENTATION_PLAN.md` (read the schema comments before changing a column).
+This page is a map. Its schema counts below are a 2026-09-26 snapshot and predate v0.32's
+migration 0025 and iroh transport. Read the v0.32 amendments in `IMPLEMENTATION_PLAN.md`
+and the current Stage B status in `docs/plans/v0.32-iroh-transport.md`.
 
 ## Layout
 
@@ -29,6 +29,8 @@ Commands: `bun run dev` · `bun run typecheck && bun run lint` · `bun run test`
 **Desktop is the backend** (ADR-0009). The Rust core owns SQLite, the AI job queue, Sync,
 Insights and an axum HTTP server the phone calls over iroh. Test builds use n0's relay for
 reachability; a release carrying v0.32 waits for our own relay (ADR-0055).
+Draft PR [#46](https://github.com/Sah-Nikhil/Tesseract/pull/46) stays unmerged until that
+relay is ready. Local Windows runs passed every `ci.yml` job; hosted Actions jobs did not start.
 
 **Mobile is a capture device** with its own SQLite mirror, its own on-device Whisper/Qwen
 pipeline for voice memos, and a pull/push sync loop. It never runs the clustering.

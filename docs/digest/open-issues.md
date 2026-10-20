@@ -6,6 +6,14 @@ fixed history stay in the source file. **Re-checked against the code 2026-09-24*
 rows that turned out fixed were corrected in the source and dropped here. Release, phone and
 CI lines updated 2026-09-26 (v0.30.10).
 
+**Stage B update, 2026-10-20:** Every `ci.yml` job passed locally on Windows, including
+710 cargo, 413 bun, 623 jest and 97 Playwright tests. GitHub Actions still did not start
+jobs. Draft PR [#46](https://github.com/Sah-Nikhil/Tesseract/pull/46) waits for v0.32.4's
+own relay before merge. Open checks include Mac Keychain, the `v032e` v1-upgrade regression,
+an optional second Windows profile restore, and the QR hint on a non-Tailscale VPN. The
+installer check moved to v0.32.4's first release candidate. Repeated `api-smoke.ps1` runs
+against one Vault can fail at the tag step; see `KNOWN_ISSUES.md`.
+
 ## Would actually bite a user
 
 | | |

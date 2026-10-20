@@ -37,7 +37,8 @@ A Stage B phone test APK always uses iroh. There is no `EXPO_PUBLIC_IROH_PROTO` 
 Run `apps/mobile/modules/iroh-transport/build-rust.sh` in the WSL scratch clone before Gradle
 (`tmp/wsl-v032b-build.sh` did this on 2026-10-19: native build, A2 alignment and merged manifest
 checked; `mobile_test.md` § v0.32 Stage B). CI's `android-apk` action runs the same script but no
-hosted run has proved it. Device runs r7–r12 checked live pairing and direct sync; the full
+hosted run has proved it. Device runs r7–r15 checked live pairing, direct and relay paths,
+key binding and re-pairing; the full
 desktop and phone checklists remain open.
 
 **Desktop: "TesseractTest", never installed.**
@@ -159,6 +160,17 @@ folder; rewrite it from rule 1 if it is gone.
 - A T3 crash cancels its running children. Before resuming a device run, check each child task's
   status and the live device state: test desktop PIDs and executable paths, phone Wi-Fi and
   foreground app, and `stay_on_while_plugged_in`. Do not infer those states from the last report.
+- Cancel every device-run child task when its run ends. After a Claude or Codex usage-limit
+  reset, T3 may restart an interrupted child with a stale brief. On 2026-10-20 an old
+  2026-10-19 child closed the test desktop, started a scratch desktop and asked to pair a
+  smoke device; the owner declined. After a reset, check for unexpected `desktop.exe`, CDP
+  and ADB activity before trusting the device or desktop state.
+- A PC restart stops the test desktop. Relaunch the same executable to keep its key and Vault.
+  If ADB over USB disappears, use a data-capable cable, set USB mode to File transfer and
+  allow USB debugging again.
+- A third `scripts/api-smoke.ps1` run against the same Vault can fail at the tag step with
+  `expected one new tag, 98 -> 98`. Earlier runs leave the tag. Use a fresh Vault or inspect
+  that tag state before treating the failure as an app defect.
 - `whisper-server`'s `verbose_json` response format runs an extra language-detection encode per
   request and doubles the time; use `json` or `srt` when measuring.
 - Speech for memo tests: Windows TTS (`System.Speech`) to WAV, ffmpeg to m4a/opus, push to

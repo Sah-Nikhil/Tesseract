@@ -1,5 +1,10 @@
 # Digest — the short version of the docs
 
+**Stage B update, 2026-10-20:** The older release and phase snapshots below describe their
+dates. Current v0.32 status is in [`state.md`](state.md), [`decisions.md`](decisions.md)
+and [`WHATS_LEFT.md`](../../WHATS_LEFT.md). Draft PR
+[#46](https://github.com/Sah-Nikhil/Tesseract/pull/46) remains unmerged until v0.32.4's relay.
+
 Nine short pages that stand in for ~600KB of canonical documentation. **These are reading
 copies for a human.** They are not canonical: they summarise, and a summary is allowed to
 be wrong in a way `IMPLEMENTATION_PLAN.md` is not. When a digest and a source doc
@@ -32,10 +37,11 @@ published 0.14.0) / working-tree **v0.30.10**: `state.md`, `releasing.md`, `open
 
 Tesseract is a single-user "digital brain": notes, an infinite canvas, a filing system and
 a knowledge graph over one local SQLite Vault. The desktop app (Tauri + React + a thin Rust
-core) *is* the backend; an Expo Android app pairs with it over Tailscale or LAN and is
-mostly a capture device. Everything AI runs locally, through `llama-server` and
-`whisper-server` slots on the desktop and on-device models on the phone — nothing about your
-notes leaves the machine; the only outbound traffic is model downloads, update checks and a
-link preview fetch. You never file anything: captures land in the Inbox, and **Sync**, which
+core) *is* the backend; an Expo Android app pairs with it over iroh on a direct Wi-Fi or
+tailnet path or through an encrypted relay in v0.32 test builds. The phone is mostly a
+capture device. Everything AI runs locally, through `llama-server` and
+`whisper-server` slots on the desktop and on-device models on the phone. The relay forwards
+encrypted Vault traffic without reading it. You never file anything: captures land in the
+Inbox, and **Sync**, which
 you trigger, groups and files them. **Insights** watches in the background and may only
 *suggest*. Filing something by hand means Sync never re-files it.

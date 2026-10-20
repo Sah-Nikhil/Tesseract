@@ -2916,3 +2916,17 @@ executable's three allow rules, then checked that approval asked nothing and the
 directly. D13 now leaves Allow in Settings as an optional first-sync speed improvement.
 The earlier notes above that say the fixes were untested or imply relay-only sync describe
 the state before r11 and r12. Public Wi-Fi, block-all and Domain-only paths remain unchecked.
+
+## 2026-10-20 v0.32 Stage B: repeated API smoke run reuses a tag
+
+`scripts/api-smoke.ps1` failed on its third run against the same test Vault at the tag step:
+`expected one new tag, 98 -> 98`. Earlier runs left that tag in the Vault. This is an open,
+low-priority script limitation, not an app failure. The first and second runs completed their
+checks, and r13's valid-token/different-key rejection is unaffected. See
+`tmp/stageB/device-run/r13/report.md`.
+
+The Public Wi-Fi, block-all and Private firewall-off decisions remain untested live. Unit
+tests `v0_32_firewall_profile_switches_decide_before_rules`,
+`v0_32_firewall_block_on_public_leaves_private_allowed` and
+`v0_32_firewall_domain_only_network_is_never_judged_as_private` cover their logic. This PC
+is not on a domain.
