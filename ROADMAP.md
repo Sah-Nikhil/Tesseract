@@ -6197,7 +6197,10 @@ phone.
 
 ## v0.33 — Importing a file doesn't hold the database while it copies (2026-10-19, desktop)
 
-**Built on `v0.33-import-without-db-lock`; test desktop checks pending.** Dropping or picking a
+**Merged to main 2026-10-20 (from `v0.33-import-without-db-lock`), ahead of the unmerged
+v0.32 iroh branch; test desktop checks pending.** When that branch takes main, its docs conflict
+with this section and three other files; keep both sides (the plan's "Merging with v0.32" note
+lists them). Dropping or picking a
 file onto a canvas ran `import_files_to_vault` on the main thread and held `AppState.db` across
 the copy of every file, so a 200 MB import froze the window and every phone request (found
 2026-10-17 in the WebView2 hang diagnosis; not that hang's cause). Plan:

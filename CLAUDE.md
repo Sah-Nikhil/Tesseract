@@ -66,8 +66,10 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-18:** newest phase **v0.32.1** (Android backup and device transfer off;
-  APK and phone checks pending), after v0.32.2 (OTA removed; APK and phone checks pending;
+- **Snapshot, 2026-10-20:** newest phase **v0.33** (desktop import copies without the database
+  lock; test desktop checks pending; merged ahead of the unmerged v0.32 iroh branch, whose docs
+  will conflict, see `docs/plans/v0.33-import-without-db-lock.md`), after v0.32.1 (Android
+  backup and device transfer off; APK and phone checks pending) and v0.32.2 (OTA removed; APK and phone checks pending;
   v0.31.36–37 not yet checked on the test desktop); newest release **0.16.1** (published locally
   2026-10-15; carries v0.21.5 and every
   phase through v0.31.37; no Mac build). Checked before release on the
