@@ -4173,3 +4173,22 @@ Test desktop, a build of this branch, in light and dark.
       ticked ones and leaves the mode; Done leaves it too.
 - [ ] **Board view is unchanged.** Switch Search to Board view: the cards keep their ticks and
       both actions show without pressing Select.
+
+## v0.33 — Importing a big file doesn't freeze the app or the phone
+
+Test desktop, a build of this branch, paired with the test phone. Have a ~200 MB PDF (or a
+large image) somewhere outside the Vault. Never the real install or the real Vault.
+
+- [ ] **The window stays responsive during the copy.** Drag the 200 MB file onto the Inbox. While
+      it copies, pan the canvas, open Settings and come back: nothing freezes. The card appears
+      when the copy finishes, and the PDF opens.
+- [ ] **The phone keeps answering during the copy.** Start a sync on the test phone (or pull to
+      refresh) and, while it runs, drop the 200 MB file on the desktop. The phone's sync finishes
+      normally, and the sync pill keeps updating; no request waits for the copy to end.
+- [ ] **Nothing is left behind.** After the import, the test Vault's `attachments/` holds the new
+      file under its final name and no `.part` file.
+- [ ] **A failed import leaves nothing.** Drop two files where the second can't be read (open it
+      in another app that locks it, or delete it between pick and drop): a toast names the file,
+      no card appears for either, and `attachments/` has no new file or `.part`.
+- [ ] **Picking a file still works.** The canvas toolbar's import (file picker) on the Inbox and
+      on a Custom Canvas each add the card where expected.
