@@ -306,6 +306,16 @@ success while doing nothing. The rules below are the ones that have already caus
 - **`attachment_dest` holds v0.18's path check and runs before anything is read**;
   `record_attachment` writes the row and queues the desktop transcript. Those two, in that order,
   are the whole write — there is no buffered `put_with_id_core` any more.
+- **Never copy a file while holding `AppState.db`** (v0.33). A canvas import copies to
+  `<id>.<uuid>.part` with no lock (`stage_imports`), then takes the lock for one short
+  transaction that inserts the rows and renames each `.part` into place before the commit
+  (`record_imports`); any failure removes every file the import placed. The command is async
+  and runs on `spawn_blocking`. A 200 MB copy under the lock froze the window and every phone
+  request. `import_obsidian_vault` still copies under the lock (`WHATS_LEFT.md`). A `.part`
+  has no row, so anything that sweeps `attachments/` for orphans must leave a young one alone
+  (`trash::sweep_orphans`, `ORPHAN_PART_MIN_AGE`). The copy writes a new file
+  (`canvas::copy_file`), never `std::fs::copy`: on Windows that keeps the source's modified
+  time and read-only bit, and an old photo's `.part` then looks abandoned to the sweeps.
 
 ## The transcription mode's conflict rule (v0.31.22, ADR-0050 amended)
 

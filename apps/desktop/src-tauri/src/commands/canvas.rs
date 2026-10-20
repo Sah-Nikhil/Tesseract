@@ -1,5 +1,5 @@
 use crate::commands::attachments::{
-    persist_attachment, persist_attachment_from_path, resolve_attachment,
+    insert_attachment, is_safe_component, persist_attachment, resolve_attachment,
 };
 use crate::commands::objects::{fetch_one, insert_object, now_ms, row_to_object, COLS};
 use crate::commands::tags::with_tags;
@@ -1509,43 +1509,96 @@ pub fn place_object_in_box(
 /// Native drag-drop / file-picker import: copy each file into the Vault (disk-to-disk,
 /// no bytes through IPC) and create one Object per accepted file. Positions cascade
 /// from (base_x, base_y). Non-image/pdf files are skipped.
+///
+/// v0.33: async, and the whole import runs on a blocking thread. It used to be a
+/// synchronous command (so it ran on the main thread) holding `AppState.db` across the
+/// copy of every file; a 200 MB import froze the window and every phone request (they
+/// take that lock at auth) for as long as the copy took. `import_files_into` copies with
+/// no lock held and takes it only for the rows. Nothing here awaits while holding a guard.
 #[tauri::command]
-pub fn import_files_to_vault(
-    state: State<AppState>,
+pub async fn import_files_to_vault(
+    app: tauri::AppHandle,
     paths: Vec<String>,
     canvas_id: String,
     base_x: f64,
     base_y: f64,
 ) -> Result<Vec<CanvasObject>, String> {
-    let vault = state
-        .vault
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("vault not initialized")?;
-    let guard = state.db.lock().unwrap();
-    let c = guard.as_ref().ok_or("vault not initialized")?;
-    import_files_core(c, &vault, paths, &canvas_id, base_x, base_y)
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let vault = state
+            .vault
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("vault not initialized")?;
+        import_files_into(&state.db, &vault, &paths, &canvas_id, base_x, base_y, &copy_file)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Testable core: for each accepted file, insert an Object and copy its bytes into the
-/// Vault **atomically**. The insert + attachment copy run in one transaction so a copy
-/// failure (e.g. an unreadable source, a missing `attachments/` dir) rolls back the
-/// whole batch instead of leaving a "ghost" Object — a row that shows a title in the
-/// Inbox/Folders but has no attachment to open. That corruption was the drag-drop bug.
-pub(crate) fn import_files_core(
-    conn: &Connection,
+/// How an import copies a file into the Vault: `copy_file`, except in a test that needs
+/// the copy to stall or fail.
+pub(crate) type CopyFile<'a> =
+    dyn Fn(&std::path::Path, &std::path::Path) -> std::io::Result<u64> + Sync + 'a;
+
+/// The import's copy: the bytes into a new file, never `std::fs::copy`. On Windows
+/// `fs::copy` (CopyFileEx) also copies the source's modified time and its read-only bit,
+/// so the `.part` of an old photo looked abandoned to the `.part` sweeps
+/// (`server::sweep_stale_parts`, `trash::sweep_orphans`) the moment it closed, and a
+/// read-only source made a `.part` that couldn't even be re-dated. A new file is dated by
+/// its own writes and is writable. No `sync_all`, as with uploads (`stream_to_file`): the
+/// rename makes a half-written file invisible.
+pub(crate) fn copy_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<u64> {
+    let mut reader = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(from)?);
+    let mut writer = std::fs::File::create(to)?;
+    std::io::copy(&mut reader, &mut writer)
+}
+
+/// One accepted file of an import, copied into the Vault under a temp name but not yet
+/// recorded (v0.33).
+pub(crate) struct StagedImport {
+    title: Option<String>,
+    type_: &'static str,
+    mime: &'static str,
+    attachment_id: String,
+    /// Vault-relative final path, `attachments/<id>.<ext>`, as stored in the row.
+    rel: String,
+    /// Absolute final path; nothing is there until `record_imports` renames onto it.
+    dest: PathBuf,
+    /// `attachments/<id>.<uuid>.part`, where the copy went.
+    part: PathBuf,
+    x: f64,
+    y: f64,
+}
+
+/// Remove whatever an import put on disk, final names and `.part`s alike. Best-effort:
+/// it runs on a path that is already failing, and the error that matters is that one.
+fn discard_staged(staged: &[StagedImport]) {
+    for s in staged {
+        let _ = std::fs::remove_file(&s.part);
+        let _ = std::fs::remove_file(&s.dest);
+    }
+}
+
+/// v0.33 step 1, **no database lock**: copy every accepted file to a uniquely named
+/// `.part` beside its final name. The temp name is `<id>.<uuid>.part`, never `<id>.part`,
+/// as with the phone's upload (v0.31.21). The final name is checked with v0.18's
+/// `is_safe_component` before anything is copied; the extension is already one `classify`
+/// accepted, so this is the second wall. If any copy fails, every `.part` this import
+/// wrote is removed (its own half-written one too) and the error names the file.
+pub(crate) fn stage_imports(
     vault: &std::path::Path,
-    paths: Vec<String>,
-    canvas_id: &str,
+    paths: &[String],
     base_x: f64,
     base_y: f64,
-) -> Result<Vec<CanvasObject>, String> {
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-
-    let mut out = Vec::new();
+    copy: &CopyFile<'_>,
+) -> Result<Vec<StagedImport>, String> {
+    let dir = vault.join("attachments");
+    let mut staged: Vec<StagedImport> = Vec::new();
     let mut i = 0.0;
-    for p in &paths {
+    for p in paths {
         let src = PathBuf::from(p);
         let ext = src
             .extension()
@@ -1555,30 +1608,140 @@ pub(crate) fn import_files_core(
         let Some((type_, mime)) = classify(&ext) else {
             continue;
         };
-        let title = src.file_name().and_then(|f| f.to_str()).map(str::to_string);
-        let input = NewObject {
-            r#type: type_.to_string(),
-            title,
-            content: None,
-            source: "inbox".to_string(),
-            canvas_id: Some(canvas_id.to_string()),
-            canvas_x: Some(base_x + i * 28.0),
-            canvas_y: Some(base_y + i * 28.0),
-            content_format: None,
-        };
-        let id = insert_object(&tx, &input).map_err(|e| e.to_string())?;
-        // Name the failing file in the error — makes a bad import diagnosable from the toast.
-        let att = persist_attachment_from_path(&tx, vault, &id, &src, mime)
-            .map_err(|e| format!("{}: {e}", src.display()))?;
-        let object = fetch_one(&tx, &id)?;
-        out.push(CanvasObject {
-            object,
-            attachment_path: Some(att.file_path),
+        let attachment_id = Uuid::now_v7().to_string();
+        if !is_safe_component(&attachment_id) || !is_safe_component(&ext) {
+            discard_staged(&staged);
+            return Err(format!("{}: invalid attachment name", src.display()));
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            discard_staged(&staged);
+            return Err(e.to_string());
+        }
+        let rel = format!("attachments/{attachment_id}.{ext}");
+        // Joined onto `dir`, not `vault.join(&rel)`, so the path the card gets back has
+        // one kind of separator, the same string `resolve_attachment` gives on a reload.
+        let dest = dir.join(format!("{attachment_id}.{ext}"));
+        let part = dir.join(format!("{attachment_id}.{}.part", Uuid::now_v7()));
+        // Pushed before the copy, so a failing copy's own half-written `.part` is removed
+        // with the others.
+        staged.push(StagedImport {
+            title: src.file_name().and_then(|f| f.to_str()).map(str::to_string),
+            type_,
+            mime,
+            attachment_id,
+            rel,
+            dest,
+            part: part.clone(),
+            x: base_x + i * 28.0,
+            y: base_y + i * 28.0,
         });
+        if let Err(e) = copy(&src, &part) {
+            discard_staged(&staged);
+            // Name the failing file in the error — makes a bad import diagnosable from the toast.
+            return Err(format!("{}: {e}", src.display()));
+        }
         i += 1.0;
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok(staged)
+}
+
+/// v0.33 step 2, under the database lock and short: one transaction inserts every
+/// Object and its `attachments` row and renames each `.part` onto its final name, then
+/// commits. The rename comes before the commit, so a committed row always has its file;
+/// the other order could commit and then fail the rename, leaving the "ghost" Object
+/// v0.3's transaction exists to prevent. On any failure (insert, rename or commit) the
+/// rows roll back and every file the import placed is removed: all or nothing, for the
+/// files as well as the rows.
+pub(crate) fn record_imports(
+    conn: &Connection,
+    canvas_id: &str,
+    staged: &[StagedImport],
+) -> Result<Vec<CanvasObject>, String> {
+    let result = (|| {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // The window no longer freezes during the copy, so the canvas can be moved to the
+        // Trash before the rows are written. Its host Object carries the `deleted_at`.
+        let canvas_trashed: bool = tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM object_ext_canvas ec JOIN objects h ON h.id = ec.object_id \
+                 WHERE ec.canvas_id = ?1 AND h.deleted_at IS NOT NULL)",
+                [canvas_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if canvas_trashed {
+            return Err("the canvas was moved to the Trash while the file copied".to_string());
+        }
+        let mut out = Vec::with_capacity(staged.len());
+        for s in staged {
+            let input = NewObject {
+                r#type: s.type_.to_string(),
+                title: s.title.clone(),
+                content: None,
+                source: "inbox".to_string(),
+                canvas_id: Some(canvas_id.to_string()),
+                canvas_x: Some(s.x),
+                canvas_y: Some(s.y),
+                content_format: None,
+            };
+            let id = insert_object(&tx, &input).map_err(|e| e.to_string())?;
+            insert_attachment(&tx, &s.attachment_id, &id, &s.rel, s.mime, now_ms())?;
+            std::fs::rename(&s.part, &s.dest).map_err(|e| e.to_string())?;
+            let object = fetch_one(&tx, &id)?;
+            out.push(CanvasObject {
+                object,
+                attachment_path: Some(s.dest.to_string_lossy().to_string()),
+            });
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(out)
+    })();
+    if result.is_err() {
+        discard_staged(staged);
+    }
+    result
+}
+
+/// v0.33: the import against the app's shared connection, which is locked only for
+/// `record_imports`. The copy in `stage_imports` runs with the lock free, so the phone's
+/// requests and the rest of the app keep answering during a 200 MB copy.
+pub(crate) fn import_files_into(
+    db: &std::sync::Mutex<Option<Connection>>,
+    vault: &std::path::Path,
+    paths: &[String],
+    canvas_id: &str,
+    base_x: f64,
+    base_y: f64,
+    copy: &CopyFile<'_>,
+) -> Result<Vec<CanvasObject>, String> {
+    let staged = stage_imports(vault, paths, base_x, base_y, copy)?;
+    if staged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let guard = db.lock().unwrap();
+    let Some(conn) = guard.as_ref() else {
+        discard_staged(&staged);
+        return Err("vault not initialized".to_string());
+    };
+    record_imports(conn, canvas_id, &staged)
+}
+
+/// Test core: the same two steps on a connection the caller already holds, so there is
+/// no lock to keep free. Atomic as before: a copy or insert failure leaves no Object (a
+/// row that shows a title in the Inbox/Folders but has no attachment to open was the
+/// drag-drop bug) and, since v0.33, no file either. The app goes through
+/// `import_files_into`.
+#[cfg(test)]
+pub(crate) fn import_files_core(
+    conn: &Connection,
+    vault: &std::path::Path,
+    paths: Vec<String>,
+    canvas_id: &str,
+    base_x: f64,
+    base_y: f64,
+) -> Result<Vec<CanvasObject>, String> {
+    let staged = stage_imports(vault, &paths, base_x, base_y, &copy_file)?;
+    record_imports(conn, canvas_id, &staged)
 }
 
 // ---------------------------------------------------------------------------
@@ -2520,6 +2683,229 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM attachments", [], |r| r.get(0))
             .unwrap();
         assert_eq!(atts, 0);
+    }
+
+    /// v0.33: every file name in a Vault's `attachments/`, sorted.
+    fn attachment_files(v: &TestVault) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(v.vault_path().join("attachments"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn count(v: &TestVault, sql: &str) -> i64 {
+        v.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn v0_33_import_copies_bytes_and_leaves_no_part() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let a = v.vault_path().join("a.png");
+        let b = v.vault_path().join("b.PDF");
+        std::fs::write(&a, b"first file's bytes").unwrap();
+        std::fs::write(&b, vec![7u8; 300_000]).unwrap();
+
+        let out = import_files_core(
+            &v.conn,
+            v.vault_path(),
+            vec![a.to_string_lossy().to_string(), b.to_string_lossy().to_string()],
+            &inbox,
+            0.0,
+            0.0,
+        )
+        .unwrap();
+
+        assert_eq!(out.len(), 2);
+        for (o, src) in out.iter().zip([&a, &b]) {
+            let dest = o.attachment_path.as_ref().unwrap();
+            assert_eq!(std::fs::read(dest).unwrap(), std::fs::read(src).unwrap(), "bytes identical");
+            let rel: String = v
+                .conn
+                .query_row("SELECT file_path FROM attachments WHERE object_id = ?1", [&o.object.id], |r| r.get(0))
+                .unwrap();
+            assert!(rel.starts_with("attachments/") && !rel.ends_with(".part"), "row points at the final name: {rel}");
+            assert_eq!(resolve_attachment(v.vault_path(), &rel), *dest);
+        }
+        assert!(out[1].attachment_path.as_ref().unwrap().ends_with(".pdf"), "source extension kept, lowercased");
+        let files = attachment_files(&v);
+        assert_eq!(files.len(), 2, "two final files: {files:?}");
+        assert!(files.iter().all(|f| !f.ends_with(".part")), "no .part left: {files:?}");
+    }
+
+    #[test]
+    fn v0_33_failed_copy_leaves_no_object_and_no_file() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let good = v.vault_path().join("good.png");
+        std::fs::write(&good, b"copied first").unwrap();
+        let missing = v.vault_path().join("missing.png");
+
+        let err = import_files_core(
+            &v.conn,
+            v.vault_path(),
+            vec![good.to_string_lossy().to_string(), missing.to_string_lossy().to_string()],
+            &inbox,
+            0.0,
+            0.0,
+        )
+        .unwrap_err();
+
+        assert!(err.contains("missing.png"), "the error names the file: {err}");
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM objects"), 0, "no Object");
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM attachments"), 0, "no attachment row");
+        assert_eq!(attachment_files(&v), Vec::<String>::new(), "the first file's copy was removed too");
+    }
+
+    #[test]
+    fn v0_33_failed_insert_leaves_no_file() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        // The second attachment row fails, after the first file was already renamed into
+        // its final name inside the transaction.
+        v.conn
+            .execute_batch(
+                "CREATE TRIGGER v0_33_fail BEFORE INSERT ON attachments \
+                 WHEN (SELECT COUNT(*) FROM attachments) >= 1 \
+                 BEGIN SELECT RAISE(ABORT, 'v0_33 insert refused'); END;",
+            )
+            .unwrap();
+        let a = v.vault_path().join("a.png");
+        let b = v.vault_path().join("b.png");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+
+        let err = import_files_core(
+            &v.conn,
+            v.vault_path(),
+            vec![a.to_string_lossy().to_string(), b.to_string_lossy().to_string()],
+            &inbox,
+            0.0,
+            0.0,
+        )
+        .unwrap_err();
+
+        assert!(err.contains("v0_33 insert refused"), "{err}");
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM objects"), 0, "the first Object rolled back too");
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM attachments"), 0);
+        assert_eq!(attachment_files(&v), Vec::<String>::new(), "no .part and no final file left");
+    }
+
+    #[test]
+    fn v0_33_a_staged_part_is_dated_now_not_like_its_source() {
+        let v = TestVault::new();
+        let src = v.vault_path().join("old.png");
+        std::fs::write(&src, b"an old photo").unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(400 * 24 * 60 * 60);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(long_ago).unwrap();
+
+        let staged = stage_imports(v.vault_path(), &[src.to_string_lossy().to_string()], 0.0, 0.0, &copy_file).unwrap();
+
+        let age = std::fs::metadata(&staged[0].part)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        discard_staged(&staged);
+        assert!(age < std::time::Duration::from_secs(60), "the .part must not look abandoned: {age:?} old");
+    }
+
+    #[test]
+    fn v0_33_a_read_only_old_source_still_stages_a_fresh_part() {
+        let v = TestVault::new();
+        let src = v.vault_path().join("locked.png");
+        std::fs::write(&src, b"a read-only old photo").unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(400 * 24 * 60 * 60);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(long_ago).unwrap();
+        let mut perms = std::fs::metadata(&src).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&src, perms).unwrap();
+
+        let staged = stage_imports(v.vault_path(), &[src.to_string_lossy().to_string()], 0.0, 0.0, &copy_file).unwrap();
+
+        let meta = std::fs::metadata(&staged[0].part).unwrap();
+        let age = meta.modified().unwrap().elapsed().unwrap_or_default();
+        let read_only = meta.permissions().readonly();
+        let swept = crate::trash::sweep_orphans(&v.conn, v.vault_path());
+        let survived = staged[0].part.exists();
+        discard_staged(&staged);
+        let mut perms = std::fs::metadata(&src).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&src, perms).unwrap();
+
+        assert!(age < std::time::Duration::from_secs(60), "the .part must not inherit the source's date: {age:?} old");
+        assert!(!read_only, "the .part must not inherit the source's read-only bit");
+        assert_eq!(swept, 0);
+        assert!(survived, "the Trash's orphan sweep must leave the staged .part alone");
+    }
+
+    #[test]
+    fn v0_33_import_onto_a_trashed_canvas_leaves_nothing() {
+        let v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let host = create_custom_canvas_core(&v.conn, "Board", &inbox, 0.0, 0.0).unwrap();
+        let canvas_id: String = v
+            .conn
+            .query_row("SELECT canvas_id FROM object_ext_canvas WHERE object_id = ?1", [&host.object.id], |r| r.get(0))
+            .unwrap();
+        // Trashed after the drop, while the file was copying.
+        crate::commands::objects::delete_object_core(&v.conn, &host.object.id).unwrap();
+        let src = v.vault_path().join("late.png");
+        std::fs::write(&src, b"late").unwrap();
+
+        let err = import_files_core(&v.conn, v.vault_path(), vec![src.to_string_lossy().to_string()], &canvas_id, 0.0, 0.0)
+            .unwrap_err();
+
+        assert!(err.contains("Trash"), "{err}");
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM objects WHERE type = 'image'"), 0);
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM attachments"), 0);
+        assert_eq!(attachment_files(&v), Vec::<String>::new());
+    }
+
+    #[test]
+    fn v0_33_database_lock_is_free_while_a_copy_runs() {
+        let mut v = TestVault::new();
+        let inbox = ensure_inbox(&v.conn).unwrap();
+        let src = v.vault_path().join("big.png");
+        std::fs::write(&src, b"pretend this is 200 MB").unwrap();
+        let vault = v.vault_path().to_path_buf();
+        let db = std::sync::Mutex::new(Some(std::mem::replace(
+            &mut v.conn,
+            Connection::open_in_memory().unwrap(),
+        )));
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let entered_tx = std::sync::Mutex::new(entered_tx);
+        let release_rx = std::sync::Mutex::new(release_rx);
+        // A copy that stops half way until the test lets it go on.
+        let stalled = |from: &std::path::Path, to: &std::path::Path| {
+            entered_tx.lock().unwrap().send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+            std::fs::copy(from, to)
+        };
+
+        let paths = vec![src.to_string_lossy().to_string()];
+        let out = std::thread::scope(|s| {
+            let import = s.spawn(|| import_files_into(&db, &vault, &paths, &inbox, 0.0, 0.0, &stalled));
+            entered_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the copy started");
+            let free = db.try_lock().is_ok();
+            release_tx.send(()).unwrap();
+            let out = import.join().unwrap();
+            assert!(free, "the database lock must be free while a file copies");
+            out
+        })
+        .unwrap();
+
+        assert_eq!(out.len(), 1);
+        v.conn = db.into_inner().unwrap().unwrap();
+        assert_eq!(count(&v, "SELECT COUNT(*) FROM objects WHERE type = 'image'"), 1);
+        assert_eq!(std::fs::read(out[0].attachment_path.as_ref().unwrap()).unwrap(), b"pretend this is 200 MB");
     }
 
     #[test]
