@@ -4180,20 +4180,22 @@ Use an uninstalled TesseractTest desktop and a Vault copy. Follow
 `docs/ops/paired-test-runs.md`. These boxes require the new adapter and test APK; none has been
 checked on a running pair when this section was written. Keep the real desktop and Vault out of the run.
 
-- [ ] **Wire check first (manual 1).** Capture a same-Wi-Fi sync with a photo. Identify the
+- [x] **Wire check first (manual 1).** Capture a same-Wi-Fi sync with a photo. Identify the
       QUIC and relay TLS flows; no route, Object text, bearer token or Vault id is plaintext.
       Not ticked (2026-10-19): no packet capture was taken in the agent run; pending-user.
       Partly checked 2026-10-19 (device runs r7–r12): r7 captured a same-Wi-Fi note and photo over direct QUIC and found none of the scoped plaintext markers in 1,196 packets; still to do: identify the relay TLS flow for the captured sync.
+      Checked 2026-10-20 (r14, offline analysis of r7's capture): the relay link is a separate TCP 443 flow to n0's relay `5.223.65.62` carrying only TLS Application Data, with none of the route, token, note or Vault id markers; the direct traffic is QUIC on UDP 7415 between phone and PC. The capture began after the relay link was up, so it holds no ClientHello and the relay's server name and TLS version can't be read from it (tmp/stageB/device-run/r14/report.md).
 - [x] **No old TCP server (manual 2).** `curl http://<lan-ip>:7414/health` and the tailnet
       equivalent fail to connect. `netstat -ano` shows no `desktop.exe` TCP listener. The test
       app serves iroh on UDP 7415, or shows its actual fallback port in Settings and the QR.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/a-network.txt, a-curl.txt)
-- [ ] **Adapter and large file (manual 3, 5).** Repeat Stage A A3–A7 against Stage B, including
+- [x] **Adapter and large file (manual 3, 5).** Repeat Stage A A3–A7 against Stage B, including
       a relayed 200 MB transfer. After pairing, send and receive a 200 MB file and a normal
       Object; confirm both arrive intact.
       Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 (VPN on) passed; the
       relayed 200 MB, A7 with the VPN off and A3's wrong-key half are still open (Results below).
       Partly checked 2026-10-19 (device runs r7–r12): r7 relayed a 200,000,000-byte upload and download, with source/Vault hashes matching, and exercised VPN-off switching; still to do: A3 wrong-key probe and phone-side hash of the downloaded file, which remained in private app storage.
+      Checked 2026-10-20 (r13, test desktop relaunched as PID 14076): a valid token sent from a different iroh key got no data; the desktop closed the connection with `not paired (code 29697)` (0x7401), and the same token from its own key worked right after (tmp/stageB/device-run/r13/report.md). The wrong-desktop-key half was checked on the phone in r11. A phone-side hash of the downloaded file can't be taken (the release APK keeps it in private app storage); the byte counts and desktop-side hashes matched. Side note: a third `scripts/api-smoke.ps1` run against the same Vault fails its tag step (`expected one new tag, 98 -> 98`) because earlier runs left the tag behind; a script limitation, not an app bug.
 - [x] **Upgrade and Device list (manual 4).** Install over a v0.31 pairing. Migration 0025
       lists its old Device as disconnected. It cannot use the old credential.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/a-phone-sync-on.png, c-install.log)
@@ -4201,12 +4203,13 @@ checked on a running pair when this section was written. Keep the real desktop a
       eight uppercase hex characters of the 64-character Device Key before approval. The
       desktop key shown in Settings matches the new QR's key.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/d-desktop-approval.png, d-approval-phone-ui.xml, b-payload-summary.txt)
-- [ ] **Paths (manual 6).** Check same Wi-Fi, mobile data (relayed, then direct if it upgrades),
+- [x] **Paths (manual 6).** Check same Wi-Fi, mobile data (relayed, then direct if it upgrades),
       and tailnet with the relay blocked. With relay and tailnet both down, the phone reports
       unreachable, not a wrong desktop key.
       Not ticked (2026-10-19): same Wi-Fi and mobile data with Tailscale on were seen; relay
       blocked, Tailscale off and both-down need hosts-file and VPN changes; pending-user.
       Partly checked 2026-10-19 (device runs r7–r12): r7 saw same-Wi-Fi direct, mobile-data relay and VPN-off switching; r7b reached the tailnet directly with the relay blocked; still to do: relay and tailnet both down, and a mobile-data direct upgrade if available.
+      Checked 2026-10-20: both down: at 12:38 IST on 2026-10-19 (r7c, written up 2026-10-20), with the relay blocked by a temporary outbound rule for the test exe and the phone on mobile data, sync run 97 failed with exactly "Couldn’t reach your desktop. Open Tesseract there and try again.", not the wrong-key sentence. The tailnet path was down too: in r7b the same relay block left the tailnet path working, while here the direct path timed out (tmp/stageB/device-run/r7/r7c-bothdown-logcat.txt, firewall-r7c.log). A direct upgrade on mobile data was never seen in Stage A or B; that is why v0.32.4 runs our own relay.
 - [x] **Disconnect and switch (manual 7).** Disconnect during an upload: it stops with no
       committed attachment. Disconnect while the phone is idle in the foreground: its long
       poll ends. Turning Phone sync off stops every Device.
@@ -4218,6 +4221,7 @@ checked on a running pair when this section was written. Keep the real desktop a
       `["192.168.1.4:7415","100.102.140.112:7415"]`. No VPN client on this PC, so the VPN half
       is unchecked.)
       Partly checked 2026-10-19 (device runs r7–r12): the recorded LAN hint starts with `192.168.1.4:7415` and excludes the WSL address; still to do: check the QR hint with a separate VPN client connected, if one is available.
+      Still open 2026-10-20: the VPN half needs a VPN client other than Tailscale, and this PC has none. After the 2026-10-20 restart the LAN address is `192.168.1.2` and `pairing_info` listed `192.168.1.2:7415` and `100.102.140.112:7415` (r13), still without the WSL address.
 - [ ] **Firewall (D13, amended 2026-10-19).** With Phone sync off, the Direct connections row
       remains visible. Test desktop: with the `TesseractTest` rules in place the row reads
       "Phones connect directly on this network." with no Allow, and no console window flashes
@@ -4260,6 +4264,7 @@ checked on a running pair when this section was written. Keep the real desktop a
       Not ticked (2026-10-19): the row stays visible with Phone sync off (a-phone-sync-off.png);
       the Allow click and its UAC prompt are pending-user. See the firewall finding below.
       Partly checked 2026-10-19 (device runs r7–r12): r7d exercised Allow with UAC Yes and No, Waiting, a protocol-Any block and desktop Disconnect; r11 kept the WSL/NLM live-test output on desktop `5ead5bc`; r12 checked the optional one-line Allow hint and approval without a desktop question or UAC on desktop `5e31a34` with all three allow rules off; still to do: release candidate installer/uninstaller, CI live firewall test, Public Wi-Fi, block-all, Private firewall off, Domain-only, fresh-exe prompt and block replacement, and host-only switches beyond WSL. The r11 green row had other allow rules enabled, so it did not isolate the Private-only D13 rule. The r12 pairing toast was not captured.
+      Not run live 2026-10-20: Public Wi-Fi, block-all and Private firewall off would change the owner's Windows settings; unit tests cover how each is read (`v0_32_firewall_profile_switches_decide_before_rules`, `v0_32_firewall_block_on_public_leaves_private_allowed`, `v0_32_firewall_domain_only_network_is_never_judged_as_private`). This PC isn't on a domain. Since D13's 2026-10-19 decision the rule only makes the first sync a little faster, so these states change only the row's hint.
 - [x] **Identity reset (D6).** Reset desktop identity only in the test Vault. Confirm the
       warning, the old Device rows disconnect, the desktop key changes, and the phones must
       re-pair. An unreadable key stops Phone sync and shows its error.

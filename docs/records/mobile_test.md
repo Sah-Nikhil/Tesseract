@@ -3986,18 +3986,20 @@ no zeroconf file in the APK. Nothing below was run on the phone with this APK.
       desktop approval dialog exactly (eight uppercase hex characters). Approve, then send a
       note and photo to the desktop and pull a desktop Object back.
       (checked 2026-10-19, agent run: tmp/stageB/device-run/d-approval-phone-ui.xml, d-desktop-approval.png, d-logcat-buffer.log, d-phone-notes.xml)
-- [ ] **Large transfer and adapter (manual 3, 5).** Repeat Stage A A3–A7 with this adapter,
+- [x] **Large transfer and adapter (manual 3, 5).** Repeat Stage A A3–A7 with this adapter,
       including the relayed 200 MB transfer. Upload and download a 200 MB file; check bytes and
       the phone's foreground behavior during the transfer.
       Not ticked (2026-10-19): Wi-Fi 200 MB both ways, A4, A6 and A7 with the VPN on passed; the
       relayed 200 MB (needs Tailscale off on the phone) and A3's wrong-key half are open.
       Partly checked 2026-10-19 (device runs r7–r12): r7 relayed a 200,000,000-byte upload and download with the app foreground throughout, and source/Vault hashes matched; still to do: A3 wrong-key probe and phone-side hash of the downloaded file, which stayed in private app storage.
-- [ ] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
+      Checked 2026-10-20: the wrong-key half is covered by r11 (wrong desktop key, on the phone) and r13 (valid token from a different key gets `not paired`, tmp/stageB/device-run/r13/report.md). A phone-side hash of the downloaded file can't be taken from private app storage; byte counts and desktop-side hashes matched.
+- [x] **Paths (manual 6).** Check same Wi-Fi; mobile data with a relayed connection and a direct
       upgrade if available; tailnet with the relay blocked on the desktop; then relay and
       tailnet both down. Test with and without the VPN when Wi-Fi gives way to mobile data.
       Not ticked (2026-10-19): Wi-Fi and mobile data with Tailscale on were seen; VPN off, relay
       blocked and both-down need VPN and hosts-file changes; pending-user.
       Partly checked 2026-10-19 (device runs r7–r12): r7 saw same-Wi-Fi direct, mobile-data relay and VPN-off switching; r7b saw direct tailnet traffic with the relay blocked; still to do: relay and tailnet both down, and a mobile-data direct upgrade if available.
+      Checked 2026-10-20: both down: at 12:38 IST on 2026-10-19 (r7c, written up 2026-10-20), with the relay blocked by a temporary outbound rule for the test exe and the phone on mobile data, sync run 97 failed with exactly "Couldn’t reach your desktop. Open Tesseract there and try again.", not the wrong-key sentence. The tailnet path was down too: in r7b the same relay block left the tailnet path working, while here the direct path timed out (tmp/stageB/device-run/r7/r7c-bothdown-logcat.txt, firewall-r7c.log). A direct upgrade on mobile data was never seen in Stage A or B; that is why v0.32.4 runs our own relay.
 - [x] **Disconnect (manual 7).** Disconnect this Device during an upload and while its
       foreground command request waits. Check that both stop. Turn Phone sync off on the
       desktop and confirm the phone stops without losing local notes.
@@ -4029,6 +4031,7 @@ no zeroconf file in the APK. Nothing below was run on the phone with this APK.
       Not ticked (2026-10-19): unreachable matched; the disconnected screen shows a different
       sentence (finding below); another Vault and wrong key were not reached.
       Partly checked 2026-10-19 (device runs r7–r12): r7 showed the bare unreachable Last error and the phone's own Disconnect sentence; r7d showed the desktop-initiated disconnected sentence on an older APK; r11 showed the bare wrong-key sentence on APK `v032e`; still to do: check the disconnected sentence after desktop Disconnect and Reset on the current APK, and repeat the v1 upgrade regression on it. The another-Vault sentence is not a manual check under D11.
+      Partly checked 2026-10-20 (r15, APK `v032e`, test desktop PID 14076): after the desktop's Disconnect (13:57 IST) and after Reset desktop identity (14:02 IST) the pairing screen read exactly "This Device is no longer paired with your desktop. Scan a new Pairing Code to reconnect."; both re-pairs showed Device Key `6C6DD6F2` on both sides and synced direct, and the existing notes stayed. The test desktop key is now `7DECFBDC`. The sync sheet can't be opened while unpaired, so Last error after these two isn't observable (r7/r11 covered it for unreachable and wrong key). Still open: the v1-upgrade regression on `v032e`, which needs an older APK installed over the test app and so wipes its data (tmp/stageB/device-run/r15/report.md).
 
 ### Results (2026-10-19)
 

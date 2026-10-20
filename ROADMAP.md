@@ -6256,9 +6256,20 @@ n0's relay.
 - [ ] **Work the desktop and phone checklists:** packet capture, large transfer, path changes,
       Firewall and UAC, Disconnect in flight, closed-app share, wrong key, identity reset and
       a second-profile Vault restore (`docs/records/user_test.md` and `mobile_test.md` § v0.32).
+      2026-10-20 (r13–r15): the wire check, large transfer and paths are now ticked. The relay
+      link in the capture carries only TLS; a valid token from a different key gets nothing;
+      relay plus tailnet down reads as unreachable (r7c); and the phone shows the disconnected
+      sentence after desktop Disconnect and after Reset. Still open: the second-profile restore
+      (skipped by the owner for now), the QR hint with a non-Tailscale VPN (none on this PC),
+      the v1-upgrade regression on APK `v032e`, and the firewall row's Public, block-all and
+      firewall-off cases (left to unit tests, not changed live on the owner's PC).
 - [ ] **Check the release candidate installer adds no firewall rule and the uninstaller removes
       this program's rule**, and check the Keychain path on a Mac.
 
 Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 413 bun, 623 jest; all passing (2026-10-19, after the first-phone question was removed). Typecheck and lint pass
 (the 13 existing mobile warnings). Device runs r11 and r12 checked the rebuilt test desktop
 and APK for the listed cases. The full checklists and release candidate checks remain open.
+2026-10-20: GitHub Actions is unavailable, so every `ci.yml` job ran locally on Windows at
+`0046658` (`tmp/local-ci/report.md`): ts-desktop, ts-mobile, generated, rust-test (710 passed,
+including `v0_32_firewall_live_listing_reads_real_rules`), clippy and visual (97 passed, 1
+skipped) all passed. The cloud APK job didn't run; APK `v032e` was built in WSL.
