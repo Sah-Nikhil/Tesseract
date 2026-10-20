@@ -6264,7 +6264,8 @@ n0's relay.
       the v1-upgrade regression on APK `v032e`, and the firewall row's Public, block-all and
       firewall-off cases (left to unit tests, not changed live on the owner's PC).
 - [ ] **Check the release candidate installer adds no firewall rule and the uninstaller removes
-      this program's rule**, and check the Keychain path on a Mac.
+      this program's rule**, and check the Keychain path on a Mac. The installer check moved to
+      v0.32.4's first release candidate (user, 2026-10-20); it isn't a merge blocker for this PR.
 
 Suite: 710 cargo (3 ignored: a bench, a helper the elevated-target test runs, and the live network read), 413 bun, 623 jest; all passing (2026-10-19, after the first-phone question was removed). Typecheck and lint pass
 (the 13 existing mobile warnings). Device runs r11 and r12 checked the rebuilt test desktop
