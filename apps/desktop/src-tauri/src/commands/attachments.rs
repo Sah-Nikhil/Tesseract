@@ -62,7 +62,7 @@ pub(crate) fn resolve_attachment(vault: &Path, stored: &str) -> String {
     path.to_string_lossy().to_string()
 }
 
-fn insert_attachment(
+pub(crate) fn insert_attachment(
     conn: &Connection,
     id: &str,
     object_id: &str,

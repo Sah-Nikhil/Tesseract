@@ -68,12 +68,15 @@ of truth.
 - **What's left:** `WHATS_LEFT.md` § "Left to build" (unbuilt work, each row with a
   **Build?** yes / no / ? for the user's call) and § "Built recently" (what is built but not
   yet checked on a device).
-- **Snapshot, 2026-10-20:** newest phase **v0.32 Stage B** (iroh transport and paired-key
+- **Snapshot, 2026-10-27:** newest phases **v0.32 Stage B** (iroh transport and paired-key
   checks built; fixes checked with test APK `v032e` and test desktop `5ead5bc` in device run r11;
   approving a phone without a firewall question checked on test desktop `5e31a34` in r12; wire,
-  large-transfer and path checks ticked after r13–r15). Still open: second-profile restore, the
-  v1-upgrade regression on `v032e`, release-candidate installer check and the Mac Keychain
-  check. Every `ci.yml` job passed locally on 2026-10-20 (GitHub Actions unavailable). v0.32.1 and v0.32.2 still need their APK and phone checks. Newest release
+  large-transfer and path checks ticked after r13–r15; draft PR #46, not merged before v0.32.4)
+  and **v0.33** (desktop import copies without the database lock; merged to `main` 2026-10-20;
+  test desktop checks pending). Still open for v0.32: second-profile restore, the v1-upgrade
+  regression on `v032e` and the Mac Keychain check; the installer check moved to v0.32.4's first
+  release candidate. Every `ci.yml` job passed locally on 2026-10-20 (GitHub Actions
+  unavailable). v0.32.1 and v0.32.2 still need their APK and phone checks. Newest release
   **0.16.1** (published locally 2026-10-15; carries v0.21.5 and every phase through v0.31.37;
   no Mac build). See `user_test.md` / `mobile_test.md` for unticked checks. Update this line when
   a phase lands or a release ships.

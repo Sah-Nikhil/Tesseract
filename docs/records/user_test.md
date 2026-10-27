@@ -4332,3 +4332,22 @@ report: `tmp/stageB/device-run/report.md`.
 - **r7f.** Across 20 connection runs, every BLOCK run reached a direct LAN or tailnet path. After phone app restart, BLOCK first became fully direct in 2,407–4,041 ms in measured runs; ALLOW did so in 1,707–1,822 ms. Desktop restart timing was similar under both rules. D13 now makes the Settings Allow action optional and removes the first-phone question. See `tmp/stageB/device-run/r7f/report.md` and D13 in `docs/plans/v0.32-iroh-transport.md`.
 - **r11.** Desktop `5ead5bc` and APK `v032e` kept the pairing after the APK install. The WSL/NLM live test passed and the row was green, but other allow rules were enabled, so the screen did not isolate the Private-only rule. The phone showed a bare wrong-key sentence against a scratch desktop and reconnected when the original desktop returned. See `tmp/stageB/device-run/r11/report.md`.
 - **r12.** Desktop `5e31a34` with all three test-exe allow rules off showed the optional one-line Allow hint. Approval showed no first-phone question or desktop UAC, and the phone synced directly. The run did not capture the pairing toast. It restored the original rules and green row. See `tmp/stageB/device-run/r12/report.md`.
+
+## v0.33 — Importing a big file doesn't freeze the app or the phone
+
+Test desktop, a build of this branch, paired with the test phone. Have a ~200 MB PDF (or a
+large image) somewhere outside the Vault. Never the real install or the real Vault.
+
+- [ ] **The window stays responsive during the copy.** Drag the 200 MB file onto the Inbox. While
+      it copies, pan the canvas, open Settings and come back: nothing freezes. The card appears
+      when the copy finishes, and the PDF opens.
+- [ ] **The phone keeps answering during the copy.** Start a sync on the test phone (or pull to
+      refresh) and, while it runs, drop the 200 MB file on the desktop. The phone's sync finishes
+      normally, and the sync pill keeps updating; no request waits for the copy to end.
+- [ ] **Nothing is left behind.** After the import, the test Vault's `attachments/` holds the new
+      file under its final name and no `.part` file.
+- [ ] **A failed import leaves nothing.** Drop two files where the second can't be read (open it
+      in another app that locks it, or delete it between pick and drop): a toast names the file,
+      no card appears for either, and `attachments/` has no new file or `.part`.
+- [ ] **Picking a file still works.** The canvas toolbar's import (file picker) on the Inbox and
+      on a Custom Canvas each add the card where expected.

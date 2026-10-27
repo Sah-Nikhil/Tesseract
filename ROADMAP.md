@@ -6274,3 +6274,45 @@ and APK for the listed cases. The full checklists and release candidate checks r
 `0046658` (`tmp/local-ci/report.md`): ts-desktop, ts-mobile, generated, rust-test (710 passed,
 including `v0_32_firewall_live_listing_reads_real_rules`), clippy and visual (97 passed, 1
 skipped) all passed. The cloud APK job didn't run; APK `v032e` was built in WSL.
+2026-10-27: merged `main` (v0.33's import fix) into this branch; only docs conflicted, kept both
+sides. Suite after the merge: 718 cargo (710 + v0.33's 8), 413 bun, 623 jest; typecheck and
+lint pass.
+
+## v0.33 — Importing a file doesn't hold the database while it copies (2026-10-19, desktop)
+
+**Merged to main 2026-10-20 (from `v0.33-import-without-db-lock`), ahead of the unmerged
+v0.32 iroh branch; test desktop checks pending.** When that branch takes main, its docs conflict
+with this section and three other files; keep both sides (the plan's "Merging with v0.32" note
+lists them). Dropping or picking a
+file onto a canvas ran `import_files_to_vault` on the main thread and held `AppState.db` across
+the copy of every file, so a 200 MB import froze the window and every phone request (found
+2026-10-17 in the WebView2 hang diagnosis; not that hang's cause). Plan:
+`docs/plans/v0.33-import-without-db-lock.md`.
+
+- [x] **The copy runs with no lock:** `stage_imports` copies each accepted file to
+      `attachments/<id>.<uuid>.part`, checking the final name with `is_safe_component` first; a
+      failed copy removes every `.part` the import wrote and names the file in the error.
+- [x] **The rows are one short transaction:** `record_imports` inserts each Object and its
+      `attachments` row and renames its `.part` into place before the commit; any failure (insert,
+      rename, commit) rolls back and removes every file the import placed. Still all or nothing,
+      now for the files too (the old code left earlier files' copies behind).
+- [x] **The command is async**, running `import_files_into` on `spawn_blocking`; no guard is
+      held across an await. The frontend call is unchanged.
+- [x] **From the two independent reviews** (CC_Alt Opus high, then Codex GPT-6-Sol high): the
+      Trash's orphan sweep (`trash::sweep_orphans`) skips a `.part` under a day old, since it can
+      now run mid-copy; the copy writes a new file instead of `std::fs::copy`, which on Windows
+      also copies the source's modified time and read-only bit, so an old or read-only photo's
+      `.part` no longer looks abandoned; an import whose Custom Canvas was trashed during the
+      copy fails and leaves nothing.
+- [x] **Other copies under the lock looked at:** the Obsidian import still copies under it
+      (new `WHATS_LEFT.md` row, Build? `?`); paste's small `fs::write`, the backup and the folder
+      move are fine as they are (plan § "Other copies under the lock").
+- [x] **8 cargo tests (`v0_33_…`)**: bytes identical and no `.part` left; a failed copy and a
+      failed insert each leave no Object, row or file; the lock is free while a copy is stalled;
+      a `.part` is dated now, even from a read-only source; a trashed canvas gets nothing; the
+      orphan sweep keeps a fresh `.part`. Each proven red by breaking what it guards, then restored and touched.
+- [ ] **Work `user_test.md` § v0.33 on the test desktop:** a 200 MB import while the test phone
+      syncs, the window and the phone staying responsive, nothing left after a failed import.
+
+Suite: 625 cargo (8 new), 388 bun, 584 jest; all passing. Typecheck and lint pass (the 13
+existing mobile lint warnings). Nothing was run on the test desktop.

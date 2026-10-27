@@ -228,10 +228,17 @@ pub fn purge_object_now(state: State<AppState>, id: String) -> Result<(), String
     Ok(())
 }
 
+/// v0.33: how old a `.part` must be before the orphan sweep removes it. A `.part` never
+/// has a row: it is an import (or a phone upload) still in flight, which since v0.33
+/// copies with no database lock, so the sweep can run in the middle of one. A day is far
+/// longer than any copy; `server::sweep_stale_parts` takes them sooner when the server
+/// binds.
+const ORPHAN_PART_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// D5: list `attachments/`, delete any file whose name matches no `attachments.file_path`
 /// row. Handles both Vault-relative and legacy-absolute stored paths (only the
-/// basename is compared).
-fn sweep_orphans(conn: &Connection, vault: &Path) -> usize {
+/// basename is compared). A `.part` younger than `ORPHAN_PART_MIN_AGE` is left alone.
+pub(crate) fn sweep_orphans(conn: &Connection, vault: &Path) -> usize {
     let dir = vault.join("attachments");
     let Ok(entries) = std::fs::read_dir(&dir) else { return 0 };
     let known: std::collections::HashSet<String> = {
@@ -241,9 +248,20 @@ fn sweep_orphans(conn: &Connection, vault: &Path) -> usize {
             .map(|p| p.rsplit(['/', '\\']).next().unwrap_or("").to_string())
             .collect()
     };
+    let now = std::time::SystemTime::now();
     let mut swept = 0usize;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".part") {
+            let young = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .map(|t| now.duration_since(t).unwrap_or_default() < ORPHAN_PART_MIN_AGE)
+                .unwrap_or(true);
+            if young {
+                continue;
+            }
+        }
         if !known.contains(&name) && std::fs::remove_file(entry.path()).is_ok() {
             swept += 1;
         }
@@ -473,6 +491,25 @@ mod tests {
 
         let tombstones = list_tombstones_core(&v.conn, 0).unwrap();
         assert!(tombstones.iter().any(|t| t.object_id == id));
+    }
+
+    #[test]
+    fn v0_33_orphan_sweep_leaves_an_in_flight_part() {
+        let v = TestVault::new();
+        let dir = v.vault_path().join("attachments");
+        let orphan = dir.join("gone.png");
+        let fresh = dir.join("a.0199.part");
+        let stale = dir.join("b.0199.part");
+        for f in [&orphan, &fresh, &stale] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(two_days_ago).unwrap();
+
+        assert_eq!(sweep_orphans(&v.conn, v.vault_path()), 2);
+        assert!(fresh.exists(), "a copy still in flight has no row yet and must survive");
+        assert!(!stale.exists(), "a day-old .part is left from a crash and goes");
+        assert!(!orphan.exists());
     }
 
     #[test]
