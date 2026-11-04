@@ -179,14 +179,14 @@ function ContentRow({
           </span>
           <div className="content-row-body">
             <div className="content-row-title" style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              {object.pinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {titleFor(object)}
               </span>
+              {object.pinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
             </div>
             <div className="content-row-meta">
               <span>{fmtDate(object.modifiedAt)}</span>
-              {snippet && <span>· {snippet}</span>}
+              {snippet && <span className="content-row-snippet">· {snippet}</span>}
               {tags.map((t) => (
                 <span key={t.id} className="tag-chip">
                   {t.name}
@@ -270,11 +270,7 @@ function FolderTreeItem({
               ) : null}
             </button>
             <span className="folder-glyph" title={c.createdBy === "user" ? "User-created" : "Sync-created"}>
-              {c.createdBy === "user" ? (
-                <UserIcon size={14} strokeWidth={1.75} />
-              ) : (
-                <Bot size={14} strokeWidth={1.75} />
-              )}
+              <FolderIcon size={14} />
             </span>
             <span className="folder-name">{c.name}</span>
             {/* v0.20: a shelf member is marked in the tree too, so the two views
@@ -930,13 +926,17 @@ export default function Folders({
               <PanelLeftOpen size={14} />
             </Button>
           )}
-          <strong style={{ fontSize: 14 }}>{header.title}</strong>
-          <span style={{ fontSize: 12, color: "var(--muted-foreground)" }}>
+          <strong style={{ fontSize: 14, fontWeight: "var(--font-weight-semibold)", letterSpacing: "-0.005em" }}>{header.title}</strong>
+          <span style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
             {selection.kind === "root"
               ? `${header.count} collection${header.count === 1 ? "" : "s"}`
-              : `${header.count} object(s)`}
+              : `${header.count} object${header.count === 1 ? "" : "s"}`}
           </span>
-          {header.badge && <span className="section-label">{header.badge}</span>}
+          {header.badge && (
+            <span className="tag-chip" style={{ color: "var(--muted-foreground)" }}>
+              {header.badge === "sync" ? "Created by Sync" : "Created by you"}
+            </span>
+          )}
         </div>
 
         {selection.kind === "root" ? (

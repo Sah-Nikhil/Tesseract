@@ -53,7 +53,7 @@ export const settingsCard = "rounded-xl border border-border bg-card px-4 py-3.5
  */
 export function PageHeader({ title, description }: { title: string; description?: ReactNode }) {
   return (
-    <header className="mb-6">
+    <header className="mb-5">
       <h1 className="m-0 text-xl font-semibold">{title}</h1>
       {description && (
         <p className="mt-1.5 mb-0 max-w-[620px] text-[13px] leading-[1.55] text-muted-foreground">
@@ -75,7 +75,7 @@ export function PageHeader({ title, description }: { title: string; description?
  */
 export function SectionHeading({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <h3 className={cn("m-0 mb-1 flex items-center gap-1.5 text-[13px] font-semibold", className)}>
+    <h3 className={cn("m-0 mb-1 flex items-center gap-1.5 text-[13px] font-medium", className)}>
       {children}
     </h3>
   );
@@ -101,9 +101,9 @@ export function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <section className={cn("mb-6", className)}>
+    <section className={cn("mb-5", className)}>
       {title && (
-        <h2 className="m-0 mb-2 ml-1 flex items-center gap-2 text-[13px] font-semibold">
+        <h2 className="m-0 mb-1.5 flex items-center gap-2 text-[13px] font-medium text-foreground/80">
           {title}
           {aside}
         </h2>
@@ -144,13 +144,13 @@ export function SettingRow({
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("px-4 py-3", indent && "pl-10", className)}>
-      <div className="flex items-center gap-4">
+    <div className={cn("px-4 py-2.5", indent && "pl-8", className)}>
+      <div className="flex min-h-7 items-center gap-4">
         <div className={cn("min-w-0 flex-1", disabled && "opacity-60")}>
-          <label htmlFor={htmlFor} className="block text-[13px] font-medium">
+          <label htmlFor={htmlFor} className="block text-[13.5px] leading-[19px]">
             {label}
           </label>
-          {hint && <div className="mt-0.5 text-[12px] leading-[1.5] text-muted-foreground">{hint}</div>}
+          {hint && <div className="mt-px text-[12.5px] leading-[18px] text-muted-foreground">{hint}</div>}
         </div>
         {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
       </div>
@@ -168,7 +168,7 @@ export function SettingRow({
  */
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-block min-w-5 rounded-md border border-b-2 border-border bg-secondary px-1.5 py-0.5 text-center font-mono text-[11.5px] leading-[1.5] font-medium whitespace-nowrap text-foreground">
+    <kbd className="inline-block min-w-5 rounded-md border border-b-2 border-border bg-muted px-1.5 py-0.5 text-center font-mono text-[11.5px] leading-[1.5] font-medium whitespace-nowrap text-foreground">
       {children}
     </kbd>
   );

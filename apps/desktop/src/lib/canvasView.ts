@@ -101,6 +101,10 @@ export function contentInView(
  */
 export const FIT_PADDING = 56;
 
+/** v0.34: added to the top of a fitted view, so the first row of cards opens below the
+ *  floating toolbar instead of touching it. */
+export const TOOLBAR_INSET = 16;
+
 /**
  * v0.19.8: the tightest bounding rect around everything on the canvas, or null
  * when there is nothing to bound.
@@ -146,12 +150,20 @@ export function contentBounds(rects: readonly Rect[]): Rect | null {
 export function fitView(
   rects: readonly Rect[],
   viewport: { w: number; h: number },
-  opts: { padding?: number; range?: [number, number]; maxZoom?: number; minZoom?: number } = {},
+  opts: {
+    padding?: number;
+    range?: [number, number];
+    maxZoom?: number;
+    minZoom?: number;
+    /** v0.34: extra room kept clear at the top, for the toolbar floating over the canvas. */
+    topInset?: number;
+  } = {},
 ): View | null {
   const b = contentBounds(rects);
   if (!b) return null;
 
   const padding = opts.padding ?? FIT_PADDING;
+  const topInset = opts.topInset ?? 0;
   const [rangeMin, max] = opts.range ?? DEFAULT_ZOOM_RANGE;
   const ceiling = Math.min(max, opts.maxZoom ?? 1);
   const min = Math.min(ceiling, Math.max(rangeMin, opts.minZoom ?? rangeMin));
@@ -159,7 +171,7 @@ export function fitView(
   // A viewport narrower than its own padding would otherwise ask for a negative
   // zoom; the clamp below turns that into `min`, which is the sane floor.
   const availW = viewport.w - padding * 2;
-  const availH = viewport.h - padding * 2;
+  const availH = viewport.h - padding * 2 - topInset;
   const needed = Math.min(
     b.w > 0 ? availW / b.w : Infinity,
     b.h > 0 ? availH / b.h : Infinity,
@@ -174,13 +186,13 @@ export function fitView(
   // content that fills the window best instead.
   const centre =
     needed < zoom
-      ? busiestWindowCentre(rects, b, (viewport.w - padding * 2) / zoom, (viewport.h - padding * 2) / zoom)
+      ? busiestWindowCentre(rects, b, availW / zoom, availH / zoom)
       : { x: b.x + b.w / 2, y: b.y + b.h / 2 };
 
   // Solve `world * zoom + offset = viewport centre` for that point.
   return {
     x: viewport.w / 2 - centre.x * zoom,
-    y: viewport.h / 2 - centre.y * zoom,
+    y: viewport.h / 2 + topInset / 2 - centre.y * zoom,
     zoom,
   };
 }

@@ -4,7 +4,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronRight, LayoutDashboard, Plus, SquareCheck } from "lucide-react";
+import { Bookmark, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine, Plus } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -492,12 +492,13 @@ export default function CustomCanvas({
         }}
         toolbar={
           <>
-            <button onClick={() => void newNote()}><Plus size={13} /> Note</button>
-            <button onClick={() => setTodoDialogOpen(true)}><SquareCheck size={13} /> Todo</button>
-            <button onClick={() => void addFilePicker("image")}><Plus size={13} /> Image</button>
-            <button onClick={() => void addFilePicker("pdf")}><Plus size={13} /> PDF</button>
-            <button onClick={() => setBookmarkDialogOpen(true)}><Plus size={13} /> Bookmark</button>
-            <button onClick={() => void newDrawing()}><Plus size={13} /> Drawing</button>
+            <span className="tb-label"><Plus size={14} /> Add</span>
+            <button onClick={() => void newNote()}><FileText size={14} /> Note</button>
+            <button onClick={() => setTodoDialogOpen(true)}><ListTodo size={14} /> Task</button>
+            <button onClick={() => void addFilePicker("image")}><Image size={14} /> Image</button>
+            <button onClick={() => void addFilePicker("pdf")}><FileType2 size={14} /> PDF</button>
+            <button onClick={() => setBookmarkDialogOpen(true)}><Bookmark size={14} /> Bookmark</button>
+            <button onClick={() => void newDrawing()}><PenLine size={14} /> Drawing</button>
             <span className="tb-sep" />
             {/* D13: hard cap at 2. Disabled rather than hidden, so the limit is
                 discoverable instead of the button mysteriously not existing. */}
@@ -510,7 +511,7 @@ export default function CustomCanvas({
                   : "New canvas inside this one"
               }
             >
-              <LayoutDashboard size={13} /> Canvas
+              <LayoutDashboard size={14} /> Canvas
             </button>
           </>
         }

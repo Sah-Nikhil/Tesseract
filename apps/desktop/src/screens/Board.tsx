@@ -4,7 +4,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { LayoutDashboard, Lock, Plus, RefreshCw, Square } from "lucide-react";
+import { Bookmark, FileText, FileType2, Image, LayoutDashboard, Lock, PenLine, Plus, RefreshCw, Square } from "lucide-react";
 import type { CanvasObject, Collection } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -669,16 +669,17 @@ export default function Board({
         }}
         toolbar={
           <>
-            <button onClick={newNote}><Plus size={13} /> Note</button>
-            <button onClick={() => addFilePicker("image")}><Plus size={13} /> Image</button>
-            <button onClick={() => addFilePicker("pdf")}><Plus size={13} /> PDF</button>
-            <button onClick={addBookmark}><Plus size={13} /> Bookmark</button>
-            <button onClick={newDrawing}><Plus size={13} /> Drawing</button>
-            <button onClick={newCanvas}><LayoutDashboard size={13} /> Canvas</button>
-            <button onClick={newBox}><Square size={13} /> Box</button>
+            <span className="tb-label"><Plus size={14} /> Add</span>
+            <button onClick={newNote}><FileText size={14} /> Note</button>
+            <button onClick={() => addFilePicker("image")}><Image size={14} /> Image</button>
+            <button onClick={() => addFilePicker("pdf")}><FileType2 size={14} /> PDF</button>
+            <button onClick={addBookmark}><Bookmark size={14} /> Bookmark</button>
+            <button onClick={newDrawing}><PenLine size={14} /> Drawing</button>
+            <button onClick={newCanvas}><LayoutDashboard size={14} /> Canvas</button>
+            <button onClick={newBox}><Square size={14} /> Box</button>
             <span className="tb-sep" />
             <button onClick={() => void doSync()} disabled={syncing}>
-              <RefreshCw size={13} className={syncing ? "animate-spin" : undefined} />
+              <RefreshCw size={14} className={syncing ? "animate-spin" : undefined} />
               {syncing ? "Syncing…" : "Sync"}
             </button>
           </>

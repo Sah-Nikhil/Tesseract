@@ -103,10 +103,11 @@ function capWithEllipsis(s: string, max: number): string {
 export function summarize(
   raw: string | null,
   contentFormat: ContentFormat = "tiptap",
+  titleMax = 80,
 ): { title: string; snippet: string } {
   const b = contentBlocks(raw, contentFormat);
   return {
-    title: capWithEllipsis(b[0] ?? "", 80),
+    title: capWithEllipsis(b[0] ?? "", titleMax),
     snippet: capWithEllipsis(b.slice(1).join("  "), 120),
   };
 }

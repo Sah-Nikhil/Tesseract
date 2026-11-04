@@ -12,6 +12,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import TypeIcon from "./TypeIcon";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 // D11: Ctrl+K / rail icon entry point. Live dropdown = quick_search (FTS-only,
 // D10) — the "Search for…" item (always first ⇒ Enter) hands off to the
@@ -61,19 +62,22 @@ export default function SearchPopup({
                 <span>
                   Search for “{query.trim()}”
                 </span>
-                <span className="ml-auto text-xs tracking-widest text-muted-foreground">Enter</span>
+                <kbd className="ml-auto rounded-[4px] border bg-background px-1.5 font-sans text-[11px] leading-[17px] text-muted-foreground">Enter</kbd>
               </CommandItem>
             )}
             {results.map((o) => (
               <CommandItem key={o.id} value={o.id} onSelect={() => onOpenObject(o)}>
                 <TypeIcon type={o.type} size={15} />
                 <span className="truncate">{titleFor(o)}</span>
-                <span className="ml-auto text-xs text-muted-foreground">{o.type.replace("_", " ")}</span>
+                <span className="ml-auto shrink-0 pl-2 text-[12px] text-muted-foreground">{objectTypeLabel(o.type)}</span>
               </CommandItem>
             ))}
           </CommandList>
-          <div className="border-t px-4 py-2 text-[11px] text-muted-foreground">
-            Enter for full results · Esc to close
+          <div className="flex items-center gap-1.5 border-t px-3.5 py-2 text-[12px] text-muted-foreground">
+            <kbd className="rounded-[4px] border bg-background px-1.5 font-sans text-[11px] leading-[17px]">↑↓</kbd>
+            to move
+            <kbd className="ml-2 rounded-[4px] border bg-background px-1.5 font-sans text-[11px] leading-[17px]">Esc</kbd>
+            to close
           </div>
         </Command>
       </DialogContent>

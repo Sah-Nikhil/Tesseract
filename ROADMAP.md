@@ -6233,3 +6233,26 @@ the copy of every file, so a 200 MB import froze the window and every phone requ
 
 Suite: 625 cargo (8 new), 388 bun, 584 jest; all passing. Typecheck and lint pass (the 13
 existing mobile lint warnings). Nothing was run on the test desktop.
+
+## v0.34 — UI polish overhaul (2026-11-04, desktop; shared colours reach mobile)
+
+**On branch `t3/ui-polish-overhaul`; checked in a browser against the mocked Tauri bridge, not yet
+on the test desktop or a phone.** One type scale, one weight system, one radius scale, one icon
+weight, one selected state, and a calmer palette in both themes. No feature changes. Plan:
+`docs/plans/v0.34-ui-polish-overhaul.md`.
+
+- [x] **Type and weight:** `text-sm` is 13px through `global.css`'s `@theme`; weights are by role
+      and per theme (`--font-weight-medium` 530 in light, 470 in dark), because light text on a
+      dark ground reads a step heavier. Uppercase tracked labels are gone.
+- [x] **Palette:** softer foreground, clearer surface steps, warm neutrals in place of the brown
+      fills, softer shadows and scrim. `DARK.background` and both `primary` values are unchanged,
+      so the brand assets are too.
+- [x] **Controls:** quieter buttons, one segmented control, one selected state, one icon stroke,
+      native radios and checkboxes drawn from the palette, a capsule toolbar in the editor.
+- [x] **Screens:** a fitted canvas opens clear of the toolbar; note rows keep their full title
+      until hovered; Quick Open cards say what's inside in words; Insights has one card level;
+      Search's bulk actions sit with the result count; first run has one column and the real mark.
+- [x] **2 + 2 new tests (`v0_34`):** `fitView`'s top inset, proven red by removing it;
+      `objectTypeLabel`. `tests/visual/light.spec.ts` adds five light-theme screens.
+- [ ] **Work `user_test.md` § v0.34 on the test desktop.**
+- [ ] **Work `mobile_test.md` § v0.34 on a test APK:** the shared colours changed.

@@ -67,7 +67,7 @@ import {
   asTranscriptionMode,
   transcriptionModeHint,
 } from "../lib/transcriptionMode";
-import { cn } from "../lib/utils";
+import { cn, segmentedGroup, segmentedItem } from "../lib/utils";
 import KeyboardSection from "../components/KeyboardSection";
 import StartupSection from "../components/StartupSection";
 import CloseToTrayPrompt from "../components/CloseToTrayPrompt";
@@ -201,7 +201,7 @@ function ModelRow({
             </Button>
           </span>
         ) : (
-          <Button variant="outline" size="xs" onClick={() => void download()} disabled={busy}>
+          <Button variant="outline" size="sm" onClick={() => void download()} disabled={busy}>
             {busy ? "Starting…" : "Download"}
           </Button>
         )}
@@ -260,19 +260,20 @@ function GeneralSection() {
           control={
             <ToggleGroup
               type="single"
-              variant="outline"
               size="sm"
+              spacing={0.5}
+              className={segmentedGroup}
               value={pref}
               onValueChange={(v) => void setTheme(v)}
               disabled={!cfg}
             >
-              <ToggleGroupItem value="light" aria-label="Light theme">
+              <ToggleGroupItem className={segmentedItem} value="light" aria-label="Light theme">
                 <Sun size={14} /> Light
               </ToggleGroupItem>
-              <ToggleGroupItem value="dark" aria-label="Dark theme">
+              <ToggleGroupItem className={segmentedItem} value="dark" aria-label="Dark theme">
                 <Moon size={14} /> Dark
               </ToggleGroupItem>
-              <ToggleGroupItem value="system" aria-label="Follow system theme">
+              <ToggleGroupItem className={segmentedItem} value="system" aria-label="Follow system theme">
                 <Monitor size={14} /> System
               </ToggleGroupItem>
             </ToggleGroup>
@@ -295,18 +296,19 @@ function GeneralSection() {
           control={
             <ToggleGroup
               type="single"
-              variant="outline"
               size="sm"
+              spacing={0.5}
+              className={segmentedGroup}
               value={cfg?.canvasOpenMode ?? "readable"}
               onValueChange={(v) => {
                 if (v) void patch({ canvasOpenMode: v as api.CanvasOpenMode });
               }}
               disabled={!cfg}
             >
-              <ToggleGroupItem value="readable" aria-label="Keep a readable zoom">
+              <ToggleGroupItem className={segmentedItem} value="readable" aria-label="Keep a readable zoom">
                 Readable
               </ToggleGroupItem>
-              <ToggleGroupItem value="all" aria-label="Fit everything">
+              <ToggleGroupItem className={segmentedItem} value="all" aria-label="Fit everything">
                 Fit all
               </ToggleGroupItem>
             </ToggleGroup>
@@ -616,7 +618,7 @@ function ModelsSection() {
             {serverDownloading ? (
               <Button
                 variant="ghost"
-                size="xs"
+                size="sm"
                 className="text-muted-foreground hover:text-destructive"
                 onClick={() => void api.cancelDownload("server", "llama-server")}
               >
@@ -636,10 +638,10 @@ function ModelsSection() {
         </div>
       )}
 
-      <SettingsGroup>
+      <SettingsGroup title="Setup">
         <SettingRow
           label="Model folder"
-          hint={<span className="font-mono break-all">{status.data?.aiRootDir ?? "…"}</span>}
+          hint={<span className="font-mono text-[12px] break-all">{status.data?.aiRootDir ?? "…"}</span>}
           control={
             <>
               {!!settings.data?.aiDataDir && (
@@ -685,7 +687,7 @@ function ModelsSection() {
               whisperDownloading ? (
                 <Button
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   className="text-muted-foreground hover:text-destructive"
                   onClick={() => void api.cancelDownload("server", "whisper-server")}
                 >
@@ -870,7 +872,7 @@ function TailscaleRow({ tsAddr, checking }: { tsAddr: string | null; checking: b
                 {i + 1}
               </span>
               <span className="flex-1">{s.text}</span>
-              <Button variant="outline" size="xs" onClick={() => void openUrl(s.action.url)}>
+              <Button variant="outline" size="sm" onClick={() => void openUrl(s.action.url)}>
                 {s.action.label} <ExternalLink />
               </Button>
             </li>
@@ -1008,11 +1010,11 @@ function DeviceRow({
               on hover is one most people never find, and this is the one they come
               to Settings looking for. */}
           <div className="opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
-            <Button variant="outline" size="xs" disabled={busy} onClick={() => setEditing(true)}>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => setEditing(true)}>
               Rename
             </Button>
           </div>
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => void disconnect()}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void disconnect()}>
             Disconnect
           </Button>
         </div>
@@ -1788,8 +1790,8 @@ export default function Settings({
   return (
     <div className="flex h-screen min-w-0">
       {/* Settings-local sidebar — distinct from the app's icon rail. */}
-      <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-3 py-5">
-        <h2 className="mx-2 mt-0 mb-2.5 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+      <nav className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-2 pt-[32px] pb-4">
+        <h2 className="mx-2.5 mt-0 mb-2 text-[12px] leading-4 font-medium text-muted-foreground">
           Settings
         </h2>
         {NAV.map((n) => {
@@ -1803,13 +1805,13 @@ export default function Settings({
               // `style.background` directly; `hover:` on the inactive branch is the
               // same effect without React holding the mouse state.
               className={cn(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 py-2 text-left text-[13.5px]",
+                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md border-none px-2.5 text-left text-[13.5px] transition-colors duration-100",
                 isActive
-                  ? "bg-accent-subtle font-semibold text-accent-text"
-                  : "bg-transparent font-medium text-foreground hover:bg-secondary",
+                  ? "bg-accent-subtle font-medium text-foreground"
+                  : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
-              <Icon size={16} strokeWidth={1.9} />
+              <Icon size={15} />
               {n.label}
             </button>
           );
@@ -1820,7 +1822,7 @@ export default function Settings({
           centred in the pane (mx-auto), so a wide window doesn't leave it hugging
           the sidebar with empty space on the right. */}
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <main className="mx-auto max-w-[860px] px-12 pt-8 pb-16">
+        <main className="mx-auto max-w-[760px] px-10 pt-7 pb-16">
           {active.render()}
         </main>
       </div>

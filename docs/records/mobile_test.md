@@ -3516,3 +3516,14 @@ changes with a reinstall. Install it in place over the current test build.
       empty (no notes, not paired). The cloud check above (`bmgr backupnow`) doesn't cover this:
       on Android 12+ some manufacturers run D2D even with `allowBackup="false"`, and only the
       rules file stops it. If neither can run, write down that D2D is unverified.
+
+## v0.34 — The shared colours changed
+
+A test APK of this branch, in both themes. Only `packages/shared/src/tokens.ts` changed for the
+phone: nothing in `apps/mobile` was edited, and none of this has been looked at on a device.
+
+- [ ] Every main screen stays readable: captions, tab bar labels, timeline rows, the sync dot.
+- [ ] Sheets, the composer and menus still lift off the screen behind them in dark.
+- [ ] A primary button's dark label is still readable on cream (`primary-foreground` moved from a
+      dark teal to a warm near-black).
+- [ ] The splash hands off with no flash (`primary` did not change, so this should be unchanged).

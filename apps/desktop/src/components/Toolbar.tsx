@@ -82,9 +82,8 @@ export default function Toolbar({ editor }: { editor: Editor }) {
     return (
       <ToggleGroup
         type="multiple"
-        variant="outline"
         size="sm"
-        spacing={2}
+        spacing={0.5}
         value={value}
         onValueChange={onValueChange}
       >
@@ -94,6 +93,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
             value={it.key}
             title={it.title}
             aria-label={it.title}
+            className="text-foreground/75"
             onMouseDown={(e) => e.preventDefault()}
           >
             {it.icon}
@@ -116,6 +116,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
       <Button
         variant="ghost"
         size="icon-sm"
+        className="text-foreground/75"
         title="Insert 3×3 table"
         aria-label="Insert 3×3 table"
         onMouseDown={(e) => e.preventDefault()}

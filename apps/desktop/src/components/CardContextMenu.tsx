@@ -1,3 +1,4 @@
+import { PanelRight, Pencil, Pin, RefreshCw, SquareArrowOutUpRight, Tags, Trash2 } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
 import { useMenuFit } from "../lib/menuPosition";
 import "../ctx-menu.css";
@@ -63,7 +64,9 @@ export default function CardContextMenu({
 
   return (
     <div ref={ref} className="ctx-menu" style={style} onPointerDown={(e) => e.stopPropagation()}>
-      <button onClick={run(onOpen)}>{openLabel(o.type)}</button>
+      <button onClick={run(onOpen)}>
+        <SquareArrowOutUpRight size={14} /> {openLabel(o.type)}
+      </button>
 
       {/* v0.19.1 (ADR-0023): pinning means two different things depending on where
           the card is, because "the user has decided about this card" means different
@@ -72,6 +75,7 @@ export default function CardContextMenu({
           opt-out. The label says which, rather than leaving the user to find out. */}
       {onTogglePin && (
         <button onClick={run(onTogglePin)}>
+          <Pin size={14} />
           {o.primaryCollectionId
             ? o.boxPlaced
               ? "Un-pin (let the box arrange it)"
@@ -85,7 +89,7 @@ export default function CardContextMenu({
       {/* Notes derive their card title from the document's first heading
           (titleFor), so a stored `title` wouldn't show — every other type,
           voice memos included, renders `title || aiTitle`. */}
-      {onRename && o.type !== "note" && <button onClick={run(onRename)}>Rename</button>}
+      {onRename && o.type !== "note" && <button onClick={run(onRename)}><Pencil size={14} /> Rename</button>}
 
       {/* v0.17.2: the manual path — retry after a failed fetch, refresh a stale
           preview, or get one at all when automatic previews are switched off. It is
@@ -93,19 +97,23 @@ export default function CardContextMenu({
           rather than hiding behind a vaguer verb. */}
       {onRefreshPreview && o.type === "bookmark" && (
         <button onClick={run(onRefreshPreview)}>
+          <RefreshCw size={14} />
           {o.aiTitle || o.attachmentPath ? "Refresh preview" : "Fetch preview"}
         </button>
       )}
 
       {/* A canvas card is a container, never embedded, so the tag pass can't read it. */}
-      {onRetag && o.type !== "custom_canvas" && <button onClick={run(onRetag)}>Re-tag</button>}
+      {onRetag && o.type !== "custom_canvas" && <button onClick={run(onRetag)}><Tags size={14} /> Re-tag</button>}
 
-      {onInspect && <button onClick={run(onInspect)}>Inspector</button>}
+      {onInspect && <button onClick={run(onInspect)}><PanelRight size={14} /> Inspector</button>}
 
       {onTrash && (
-        <button className="danger" onClick={run(onTrash)}>
-          Move to Trash
-        </button>
+        <>
+          <div className="ctx-sep" />
+          <button className="danger" onClick={run(onTrash)}>
+            <Trash2 size={14} /> Move to Trash
+          </button>
+        </>
       )}
     </div>
   );

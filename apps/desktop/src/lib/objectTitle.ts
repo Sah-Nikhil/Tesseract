@@ -23,7 +23,9 @@ export function titleFor(o: Titled): string {
   // The last resort on every arm is `UNTITLED_LABEL`, shared with the phone, so an
   // untitled Object reads the same on both devices ("New note", "PDF", …).
   const untitled = UNTITLED_LABEL[o.type] ?? o.type.replace(/_/g, " ");
-  if (o.type === "note") return summarize(o.content, o.contentFormat).title || untitled;
+  // A long cap: this is display text, and every row that shows it truncates to its own
+  // width, so a cap at 80 stopped titles with half the row still empty.
+  if (o.type === "note") return summarize(o.content, o.contentFormat, 240).title || untitled;
   // The fetched page title is `aiTitle` (never `title`, or it would hide a rename).
   if (o.type === "bookmark") return o.title || o.aiTitle || o.content || untitled;
   // v0.26 (ADR-0041): a voice memo never falls through to its filename.

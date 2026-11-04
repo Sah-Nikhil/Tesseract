@@ -27,8 +27,9 @@ The first run of any working copy writes the baselines and reports each one as a
 failure (`A snapshot doesn't exist … writing actual`). That is normal. Run it again
 and it passes.
 
-Output lands in `screenshots/desktop/` at the repo root — 41 PNGs plus, after a
-`tour`, `desktop-tour.webm`.
+Output lands in `screenshots/desktop/` at the repo root — 48 PNGs plus, after a
+`tour`, `desktop-tour.webm`. Output is 1x: `toHaveScreenshot` defaults to `scale: "css"`, which
+ignores `deviceScaleFactor`, so a sharper capture must set `scale: "device"` as well.
 
 ### How it runs without Tauri
 

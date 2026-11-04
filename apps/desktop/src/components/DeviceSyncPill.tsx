@@ -82,7 +82,7 @@ export function DeviceSyncPill({ onOpenPhoneSettings }: { onOpenPhoneSettings: (
 
       <PopoverContent align="end" side="top" sideOffset={8} className="w-80 p-0">
         <div className="border-b border-border px-4 py-3">
-          <div className="text-[13px] font-semibold">{state.label}</div>
+          <div className="text-[13px] font-medium">{state.label}</div>
           {!serverEnabled && (
             <p className="mt-1 text-[12px] text-muted-foreground">
               Nothing can reach this machine while Phone sync is off.
@@ -148,7 +148,7 @@ function DeviceDetail({ device, now }: { device: api.Device; now: number }) {
 
       {link === "failed" && (
         <div className="mt-2 rounded-md bg-danger-subtle px-2.5 py-2">
-          <div className="text-[10.5px] font-semibold tracking-[0.06em] text-destructive uppercase">
+          <div className="text-[12px] font-medium text-destructive">
             Last error
           </div>
           {/* Verbatim and selectable. The phone calls this the only diagnostic it

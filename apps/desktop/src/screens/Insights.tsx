@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -57,10 +58,10 @@ const kindLabel: Record<string, string> = {
   collection_tag: "Tag from Collection",
 };
 
-// Two of these sit side by side in a duplicate/relationship card, so each takes
-// half the width and truncates rather than wrapping. The 10px radius is one step
-// inside the card's own — `rounded-lg`/`rounded-xl` are 8 and 12.
-const previewBox = "min-w-0 flex-1 rounded-[10px] border border-border p-2";
+// Two of these sit side by side in a duplicate/relationship card, so each takes half
+// the width and truncates rather than wrapping. No box of their own: a hairline between
+// the two is enough, and a card inside a card read as two containers.
+const previewBox = "min-w-0 flex-1 basis-0 border-l border-border pl-3 first:border-l-0 first:pl-0";
 
 function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate: (id: string) => void }) {
   const q = useObject(objectId);
@@ -69,16 +70,20 @@ function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate:
   return (
     <div className={previewBox}>
       <div
-        className="cursor-pointer truncate text-[13px] font-semibold underline"
+        className="cursor-pointer truncate text-[13.5px] leading-[19px] font-medium underline-offset-2 hover:underline"
         onClick={() => onNavigate(o.id)}
       >
         {objectLabel(o)}
       </div>
-      <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
-        {snippetOf(o) || <em>No preview</em>}
+      <div className="mt-0.5 truncate text-[12.5px] leading-[18px] text-muted-foreground">
+        {snippetOf(o) || "No preview"}
       </div>
-      <div className="mt-1 text-[11px] text-muted-foreground">
-        {o.type} · Created {fmtDate(o.createdAt)} · Modified {fmtDate(o.modifiedAt)}
+      {/* One line in both cells, so sibling cards stay the same height. */}
+      <div
+        className="mt-1 truncate text-[12px] leading-4 text-muted-foreground"
+        title={`Created ${fmtDate(o.createdAt)} · Modified ${fmtDate(o.modifiedAt)}`}
+      >
+        {objectTypeLabel(o.type)} · Modified {fmtDate(o.modifiedAt)}
       </div>
     </div>
   );
@@ -97,9 +102,9 @@ function CardShell({
 }) {
   return (
     <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="section-label">{kindLabel[kind] ?? kind}</span>
-        <Button variant="ghost" size="xs" onClick={onDismiss}>
+      <div className="mb-2.5 flex h-6 items-center justify-between">
+        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel[kind] ?? kind}</span>
+        <Button variant="ghost" size="xs" className="-mr-2 font-normal text-muted-foreground" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>
@@ -129,19 +134,19 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div className="flex gap-2">
+      <div className="flex gap-3">
         <ObjectPreview objectId={a} onNavigate={onNavigate} />
         <ObjectPreview objectId={b} onNavigate={onNavigate} />
       </div>
-      <div className="my-1.5 text-[11px] text-muted-foreground">
-        {Math.round(payload.similarity * 100)}% similar ({payload.space} space)
+      <div className="mt-2.5 mb-3 text-[12.5px] text-muted-foreground" title={`Compared in ${payload.space} space`}>
+        {Math.round(payload.similarity * 100)}% similar
       </div>
       {!merging ? (
         <div className="flex gap-1.5">
-          <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
+          <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
             Link as duplicates
           </Button>
-          <Button variant="outline" size="sm" onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>
+          <Button variant="ghost" size="sm" onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>
             Merge…
           </Button>
         </div>
@@ -196,15 +201,16 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
       onDismiss={() => dismiss.mutate(insight.id)}
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
-      <div className="flex gap-2">
+      <div className="flex gap-3">
         <ObjectPreview objectId={payload.from} onNavigate={onNavigate} />
         <ObjectPreview objectId={payload.to} onNavigate={onNavigate} />
       </div>
-      <div className="my-1.5 flex flex-wrap gap-1">
+      <div className="mt-2.5 mb-3 flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-[12.5px] text-muted-foreground">Based on</span>
         {payload.evidence.map((e) => (
           <span
             key={e}
-            className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px]"
+            className="rounded-full bg-muted px-2 py-0.5 text-[11.5px] leading-4 text-muted-foreground"
           >
             {e}
           </span>
@@ -212,18 +218,18 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
       </div>
       <div className="flex items-center gap-1.5">
         <Select value={type} onValueChange={(v) => setType(v as RelationshipType)}>
-          <SelectTrigger size="sm" aria-label="Relationship type" className="text-xs">
+          <SelectTrigger size="sm" aria-label="Relationship type" className="text-[12.5px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {RELATIONSHIP_TYPES.map((t) => (
-              <SelectItem key={t} value={t} className="text-xs">
+              <SelectItem key={t} value={t} className="text-[12.5px]">
                 {relationshipLabel(t)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
+        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
           Link
         </Button>
       </div>
@@ -248,12 +254,12 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
       error={approve.isError ? "Couldn't apply — try again." : null}
     >
       {[a, b].map((id) => (
-        <label key={id} className="mb-1 block text-[13px]">
-          <input type="radio" checked={survivor === id} onChange={() => setSurvivor(id)} />{" "}
-          {nameOf(id)} <span className="text-[11px] text-muted-foreground">({payload.counts[id] ?? 0} uses)</span>
+        <label key={id} className="mb-1.5 flex items-center gap-2 text-[13px]">
+          <input type="radio" checked={survivor === id} onChange={() => setSurvivor(id)} />
+          {nameOf(id)} <span className="text-[12px] text-muted-foreground">{payload.counts[id] ?? 0} uses</span>
         </label>
       ))}
-      <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
+      <Button variant="secondary" size="sm" className="mt-1.5" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
         Merge tags
       </Button>
     </CardShell>
@@ -273,17 +279,17 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
 
   return (
     <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="section-label">{kindLabel.import_placement}</span>
+      <div className="mb-2.5 flex h-6 items-center justify-between">
+        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel.import_placement}</span>
       </div>
       <div className="mb-1.5 text-[13px]">
-        <strong>{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
-        <strong>{payload.collectionName}</strong>
+        <strong className="font-medium">{payload.objectIds.length}</strong> note{payload.objectIds.length === 1 ? "" : "s"} imported into{" "}
+        <strong className="font-medium">{payload.collectionName}</strong>
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-2 pl-[18px] text-[12px] text-muted-foreground">
+        <ul className="m-0 mb-3 list-none p-0 text-[12px] leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
-            <li key={id} className="cursor-pointer" onClick={() => onNavigate(id)}>
+            <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
             </li>
           ))}
@@ -291,10 +297,10 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </ul>
       )}
       <div className="flex gap-1.5">
-        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Keep placement (pin)
         </Button>
-        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate(insight.id)}>
           Let Sync decide
         </Button>
       </div>
@@ -321,18 +327,18 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
 
   return (
     <div className={cn(settingsCard, "mb-3")}>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="section-label">{kindLabel.collection_tag}</span>
+      <div className="mb-2.5 flex h-6 items-center justify-between">
+        <span className="text-[12.5px] font-medium text-muted-foreground">{kindLabel.collection_tag}</span>
       </div>
       <div className="mb-1.5 text-[13px]">
-        Sync filed <strong>{count}</strong> item{count === 1 ? "" : "s"} into{" "}
-        <strong>{payload.collectionName}</strong>. Tag {count === 1 ? "it" : "them"}{" "}
-        <strong>{payload.collectionName.trim().toLowerCase()}</strong>?
+        Sync filed <strong className="font-medium">{count}</strong> item{count === 1 ? "" : "s"} into{" "}
+        <strong className="font-medium">{payload.collectionName}</strong>. Tag {count === 1 ? "it" : "them"}{" "}
+        <strong className="font-medium">{payload.collectionName.trim().toLowerCase()}</strong>?
       </div>
       {previewIds.length > 0 && (
-        <ul className="m-0 mb-2 pl-[18px] text-[12px] text-muted-foreground">
+        <ul className="m-0 mb-3 list-none p-0 text-[12px] leading-[19px] text-muted-foreground">
           {previewIds.map((id) => (
-            <li key={id} className="cursor-pointer" onClick={() => onNavigate(id)}>
+            <li key={id} className="cursor-pointer truncate underline-offset-2 hover:text-foreground hover:underline" onClick={() => onNavigate(id)}>
               <ObjectRadioLabel id={id} />
             </li>
           ))}
@@ -340,10 +346,10 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
         </ul>
       )}
       <div className="flex gap-1.5">
-        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Add tag
         </Button>
-        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate(insight.id)}>
           Never for these
         </Button>
       </div>
@@ -440,7 +446,7 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
 
   return (
     <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto p-6">
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-7 pb-6">
         <div className="mx-auto max-w-[640px]">
           <div className="mb-1 flex items-center justify-between">
             <h1 className="m-0 text-xl font-semibold">Insights</h1>
@@ -462,8 +468,8 @@ export default function Insights({ filterObjectId }: { filterObjectId?: string |
               {rescan.isPending ? "Scanning…" : "Refresh"}
             </Button>
           </div>
-          <p className="mb-4 text-[12px] text-muted-foreground">
-            Suggestions only — nothing changes until you approve one.
+          <p className="mt-0.5 mb-5 text-[12.5px] text-muted-foreground">
+            Suggestions only. Nothing changes until you approve one.
           </p>
 
           {insights.length === 0 ? (

@@ -1,6 +1,6 @@
-import { Bot, Inbox as InboxIcon, User as UserIcon } from "lucide-react";
+import { Folder as FolderIcon } from "lucide-react";
 import type { CollectionSummary } from "@tesseract/shared";
-import TypeIcon from "./TypeIcon";
+import { objectTypeCount } from "../lib/objectTypeLabel";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -9,8 +9,8 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 
-/** How many type glyphs fit on a card before it reads as noise. */
-const MAX_GLYPHS = 3;
+/** How many types a card names before the rest become "N more". */
+const MAX_TYPES = 2;
 
 export type CollectionCardActions = {
   toggleQuickOpen: () => void;
@@ -62,8 +62,12 @@ export default function CollectionCard({
   onDragEnd?: () => void;
   actions: CollectionCardActions;
 }) {
-  const glyphs = collection.typeCounts.slice(0, MAX_GLYPHS);
-  const rest = collection.typeCounts.length - glyphs.length;
+  const shown = collection.typeCounts.slice(0, MAX_TYPES);
+  const rest = collection.typeCounts.length - shown.length;
+  const summary = [
+    ...shown.map((t) => objectTypeCount(t.type, t.count)),
+    ...(rest > 0 ? [`${rest} more`] : []),
+  ].join(" · ");
 
   return (
     <ContextMenu>
@@ -95,49 +99,20 @@ export default function CollectionCard({
               : "Click to open · drop an item here to file it"
           }
         >
-          {/* The folder itself is drawn, not an icon: a back tab plus a front body,
-              two spans so `folders.css` owns the shape. It is the card's whole upper
-              half, which is what makes the grid read as folders at a glance rather
-              than as a wall of labelled rectangles.
-              No star here: every card in this grid is on the shelf, so a badge on all
-              of them says nothing. The sidebar tree stars its members, where the
-              distinction is real. */}
-          <div className="collection-card-art">
-            <span className="collection-card-tab" />
-            <span className="collection-card-body">
-              <span
-                className="collection-card-origin"
-                title={collection.createdBy === "user" ? "User-created" : "Sync-created"}
-              >
-                {collection.createdBy === "user" ? <UserIcon size={12} /> : <Bot size={12} />}
-              </span>
-            </span>
-          </div>
+          <span className="collection-card-art">
+            <FolderIcon size={16} />
+          </span>
 
           <div className="collection-card-name" title={collection.name}>
             {collection.name}
           </div>
 
-          {/* Where the reference puts "5 Files". No total-count line anywhere: the
-              chips carry a count each and sum to `memberCount` by construction (the
-              histogram and the count share one `deleted_at IS NULL` guard), so the
-              sum only survives as this row's tooltip. */}
+          {/* In words: a row of bare type glyphs and counts took a tooltip to decode. */}
           <div
             className="collection-card-chips"
             title={`${collection.memberCount} object${collection.memberCount === 1 ? "" : "s"}`}
           >
-            {glyphs.map((t) => (
-              <span key={t.type} className="collection-card-chip" title={`${t.count} × ${t.type}`}>
-                <TypeIcon type={t.type} size={11} />
-                {t.count}
-              </span>
-            ))}
-            {rest > 0 && <span className="collection-card-chip">+{rest}</span>}
-            {collection.typeCounts.length === 0 && (
-              <span className="collection-card-chip collection-card-chip-empty">
-                <InboxIcon size={11} /> empty
-              </span>
-            )}
+            {summary || "Empty"}
           </div>
         </div>
       </ContextMenuTrigger>

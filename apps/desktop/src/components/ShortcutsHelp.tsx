@@ -33,10 +33,8 @@ export default function ShortcutsHelp({
             <section key={group} style={{ marginBottom: 18 }}>
               <h3
                 style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
+                  fontSize: 12,
+                  fontWeight: "var(--font-weight-medium)",
                   color: "var(--muted-foreground)",
                   margin: "0 0 6px",
                 }}

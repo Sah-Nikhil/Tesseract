@@ -13,7 +13,7 @@ import {
   Lightbulb,
   Mic,
   PenLine,
-  SquareCheck,
+  ListTodo,
   User,
   type LucideIcon,
 } from "lucide-react";
@@ -28,7 +28,7 @@ const ICONS: Record<string, LucideIcon> = {
   voice_memo: Mic,
   video: Film,
   website: Globe,
-  task: SquareCheck,
+  task: ListTodo,
   project: FolderKanban,
   contact: User,
   idea: Lightbulb,

@@ -222,13 +222,13 @@ export default function NoteEditor({
   }, [flush]);
 
   return (
-    <div>
+    <div className="note-editor">
       {editor && <Toolbar editor={editor} />}
       <div
         style={{
-          fontSize: 11,
-          height: 14,
-          marginBottom: 4,
+          fontSize: 11.5,
+          height: 15,
+          marginBottom: 2,
           color: saveState === "error" ? "var(--destructive)" : "var(--muted-foreground)",
         }}
       >

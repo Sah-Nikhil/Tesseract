@@ -54,10 +54,35 @@ function emit(event: string, payload: unknown) {
 // --- Asset URLs ------------------------------------------------------------
 
 const SWATCHES: Record<string, [string, string]> = {
-  "whiteboard.png": ["#2b2a28", "#d8c49a"],
-  "desk.png": ["#232a2e", "#9ab8c4"],
-  "adr-preview.png": ["#1f2430", "#b7a3e0"],
+  "whiteboard.png": ["#8d8069", "#ece0c6"],
+  "desk.png": ["#6f8791", "#d7e6ec"],
+  "adr-preview.png": ["#7f7699", "#e2dbf3"],
 };
+
+/** A silent 3:34 WAV, so the fixture's memo plays and shows the player's normal state. */
+let silentAudio: string | null = null;
+function silentAudioUrl(): string {
+  if (silentAudio) return silentAudio;
+  const rate = 3000;
+  const samples = rate * 214;
+  const bytes = new Uint8Array(44 + samples).fill(128);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  tag(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  tag(36, "data");
+  view.setUint32(40, samples, true);
+  silentAudio = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  return silentAudio;
+}
 
 /**
  * What an `<img src>` resolves to in the browser.
@@ -69,6 +94,7 @@ const SWATCHES: Record<string, [string, string]> = {
  */
 function convertFileSrc(filePath: string): string {
   const name = filePath.split(/[\\/]/).pop() ?? "";
+  if (name.endsWith(".m4a")) return silentAudioUrl();
   const [bg, fg] = SWATCHES[name] ?? ["#26242100", "#8a8580"];
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300">` +

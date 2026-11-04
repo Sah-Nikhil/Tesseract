@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "../components/ui/input";
+import { cn } from "../lib/utils";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -58,38 +60,40 @@ function NoteRow({
       <ContextMenuTrigger asChild>
         <div
           onClick={onSelect}
-          className="group/row"
-          style={{
-            padding: "8px 10px",
-            borderRadius: 8,
-            cursor: "pointer",
-            background: selected ? "var(--accent-subtle)" : "transparent",
-          }}
+          className={cn(
+            "group/row relative cursor-pointer rounded-lg px-2.5 py-2 transition-colors duration-100",
+            selected ? "bg-accent-subtle" : "hover:bg-accent",
+          )}
         >
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-        <strong
-          style={{
-            // minWidth:0 — a flex child's default `min-width:auto` refuses to shrink
-            // below its content, so the ellipsis never engaged and a long title
-            // widened the whole list instead.
-            minWidth: 0,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-          }}
-        >
-          {note.listPinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
-        </strong>
+      <div
+        className="group-focus-within/row:pr-14 group-hover/row:pr-14"
+        style={{
+          // minWidth:0 — a flex child's default `min-width:auto` refuses to shrink
+          // below its content, so the ellipsis never engaged and a long title
+          // widened the whole list instead.
+          minWidth: 0,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          display: "flex",
+          alignItems: "center",
+          gap: 5,
+          fontSize: 13.5,
+          lineHeight: "19px",
+          fontWeight: "var(--font-weight-medium)",
+        }}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{title || "New note"}</span>
+        {note.listPinned && <Pin size={12} style={{ flexShrink: 0, marginLeft: "auto", color: "var(--accent-text)" }} />}
+      </div>
         {/* Hover-revealed, as the comment above always said: the `row-actions` class
             this carried had no rule behind it anywhere, so every row drew both icons
             permanently. Same pattern as the Inspector's `revealOnRowHover` — keyboard
             focus still shows them, and so does the selected row. */}
         <span
-          className={`flex shrink-0 gap-0.5 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
+          // Floats over the end of the title rather than reserving a column of its own:
+          // two invisible buttons used to cost every row 52px of title.
+          className="absolute top-1.5 right-1.5 flex gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100"
         >
           <Button
             variant="ghost"
@@ -116,16 +120,16 @@ function NoteRow({
             <Trash2 />
           </Button>
         </span>
-      </div>
       {/* overflowWrap:anywhere — a snippet is raw note text, so it routinely holds an
           unbreakable token (a pasted URL, a `[[wikilink]]`). Without this the line
           can't wrap, sets the row's intrinsic width, and the sidebar grows a
           horizontal scrollbar. Clamped to two lines so one link doesn't eat the row. */}
       <div
         style={{
-          fontSize: 12,
+          fontSize: 12.5,
+          lineHeight: "18px",
           color: "var(--muted-foreground)",
-          marginTop: 2,
+          marginTop: 1,
           overflowWrap: "anywhere",
           display: "-webkit-box",
           WebkitBoxOrient: "vertical",
@@ -262,7 +266,7 @@ export default function Notes({
   const section = (label: string, rows: TesseractObject[]) =>
     rows.length > 0 && (
       <div>
-        <div className="section-label" style={{ padding: "8px 10px 2px" }}>
+        <div className="section-label" style={{ padding: "12px 10px 4px" }}>
           {label}
         </div>
         {rows.map((n) => (
@@ -286,7 +290,7 @@ export default function Notes({
       {/* Sidebar */}
       <aside
         style={{
-          width: 300,
+          width: 288,
           flexShrink: 0,
           borderRight: "1px solid var(--border)",
           display: "flex",
@@ -294,12 +298,12 @@ export default function Notes({
           overflow: "hidden",
         }}
       >
-        <div style={{ padding: 10, display: "flex", gap: 6 }}>
-          <input
+        <div style={{ padding: "8px 8px 4px", display: "flex", gap: 6 }}>
+          <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search notes…"
-            style={{ flex: 1, minWidth: 0 }}
+            className="h-7 min-w-0 flex-1 px-2 text-[12.5px]"
           />
           <div style={{ display: "flex" }}>
             <Button
@@ -331,7 +335,7 @@ export default function Notes({
         {/* overflowX:hidden for the same reason as the editor pane below — `overflowY:auto`
             promotes the other axis to `auto`, so any row that overflows by a pixel gives
             the list a horizontal scrollbar. Rows are ellipsised/wrapped, never scrolled. */}
-        <div style={{ overflowX: "hidden", overflowY: "auto", flex: 1, padding: "0 5px 0 5px" }}>
+        <div style={{ overflowX: "hidden", overflowY: "auto", flex: 1, padding: "0 6px 8px" }}>
           {filtered.length === 0 && (
             <p style={{ padding: 10, color: "var(--muted-foreground)" }}>No notes.</p>
           )}
@@ -349,7 +353,9 @@ export default function Notes({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                padding: "8px 16px",
+                height: 44,
+                flexShrink: 0,
+                padding: "0 12px 0 max(24px, calc((100% - 660px) / 2))",
                 borderBottom: "1px solid var(--border)",
                 fontSize: 12,
                 color: "var(--muted-foreground)",
@@ -391,12 +397,14 @@ export default function Notes({
                 `auto`): a wide note otherwise gave the pane horizontal scroll, and the
                 vertically-sticky toolbar drifted left + clipped its first button when
                 scrolled right. Wide code/tables scroll inside their own boxes. */}
-            <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "16px 24px" }}>
-              <NoteEditor
-                key={selected.id}
-                note={selected}
-                onNavigateToObject={navigateFromWikilink}
-              />
+            <div style={{ flex: 1, overflowX: "hidden", overflowY: "auto", padding: "10px 24px 24px" }}>
+              <div style={{ maxWidth: 660, margin: "0 auto" }}>
+                <NoteEditor
+                  key={selected.id}
+                  note={selected}
+                  onNavigateToObject={navigateFromWikilink}
+                />
+              </div>
             </div>
           </>
         ) : (

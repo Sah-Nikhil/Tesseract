@@ -7,6 +7,7 @@ import FilterBar from "../components/FilterBar";
 import TypeIcon from "../components/TypeIcon";
 import { useRetagObjects } from "../components/RetagProgress";
 import { Button } from "@/components/ui/button";
+import { objectTypeLabel } from "../lib/objectTypeLabel";
 
 const PAGE_SIZE = 60;
 
@@ -32,14 +33,27 @@ function bucketLabel(ts: number, now: Date): string {
   const diffDays = Math.round((today - day) / 86_400_000);
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
-  if (ts >= startOfWeek(now)) return "This Week";
+  if (ts >= startOfWeek(now)) return "This week";
   const d = new Date(ts);
   if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { month: "long" });
   return String(d.getFullYear());
 }
 
+/** The date under a row, without repeating what its group heading says. */
+function rowWhen(ts: number, bucket: string): string {
+  const d = new Date(ts);
+  if (bucket === "Today" || bucket === "Yesterday") {
+    return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  if (d.getFullYear() === new Date().getFullYear()) {
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  return fmtDate(ts);
+}
+
 function Row({
   o,
+  bucket,
   onOpen,
   selecting,
   ticked,
@@ -52,13 +66,15 @@ function Row({
   /** v0.31.23: whether "Re-tag" includes this row. */
   ticked: boolean;
   onTick: () => void;
+  /** The group heading above this row. */
+  bucket: string;
 }) {
   const title = titleFor(o);
   return (
     <div
       onClick={selecting ? onTick : onOpen}
-      style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 8, cursor: "pointer" }}
-      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
+      style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 6, cursor: "pointer", marginInline: -8 }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--accent)")}
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
       {/* Only while choosing what to re-tag: always on, every row read as a ticked-off
@@ -73,13 +89,15 @@ function Row({
           className="size-3.5 shrink-0 cursor-pointer"
         />
       )}
-      <TypeIcon type={o.type} size={15} />
+      <span style={{ color: "var(--muted-foreground)", display: "inline-flex" }}>
+        <TypeIcon type={o.type} size={15} />
+      </span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <div style={{ fontSize: 13.5, lineHeight: "19px", fontWeight: "var(--font-weight-medium)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {title}
         </div>
-        <div style={{ fontSize: 11, color: "var(--muted-foreground)" }}>
-          {fmtDate(o.createdAt)} · {o.type.replace("_", " ")}
+        <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
+          {rowWhen(o.createdAt, bucket)} · {objectTypeLabel(o.type)}
         </div>
       </div>
     </div>
@@ -147,11 +165,11 @@ export default function Timeline({
   }, [items, now]);
 
   return (
-    <div style={{ height: "100vh", overflowY: "auto", padding: 24 }}>
-      <div style={{ maxWidth: 720, margin: "0 auto" }}>
+    <div style={{ height: "100vh", overflowY: "auto", padding: "28px 40px" }}>
+      <div style={{ maxWidth: 800, margin: "0 auto" }}>
         {/* Same size and weight as Settings' PageHeader and Insights' title — the
             three were 20px semibold, 18px regular and 18px regular. */}
-        <div className="mb-3 flex items-center gap-3">
+        <div className="mb-4 flex items-center gap-3">
           <h1 className="m-0 flex-1 text-xl font-semibold">Timeline</h1>
           {selecting ? (
             <>
@@ -186,17 +204,18 @@ export default function Timeline({
         </div>
         <FilterBar value={filter} onChange={(f) => { setFilter(f); setPages(1); }} />
 
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: 20 }}>
           {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</p>}
           {buckets.map((b) => (
             <div key={b.label} style={{ marginBottom: 18 }}>
-              <div className="section-label" style={{ marginBottom: 4 }}>
+              <div className="section-label" style={{ marginBottom: 6 }}>
                 {b.label}
               </div>
               {b.items.map((o) => (
                 <Row
                   key={o.id}
                   o={o}
+                  bucket={b.label}
                   onOpen={() => openObject(o)}
                   selecting={selecting}
                   ticked={!unticked.has(o.id)}
