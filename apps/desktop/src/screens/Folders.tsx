@@ -90,6 +90,7 @@ import { Button } from "@/components/ui/button";
 import TextPromptDialog from "../components/TextPromptDialog";
 import "../ctx-menu.css"; // reuse .ctx-menu styling scope (Board still uses it)
 import "../folders.css";
+import { shortDate } from "../lib/shortDate";
 
 // v0.8 D2: rows carry their object id via this custom MIME so a folder/Unfiled row
 // can accept the drop; native file drags never carry it, so nothing else matches.
@@ -102,10 +103,6 @@ const COLLECTION_DND_MIME = "application/x-tesseract-collection-id";
 
 /** How many Objects the root view's Recent list shows. */
 const RECENT_LIMIT = 8;
-
-function fmtDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
 
 function snippetFor(o: TesseractObject): string {
   if (o.type === "note") return summarize(o.content, o.contentFormat).snippet;
@@ -185,7 +182,7 @@ function ContentRow({
               {object.pinned && <Pin size={12} style={{ flexShrink: 0, color: "var(--accent-text)" }} />}
             </div>
             <div className="content-row-meta">
-              <span>{fmtDate(object.modifiedAt)}</span>
+              <span>{shortDate(object.modifiedAt)}</span>
               {snippet && <span className="content-row-snippet">· {snippet}</span>}
               {tags.map((t) => (
                 <span key={t.id} className="tag-chip">
@@ -933,8 +930,8 @@ export default function Folders({
               : `${header.count} object${header.count === 1 ? "" : "s"}`}
           </span>
           {header.badge && (
-            <span className="tag-chip" style={{ color: "var(--muted-foreground)" }}>
-              {header.badge === "sync" ? "Created by Sync" : "Created by you"}
+            <span style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
+              · {header.badge === "sync" ? "Created by Sync" : "Created by you"}
             </span>
           )}
         </div>

@@ -17,6 +17,7 @@ test("Notes — a note open in the editor, in light", async ({ page }) => {
   await rail(page, "Notes");
   await page.getByPlaceholder("Search notes", { exact: false }).waitFor();
   await page.getByText("Cosine similarity over raw").first().click();
+  await page.mouse.move(700, 600); // Row actions show on hover; this is the row at rest.
   await page.waitForTimeout(600);
   await assertLight(page);
   await expect(page).toHaveScreenshot("notes-editor-light.png");

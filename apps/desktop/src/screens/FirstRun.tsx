@@ -186,7 +186,7 @@ export default function FirstRun() {
             reaches your phone over <span className="text-foreground">Tailscale</span>,
             which is encrypted.
           </p>
-          <p className="mt-2 mb-0 text-[13px] leading-5 text-muted-foreground">
+          <p className="mt-3 mb-0 rounded-lg border border-warn/35 bg-warn/8 px-3 py-2.5 text-[13px] leading-5 text-foreground/85">
             The plain Wi-Fi fallback is <span className="text-foreground">off by default</span>:
             it sends your notes and your phone&apos;s access token unencrypted, so anyone on
             the same network can read them. Turn it on only if you need it.

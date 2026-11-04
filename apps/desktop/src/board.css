@@ -14,7 +14,7 @@
   position: absolute;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--box-fill);
+  background: color-mix(in oklch, var(--card) 40%, var(--background));
   cursor: grab;
 }
 .board-box .box-label {

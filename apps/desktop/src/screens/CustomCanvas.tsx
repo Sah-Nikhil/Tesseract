@@ -4,7 +4,7 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bookmark, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine, Plus } from "lucide-react";
+import { Bookmark, ChevronRight, FileText, FileType2, Image, LayoutDashboard, ListTodo, PenLine } from "lucide-react";
 import type { CanvasObject } from "@tesseract/shared";
 import { bookmarkUrl } from "@tesseract/shared";
 import * as api from "../lib/api";
@@ -492,7 +492,7 @@ export default function CustomCanvas({
         }}
         toolbar={
           <>
-            <span className="tb-label"><Plus size={14} /> Add</span>
+            <span className="tb-label">Add</span>
             <button onClick={() => void newNote()}><FileText size={14} /> Note</button>
             <button onClick={() => setTodoDialogOpen(true)}><ListTodo size={14} /> Task</button>
             <button onClick={() => void addFilePicker("image")}><Image size={14} /> Image</button>

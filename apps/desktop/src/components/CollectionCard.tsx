@@ -100,7 +100,7 @@ export default function CollectionCard({
           }
         >
           <span className="collection-card-art">
-            <FolderIcon size={16} />
+            <FolderIcon size={18} />
           </span>
 
           <div className="collection-card-name" title={collection.name}>

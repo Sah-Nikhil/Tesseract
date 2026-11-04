@@ -174,7 +174,7 @@ export const LIGHT: Palette = {
   'code-text': 'oklch(0.9300 0 0)',
   'board-dot': 'oklch(0.9200 0.0030 80)',
   'box-fill': 'oklch(0.5000 0.0100 70 / 0.035)',
-  overlay: 'oklch(0.2500 0.0100 60 / 0.22)',
+  overlay: 'oklch(0.3000 0.0120 60 / 0.24)',
   'tint-foreground': 'oklch(0.9700 0 0)',
 
   // Surface system. In light the ground is already near-white, so elevation goes

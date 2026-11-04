@@ -54,8 +54,8 @@ import { objectTypeLabel } from "../lib/objectTypeLabel";
 const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
 
-const CARD_W = 240;
-const CARD_H = 138;
+const CARD_W = 236;
+const CARD_H = 122;
 const GAP = 16;
 const COLS = 4;
 
@@ -642,7 +642,7 @@ export default function Search({
             ) : (
               <div className="p-5">
                 <p className="mb-3 text-[12px] text-muted-foreground">
-                  Drag to arrange · tick a card to keep it · double-click to open
+                  Drag to arrange · Re-tag and File as Collection use the ticked cards · double-click to open
                 </p>
                 <div
                   className={cn(
@@ -677,7 +677,7 @@ export default function Search({
                           left: p.x,
                           top: p.y,
                           width: CARD_W,
-                          maxHeight: CARD_H,
+                          height: CARD_H,
                           zIndex: isDragging ? 20 : undefined,
                           // Inline, not `duration-300`: tw-animate-css drives the entrance
                           // off the same `--tw-duration` that Tailwind's `duration-*` sets
@@ -719,13 +719,13 @@ export default function Search({
                           <Check className="size-3" />
                         </button>
 
-                        <span className="truncate pr-5 text-[13.5px] leading-[18px] font-medium">{title}</span>
+                        <span className="line-clamp-2 pr-6 text-[13.5px] leading-[18px] font-medium">{title}</span>
                         {snippetFor(o) && (
-                          <p className="mt-1 mb-0 line-clamp-3 text-[12px] leading-[17px] text-muted-foreground">
+                          <p className="mt-1 mb-0 line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">
                             {snippetFor(o)}
                           </p>
                         )}
-                        <span className="mt-2 flex items-center gap-[5px] text-[12px] leading-[15px] text-muted-foreground">
+                        <span className="mt-auto flex items-center gap-[5px] pt-2 text-[12px] leading-[15px] text-muted-foreground">
                           <TypeIcon type={o.type} size={13} />
                           {typeLabel(o)}
                         </span>

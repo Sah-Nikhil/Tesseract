@@ -6252,7 +6252,12 @@ weight, one selected state, and a calmer palette in both themes. No feature chan
 - [x] **Screens:** a fitted canvas opens clear of the toolbar; note rows keep their full title
       until hovered; Quick Open cards say what's inside in words; Insights has one card level;
       Search's bulk actions sit with the result count; first run has one column and the real mark.
-- [x] **2 + 2 new tests (`v0_34`):** `fitView`'s top inset, proven red by removing it;
-      `objectTypeLabel`. `tests/visual/light.spec.ts` adds five light-theme screens.
+- [x] **7 new tests (`v0_34`):** `fitView`'s top inset, proven red by removing it;
+      `objectTypeLabel` and `objectTypeCount`; `shortDate`. `tests/visual/light.spec.ts` adds five
+      light-theme screens.
+- [x] **Independent code review (Codex GPT-6 Sol, high):** 4 minor findings, all fixed.
 - [ ] **Work `user_test.md` § v0.34 on the test desktop.**
 - [ ] **Work `mobile_test.md` § v0.34 on a test APK:** the shared colours changed.
+
+Suite: 625 cargo, 395 bun (7 new), 584 jest; all passing. Typecheck and lint pass. Nothing was run
+on the test desktop or a phone.

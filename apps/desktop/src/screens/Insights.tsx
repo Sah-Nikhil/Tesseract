@@ -37,6 +37,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { objectTypeLabel } from "../lib/objectTypeLabel";
+import { shortDate } from "../lib/shortDate";
 
 function fmtDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {
@@ -83,7 +84,7 @@ function ObjectPreview({ objectId, onNavigate }: { objectId: string; onNavigate:
         className="mt-1 truncate text-[12px] leading-4 text-muted-foreground"
         title={`Created ${fmtDate(o.createdAt)} · Modified ${fmtDate(o.modifiedAt)}`}
       >
-        {objectTypeLabel(o.type)} · Modified {fmtDate(o.modifiedAt)}
+        {objectTypeLabel(o.type)} · Modified {shortDate(o.modifiedAt)}
       </div>
     </div>
   );
@@ -143,10 +144,10 @@ function DuplicateCard({ insight, onNavigate }: { insight: Insight; onNavigate: 
       </div>
       {!merging ? (
         <div className="flex gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
+          <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { action: "link" } })}>
             Link as duplicates
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>
+          <Button variant="outline" size="sm" onClick={() => { setSurvivor(defaultSurvivor); setMerging(true); }}>
             Merge…
           </Button>
         </div>
@@ -229,7 +230,7 @@ function RelationshipCard({ insight, onNavigate }: { insight: Insight; onNavigat
             ))}
           </SelectContent>
         </Select>
-        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: { type } })}>
           Link
         </Button>
       </div>
@@ -259,7 +260,7 @@ function TagDuplicateCard({ insight }: { insight: Insight }) {
           {nameOf(id)} <span className="text-[12px] text-muted-foreground">{payload.counts[id] ?? 0} uses</span>
         </label>
       ))}
-      <Button variant="secondary" size="sm" className="mt-1.5" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
+      <Button size="sm" className="mt-1.5" onClick={() => approve.mutate({ id: insight.id, options: { survivorId: survivor } })}>
         Merge tags
       </Button>
     </CardShell>
@@ -297,10 +298,10 @@ function ImportPlacementCard({ insight, onNavigate }: { insight: Insight; onNavi
         </ul>
       )}
       <div className="flex gap-1.5">
-        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Keep placement (pin)
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
           Let Sync decide
         </Button>
       </div>
@@ -346,10 +347,10 @@ function CollectionTagCard({ insight, onNavigate }: { insight: Insight; onNaviga
         </ul>
       )}
       <div className="flex gap-1.5">
-        <Button variant="secondary" size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
+        <Button size="sm" onClick={() => approve.mutate({ id: insight.id, options: {} })}>
           Add tag
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate(insight.id)}>
+        <Button variant="outline" size="sm" onClick={() => dismiss.mutate(insight.id)}>
           Never for these
         </Button>
       </div>

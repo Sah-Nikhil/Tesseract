@@ -12,7 +12,7 @@ import {
   ListTodo,
   Strikethrough,
   Table,
-  TextQuote,
+  Quote,
   Underline,
 } from "lucide-react";
 
@@ -65,7 +65,7 @@ export default function Toolbar({ editor }: { editor: Editor }) {
       { key: "task", title: "Checklist", icon: <ListTodo size={15} />, active: s.task, run: () => chain().toggleTaskList().run() },
     ],
     [
-      { key: "quote", title: "Blockquote", icon: <TextQuote size={15} />, active: s.quote, run: () => chain().toggleBlockquote().run() },
+      { key: "quote", title: "Blockquote", icon: <Quote size={15} />, active: s.quote, run: () => chain().toggleBlockquote().run() },
       { key: "code", title: "Code block", icon: <Code size={15} />, active: s.code, run: () => chain().toggleCodeBlock().run() },
     ],
   ];

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, FileText, PanelRight, Pin, PinOff, Plus, Trash2, Search as SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "../components/ui/input";
 import { cn } from "../lib/utils";
+import { shortDate } from "../lib/shortDate";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -137,7 +138,7 @@ function NoteRow({
           overflow: "hidden",
         }}
       >
-        {fmtDate(note.modifiedAt)}
+        {shortDate(note.modifiedAt)}
         {snippet ? ` · ${snippet}` : ""}
       </div>
         </div>
@@ -299,17 +300,19 @@ export default function Notes({
         }}
       >
         <div style={{ padding: "8px 8px 4px", display: "flex", gap: 6 }}>
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search notes…"
-            className="h-7 min-w-0 flex-1 px-2 text-[12.5px]"
-          />
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search notes…"
+              className="pl-7 text-[13px]"
+            />
+          </div>
           <div style={{ display: "flex" }}>
             <Button
               variant="outline"
-              size="sm"
-              className="rounded-r-none border-r-0"
+              className="rounded-r-none border-r-0 px-2.5"
               onClick={() => newNote()}
               title="New note (Ctrl+N)"
             >
@@ -317,7 +320,7 @@ export default function Notes({
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-sm" className="rounded-l-none" title="New note options">
+                <Button variant="outline" className="w-7 rounded-l-none px-0" title="New note options">
                   <ChevronDown />
                 </Button>
               </DropdownMenuTrigger>

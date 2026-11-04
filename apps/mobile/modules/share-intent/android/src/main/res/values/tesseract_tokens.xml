@@ -3,7 +3,7 @@
      Source of truth: packages/shared/src/tokens.ts (LIGHT)
      Regenerate: bun run tokens -->
 <resources>
-  <color name="tesseract_overlay">#3825211d</color>
+  <color name="tesseract_overlay">#3d322c28</color>
   <color name="tesseract_surface_floating">#ffffff</color>
   <color name="tesseract_foreground">#232120</color>
   <color name="tesseract_muted_foreground">#5c5956</color>

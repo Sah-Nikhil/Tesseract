@@ -139,7 +139,7 @@
   width: fit-content;
   max-width: 100%;
   padding: 3px;
-  margin-bottom: 18px;
+  margin-bottom: 8px;
   position: sticky;
   top: 0;
   background: var(--popover);

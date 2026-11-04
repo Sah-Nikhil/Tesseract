@@ -207,7 +207,7 @@ export default function Timeline({
         <div style={{ marginTop: 20 }}>
           {buckets.length === 0 && <p style={{ color: "var(--muted-foreground)", fontSize: 13 }}>Nothing here.</p>}
           {buckets.map((b) => (
-            <div key={b.label} style={{ marginBottom: 18 }}>
+            <div key={b.label} style={{ marginBottom: 22 }}>
               <div className="section-label" style={{ marginBottom: 6 }}>
                 {b.label}
               </div>

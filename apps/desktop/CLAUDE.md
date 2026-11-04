@@ -45,7 +45,8 @@ Rust core is in `src-tauri/CLAUDE.md`. The story behind each rule is in
   and rows, 8px cards and menus, 10px floating toolbars, 12px panels and dialogs.
 - **One selected state, `accent-subtle`; one segmented control**, `segmentedGroup` and
   `segmentedItem` from `lib/utils.ts`, on a `ToggleGroup` with `spacing={0.5}`. **One solid
-  `primary` per view**; an action repeated down a list is `variant="secondary"`.
+  `primary` per decision** (a view's main action, or one per Insights card), with `outline` for
+  alternatives beside it.
 - **An Object Type on screen goes through `objectTypeLabel`** (`lib/objectTypeLabel.ts`), never the
   stored value.
 - UI parts are shadcn/ui, copied into `src/components/ui/` (Tailwind v4). Toasts: `toast()` from

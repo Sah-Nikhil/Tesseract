@@ -1,6 +1,6 @@
-import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { AlertTriangle, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import { AlertTriangle, Pause, Play } from "lucide-react";
 import { formatDuration } from "@tesseract/shared";
 import { cn } from "../lib/utils";
 // Trimmed to `.ap-seek` only — the seek bar keeps plain CSS, see the file's header.
@@ -35,16 +35,6 @@ const apPlay =
  * asset-protocol mechanism image previews use (the Rust side has already resolved
  * the Vault-relative attachment path to an absolute one by the time it reaches us).
  */
-
-/** A skip arrow with its distance inside it: bare circular arrows read as undo and redo. */
-function SkipGlyph({ icon }: { icon: ReactNode }) {
-  return (
-    <span className="relative inline-flex">
-      {icon}
-      <span className="absolute inset-0 grid place-items-center pt-px text-[7.5px] font-medium">10</span>
-    </span>
-  );
-}
 
 const SPEEDS = [1, 1.25, 1.5, 2, 2.25] as const;
 const SKIP_MS = 10_000;
@@ -214,7 +204,7 @@ export default function AudioPlayer({
           disabled={!seekable}
           title="Back 10 seconds"
         >
-          <SkipGlyph icon={<RotateCcw size={21} />} />
+          <span className="text-[12px] tabular-nums">−10s</span>
         </button>
         <button
           className={cn(apBtn, apPlay)}
@@ -229,7 +219,7 @@ export default function AudioPlayer({
           disabled={!seekable}
           title="Forward 10 seconds"
         >
-          <SkipGlyph icon={<RotateCw size={21} />} />
+          <span className="text-[12px] tabular-nums">+10s</span>
         </button>
 
         {/* flex-1 absorbs the slack, so the transport doesn't reflow as the digits
