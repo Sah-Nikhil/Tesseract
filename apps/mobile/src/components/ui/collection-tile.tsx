@@ -45,7 +45,7 @@ const MAX_GLYPHS = 3;
 /** Where the tab ends and the body begins, as a fraction of the art's height. Same
  *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-body`. */
 const TAB_W = '46%';
-const TAB_H = '26%';
+const TAB_H = '20%';
 const BODY_TOP = '13%';
 
 function Chip({ icon, label }: { icon: IoniconName; label: string }) {
@@ -98,7 +98,7 @@ export function CollectionTile({
       }`}
       style={{ width }}
     >
-      <View style={{ width: '100%', aspectRatio: 4 / 3 }}>
+      <View style={{ width: '100%', aspectRatio: 1.8 }}>
         <View
           style={{
             position: 'absolute',
@@ -119,8 +119,11 @@ export function CollectionTile({
             right: 0,
             top: BODY_TOP,
             bottom: 0,
-            backgroundColor: tokens.secondary,
+            backgroundColor: tokens['accent-subtle'],
             borderRadius: RADIUS.md,
+            // Square under the tab, so the tab and body read as one folder. A rounded
+            // corner here left the tab poking out beside it as a notch.
+            borderTopLeftRadius: 0,
             borderTopWidth: 1,
             borderColor: withAlpha(tokens['tint-foreground'], 0.18),
           }}

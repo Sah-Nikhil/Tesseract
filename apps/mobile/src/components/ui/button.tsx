@@ -10,9 +10,12 @@
 //   targets (a send button, a 10px dot, an indicator), where the surface area is
 //   small enough that the brightness reads as a light rather than a slab.
 //
-//   Wide CTAs take `secondary` (#393028, warm dark) with cream *text* and a cream
-//   hairline. It still reads as the primary action, because on a dark ground a
-//   lit edge and warm text is emphasis — it just doesn't shout.
+//   Wide CTAs take `secondary` (quiet) with `accent-text` and an `accent-border`
+//   hairline. It still reads as an action, because a lit edge and warm text is
+//   emphasis — it just doesn't shout.
+//
+//   v0.35: a screen's ONE main action is `lead`, on `accent-soft`. One per screen:
+//   when every button is warm, warmth stops meaning anything.
 //
 // This is why the `accent` variant carries a size guard in its own doc comment
 // rather than being the default: the app the references came from is a finance
@@ -32,7 +35,7 @@ import { PressableSurface } from './pressable-surface';
 import { RADIUS } from './surface';
 import { Text } from './text';
 
-export type ButtonVariant = 'primary' | 'accent' | 'ghost' | 'destructive';
+export type ButtonVariant = 'primary' | 'lead' | 'accent' | 'ghost' | 'destructive';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const SIZES: Record<ButtonSize, { frame: string; icon: number; text: 'label' | 'bodyStrong' }> = {
@@ -41,12 +44,18 @@ const SIZES: Record<ButtonSize, { frame: string; icon: number; text: 'label' | '
   lg: { frame: 'px-5 py-3.5 gap-2', icon: 18, text: 'bodyStrong' },
 };
 
-const VARIANTS: Record<ButtonVariant, { frame: string; text: string; icon: 'fg' | 'inverse' | 'danger' }> = {
+const VARIANTS: Record<ButtonVariant, { frame: string; text: string; icon: 'fg' | 'accent' | 'inverse' | 'danger' }> = {
   // The wide-CTA default. Warm dark fill + cream text + a lit top edge.
   primary: {
-    frame: 'bg-secondary border border-hairline-top',
-    text: 'text-secondary-foreground',
-    icon: 'fg',
+    frame: 'bg-secondary border border-accent-border',
+    text: 'text-accent-text',
+    icon: 'accent',
+  },
+  // The screen's one main action.
+  lead: {
+    frame: 'bg-accent-soft border border-hairline-top',
+    text: 'text-accent-text',
+    icon: 'accent',
   },
   // Cream fill. SMALL TARGETS ONLY — see the header. Anything wider than about a
   // 44px square belongs on `primary`.
@@ -95,7 +104,9 @@ export function Button({
       ? tokens['primary-foreground']
       : v.icon === 'danger'
         ? tokens.destructive
-        : tokens.foreground;
+        : v.icon === 'accent'
+          ? tokens['accent-text']
+          : tokens.foreground;
 
   return (
     <PressableSurface

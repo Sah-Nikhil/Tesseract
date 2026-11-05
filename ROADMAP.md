@@ -6264,3 +6264,19 @@ weight, one selected state, and a calmer palette in both themes. No feature chan
 
 Suite: 625 cargo, 395 bun (7 new), 584 jest; all passing. Typecheck and lint pass. Nothing was run
 on the test desktop or a phone.
+
+## v0.35 — Mobile UI polish (in progress, stacked on v0.34; test app on a real phone)
+
+The same independent review process as v0.34, for the phone, keeping its current feel. Up to nine
+rounds. Plan and decisions: `docs/plans/v0.35-mobile-ui-polish.md`.
+
+- [x] **Test build with an invented Vault** (`mock/ui-fixture.ts`): seeds only an empty database, and
+      every `fetch` fails. Only `EXPO_PUBLIC_UI_FIXTURE=1` turns it on, and
+      `scripts/lib/mobile-ui-fixture.test.ts` fails if a release path sets it.
+- [x] **`screens:mobile --fixture`:** the phone safety gate before every input, and the status bar
+      cropped before anything is written to disk. Not yet run on a phone.
+- [x] **`scripts/build-ui-fixture-apk.sh`:** a watcher in WSL, so a round doesn't need a manual build.
+      Not yet run.
+- [ ] Capture "before" from main's code and colours.
+- [ ] Review rounds.
+

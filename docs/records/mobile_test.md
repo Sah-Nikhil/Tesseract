@@ -3527,3 +3527,19 @@ phone: nothing in `apps/mobile` was edited, and none of this has been looked at 
 - [ ] A primary button's dark label is still readable on cream (`primary-foreground` moved from a
       dark teal to a warm near-black).
 - [ ] The splash hands off with no flash (`primary` did not change, so this should be unchanged).
+
+## v0.35 — Mobile UI polish
+
+A test APK of this branch with a real Vault, in both themes. The review rounds use invented data on a
+real phone, which can't show how these behave with real notes.
+
+- [ ] **Notes.** With more notes than fit on screen, the list scrolls inside its card and nothing is cut
+      off. With few notes, the card ends at the last row. With none, the empty state is centred.
+- [ ] **Note font.** Open a note and type: the body is in the same font as the title, and a heading and
+      bold text look right. The note opens as fast as it used to.
+- [ ] **Stream.** The top edge fades as you scroll. A capture filed by the desktop says "Filed" under it,
+      and one with an AI title keeps its reply bubble. A 3-second memo shows all of "0:03".
+- [ ] **Buttons.** Settings' Download and Check for updates read clearly in light, and New on Notes is the
+      only strong button on that screen.
+- [ ] **Browse.** Folder tiles look right with a long name and many types, in both themes.
+

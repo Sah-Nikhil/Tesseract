@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useWindowDimensions } from 'react-native';
-import { formatDuration, type ObjectType, type TesseractObject } from '@tesseract/shared';
+import { type ObjectType, type TesseractObject } from '@tesseract/shared';
 
 import { View, Text, Pressable, useCSSVariable } from '@/tw';
 import { AudioPlayer } from '@/components/ui/audio-player';
@@ -16,7 +15,6 @@ import {
 } from '@/lib/memo-bubble';
 import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
-import { digitRunMinWidth } from '@/lib/digit-width';
 import { Attachment } from '@/components/ui/attachment';
 import { Bubble, BubbleContent, BubbleGroup } from '@/components/ui/bubble';
 import { useIconMuted } from '@/components/ui/primitives';
@@ -43,37 +41,9 @@ function bubbleText(object: TesseractObject): string {
   return flat || '(empty)';
 }
 
-/** "🎙️ Voice memo" header row, now an icon + label (matches the bubble's text color).
- *  v0.16.1: carries the recorded length — this is the "duration + pending-transcript
- *  state" the v0.11 D6 bubble spec asked for, which until now only existed as a
- *  string baked into the Object's title. */
-function VoiceMemoLabel({ durationMs }: { durationMs?: number | null }) {
-  const color = useCSSVariable('--foreground');
-  const { fontScale } = useWindowDimensions();
-  const duration = formatDuration(durationMs);
-  return (
-    <View className="flex-row items-center gap-1.5">
-      <Ionicons name="mic" size={16} color={color} />
-      <Text className="text-foreground">Voice memo</Text>
-      {/* v0.30.3: 3-second memos drew "0:0" here. The box came back 54 px where the
-          text needs 55.01, and Android wrapped the last digit out of sight. A floor on
-          the width, from the font's own metrics, is what stops it (lib/digit-width.ts).
-          12 is `text-xs`. */}
-      {duration && (
-        <Text
-          className="text-muted-foreground text-xs shrink-0"
-          style={{ minWidth: digitRunMinWidth(duration, 12, fontScale) }}
-        >
-          {duration}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-/** Same idiom as VoiceMemoLabel above — a note bubble otherwise looks identical to
- * a plain chat message (default case just prints text), so it needs its own marker
- * too. Icon matches the Notes tab's own icon (_layout.tsx's 'document-text'). */
+/** A note bubble otherwise looks identical to a plain chat message (default case just
+ * prints text), so it needs its own marker too. Icon matches the Notes tab's own icon
+ * (_layout.tsx's 'document-text'). */
 function NoteLabel() {
   return <TypeLabel type="note" />;
 }
@@ -177,7 +147,8 @@ function VoiceMemoBubble({
 
   return (
     <BubbleContent>
-      <VoiceMemoLabel durationMs={object.durationMs} />
+      {/* The same label as every other type. The length is the player's, right below. */}
+      <TypeLabel type="voice_memo" />
       <AudioPlayer memoId={object.id} uri={audioUri} durationMs={object.durationMs} />
       {/* v0.28 (ADR-0043): "No transcript", not 'Transcription pending…', when no
           stage is queued — nothing on this phone is going to transcribe it. That is
@@ -210,7 +181,7 @@ function VoiceMemoBubble({
       {view.tags.length > 0 && (
         <View className="flex-row flex-wrap gap-1 mt-1">
           {view.tags.map((tag) => (
-            <View key={tag} className="flex-row items-center gap-1 bg-muted rounded-full px-2 py-0.5">
+            <View key={tag} className="flex-row items-center gap-1 bg-background rounded-full px-2 py-0.5">
               {/* D7/§5.4: a subtle "draft" dot while ai_enriched_by is still mobile_draft
                   — legibility of the two-pass design, gone once desktop refines it.
                   bg-primary (not bg-accent — accent ≈ muted, invisible on this chip). */}
@@ -331,6 +302,15 @@ function SyncGlyph({ state }: { state: SyncState }) {
  * signal is present; no animation infra this phase (flagged simplification). */
 function ReplyBubble({ object }: { object: TesseractObject }) {
   if (!object.primaryCollectionId && !object.aiTitle) return null;
+  // Filing alone isn't a turn in the conversation: a quiet line under the capture, not a
+  // labelled bubble taking as much room as the capture itself.
+  if (!object.aiTitle) {
+    return (
+      <UIText variant="caption" className="self-end pr-1">
+        Filed
+      </UIText>
+    );
+  }
   return (
     <Bubble align="start" variant="tinted">
       {/* Labelled, because an unlabelled bubble on the other side is only

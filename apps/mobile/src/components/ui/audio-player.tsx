@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons'
+import { useWindowDimensions } from 'react-native'
 import { formatDuration } from '@tesseract/shared'
 
 import { View, Text, Pressable } from '@/tw'
 import { useTokens } from '@/hooks/use-tokens'
 import { toggleMemo, useMemoPlayback, warmMemo } from '@/components/ui/memo-player'
+import { digitRunMinWidth } from '@/lib/digit-width'
 
 /**
  * v0.16.1: playback for a Voice Memo's kept AAC/M4A copy — the "listenable copy"
@@ -37,6 +39,7 @@ export function AudioPlayer({
 }) {
   const tokens = useTokens()
   const status = useMemoPlayback(memoId)
+  const { fontScale } = useWindowDimensions()
 
   const durationS = durationMs != null ? durationMs / 1000 : null
   const total = formatDuration(durationMs)
@@ -45,6 +48,7 @@ export function AudioPlayer({
   // recorded before v0.16.1 has no stored duration at all).
   const totalSeconds = durationS ?? status.duration
   const elapsed = formatDuration(status.currentTime * 1000)
+  const timeLabel = playing || status.currentTime > 0 ? `${elapsed} / ${total ?? '—'}` : (total ?? '—')
   const progress = totalSeconds > 0 ? Math.min(1, status.currentTime / totalSeconds) : 0
 
   return (
@@ -69,12 +73,19 @@ export function AudioPlayer({
         />
       </Pressable>
 
-      <View className="flex-1 h-1 rounded-full bg-muted overflow-hidden">
+      {/* `input`, not `muted`: `muted` is close to both the Stream's warm bubble and the
+          memo screen's card, and the rail disappeared into them. */}
+      <View className="flex-1 h-1 rounded-full bg-input overflow-hidden">
         <View className="h-full rounded-full bg-primary" style={{ width: `${progress * 100}%` }} />
       </View>
 
-      <Text className="text-muted-foreground text-[11px]">
-        {playing || status.currentTime > 0 ? `${elapsed} / ${total ?? '—'}` : (total ?? '—')}
+      {/* A floor on the width, from the font's own metrics: without it Android can wrap the
+          last digit out of sight (v0.30.3, `lib/digit-width.ts`). */}
+      <Text
+        className="text-muted-foreground text-[11px] shrink-0"
+        style={{ minWidth: digitRunMinWidth(timeLabel, 11, fontScale) }}
+      >
+        {timeLabel}
       </Text>
     </View>
   )

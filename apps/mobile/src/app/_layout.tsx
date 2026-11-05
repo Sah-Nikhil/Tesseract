@@ -73,6 +73,11 @@ function usePipelineForegroundTrigger(enabled: boolean) {
   }, [enabled]);
 }
 
+// v0.35: a test build for UI review screenshots, holding only invented data
+// (`mock/ui-fixture.ts`). Set by the test build script and nothing else; a test
+// (`scripts/lib/mobile-ui-fixture.test.ts`) checks that.
+const UI_FIXTURE = process.env.EXPO_PUBLIC_UI_FIXTURE === '1';
+
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   const [fontsLoaded, fontError] = useFonts(FONTS);
@@ -81,6 +86,16 @@ export default function RootLayout() {
   // and flips a few frames later. Waiting on it puts the flip behind the splash.
   const themeHydrated = useThemeHydrated();
 
+  const [fixtureInstalled, setFixtureInstalled] = useState(!UI_FIXTURE);
+  useEffect(() => {
+    if (UI_FIXTURE) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- an `import` would load it in every build
+      const { installUiFixture } = require('@/mock/ui-fixture') as typeof import('@/mock/ui-fixture');
+      // A failed seed still opens the app, so the shot shows what went wrong.
+      void installUiFixture().finally(() => setFixtureInstalled(true));
+    }
+  }, []);
+
   // `fontError` is treated as ready ON PURPOSE. A missing or corrupt font file
   // must not be able to hold the splash forever and brick the app — the whole
   // point of this phone is capture, and rendering in Roboto beats not rendering.
@@ -88,7 +103,7 @@ export default function RootLayout() {
   //
   // `themeHydrated` is safe to gate on for the same reason: it has its own watchdog
   // in `lib/theme-preference.tsx` and cannot stay false.
-  const ready = (fontsLoaded || fontError !== null) && themeHydrated;
+  const ready = (fontsLoaded || fontError !== null) && themeHydrated && fixtureInstalled;
 
   const [splashDone, setSplashDone] = useState(false);
   const handleSplashFinished = useCallback(() => setSplashDone(true), []);
@@ -105,15 +120,15 @@ export default function RootLayout() {
   //
   // `splashDone` cannot hang: `components/splash.tsx` carries an unconditional 6s
   // backstop, so this is a deferral with a ceiling, not a dependency.
-  usePipelineForegroundTrigger(splashDone);
+  usePipelineForegroundTrigger(splashDone && !UI_FIXTURE);
   // Sync fix (post-v0.12): before this hook, on-capture was the ONLY sync
   // trigger — a capture made while the desktop was unreachable sat unpushed
   // until the next capture happened to retry it.
-  useSyncTrigger(splashDone);
+  useSyncTrigger(splashDone && !UI_FIXTURE);
   // v0.27 (ADR-0042): the channel the desktop reaches this phone through. Gated on
   // `splashDone` for the same reason as the two triggers above — it is a held socket,
   // not a deadline, and nothing about it can matter before the app is on screen.
-  useCommandChannel(splashDone);
+  useCommandChannel(splashDone && !UI_FIXTURE);
 
   // v0.24.4: this used to `return null` until ready, which kept the bare native
   // splash on screen and — now that readiness includes the theme — would have

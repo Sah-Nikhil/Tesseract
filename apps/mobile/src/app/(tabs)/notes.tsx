@@ -60,17 +60,18 @@ export default function NotesScreen() {
         // the screen its tab is about; that is exactly what `hero` means here.
         variant="hero"
         right={
-          // `primary` (warm dark + cream text), not a cream fill: ADR-0036's
+          // `lead`, this screen's one main action. Not a cream fill: ADR-0036's
           // accent rule reserves cream fills for targets small enough that the
           // brightness reads as a light rather than a slab.
-          <Button label="New" icon="add" size="sm" onPress={() => void createNote()} />
+          <Button label="New" icon="add" size="sm" variant="lead" onPress={() => void createNote()} />
         }
       />
       {/* The list lives INSIDE one continuous card rather than each row being its
           own card: these are all the same kind of thing, so they are parts of one
-          object. `fill` is what lets a virtualized list do that — the alternative
-          (a card per row) both looks like noise and defeats the grouping. */}
-      <Surface fill className="mx-4 mb-3 mt-1">
+          object. `shrink` is what lets a virtualized list do that — the alternative
+          (a card per row) both looks like noise and defeats the grouping. An empty list
+          has no height of its own, so it needs `fill` to centre its empty state. */}
+      <Surface fill={notes.length === 0} shrink={notes.length > 0} className="mx-4 mb-3 mt-1">
         <FlatList
           data={notes}
           keyExtractor={(n) => n.id}
@@ -84,6 +85,7 @@ export default function NotesScreen() {
               object={item}
               divider={index > 0}
               showIcon={false}
+              titleLines={2}
               trailing={
                 <Text variant="caption" className="tabular-nums">
                   {shortDate(item.modifiedAt, thisYear)}

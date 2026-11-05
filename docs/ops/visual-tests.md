@@ -156,6 +156,37 @@ not — never by hardcoded coordinates, because the next phone has a different d
 
 Output lands in `screenshots/mobile/`, and the video beside it.
 
+### Mobile review screenshots
+
+For screenshots that go to outside review models (v0.35). `--fixture` drives only "Tesseract Test",
+built with an invented Vault, so no real note is on the screen.
+
+```
+# Once, in your own WSL terminal, and leave it running. Ctrl+C stops it.
+wsl -d Ubuntu-24.04 bash /mnt/c/<this checkout>/scripts/build-ui-fixture-apk.sh
+
+bun scripts/ui-fixture-request.ts before --main    # origin/main plus only the fixture
+bun scripts/ui-fixture-request.ts round-1          # this checkout, edits included
+# tmp/mobile-polish/out/<label>.status says "done", and <label>.apk is beside it
+adb install -r tmp/mobile-polish/out/round-1.apk
+
+bun run screens:mobile -- --fixture --theme dark --out <dir>
+bun run screens:mobile -- --fixture --theme light --out <dir>
+```
+
+What `--fixture` adds, all of it from the safety rules in `paired-test-runs.md`:
+
+- It refuses any app but the test one, because it clears that app's data first. That reseeds the
+  Vault, so "2 hours ago" reads the same every round.
+- Before every tap, key, swipe and link, the test app must be focused and on top, the phone unlocked,
+  and no notification posted in the last 12 seconds. It waits up to 10 minutes, then stops. It never
+  dismisses the lock screen. The gate reads notification times only, never their text.
+- The status bar is cropped from `screencap`'s raw pixels, so its icons never reach this machine's disk.
+  The gate runs again after each shot, and the shot is retaken if a notification arrived.
+
+Do Not Disturb on the phone keeps the gate from waiting. Look at each shot before it goes anywhere: the
+gate can't see an app drawing over the screen on its own.
+
 ### Search is two machines
 
 `search-keyword-*` runs on the phone (local FTS5). `search-semantic-*` sends the query

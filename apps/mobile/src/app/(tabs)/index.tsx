@@ -5,7 +5,8 @@ import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseLinkCapture } from '@tesseract/shared';
 
-import { useCSSVariable } from '@/tw';
+import { useCSSVariable, View } from '@/tw';
+import { EdgeFade } from '@/components/ui/edge-fade';
 import { EmptyState, IconButton } from '@/components/ui/primitives';
 import { Bloom } from '@/components/ui/bloom';
 import { ScreenHeader } from '@/components/ui/screen-header';
@@ -339,43 +340,46 @@ export default function StreamScreen() {
           />
         }
       />
-      <FlatList<StreamRow<StreamEntry<StreamObject>>>
-        // mergeStreamEntries returns newest-first (created_at DESC); an inverted list
-        // renders data[0] at the bottom, so passing it straight through puts the
-        // newest bubble at the bottom and older ones above — chat/inbox order. (An
-        // extra .reverse() here was flipping it, stacking newest on top of older.)
-        data={rows}
-        keyExtractor={(r) => r.key}
-        inverted
-        contentContainerStyle={{ padding: 12 }}
-        renderItem={({ item }) => {
-          if (item.kind === 'marker') return <Marker label={item.label} separator />;
-          // v0.20.1: two bubble kinds now. A deleted capture never reaches
-          // CaptureBubble at all — DeletedBubble is handed only a type and a
-          // timestamp, so there is no path by which its content could render.
-          if (item.object.kind === 'deleted') return <DeletedBubble deleted={item.object.deleted} />;
-          return (
-            <CaptureBubble
-              object={item.object.object}
-              attachmentUri={attachmentPaths[item.object.id] ?? null}
-              onRetryPipeline={onRetryPipeline}
+      <View className="flex-1">
+        <FlatList<StreamRow<StreamEntry<StreamObject>>>
+          // mergeStreamEntries returns newest-first (created_at DESC); an inverted list
+          // renders data[0] at the bottom, so passing it straight through puts the
+          // newest bubble at the bottom and older ones above — chat/inbox order. (An
+          // extra .reverse() here was flipping it, stacking newest on top of older.)
+          data={rows}
+          keyExtractor={(r) => r.key}
+          inverted
+          contentContainerStyle={{ padding: 12 }}
+          renderItem={({ item }) => {
+            if (item.kind === 'marker') return <Marker label={item.label} separator />;
+            // v0.20.1: two bubble kinds now. A deleted capture never reaches
+            // CaptureBubble at all — DeletedBubble is handed only a type and a
+            // timestamp, so there is no path by which its content could render.
+            if (item.object.kind === 'deleted') return <DeletedBubble deleted={item.object.deleted} />;
+            return (
+              <CaptureBubble
+                object={item.object.object}
+                attachmentUri={attachmentPaths[item.object.id] ?? null}
+                onRetryPipeline={onRetryPipeline}
+              />
+            );
+          }}
+          ListEmptyComponent={
+            // NOTE: this list is `inverted`, and VirtualizedList composes its own
+            // `scaleY: -1` counter-transform onto ListEmptyComponent via the
+            // **`style`** prop. `EmptyState` must therefore forward `style` to its
+            // root, or the empty state renders upside down. Do not add a manual
+            // flip here — that double-inverts it.
+            <EmptyState
+              icon="sparkles-outline"
+              message="Nothing captured yet"
+              hint="Type a thought, snap a photo, or hold the mic. It syncs to the desktop whenever it's next reachable."
+              className="py-24"
             />
-          );
-        }}
-        ListEmptyComponent={
-          // NOTE: this list is `inverted`, and VirtualizedList composes its own
-          // `scaleY: -1` counter-transform onto ListEmptyComponent via the
-          // **`style`** prop. `EmptyState` must therefore forward `style` to its
-          // root, or the empty state renders upside down. Do not add a manual
-          // flip here — that double-inverts it.
-          <EmptyState
-            icon="sparkles-outline"
-            message="Nothing captured yet"
-            hint="Type a thought, snap a photo, or hold the mic. It syncs to the desktop whenever it's next reachable."
-            className="py-24"
-          />
-        }
-      />
+          }
+        />
+        <EdgeFade />
+      </View>
       <InputBar
         onSendText={onSendText}
         onPickImage={onPickImage}

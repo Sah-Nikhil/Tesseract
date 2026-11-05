@@ -199,7 +199,7 @@ export default function MemoViewScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Play from ${formatDuration(line.startMs) ?? '0:00'}`}
                 accessibilityState={{ selected: i === lit }}
-                style={i === lit ? { backgroundColor: tokens.secondary } : undefined}
+                style={i === lit ? { backgroundColor: tokens['accent-subtle'] } : undefined}
               >
                 {i > 0 ? ' ' : ''}
                 {line.text}

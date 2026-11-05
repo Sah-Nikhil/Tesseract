@@ -1,6 +1,6 @@
 # ADR-0036: One warm light — the mobile surface system
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended 2026-11-06 (v0.35), see the end.
 - **Date:** 2026-08-13
 - **Working-tree version:** v0.24
 - **Supersedes:** nothing. **Amends:** ADR-0017's "mobile uses platform system fonts" note (see Consequences).
@@ -187,3 +187,12 @@ Light will not look like the reference shots. It should not.
 - **Restyling the dead Diktafone components instead of deleting them.** They held a
   third palette and had no callers; restyling would have made them look
   intentional.
+
+## Amendment, 2026-11-06 (v0.35): warmth by role
+
+v0.34 made the shared `secondary` neutral, which took the warmth off the phone's captures, folders and
+active tab. The owner chose to keep one palette and assign warmth by role. Cream is still a light, not a
+fill. Wide CTAs still take `secondary`, now with `accent-text` and an `accent-border` edge. Content and
+selected states take `accent-subtle`. A screen's one main action takes `accent-soft`. The reasoning is in
+`docs/plans/v0.35-mobile-ui-polish.md`.
+

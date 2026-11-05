@@ -20,12 +20,13 @@ export type BubbleAlign = 'start' | 'end';
 //
 // `default` deliberately does NOT become a cream fill despite `--primary` being
 // cream: a column of full-brightness cream bubbles is the "flashlight in the face"
-// case the accent rule in `button.tsx` exists to prevent. Own captures are
-// `secondary` (warm dark), which is what CaptureBubble already passes.
+// case the accent rule in `button.tsx` exists to prevent. Own captures are the
+// `secondary` variant, which is what CaptureBubble passes, drawn in `accent-subtle`
+// since v0.35: a faint warm tint, so content stays warm while controls stay quiet.
 const VARIANT_CLASSES: Record<BubbleVariant, string> = {
-  default: 'bg-secondary border-t border-hairline-top',
+  default: 'bg-accent-subtle border-t border-hairline-top',
   // What YOU captured: warm, the colour of the light in this room.
-  secondary: 'bg-secondary border-t border-hairline-top',
+  secondary: 'bg-accent-subtle border-t border-hairline-top',
   muted: 'bg-surface-raised border-t border-hairline-top',
   // What the DESKTOP said back. v0.24.1: this was `bg-accent-subtle`, and in the
   // dark theme `--accent-subtle` and `--secondary` are the SAME value (#393028) —

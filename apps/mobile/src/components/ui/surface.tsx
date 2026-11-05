@@ -64,6 +64,9 @@ export interface SurfaceProps {
    *  reads as noise, and wrapping each row in its own card is the mistake this
    *  prop exists to make unnecessary. */
   fill?: boolean;
+  /** Ends at its content, and shrinks to scroll when the content outgrows the parent.
+   *  For a virtualized list with few rows, where `fill` leaves an empty slab below. */
+  shrink?: boolean;
   children?: ReactNode;
 }
 
@@ -80,12 +83,13 @@ export function Surface({
   className,
   edgeless = false,
   fill = false,
+  shrink = false,
   children,
 }: SurfaceProps) {
   const tokens = useTokens();
   const isDark = useIsDark();
 
-  const flex = fill ? ({ flex: 1 } as const) : null;
+  const flex = fill ? ({ flex: 1 } as const) : shrink ? ({ flexShrink: 1 } as const) : null;
 
   if (elevation === 'sunken') {
     return (

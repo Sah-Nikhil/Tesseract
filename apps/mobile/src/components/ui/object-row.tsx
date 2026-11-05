@@ -1,3 +1,4 @@
+import { cn } from '@/lib/cn';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration, TYPE_TINTS_HEX, type TesseractObject } from '@tesseract/shared';
 
@@ -48,6 +49,7 @@ export function ObjectRow({
   onLongPress,
   divider = false,
   showIcon = true,
+  titleLines = 1,
   trailing,
 }: {
   object: TesseractObject;
@@ -63,6 +65,8 @@ export function ObjectRow({
    *  just make the screen read as one repeating texture. The disc earns its place
    *  on Browse and Search, where types are mixed. */
   showIcon?: boolean;
+  /** How many lines a long title may take before it's cut. */
+  titleLines?: number;
   /** Right-aligned slot. Used to put a date where the redundant disc was, so a
    *  single-type list still has something that varies down the column. */
   trailing?: React.ReactNode;
@@ -75,7 +79,8 @@ export function ObjectRow({
 
   return (
     <View>
-      {divider ? <View className="ml-[68px] h-px bg-hairline-bottom" /> : null}
+      {/* Inset to the text it sits under: past the disc, or the row's own padding. */}
+      {divider ? <View className={cn('h-px bg-hairline-bottom', showIcon ? 'ml-[68px]' : 'mx-4')} /> : null}
       <PressableSurface
         onPress={onPress}
         onLongPress={onLongPress}
@@ -102,7 +107,7 @@ export function ObjectRow({
           </View>
         ) : null}
         <View className="flex-1">
-          <Text variant="bodyStrong" numberOfLines={1}>
+          <Text variant="bodyStrong" numberOfLines={titleLines}>
             {rowLabel(object)}
           </Text>
           {snippet ? (

@@ -282,7 +282,7 @@ export default function TimelineScreen() {
             scaleTo={0.94}
             // ~30dp tall; padded vertically only, so it can't swallow the ✕ beside it.
             hitSlop={{ top: 9, bottom: 9 }}
-            className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-secondary px-3 py-1.5"
+            className="flex-row items-center gap-1.5 rounded-full border border-hairline-top bg-accent-subtle px-3 py-1.5"
           >
             <Ionicons name="calendar-outline" size={13} color={tokens['secondary-foreground']} />
             <Text variant="label" className="text-secondary-foreground">

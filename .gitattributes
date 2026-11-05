@@ -14,6 +14,7 @@
 # — only what lands in the working tree. `.bat` files are deliberately not listed
 # anywhere here: CMD is the one consumer that genuinely wants CRLF.
 *.svg text eol=lf
+*.sh text eol=lf
 *.css text eol=lf
 *.xml text eol=lf
 apps/desktop/index.html text eol=lf

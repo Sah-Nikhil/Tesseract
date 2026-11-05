@@ -57,7 +57,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { useTokens } from '@/hooks/use-tokens';
-import { glow } from '@/lib/color';
 import type { IoniconName } from './primitives';
 import { RADIUS } from './surface';
 import { Text } from './text';
@@ -162,7 +161,7 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
         <View onLayout={onLayout} className="flex-1 flex-row">
           {itemWidth > 0 ? (
             <Animated.View
-              className="absolute bg-secondary"
+              className="absolute bg-accent-subtle"
               style={[
                 {
                   top: 0,
@@ -171,11 +170,6 @@ export function TabPlate({ state, descriptors, navigation }: TabPlateProps) {
                   // square icon-over-label stack leaves awkward gaps at the
                   // corners and reads as a separate floating object.
                   borderRadius: RADIUS.md,
-                  // A small warm glow behind the active item. Legitimate use of
-                  // cream-as-light: the chip is ~70px wide, far below the surface
-                  // area at which a cream fill would dominate the screen.
-                  // `boxShadow`, never `elevation` (v0.31.32, see `glow`).
-                  boxShadow: glow(tokens['glow-primary'], 0.22, 20),
                 },
                 indicatorStyle,
               ]}
