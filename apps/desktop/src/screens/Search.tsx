@@ -55,7 +55,7 @@ const BOARD_CAP = 50; // D9
 const POOL_CAP = 300; // "complete ranked set" bound (List view), personal-vault scale
 
 const CARD_W = 236;
-const CARD_H = 122;
+const CARD_H = 124; // fits a two-line title, a two-line snippet and the type row
 const GAP = 16;
 const COLS = 4;
 
@@ -712,7 +712,7 @@ export default function Search({
                           className={cn(
                             "absolute top-3 right-3 flex size-4 items-center justify-center rounded-[4px] border transition-colors",
                             isIncluded
-                              ? "border-primary bg-primary text-primary-foreground"
+                              ? "border-input bg-accent-subtle text-accent-text"
                               : "border-input bg-background text-transparent hover:border-primary/60",
                           )}
                         >

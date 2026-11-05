@@ -682,7 +682,7 @@ function ModelsSection() {
         {whisperMissing && (
           <SettingRow
             label="Transcription engine"
-            hint="Transcribes phone memos on this desktop. 8–670 MB depending on GPU, plus a 574 MB model."
+            hint="Transcribes phone memos here. 8–670 MB by GPU, plus a 574 MB model."
             control={
               whisperDownloading ? (
                 <Button

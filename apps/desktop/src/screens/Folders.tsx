@@ -928,12 +928,8 @@ export default function Folders({
             {selection.kind === "root"
               ? `${header.count} collection${header.count === 1 ? "" : "s"}`
               : `${header.count} object${header.count === 1 ? "" : "s"}`}
+            {header.badge && ` · ${header.badge === "sync" ? "Created by Sync" : "Created by you"}`}
           </span>
-          {header.badge && (
-            <span style={{ fontSize: 12.5, color: "var(--muted-foreground)" }}>
-              · {header.badge === "sync" ? "Created by Sync" : "Created by you"}
-            </span>
-          )}
         </div>
 
         {selection.kind === "root" ? (

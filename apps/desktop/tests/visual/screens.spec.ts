@@ -173,6 +173,28 @@ test("Search — the results board", async ({ page }) => {
   await expect(page).toHaveScreenshot("search-results.png");
 });
 
+test("v0_34 a Search card fits a two-line title and a two-line snippet", async ({ page }) => {
+  await open(page);
+  await page.locator("body").press("Control+k");
+  await page.waitForTimeout(300);
+  await page.keyboard.type("the");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(900);
+
+  const heights = await page.evaluate(() => {
+    const snippet = document.querySelector<HTMLElement>("p.line-clamp-2")!;
+    const title = snippet.previousElementSibling as HTMLElement;
+    title.textContent = "A title long enough to wrap onto a second line and then some ".repeat(3);
+    snippet.textContent = "A snippet long enough to wrap onto a second line and then some ".repeat(3);
+    // Layout heights, not `clientHeight`, which would round a clipped pixel away.
+    return [title, snippet].map((el) => parseFloat(getComputedStyle(el).height));
+  });
+
+  // Two whole lines each: `leading-[18px]` and `leading-[17px]`.
+  expect(heights).toEqual([36, 34]);
+});
+
 test("the keyboard shortcuts sheet", async ({ page }) => {
   await open(page);
   // Its own binding, and the only way to this surface.

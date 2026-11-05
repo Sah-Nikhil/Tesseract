@@ -8,6 +8,7 @@ import { invalidateObjectViews, usePurgeObjectNow, useRestoreObject, useTrash } 
 import * as api from "../lib/api";
 import { summarize } from "../lib/tiptap";
 import { titleFor } from "../lib/objectTitle";
+import { shortDate } from "../lib/shortDate";
 import TypeIcon from "../components/TypeIcon";
 import TrashCanvasChildren from "../components/TrashCanvasChildren";
 import { confirmAction } from "../lib/confirm";
@@ -58,8 +59,11 @@ export default function Trash() {
   const doPurge = async (o: TesseractObject) => {
     // v0.30.3: this guard used to be `window.confirm`, which never stopped anything in
     // the app (see lib/confirm.ts). It is the one confirm here that guards data loss.
+    // Without its full stop, or a note's first sentence ends the title in `.”?`. A note
+    // named only "..." keeps its name: this dialog must always say what it deletes.
+    const name = titleFor(o);
     const ok = await confirmAction({
-      title: `Permanently delete “${titleFor(o)}”?`,
+      title: `Permanently delete “${name.replace(/\.+$/, "") || name}”?`,
       description: "This cannot be undone.",
       okLabel: "Delete forever",
       danger: true,
@@ -167,7 +171,7 @@ export default function Trash() {
                   {titleFor(o)}
                 </div>
                 <div style={{ fontSize: 12.5, lineHeight: "18px", color: "var(--muted-foreground)" }}>
-                  Deleted {fmtDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
+                  Deleted {shortDate(o.deletedAt ?? 0)} · {daysRemainingLabel(o.deletedAt ?? 0)}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>

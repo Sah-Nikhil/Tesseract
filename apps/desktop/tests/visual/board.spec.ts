@@ -77,6 +77,38 @@ test("a box's right-click menu", async ({ page }) => {
   await expect(page).toHaveScreenshot("board-box-menu.png");
 });
 
+test("v0_34 a box's name stays above other boxes and below cards", async ({ page }) => {
+  await open(page);
+  await settled(page);
+
+  const hits = await page.evaluate(() => {
+    const [box, other] = document.querySelectorAll<HTMLElement>(".board-box");
+    const label = box.querySelector<HTMLElement>(".box-label")!;
+    const left = parseFloat(box.style.left);
+    const top = parseFloat(box.style.top);
+
+    // A second box dragged across the first one's name, with its own name well clear.
+    Object.assign(other.style, {
+      left: `${left - 200}px`,
+      top: `${top - 100}px`,
+      width: "600px",
+      height: "400px",
+    });
+    const r = label.getBoundingClientRect();
+    const hit = () => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const overBox = label.contains(hit());
+
+    // A card dragged over that name still covers it.
+    const card = document.querySelector<HTMLElement>(".board-card")!;
+    Object.assign(card.style, { left: `${left}px`, top: `${top}px` });
+    const overCard = card.contains(hit());
+
+    return { overBox, overCard };
+  });
+
+  expect(hits).toEqual({ overBox: true, overCard: true });
+});
+
 test("a phone asks to pair", async ({ page }) => {
   await open(page);
   await settled(page);

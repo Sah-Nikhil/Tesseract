@@ -5,6 +5,7 @@
 
 .board-card {
   position: absolute;
+  z-index: 1; /* the same layer as `.box-label`, which it covers */
   width: 240px;
   box-sizing: border-box;
   background: var(--card);

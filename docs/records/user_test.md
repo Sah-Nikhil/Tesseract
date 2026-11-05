@@ -4206,7 +4206,8 @@ dark and once in light (Settings → General → Theme).
       pill's Fit all: same gap.
 - [ ] **Cards still fit their boxes.** On a real Vault, a box holding notes, an image and a
       bookmark clips nothing. Add a card to it and remove it again: the box grows and shrinks as
-      before, and the label "Name" sits above the cards on their left edge.
+      before, and the label "Name" sits above the cards on their left edge. Drag one box partly over
+      another's name: the name stays readable. Drag a card over a box's name: the card covers it.
 - [ ] **Note rows.** Hover a row: pin and trash appear and the title ends in "…" before them. Move
       off: the full width comes back. Tab to a row's buttons with the keyboard: they show.
 - [ ] **Editor toolbar.** B, I, H1 and the lists each toggle and show a selected state. It stays
@@ -4219,7 +4220,13 @@ dark and once in light (Settings → General → Theme).
       show which one is on. Folders / Tags looks the same as them.
 - [ ] **Quick Open.** A card opens on one click, reorders by dragging, and takes a dropped Object.
       An empty Collection says "Empty". A long name ends in "…".
-- [ ] **Search.** After a search, Re-tag these and File as Collection sit beside the result count.
+- [ ] **Trash.** Permanently deleting a note whose first line ends in a full stop asks about
+      "Name"? with no full stop. Rows show "Deleted Sep 11", with the year only for another year.
+- [ ] **Work pill.** With a failed job, only "1 failed" and the warning glyph are amber. It still
+      opens Insights.
+- [ ] **Search.** Ticks on Board cards show which cards are in the selection: untick one and the
+      counts on Re-tag these and File as Collection drop. A long title and snippet clip nothing.
+      After a search, Re-tag these and File as Collection sit beside the result count.
       In List view, Select, Done and the ticks work as in § v0.31.23.
 - [ ] **Rail.** Open a memo from the Inbox, then from Folders: the rail keeps that screen lit. The
       results screen lights Search.

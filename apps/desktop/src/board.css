@@ -19,6 +19,9 @@
 }
 .board-box .box-label {
   position: absolute;
+  /* The fill is opaque, so a box dragged over this one would hide its name. `.board-card`
+     shares this layer and comes later in the markup, so cards still cover names. */
+  z-index: 1;
   /* On the same left edge as the cards inside (`BOX_PAD`, 24), and above them. */
   top: 22px;
   left: 24px;
@@ -102,13 +105,6 @@
 }
 .board-pill:hover {
   background: var(--accent);
-}
-/* v0.30: the failed state, and the only colour either pill takes on its frame. The
-   glyph carries `--warn` too; the border is what makes it legible at a glance from
-   across the canvas, where a 14px glyph is not. */
-.board-pill-warn {
-  border-color: color-mix(in oklch, var(--warn) 55%, var(--border));
-  color: var(--foreground);
 }
 .board-pill-label {
   white-space: nowrap;

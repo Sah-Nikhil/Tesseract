@@ -6255,7 +6255,10 @@ weight, one selected state, and a calmer palette in both themes. No feature chan
 - [x] **7 new tests (`v0_34`):** `fitView`'s top inset, proven red by removing it;
       `objectTypeLabel` and `objectTypeCount`; `shortDate`. `tests/visual/light.spec.ts` adds five
       light-theme screens.
-- [x] **Independent code review (Codex GPT-6 Sol, high):** 4 minor findings, all fixed.
+- [x] **2 new visual checks (`v0_34`), both seen failing first:** an overlapped box keeps its name
+      visible; a Search card fits a two-line title and snippet (it was losing half a pixel from each).
+- [x] **Three independent code reviews (Codex GPT-6 Sol, high):** no blockers. 7 of 8 minor findings
+      fixed. The eighth said the new Search height check can't fail, but it was seen failing.
 - [ ] **Work `user_test.md` § v0.34 on the test desktop.**
 - [ ] **Work `mobile_test.md` § v0.34 on a test APK:** the shared colours changed.
 
