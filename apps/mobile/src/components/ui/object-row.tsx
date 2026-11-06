@@ -1,4 +1,5 @@
 import { cn } from '@/lib/cn';
+import { excerptAround, highlightSegments } from '@/lib/highlight';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration, TYPE_TINTS_HEX, type TesseractObject } from '@tesseract/shared';
 
@@ -43,6 +44,26 @@ export function snippetOf(o: TesseractObject): string | null {
   return flat || null;
 }
 
+/** Matched words stand out by role: a preview's are stronger than the grey around them, and
+ *  a title is already strong, so its are in the warm text colour. No tinted background: a
+ *  nested Text can't round one on Android. */
+function Highlighted({ text, query, variant }: { text: string; query: string; variant: 'bodyStrong' | 'caption' }) {
+  const marked = variant === 'caption' ? 'font-medium text-foreground' : 'text-accent-text';
+  return (
+    <>
+      {highlightSegments(text, query).map((segment, i) =>
+        segment.match ? (
+          <Text key={i} variant={variant} className={marked}>
+            {segment.text}
+          </Text>
+        ) : (
+          segment.text
+        ),
+      )}
+    </>
+  );
+}
+
 export function ObjectRow({
   object,
   onPress,
@@ -50,6 +71,7 @@ export function ObjectRow({
   divider = false,
   showIcon = true,
   titleLines = 1,
+  highlight,
   trailing,
 }: {
   object: TesseractObject;
@@ -67,6 +89,8 @@ export function ObjectRow({
   showIcon?: boolean;
   /** How many lines a long title may take before it's cut. */
   titleLines?: number;
+  /** A keyword search's words, marked in the title and preview to show why this matched. */
+  highlight?: string;
   /** Right-aligned slot. Used to put a date where the redundant disc was, so a
    *  single-type list still has something that varies down the column. */
   trailing?: React.ReactNode;
@@ -108,11 +132,15 @@ export function ObjectRow({
         ) : null}
         <View className="flex-1">
           <Text variant="bodyStrong" numberOfLines={titleLines}>
-            {rowLabel(object)}
+            {highlight ? <Highlighted text={rowLabel(object)} query={highlight} variant="bodyStrong" /> : rowLabel(object)}
           </Text>
           {snippet ? (
             <Text variant="caption" className="mt-0.5" numberOfLines={1}>
-              {snippet}
+              {highlight ? (
+                <Highlighted text={excerptAround(snippet, highlight)} query={highlight} variant="caption" />
+              ) : (
+                snippet
+              )}
             </Text>
           ) : (
             // No preview to show (a photo, a PDF) — say what it is instead of
@@ -122,7 +150,7 @@ export function ObjectRow({
             </Text>
           )}
         </View>
-        {trailing ? <View className="ml-2 items-end">{trailing}</View> : null}
+        {trailing ? <View className="ml-2 min-w-[44px] items-end self-start pt-[3px]">{trailing}</View> : null}
       </PressableSurface>
     </View>
   );

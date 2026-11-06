@@ -93,6 +93,8 @@ async function runSearch(query: string, mode: SearchMode): Promise<SearchOutcome
   };
 }
 
+const EMPTY_STATE_TOP = 72;
+
 export default function SearchScreen() {
   const router = useRouter();
   const [query, setQuery] = useState('');
@@ -207,7 +209,12 @@ export default function SearchScreen() {
       {/* v0.30.4: the card appears once there are rows to hold. With nothing in it,
           a raised card the full height of the screen framed a small empty state in
           a large empty box; `sunken` draws the same layout on the ground itself. */}
-      <Surface fill elevation={results.length === 0 ? 'sunken' : 'raised'} className="mx-4 mb-3">
+      <Surface
+        fill={results.length === 0}
+        shrink={results.length > 0}
+        elevation={results.length === 0 ? 'sunken' : 'raised'}
+        className="mx-4 mb-3"
+      >
         <FlatList
           data={results}
           keyExtractor={(o) => o.id}
@@ -216,13 +223,16 @@ export default function SearchScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={
-            results.length === 0 ? { flexGrow: 1, justifyContent: 'center' } : undefined
+            // Near the field it explains, at the same height as the queue's empty state.
+            results.length === 0 ? { flexGrow: 1, paddingTop: EMPTY_STATE_TOP } : undefined
           }
           renderItem={({ item, index }) => (
             // v0.20.8: was a bare title line for every type, and only notes opened.
             <ObjectRow
               object={item}
               divider={index > 0}
+              // Keyword only: a semantic match is about meaning, so its words may not appear.
+              highlight={mode === 'keyword' ? debounced : undefined}
               onPress={() => router.push(openRouteFor(item.type, item.id))}
             />
           )}
@@ -244,7 +254,8 @@ export default function SearchScreen() {
             ) : (
               <EmptyState
                 icon="search-outline"
-                message="Search your Vault"
+                // Not "Search your Vault": the field right above already says that.
+                message={mode === 'keyword' ? 'Search by word' : 'Search by meaning'}
                 hint={
                   mode === 'keyword'
                     ? 'Matches titles, note bodies, summaries and transcripts. Everything stays on this device.'

@@ -103,14 +103,14 @@ function rawShell(cmd: string): string {
 
 /** Null when it's safe to send input to the phone, otherwise why it isn't. */
 function unsafeReason(): string | null {
-  const focus = rawShell("dumpsys window | grep mCurrentFocus");
-  if (!focus.includes(PACKAGE)) return "the test app isn't focused";
-  const top = rawShell("dumpsys activity activities | grep topResumedActivity");
-  if (!top.includes(PACKAGE)) return "the test app isn't the top activity";
   const keyguard = rawShell(
     "dumpsys window | grep -E 'mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen' || true",
   );
   if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(keyguard)) return "the phone is locked";
+  const focus = rawShell("dumpsys window | grep mCurrentFocus");
+  if (!focus.includes(PACKAGE)) return "the test app isn't focused";
+  const top = rawShell("dumpsys activity activities | grep topResumedActivity");
+  if (!top.includes(PACKAGE)) return "the test app isn't the top activity";
   // Times only: this grep is why no notification's text ever reaches this machine.
   const times = rawShell(
     "dumpsys notification --noredact | grep -oE '(postTime|mUpdateTimeMs|mInterruptionTimeMs)=[0-9]{13}' || true",
@@ -128,9 +128,26 @@ function gate(): void {
   for (;;) {
     const reason = unsafeReason();
     if (!reason) return;
+    if (reason === "the phone is locked") throw new Error(reason);
     if (Date.now() > deadline) throw new Error(`phone not safe to drive after 10 minutes: ${reason}`);
     console.log(`  waiting: ${reason}`);
-    Bun.sleepSync(5_000);
+    Bun.sleepSync(reason === "a notification was just posted" ? 5_000 : 60_000);
+  }
+}
+
+/** Startup may find the test app or launcher; neither indicates the owner is using the phone. */
+function waitForIdleAtStart(): void {
+  if (!FIXTURE) return;
+  const deadline = Date.now() + 10 * 60_000;
+  for (;;) {
+    const keyguard = rawShell("dumpsys window | grep -E 'mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen' || true");
+    if (/(mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen)=true/.test(keyguard)) throw new Error("the phone is locked");
+    const focus = rawShell("dumpsys window | grep mCurrentFocus");
+    const top = rawShell("dumpsys activity activities | grep topResumedActivity");
+    if ([focus, top].every((s) => s.includes(PACKAGE) || s.includes("com.nothing.launcher"))) return;
+    if (Date.now() > deadline) throw new Error("phone not idle after 10 minutes");
+    console.log("  waiting: another app or shade is in front");
+    Bun.sleepSync(60_000);
   }
 }
 
@@ -150,6 +167,7 @@ interface Node {
   desc: string;
   klass: string;
   clickable: boolean;
+  focused: boolean;
   bounds: [number, number, number, number];
 }
 
@@ -169,6 +187,7 @@ function dump(): Node[] {
   for (const m of xml.matchAll(/<node[^>]*>/g)) {
     const tag = m[0];
     const attr = (name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
+    if (FIXTURE && attr("package") !== PACKAGE) continue;
     const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(tag);
     if (!b) continue;
     const text = attr("text");
@@ -179,6 +198,7 @@ function dump(): Node[] {
       desc,
       klass: attr("class"),
       clickable: attr("clickable") === "true",
+      focused: attr("focused") === "true",
       bounds: [Number(b[1]), Number(b[2]), Number(b[3]), Number(b[4])],
     });
   }
@@ -253,6 +273,9 @@ function clearField() {
 
 /** `input text` takes a single token: a literal space ends the argument. */
 function typeText(text: string) {
+  if (FIXTURE && !dump().some((n) => n.klass === "android.widget.EditText" && n.focused)) {
+    throw new Error("no focused test-app text field");
+  }
   shell(`input text ${JSON.stringify(text.replace(/ /g, "%s"))}`);
 }
 
@@ -659,26 +682,27 @@ console.log(`Out:    ${OUT_DIR}\n`);
 
 // A screen that sleeps mid-tour photographs the lock screen. Restored at the end
 // unless --keep-awake says to leave it.
+waitForIdleAtStart();
 const priorStayOn = shell("settings get global stay_on_while_plugged_in").trim();
-shell("settings put global stay_on_while_plugged_in 7");
-// Wake, drop the keyguard, and collapse the notification shade. All three, because a
-// phone that has been sitting idle photographs whichever of them is in the way, and
-// the failure looks like the app never launched — the dump is full of Airtel and
-// "Tap to turn off USB debugging" rather than anything the app drew.
-if (FIXTURE) {
-  // Rule 3: the lock screen is never dismissed. A locked phone stops the run at the gate.
-  rawShell(`pm clear ${PACKAGE}`);
-  for (const permission of ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"]) {
-    rawShell(`pm grant ${PACKAGE} android.permission.${permission} || true`);
-  }
-} else {
-  shell("input keyevent KEYCODE_WAKEUP");
-  shell("wm dismiss-keyguard");
-  shell("cmd statusbar collapse || true");
-}
-
+let changedStayOn = false;
+// The fixture run starts only when the unlocked phone is idle. It never dismisses
+// the lock screen or notification shade.
 let failed = 0;
 try {
+  shell("settings put global stay_on_while_plugged_in 7");
+  changedStayOn = true;
+  if (FIXTURE) {
+    // Rule 3: a locked phone stops the run; only the test package is cleared.
+    waitForIdleAtStart();
+    rawShell(`pm clear ${PACKAGE}`);
+    for (const permission of ["POST_NOTIFICATIONS", "RECORD_AUDIO", "CAMERA"]) {
+      rawShell(`pm grant ${PACKAGE} android.permission.${permission} || true`);
+    }
+  } else {
+    shell("input keyevent KEYCODE_WAKEUP");
+    shell("cmd statusbar collapse || true");
+  }
+  waitForIdleAtStart();
   adb(["shell", "am", "force-stop", PACKAGE]);
   adb(["shell", "am", "start", "-n", ACTIVITY]);
   await sleep(6000); // cold start: splash, then the JS bundle
@@ -711,7 +735,7 @@ try {
     await recordTour(join(OUT_DIR, "tesseract-mobile-tour.mp4"));
   }
 } finally {
-  if (!flag("keep-awake") && priorStayOn && priorStayOn !== "null") {
+  if (changedStayOn && !flag("keep-awake") && priorStayOn && priorStayOn !== "null") {
     shell(`settings put global stay_on_while_plugged_in ${priorStayOn}`);
   }
 }

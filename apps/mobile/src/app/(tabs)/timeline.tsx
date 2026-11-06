@@ -139,7 +139,7 @@ function TimelineRow({
             // colour-as-light, and it is what makes the thread read as lit from
             // the beads rather than uniformly tinted.
             // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the node is a disc.
-            boxShadow: glow(tint, 0.55, 16),
+            boxShadow: glow(tint, 0.22, 10),
             borderTopWidth: 1,
             borderColor: withAlpha(tokens['tint-foreground'], 0.22),
           }}

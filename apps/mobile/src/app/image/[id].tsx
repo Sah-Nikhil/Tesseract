@@ -6,7 +6,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureAttachmentDownloaded } from '@/api/attachments';
-import { EmptyState, useIconMuted } from '@/components/ui/primitives';
+import { EmptyState } from '@/components/ui/primitives';
+import { useTokens } from '@/hooks/use-tokens';
 import { PressableSurface, hitSlopFor } from '@/components/ui/pressable-surface';
 import { Text } from '@/components/ui/text';
 import { getDb } from '@/db';
@@ -39,7 +40,7 @@ export default function ImageViewerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const iconMuted = useIconMuted();
+  const tokens = useTokens();
 
   // Same lazy-download call the Stream makes (api/attachments.ts). It returns null
   // while the bytes aren't on this device — the placeholder below, retried on refetch.
@@ -167,7 +168,7 @@ export default function ImageViewerScreen() {
           hitSlop={hitSlopFor(36)}
           className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
         >
-          <Ionicons name="chevron-back" size={20} color={iconMuted} />
+          <Ionicons name="chevron-back" size={20} color={tokens.foreground} />
         </PressableSurface>
         {title ? (
           <Text variant="label" className="flex-1" numberOfLines={1}>

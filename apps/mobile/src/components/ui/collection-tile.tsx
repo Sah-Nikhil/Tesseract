@@ -98,7 +98,7 @@ export function CollectionTile({
       }`}
       style={{ width }}
     >
-      <View style={{ width: '100%', aspectRatio: 1.8 }}>
+      <View style={{ width: '100%', aspectRatio: 2.1 }}>
         <View
           style={{
             position: 'absolute',

@@ -183,7 +183,7 @@ export default function TranscriptionQueueScreen() {
             message="Nothing to transcribe"
             // The mic starts on a tap (`InputBar`'s `onPress`); this said "Hold".
             hint="Tap the mic on the Stream to record a voice memo."
-            className="py-16"
+            className="pt-[72px]"
           />
         ) : (
           <View style={{ height: rows.length * ROW_H }}>

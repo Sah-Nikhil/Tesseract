@@ -13,6 +13,7 @@ import {
   WAITING_FOR_DESKTOP_LABEL,
   type MemoStatus,
 } from '@/lib/memo-bubble';
+import { cn } from '@/lib/cn';
 import { TYPE_META } from '@/lib/object-display';
 import { deriveSyncState, type SyncState } from '@/lib/sync-state';
 import { Attachment } from '@/components/ui/attachment';
@@ -170,7 +171,13 @@ function VoiceMemoBubble({
       {/* v0.31.11 (ADR-0050): a memo captured in `desktop` mode says who it is waiting
           on. It has no stage, so there is no status line and nothing to tap. */}
       {view.body !== 'hidden' && (
-        <Text className="text-muted-foreground text-xs mt-1">
+        // A transcript is for reading, so it's a step stronger than the status lines.
+        <Text
+          className={cn(
+            'text-xs mt-1',
+            view.body === 'transcript' ? 'text-secondary-foreground' : 'text-muted-foreground',
+          )}
+        >
           {view.body === 'transcript'
             ? transcript
             : view.body === 'waitingForDesktop'

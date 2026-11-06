@@ -11,6 +11,7 @@ import { DesktopSection } from '@/components/disconnect-desktop';
 import { Button } from '@/components/ui/button';
 import { Group, GroupRow } from '@/components/ui/group';
 import { PressableSurface } from '@/components/ui/pressable-surface';
+import { EdgeFade } from '@/components/ui/edge-fade';
 import { ScreenHeader } from '@/components/ui/screen-header';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
@@ -69,7 +70,7 @@ function AppearanceSection() {
   const { preference, setPreference } = useThemePreference();
 
   return (
-    <Group label="Appearance" className="mb-6">
+    <Group label="Appearance" className="mb-5">
       <GroupRow>
         <Segmented options={APPEARANCE_OPTIONS} value={preference} onChange={setPreference} />
       </GroupRow>
@@ -92,7 +93,7 @@ function SharingSection() {
   if (!isShareIntentAvailable()) return null;
 
   return (
-    <Group label="Shared from other apps" className="mb-6">
+    <Group label="Shared from other apps" className="mb-5">
       <GroupRow>
         <Text variant="bodyStrong">Send to the desktop</Text>
         <Text variant="caption" className="mb-2.5 mt-0.5">
@@ -280,61 +281,64 @@ export default function SettingsScreen() {
       <Bloom />
       <ScreenHeader title="Settings" onBack={() => router.back()} />
 
-      <ScrollView
-        className="flex-1"
-        contentContainerClassName="px-4 pb-16 pt-1"
-        showsVerticalScrollIndicator={false}
-      >
-        <AppearanceSection />
+      <View className="flex-1">
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="px-4 pb-16 pt-4"
+          showsVerticalScrollIndicator={false}
+        >
+          <AppearanceSection />
 
-        {/* v0.30.3: this phone's Disconnect. */}
-        <DesktopSection />
+          {/* v0.30.3: this phone's Disconnect. */}
+          <DesktopSection />
 
-        <SharingSection />
+          <SharingSection />
 
-        <Group label="Voice memo models" className="mb-6">
-          <TranscribedByRow />
-          {models.map((status) => (
-            <ModelRow
-              key={status.descriptor.key}
-              status={status}
-              onInstall={(allowCellular) => {
-                // v0.30.3: downloading Whisper is setting up the one thing that posts
-                // the queue's notification, so it is one of the two moments to ask.
-                if (status.descriptor.key === 'whisperTurbo') {
-                  void askForNotificationsIfNeeded().catch(() => undefined);
-                }
-                void install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular);
-              }}
-              onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
-              onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
-            />
-          ))}
-
-          <GroupRow>
-            <View className="flex-row items-center justify-between">
-              <Text variant="bodyStrong" className="flex-1 pr-3">
-                Download on Wi-Fi only
-              </Text>
-              {/* Switch is imported raw from react-native, so it takes `style` and
-                  explicit colour props — a className here would be silently
-                  dropped, and its stock Android green is off-palette. */}
-              <Switch
-                value={wifiOnly}
-                onValueChange={(v) => void setWifiOnly(v)}
-                trackColor={{ false: tokens.muted, true: withAlpha(tokens.primary, 0.45) }}
-                thumbColor={wifiOnly ? tokens.primary : tokens['muted-foreground']}
-                ios_backgroundColor={tokens.muted}
-                accessibilityLabel="Download on Wi-Fi only"
+          <Group label="Voice memo models" className="mb-5">
+            <TranscribedByRow />
+            {models.map((status) => (
+              <ModelRow
+                key={status.descriptor.key}
+                status={status}
+                onInstall={(allowCellular) => {
+                  // v0.30.3: downloading Whisper is setting up the one thing that posts
+                  // the queue's notification, so it is one of the two moments to ask.
+                  if (status.descriptor.key === 'whisperTurbo') {
+                    void askForNotificationsIfNeeded().catch(() => undefined);
+                  }
+                  void install(status.descriptor.key as 'whisperTurbo' | 'qwen3', allowCellular);
+                }}
+                onAbort={() => abort(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
+                onRemove={() => remove(status.descriptor.key as 'whisperTurbo' | 'qwen3')}
               />
-            </View>
-          </GroupRow>
-        </Group>
+            ))}
 
-        <TranscriptionQueueSection />
+            <GroupRow>
+              <View className="flex-row items-center justify-between">
+                <Text variant="bodyStrong" className="flex-1 pr-3">
+                  Download on Wi-Fi only
+                </Text>
+                {/* Switch is imported raw from react-native, so it takes `style` and
+                    explicit colour props — a className here would be silently
+                    dropped, and its stock Android green is off-palette. */}
+                <Switch
+                  value={wifiOnly}
+                  onValueChange={(v) => void setWifiOnly(v)}
+                  trackColor={{ false: tokens.muted, true: withAlpha(tokens.primary, 0.45) }}
+                  thumbColor={wifiOnly ? tokens.primary : tokens['muted-foreground']}
+                  ios_backgroundColor={tokens.muted}
+                  accessibilityLabel="Download on Wi-Fi only"
+                />
+              </View>
+            </GroupRow>
+          </Group>
 
-        <AboutSection />
-      </ScrollView>
+          <TranscriptionQueueSection />
+
+          <AboutSection />
+        </ScrollView>
+        <EdgeFade height={14} />
+      </View>
     </View>
   );
 }
@@ -430,7 +434,7 @@ function AboutSection() {
   const version = Constants.expoConfig?.version ?? '0.0.0';
 
   return (
-    <Group label="About" className="mb-6">
+    <Group label="About" className="mb-5">
       <GroupRow>
         <View className="flex-row items-center justify-between">
           <Text variant="bodyStrong" className="flex-1 pr-3">

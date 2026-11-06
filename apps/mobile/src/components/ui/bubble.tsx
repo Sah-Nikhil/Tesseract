@@ -96,5 +96,5 @@ export function BubbleContent({
 /** Consecutive same-sender bubbles, tightened vertical rhythm — the group owns
  * the bottom margin its members would otherwise each carry. */
 export function BubbleGroup({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <View className={cn('gap-0.5 mb-2', className)}>{children}</View>;
+  return <View className={cn('gap-0.5 mb-3', className)}>{children}</View>;
 }

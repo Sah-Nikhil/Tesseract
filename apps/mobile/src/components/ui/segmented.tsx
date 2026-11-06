@@ -22,6 +22,7 @@ import type { LayoutChangeEvent } from 'react-native';
 
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
+import { useIsDark } from '@/hooks/use-is-dark';
 import { useTokens } from '@/hooks/use-tokens';
 import { castShadow } from '@/lib/color';
 import { Text } from './text';
@@ -54,6 +55,7 @@ export function Segmented<T extends string>({
   const [trackWidth, setTrackWidth] = useState(0);
   const reduceMotion = useReducedMotion();
   const tokens = useTokens();
+  const isDark = useIsDark();
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     setTrackWidth(e.nativeEvent.layout.width);
@@ -86,7 +88,7 @@ export function Segmented<T extends string>({
     <View
       onLayout={onLayout}
       className="flex-row bg-background p-[3px]"
-      style={{ borderRadius: RADIUS.pill, borderWidth: 1, borderColor: tokens['hairline-bottom'] }}
+      style={{ borderRadius: RADIUS.pill, borderWidth: isDark ? 0 : 1, borderColor: tokens['hairline-bottom'] }}
     >
       {segmentWidth > 0 ? (
         <Animated.View
@@ -101,7 +103,7 @@ export function Segmented<T extends string>({
               borderColor: tokens['hairline-top'],
               // `boxShadow`, never `elevation` (v0.31.32, see `castShadow`): the
               // indicator is a pill.
-              boxShadow: castShadow(tokens['hairline-bottom'], 0.6, 12, 2),            },
+              boxShadow: castShadow(tokens['hairline-bottom'], 0.4, 6, 1),            },
             indicatorStyle,
           ]}
         />
