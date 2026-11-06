@@ -260,7 +260,7 @@ export default function BrowseScreen() {
       <Bloom />
       <ScreenHeader title="Browse" variant="hero" />
 
-      <View className="px-4 pb-3 pt-1">
+      <View className="px-4 pb-4 pt-1">
         <Segmented options={MODES} value={mode} onChange={setMode} />
       </View>
 

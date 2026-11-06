@@ -6,7 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { useTokens } from '@/hooks/use-tokens';
 
-export function EdgeFade({ height = 32 }: { height?: number }) {
+export function EdgeFade({ height = 40 }: { height?: number }) {
   const tokens = useTokens();
   return (
     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height }}>
@@ -17,6 +17,8 @@ export function EdgeFade({ height = 32 }: { height?: number }) {
             {/* Solid for the first stretch: a line half-faded right under the header reads
                 as text ghosting through it. */}
             <Stop offset="0.4" stopColor={tokens.background} stopOpacity={1} />
+            <Stop offset="0.6" stopColor={tokens.background} stopOpacity={0.8} />
+            <Stop offset="0.8" stopColor={tokens.background} stopOpacity={0.35} />
             <Stop offset="1" stopColor={tokens.background} stopOpacity={0} />
           </LinearGradient>
         </Defs>

@@ -60,7 +60,7 @@ export function IconButton({
       // `ScreenHeader`: on a dark ground an unbacked icon in a corner reads as
       // decoration and gives no clue where its hit area is. 36dp drawn, 48dp hit.
       hitSlop={hitSlopFor(36)}
-      className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
+      className="h-[36px] w-[36px] items-center justify-center rounded-full bg-secondary"
     >
       <Ionicons name={icon} size={size} color={iconColor} />
       {children}

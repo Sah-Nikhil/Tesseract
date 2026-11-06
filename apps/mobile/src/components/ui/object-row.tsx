@@ -103,8 +103,8 @@ export function ObjectRow({
 
   return (
     <View>
-      {/* Inset to the text it sits under: past the disc, or the row's own padding. */}
-      {divider ? <View className={cn('h-px bg-hairline-bottom', showIcon ? 'ml-[68px]' : 'mx-4')} /> : null}
+      {/* Inset to the text it sits under and running to the right edge, like a `Group`'s. */}
+      {divider ? <View className={cn('h-px bg-hairline-bottom', showIcon ? 'ml-[68px]' : 'ml-4')} /> : null}
       <PressableSurface
         onPress={onPress}
         onLongPress={onLongPress}
@@ -118,7 +118,7 @@ export function ObjectRow({
             style={{
               width: 36,
               height: 36,
-              borderRadius: 12,
+              borderRadius: 18,
               backgroundColor: tint,
               // The tint disc now carries the same lit-top-edge rule as every
               // other raised thing on screen. Without it the discs are the one
@@ -131,9 +131,14 @@ export function ObjectRow({
           </View>
         ) : null}
         <View className="flex-1">
-          <Text variant="body" className="font-medium" numberOfLines={titleLines}>
-            {highlight ? <Highlighted text={rowLabel(object)} query={highlight} variant="bodyStrong" /> : rowLabel(object)}
-          </Text>
+          {/* The date shares the title's line and no other, so the preview below keeps the
+              row's whole width instead of stopping short of an empty column. */}
+          <View className="flex-row items-start">
+            <Text variant="body" className="flex-1 font-medium" numberOfLines={titleLines}>
+              {highlight ? <Highlighted text={rowLabel(object)} query={highlight} variant="bodyStrong" /> : rowLabel(object)}
+            </Text>
+            {trailing ? <View className="ml-3 min-w-[44px] items-end pt-[3px]">{trailing}</View> : null}
+          </View>
           {snippet ? (
             <Text variant="caption" className="mt-0.5" numberOfLines={1}>
               {highlight ? (
@@ -150,7 +155,6 @@ export function ObjectRow({
             </Text>
           )}
         </View>
-        {trailing ? <View className="ml-2 min-w-[44px] items-end self-start pt-[3px]">{trailing}</View> : null}
       </PressableSurface>
     </View>
   );

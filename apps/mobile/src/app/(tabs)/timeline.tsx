@@ -36,7 +36,7 @@ import {
 } from '@/lib/timeline-filter';
 // v0.20.1: `TYPE_META` moved to object-display.ts — the Capture Stream's Deletion
 // Markers need the same glyphs, and mobile now has one map like desktop's TypeIcon.
-import { isRenamable, openRouteFor, TYPE_META } from '@/lib/object-display';
+import { isRenamable, openRouteFor, rowLabel, TYPE_META } from '@/lib/object-display';
 import { flattenTiptap } from '@/db/flatten';
 
 const PAGE_SIZE = 100;
@@ -112,7 +112,7 @@ function TimelineRow({
 }) {
   const meta = TYPE_META[object.type];
   const tokens = useTokens();
-  const title = object.title || object.aiTitle || meta.label;
+  const title = rowLabel(object);
   const snippet = snippetOf(object);
   const duration = formatDuration(object.durationMs);
   const tint = tintOf(object.type);
@@ -296,7 +296,7 @@ export default function TimelineScreen() {
             accessibilityLabel="Clear date filter"
             scaleTo={0.9}
             hitSlop={hitSlopFor(28)}
-            className="h-[28px] w-[28px] items-center justify-center rounded-full bg-surface-raised"
+            className="h-[28px] w-[28px] items-center justify-center rounded-full bg-secondary"
           >
             <Ionicons name="close" size={14} color={tokens['muted-foreground']} />
           </PressableSurface>
@@ -317,7 +317,7 @@ export default function TimelineScreen() {
           // rows scroll underneath it and would otherwise show through.
           <View className="flex-row items-center gap-2 bg-background px-4 pb-2 pt-5">
             <Text variant="overline">{section.title}</Text>
-            <View className="rounded-full bg-surface-raised px-1.5 py-0.5">
+            <View className="rounded-full bg-secondary px-1.5 py-0.5">
               <Text variant="caption" className="text-[10px] font-semibold">
                 {section.data.length}
               </Text>

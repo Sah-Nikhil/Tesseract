@@ -29,7 +29,7 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
 - **Combine classes with `lib/cn.ts`**, never string templates — otherwise a caller's override
   can silently lose.
 - **The look is `components/ui/` (ADR-0036).** Use a `text.tsx` variant, never a hand-picked
-  size. One `bloom.tsx` per screen. `screen-header.tsx` is the only header.
+  size. One `bloom.tsx` per screen, drawn only in dark (v0.35). `screen-header.tsx` is the only header.
   **`--primary` (cream) is a light, not a fill:** cream fills only small targets (send button,
   sync dot); a wide button uses `secondary` with `accent-text` and an `accent-border` edge.
   **Warmth goes by role (v0.35):** `accent-subtle` for content and selected states (captures,

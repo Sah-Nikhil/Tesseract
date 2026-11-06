@@ -178,7 +178,7 @@ export default function SearchScreen() {
             onChangeText={setQuery}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder="Search your Vault…"
+            placeholder={mode === 'keyword' ? 'Search your Vault…' : 'Describe what you’re looking for…'}
             placeholderTextColor={mutedForeground}
             returnKeyType="search"
             autoCorrect={false}
@@ -207,7 +207,7 @@ export default function SearchScreen() {
       </View>
 
       {typed && results.length > 0 ? (
-        <Text variant="caption" className="mx-5 mb-1.5">
+        <Text variant="caption" className="mx-4 mb-1.5">
           {results.length} {results.length === 1 ? 'match' : 'matches'}
         </Text>
       ) : null}

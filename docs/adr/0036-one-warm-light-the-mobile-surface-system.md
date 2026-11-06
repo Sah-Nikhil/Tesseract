@@ -196,3 +196,6 @@ fill. Wide CTAs still take `secondary`, now with `accent-text` and an `accent-bo
 selected states take `accent-subtle`. A screen's one main action takes `accent-soft`. The reasoning is in
 `docs/plans/v0.35-mobile-ui-polish.md`.
 
+The bloom is now drawn only in dark. Light's ground is already warm, and a wash faint enough to suit it spans
+only a few 8-bit levels, so all it showed was the steps between them, as faint rings on every light screen.
+

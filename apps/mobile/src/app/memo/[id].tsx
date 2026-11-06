@@ -130,6 +130,7 @@ export default function MemoViewScreen() {
         title={title}
         titleLines={3}
         onBack={() => router.back()}
+        className="pb-1"
       />
 
       <ScrollView className="flex-1" contentContainerClassName="px-4 pb-16" keyboardShouldPersistTaps="handled">
