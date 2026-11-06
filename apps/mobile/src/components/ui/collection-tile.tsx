@@ -25,7 +25,9 @@ import { Text } from './text';
  *    bytes and can never be blank, stale or spinning.
  * 2. **The tab and body are one colour, `accent-subtle`,** with the tab a step darker so it
  *    reads as behind the body in both palettes.
-
+ * 3. **It stays folder-shaped, 1.6:1.** 4:3 left a lot of empty face, but 2.1:1 turned the
+ *    tile into a wide box with a sliver of tab, so don't shorten it further for density.
+ *
  * There is deliberately no total-object count on the face of it. The desktop parks the
  * total in a `title` tooltip; a phone has no hover, so here it lives in the accessibility
  * label and nowhere else.
@@ -70,7 +72,7 @@ export function CollectionTile({
       }`}
       style={{ width }}
     >
-      <View style={{ width: '100%', aspectRatio: 2.1 }}>
+      <View style={{ width: '100%', aspectRatio: 1.6 }}>
         <View
           style={{
             position: 'absolute',
