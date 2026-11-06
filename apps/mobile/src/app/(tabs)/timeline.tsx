@@ -155,10 +155,10 @@ function TimelineRow({
         onLongPress={onLongPress}
         delayLongPress={350}
         accessibilityLabel={title}
-        className="flex-1 pb-3 pl-1"
+        className="flex-1 pb-2.5 pl-1"
       >
         <Surface radius={RADIUS.lg}>
-          <View className="px-3.5 py-3">
+          <View className="px-3.5 py-2.5">
             {/* v0.24.1: the TITLE leads, and the meta line moved below it.
                 Previously the type sat on top in `overline` — uppercase, tracked,
                 semibold — which made "NOTE" the loudest thing in every card while

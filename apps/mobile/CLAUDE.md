@@ -37,7 +37,8 @@ story behind each rule is in `docs/records/KNOWN_ISSUES.md` under the version na
   main action, never two on a screen.
 - A folder tile is `components/ui/collection-tile.tsx` and must match the desktop's
   `CollectionCard`: drawn, never a photo; width from `useWindowDimensions`, never `flex: 1`.
-  Its type-count chips sort `count desc, type asc`, the same as Rust — a test pins it.
+  Its contents are in words (`coverSummary`), sorted `count desc, type asc`, the same as
+  Rust — a test pins it.
 - A list row is `components/ui/object-row.tsx`. Don't write a new one. (`TimelineRow` stays
   separate on purpose.)
 - **The note editor's native theme is `lib/editor-theme.ts`** (v0.31.29). tentap keeps every

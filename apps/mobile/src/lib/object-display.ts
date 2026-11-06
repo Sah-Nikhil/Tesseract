@@ -80,6 +80,12 @@ const ROUTE_BY_TYPE: Record<ObjectType, 'image' | 'memo' | 'note'> = {
 };
 
 /** The route to push for this Object. Never null — every type opens somewhere. */
+/** A type's name with a count in front: "1 PDF", "2 Notes". */
+export function typeCountLabel(type: ObjectType, count: number): string {
+  const label = TYPE_META[type]?.label ?? String(type);
+  return `${count} ${label}${count === 1 ? '' : label.endsWith('s') ? 'es' : 's'}`;
+}
+
 export function openRouteFor(type: ObjectType, id: string): string {
   return `/${ROUTE_BY_TYPE[type]}/${id}`;
 }

@@ -7,6 +7,7 @@
 // things that make the phone's chips agree with the laptop's — so they live where the
 // suite can reach them.
 
+import { typeCountLabel } from '@/lib/object-display';
 import type { ObjectType, TypeCount } from '@tesseract/shared';
 
 /** One row of the histogram query. `cid` is `COALESCE(primary_collection_id, '')`,
@@ -56,4 +57,14 @@ export function coverGlyphs(
   max = 3,
 ): { glyphs: TypeCount[]; rest: number } {
   return { glyphs: counts.slice(0, max), rest: Math.max(0, counts.length - max) };
+}
+
+/** What a tile prints under its name: "2 Notes · 1 PDF · 3 more", the same words as the
+ *  desktop's `CollectionCard`. `rest` counts types, not Objects, as `coverGlyphs` does. */
+export function coverSummary(counts: TypeCount[], max = 2): string {
+  if (counts.length === 0) return 'Empty';
+  const cover = coverGlyphs(counts, max);
+  const parts = cover.glyphs.map((t) => typeCountLabel(t.type, t.count));
+  if (cover.rest > 0) parts.push(`${cover.rest} more`);
+  return parts.join(' · ');
 }

@@ -1,11 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 
 import { View } from '@/tw';
-import { coverGlyphs } from '@/db/collectionCounts';
+import { coverSummary } from '@/db/collectionCounts';
 import type { CollectionWithCount } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
-import { TYPE_META } from '@/lib/object-display';
 import { PressableSurface } from './pressable-surface';
 import type { IoniconName } from './primitives';
 import { RADIUS } from './surface';
@@ -16,8 +15,8 @@ import { Text } from './text';
  *
  * This is the desktop's `components/CollectionCard.tsx` (v0.20 D16) on the phone, and
  * the two must stay the same object: a **drawn folder** — a back tab plus a front body —
- * with the name beneath it and type-count chips beneath that, where a file manager
- * prints "5 files". Don't hand-roll a second folder anywhere.
+ * with the name beneath it and its contents in words beneath that ("2 Notes · 1 PDF", since
+ * v0.35, as the desktop has said since v0.34). Don't hand-roll a second folder anywhere.
  *
  * Three things about it are decisions, not styling:
  *
@@ -26,37 +25,22 @@ import { Text } from './text';
  *    and never reaches the phone, so photo art would mean lazily downloading full-size
  *    ORIGINALS through `GET /attachments/:id`, one per tile. A drawn folder needs no
  *    bytes and can never be blank, stale or spinning.
- * 2. **The tab is `border` and the body is `secondary`** because `border` is darker than
- *    `secondary` in BOTH palettes, so the tab reads as *behind* the body either way.
- *    Same pairing as the desktop's CSS; the tokens are shared, so the two folders are
- *    literally the same colours.
+ * 2. **The tab is `border` and the body is `accent-subtle`** because `border` is darker in
+ *    BOTH palettes, so the tab reads as *behind* the body either way.
  * 3. **The body carries the lit top edge** (ADR-0036) rather than being a `Surface`:
  *    `Surface`'s gradient ring is a padded container and would fight the absolutely
  *    positioned tab. This is the idiom `object-row.tsx`'s tint disc already uses.
  *
- * There is deliberately no total-object count on the face of it — the chips sum to it by
- * construction, since both numbers share the `deleted_at IS NULL` guard. The desktop
- * parks the total in a `title` tooltip; a phone has no hover, so here it lives in the
- * accessibility label and nowhere else.
+ * There is deliberately no total-object count on the face of it. The desktop parks the
+ * total in a `title` tooltip; a phone has no hover, so here it lives in the accessibility
+ * label and nowhere else.
  */
-
-const MAX_GLYPHS = 3;
 
 /** Where the tab ends and the body begins, as a fraction of the art's height. Same
  *  proportions as `folders.css`'s `.collection-card-tab` / `.collection-card-body`. */
 const TAB_W = '46%';
 const TAB_H = '20%';
 const BODY_TOP = '13%';
-
-function Chip({ icon, label }: { icon: IoniconName; label: string }) {
-  const tokens = useTokens();
-  return (
-    <View className="flex-row items-center gap-1 rounded-full bg-muted px-1.5 py-0.5">
-      <Ionicons name={icon} size={11} color={tokens['muted-foreground']} />
-      <Text variant="caption">{label}</Text>
-    </View>
-  );
-}
 
 export function CollectionTile({
   collection,
@@ -76,7 +60,6 @@ export function CollectionTile({
   unfiled?: boolean;
 }) {
   const tokens = useTokens();
-  const cover = coverGlyphs(collection.typeCounts, MAX_GLYPHS);
 
   const originIcon: IoniconName = unfiled
     ? // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
@@ -136,15 +119,9 @@ export function CollectionTile({
         {collection.name}
       </Text>
 
-      <View className="mt-1 flex-row flex-wrap items-center gap-1">
-        {cover.glyphs.map((t) => (
-          <Chip key={t.type} icon={TYPE_META[t.type].icon} label={String(t.count)} />
-        ))}
-        {cover.rest > 0 ? <Chip icon="ellipsis-horizontal" label={`+${cover.rest}`} /> : null}
-        {/* Not the tray glyph the Unfiled tile uses — an empty folder and the unfiled
-            pile are different things and must not share a symbol. */}
-        {cover.glyphs.length === 0 ? <Chip icon="remove-outline" label="empty" /> : null}
-      </View>
+      <Text variant="caption" className="mt-1" numberOfLines={1}>
+        {coverSummary(collection.typeCounts)}
+      </Text>
     </PressableSurface>
   );
 }

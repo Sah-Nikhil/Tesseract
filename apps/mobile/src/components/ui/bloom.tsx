@@ -45,7 +45,11 @@ const PEAK = { dark: 0.09, light: 0.05 } as const;
 
 /**
  * Absolutely positioned and non-interactive — drop it as the first child of a
- * screen's root View and lay content over it normally. It never affects layout.
+ * screen's root View. It never affects layout.
+ *
+ * v0.35: it draws ABOVE the screen's content, by `zIndex`. Under it, anything opaque (the
+ * note editor's WebView, a sticky Timeline heading, `EdgeFade`) cut the light off in a
+ * straight line across the screen. At these opacities it barely tints what it lands on.
  */
 export function Bloom({ height = 0.42, cx = 0.42, intensity = 1 }: BloomProps) {
   const tokens = useTokens();
@@ -61,6 +65,7 @@ export function Bloom({ height = 0.42, cx = 0.42, intensity = 1 }: BloomProps) {
         top: 0,
         left: 0,
         right: 0,
+        zIndex: 1,
         height: `${Math.round(height * 100)}%`,
       }}
     >

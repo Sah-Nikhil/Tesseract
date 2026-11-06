@@ -48,7 +48,7 @@ export function AudioPlayer({
   // recorded before v0.16.1 has no stored duration at all).
   const totalSeconds = durationS ?? status.duration
   const elapsed = formatDuration(status.currentTime * 1000)
-  const timeLabel = playing || status.currentTime > 0 ? `${elapsed} / ${total ?? '—'}` : (total ?? '—')
+  const timeLabel = `${elapsed ?? '0:00'} / ${total ?? '—'}`
   const progress = totalSeconds > 0 ? Math.min(1, status.currentTime / totalSeconds) : 0
 
   return (

@@ -310,8 +310,7 @@ export default function StreamScreen() {
     // (composer, camera, mic) off-screen entirely. It looked fine while the stream
     // was short, which is why it survived v0.18.2 → v0.19.3.
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: background }}>
-      {/* v0.24 (ADR-0036): the screen's one light source, behind everything.
-          First child so it sits under the list — it is absolutely positioned and
+      {/* v0.24 (ADR-0036): the screen's one light source. It is absolutely positioned and
           `pointerEvents="none"`, so it never affects layout or touch. Exactly one
           per screen: a second would contradict the top-lit surface edges
           everywhere else. */}
