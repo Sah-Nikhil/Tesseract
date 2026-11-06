@@ -63,12 +63,12 @@ export function Bubble({
   className?: string;
   children: React.ReactNode;
 }) {
-  // shadcn sizing spec: bubbles size to content, capped at 80% of the
-  // container; the ghost variant is unframed and spans the full width.
+  // Bubbles size to content, capped at 90% of the container (v0.35; 80% left a fifth of
+  // the screen unused and made transcripts tall); the ghost variant is unframed and spans the full width.
   // v0.24: padding opened from px-3 py-2 to px-3.5 py-2.5 — the larger corner
   // radius eats into the visual padding at the corners, so the old values left
   // text looking crowded against a 20px curve.
-  const frame = variant === 'ghost' ? 'w-full' : `px-3.5 py-2.5 max-w-[80%] ${VARIANT_CLASSES[variant]}`;
+  const frame = variant === 'ghost' ? 'w-full' : `px-3.5 py-2.5 max-w-[90%] ${VARIANT_CLASSES[variant]}`;
   return <View className={cn(ALIGN_CLASSES[align], frame, className)}>{children}</View>;
 }
 

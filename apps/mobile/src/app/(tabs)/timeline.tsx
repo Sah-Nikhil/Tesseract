@@ -322,7 +322,7 @@ export default function TimelineScreen() {
                 {section.data.length}
               </Text>
             </View>
-            <View className="ml-1 h-px flex-1 bg-hairline-bottom" />
+            <View className="ml-1 h-px flex-1 bg-border" />
           </View>
         )}
         renderItem={({ item, index }) => (

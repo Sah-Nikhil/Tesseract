@@ -12,6 +12,7 @@ import { getObject, patchLocalObject, setBookmarkComment } from '@/db/queries';
 import { flattenTiptap } from '@/db/flatten';
 import { Bloom } from '@/components/ui/bloom';
 import { ScreenHeader } from '@/components/ui/screen-header';
+import { shortDate } from '@/components/ui/object-row';
 import { Text } from '@/components/ui/text';
 import { useTokens } from '@/hooks/use-tokens';
 import { TYPE_META, hasNoMobileViewer } from '@/lib/object-display';
@@ -186,6 +187,7 @@ export default function NoteDetailScreen() {
   // the field exists only while editing. A long press shows the whole title.
   const [editingTitle, setEditingTitle] = useState(false);
   const [showFullTitle, setShowFullTitle] = useState(false);
+  const [thisYear] = useState(() => new Date().getFullYear());
 
   const { data: note } = useQuery({
     queryKey: ['note', id],
@@ -320,6 +322,9 @@ export default function NoteDetailScreen() {
                 </Text>
               </Pressable>
             ) : null}
+            <Text variant="caption" className="mt-1">
+              Edited {shortDate(note.modifiedAt, thisYear)}
+            </Text>
           </View>
         )}
       </View>

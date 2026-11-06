@@ -102,7 +102,7 @@ export function EmptyState({
   const iconMuted = useIconMuted()
   return (
     <View className={cn('items-center px-8', className)} style={style}>
-      <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-surface-raised">
+      <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-muted">
         <Ionicons name={icon} size={iconSize} color={iconColor ?? iconMuted} />
       </View>
       <Text variant="bodyStrong" className="text-center">

@@ -6,7 +6,6 @@ import type { CollectionWithCount } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
 import { withAlpha } from '@/lib/color';
 import { PressableSurface } from './pressable-surface';
-import type { IoniconName } from './primitives';
 import { RADIUS } from './surface';
 import { Text } from './text';
 
@@ -61,17 +60,11 @@ export function CollectionTile({
 }) {
   const tokens = useTokens();
 
-  // A mark only where it says something: the Unfiled tray, and Sparkles on a Collection Sync
-  // proposed rather than one you made (ADR-0024). Your own folders are plain: every one
-  // carrying the same person icon read as a repeated placeholder.
-  const originIcon: IoniconName | null = unfiled
-    ? // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
-      // have — typing this as `IoniconName` is what turns that into a typecheck error
-      // rather than a glyph that silently fails to draw.
-      'file-tray-outline'
-    : collection.createdBy === 'user'
-      ? null
-      : 'sparkles-outline';
+  // An initial tells folders apart; the same icon on each said nothing, and none at all
+  // looked unfinished. Unfiled isn't a folder anyone named, so it keeps its tray. Sparkles
+  // still mark a Collection Sync proposed rather than one you made (ADR-0024).
+  const initial = Array.from(collection.name.trim())[0]?.toUpperCase() ?? '';
+  const proposedBySync = !unfiled && collection.createdBy !== 'user';
 
   return (
     <PressableSurface
@@ -111,8 +104,19 @@ export function CollectionTile({
             borderColor: withAlpha(tokens['tint-foreground'], 0.18),
           }}
         >
-          {originIcon ? (
-            <Ionicons name={originIcon} size={22} color={tokens['secondary-foreground']} />
+          {unfiled ? (
+            // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
+            // have: the icon's type turns that into a typecheck error.
+            <Ionicons name="file-tray-outline" size={22} color={tokens['secondary-foreground']} />
+          ) : (
+            <Text variant="heading" className="text-accent-text">
+              {initial}
+            </Text>
+          )}
+          {proposedBySync ? (
+            <View style={{ position: 'absolute', top: 8, right: 8 }}>
+              <Ionicons name="sparkles-outline" size={13} color={tokens['accent-text']} />
+            </View>
           ) : null}
         </View>
       </View>

@@ -309,15 +309,8 @@ function SyncGlyph({ state }: { state: SyncState }) {
  * signal is present; no animation infra this phase (flagged simplification). */
 function ReplyBubble({ object }: { object: TesseractObject }) {
   if (!object.primaryCollectionId && !object.aiTitle) return null;
-  // Filing alone isn't a turn in the conversation: a quiet line under the capture, not a
-  // labelled bubble taking as much room as the capture itself.
-  if (!object.aiTitle) {
-    return (
-      <UIText variant="caption" className="self-end pr-1">
-        Filed
-      </UIText>
-    );
-  }
+  // Filing alone isn't a turn in the conversation: `CaptureBubble` says it inside the card.
+  if (!object.aiTitle) return null;
   return (
     <Bubble align="start" variant="tinted">
       {/* Labelled, because an unlabelled bubble on the other side is only
@@ -365,6 +358,11 @@ export function CaptureBubble({
             syncState={syncState}
             onRetryPipeline={onRetryPipeline}
           />
+          {object.primaryCollectionId && !object.aiTitle ? (
+            <UIText variant="caption" className="mt-1 self-end">
+              Filed
+            </UIText>
+          ) : null}
         </Bubble>
       </View>
       <ReplyBubble object={object} />

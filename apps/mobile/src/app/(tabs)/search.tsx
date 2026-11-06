@@ -165,7 +165,7 @@ export default function SearchScreen() {
             borderColor: focused ? withAlpha(tokens.primary, 0.45) : tokens['hairline-top'],
             // `boxShadow`, never `elevation` (v0.31.32, see `glow`): the field is a
             // pill, and elevation would cast from a rectangular outline.
-            boxShadow: focused ? glow(tokens['glow-primary'], 0.28, 24) : undefined,
+            boxShadow: focused ? glow(tokens['glow-primary'], 0.14, 12) : undefined,
           }}
         >
           <Ionicons
