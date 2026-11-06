@@ -131,7 +131,7 @@ export function ObjectRow({
           </View>
         ) : null}
         <View className="flex-1">
-          <Text variant="bodyStrong" numberOfLines={titleLines}>
+          <Text variant="body" className="font-medium" numberOfLines={titleLines}>
             {highlight ? <Highlighted text={rowLabel(object)} query={highlight} variant="bodyStrong" /> : rowLabel(object)}
           </Text>
           {snippet ? (

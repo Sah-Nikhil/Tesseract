@@ -206,6 +206,12 @@ export default function SearchScreen() {
         </View>
       </View>
 
+      {typed && results.length > 0 ? (
+        <Text variant="caption" className="mx-5 mb-1.5">
+          {results.length} {results.length === 1 ? 'match' : 'matches'}
+        </Text>
+      ) : null}
+
       {/* v0.30.4: the card appears once there are rows to hold. With nothing in it,
           a raised card the full height of the screen framed a small empty state in
           a large empty box; `sunken` draws the same layout on the ground itself. */}
@@ -276,11 +282,6 @@ export default function SearchScreen() {
         </Text>
       ) : null}
 
-      {typed && results.length > 0 ? (
-        <Text variant="caption" className="mb-2 text-center">
-          {results.length} {results.length === 1 ? 'match' : 'matches'}
-        </Text>
-      ) : null}
     </KeyboardAvoidingView>
   );
 }

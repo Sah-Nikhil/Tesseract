@@ -284,7 +284,7 @@ export default function SettingsScreen() {
       <View className="flex-1">
         <ScrollView
           className="flex-1"
-          contentContainerClassName="px-4 pb-16 pt-4"
+          contentContainerClassName="px-4 pb-16 pt-6"
           showsVerticalScrollIndicator={false}
         >
           <AppearanceSection />
@@ -337,7 +337,7 @@ export default function SettingsScreen() {
 
           <AboutSection />
         </ScrollView>
-        <EdgeFade height={14} />
+        <EdgeFade height={20} />
       </View>
     </View>
   );

@@ -23,6 +23,7 @@ import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, View } from '@/tw';
 import { Animated } from '@/tw/animated';
 import { useIsDark } from '@/hooks/use-is-dark';
+import { cn } from '@/lib/cn';
 import { useTokens } from '@/hooks/use-tokens';
 import { castShadow } from '@/lib/color';
 import { Text } from './text';
@@ -87,8 +88,8 @@ export function Segmented<T extends string>({
     // lit top edge like every other raised object.
     <View
       onLayout={onLayout}
-      className="flex-row bg-background p-[3px]"
-      style={{ borderRadius: RADIUS.pill, borderWidth: isDark ? 0 : 1, borderColor: tokens['hairline-bottom'] }}
+      className={cn('flex-row p-[3px]', isDark ? 'bg-background' : 'bg-secondary')}
+      style={{ borderRadius: RADIUS.pill }}
     >
       {segmentWidth > 0 ? (
         <Animated.View

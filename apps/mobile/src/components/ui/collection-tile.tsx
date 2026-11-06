@@ -61,16 +61,16 @@ export function CollectionTile({
 }) {
   const tokens = useTokens();
 
-  const originIcon: IoniconName = unfiled
+  // A mark only where it says something: the Unfiled tray, and Sparkles on a Collection Sync
+  // proposed rather than one you made (ADR-0024). Your own folders are plain: every one
+  // carrying the same person icon read as a repeated placeholder.
+  const originIcon: IoniconName | null = unfiled
     ? // The literal in-tray. Not `tray-outline`, which this Ionicons version does not
       // have — typing this as `IoniconName` is what turns that into a typecheck error
       // rather than a glyph that silently fails to draw.
       'file-tray-outline'
-    : // A Collection the user made vs one Sync proposed — the distinction is worth
-      // keeping visible, it's the difference between your filing and the machine's
-      // guess (ADR-0024). Same mapping the list row carried before this phase.
-      collection.createdBy === 'user'
-      ? 'person-outline'
+    : collection.createdBy === 'user'
+      ? null
       : 'sparkles-outline';
 
   return (
@@ -111,7 +111,9 @@ export function CollectionTile({
             borderColor: withAlpha(tokens['tint-foreground'], 0.18),
           }}
         >
-          <Ionicons name={originIcon} size={22} color={tokens['secondary-foreground']} />
+          {originIcon ? (
+            <Ionicons name={originIcon} size={22} color={tokens['secondary-foreground']} />
+          ) : null}
         </View>
       </View>
 
