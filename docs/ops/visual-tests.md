@@ -162,11 +162,11 @@ For screenshots that go to outside review models (v0.35). `--fixture` drives onl
 built with an invented Vault, so no real note is on the screen.
 
 ```
-# Once, in your own WSL terminal, and leave it running. Ctrl+C stops it.
-wsl -d Ubuntu-24.04 bash /mnt/c/<this checkout>/scripts/build-ui-fixture-apk.sh
-
 bun scripts/ui-fixture-request.ts before --main    # origin/main plus only the fixture
 bun scripts/ui-fixture-request.ts round-1          # this checkout, edits included
+
+# Builds what's queued, then exits. Without --once it keeps watching until Ctrl+C.
+wsl -d Ubuntu-24.04 bash /mnt/c/<this checkout>/scripts/build-ui-fixture-apk.sh --once
 # tmp/mobile-polish/out/<label>.status says "done", and <label>.apk is beside it
 adb install -r tmp/mobile-polish/out/round-1.apk
 

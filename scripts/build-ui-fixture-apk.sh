@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds "Tesseract Test" APKs holding only the invented Vault, for UI review screenshots.
 #
-# Run it once in your own WSL terminal, and leave it running. An agent can't call `wsl`,
-# so it drops a request in tmp/mobile-polish/requests (`bun scripts/ui-fixture-request.ts`)
-# and this picks it up. Stop it with Ctrl+C. See docs/ops/visual-tests.md.
+# Builds whatever `bun scripts/ui-fixture-request.ts` has queued in tmp/mobile-polish/requests.
+# With --once it builds the queue and exits. Without it, it keeps watching until Ctrl+C.
+# See docs/ops/visual-tests.md.
 #
-#   wsl -d Ubuntu-24.04 bash /mnt/c/<path to this checkout>/scripts/build-ui-fixture-apk.sh
+#   wsl -d Ubuntu-24.04 bash /mnt/c/<path to this checkout>/scripts/build-ui-fixture-apk.sh --once
 #
 # It builds in its own clone and never touches ~/tesseract.
 
@@ -44,7 +44,8 @@ build() {
   cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "$SHARED/out/$label.apk"
 }
 
-echo "Watching $SHARED/requests. Ctrl+C stops it."
+ONCE="${1:-}"
+echo "Building the queue in $SHARED/requests."
 while true; do
   for request in "$SHARED"/requests/*.request; do
     [ -e "$request" ] || continue
@@ -61,5 +62,6 @@ while true; do
     fi
     rm -f "$request" "$SHARED/requests/$label.bundle"
   done
+  if [ "$ONCE" = "--once" ]; then exit 0; fi
   sleep 10
 done
