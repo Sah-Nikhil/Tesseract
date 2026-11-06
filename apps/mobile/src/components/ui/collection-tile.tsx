@@ -4,7 +4,6 @@ import { View } from '@/tw';
 import { coverSummary } from '@/db/collectionCounts';
 import type { CollectionWithCount } from '@/db/queries';
 import { useTokens } from '@/hooks/use-tokens';
-import { withAlpha } from '@/lib/color';
 import { PressableSurface } from './pressable-surface';
 import { RADIUS } from './surface';
 import { Text } from './text';
@@ -24,12 +23,9 @@ import { Text } from './text';
  *    and never reaches the phone, so photo art would mean lazily downloading full-size
  *    ORIGINALS through `GET /attachments/:id`, one per tile. A drawn folder needs no
  *    bytes and can never be blank, stale or spinning.
- * 2. **The tab is `border` and the body is `accent-subtle`** because `border` is darker in
- *    BOTH palettes, so the tab reads as *behind* the body either way.
- * 3. **The body carries the lit top edge** (ADR-0036) rather than being a `Surface`:
- *    `Surface`'s gradient ring is a padded container and would fight the absolutely
- *    positioned tab. This is the idiom `object-row.tsx`'s tint disc already uses.
- *
+ * 2. **The tab and body are one colour, `accent-subtle`,** with the tab a step darker so it
+ *    reads as behind the body in both palettes.
+
  * There is deliberately no total-object count on the face of it. The desktop parks the
  * total in a `title` tooltip; a phone has no hover, so here it lives in the accessibility
  * label and nowhere else.
@@ -82,11 +78,16 @@ export function CollectionTile({
             top: 0,
             width: TAB_W,
             height: TAB_H,
-            backgroundColor: tokens.border,
+            backgroundColor: tokens['accent-subtle'],
             borderTopLeftRadius: 8,
             borderTopRightRadius: 8,
+            overflow: 'hidden',
           }}
-        />
+        >
+          {/* The body's own colour a step darker, behind it. `hairline-bottom` is translucent
+              black in both palettes. */}
+          <View style={{ flex: 1, backgroundColor: tokens['hairline-bottom'] }} />
+        </View>
         <View
           className="items-center justify-center"
           style={{
@@ -100,8 +101,6 @@ export function CollectionTile({
             // Square under the tab, so the tab and body read as one folder. A rounded
             // corner here left the tab poking out beside it as a notch.
             borderTopLeftRadius: 0,
-            borderTopWidth: 1,
-            borderColor: withAlpha(tokens['tint-foreground'], 0.18),
           }}
         >
           {unfiled ? (

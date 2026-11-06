@@ -80,7 +80,7 @@ function MemoStatusLine({
   if (status.kind === 'failed') {
     return (
       <Pressable onPress={onRetry} hitSlop={8} accessibilityRole="button" accessibilityLabel="Retry" className="mt-1">
-        <Text className="text-destructive text-xs">{stageLabel(status.step)} failed — Tap to retry</Text>
+        <Text className="text-danger-text text-xs">{stageLabel(status.step)} failed — Tap to retry</Text>
         {/* v0.26 (ADR-0030 applied to mobile): the reason is the whole difference
             between a message a person can act on and one they can only be annoyed
             by — and the fallback says "not recorded", never "no reason", because a
@@ -174,8 +174,10 @@ function VoiceMemoBubble({
         // A transcript is for reading, so it's a step stronger than the status lines.
         <Text
           className={cn(
-            'text-xs mt-1',
-            view.body === 'transcript' ? 'text-secondary-foreground' : 'text-muted-foreground',
+            'mt-1',
+            view.body === 'transcript'
+              ? 'text-[13px] leading-[18px] text-secondary-foreground'
+              : 'text-xs text-muted-foreground',
           )}
         >
           {view.body === 'transcript'

@@ -35,7 +35,7 @@ const VARIANT_CLASSES: Record<BubbleVariant, string> = {
   // shared palette (ADR-0017) and is not mobile's to change, so the reply gets a
   // *neutral* surface instead of a second warm one: the machine speaking is cool
   // and quiet, you are warm. Hue does the work, not just lightness.
-  tinted: 'bg-surface-raised border-l-2 border-l-accent-text border-t border-t-hairline-top',
+  tinted: 'bg-surface-raised border border-hairline-top',
   outline: 'border border-hairline-top bg-transparent',
   ghost: '',
   destructive: 'bg-danger-subtle border-t border-hairline-top',

@@ -41,7 +41,7 @@ export interface BloomProps {
  *  black. In light there is almost nothing to light — the ground is already
  *  #f9f9f9 — so the bloom is a barely-there warm wash whose whole job is to stop
  *  the light theme from being clinically grey. */
-const PEAK = { dark: 0.09, light: 0.05 } as const;
+const PEAK = { dark: 0.09, light: 0.03 } as const;
 
 /**
  * Absolutely positioned and non-interactive — drop it as the first child of a

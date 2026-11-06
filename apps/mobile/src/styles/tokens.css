@@ -45,6 +45,7 @@
   --accent-text: #644a40;
   --accent-border: #c2ac9b;
   --accent-soft: #ffdfb5;
+  --danger-text: #ac2a0f;
   --danger-subtle: #ffe9e4;
   --code-bg: #161616;
   --code-text: #e8e8e8;
@@ -106,6 +107,7 @@
     --accent-text: #ffe0c2;
     --accent-border: #756657;
     --accent-soft: #393028;
+    --danger-text: #f89177;
     --danger-subtle: #3b1d16;
     --code-bg: #191919;
     --code-text: #e8e8e8;
@@ -165,6 +167,7 @@
   --color-accent-text: var(--accent-text);
   --color-accent-border: var(--accent-border);
   --color-accent-soft: var(--accent-soft);
+  --color-danger-text: var(--danger-text);
   --color-danger-subtle: var(--danger-subtle);
   --color-code-bg: var(--code-bg);
   --color-code-text: var(--code-text);

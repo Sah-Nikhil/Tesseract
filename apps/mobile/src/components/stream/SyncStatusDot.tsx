@@ -259,14 +259,14 @@ function SyncDetailSheet({
 
       {failed ? (
         <View className="mt-3 rounded-xl bg-danger-subtle p-3">
-          <Text variant="overline" className="mb-1 text-destructive">
+          <Text variant="overline" className="mb-1 text-danger-text">
             Last error
           </Text>
           {/* Verbatim and selectable: the error is usually a transport string
               worth copying into a bug report, and paraphrasing it loses the only
               diagnostic the phone has. The sync status string is this device's
               ONLY diagnostic — anything that reduces it is a regression. */}
-          <Text variant="caption" className="text-destructive" selectable>
+          <Text variant="caption" className="text-danger-text" selectable>
             {last.status}
           </Text>
         </View>

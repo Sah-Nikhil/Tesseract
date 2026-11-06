@@ -166,7 +166,7 @@ export default function ImageViewerScreen() {
           accessibilityLabel="Back"
           scaleTo={0.9}
           hitSlop={hitSlopFor(36)}
-          className="h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
+          className="h-[36px] w-[36px] items-center justify-center rounded-full bg-secondary"
         >
           <Ionicons name="chevron-back" size={20} color={tokens.foreground} />
         </PressableSurface>

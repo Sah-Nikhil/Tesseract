@@ -63,7 +63,7 @@ const VARIANTS: Record<ButtonVariant, { frame: string; text: string; icon: 'fg' 
   ghost: { frame: '', text: 'text-muted-foreground', icon: 'fg' },
   destructive: {
     frame: 'bg-danger-subtle border border-hairline-top',
-    text: 'text-destructive',
+    text: 'text-danger-text',
     icon: 'danger',
   },
 };
@@ -103,7 +103,7 @@ export function Button({
     v.icon === 'inverse'
       ? tokens['primary-foreground']
       : v.icon === 'danger'
-        ? tokens.destructive
+        ? tokens['danger-text']
         : v.icon === 'accent'
           ? tokens['accent-text']
           : tokens.foreground;

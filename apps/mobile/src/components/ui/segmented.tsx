@@ -88,12 +88,12 @@ export function Segmented<T extends string>({
     // lit top edge like every other raised object.
     <View
       onLayout={onLayout}
-      className={cn('flex-row p-[3px]', isDark ? 'bg-background' : 'bg-secondary')}
+      className={cn('flex-row p-[3px]', isDark ? 'bg-muted' : 'bg-secondary')}
       style={{ borderRadius: RADIUS.pill }}
     >
       {segmentWidth > 0 ? (
         <Animated.View
-          className="absolute bg-surface-floating"
+          className={cn('absolute', isDark ? 'bg-accent-subtle' : 'bg-surface-floating')}
           style={[
             {
               top: 3,

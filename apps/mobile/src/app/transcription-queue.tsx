@@ -328,7 +328,7 @@ function QueueRow({
             </View>
             <Text
               variant="caption"
-              className={state.failed ? 'text-destructive' : undefined}
+              className={state.failed ? 'text-danger-text' : undefined}
               numberOfLines={1}
             >
               {state.status}

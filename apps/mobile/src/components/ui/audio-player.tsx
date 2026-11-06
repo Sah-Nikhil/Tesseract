@@ -73,9 +73,9 @@ export function AudioPlayer({
         />
       </Pressable>
 
-      {/* `input`, not `muted`: `muted` is close to both the Stream's warm bubble and the
-          memo screen's card, and the rail disappeared into them. */}
-      <View className="flex-1 h-1 rounded-full bg-input overflow-hidden">
+      {/* From the text colour, not a surface: every surface token is close to some parent this
+          sits on (the Stream's warm bubble, the memo screen's card). */}
+      <View className="flex-1 h-1 rounded-full bg-muted-foreground/40 overflow-hidden">
         <View className="h-full rounded-full bg-primary" style={{ width: `${progress * 100}%` }} />
       </View>
 

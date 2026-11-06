@@ -79,7 +79,7 @@ export function ScreenHeader({
           // this is the most-tapped control in the app. Px, not `h-9`: see
           // `hitSlopFor` for why `h-9` was 31.5dp here.
           hitSlop={hitSlopFor(36)}
-          className="mb-3 h-[36px] w-[36px] items-center justify-center rounded-full bg-surface-raised"
+          className="mb-3 h-[36px] w-[36px] items-center justify-center rounded-full bg-secondary"
         >
           <Ionicons name="chevron-back" size={20} color={tokens.foreground} />
         </PressableSurface>

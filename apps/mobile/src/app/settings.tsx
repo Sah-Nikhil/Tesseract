@@ -95,7 +95,7 @@ function SharingSection() {
   return (
     <Group label="Shared from other apps" className="mb-5">
       <GroupRow>
-        <Text variant="bodyStrong">Send to the desktop</Text>
+        <Text variant="body" className="font-medium">Send to the desktop</Text>
         <Text variant="caption" className="mb-2.5 mt-0.5">
           {mode === 'background'
             ? 'As soon as you tap Save.'
@@ -122,7 +122,7 @@ function TranscribedByRow() {
 
   return (
     <GroupRow>
-      <Text variant="bodyStrong">Transcribed by</Text>
+      <Text variant="body" className="font-medium">Transcribed by</Text>
       <Text variant="caption" className="mb-2.5 mt-0.5">
         {transcriptionModeHint(mode)}
       </Text>
@@ -180,7 +180,7 @@ function ModelRow({
     <GroupRow>
       <View className="flex-row items-center gap-3">
         <View className="flex-1">
-          <Text variant="bodyStrong">{names.label}</Text>
+          <Text variant="body" className="font-medium">{names.label}</Text>
           <Text variant="caption" className="mt-0.5">
             {status.downloaded ? (
               <Text variant="caption" style={{ color: tokens.success }}>
@@ -260,7 +260,7 @@ function LinkRow({
     <PressableSurface onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} scaleTo={0.98}>
       <GroupRow>
         <View className="flex-row items-center gap-3">
-          <Text variant="bodyStrong" className="flex-1">
+          <Text variant="body" className="flex-1 font-medium">
             {label}
           </Text>
           {value ? <Text variant="caption">{value}</Text> : null}
@@ -315,7 +315,7 @@ export default function SettingsScreen() {
 
             <GroupRow>
               <View className="flex-row items-center justify-between">
-                <Text variant="bodyStrong" className="flex-1 pr-3">
+                <Text variant="body" className="flex-1 pr-3 font-medium">
                   Download on Wi-Fi only
                 </Text>
                 {/* Switch is imported raw from react-native, so it takes `style` and
@@ -324,7 +324,7 @@ export default function SettingsScreen() {
                 <Switch
                   value={wifiOnly}
                   onValueChange={(v) => void setWifiOnly(v)}
-                  trackColor={{ false: tokens.muted, true: withAlpha(tokens.primary, 0.45) }}
+                  trackColor={{ false: tokens.input, true: withAlpha(tokens.primary, 0.45) }}
                   thumbColor={wifiOnly ? tokens.primary : tokens['muted-foreground']}
                   ios_backgroundColor={tokens.muted}
                   accessibilityLabel="Download on Wi-Fi only"
@@ -399,7 +399,7 @@ function TranscriptionQueueSection() {
         <GroupRow>
           <View className="flex-row items-center justify-between">
             <View className="flex-1 pr-3">
-              <Text variant="bodyStrong">Notifications are off</Text>
+              <Text variant="body" className="font-medium">Notifications are off</Text>
               <Text variant="caption" className="mt-0.5">
                 They show while a memo records or transcribes.
               </Text>
@@ -437,7 +437,7 @@ function AboutSection() {
     <Group label="About" className="mb-5">
       <GroupRow>
         <View className="flex-row items-center justify-between">
-          <Text variant="bodyStrong" className="flex-1 pr-3">
+          <Text variant="body" className="flex-1 pr-3 font-medium">
             Tesseract {version}
           </Text>
           <Button
