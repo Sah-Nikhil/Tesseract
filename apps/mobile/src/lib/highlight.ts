@@ -8,8 +8,29 @@ export interface HighlightSegment {
   match: boolean;
 }
 
+function stripAccents(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+/** `text` without its accents, plus where each of its characters came from, so a match found
+ *  in it can be marked in the original. FTS's default tokenizer ignores accents, so `cafe`
+ *  finds `café`, and a preview that only matched exact letters would show no reason why. */
+function foldAccents(text: string): { folded: string; origin: number[] } {
+  let folded = '';
+  const origin: number[] = [];
+  let at = 0;
+  for (const char of text) {
+    const stripped = stripAccents(char);
+    for (let i = 0; i < stripped.length; i += 1) origin.push(at);
+    folded += stripped;
+    at += char.length;
+  }
+  origin.push(text.length);
+  return { folded, origin };
+}
+
 function wordsOf(query: string): string[] {
-  return query
+  return stripAccents(query)
     .split(/\s+/)
     .filter(Boolean)
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -26,13 +47,15 @@ function matcher(query: string): RegExp | null {
 export function highlightSegments(text: string, query: string): HighlightSegment[] {
   const re = matcher(query);
   if (!re) return [{ text, match: false }];
+  const { folded, origin } = foldAccents(text);
   const out: HighlightSegment[] = [];
   let at = 0;
-  for (const m of text.matchAll(re)) {
-    const start = m.index;
+  for (const m of folded.matchAll(re)) {
+    const start = origin[m.index];
+    const end = origin[m.index + m[0].length];
     if (start > at) out.push({ text: text.slice(at, start), match: false });
-    out.push({ text: m[0], match: true });
-    at = start + m[0].length;
+    out.push({ text: text.slice(start, end), match: true });
+    at = end;
   }
   if (at < text.length) out.push({ text: text.slice(at), match: false });
   return out.length > 0 ? out : [{ text, match: false }];
@@ -42,9 +65,12 @@ export function highlightSegments(text: string, query: string): HighlightSegment
  *  starts the text shortly before the first match, at a word boundary. */
 export function excerptAround(text: string, query: string, lead = 24): string {
   const re = matcher(query);
-  const first = re?.exec(text);
-  if (!first || first.index <= lead) return text;
-  const from = text.indexOf(' ', first.index - lead);
-  const start = from === -1 || from >= first.index ? first.index : from + 1;
+  const { folded, origin } = foldAccents(text);
+  const first = re?.exec(folded);
+  if (!first) return text;
+  const index = origin[first.index];
+  if (index <= lead) return text;
+  const from = text.indexOf(' ', index - lead);
+  const start = from === -1 || from >= index ? index : from + 1;
   return `…${text.slice(start)}`;
 }

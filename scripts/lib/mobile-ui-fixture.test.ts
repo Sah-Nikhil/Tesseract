@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { inputTextCommand } from "./adb-input-text";
+
 // The UI fixture replaces a phone's Vault with invented data and turns its network off.
 // In a build someone relies on, that would look like lost notes and a dead sync. So the
 // flag that enables it must reach only the test build, and the code only behind the flag.
@@ -60,5 +62,51 @@ describe("v0_35 the mobile UI fixture stays out of real builds", () => {
   it("v0_35 the capture script refuses the real app in fixture mode", () => {
     const script = read("scripts/mobile-screens.ts");
     expect(script).toContain('if (FIXTURE && PACKAGE !== "com.v3sper.tesseract.test")');
+  });
+
+  it("v0_35 the fixture acts only in the test app, before it changes anything", () => {
+    const fixture = read("apps/mobile/src/mock/ui-fixture.ts");
+    expect(fixture).toContain("const TEST_PACKAGE_DIR = '/com.v3sper.tesseract.test/';");
+    const body = fixture.slice(fixture.indexOf("export async function installUiFixture"));
+    const guard = body.indexOf("Paths.document.uri.includes(TEST_PACKAGE_DIR)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(body.indexOf("globalThis.fetch ="));
+    expect(guard).toBeLessThan(body.indexOf("await seed("));
+  });
+
+  it("v0_35 the fixture seeds only a blank test app, all or nothing", () => {
+    const fixture = read("apps/mobile/src/mock/ui-fixture.ts");
+    for (const table of ["objects", "collections", "tags"]) {
+      expect(fixture).toContain(`(SELECT COUNT(*) FROM ${table})`);
+    }
+    const body = fixture.slice(fixture.indexOf("export async function installUiFixture"));
+    const check = body.indexOf("if (!(await isBlank(db)) || (await loadPairing())) return;");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(body.indexOf("await seed("));
+    expect(check).toBeLessThan(body.indexOf("await savePairing("));
+    const seed = fixture.slice(fixture.indexOf("async function seed("), fixture.indexOf("export async function installUiFixture"));
+    expect(seed).toContain("await db.transaction(");
+    expect(seed).not.toContain("await db.execute(");
+  });
+
+  it("v0_35 the build stops unless the APK really is the test app", () => {
+    expect(read("scripts/build-ui-fixture-apk.sh")).toContain(`grep -q "applicationId 'com.v3sper.tesseract.test'"`);
+  });
+
+  it("v0_35 a word to type can't run a command on the phone", () => {
+    for (const bad of ["$(pm clear com.v3sper.tesseract)", "`id`", "a;b", "a&b", "a|b", 'a"b', "a'b", "a\nb", "a\\b", ""]) {
+      expect(() => inputTextCommand(bad)).toThrow();
+    }
+    expect(inputTextCommand("funding to study abroad")).toBe('input text "funding%sto%sstudy%sabroad"');
+    expect(read("scripts/mobile-screens.ts")).toContain("shell(inputTextCommand(text));");
+    expect(read("scripts/mobile-screens.ts")).not.toContain("input text ${");
+  });
+
+  it("v0_35 fixture mode refuses video, which can't be cropped before it reaches the PC", () => {
+    expect(read("scripts/mobile-screens.ts")).toContain('if (FIXTURE && flag("video"))');
+  });
+
+  it("v0_35 the stay-awake setting goes back even when it was never set", () => {
+    expect(read("scripts/mobile-screens.ts")).toContain("settings delete global stay_on_while_plugged_in");
   });
 });

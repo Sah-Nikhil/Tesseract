@@ -3,10 +3,16 @@
 // EXPO_PUBLIC_UI_FIXTURE=1, which nothing but the test build script does;
 // `scripts/lib/mobile-ui-fixture.test.ts` fails if a release path ever sets it.
 //
-// Two guards, because the screenshots go to outside review models:
-//   - **Nothing leaves the phone.** `fetch` always fails here, so a fake pairing can
-//     never reach a real desktop, even one that mDNS finds on the same Wi-Fi.
-//   - **It never writes over anything.** A database holding any Object is left alone.
+// Three guards, because the screenshots go to outside review models:
+//   - **Only in the test app.** The flag alone isn't proof, so this also checks that it's
+//     running in the test package's own storage, and does nothing anywhere else.
+//   - **The fake pairing goes nowhere.** `fetch` always fails here, so it can't reach a real
+//     desktop, even one that mDNS finds on the same Wi-Fi. That isn't a sealed phone: a model
+//     Download taps native file transfer, and a manual sync can start an mDNS scan. Neither
+//     can carry anything private, since this build holds only invented data, and the capture
+//     script never taps them. Production code doesn't carry test-only checks for them.
+//   - **It never writes over anything.** It seeds only a blank database with no pairing, in
+//     one transaction, so a failure can't leave half a Vault.
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { getDb, nowMs } from '@/db';
@@ -53,91 +59,107 @@ function writeAttachmentFiles(): Record<'image-a' | 'image-b' | 'audio', { uri: 
   };
 }
 
-async function seed(now: number): Promise<void> {
-  const db = await getDb();
-  const existing = await db.execute('SELECT COUNT(*) AS n FROM objects');
-  if (Number(existing.rows[0]?.n ?? 0) > 0) return;
+/** Android keeps an app's files under its own package name. */
+const TEST_PACKAGE_DIR = '/com.v3sper.tesseract.test/';
 
+type Db = Awaited<ReturnType<typeof getDb>>;
+
+async function isBlank(db: Db): Promise<boolean> {
+  const result = await db.execute(
+    `SELECT (SELECT COUNT(*) FROM objects) + (SELECT COUNT(*) FROM collections)
+       + (SELECT COUNT(*) FROM tags) AS n`,
+  );
+  return Number(result.rows[0]?.n ?? 0) === 0;
+}
+
+async function seed(db: Db, now: number): Promise<void> {
   const files = writeAttachmentFiles();
 
-  for (const c of FIXTURE_COLLECTIONS) {
-    await db.execute('INSERT INTO collections (id, name, created_by, created_at) VALUES (?, ?, ?, ?)', [
-      c.id,
-      c.name,
-      c.createdBy,
-      now - 30 * DAY,
-    ]);
-  }
-  for (const name of FIXTURE_TAGS) {
-    await db.execute('INSERT INTO tags (id, name) VALUES (?, ?)', [`tag-${name}`, name]);
-  }
+  await db.transaction(async (tx) => {
+    for (const c of FIXTURE_COLLECTIONS) {
+      await tx.execute('INSERT INTO collections (id, name, created_by, created_at) VALUES (?, ?, ?, ?)', [
+        c.id,
+        c.name,
+        c.createdBy,
+        now - 30 * DAY,
+      ]);
+    }
+    for (const name of FIXTURE_TAGS) {
+      await tx.execute('INSERT INTO tags (id, name) VALUES (?, ?)', [`tag-${name}`, name]);
+    }
 
-  for (const o of FIXTURE_OBJECTS) {
-    const at = now - o.ageMs;
-    const content = o.url ?? (o.paragraphs ? fixtureDoc(o.paragraphs) : null);
-    const contentText = o.paragraphs ? flattenTiptap(fixtureDoc(o.paragraphs)) : null;
-    await db.execute(
-      `INSERT INTO objects (id, type, title, ai_title, ai_summary, content, content_text, source,
-         created_at, modified_at, primary_collection_id, list_pinned, ai_enriched_by, duration_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'desktop', ?)`,
-      [
-        o.id,
-        o.type,
-        o.title,
-        o.aiTitle ?? null,
-        o.aiSummary ?? null,
-        content,
-        contentText,
-        o.source,
-        at,
-        at,
-        o.collectionId ?? null,
-        o.listPinned ? 1 : 0,
-        o.durationMs ?? null,
-      ],
-    );
-    for (const tag of o.tags ?? []) {
-      await db.execute('INSERT INTO object_tags (object_id, tag_id) VALUES (?, ?)', [o.id, `tag-${tag}`]);
-    }
-    if (o.taskStatus) {
-      await db.execute('INSERT INTO object_ext_task (object_id, status) VALUES (?, ?)', [o.id, o.taskStatus]);
-    }
-    if (o.comment) {
-      await db.execute('INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?)', [o.id, o.comment]);
-    }
-    if (o.attachment) {
-      const file = files[o.attachment];
-      await db.execute(
-        `INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, local_path, downloaded)
-         VALUES (?, ?, ?, ?, ?, ?, 1)`,
-        [`att-${o.id}`, o.id, `ui-fixture/${o.attachment}`, file.mime, at, file.uri],
+    for (const o of FIXTURE_OBJECTS) {
+      const at = now - o.ageMs;
+      const content = o.url ?? (o.paragraphs ? fixtureDoc(o.paragraphs) : null);
+      const contentText = o.paragraphs ? flattenTiptap(fixtureDoc(o.paragraphs)) : null;
+      await tx.execute(
+        `INSERT INTO objects (id, type, title, ai_title, ai_summary, content, content_text, source,
+           created_at, modified_at, primary_collection_id, list_pinned, ai_enriched_by, duration_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'desktop', ?)`,
+        [
+          o.id,
+          o.type,
+          o.title,
+          o.aiTitle ?? null,
+          o.aiSummary ?? null,
+          content,
+          contentText,
+          o.source,
+          at,
+          at,
+          o.collectionId ?? null,
+          o.listPinned ? 1 : 0,
+          o.durationMs ?? null,
+        ],
       );
+      for (const tag of o.tags ?? []) {
+        await tx.execute('INSERT INTO object_tags (object_id, tag_id) VALUES (?, ?)', [o.id, `tag-${tag}`]);
+      }
+      if (o.taskStatus) {
+        await tx.execute('INSERT INTO object_ext_task (object_id, status) VALUES (?, ?)', [o.id, o.taskStatus]);
+      }
+      if (o.comment) {
+        await tx.execute('INSERT INTO object_ext_bookmark (object_id, comment) VALUES (?, ?)', [o.id, o.comment]);
+      }
+      if (o.attachment) {
+        const file = files[o.attachment];
+        await tx.execute(
+          `INSERT INTO attachments (id, object_id, file_path, mime_type, created_at, local_path, downloaded)
+           VALUES (?, ?, ?, ?, ?, ?, 1)`,
+          [`att-${o.id}`, o.id, `ui-fixture/${o.attachment}`, file.mime, at, file.uri],
+        );
+      }
     }
-  }
 
-  // The sync dot reads these, so it shows a healthy phone rather than "never synced".
-  await db.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', [
-    'tesseract.lastSyncAt',
-    String(now - 240_000),
-  ]);
-  await db.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', ['tesseract.lastSyncStatus', 'ok']);
+    // The sync dot reads these, so it shows a healthy phone rather than "never synced".
+    await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', [
+      'tesseract.lastSyncAt',
+      String(now - 240_000),
+    ]);
+    await tx.execute('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', ['tesseract.lastSyncStatus', 'ok']);
+  });
 }
 
 export async function installUiFixture(): Promise<void> {
+  if (!Paths.document.uri.includes(TEST_PACKAGE_DIR)) {
+    throw new Error('UI fixture: this is not the test app, so nothing was changed');
+  }
+
   globalThis.fetch = () => Promise.reject(new TypeError('UI fixture build: the network is off'));
 
-  await seed(nowMs());
+  const db = await getDb();
+  if (!(await isBlank(db)) || (await loadPairing())) return;
+
+  await seed(db, nowMs());
 
   // Past the pairing gate, with an address nothing listens on and a token nothing accepts.
-  if (!(await loadPairing())) {
-    await savePairing({
-      tsAddr: null,
-      lanAddr: '127.0.0.1',
-      port: 9,
-      vaultId: 'ui-fixture',
-      token: 'ui-fixture',
-      deviceId: 'ui-fixture',
-      desktopName: 'Test desktop',
-    });
-  }
+  await savePairing({
+    tsAddr: null,
+    lanAddr: '127.0.0.1',
+    port: 9,
+    vaultId: 'ui-fixture',
+    token: 'ui-fixture',
+    deviceId: 'ui-fixture',
+    desktopName: 'Test desktop',
+  });
 }

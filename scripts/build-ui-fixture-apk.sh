@@ -32,6 +32,11 @@ build() {
   # Beside the real app: its own id and name, and debug-signed with no keystore here.
   sed -i "s/applicationId 'com.v3sper.tesseract'/applicationId 'com.v3sper.tesseract.test'/" \
     apps/mobile/android/app/build.gradle || return 1
+  # sed succeeds even when it matches nothing, and the flag below must never reach the real app.
+  grep -q "applicationId 'com.v3sper.tesseract.test'" apps/mobile/android/app/build.gradle || {
+    echo "Not building: the test application id didn't apply."
+    return 1
+  }
   sed -i 's#<string name="app_name">Tesseract</string>#<string name="app_name">Tesseract Test</string>#' \
     apps/mobile/android/app/src/main/res/values/strings.xml || return 1
 

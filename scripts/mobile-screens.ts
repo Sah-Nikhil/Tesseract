@@ -23,6 +23,7 @@
  * density 420 with a 375 override, and a fixed pixel would be wrong on the next one.
  */
 
+import { inputTextCommand } from "./lib/adb-input-text";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -67,6 +68,12 @@ const THEME = value("theme");
 // This mode clears the app's data, and the shots go to outside review models.
 if (FIXTURE && PACKAGE !== "com.v3sper.tesseract.test") {
   console.error("--fixture only ever drives com.v3sper.tesseract.test.");
+  process.exit(1);
+}
+// A screen recording can't be cropped before it reaches this PC, and a notification during
+// the tour would be in it.
+if (FIXTURE && flag("video")) {
+  console.error("--fixture can't record video: the shots go to outside review models.");
   process.exit(1);
 }
 const ACTIVITY = `${PACKAGE}/com.v3sper.tesseract.MainActivity`;
@@ -271,12 +278,11 @@ function clearField() {
   shell(`input keyevent ${new Array(60).fill("KEYCODE_DEL").join(" ")}`);
 }
 
-/** `input text` takes a single token: a literal space ends the argument. */
 function typeText(text: string) {
   if (FIXTURE && !dump().some((n) => n.klass === "android.widget.EditText" && n.focused)) {
     throw new Error("no focused test-app text field");
   }
-  shell(`input text ${JSON.stringify(text.replace(/ /g, "%s"))}`);
+  shell(inputTextCommand(text));
 }
 
 /** The first clickable row inside a list, for "open whatever note is at the top". */
@@ -735,8 +741,13 @@ try {
     await recordTour(join(OUT_DIR, "tesseract-mobile-tour.mp4"));
   }
 } finally {
-  if (changedStayOn && !flag("keep-awake") && priorStayOn && priorStayOn !== "null") {
-    shell(`settings put global stay_on_while_plugged_in ${priorStayOn}`);
+  if (changedStayOn && !flag("keep-awake")) {
+    // "null" means it was never set, so putting it back means removing it.
+    shell(
+      priorStayOn && priorStayOn !== "null"
+        ? `settings put global stay_on_while_plugged_in ${priorStayOn}`
+        : "settings delete global stay_on_while_plugged_in",
+    );
   }
 }
 

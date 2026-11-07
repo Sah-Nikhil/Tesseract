@@ -37,6 +37,33 @@ describe('v0_35 highlightSegments', () => {
     expect(highlightSegments('some text', '  ')).toEqual([{ text: 'some text', match: false }]);
     expect(highlightSegments('some text', 'other')).toEqual([{ text: 'some text', match: false }]);
   });
+
+  // SQLite's default FTS tokenizer ignores accents, so these rows really are search results.
+  it('v0_35 marks a word whose accents differ from the query, and keeps the original text', () => {
+    expect(highlightSegments('the café menu', 'cafe')).toEqual([
+      { text: 'the ', match: false },
+      { text: 'café', match: true },
+      { text: ' menu', match: false },
+    ]);
+    expect(highlightSegments('the cafe menu', 'café')).toEqual([
+      { text: 'the ', match: false },
+      { text: 'cafe', match: true },
+      { text: ' menu', match: false },
+    ]);
+  });
+
+  it('v0_35 keeps a separately encoded accent inside the marked word', () => {
+    const decomposed = 'cafe\u0301 menu';
+    expect(highlightSegments(decomposed, 'cafe')).toEqual([
+      { text: 'cafe\u0301', match: true },
+      { text: ' menu', match: false },
+    ]);
+  });
+
+  it('v0_35 rebuilds the exact text around accented matches', () => {
+    const text = 'Crème brûlée, then Éclair';
+    expect(highlightSegments(text, 'creme eclair').map((x) => x.text).join('')).toBe(text);
+  });
 });
 
 describe('v0_35 excerptAround', () => {
@@ -51,6 +78,12 @@ describe('v0_35 excerptAround', () => {
     expect(out).toContain('pairing rewrite.');
     expect(text.endsWith(out.slice(1))).toBe(true);
     expect(text[text.length - out.length]).toBe(' ');
+  });
+
+  it('v0_35 starts near a later match whose accents differ from the query', () => {
+    const text = 'One long opening sentence about nothing much, and then the café menu.';
+    expect(excerptAround(text, 'cafe')).toContain('café menu.');
+    expect(excerptAround(text, 'cafe').startsWith('…')).toBe(true);
   });
 
   it('v0_35 leaves the text alone with no match', () => {

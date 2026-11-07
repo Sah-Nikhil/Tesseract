@@ -184,8 +184,12 @@ What `--fixture` adds, all of it from the safety rules in `paired-test-runs.md`:
 - The status bar is cropped from `screencap`'s raw pixels, so its icons never reach this machine's disk.
   The gate runs again after each shot, and the shot is retaken if a notification arrived.
 
+It refuses `--video`, because a recording can't be cropped before it reaches this PC. A query may use only
+letters, digits, spaces, dots, dashes and underscores, because `adb shell` hands it to a shell on the phone.
+
 Do Not Disturb on the phone keeps the gate from waiting. Look at each shot before it goes anywhere: the
-gate can't see an app drawing over the screen on its own.
+gate can't see an app drawing over the screen on its own. In v0.35 that caught a screen-time overlay
+in three rounds and a live sports score in another.
 
 ### Search is two machines
 
