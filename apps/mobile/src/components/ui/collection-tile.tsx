@@ -3,7 +3,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { View } from '@/tw';
 import { coverSummary } from '@/db/collectionCounts';
 import type { CollectionWithCount } from '@/db/queries';
+import { useIsDark } from '@/hooks/use-is-dark';
 import { useTokens } from '@/hooks/use-tokens';
+import { withAlpha } from '@/lib/color';
 import { PressableSurface } from './pressable-surface';
 import { RADIUS } from './surface';
 import { Text } from './text';
@@ -57,6 +59,7 @@ export function CollectionTile({
   unfiled?: boolean;
 }) {
   const tokens = useTokens();
+  const isDark = useIsDark();
 
   // An initial tells folders apart; the same icon on each said nothing, and none at all
   // looked unfinished. Unfiled isn't a folder anyone named, so it keeps its tray. Sparkles
@@ -86,9 +89,15 @@ export function CollectionTile({
             overflow: 'hidden',
           }}
         >
-          {/* The body's own colour a step darker, behind it. `hairline-bottom` is translucent
-              black in both palettes. */}
-          <View style={{ flex: 1, backgroundColor: tokens['hairline-bottom'] }} />
+          {/* The body's own colour a step darker, behind it. In light that's `hairline-bottom`,
+              a translucent black. In dark, black took it almost down to the ground and the
+              folder lost its tab, so it's a step toward the ground instead. */}
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: isDark ? withAlpha(tokens.background, 0.35) : tokens['hairline-bottom'],
+            }}
+          />
         </View>
         <View
           className="items-center justify-center"

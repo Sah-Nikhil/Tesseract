@@ -174,16 +174,16 @@ function TimelineRow({
               </Text>
             )}
             <View className="mt-2 flex-row items-center gap-2">
-              <Text variant="caption" className="uppercase tracking-[0.6px]">
+              <Text variant="caption">
                 {meta.label}
               </Text>
-              <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+              <View className="h-[3px] w-[3px] rounded-full bg-muted-foreground/50" />
               <Text variant="caption">{timeOf(object.createdAt)}</Text>
               {/* v0.16.1: voice memos only — `formatDuration` returns null for every
                   other type (durationMs is null there), so nothing renders. */}
               {duration && (
                 <>
-                  <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
+                  <View className="h-[3px] w-[3px] rounded-full bg-muted-foreground/50" />
                   <Text variant="caption">{duration}</Text>
                 </>
               )}

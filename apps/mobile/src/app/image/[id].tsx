@@ -211,7 +211,7 @@ export default function ImageViewerScreen() {
         {/* The hint sits in a chip rather than as loose text: over a photograph
             that can be any colour, bare muted text is unreadable about half the
             time. */}
-        <View className="rounded-full bg-surface-raised px-3 py-1.5">
+        <View className="rounded-full bg-secondary px-3 py-1.5">
           <Text variant="caption">
             {uri ? 'Pinch or double-tap to zoom · tap to close' : 'Waiting for the desktop'}
           </Text>

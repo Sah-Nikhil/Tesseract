@@ -93,15 +93,14 @@ export function Segmented<T extends string>({
     >
       {segmentWidth > 0 ? (
         <Animated.View
-          className={cn('absolute', isDark ? 'bg-accent-subtle' : 'bg-surface-floating')}
+          className={cn('absolute', isDark ? 'border border-accent-border bg-accent-subtle' : 'bg-surface-floating')}
           style={[
             {
               top: 3,
               left: 3,
               bottom: 3,
               borderRadius: RADIUS.pill,
-              borderTopWidth: 1,
-              borderColor: tokens['hairline-top'],
+              ...(isDark ? null : { borderTopWidth: 1, borderColor: tokens['hairline-top'] }),
               // `boxShadow`, never `elevation` (v0.31.32, see `castShadow`): the
               // indicator is a pill.
               boxShadow: castShadow(tokens['hairline-bottom'], 0.4, 6, 1),            },

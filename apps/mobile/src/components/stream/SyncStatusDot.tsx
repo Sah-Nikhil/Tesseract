@@ -185,7 +185,7 @@ function PulsingDot({ health }: { health: SyncHealth }) {
           height: DOT_SIZE,
           borderRadius: DOT_SIZE / 2,
           // `boxShadow`, never `elevation`: see `glow` (v0.30.10).
-          boxShadow: glow(glowColor, 0.9, 12),
+          boxShadow: glow(glowColor, 0.5, 8),
         },
       ]}
       className={`rounded-full ${DOT_CLASS[health]}`}

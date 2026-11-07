@@ -175,6 +175,7 @@ export default function MemoViewScreen() {
                 variant="ghost"
                 size="sm"
                 onPress={() => setDraft(transcriptDraft(paragraphs))}
+                className="-mr-3"
                 accessibilityLabel="Edit the transcript. The memo's title stays as it is."
               />
             )
