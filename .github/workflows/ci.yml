@@ -25,10 +25,26 @@ name: CI
 # success.
 
 on:
+  # Plan and reference Markdown cannot affect these executable checks. Agent
+  # instructions are exceptions because they govern future code changes.
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '**/CLAUDE.md'
+      - '**/AGENTS.md'
+      - '**/agent.md'
+      - 'orchestration.md'
   pull_request:
     branches: [main]
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '**/CLAUDE.md'
+      - '**/AGENTS.md'
+      - '**/agent.md'
+      - 'orchestration.md'
   # Daily, for what breaks with no commit: a runner image, a transitive dependency
   # published under a caret range, a cache that stops restoring. A scheduled
   # failure emails the repo owner.
